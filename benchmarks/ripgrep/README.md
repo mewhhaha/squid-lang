@@ -638,6 +638,52 @@ results across both layouts, including long lines, split literals,
 and non-UTF-8 paths.
 [Paired samples, source patch, probes, and exact artifacts](packed-search-instance-results.json)
 
+### Reserving files before the shared work queue
+
+The 192 KiB reader already lets the parent and three forked workers
+claim files from the same cursor. The 16 original log shards are within
+2% of one another in size. The per-worker trace found a split other than
+four files per reader on **11 of 35** sparse-log runs for Squid and
+**10 of 35** for matched Rust on each placement. The last worker to
+finish started work about **115–128 µs** after the parent started
+forking. The join finished **37–41 µs** after that worker finished.
+
+The first alternative assigned each worker every fourth file. The
+second assigned a prefix that way and left the last batch on the shared
+cursor. Both engines used the same file plans, read-only mapping policy,
+and matching code. In the 45-round screen, reserving the prefix saved
+**3.2–4.4%** paired sparse-log wall time against the dynamic schedule in
+the experimental binary. In the 51-round repeat against the archived
+reader, it took **2.1–3.5% longer** on sparse logs and **3.6–4.3% less
+time** on dense logs. The candidate added **4 KiB** to the 192 KiB
+reader's scored peak RSS. The original dispatcher remains the default.
+
+The two earlier 45-round screens and the wider confirmation put the
+archived Squid reader between **8.8% faster and 2.3% slower** on paired
+sparse-log wall time against the same-binary Rust mode. Squid used
+**4.8–6.4% less paired CPU** in those comparisons. In the wider
+confirmation, the best Squid medians against all matched controls were
+**2.0% lower to 0.2% higher** on sparse-log CPU and **2.1–7.3% lower**
+on wall time. The lowest scored peak RSS tied at **256 KiB** in the
+west and was **292 KiB** for Squid versus **256 KiB** for Rust in the
+east. Those best medians came from different configurations. Both log
+plans led stock ripgrep on CPU, wall time, and peak RSS.
+
+The separately sampled minimum group PSS across the log runs was
+**580 KiB** for Squid versus **504 KiB** for matched Rust. For those
+two small buffered configurations, executable text and anonymous
+pages each accounted for **36 KiB** of the difference. File scheduling
+changes work assignment but leaves both memory costs. A smaller host
+link can target the text pages. Reducing the anonymous footprint would
+also require a native entry that keeps the borrowed input checked and
+passes its metadata as call-local values without a guest packet. The
+earlier ABI 8 reproducers establish the current borrowed-entry limit.
+
+All **5,328** timed counts, **912** group-memory counts, and **280**
+worker-traced counts matched the original outputs.
+
+[Paired timings, group memory, worker traces, and source patches](log-worker-assignment-results.json)
+
 ### Combining line counts across fixed mapped ranges
 
 The shared-window prototype gives workers fixed byte ranges. Each
