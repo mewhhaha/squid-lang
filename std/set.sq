@@ -1,0 +1,125 @@
+//! Unordered sets using structural hashing and equality.
+
+import { Eq, eq } from "./equality"
+import { Hash, hash } from "./hash"
+import * as map from "./map"
+
+pub type Set a is data = $Set (map.Map [a, Unit])
+pub type SetCursor a is opaque = { buckets: &[map.Bucket [a, Unit]], index: U32 }
+
+pub func with_capacity (capacity: U32): Set a =>
+  $Set (map.with_capacity capacity)
+
+pub func empty (): Set a => with_capacity 0
+
+pub func length (($Set table): Set a): U32 => map.length table
+pub func is_empty (values: Set a): Bool => length values == 0
+
+func bucket_hash (value: a): U32 where { Hash a } => (hash value).to_u32
+
+pub func contains (value: a) -> (($Set table): Set a): Bool where { Hash a, Eq a } =>
+  map.contains_by bucket_hash eq value table
+
+@[inline]
+pub func insert (value: a) -> (values: own Set a): Set a where { Hash a, Eq a } =>
+  let $Set table = values
+  return $Set (map.insert_by bucket_hash eq value () table)
+
+@[inline]
+pub func remove (value: a) -> (values: own Set a): Set a where { Hash a, Eq a } =>
+  let $Set table = values
+  return $Set (map.remove_by bucket_hash eq value table)
+
+pub func singleton (value: a): Set a where { Hash a, Eq a } =>
+  insert value (empty ())
+
+pub func Set.iter (($Set table): Set a): SetCursor a =>
+  let buckets = table.buckets
+  return $SetCursor { buckets: &buckets[..], index: 0 }
+
+pub func SetCursor.iter (cursor: SetCursor a): SetCursor a => cursor
+
+pub func SetCursor.next (cursor: SetCursor a): Maybe (a, SetCursor a) =>
+  let $SetCursor { buckets, index } = cursor
+  for i in index..buckets.length:
+    if let $map.Occupied { key } = buckets.at i:
+      return $Just (@copy key, $SetCursor { buckets, index: i + 1 })
+  return $Nothing
+
+pub func from_array (items: #[a]): Set a where { Hash a, Eq a } =>
+  let values: Set a = with_capacity items.length
+  for value in items:
+    values := insert value self
+  return values
+
+/// Return the members in unspecified order.
+pub func to_array (values: Set a): #[a] =>
+  let items: #[a] = Array.with_capacity (length values)
+  for value in values:
+    items := self.push value
+  return items
+
+/// Add the source members to an owned destination.
+pub func extend (destination: own Set a) -> (source: Set a): Set a where { Hash a, Eq a } =>
+  let values = destination
+  for value in source:
+    values := insert value self
+  return values
+
+pub func union (left: Set a) -> (right: Set a): Set a where { Hash a, Eq a } =>
+  let merged = extend (with_capacity (max (length left) (length right))) left
+  return extend merged right
+
+func add_matching (destination: own Set a) -> (source: Set a) -> (other: Set a) -> (present: Bool): Set a where { Hash a, Eq a } =>
+  let values = destination
+  for value in source:
+    if (contains value other) == present:
+      values := insert value self
+  return values
+
+pub func intersection (left: Set a) -> (right: Set a): Set a where { Hash a, Eq a } =>
+  if length left <= length right:
+    return add_matching (empty ()) left right true
+  return add_matching (empty ()) right left true
+
+pub func difference (left: Set a) -> (right: Set a): Set a where { Hash a, Eq a } =>
+  add_matching (empty ()) left right false
+
+pub func symmetric_difference (left: Set a) -> (right: Set a): Set a where { Hash a, Eq a } =>
+  add_matching (difference left right) right left false
+
+pub func is_subset (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
+  if length left > length right:
+    return false
+  for value in left:
+    if not (contains value right):
+      return false
+  return true
+
+pub func is_superset (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
+  is_subset right left
+
+pub func is_disjoint (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
+  let (smaller, larger) = if length left <= length right then (left, right) else (right, left)
+  for value in smaller:
+    if contains value larger:
+      return false
+  return true
+
+pub const Set.Eq: Eq (Set a) where { Hash a, Eq a } = {
+  eq: func left -> right => length left == length right and is_subset left right,
+}
+
+func collect_set (source: cursor) -> (next: cursor -> Maybe (a, cursor)): Set a where { Hash a, Eq a } =>
+  let values: Set a = empty ()
+  let current = source
+  for ever:
+    let $Just (value, rest) = next current else:
+      break
+    values := insert value self
+    current := rest
+  return values
+
+pub const Set.FromIterator: FromIterator [Set a, cursor, a] where { Hash a, Eq a } = {
+  collect: collect_set,
+}

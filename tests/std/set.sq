@@ -1,0 +1,64 @@
+import * as set from "std/set"
+import * as sort from "std/sort"
+import * as test from "std/test"
+import { Eq, eq } from "std/equality"
+import { Hash } from "std/hash"
+
+@[test.suite]
+test "sets deduplicate and remove members":
+  let numbers: set.Set U32 = set.with_capacity 2
+  use test.holds "empty" (set.is_empty numbers)
+  for value in #[0u32, 1, 1, 2, 3, 4, 5, 6, 7, 8]:
+    numbers := set.insert value self
+  use test.eq "count after growth" 9u32 (set.length numbers)
+  use test.holds "zero is a member" (set.contains 0u32 numbers)
+  numbers := set.remove 0u32 self
+  numbers := set.remove 100u32 self
+  use test.holds_not "removed zero" (set.contains 0u32 numbers)
+  use test.eq "absent removal leaves the others" 8u32 (set.length numbers)
+
+@[test.suite]
+test "set algebra":
+  let left = set.from_array #[1u32, 2]
+  let right: set.Set U32 = collect #[3u32, 2, 2]
+  let union = set.union left right
+  let intersection = set.intersection left right
+  let difference = set.difference left right
+  let symmetric = set.symmetric_difference left right
+  use test.eq "union" #[1u32, 2, 3] (sort.sort (set.to_array union))
+  use test.holds "intersection" (eq intersection (set.singleton 2u32))
+  use test.holds "left difference" (eq difference (set.singleton 1u32))
+  use test.eq "symmetric difference" #[1u32, 3] (sort.sort (set.to_array symmetric))
+  use test.holds "subset" (set.is_subset left union)
+  use test.holds "superset" (set.is_superset union right)
+  use test.holds_not "intersection is detected" (set.is_disjoint left right)
+  use test.holds "difference is disjoint from right" (set.is_disjoint difference right)
+  use test.holds "equality ignores insertion order" (eq left (set.from_array #[2u32, 1, 1]))
+  use test.holds "self difference is empty" (set.is_empty (set.difference left left))
+  let extended = set.extend (set.singleton 1u32) right
+  use test.holds "extending an owned set" (eq union extended)
+
+type Key is data = $Key { group: U32, label: Text }
+const Key.Eq: Eq Key = { eq: func left -> right => left.group == right.group }
+const Key.Hash: Hash Key = { hash: always 0u64 }
+
+@[test.suite]
+test "set operations use the key policy":
+  let first = $Key { group: 1u32, label: "first" }
+  let equivalent = $Key { group: 1u32, label: "equivalent" }
+  let other = $Key { group: 2u32, label: "other" }
+  let left = set.from_array #[first, other]
+  let right = set.singleton equivalent
+  use test.holds "equivalent key is present" (set.contains equivalent left)
+  use test.eq "union collapses equivalent keys" 2u32 (set.length (set.union left right))
+  let rest = set.union left right
+  rest := set.remove equivalent (@copy self)
+  use test.holds "colliding key survives removal" (set.contains other rest)
+  let labels = #[value.label | value <- rest]
+  use test.eq "iterated key is usable after removal" #["other"] labels
+
+@[test.suite]
+test "sets accept strings":
+  let words: set.Set String = set.from_array #["north", "south", "north"]
+  use test.eq "equal strings are deduplicated" 2u32 (set.length words)
+  use test.holds "string membership" (set.contains "south" words)

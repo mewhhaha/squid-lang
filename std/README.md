@@ -8,7 +8,8 @@ operators. Root declarations can shadow prelude names; the prelude keeps its
 own scope and nominal identities. Top-level bindings are public to other Squid
 modules. Import [text.sq](text.sq) for Unicode-scalar text operations,
 [bytes.sq](bytes.sq) for `#[U8]` byte buffers, [map.sq](map.sq) for
-open-addressed `Map [K, V]`, [sort.sq](sort.sq) for in-place introsort and
+open-addressed `Map [K, V]`, [set.sq](set.sq) for unordered `Set a`,
+[sort.sq](sort.sq) for in-place introsort and
 binary search, [regex.sq](regex.sq) for precompiled byte-DFA + SIMD regular
 expressions, [json.sq](json.sq) for flat-arena RFC 8259 JSON parsing and
 serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
@@ -623,6 +624,7 @@ still apply.
 | Module | Highlights |
 | --- | --- |
 | [map.sq](map.sq) | Hash maps with `Hash` and `Eq` key policies, explicit `*_by` operations, and unboxed numeric maps |
+| [set.sq](set.sq) | Hash sets with membership, set algebra, and iteration |
 | [default.sq](default.sq) | `Default` and result-directed `default ()` |
 | [convert.sq](convert.sq) | `TryFrom` and `FromStr` for checked conversion and parsing |
 | [iter.sq](iter.sq) | Compatibility re-export of prelude `FromIterator` and `collect` |
@@ -683,6 +685,32 @@ their contents support both traits.
 The float instances treat all NaNs as equivalent and the two signed zeros as
 equivalent, matching `Ord`. Use `@f32.eq` or `@f64.eq` for IEEE equality.
 The `*_by` map operations take an explicit hash and equality function. Use the same policy for each operation on a map.
+
+### Sets
+
+`std/set` provides `Set a` for element types with `Hash` from `std/hash` and
+`Eq` from `std/equality`. Use `@[derive(Eq, Hash)]` for structural keys.
+
+```squid
+import * as set from "std/set"
+
+let left = set.from_array #[1u32, 2, 2]
+let right = set.singleton 3u32
+let combined = set.union left right
+let present = set.contains 2u32 combined
+```
+
+Construct a set with `empty ()`, `with_capacity n`, `singleton value`,
+`from_array values`, or `collect` with an expected `Set` type. Query it with
+`length`, `is_empty`, and `contains`. Iterate with `for value in values` or
+call `to_array` to materialize the members. Iteration order is
+unspecified.
+
+`union`, `intersection`, `difference`, and `symmetric_difference` produce
+new sets. Relations include `is_subset`, `is_superset`, `is_disjoint`, and
+equality by membership. `insert` and `remove` consume the set they update.
+Use `destination := set.extend self source` to add members to an existing
+owned set.
 
 ### Defaults, conversion, and collection
 
