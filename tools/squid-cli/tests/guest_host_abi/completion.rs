@@ -164,7 +164,7 @@ fn completes_bare_and_prefixed_constructors_and_current_builtin_types() {
         2,
         "type Color is data = $Red | $Blue\nconst pick = func (): Color => return $Re<cursor>\n",
     );
-    assert_eq!(inserts(&prefixed), ["Red"]);
+    assert_eq!(inserts(&prefixed), ["Red", "RevRange"]);
     assert_eq!(string(&array(&prefixed, "items")[0], "kind"), "constructor");
     for (snapshot, prefix, expected) in [
         (3, "U", &["U8", "U32", "U64", "Unit"][..]),

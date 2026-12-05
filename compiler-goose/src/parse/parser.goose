@@ -1529,7 +1529,21 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
    p.depth--; return op_id;
   }
   advance(p,source,tokens); var values=ScratchIdBuffer {};  var tuple=false;
-  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) { values.push(expression(p,source,tokens)); if !eat(p,source,tokens,t_comma) { break; } tuple=true; }
+  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) {
+   let item=expression(p,source,tokens);
+   if !tuple&&values.len==0&&eat(p,source,tokens,t_dot_dot) {
+    let end_expr=expression(p,source,tokens);
+    expect(p,source,tokens,t_r_paren);
+    let rfn=add(p,source,tokens,a_name,intern(p,source,tokens,"Range.new"),0,0,start);
+    let r1=add(p,source,tokens,a_apply,rfn,item,0,start);
+    let r2=add(p,source,tokens,a_apply,r1,end_expr,0,start);
+    let __cleanup_result_rng_0: Id = add(p,source,tokens,a_group,r2,0,0,start);
+    { p.depth--; } values.deinit(); return __cleanup_result_rng_0;
+   }
+   values.push(item);
+   if !eat(p,source,tokens,t_comma) { break; }
+   tuple=true;
+  }
   expect(p,source,tokens,t_r_paren); if values.len==0 { let __cleanup_result_59_0: Id = add(p,source,tokens,a_unit,0,0,0,start); { p.depth--; } let __cleanup_result_53_0: Id = __cleanup_result_59_0; values.deinit(); return __cleanup_result_53_0; } if !tuple&&values.len==1 { let __cleanup_result_60_0: Id = add(p,source,tokens,a_group,values.items[0],0,0,start); { p.depth--; } let __cleanup_result_54_0: Id = __cleanup_result_60_0; values.deinit(); return __cleanup_result_54_0; } let __cleanup_result_61_0: Id = list_node(p,source,tokens,a_product,values.items,start); { p.depth--; } let __cleanup_result_55_0: Id = __cleanup_result_61_0; values.deinit(); return __cleanup_result_55_0;
   values.deinit(); }
  if t.tag==t_private_from||t.tag==t_private_where { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_private_marker); { p.depth--; } return __cleanup_result_62_0; } let __cleanup_result_63_0: Id = fail(p,source,tokens,c_expected_expression); { p.depth--; } return __cleanup_result_63_0;

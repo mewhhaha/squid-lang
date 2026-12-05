@@ -1775,7 +1775,8 @@ fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: b
         let view, err = tupleItem(g, f, sources, at, id);
         if err != squid_direct_types::Error.none { return Vals {}, Words {}, 0, err; }
         g.s.vals[views.start + at] = view;
-        let length = w(g, view, 3);
+        let length, lerr = lengthOf(g, f, view, id);
+        if lerr != squid_direct_types::Error.none { return Vals {}, Words {}, 0, lerr; }
         lget(g, length);
         if at != 0 {
             lget(g, shortest);
@@ -1795,7 +1796,7 @@ fn prepareZipLoop(g: Generator&, f: Fn&, zipped: Val, id: u32, body_no_resize: b
         let nonempty = open(g, f, OP_if_);
         for at in 0..count {
             let view = g.s.vals[views.start + at];
-            if viewMemKind(g, f, view) != 0 { continue; }
+            if tagOf(g, view.ty) == squid_direct_types::Tag.view && viewMemKind(g, f, view) != 0 { continue; }
             let base, err = elementAddress(g, f, view, constLocal(g, f, 0), id, 0, false);
             if err != squid_direct_types::Error.none { return Vals {}, Words {}, 0, err; }
             g.s.words[starts.start + at] = base;

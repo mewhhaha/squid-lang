@@ -26,6 +26,7 @@ struct Fact {
     range_end: u32 = 0,
     loop_first: u32 = 0,
     loop_end: u32 = 0,
+    const_hi: u64 = 0xffffffffffffffff,
     comparison: Op = squid_check_core::Op.none,
     left: u32 = 0,
     right: u32 = 0,
@@ -2864,6 +2865,182 @@ fn findForeverCarryCandidate(
     return false, false, 0, 0;
 }
 
+fn preludeDeclName(units: const Module[:], m: const Module&, id: u32, args_out: u32[:], argc: i64&) -> const u8[:], bool {
+    argc = 0;
+    if id == 0 { return "", false; }
+    let n = m.node(id);
+    var target = BindingRef {binding: 0, ..};
+    var fsym: u32 = 0;
+    if n.tag == squid_check_core::Tag.associated {
+        if args_out.len > 0 { args_out[0] = n.a; argc = 1; }
+        if n.b != 0 && args_out.len > 1 { args_out[1] = n.b; argc = 2; }
+        fsym = n.c;
+    } else {
+        target, fsym = unwrapCallTarget(units, m, id, args_out, argc);
+    }
+    if target.binding == 0 && fsym != 0 && argc > 0 {
+        let rty = m.types.head(m.typeOf(args_out[0]), 0);
+        let rnode = m.types.node(rty);
+        if rnode.tag == squid_check_types::Tag.nominal {
+            target = methodTarget(units, m, rnode.b, fsym, squid_check_types::Operator.none, rnode.a);
+        } else {
+            target = methodTarget(units, m, rty, fsym, squid_check_types::Operator.none, 0);
+        }
+    }
+    if target.binding == 0 || target.unit == 0 || target.unit > units.len { return "", false; }
+    if units.len > 1 && target.unit != 1 { return "", false; }
+    let defining .= units[target.unit - 1];
+    let body .= defining.body(target.binding);
+    if !body { return "", false; }
+    return defining.name(body.declaration_name), true;
+}
+
+fn pushCursorIndexFact(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    loop_id: u32,
+    idx_binding: u32,
+    start_node: u32,
+    end_node: u32,
+    out: Fact[:],
+    count: i64&,
+) {
+    if idx_binding == 0 || count >= out.len { return; }
+    let receiver = lengthOwner(units, m, origin(m, definitions, end_node));
+    let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, loop_id, receiver) };
+    out[count] = Fact {owner: owner, index: idx_binding, range_end: local(m, end_node), loop_first: start_node, loop_end: end_node, ..};
+    count++;
+    let mx, my, is_min = matchMinExpr(units, m, definitions, end_node);
+    if is_min {
+        if count < out.len {
+            let rx = lengthOwner(units, m, origin(m, definitions, mx));
+            if rx != 0 {
+                let ox = loopOwner(m, definitions, loop_id, rx);
+                if ox != 0 {
+                    out[count] = Fact {owner: ox, index: idx_binding, range_end: local(m, mx), loop_first: start_node, loop_end: mx, ..};
+                    count++;
+                }
+            }
+        }
+        if count < out.len {
+            let ry = lengthOwner(units, m, origin(m, definitions, my));
+            if ry != 0 {
+                let oy = loopOwner(m, definitions, loop_id, ry);
+                if oy != 0 {
+                    out[count] = Fact {owner: oy, index: idx_binding, range_end: local(m, my), loop_first: start_node, loop_end: my, ..};
+                    count++;
+                }
+            }
+        }
+    }
+}
+
+fn collectCursorLoopFacts(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    loop_id: u32,
+    out: Fact[:],
+    count: i64&,
+) {
+    let loop_ = m.loopInfo(loop_id);
+    if loop_.kind != squid_check_core::LoopKind.forever || loop_.body == 0 { return; }
+    let body_tag = m.node(loop_.body).tag;
+    if body_tag != squid_check_core::Tag.suite && body_tag != squid_check_core::Tag.block_ { return; }
+    let stmts = m.children(loop_.body);
+    if stmts.len < 3 { return; }
+    let s0 = m.node(stmts[0]);
+    if s0.tag != squid_check_core::Tag.bind { return; }
+    var next_args: u32[4] = [0; 4];
+    var next_argc: i64 = 0;
+    let next_name, ok_next = preludeDeclName(units, m, s0.b, next_args[..], next_argc);
+    if !ok_next || next_argc != 1 { return; }
+    let is_range_cursor = next_name == "Range.next" || next_name == "RevRange.next" || next_name == "StepRange.next";
+    let is_bits32 = next_name == "BitMask32.next";
+    let is_bits64 = next_name == "BitMask64.next";
+    if !is_range_cursor && !is_bits32 && !is_bits64 { return; }
+    let step_b = s0.a;
+    let cursor_iter_b = local(m, next_args[0]);
+    if cursor_iter_b == 0 { return; }
+    let s1 = m.node(stmts[1]);
+    if s1.tag != squid_check_core::Tag.pattern_bind || local(m, s1.b) != step_b { return; }
+    let pat = m.pattern(s1.a);
+    if pat.tag != squid_check_core::PatternTag.constructor || pat.b == 0 { return; }
+    let payload_pat = m.pattern(pat.b);
+    if payload_pat.tag != squid_check_core::PatternTag.product { return; }
+    let pchildren = m.patternChildren(pat.b);
+    if pchildren.len != 2 { return; }
+    let p_item = m.pattern(pchildren[0]);
+    let p_rest = m.pattern(pchildren[1]);
+    if p_item.tag != squid_check_core::PatternTag.bind || p_rest.tag != squid_check_core::PatternTag.bind { return; }
+    let item_b = p_item.a;
+    let rest_b = p_rest.a;
+    var user_b: u32 = 0;
+    if stmts.len >= 4 {
+        let s3 = m.node(stmts[3]);
+        if s3.tag == squid_check_core::Tag.bind && local(m, s3.b) == item_b {
+            user_b = s3.a;
+        }
+    }
+    if is_bits32 || is_bits64 {
+        let hi: u64 = if is_bits64 { 63 } else { 31 };
+        if count < out.len {
+            out[count] = Fact {owner: 0, index: item_b, const_hi: hi, ..};
+            count++;
+        }
+        if user_b != 0 && count < out.len {
+            out[count] = Fact {owner: 0, index: user_b, const_hi: hi, ..};
+            count++;
+        }
+        return;
+    }
+    // Verify the cursor carry only transitions via `rest_b`.
+    let carries = m.loopCarries(loop_id);
+    var carry_idx: i64 = -1;
+    for carry, ci in carries {
+        if carry.iteration == cursor_iter_b { carry_idx = ci; break; }
+    }
+    if carry_idx < 0 { return; }
+    let ccarry = carries[carry_idx];
+    let s2 = m.node(stmts[2]);
+    if s2.tag != squid_check_core::Tag.bind || s2.a != ccarry.backedge || local(m, s2.b) != rest_b { return; }
+    for node, idx in m.nodes {
+        if node.tag != squid_check_core::Tag.break_ || node.a != loop_id || node.op != squid_check_core::Op.continue_ { continue; }
+        let vals = m.breakValues(idx as u32);
+        if carry_idx >= vals.len { return; }
+        let vb = local(m, vals[carry_idx]);
+        if vb != rest_b && vb != ccarry.backedge { return; }
+    }
+    // Trace `ccarry.incoming` through `.iter`, `.rev`/`.step`, to `Range.new start end`.
+    if (ccarry.incoming as i64) >= definitions.len { return; }
+    var cur = definitions[ccarry.incoming];
+    for _ in 0..4 {
+        cur = origin(m, definitions, cur);
+        if cur == 0 { return; }
+        var args: u32[4] = [0; 4];
+        var argc: i64 = 0;
+        let dname, ok = preludeDeclName(units, m, cur, args[..], argc);
+        if !ok { return; }
+        if (dname == "Range.iter" || dname == "RevRange.iter" || dname == "StepRange.iter" || dname == "Range.rev") && argc == 1 {
+            cur = args[0];
+            continue;
+        }
+        if dname == "Range.step" && argc == 2 {
+            cur = args[0];
+            continue;
+        }
+        if dname == "Range.new" && argc == 2 {
+            pushCursorIndexFact(units, m, definitions, loop_id, item_b, args[0], args[1], out, count);
+            if user_b != 0 {
+                pushCursorIndexFact(units, m, definitions, loop_id, user_b, args[0], args[1], out, count);
+            }
+            return;
+        }
+        return;
+    }
+}
+
 fn collectForeverLoopFacts(
     units: const Module[:],
     m: const Module&,
@@ -2876,6 +3053,9 @@ fn collectForeverLoopFacts(
 ) {
     let loop_ = m.loopInfo(loop_id);
     if loop_.kind != squid_check_core::LoopKind.forever { return; }
+    if !for_outgoing {
+        collectCursorLoopFacts(units, m, definitions, loop_id, out, count);
+    }
     var dom_buf: Fact[16] = [Fact {0, 0, ..}; 16];
     var dom_count: i64 = 0;
     collectDominatingBodyGuards(units, m, definitions, loop_.body, dom_buf[..], dom_count);

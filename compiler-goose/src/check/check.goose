@@ -2540,11 +2540,11 @@ fn tupleCallback(self_: Engine&, actual: u32, input: u32, output: u32, source: u
 fn transformTupleStorageField(self_: Engine&, op: squid_check_storage_ops::Op, field: u32, argument: u32, wrapper: squid_check_types::NominalIdentity, error_ty: u32, source: u32) -> u32, squid_error::Error {
     match op {
         zip => {
-            let view = squid_check_storage_types::info(self_.types, field);
-            if !view.present || !squid_check_storage_types::isView(view.value.kind) {
-                return storageTypeDiagnostic(self_, source, "zip expects each input to be a borrowed view");
+            let elem = squid_check_storage_types::readableElement(self_.types, field);
+            if !elem.present {
+                return storageTypeDiagnostic(self_, source, "zip expects each input to be an array or borrowed view");
             }
-            return view.value.element, squid_error::Error.none;
+            return elem.value, squid_error::Error.none;
         },
         unzip => { return self_.types.array(field); },
         map_tuple => {

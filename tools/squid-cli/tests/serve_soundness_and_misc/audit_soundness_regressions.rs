@@ -1007,8 +1007,8 @@ io main (n: U32): U32 =>
 }
 
 #[test]
-fn zip_requires_a_nonempty_tuple_of_borrowed_views() {
-    for operand in ["()", "(#[1u32], #[2u32])"] {
+fn zip_requires_a_nonempty_tuple_of_readable_containers() {
+    for operand in ["()", "(1u32, 2u32)"] {
         let source = format!(
             "io main (): U32 =>\n  let _ = zip {operand}\n  return 0u32\n"
         );

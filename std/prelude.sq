@@ -941,6 +941,76 @@ pub func U64.add_with_carry (left: U64) -> (right: U64) -> (carry_in: Bool): (U6
   let sum = partial + (if carry_in then 1u64 else 0u64)
   return (sum, partial < left or sum < partial)
 
+// Composable integer ranges and bit-set iteration cursors.
+pub type Range is data = $Range { start: U32, end: U32 }
+pub type RevRange is data = $RevRange { start: U32, cur: U32 }
+pub type StepRange is data = $StepRange { cur: U32, end: U32, stride: U32 }
+pub type BitMask32 is data = $BitMask32 U32
+pub type BitMask64 is data = $BitMask64 U64
+
+@[inline]
+pub func Range.new (start: U32) -> (end: U32): Range => $Range { start, end }
+@[inline]
+pub func Range.length (r: Range): U32 => if r.end > r.start then r.end - r.start else 0
+@[inline]
+pub func Range.is_empty (r: Range): Bool => r.start >= r.end
+@[inline]
+pub func Range.rev (r: Range): RevRange =>
+  return $RevRange { start: r.start, cur: if r.end > r.start then r.end else r.start }
+@[inline]
+pub func Range.step (r: Range) -> (stride: U32): StepRange =>
+  return $StepRange { cur: r.start, end: r.end, stride }
+@[inline]
+pub func Range.iter (r: Range): Range => r
+@[inline]
+pub func Range.next (r: Range): Maybe (U32, Range) =>
+  if r.start >= r.end:
+    return $Nothing
+  return $Some (r.start, $Range { start: r.start + 1, end: r.end })
+
+@[inline]
+pub func RevRange.iter (r: RevRange): RevRange => r
+@[inline]
+pub func RevRange.next (r: RevRange): Maybe (U32, RevRange) =>
+  if r.cur <= r.start:
+    return $Nothing
+  let next = r.cur - 1
+  return $Some (next, $RevRange { start: r.start, cur: next })
+
+@[inline]
+pub func StepRange.iter (r: StepRange): StepRange => r
+@[inline]
+pub func StepRange.next (r: StepRange): Maybe (U32, StepRange) =>
+  if r.stride == 0 or r.cur >= r.end:
+    return $Nothing
+  let rem = r.end - r.cur
+  let next = if rem <= r.stride then r.end else r.cur + r.stride
+  return $Some (r.cur, $StepRange { cur: next, end: r.end, stride: r.stride })
+
+@[inline]
+pub func U32.ones (mask: U32): BitMask32 => $BitMask32 mask
+@[inline]
+pub func BitMask32.iter (m: BitMask32): BitMask32 => m
+@[inline]
+pub func BitMask32.next (m: BitMask32): Maybe (U32, BitMask32) =>
+  let $BitMask32 mask = m
+  if mask == 0:
+    return $Nothing
+  let bit = U32.trailing_zeros mask
+  return $Some (bit, $BitMask32 (mask & (mask - 1)))
+
+@[inline]
+pub func U64.ones (mask: U64): BitMask64 => $BitMask64 mask
+@[inline]
+pub func BitMask64.iter (m: BitMask64): BitMask64 => m
+@[inline]
+pub func BitMask64.next (m: BitMask64): Maybe (U32, BitMask64) =>
+  let $BitMask64 mask = m
+  if mask == 0u64:
+    return $Nothing
+  let bit = U64.trailing_zeros mask
+  return $Some (bit, $BitMask64 (mask & (mask - 1u64)))
+
 // RFC 3629 strict UTF-8 validation over byte slices and owned byte arrays.
 func utf8_view_valid (raw: &[U8]): Bool =>
   let n = raw.length

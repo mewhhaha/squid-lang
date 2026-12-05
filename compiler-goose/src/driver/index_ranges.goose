@@ -230,6 +230,9 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             while fi > 0 && budget > 0 {
                 fi--;
                 let bound = facts[fi];
+                if bound.index == binding && bound.const_hi < 0xffffffffffffffff {
+                    value = constrainInterval(value, Interval {0, bound.const_hi}, squid_check_core::Op.less_equal);
+                }
                 if bound.index == binding && bound.loop_end != 0 {
                     let end = numberRangeImpl(units, m, definitions, bound.loop_end, facts[..fi], substitutions, budget);
                     if bound.upper_only {

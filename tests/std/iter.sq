@@ -114,3 +114,85 @@ test "cursor traversal, pair transformation, and reducer products compose":
   let (size, smallest) = iter.range 0 0 |> iter.reduce (fold.both (fold.count (), fold.min ()))
   use test.eq "empty count" 0u32 size
   use test.is_nothing "empty minimum" smallest
+
+func build_compress_lut (): #[U64] =>
+  let out: #[U64] = Array.with_capacity 256
+  for mask in 0..256:
+    let word = 0u64
+    let shift = 0u32
+    for bit in 0..8:
+      if (mask & (1 << bit)) != 0:
+        word := self | (bit.to_u64 << shift.to_u64)
+        shift := self + 8
+    out := self.push word
+  return out
+
+const COMPRESS_LUT: #[U64] = #run (build_compress_lut ())
+
+func build_match_table (): #[U32] =>
+  let tbl: #[U32] = #[0u32, 0u32, 0u32, 0u32]
+  for i in 0..4:
+    let v = case i of
+      0 => 10u32
+      1 => 20u32
+      2 => 30u32
+      _ => 40u32
+    tbl[i] := v
+  return tbl
+
+const MATCH_LUT: #[U32] = #run (build_match_table ())
+
+@[test.suite]
+test "composable ranges, bit masks, and cursor index proofs":
+  // (start..end).rev with proven indexing
+  let xs = #[10u32, 20u32, 30u32, 40u32]
+  let rev_acc = 0u32
+  for i in (0..xs.length).rev:
+    rev_acc := self * 100 + xs[i]
+  use test.eq "rev range indexed" 40302010u32 rev_acc
+
+  // (start..end).step with proven indexing
+  let step_acc = 0u32
+  for i in (0..xs.length).step 2:
+    step_acc := self + xs[i]
+  use test.eq "step range indexed" 40u32 step_acc
+
+  // stride 0 and empty ranges terminate cleanly
+  let zero_count = 0u32
+  for _ in (0..10).step 0:
+    zero_count := self + 1
+  use test.eq "zero stride empty" 0u32 zero_count
+  let empty_rev = 0u32
+  for _ in (5..3).rev:
+    empty_rev := self + 1
+  use test.eq "inverted rev empty" 0u32 empty_rev
+
+  // BitMask32 and BitMask64 .ones with proven indexing into 32/64-element arrays
+  let lut32 = @array.generate 32 (func i => i + 1)
+  let mask32 = 0xa5u32
+  let bits32_sum = 0u32
+  for bit in mask32.ones:
+    bits32_sum := self + lut32[bit]
+  use test.eq "u32 ones proven index" (1 + 3 + 6 + 8) bits32_sum
+
+  let lut64 = @array.generate 64 (func i => i)
+  let mask64 = (1u64 << 63u64) | (1u64 << 32u64) | (1u64 << 1u64)
+  let bits64_sum = 0u32
+  for bit in mask64.ones:
+    bits64_sum := self + lut64[bit]
+  use test.eq "u64 ones proven index" (63 + 32 + 1) bits64_sum
+
+  // iter.range_rev and polymorphic zero-alloc iter.zip
+  let rev_push = iter.range_rev 1 5 |> iter.fold (func acc -> x => acc * 10 + x) 0u32
+  use test.eq "iter.range_rev" 4321u32 rev_push
+
+  let ys = #[1u32, 2u32, 3u32]
+  let zip_push = iter.zip xs (&ys[0..ys.length]) |> iter.fold (func acc -> (a, b) => acc + a * b) 0u32
+  use test.eq "iter.zip mixed" 140u32 zip_push
+
+  // #run compile-time loop/match/push/update lookup tables
+  use test.eq "run lut len" 256u32 COMPRESS_LUT.length
+  use test.eq "run lut 0" 0u64 (COMPRESS_LUT.at 0)
+  use test.eq "run lut 0x16" 0x00000000_00040201u64 (COMPRESS_LUT.at 0x16)
+  use test.eq "run lut 0xff" 0x07060504_03020100u64 (COMPRESS_LUT.at 0xff)
+  use test.eq "run match lut" 100u32 (MATCH_LUT.at 0 + MATCH_LUT.at 1 + MATCH_LUT.at 2 + MATCH_LUT.at 3)

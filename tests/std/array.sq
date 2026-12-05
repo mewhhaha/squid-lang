@@ -126,6 +126,18 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
     for i in 0 .. xs.length:
       sum_trans := self + ys[i]
   use test.eq "transitive length inequality" 15 sum_trans
+
+  // Zero-alloc fused zip and search combinators
+  use test.holds "zip_all true" (array.zip_all (func a -> b => a == b * 10) xs ys)
+  use test.holds "zip_all false" (not (array.zip_all (func a -> b => a == b) xs ys))
+  use test.holds "zip_any true" (array.zip_any (func a -> b => a + b == 33) xs (&ys[0..ys.length]))
+  use test.holds "zip_any false" (not (array.zip_any (func a -> b => a == b) xs ys))
+  use test.eq "zip_fold dot" 550 (array.zip_fold (func acc -> a -> b => acc + a * b) 0 xs ys)
+  use test.eq "count > 20" 3 (array.count (func v => v > 20) xs)
+  use test.eq "find > 25" ($Some 30) (array.find (func v => v > 25) (&xs[0..xs.length]))
+  use test.is_nothing "find > 99" (array.find (func v => v > 99) xs)
+  use test.eq "position 40" ($Some 3) (array.position (func v => v == 40) xs)
+  use test.is_nothing "position missing" (array.position (func v => v == 99) xs)
   return ()
 
 io test_view_and_proofs (): test.Report => test.run view_and_proof_checks

@@ -72,6 +72,24 @@ pub func range (start: U32)
         break
     return state
 
+/// Push every `U32` in `[start, end)` in reverse order (`end - 1` down to `start`).
+@[inline]
+pub func range_rev (start: U32)
+  -> (end: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    let cur = end
+    for ever:
+      if cur <= start:
+        break
+      cur := self - 1
+      use next <- step state.value cur
+      state := next
+      if not state.more:
+        break
+    return state
+
 /// Push `start, start + stride, ...` while `< end`. A zero stride produces no items.
 @[inline]
 pub func range_step (start: U32)
@@ -205,6 +223,22 @@ pub func zip_views (left: &[a])
           state := next
           if not state.more:
             break
+    return state
+
+/// Push paired elements `(left[i], right[i])` across any readable arrays or views
+/// up to `min left.length right.length` without allocating.
+@[inline]
+pub func zip left
+  -> right
+  -> (step: own acc -> ((a, b) -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    let n = if left.length < right.length then left.length else right.length
+    for i in 0..n:
+      use next <- step state.value (left.at i, right.at i)
+      state := next
+      if not state.more:
+        break
     return state
 
 // ---------------------------------------------------------------------------

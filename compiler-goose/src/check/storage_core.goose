@@ -212,10 +212,10 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
             let item_types = m.types.list(squid_check_types::List{start:items.a,len:items.b});
             let sources = m.types.list(squid_check_types::List{start:input_shape.a,len:input_shape.b});
             for source, index in sources {
-                let view = squid_check_storage_types::info(m.types, source);
-                if !view.present || !squid_check_storage_types::isView(view.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
+                let elem = squid_check_storage_types::readableElement(m.types, source);
+                if !elem.present { return Contract {..}, squid_error::Error.invalid_artifact; }
                 var budget: i64 = 512;
-                let equal, error = equalStorageType(m.types, view.value.element, item_types[index], budget, 0);
+                let equal, error = equalStorageType(m.types, elem.value, item_types[index], budget, 0);
                 if error != squid_error::Error.none { return Contract {..}, error; }
                 if !equal { return Contract {..}, squid_error::Error.invalid_artifact; }
             }

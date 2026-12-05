@@ -27,7 +27,11 @@ struct Stage {
     aggregates: squid_support_pooled_buffer::Buffer<StageAggregate> = squid_support_pooled_buffer::Buffer<StageAggregate>{..},
     bindings: squid_support_pooled_buffer::Buffer<StageBinding> = squid_support_pooled_buffer::Buffer<StageBinding>{..},
     functions: squid_support_pooled_buffer::Buffer<StageFunction> = squid_support_pooled_buffer::Buffer<StageFunction>{..},
-    remaining: i64 = 65536,
+    remaining: i64 = 262144,
+    break_target: u32 = 0,
+    break_continue: bool = false,
+    break_values_start: u32 = 0,
+    break_values_len: u32 = 0,
     failure: Chars = "",
     failure_buf: u8[256] = [0; 256],
     failure_len: i64 = 0,
@@ -1055,6 +1059,20 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             return stageFunction(s, StageFunction {m.unit, id, start, captures.len as u32, false});
         },
         apply => {
+            let fn_node = m.node(n.a);
+            if fn_node.tag == squid_check_core::Tag.project {
+                let recv = evaluateStage(g, f, s, m, fn_node.a, frame, depth + 1);
+                if s.failure.len != 0 || recv.returning_to != 0 { return recv; }
+                let ident, has_id = stageReceiverIdentity(s, recv);
+                if has_id {
+                    let target, has_t = g.dispatchTarget(m, ident, m.projection(fn_node.b).field, squid_check_types::Operator.none);
+                    if has_t {
+                        let arg = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
+                        if s.failure.len != 0 || arg.returning_to != 0 { return arg; }
+                        return callStageTarget(g, f, s, m, target, recv, true, arg, depth + 1);
+                    }
+                }
+            }
             let callee = evaluateStage(g, f, s, m, n.a, frame, depth + 1);
             if s.failure.len != 0 || callee.returning_to != 0 { return callee; }
             let arg = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
@@ -1129,15 +1147,38 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 let name = g.types.fieldName(spelling.value);
                 for at in 0..(a.len as i64) { if s.parts.items[a.start + at].name == name { return s.parts.items[a.start + at].value; } }
             }
+            let ident, has_id = stageReceiverIdentity(s, value);
+            if has_id {
+                let target, has_t = g.dispatchTarget(m, ident, m.projection(n.b).field, squid_check_types::Operator.none);
+                if has_t {
+                    return callStageTarget(g, f, s, m, target, value, false, StageValue {}, depth + 1);
+                }
+            }
             return stopStage(s, "#run field missing from the selected value");
         },
         array_op, storage => {
             var operation = squid_backend_collection_ops::Op.get;
+            var storage_op = squid_check_storage_ops::Op.read;
+            var is_storage = false;
             if n.tag == squid_check_core::Tag.array_op { operation = m.arrayOperation(id); }
             else {
-                let storage, error = squid_check_storage_ops::opFromCode(n.c);
-                if error != squid_error::Error.none || (storage != squid_check_storage_ops::Op.read && storage != squid_check_storage_ops::Op.length) { return stopStage(s, "#run requires a read-only collection operation"); }
-                if storage == squid_check_storage_ops::Op.length { operation = squid_backend_collection_ops::Op.length; }
+                let st, error = squid_check_storage_ops::opFromCode(n.c);
+                if error != squid_error::Error.none { return stopStage(s, "#run requires a supported collection operation"); }
+                storage_op = st;
+                is_storage = true;
+                if st == squid_check_storage_ops::Op.with_capacity {
+                    let cap = evaluateStage(g, f, s, m, m.children(id)[0], frame, depth + 1);
+                    if s.failure.len != 0 || cap.returning_to != 0 { return cap; }
+                    let idx = s.aggregates.items.len as u32;
+                    squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, s.parts.items.len as u32, 0, 0, 0, 0}, aggregate_runs);
+                    return StageValue {idx, stage_aggregate, 0};
+                }
+                if st == squid_check_storage_ops::Op.copy {
+                    return evaluateStage(g, f, s, m, m.children(id)[0], frame, depth + 1);
+                }
+                if st == squid_check_storage_ops::Op.length { operation = squid_backend_collection_ops::Op.length; }
+                else if st == squid_check_storage_ops::Op.push { operation = squid_backend_collection_ops::Op.append; }
+                else if st != squid_check_storage_ops::Op.read { return stopStage(s, "#run requires a supported collection operation"); }
             }
             let children = m.children(id);
             let value = evaluateStage(g, f, s, m, children[0], frame, depth + 1);
@@ -1164,6 +1205,35 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             if value.ty != stage_aggregate || s.aggregates.items[value.bits].kind != squid_check_core::Tag.array { return stopStage(s, "#run requires an array"); }
             let a = s.aggregates.items[value.bits];
             if operation == squid_backend_collection_ops::Op.length { return StageValue {a.len, squid_check_types::u32_type, 0}; }
+            if operation == squid_backend_collection_ops::Op.append {
+                let item = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
+                if s.failure.len != 0 || item.returning_to != 0 { return item; }
+                if a.tag != 0 { return stopStage(s, "#run cannot push to build input snapshot"); }
+                if (a.len as i64) + 1 > s.remaining { return stopStage(s, "#run exceeded its evaluation budget"); }
+                s.remaining -= (a.len as i64) + 1;
+                let start = s.parts.items.len as u32;
+                for at in 0..(a.len as i64) { squid_support_pooled_buffer::push(s.parts, s.parts.items[a.start + at], part_runs); }
+                squid_support_pooled_buffer::push(s.parts, StagePart { 0, item }, part_runs);
+                let index = s.aggregates.items.len as u32;
+                squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, start, a.len + 1, 0, 0, 0}, aggregate_runs);
+                return StageValue {index, stage_aggregate, 0};
+            }
+            if operation == squid_backend_collection_ops::Op.set {
+                let index = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
+                if s.failure.len != 0 || index.returning_to != 0 { return index; }
+                let item = evaluateStage(g, f, s, m, children[2], frame, depth + 1);
+                if s.failure.len != 0 || item.returning_to != 0 { return item; }
+                if index.bits >= a.len { return stopStage(s, "#run array index out of bounds"); }
+                if a.tag != 0 { return stopStage(s, "#run cannot mutate build input snapshot"); }
+                if (a.len as i64) > s.remaining { return stopStage(s, "#run exceeded its evaluation budget"); }
+                s.remaining -= a.len as i64;
+                let start = s.parts.items.len as u32;
+                for at in 0..(a.len as i64) { squid_support_pooled_buffer::push(s.parts, s.parts.items[a.start + at], part_runs); }
+                s.parts.items[start + index.bits].value = item;
+                let agg_idx = s.aggregates.items.len as u32;
+                squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, start, a.len, 0, 0, 0}, aggregate_runs);
+                return StageValue {agg_idx, stage_aggregate, 0};
+            }
             if operation != squid_backend_collection_ops::Op.get { return stopStage(s, "#run does not support this collection operation"); }
             let index = evaluateStage(g, f, s, m, children[1], frame, depth + 1);
             if s.failure.len != 0 || index.returning_to != 0 { return index; }
@@ -1239,6 +1309,235 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             return result;
         },
         comptime_meta => { return evalComptimeMetaStage(g, f, s, m, id, frame, depth); },
+        update => {
+            let uinfo = m.updateInfo(id);
+            let sels = m.updateSelectors(id);
+            if sels.len != 1 { return stopStage(s, "#run supports single-step array or field updates"); }
+            let root_val = evaluateStage(g, f, s, m, uinfo.root, frame, depth + 1);
+            if s.failure.len != 0 || root_val.returning_to != 0 { return root_val; }
+            if root_val.ty != stage_aggregate { return stopStage(s, "#run update requires an aggregate"); }
+            let agg = s.aggregates.items[root_val.bits];
+            let step = sels[0];
+            if step.kind == squid_check_core::UpdateKind.index {
+                if agg.kind != squid_check_core::Tag.array || agg.tag != 0 { return stopStage(s, "#run index update requires a mutable array"); }
+                let idx_val = evaluateStage(g, f, s, m, step.index, frame, depth + 1);
+                if s.failure.len != 0 || idx_val.returning_to != 0 { return idx_val; }
+                if idx_val.bits >= agg.len { return stopStage(s, "#run array index out of bounds"); }
+                let old_elem = s.parts.items[agg.start + idx_val.bits].value;
+                let bmark = s.bindings.items.len;
+                if uinfo.self_binding != 0 {
+                    squid_support_pooled_buffer::push(s.bindings, StageBinding { uinfo.self_binding, old_elem }, binding_runs);
+                }
+                let new_val = evaluateStage(g, f, s, m, uinfo.value, frame, depth + 1);
+                squid_support_pooled_buffer::resize(s.bindings, bmark);
+                if s.failure.len != 0 || new_val.returning_to != 0 { return new_val; }
+                if (agg.len as i64) > s.remaining { return stopStage(s, "#run exceeded its evaluation budget"); }
+                s.remaining -= agg.len as i64;
+                let start = s.parts.items.len as u32;
+                for at in 0..(agg.len as i64) { squid_support_pooled_buffer::push(s.parts, s.parts.items[agg.start + at], part_runs); }
+                s.parts.items[start + idx_val.bits].value = new_val;
+                let agg_idx = s.aggregates.items.len as u32;
+                squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, start, agg.len, 0, 0, 0}, aggregate_runs);
+                return StageValue {agg_idx, stage_aggregate, 0};
+            }
+            if step.kind == squid_check_core::UpdateKind.field {
+                let sp = m.fieldSpelling(m.projection(step.projection).field);
+                if !sp.present || agg.kind != squid_check_core::Tag.record { return stopStage(s, "#run field update requires a record"); }
+                let fname = g.types.fieldName(sp.value);
+                var pos: i64 = -1;
+                for at in 0..(agg.len as i64) {
+                    if s.parts.items[agg.start + at].name == fname { pos = at; break; }
+                }
+                if pos < 0 { return stopStage(s, "#run update field missing"); }
+                let bmark = s.bindings.items.len;
+                if uinfo.self_binding != 0 {
+                    squid_support_pooled_buffer::push(s.bindings, StageBinding { uinfo.self_binding, s.parts.items[agg.start + pos].value }, binding_runs);
+                }
+                let new_val = evaluateStage(g, f, s, m, uinfo.value, frame, depth + 1);
+                squid_support_pooled_buffer::resize(s.bindings, bmark);
+                if s.failure.len != 0 || new_val.returning_to != 0 { return new_val; }
+                let start = s.parts.items.len as u32;
+                for at in 0..(agg.len as i64) { squid_support_pooled_buffer::push(s.parts, s.parts.items[agg.start + at], part_runs); }
+                s.parts.items[start + pos].value = new_val;
+                let agg_idx = s.aggregates.items.len as u32;
+                squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.record, start, agg.len, agg.tag, agg.nom_unit, agg.nom_decl}, aggregate_runs);
+                return StageValue {agg_idx, stage_aggregate, 0};
+            }
+            return stopStage(s, "#run does not support this update kind");
+        },
+        break_ => {
+            let bvals = m.breakValues(id);
+            let start = s.parts.items.len as u32;
+            for bv in bvals {
+                let val, ok = stageBinding(s, frame, bv);
+                if !ok { return stopStage(s, "#run break value missing"); }
+                squid_support_pooled_buffer::push(s.parts, StagePart { bv, val }, part_runs);
+            }
+            s.break_target = n.a;
+            s.break_continue = n.op == squid_check_core::Op.continue_;
+            s.break_values_start = start;
+            s.break_values_len = bvals.len as u32;
+            return StageValue { 0, squid_check_types::unit, 0xfffffffe, 0 };
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            let carries = m.loopCarries(id);
+            let c_start = s.parts.items.len as u32;
+            for carry in carries {
+                let init_v, ok = stageBinding(s, frame, carry.incoming);
+                if !ok { return stopStage(s, "#run loop carry incoming binding missing"); }
+                squid_support_pooled_buffer::push(s.parts, StagePart { carry.incoming, init_v }, part_runs);
+            }
+            var range_cur: u32 = 0;
+            var range_end: u32 = 0;
+            var arr_agg = StageAggregate { squid_check_core::Tag.invalid, 0, 0, 0, 0, 0 };
+            if info.kind == squid_check_core::LoopKind.range {
+                let fv = evaluateStage(g, f, s, m, info.first, frame, depth + 1);
+                if s.failure.len != 0 || fv.returning_to != 0 { return fv; }
+                let ev = evaluateStage(g, f, s, m, info.end, frame, depth + 1);
+                if s.failure.len != 0 || ev.returning_to != 0 { return ev; }
+                range_cur = fv.bits;
+                range_end = ev.bits;
+            } else if info.kind == squid_check_core::LoopKind.array {
+                let av = evaluateStage(g, f, s, m, info.first, frame, depth + 1);
+                if s.failure.len != 0 || av.returning_to != 0 { return av; }
+                if av.ty != stage_aggregate || s.aggregates.items[av.bits].kind != squid_check_core::Tag.array {
+                    return stopStage(s, "#run loop source must be an array");
+                }
+                arr_agg = s.aggregates.items[av.bits];
+                range_cur = 0;
+                range_end = arr_agg.len;
+            }
+            var broke = false;
+            while true {
+                if info.kind != squid_check_core::LoopKind.forever && range_cur >= range_end { break; }
+                if s.remaining <= 0 { return stopStage(s, "#run exceeded its evaluation budget"); }
+                s.remaining -= 1;
+                let bmark = s.bindings.items.len;
+                for carry, ci in carries {
+                    squid_support_pooled_buffer::push(s.bindings, StageBinding { carry.iteration, s.parts.items[c_start + ci].value }, binding_runs);
+                }
+                if info.pattern != 0 {
+                    var item = StageValue { range_cur, squid_check_types::u32_type, 0 };
+                    if info.kind == squid_check_core::LoopKind.array {
+                        if arr_agg.tag != 0 {
+                            let bytes, found = squid_backend_native_assets::readBuildInput(g.build_inputs, arr_agg.tag);
+                            if !found { squid_support_pooled_buffer::resize(s.bindings, bmark); return stopStage(s, "#run input snapshot missing"); }
+                            item = StageValue { bytes[range_cur] as u32, squid_check_types::u32_type, 0 };
+                        } else {
+                            item = s.parts.items[arr_agg.start + range_cur].value;
+                        }
+                    }
+                    if !bindStagePattern(g, s, m, info.pattern, item, 0) {
+                        squid_support_pooled_buffer::resize(s.bindings, bmark);
+                        return stopStage(s, "#run loop pattern did not match");
+                    }
+                }
+                let step_v = evaluateStage(g, f, s, m, info.body, frame, depth + 1);
+                if s.failure.len != 0 {
+                    squid_support_pooled_buffer::resize(s.bindings, bmark);
+                    return step_v;
+                }
+                if step_v.returning_to == 0xfffffffe {
+                    if s.break_target != id {
+                        squid_support_pooled_buffer::resize(s.bindings, bmark);
+                        return step_v;
+                    }
+                    let is_cont = s.break_continue;
+                    let bv_start = s.break_values_start;
+                    let bv_len = s.break_values_len;
+                    s.break_target = 0;
+                    s.break_continue = false;
+                    for carry, ci in carries {
+                        if (ci as u32) < bv_len {
+                            s.parts.items[c_start + ci].value = s.parts.items[bv_start + ci].value;
+                        }
+                    }
+                    squid_support_pooled_buffer::resize(s.bindings, bmark);
+                    if !is_cont { broke = true; break; }
+                    if info.kind != squid_check_core::LoopKind.forever { range_cur += 1; }
+                    continue;
+                }
+                if step_v.returning_to != 0 {
+                    squid_support_pooled_buffer::resize(s.bindings, bmark);
+                    return step_v;
+                }
+                for carry, ci in carries {
+                    let next_v, ok = stageBinding(s, frame, carry.backedge);
+                    if ok { s.parts.items[c_start + ci].value = next_v; }
+                }
+                squid_support_pooled_buffer::resize(s.bindings, bmark);
+                if info.kind != squid_check_core::LoopKind.forever { range_cur += 1; }
+            }
+            for carry, ci in carries {
+                if carry.outgoing != 0 {
+                    squid_support_pooled_buffer::push(s.bindings, StageBinding { carry.outgoing, s.parts.items[c_start + ci].value }, binding_runs);
+                }
+            }
+            return StageValue {};
+        },
+        match_ => {
+            let info = m.matchInfo(id);
+            let inputs = m.matchInputs(id);
+            if inputs.len > 16 { return stopStage(s, "#run match has too many inputs"); }
+            var in_vals: StageValue[16] = [StageValue {}; 16];
+            for inp, ii in inputs {
+                let iv = evaluateStage(g, f, s, m, inp, frame, depth + 1);
+                if s.failure.len != 0 || iv.returning_to != 0 { return iv; }
+                in_vals[ii] = iv;
+            }
+            let arms = m.matchArms(id);
+            for arm, arm_index in arms {
+                let rows = m.armRows(arm);
+                for row in rows {
+                    let pats = m.rowPatterns(row);
+                    if pats.len != inputs.len { continue; }
+                    let bmark = s.bindings.items.len;
+                    var matched = true;
+                    for pat, pi in pats {
+                        if !bindStagePattern(g, s, m, pat, in_vals[pi], 0) { matched = false; break; }
+                    }
+                    if matched && arm.guard_ != 0 {
+                        let gv = evaluateStage(g, f, s, m, arm.guard_, frame, depth + 1);
+                        if s.failure.len != 0 || gv.returning_to != 0 {
+                            squid_support_pooled_buffer::resize(s.bindings, bmark);
+                            return gv;
+                        }
+                        if gv.bits == 0 { matched = false; }
+                    }
+                    if matched {
+                        let res = evaluateStage(g, f, s, m, arm.body, frame, depth + 1);
+                        if s.failure.len != 0 || res.returning_to != 0 {
+                            squid_support_pooled_buffer::resize(s.bindings, bmark);
+                            return res;
+                        }
+                        let merges = m.branchMerges(id);
+                        var mvals: StageValue[16] = [StageValue {}; 16];
+                        var mhas: bool[16] = [false; 16];
+                        if merges.len != 0 && arm_index < 2 {
+                            for merge, mi in merges {
+                                if mi < 16 {
+                                    let from_b = if arm_index == 0 { merge.then_binding } else { merge.else_binding };
+                                    let mv, ok = stageBinding(s, frame, from_b);
+                                    if ok { mvals[mi] = mv; mhas[mi] = true; }
+                                }
+                            }
+                        }
+                        squid_support_pooled_buffer::resize(s.bindings, bmark);
+                        if merges.len != 0 && arm_index < 2 {
+                            for merge, mi in merges {
+                                if mi < 16 && mhas[mi] {
+                                    squid_support_pooled_buffer::push(s.bindings, StageBinding { merge.result, mvals[mi] }, binding_runs);
+                                }
+                            }
+                        }
+                        return if info.statement { StageValue {} } else { res };
+                    }
+                    squid_support_pooled_buffer::resize(s.bindings, bmark);
+                }
+            }
+            return stopStage(s, "#run match arm did not match");
+        },
         panic => {
             let msg = m.panicMessage(id);
             if msg.len != 0 { return stopStagePanic(s, msg); }

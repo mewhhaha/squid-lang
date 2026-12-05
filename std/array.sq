@@ -176,3 +176,57 @@ pub func all predicate -> values =>
     if not accepted:
       return false
   return true
+
+// Zero-allocation fused zip and search combinators over any readable array or view.
+@[inline]
+pub func zip_all predicate -> left -> right =>
+  let n = min left.length right.length
+  for index in 0..n:
+    use accepted <- predicate (left.at index) (right.at index)
+    if not accepted:
+      return false
+  return true
+
+@[inline]
+pub func zip_any predicate -> left -> right =>
+  let n = min left.length right.length
+  for index in 0..n:
+    use found <- predicate (left.at index) (right.at index)
+    if found:
+      return true
+  return false
+
+@[inline]
+pub func zip_fold reduce -> initial -> left -> right =>
+  let state = initial
+  let n = min left.length right.length
+  for index in 0..n:
+    use next <- reduce state (left.at index) (right.at index)
+    state := next
+  return state
+
+@[inline]
+pub func count predicate -> values : U32 =>
+  let total: U32 = 0
+  for index in 0..values.length:
+    use matched <- predicate (values.at index)
+    if matched:
+      total := self + 1
+  return total
+
+@[inline]
+pub func find predicate -> values =>
+  for index in 0..values.length:
+    let value = values.at index
+    use matched <- predicate value
+    if matched:
+      return $Some value
+  return $Nothing
+
+@[inline]
+pub func position predicate -> values : Maybe U32 =>
+  for index in 0..values.length:
+    use matched <- predicate (values.at index)
+    if matched:
+      return $Some index
+  return $Nothing

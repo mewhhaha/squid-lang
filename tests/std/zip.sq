@@ -82,3 +82,24 @@ test "a refutable zip pattern carries the accumulator across skipped rows":
       continue
     total := self + score
   use test.eq "only matching rows before the shortest view ends" 14u32 total
+
+@[test.suite]
+test "zip accepts owned arrays and mixed arrays/views directly":
+  let a = #[10u32, 20u32, 30u32, 40u32]
+  let b = #[1u32, 2u32, 3u32]
+  let total = 0u32
+  for (x, y) in zip (a, b):
+    total := self + x * y
+  use test.eq "zip two owned arrays" 140u32 total
+
+  let sub = &a[1..4]
+  let mixed = 0u32
+  for (x, y) in zip (sub, b):
+    mixed := self + x + y
+  use test.eq "zip view and owned array" 96u32 mixed
+
+  let together = zip (a, b)
+  let $Some ((first_a, first_b), _) = together.iter.next else:
+    @panic "expected zipped array item"
+  use test.eq "zip array cursor first_a" 10u32 first_a
+  use test.eq "zip array cursor first_b" 1u32 first_b
