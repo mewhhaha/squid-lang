@@ -12,7 +12,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
 | Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. In the inflater repeat they used 40.0–42.4% less CPU than stock Git. | By median, Squid used 1.2–2.3% more CPU, took 1.0–1.9% longer, and used 24–128 KiB more peak RSS than the strongest matched Rust. In the preceding startup-page repeat, Squid's lowest peak RSS led by 12 KiB on one small-pack placement. [Inflater repeat](#comparing-streaming-inflate-providers) · [Startup page repeat](#reclaiming-file-pages-faulted-during-startup) |
-| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. In the latest count sweep, the 192 KiB mapped reader used 16.4–23.2% less dense-log CPU than matched Rust. | In the latest 21-round repeats, the best Squid builds used 1.9–3.8% more dense-source CPU and tied at 256 KiB peak RSS. Sparse-log CPU ranged from 6.5% lower to 1.8% higher. Peak RSS tied in the latest sweep and was 128 KiB higher in the preceding repeat. The separate filename repeat left Squid 0.8–4.1% behind tuned Rust on paired CPU. [Latest count repeat](../ripgrep/README.md#sampling-during-the-recursive-search) · [Filename repeat](../ripgrep/README.md#bounding-filename-refill-memory) |
+| Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. In the full count sweep, the 192 KiB mapped reader used 16.4–23.2% less dense-log CPU than matched Rust. | The compiler recheck put the fastest measured Squid builds 1.2–4.1% behind on dense-source CPU, with a tie at 256 KiB peak RSS. In the full count sweep, sparse-log CPU ranged from 6.5% lower to 1.8% higher, with tied peak RSS. The separate filename repeat left Squid 0.8–4.1% behind tuned Rust on paired CPU. [Compiler recheck](../ripgrep/README.md#rechecking-the-scoped-scanner-after-the-compiler-simd-changes) · [Full count sweep](../ripgrep/README.md#sampling-during-the-recursive-search) · [Filename repeat](../ripgrep/README.md#bounding-filename-refill-memory) |
 | Immutable-asset HTTP | The latest repeat led stock CPU, throughput, peak RSS, and paired p99 in all six comparisons. | Squid used 0.5–5.5% more CPU than the strongest matched Rust by median. Its best throughput led in three comparisons and its lowest p99 led in four. Its lowest peak RSS tied in one comparison and was 8–16 KiB higher in the other five. Reclaiming startup pages reduced Squid's paired peak RSS by 32.3–38.5% in the preceding repeat. [Stack lookup repeat](../http-server/SNAPSHOT.md#moving-the-cold-stack-lookup-out-of-the-request-path) · [Startup page repeat](../http-server/SNAPSHOT.md#reclaiming-startup-pages-in-the-http-runner) |
 
 [Packed relocations and HTTP executable residency](../http-server/SNAPSHOT.md#packing-the-static-servers-relocations) ·
@@ -3537,6 +3537,11 @@ current compiler accepts one scalar paired with a read-only view, rejects
 two views and writes through a view, and the public CLI rejects the
 private destination export. The checked-plan decoder remains the public
 case-study implementation.
+
+Compiler revisions `65faf5b5` and `b8de3c95` both reproduced the
+accepted scalar-and-view signature and the diagnostics for the two-view
+signature and view write.
+[Pinned compiler recheck](../ripgrep/compiler-register-recheck-results.json)
 
 All **4,292** timed indexes matched Git byte for byte. The runs also
 passed **1,404** fixture and pipe comparisons and **12** native tests.

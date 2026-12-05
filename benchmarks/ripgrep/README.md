@@ -185,6 +185,32 @@ packet oracle cases and five failure-and-recovery checks.
 
 [Instruction samples, source diffs, and replay witnesses](candidate-mask-gate-results.json)
 
+#### Rechecking the scoped scanner after the compiler SIMD changes
+
+The same scoped Squid source ran through compiler revisions
+`65faf5b5` and `b8de3c95`, with the same native emitter and host
+runner. The newer Wasm was **45 bytes smaller**. Both modules emitted
+158 `v128.load` instructions and no `v128.store` instructions.
+
+At 32,224-byte windows, the newer compiler used **2.0–3.8% less**
+paired CPU on four-worker sparse source and **2.7–5.6% less** on
+sparse logs in the nine-round count repeat. Across two separate
+thirteen-round dense-source repeats and both window widths, the
+paired change ranged from **0.15% less to 1.46% more CPU**.
+
+In the dense-source repeat with the previous CPU leaders, compiled
+Squid from the new revision used **5.3–5.4% more CPU** than the
+fastest matched Rust. Including the archived Squid runners narrowed
+the gap to **1.2–4.1%**. The lowest peak RSS tied at **256 KiB**.
+The scoped runner supports count mode. The filename comparison
+still uses the separately measured runner.
+
+All **1,938** scored counts and **36** additional edge and holdout
+checks matched ripgrep. Each library also passed **13,518** packet
+oracle cases and five failure-and-recovery checks.
+
+[Two compiler builds, paired counts, and exact artifacts](compiler-register-recheck-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
