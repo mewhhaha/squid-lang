@@ -1588,7 +1588,7 @@ pub func compact_mask_u8x16 (chunk: simd.U8x16) -> (mask: U32): (simd.U8x16, U32
   let hi_idx = COMPRESS_LUT_8.at hi_mask + 0x0808_0808_0808_0808u64
   let sh_lo = if lo_cnt == 8 then lo_idx else lo_idx | (hi_idx << (lo_cnt << 3).to_u64)
   let sh_hi = if lo_cnt == 0 then hi_idx else hi_idx >> ((8 - lo_cnt) << 3).to_u64
-  return (simd.u8_shuffle chunk chunk (sh_lo, sh_hi), lo_cnt + hi_cnt)
+  return (simd.u8_swizzle chunk (sh_lo, sh_hi), lo_cnt + hi_cnt)
 
 /// Copy all bytes of `buf` that do not equal `skip` into a compact `Bytes` buffer via SIMD LUT compaction.
 pub func compact_not_byte_view (skip: U8) -> (buf: &[U8]): Bytes =>

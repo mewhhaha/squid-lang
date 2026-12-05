@@ -154,6 +154,10 @@ func byte_view_checks (): Unit ! { test.Test } =>
   let compacted = bytes.compact_not_byte_view '0' big_v
   use test.eq "compact_not_byte_view len" 114 compacted.length
   use test.eq "compact_not_byte_view no zeros" 0 (bytes.count_byte '0' compacted)
+  if compacted.length == 114:
+    use test.eq "compact_not_byte_view first" '5' compacted[0]
+    use test.eq "compact_not_byte_view byte 7" '6' compacted[7]
+    use test.eq "compact_not_byte_view last" '4' compacted[113]
 
   let grid_buf = b"abcd\r\nefgh\r\nijkl\r\n"
   let grid = bytes.ByteGrid.from_lines (&grid_buf[0..grid_buf.length])
