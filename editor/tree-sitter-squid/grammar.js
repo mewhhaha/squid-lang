@@ -58,6 +58,7 @@ export default grammar({
         $.method_call,
         $.member,
         $.byte_string_literal,
+        $.string_pattern,
         $.char_literal,
         $.text_literal,
         $.named_return_target,
@@ -501,6 +502,25 @@ export default grammar({
       ),
     byte_escape_sequence: (_) =>
       token.immediate(/\\([ntr0"\\]|x[0-9A-Fa-f]{2})/),
+    string_pattern: ($) =>
+      seq(
+        's"',
+        repeat(choice(
+          $.string_pattern_text,
+          $.string_pattern_escape,
+          $.string_capture,
+          $.escape_sequence,
+        )),
+        token.immediate('"'),
+      ),
+    string_pattern_text: (_) => token.immediate(/[^"\\{}\r\n]+/),
+    string_pattern_escape: (_) => token.immediate(choice("{{", "}}")),
+    string_capture: ($) =>
+      seq(
+        token.immediate("{"),
+        field("name", alias(token.immediate(/[a-z_][A-Za-z0-9_]*/), $.identifier)),
+        token.immediate("}"),
+      ),
     char_literal: (_) =>
       token(/'([^'\\\r\n]|\\(['"\\nrt0]|x[0-9A-Fa-f]{2}))'/),
 

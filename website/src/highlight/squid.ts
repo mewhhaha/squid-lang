@@ -31,6 +31,7 @@ const BEFORE_A_CALL = words("and break case do else if in not of or return then"
 const TOKEN = new RegExp(
   [
     /(?<comment>\/\/[^\n]*)/,
+    /(?<stringPattern>s"(?:\\.|[^"\\\n])*"?)/,
     /(?<string>b?"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])+')/,
     /(?<directive>#(?:for|if|else|fields|variants|kernel|process|run)\b)/,
     /(?<attribute>@\[)/,
@@ -57,6 +58,7 @@ const TOKEN = new RegExp(
 type Kind =
   | "comment"
   | "string"
+  | "stringPattern"
   | "directive"
   | "attribute"
   | "intrinsic"
@@ -194,7 +196,19 @@ export const squid = defineLanguage({
     tokens.forEach((token, index) => {
       let className = FIXED[token.kind];
 
-      if (token.kind === "lower") {
+      if (token.kind === "stringPattern") {
+        let start = token.start;
+        // Consume doubled braces and escapes before considering captures.
+        for (const match of token.text.matchAll(/\\.|\{\{|\}\}|\{([a-z_]\w*)\}/g)) {
+          if (match[1] === undefined) continue;
+          const capture = token.start + match.index + 1;
+          ranges.push({ start, end: capture, className: "string" });
+          start = capture + match[1].length;
+          ranges.push({ start: capture, end: start, className: "attr" });
+        }
+        ranges.push({ start, end: token.end, className: "string" });
+        return;
+      } else if (token.kind === "lower") {
         className = classifyWord(index);
       } else if (token.kind === "open" || token.kind === "attribute" || isLayout(token)) {
         brackets.push(className);

@@ -92,6 +92,12 @@
 (byte_string_literal "b\"" @string)
 (byte_string_literal "\"" @string)
 (byte_escape_sequence) @constant.character.escape
+(string_pattern "s\"" @string)
+(string_pattern "\"" @string)
+(string_pattern_text) @string
+(string_pattern_escape) @constant.character.escape
+(string_capture ["{" "}"] @punctuation.special)
+(string_capture name: (identifier) @variable)
 (char_literal) @constant.character
 (text_literal "\"" @string)
 (text_fragment) @string

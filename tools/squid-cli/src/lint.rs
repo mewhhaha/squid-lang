@@ -165,8 +165,8 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
         }
         at_line_start = false;
 
-        // Byte string literal b"..."
-        if b == b'b' && i + 1 < n && bytes[i + 1] == b'"' {
+        // Byte strings and string patterns both keep their prefix.
+        if matches!(b, b'b' | b's') && i + 1 < n && bytes[i + 1] == b'"' {
             let start = i;
             i += 2;
             while i < n && bytes[i] != b'\n' {

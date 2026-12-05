@@ -1,0 +1,12 @@
+func parse value => case value of
+  s"*{operand}" => operand
+//^^ string
+//  ^ string
+//   ^ punctuation.special
+//    ^^^^^^^ variable
+  s"{{{left}}}->{right}" => right
+//  ^^ constant.character.escape
+//     ^^^^ variable
+//            ^^ string
+//               ^^^^^ variable
+  _ => ""

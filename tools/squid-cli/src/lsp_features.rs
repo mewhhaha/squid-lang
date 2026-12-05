@@ -1365,6 +1365,38 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
         let next = tokens.get(i + 1);
 
         match tok.kind {
+            TokKind::StringLit if tok.text.starts_with("s\"") => {
+                let bytes = tok.text.as_bytes();
+                let mut pos = 2;
+                let mut literal_start = tok.start;
+                while pos < bytes.len() {
+                    if bytes[pos] == b'\\'
+                        || (matches!(bytes[pos], b'{' | b'}')
+                            && bytes.get(pos + 1) == Some(&bytes[pos]))
+                    {
+                        pos += 2;
+                        continue;
+                    }
+                    if bytes[pos] == b'{'
+                        && bytes.get(pos + 1).is_some_and(|b| b.is_ascii_lowercase() || *b == b'_')
+                    {
+                        let name_start = pos + 1;
+                        let mut end = name_start + 1;
+                        while bytes.get(end).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
+                            end += 1;
+                        }
+                        if bytes.get(end) == Some(&b'}') {
+                            raw.push((literal_start, tok.start + name_start, 12, 0));
+                            raw.push((tok.start + name_start, tok.start + end, 4, 1 | 2));
+                            literal_start = tok.start + end;
+                            pos = end + 1;
+                            continue;
+                        }
+                    }
+                    pos += 1;
+                }
+                raw.push((literal_start, tok.end, 12, 0));
+            }
             TokKind::StringLit | TokKind::CharLit => {
                 raw.push((tok.start, tok.end, 12, 0));
             }
