@@ -101,6 +101,85 @@ func regex_checks (): Unit ! { test.Test } =>
   use test.holds "reject unclosed paren" bad1
   use test.holds "reject inverted range" bad2
   use test.holds "reject leading quantifier" bad3
+
+  // Batch 5 additions: capturing groups (PikeVM), capture-template replace,
+  // counted quantifiers {m,n}, word boundaries \b/\B, inline flags (?i)(?m)(?s),
+  // String/view/split/replace_first/replace_with/FindIter APIs.
+  case regex.compile_string "(\\w+)=(\\d+)" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let $Just caps = re.captures_string "a=12 foo=345 bar=6" 0 else:
+        @panic "expected captures"
+      use test.eq "cap count" 3u32 caps.length
+      use test.eq "cap[0]" ($Just "a=12") (caps.at 0)
+      use test.eq "cap[1]" ($Just "a") (caps.at 1)
+      use test.eq "cap[2]" ($Just "12") (caps.at 2)
+      use test.eq_string "replace_all_captures" "[12:a] [345:foo] [6:bar]" (re.replace_all_captures_string "[$2:$1]" "a=12 foo=345 bar=6")
+      use test.eq_string "replace_first_string" "X foo=345 bar=6" (re.replace_first_string "X" "a=12 foo=345 bar=6")
+      let all_caps = re.captures_all b"a=1 b=22"
+      use test.eq "captures_all count" 2u32 all_caps.length
+
+  // Counted quantifiers {m}, {m,}, {m,n} and lazy {m,n}?
+  case regex.compile_string "\\b\\d{2,4}\\b" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.eq "counted quantifier + word boundary" 3u32 (re.count_string "1 22 333 44444 5555")
+      use test.holds_not "word boundary rejects embedded" (re.is_match_string "a123b")
+
+  case regex.compile_string "a{2,4}?" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.eq "lazy counted quantifier" ($Just (0u32, 2u32)) (re.find_string "aaaaa" 0)
+
+  // Inline flags (?i), (?m), (?s) and scoped (?i:...)
+  case regex.compile_string "(?i)hello" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.holds "case-insensitive literal" (re.is_match_string "HeLLo")
+
+  case regex.compile_string "(?i:[a-c]+)Z" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.holds "scoped (?i:...) matches upper class + exact Z" (re.is_match_string "AbCZ")
+      use test.holds_not "scoped (?i:...) restores case for Z" (re.is_match_string "AbCz")
+
+  case regex.compile_string "(?m)^line\\d+$" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.eq "multiline anchors" 3u32 (re.count_string "line1\nline2\nline3")
+
+  case regex.compile_string "(?s)a.+b" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.holds "dotall crosses newline" (re.is_match_string "a\n\nb")
+
+  // split_string, replace_with, find_view, FindIter
+  case regex.compile_string "[,;\\s]+" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      use test.eq "split_string" #["one", "two", "three", "four"] (re.split_string "one, two;  three\tfour")
+      let hv = b"a,b;c"
+      use test.holds "is_match_view" (re.is_match_view (&hv[..]))
+
+  case regex.compile_string "\\d+" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let doubled = regex.replace_with re (func m =>
+        let out: #[U8] = Array.extend_view (Array.with_capacity (m.length + 2)) b"["
+        out := Array.extend_view self m
+        return out.push ']') b"x=10 y=20"
+      use test.eq_bytes "replace_with" b"x=[10] y=[20]" doubled
+      let spans: #[(U32, U32)] = #[sp | sp <- regex.find_iter re b"10 20 30"]
+      use test.eq "FindIter spans" #[(0u32, 2u32), (3u32, 5u32), (6u32, 8u32)] spans
   return ()
 
 io test_regex (): test.Report => test.run regex_checks

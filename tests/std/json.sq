@@ -1,6 +1,9 @@
+import { JsonEncode } from "std/json"
 import * as json from "std/json"
 import * as test from "std/test"
 import * as text from "std/text"
+
+type Config is data = $Config { host: String, port: U32, tls: Bool, tags: #[String] }
 
 func json_checks (): Unit ! { test.Test } =>
   let sample = "{\"name\":\"Squid\\n\\u0041\\uD83D\\uDE80\",\"ok\":true,\"none\":null,\"nums\":[-42,0,3.25],\"nested\":{\"a\":[1,2]}}"
@@ -85,6 +88,54 @@ func json_checks (): Unit ! { test.Test } =>
   use test.holds "reject trailing tokens" bad2
   use test.holds "reject unpaired surrogate" bad3
   use test.holds "reject leading zero number" bad4
+
+  // Lossless 64-bit integer round-trip beyond 2^53 (9007199254740993)
+  let big_int_json = "{\"id\":9007199254740993,\"min\":-9223372036854775808,\"flt\":1.5}"
+  case json.parse_string big_int_json of
+    $Err msg =>
+      use test.holds msg false
+    $Ok doc =>
+      let r = json.root doc
+      let $Just id_node = json.object_get_string doc r "id" else:
+        @panic "missing id"
+      use test.eq "lossless i64 > 2^53" ($Just 9007199254740993i64) (json.as_i64_exact doc id_node)
+      let $Just min_node = json.object_get_string doc r "min" else:
+        @panic "missing min"
+      use test.eq "lossless i64 MIN" ($Just (-9223372036854775807i64 - 1i64)) (json.as_i64_exact doc min_node)
+      let $Just flt_node = json.object_get_string doc r "flt" else:
+        @panic "missing flt"
+      use test.is_nothing "as_i64_exact rejects float" (json.as_i64_exact doc flt_node)
+      use test.eq_string "lossless round-trip" big_int_json (json.stringify_string doc)
+
+  // parse_view, JsonBuilder, stringify_pretty
+  let view_bytes = b"[10,20,30]"
+  case json.parse_view (&view_bytes[..]) of
+    $Ok vdoc =>
+      use test.eq "parse_view len" 3u32 (json.array_len vdoc (json.root vdoc))
+    $Err msg =>
+      use test.holds msg false
+
+  let jb = json.builder ()
+  let (jb, n_name) = jb.string "squid"
+  let (jb, n_ver) = jb.i64 2i64
+  let (jb, n_ok) = jb.bool true
+  let (jb, n_empty) = jb.array #[]
+  let (jb, n_arr) = jb.array #[n_ver, n_ok]
+  let (jb, n_root) = jb.object #[("name", n_name), ("meta", n_arr), ("empty", n_empty)]
+  let built = jb.build n_root
+  use test.eq_string "JsonBuilder compact" "{\"name\":\"squid\",\"meta\":[2,true],\"empty\":[]}" (json.stringify_string built)
+  let pretty = json.stringify_pretty 2 built
+  use test.contains_string "stringify_pretty indented" "  \"name\": \"squid\"" pretty
+  case json.parse_string pretty of
+    $Ok reparsed =>
+      use test.eq_string "pretty re-parse matches compact" (json.stringify_string built) (json.stringify_string reparsed)
+    $Err msg =>
+      use test.holds msg false
+
+  // #for struct serializer (to_json_struct)
+  let cfg = $Config { host: "localhost", port: 8080u32, tls: true, tags: #["web", "v2"] }
+  let cfg_json = json.to_json_struct cfg
+  use test.eq_string "to_json_struct" "{\"host\":\"localhost\",\"port\":8080,\"tls\":true,\"tags\":[\"web\",\"v2\"]}" cfg_json
   return ()
 
 io test_json (): test.Report => test.run json_checks

@@ -1,0 +1,30 @@
+import * as fmt from "std/fmt"
+import * as test from "std/test"
+
+func fmt_checks (): Unit ! { test.Test } =>
+  use test.eq_string "auto format" "Hello, Squid v2!" (fmt.format "Hello, {} v{}!" #["Squid", "2"])
+  use test.eq_string "indexed format" "b then a then b" (fmt.format "{1} then {0} then {1}" #["a", "b"])
+  use test.eq_string "escaped braces" "{val} = 42" (fmt.format "{{val}} = {}" #["42"])
+  use test.eq_string "pad_left" "00042" (fmt.pad_left 5 (Char.from '0') "42")
+  use test.eq_string "pad_right" "hi..." (fmt.pad_right 5 (Char.from '.') "hi")
+  use test.eq_string "center odd" "..hi..." (fmt.center 7 (Char.from '.') "hi")
+  use test.eq_string "center even" "..hi.." (fmt.center 6 (Char.from '.') "hi")
+
+  use test.eq_string "hex_u32" "deadbeef" (fmt.hex_u32 0xdead_beefu32)
+  use test.eq_string "hex_upper_u32" "DEADBEEF" (fmt.hex_upper_u32 0xdead_beefu32)
+  use test.eq_string "hex_padded_u64" "000000ff" (fmt.hex_padded_u64 8 false 255u64)
+  use test.eq_string "bin_u32" "101010" (fmt.bin_u32 42u32)
+  use test.eq_string "bin_padded_u64" "00001010" (fmt.bin_padded_u64 8 10u64)
+  use test.eq_string "oct_u32" "755" (fmt.oct_u32 493u32)
+
+  use test.eq_string "fixed_f64" "3.14" (fmt.fixed_f64 2 3.14159f64)
+  use test.eq_string "decimal_f64 int" "42" (fmt.decimal_f64 42.0f64)
+  use test.eq_string "decimal_f64 frac" "1.25" (fmt.decimal_f64 1.25f64)
+  use test.eq_string "sci_f64 pos" "1.25e+03" (fmt.sci_f64 2 1250.0f64)
+  use test.eq_string "sci_f64 neg" "-2.50e-03" (fmt.sci_f64 2 (-0.0025f64))
+  use test.eq_string "bytes_size B" "512 B" (fmt.bytes_size 512u64)
+  use test.eq_string "bytes_size KiB" "1.50 KiB" (fmt.bytes_size 1536u64)
+  use test.eq_string "bytes_size MiB" "2.00 MiB" (fmt.bytes_size (2u64 * 1024u64 * 1024u64))
+  return ()
+
+io test_fmt (): test.Report => test.run fmt_checks

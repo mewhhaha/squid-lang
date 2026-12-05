@@ -1,12 +1,12 @@
-//! Pure-Squid regular expression engine with Thompson NFA, precompiled
-//! flat byte-DFA, and automatic U8x16 SIMD literal/offset prefiltering.
+//! Pure-Squid regular expression engine with Thompson NFA, PikeVM capture
+//! groups, precompiled flat byte-DFA, and automatic U8x16 SIMD prefiltering.
 //!
 //! Supported syntax:
-//!   - Literals, `.` (any byte except `\n`), `^`, `$`
+//!   - Literals, `.` (any byte except `\n`, or all bytes under `(?s)`), `^`, `$`, `\b`, `\B`
 //!   - Character classes `[abc]`, `[a-z0-9]`, negated `[^abc]`
 //!   - Shorthands `\d`, `\D`, `\w`, `\W`, `\s`, `\S`, `\n`, `\r`, `\t`, and `\` escapes
-//!   - Grouping `(...)` and `(?:...)`, alternation `a|b`
-//!   - Quantifiers `*`, `+`, `?` and non-greedy `*?`, `+?`, `??`
+//!   - Capturing groups `(...)`, non-capturing `(?:...)`, inline flags `(?i)`, `(?m)`, `(?s)`, `(?i:...)`
+//!   - Alternation `a|b`, quantifiers `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` and non-greedy `*?`, `+?`, `??`, `{m,n}?`
 //!
 //! Guarantees linear-time O(n*m) worst-case matching with zero backtracking.
 
@@ -28,6 +28,12 @@ pub const AST_OPT: 10 = 10
 pub const AST_STAR_LAZY: 11 = 11
 pub const AST_PLUS_LAZY: 12 = 12
 pub const AST_OPT_LAZY: 13 = 13
+pub const AST_ANY_ALL: 14 = 14
+pub const AST_ANCHOR_START_ML: 15 = 15
+pub const AST_ANCHOR_END_ML: 16 = 16
+pub const AST_WORD_BOUND: 17 = 17
+pub const AST_NOT_WORD_BOUND: 18 = 18
+pub const AST_CAP: 19 = 19
 
 // NFA state tags
 pub const NFA_SPLIT: 0 = 0
@@ -38,6 +44,12 @@ pub const NFA_MATCH: 4 = 4
 pub const NFA_ANCHOR_START: 5 = 5
 pub const NFA_ANCHOR_END: 6 = 6
 pub const NFA_EPS: 7 = 7
+pub const NFA_ANY_ALL: 8 = 8
+pub const NFA_ANCHOR_START_ML: 9 = 9
+pub const NFA_ANCHOR_END_ML: 10 = 10
+pub const NFA_WORD_BOUND: 11 = 11
+pub const NFA_NOT_WORD_BOUND: 12 = 12
+pub const NFA_SAVE: 13 = 13
 
 // Automatic SIMD prefilter modes (all aligned to candidate match start `i`)
 pub const PF_NONE: 0 = 0
@@ -47,15 +59,21 @@ pub const PF_TWO_QUADS: 2 = 2      // 2-branch alternation, each with a 2..=4 by
 pub const NO_STATE: U32 = 0xffff_ffff
 pub const MAX_DFA_NFA_STATES: U32 = 64
 pub const MAX_DFA_STATES: U32 = 256
+const MAX_REPEAT_EXPAND: U32 = 256
+
+const FLAG_I: U8 = 1u8
+const FLAG_M: U8 = 2u8
+const FLAG_S: U8 = 4u8
 
 pub type Regex is data = $Regex {
-  // Thompson NFA (always present for exact fallback / anchors / lazy quantifiers)
+  // Thompson NFA (always present for exact fallback / anchors / lazy quantifiers / captures)
   nfa_tag: #[U8],
   nfa_a: #[U32],
   nfa_b: #[U32],
   nfa_start: U32,
   nfa_match: U32,
   csets: #[U64],          // 4 U64s per 256-bit byte class
+  cap_count: U32,         // number of parenthesized capturing groups (excluding group 0)
   has_anchors: Bool,
   has_lazy: Bool,
   // Precompiled flat byte-DFA (active when has_dfa == true)
@@ -137,6 +155,107 @@ func decode_escape_byte (ch: U8): U8 =>
 func is_shorthand (ch: U8): Bool =>
   ch == 'd' or ch == 'D' or ch == 'w' or ch == 'W' or ch == 's' or ch == 'S'
 
+func is_word_byte (b: U8): Bool =>
+  (b >= '0' and b <= '9') or (b >= 'A' and b <= 'Z') or b == '_' or (b >= 'a' and b <= 'z')
+
+func is_ascii_alpha (b: U8): Bool =>
+  (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z')
+
+func cset_fold_ascii_case (csets: own #[U64]) -> (cid: U32): #[U64] =>
+  for ch in 65u32..91u32:
+    let up = cset_has csets cid ch
+    let lo = cset_has csets cid (ch + 32)
+    if up or lo:
+      csets := cset_set self cid ch
+      csets := cset_set self cid (ch + 32)
+  return csets
+
+// Clone AST subtree rooted at `root_id` (all children have index < parent).
+func clone_ast_subtree (ast_tag: own #[U8]) -> (ast_a: own #[U32]) -> (ast_b: own #[U32]) -> (root_id: U32): (#[U8], #[U32], #[U32], U32) =>
+  let n0 = ast_tag.length
+  let mark = @array.fill n0 0u8
+  let stack: #[U32] = #[root_id]
+  for ever:
+    if stack.length == 0:
+      break
+    let top = stack.length - 1
+    let id = stack[top]
+    stack := Array.truncate self top
+    if id < n0 and mark[id] == 0u8:
+      mark[id] := 1u8
+      let t = ast_tag[id]
+      if t == AST_CAT or t == AST_ALT:
+        stack := self.push ast_a[id]
+        stack := self.push ast_b[id]
+      else:
+        if t == AST_STAR or t == AST_PLUS or t == AST_OPT or t == AST_STAR_LAZY or t == AST_PLUS_LAZY or t == AST_OPT_LAZY or t == AST_CAP:
+          stack := self.push ast_a[id]
+  let remap = @array.fill n0 0u32
+  for i in 0..n0:
+    if mark[i] != 0u8:
+      let t = ast_tag[i]
+      let a = ast_a[i]
+      let b = ast_b[i]
+      let na = a
+      let nb = b
+      if t == AST_CAT or t == AST_ALT:
+        na := remap[a]
+        nb := remap[b]
+      else:
+        if t == AST_STAR or t == AST_PLUS or t == AST_OPT or t == AST_STAR_LAZY or t == AST_PLUS_LAZY or t == AST_OPT_LAZY or t == AST_CAP:
+          na := remap[a]
+      let new_id = ast_tag.length
+      ast_tag := self.push t
+      ast_a := self.push na
+      ast_b := self.push nb
+      remap[i] := new_id
+  return (ast_tag, ast_a, ast_b, remap[root_id])
+
+// Try to parse `{m}`, `{m,}`, or `{m,n}` starting at `pos` (`pat[pos] == '{'`).
+// Returns (kind, min_rep, max_rep, next_pos):
+// kind 0 = not a quantifier (treat '{' as literal), 1 = valid, 2 = invalid range/overflow.
+func parse_counted_quant (pat: #[U8]) -> (pos: U32): (U32, U32, U32, U32) =>
+  let n = pat.length
+  let i = pos + 1
+  if i >= n or pat[i] < '0' or pat[i] > '9':
+    return (0, 0, 0, pos)
+  let m: U32 = 0
+  for ever:
+    if i >= n or pat[i] < '0' or pat[i] > '9':
+      break
+    let d = (pat[i] - '0').to_u32
+    if m > 10000:
+      return (2, 0, 0, pos)
+    m := self * 10 + d
+    i := self + 1
+  if i < n and pat[i] == '}':
+    if m > MAX_REPEAT_EXPAND:
+      return (2, 0, 0, pos)
+    return (1, m, m, i + 1)
+  if i >= n or pat[i] != ',':
+    return (0, 0, 0, pos)
+  i := self + 1
+  if i < n and pat[i] == '}':
+    if m > MAX_REPEAT_EXPAND:
+      return (2, 0, 0, pos)
+    return (1, m, NO_STATE, i + 1)
+  if i >= n or pat[i] < '0' or pat[i] > '9':
+    return (0, 0, 0, pos)
+  let mx: U32 = 0
+  for ever:
+    if i >= n or pat[i] < '0' or pat[i] > '9':
+      break
+    let d = (pat[i] - '0').to_u32
+    if mx > 10000:
+      return (2, 0, 0, pos)
+    mx := self * 10 + d
+    i := self + 1
+  if i >= n or pat[i] != '}':
+    return (0, 0, 0, pos)
+  if mx < m or mx > MAX_REPEAT_EXPAND:
+    return (2, 0, 0, pos)
+  return (1, m, mx, i + 1)
+
 // --- Iterative regex parser -> flat AST ---
 
 pub type ParseOut is data = $ParseOut {
@@ -145,6 +264,7 @@ pub type ParseOut is data = $ParseOut {
   ast_b: #[U32],
   csets: #[U64],
   root: U32,
+  cap_count: U32,
   err: Text,
 }
 
@@ -156,11 +276,14 @@ func parse_regex (pat: #[U8]): ParseOut =>
   let csets: #[U64] = Array.with_capacity 16
 
   // Operator/frame stacks for iterative parsing of `|`, concatenation, and `(...)`.
-  // Each group frame records (alt_start, seq_start) into `alt_items` and `seq_items`.
   let seq_items: #[U32] = Array.with_capacity 32
   let alt_items: #[U32] = Array.with_capacity 16
   let frm_alt: #[U32] = #[0]
   let frm_seq: #[U32] = #[0]
+  let frm_cap: #[U32] = #[0]
+  let frm_flags: #[U8] = #[0u8]
+  let cur_flags: U8 = 0u8
+  let next_cap: U32 = 1
 
   let pos: U32 = 0
   let err_code: U32 = 0
@@ -171,11 +294,69 @@ func parse_regex (pat: #[U8]): ParseOut =>
     let ch = pat[pos]
     if ch == '(':
       pos := self + 1
-      // Support non-capturing group `(?:...)`
-      if pos + 1 < n and pat[pos] == '?' and pat[pos + 1] == ':':
-        pos := self + 2
-      frm_alt := self.push alt_items.length
-      frm_seq := self.push seq_items.length
+      let push_group = true
+      let group_cap: U32 = 0
+      let group_next_flags = cur_flags
+      if pos < n and pat[pos] == '?':
+        pos := self + 1
+        let set_f: U8 = 0u8
+        let clr_f: U8 = 0u8
+        let neg_mode = false
+        let saw_colon = false
+        let saw_close = false
+        for ever:
+          if pos >= n:
+            err_code := 6
+            break
+          let fc = pat[pos]
+          if fc == ':':
+            pos := self + 1
+            saw_colon := true
+            break
+          if fc == ')':
+            pos := self + 1
+            saw_close := true
+            break
+          if fc == '-':
+            neg_mode := true
+            pos := self + 1
+          else:
+            let bit: U8 =
+              if fc == 'i' then FLAG_I
+              else if fc == 'm' then FLAG_M
+              else if fc == 's' then FLAG_S
+              else 0u8
+            if bit == 0u8:
+              err_code := 7
+              break
+            if neg_mode:
+              clr_f := self | bit
+            else:
+              set_f := self | bit
+            pos := self + 1
+        if err_code != 0:
+          break
+        let next_f = (cur_flags | set_f) & (~clr_f)
+        if saw_close:
+          // Inline flag change `(?i)` / `(?-m)` applies to remainder of current group.
+          cur_flags := next_f
+          push_group := false
+        else:
+          if saw_colon:
+            group_cap := 0
+            group_next_flags := next_f
+          else:
+            err_code := 7
+            break
+      else:
+        group_cap := next_cap
+        next_cap := self + 1
+      if push_group:
+        frm_alt := self.push alt_items.length
+        frm_seq := self.push seq_items.length
+        frm_cap := self.push group_cap
+        frm_flags := self.push cur_flags
+        cur_flags := group_next_flags
     else:
       if ch == '|':
         pos := self + 1
@@ -209,6 +390,8 @@ func parse_regex (pat: #[U8]): ParseOut =>
           let top = frm_seq.length - 1
           let s0 = frm_seq[top]
           let a0 = frm_alt[top]
+          let cap_gid = frm_cap[top]
+          let saved_flags = frm_flags[top]
           // Finish current sequence branch
           let cnt = seq_items.length - s0
           let branch: U32 = 0
@@ -240,6 +423,15 @@ func parse_regex (pat: #[U8]): ParseOut =>
           alt_items := Array.truncate self a0
           frm_seq := Array.truncate self top
           frm_alt := Array.truncate self top
+          frm_cap := Array.truncate self top
+          frm_flags := Array.truncate self top
+          cur_flags := saved_flags
+          if cap_gid != 0:
+            let cid = ast_tag.length
+            ast_tag := self.push AST_CAP
+            ast_a := self.push cur_alt
+            ast_b := self.push cap_gid
+            cur_alt := cid
           seq_items := self.push cur_alt
         else:
           if ch == '*' or ch == '+' or ch == '?':
@@ -262,130 +454,254 @@ func parse_regex (pat: #[U8]): ParseOut =>
             ast_b := self.push 0
             seq_items[last_idx] := id
           else:
-            if ch == '[':
-              pos := self + 1
-              let negated = false
-              if pos < n and pat[pos] == '^':
-                negated := true
-                pos := self + 1
-              let cid = csets.length >> 2
-              csets := self.push 0u64
-              csets := self.push 0u64
-              csets := self.push 0u64
-              csets := self.push 0u64
-              let first = true
-              let closed = false
-              for ever:
-                if pos >= n:
+            let handled_quant = false
+            if ch == '{':
+              let (qkind, qmin, qmax, qnext) = parse_counted_quant pat pos
+              if qkind == 2:
+                err_code := 8
+                break
+              if qkind == 1:
+                handled_quant := true
+                let top = frm_seq.length - 1
+                let s0 = frm_seq[top]
+                if seq_items.length <= s0:
+                  err_code := 2
                   break
-                if pat[pos] == ']' and not first:
-                  pos := self + 1
-                  closed := true
-                  break
-                first := false
-                if pat[pos] == '\\' and pos + 1 < n and is_shorthand pat[pos + 1]:
-                  csets := cset_add_shorthand self cid pat[pos + 1]
-                  pos := self + 2
+                let lazy = qnext < n and pat[qnext] == '?'
+                pos := if lazy then qnext + 1 else qnext
+                let last_idx = seq_items.length - 1
+                let target = seq_items[last_idx]
+                let built: U32 = NO_STATE
+                if qmin == 0 and qmax == 0:
+                  let eid = ast_tag.length
+                  ast_tag := self.push AST_EMPTY
+                  ast_a := self.push 0
+                  ast_b := self.push 0
+                  built := eid
                 else:
-                  let b1: U8 = 0u8
-                  if pat[pos] == '\\':
-                    if pos + 1 >= n:
-                      err_code := 3
-                      break
-                    b1 := decode_escape_byte pat[pos + 1]
+                  for r in 0..qmin:
+                    let piece = target
+                    if r > 0:
+                      let (t1, a1, b1, cloned) = clone_ast_subtree ast_tag ast_a ast_b target
+                      ast_tag := t1
+                      ast_a := a1
+                      ast_b := b1
+                      piece := cloned
+                    if built == NO_STATE:
+                      built := piece
+                    else:
+                      let cid = ast_tag.length
+                      ast_tag := self.push AST_CAT
+                      ast_a := self.push built
+                      ast_b := self.push piece
+                      built := cid
+                  if qmax == NO_STATE:
+                    let (t1, a1, b1, cloned) = clone_ast_subtree ast_tag ast_a ast_b target
+                    ast_tag := t1
+                    ast_a := a1
+                    ast_b := b1
+                    let sid = ast_tag.length
+                    ast_tag := self.push (if lazy then AST_STAR_LAZY else AST_STAR)
+                    ast_a := self.push cloned
+                    ast_b := self.push 0
+                    if built == NO_STATE:
+                      built := sid
+                    else:
+                      let cid = ast_tag.length
+                      ast_tag := self.push AST_CAT
+                      ast_a := self.push built
+                      ast_b := self.push sid
+                      built := cid
+                  else:
+                    let opt_count = qmax - qmin
+                    for _ in 0..opt_count:
+                      let (t1, a1, b1, cloned) = clone_ast_subtree ast_tag ast_a ast_b target
+                      ast_tag := t1
+                      ast_a := a1
+                      ast_b := b1
+                      let oid = ast_tag.length
+                      ast_tag := self.push (if lazy then AST_OPT_LAZY else AST_OPT)
+                      ast_a := self.push cloned
+                      ast_b := self.push 0
+                      if built == NO_STATE:
+                        built := oid
+                      else:
+                        let cid = ast_tag.length
+                        ast_tag := self.push AST_CAT
+                        ast_a := self.push built
+                        ast_b := self.push oid
+                        built := cid
+                seq_items[last_idx] := built
+            if not handled_quant:
+              if ch == '[':
+                pos := self + 1
+                let negated = false
+                if pos < n and pat[pos] == '^':
+                  negated := true
+                  pos := self + 1
+                let cid = csets.length >> 2
+                csets := self.push 0u64
+                csets := self.push 0u64
+                csets := self.push 0u64
+                csets := self.push 0u64
+                let first = true
+                let closed = false
+                for ever:
+                  if pos >= n:
+                    break
+                  if pat[pos] == ']' and not first:
+                    pos := self + 1
+                    closed := true
+                    break
+                  first := false
+                  if pat[pos] == '\\' and pos + 1 < n and is_shorthand pat[pos + 1]:
+                    csets := cset_add_shorthand self cid pat[pos + 1]
                     pos := self + 2
                   else:
-                    b1 := pat[pos]
-                    pos := self + 1
-                  if pos + 1 < n and pat[pos] == '-' and pat[pos + 1] != ']':
-                    pos := self + 1
-                    let b2: U8 = 0u8
+                    let b1: U8 = 0u8
                     if pat[pos] == '\\':
                       if pos + 1 >= n:
                         err_code := 3
                         break
-                      b2 := decode_escape_byte pat[pos + 1]
+                      b1 := decode_escape_byte pat[pos + 1]
                       pos := self + 2
                     else:
-                      b2 := pat[pos]
+                      b1 := pat[pos]
                       pos := self + 1
-                    if b2 < b1:
-                      err_code := 4
-                      break
-                    csets := cset_add_range self cid b1.to_u32 b2.to_u32
-                  else:
-                    csets := cset_set self cid b1.to_u32
-              if err_code != 0 or not closed:
-                if err_code == 0:
-                  err_code := 5
-                break
-              if negated:
-                let base = cid << 2
-                csets[base] := csets[base] ^ 0xffff_ffff_ffff_ffffu64
-                csets[base + 1] := csets[base + 1] ^ 0xffff_ffff_ffff_ffffu64
-                csets[base + 2] := csets[base + 2] ^ 0xffff_ffff_ffff_ffffu64
-                csets[base + 3] := csets[base + 3] ^ 0xffff_ffff_ffff_ffffu64
-              let id = ast_tag.length
-              ast_tag := self.push AST_CLASS
-              ast_a := self.push cid
-              ast_b := self.push 0
-              seq_items := self.push id
-            else:
-              if ch == '.':
-                pos := self + 1
+                    if pos + 1 < n and pat[pos] == '-' and pat[pos + 1] != ']':
+                      pos := self + 1
+                      let b2: U8 = 0u8
+                      if pat[pos] == '\\':
+                        if pos + 1 >= n:
+                          err_code := 3
+                          break
+                        b2 := decode_escape_byte pat[pos + 1]
+                        pos := self + 2
+                      else:
+                        b2 := pat[pos]
+                        pos := self + 1
+                      if b2 < b1:
+                        err_code := 4
+                        break
+                      csets := cset_add_range self cid b1.to_u32 b2.to_u32
+                    else:
+                      csets := cset_set self cid b1.to_u32
+                if err_code != 0 or not closed:
+                  if err_code == 0:
+                    err_code := 5
+                  break
+                if (cur_flags & FLAG_I) != 0u8:
+                  csets := cset_fold_ascii_case self cid
+                if negated:
+                  let base = cid << 2
+                  csets[base] := csets[base] ^ 0xffff_ffff_ffff_ffffu64
+                  csets[base + 1] := csets[base + 1] ^ 0xffff_ffff_ffff_ffffu64
+                  csets[base + 2] := csets[base + 2] ^ 0xffff_ffff_ffff_ffffu64
+                  csets[base + 3] := csets[base + 3] ^ 0xffff_ffff_ffff_ffffu64
                 let id = ast_tag.length
-                ast_tag := self.push AST_ANY
-                ast_a := self.push 0
+                ast_tag := self.push AST_CLASS
+                ast_a := self.push cid
                 ast_b := self.push 0
                 seq_items := self.push id
               else:
-                if ch == '^':
+                if ch == '.':
                   pos := self + 1
                   let id = ast_tag.length
-                  ast_tag := self.push AST_ANCHOR_START
+                  ast_tag := self.push (if (cur_flags & FLAG_S) != 0u8 then AST_ANY_ALL else AST_ANY)
                   ast_a := self.push 0
                   ast_b := self.push 0
                   seq_items := self.push id
                 else:
-                  if ch == '$':
+                  if ch == '^':
                     pos := self + 1
                     let id = ast_tag.length
-                    ast_tag := self.push AST_ANCHOR_END
+                    ast_tag := self.push (if (cur_flags & FLAG_M) != 0u8 then AST_ANCHOR_START_ML else AST_ANCHOR_START)
                     ast_a := self.push 0
                     ast_b := self.push 0
                     seq_items := self.push id
                   else:
-                    if ch == '\\':
-                      if pos + 1 >= n:
-                        err_code := 3
-                        break
-                      let esc = pat[pos + 1]
-                      pos := self + 2
-                      if is_shorthand esc:
-                        let cid = csets.length >> 2
-                        csets := self.push 0u64
-                        csets := self.push 0u64
-                        csets := self.push 0u64
-                        csets := self.push 0u64
-                        csets := cset_add_shorthand self cid esc
-                        let id = ast_tag.length
-                        ast_tag := self.push AST_CLASS
-                        ast_a := self.push cid
-                        ast_b := self.push 0
-                        seq_items := self.push id
-                      else:
-                        let id = ast_tag.length
-                        ast_tag := self.push AST_BYTE
-                        ast_a := self.push (decode_escape_byte esc).to_u32
-                        ast_b := self.push 0
-                        seq_items := self.push id
-                    else:
+                    if ch == '$':
                       pos := self + 1
                       let id = ast_tag.length
-                      ast_tag := self.push AST_BYTE
-                      ast_a := self.push ch.to_u32
+                      ast_tag := self.push (if (cur_flags & FLAG_M) != 0u8 then AST_ANCHOR_END_ML else AST_ANCHOR_END)
+                      ast_a := self.push 0
                       ast_b := self.push 0
                       seq_items := self.push id
+                    else:
+                      if ch == '\\':
+                        if pos + 1 >= n:
+                          err_code := 3
+                          break
+                        let esc = pat[pos + 1]
+                        pos := self + 2
+                        if esc == 'b':
+                          let id = ast_tag.length
+                          ast_tag := self.push AST_WORD_BOUND
+                          ast_a := self.push 0
+                          ast_b := self.push 0
+                          seq_items := self.push id
+                        else:
+                          if esc == 'B':
+                            let id = ast_tag.length
+                            ast_tag := self.push AST_NOT_WORD_BOUND
+                            ast_a := self.push 0
+                            ast_b := self.push 0
+                            seq_items := self.push id
+                          else:
+                            if is_shorthand esc:
+                              let cid = csets.length >> 2
+                              csets := self.push 0u64
+                              csets := self.push 0u64
+                              csets := self.push 0u64
+                              csets := self.push 0u64
+                              csets := cset_add_shorthand self cid esc
+                              let id = ast_tag.length
+                              ast_tag := self.push AST_CLASS
+                              ast_a := self.push cid
+                              ast_b := self.push 0
+                              seq_items := self.push id
+                            else:
+                              let lit = decode_escape_byte esc
+                              if (cur_flags & FLAG_I) != 0u8 and is_ascii_alpha lit:
+                                let cid = csets.length >> 2
+                                csets := self.push 0u64
+                                csets := self.push 0u64
+                                csets := self.push 0u64
+                                csets := self.push 0u64
+                                csets := cset_set self cid (lit.to_u32 | 32)
+                                csets := cset_set self cid (lit.to_u32 & 0xdf)
+                                let id = ast_tag.length
+                                ast_tag := self.push AST_CLASS
+                                ast_a := self.push cid
+                                ast_b := self.push 0
+                                seq_items := self.push id
+                              else:
+                                let id = ast_tag.length
+                                ast_tag := self.push AST_BYTE
+                                ast_a := self.push lit.to_u32
+                                ast_b := self.push 0
+                                seq_items := self.push id
+                      else:
+                        pos := self + 1
+                        if (cur_flags & FLAG_I) != 0u8 and is_ascii_alpha ch:
+                          let cid = csets.length >> 2
+                          csets := self.push 0u64
+                          csets := self.push 0u64
+                          csets := self.push 0u64
+                          csets := self.push 0u64
+                          csets := cset_set self cid (ch.to_u32 | 32)
+                          csets := cset_set self cid (ch.to_u32 & 0xdf)
+                          let id = ast_tag.length
+                          ast_tag := self.push AST_CLASS
+                          ast_a := self.push cid
+                          ast_b := self.push 0
+                          seq_items := self.push id
+                        else:
+                          let id = ast_tag.length
+                          ast_tag := self.push AST_BYTE
+                          ast_a := self.push ch.to_u32
+                          ast_b := self.push 0
+                          seq_items := self.push id
 
   if err_code == 0 and frm_seq.length != 1:
     err_code := 6
@@ -426,8 +742,10 @@ func parse_regex (pat: #[U8]): ParseOut =>
     else if err_code == 3 then "trailing '\\'"
     else if err_code == 4 then "inverted character range in [...]"
     else if err_code == 5 then "unterminated character class '['"
+    else if err_code == 7 then "unsupported inline group/flag syntax"
+    else if err_code == 8 then "invalid or excessive counted quantifier {m,n}"
     else "unclosed '('"
-  return $ParseOut { ast_tag, ast_a, ast_b, csets, root, err: err_msg }
+  return $ParseOut { ast_tag, ast_a, ast_b, csets, root, cap_count: next_cap - 1, err: err_msg }
 
 // --- Thompson NFA construction (bottom-up over flat AST; children < parent) ---
 
@@ -489,10 +807,10 @@ func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: 
           frag_s[i] := s
           frag_e[i] := e
         else:
-          if t == AST_ANY:
+          if t == AST_ANY or t == AST_ANY_ALL:
             let s = nfa_tag.length
             let e = s + 1
-            nfa_tag := self.push NFA_ANY
+            nfa_tag := self.push (if t == AST_ANY then NFA_ANY else NFA_ANY_ALL)
             nfa_a := self.push 0
             nfa_b := self.push e
             nfa_tag := self.push NFA_EPS
@@ -501,11 +819,18 @@ func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: 
             frag_s[i] := s
             frag_e[i] := e
           else:
-            if t == AST_ANCHOR_START or t == AST_ANCHOR_END:
+            if t == AST_ANCHOR_START or t == AST_ANCHOR_END or t == AST_ANCHOR_START_ML or t == AST_ANCHOR_END_ML or t == AST_WORD_BOUND or t == AST_NOT_WORD_BOUND:
               has_anchors := true
               let s = nfa_tag.length
               let e = s + 1
-              nfa_tag := self.push (if t == AST_ANCHOR_START then NFA_ANCHOR_START else NFA_ANCHOR_END)
+              let nt: U8 =
+                if t == AST_ANCHOR_START then NFA_ANCHOR_START
+                else if t == AST_ANCHOR_END then NFA_ANCHOR_END
+                else if t == AST_ANCHOR_START_ML then NFA_ANCHOR_START_ML
+                else if t == AST_ANCHOR_END_ML then NFA_ANCHOR_END_ML
+                else if t == AST_WORD_BOUND then NFA_WORD_BOUND
+                else NFA_NOT_WORD_BOUND
+              nfa_tag := self.push nt
               nfa_a := self.push e
               nfa_b := self.push NO_STATE
               nfa_tag := self.push NFA_EPS
@@ -514,70 +839,87 @@ func build_nfa (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (root: 
               frag_s[i] := s
               frag_e[i] := e
             else:
-              if t == AST_CAT:
-                let ea = frag_e[a]
-                nfa_a[ea] := frag_s[b]
-                frag_s[i] := frag_s[a]
-                frag_e[i] := frag_e[b]
+              if t == AST_CAP:
+                let s_open = nfa_tag.length
+                let s_close = s_open + 1
+                let e = s_open + 2
+                nfa_tag := self.push NFA_SAVE
+                nfa_a := self.push (b << 1)
+                nfa_b := self.push frag_s[a]
+                nfa_tag := self.push NFA_SAVE
+                nfa_a := self.push ((b << 1) + 1)
+                nfa_b := self.push e
+                nfa_tag := self.push NFA_EPS
+                nfa_a := self.push NO_STATE
+                nfa_b := self.push NO_STATE
+                nfa_a[frag_e[a]] := s_close
+                frag_s[i] := s_open
+                frag_e[i] := e
               else:
-                if t == AST_ALT:
-                  let s = nfa_tag.length
-                  let e = s + 1
-                  nfa_tag := self.push NFA_SPLIT
-                  nfa_a := self.push frag_s[a]
-                  nfa_b := self.push frag_s[b]
-                  nfa_tag := self.push NFA_EPS
-                  nfa_a := self.push NO_STATE
-                  nfa_b := self.push NO_STATE
-                  nfa_a[frag_e[a]] := e
-                  nfa_a[frag_e[b]] := e
-                  frag_s[i] := s
-                  frag_e[i] := e
+                if t == AST_CAT:
+                  let ea = frag_e[a]
+                  nfa_a[ea] := frag_s[b]
+                  frag_s[i] := frag_s[a]
+                  frag_e[i] := frag_e[b]
                 else:
-                  if t == AST_STAR or t == AST_STAR_LAZY:
-                    if t == AST_STAR_LAZY:
-                      has_lazy := true
+                  if t == AST_ALT:
                     let s = nfa_tag.length
                     let e = s + 1
                     nfa_tag := self.push NFA_SPLIT
-                    nfa_a := self.push (if t == AST_STAR then frag_s[a] else e)
-                    nfa_b := self.push (if t == AST_STAR then e else frag_s[a])
+                    nfa_a := self.push frag_s[a]
+                    nfa_b := self.push frag_s[b]
                     nfa_tag := self.push NFA_EPS
                     nfa_a := self.push NO_STATE
                     nfa_b := self.push NO_STATE
-                    nfa_a[frag_e[a]] := s
+                    nfa_a[frag_e[a]] := e
+                    nfa_a[frag_e[b]] := e
                     frag_s[i] := s
                     frag_e[i] := e
                   else:
-                    if t == AST_PLUS or t == AST_PLUS_LAZY:
-                      if t == AST_PLUS_LAZY:
-                        has_lazy := true
-                      let sp = nfa_tag.length
-                      let e = sp + 1
-                      nfa_tag := self.push NFA_SPLIT
-                      nfa_a := self.push (if t == AST_PLUS then frag_s[a] else e)
-                      nfa_b := self.push (if t == AST_PLUS then e else frag_s[a])
-                      nfa_tag := self.push NFA_EPS
-                      nfa_a := self.push NO_STATE
-                      nfa_b := self.push NO_STATE
-                      nfa_a[frag_e[a]] := sp
-                      frag_s[i] := frag_s[a]
-                      frag_e[i] := e
-                    else:
-                      // AST_OPT or AST_OPT_LAZY
-                      if t == AST_OPT_LAZY:
+                    if t == AST_STAR or t == AST_STAR_LAZY:
+                      if t == AST_STAR_LAZY:
                         has_lazy := true
                       let s = nfa_tag.length
                       let e = s + 1
                       nfa_tag := self.push NFA_SPLIT
-                      nfa_a := self.push (if t == AST_OPT then frag_s[a] else e)
-                      nfa_b := self.push (if t == AST_OPT then e else frag_s[a])
+                      nfa_a := self.push (if t == AST_STAR then frag_s[a] else e)
+                      nfa_b := self.push (if t == AST_STAR then e else frag_s[a])
                       nfa_tag := self.push NFA_EPS
                       nfa_a := self.push NO_STATE
                       nfa_b := self.push NO_STATE
-                      nfa_a[frag_e[a]] := e
+                      nfa_a[frag_e[a]] := s
                       frag_s[i] := s
                       frag_e[i] := e
+                    else:
+                      if t == AST_PLUS or t == AST_PLUS_LAZY:
+                        if t == AST_PLUS_LAZY:
+                          has_lazy := true
+                        let sp = nfa_tag.length
+                        let e = sp + 1
+                        nfa_tag := self.push NFA_SPLIT
+                        nfa_a := self.push (if t == AST_PLUS then frag_s[a] else e)
+                        nfa_b := self.push (if t == AST_PLUS then e else frag_s[a])
+                        nfa_tag := self.push NFA_EPS
+                        nfa_a := self.push NO_STATE
+                        nfa_b := self.push NO_STATE
+                        nfa_a[frag_e[a]] := sp
+                        frag_s[i] := frag_s[a]
+                        frag_e[i] := e
+                      else:
+                        // AST_OPT or AST_OPT_LAZY
+                        if t == AST_OPT_LAZY:
+                          has_lazy := true
+                        let s = nfa_tag.length
+                        let e = s + 1
+                        nfa_tag := self.push NFA_SPLIT
+                        nfa_a := self.push (if t == AST_OPT then frag_s[a] else e)
+                        nfa_b := self.push (if t == AST_OPT then e else frag_s[a])
+                        nfa_tag := self.push NFA_EPS
+                        nfa_a := self.push NO_STATE
+                        nfa_b := self.push NO_STATE
+                        nfa_a[frag_e[a]] := e
+                        frag_s[i] := s
+                        frag_e[i] := e
 
   let m = nfa_tag.length
   nfa_tag := self.push NFA_MATCH
@@ -635,8 +977,8 @@ func eps_closure_u64 (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (
     sp := self - 1
     let s = st[sp]
     let t = nfa_tag[s]
-    if t == NFA_EPS:
-      let dst = nfa_a[s]
+    if t == NFA_EPS or t == NFA_SAVE:
+      let dst = if t == NFA_EPS then nfa_a[s] else nfa_b[s]
       if dst != NO_STATE:
         let mask = 1u64 << dst.to_u64
         if (visited & mask) == 0u64:
@@ -685,7 +1027,7 @@ func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets:
     for s in 0 .. ns:
       if ((mask >> s.to_u64) & 1u64) != 0u64:
         let t = nfa_tag[s]
-        if t == NFA_BYTE or t == NFA_CLASS or t == NFA_ANY:
+        if t == NFA_BYTE or t == NFA_CLASS or t == NFA_ANY or t == NFA_ANY_ALL:
           active_s[active_n] := s
           active_n := self + 1
     if active_n > 0:
@@ -697,6 +1039,7 @@ func build_dfa (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets:
           let matched =
             if t == NFA_BYTE then nfa_a[s] == b
             else if t == NFA_ANY then b != 10
+            else if t == NFA_ANY_ALL then true
             else cset_has csets nfa_a[s] b
           if matched:
             next_seed := self | (1u64 << nfa_b[s].to_u64)
@@ -759,7 +1102,10 @@ func extract_branch_literals (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U3
       stack := self.push ast_b[id]
       stack := self.push ast_a[id]
     else:
-      items := self.push id
+      if ast_tag[id] == AST_CAP:
+        stack := self.push ast_a[id]
+      else:
+        items := self.push id
 
   let lit_b: #[U8] = #[]
   let lit_off: #[U32] = #[]
@@ -789,7 +1135,7 @@ func extract_branch_literals (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U3
           best_bytes[k] := cur_run_bytes[k]
       off := self + 1
     else:
-      if t == AST_CLASS or t == AST_ANY:
+      if t == AST_CLASS or t == AST_ANY or t == AST_ANY_ALL:
         cur_run_len := 0
         off := self + 1
       else:
@@ -815,7 +1161,10 @@ func collect_alt_branches (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32])
       stack := self.push ast_b[id]
       stack := self.push ast_a[id]
     else:
-      branches := self.push id
+      if ast_tag[id] == AST_CAP:
+        stack := self.push ast_a[id]
+      else:
+        branches := self.push id
 
 func extract_prefilter (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) -> (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (csets: #[U64]) -> (nfa_start: U32) -> (root: U32) -> (has_anchors: Bool): (U8, U32, #[U8], #[U32], U32) =>
   if has_anchors:
@@ -902,7 +1251,7 @@ func extract_prefilter (ast_tag: #[U8]) -> (ast_a: #[U32]) -> (ast_b: #[U32]) ->
 // --- Public compilation API ---
 
 pub func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
-  let $ParseOut { ast_tag, ast_a, ast_b, csets, root, err } = parse_regex pattern
+  let $ParseOut { ast_tag, ast_a, ast_b, csets, root, cap_count, err } = parse_regex pattern
   if err.length > 0:
     return $Err err
   let $NfaOut { nfa_tag, nfa_a, nfa_b, start, match_state, has_anchors, has_lazy } = build_nfa ast_tag ast_a ast_b root
@@ -925,6 +1274,7 @@ pub func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
     nfa_start: start,
     nfa_match: match_state,
     csets,
+    cap_count,
     has_anchors,
     has_lazy,
     has_dfa,
@@ -938,6 +1288,7 @@ pub func compile_bytes (pattern: #[U8]): Result [Regex, Text] =>
   })
 
 pub func compile (pattern: Text): Result [Regex, Text] => compile_bytes (bytes.from_text pattern)
+pub func compile_string (pattern: String): Result [Regex, Text] => compile_bytes pattern.to_bytes
 
 // --- Anchored matching at exact start offset `pos` ---
 
@@ -957,8 +1308,25 @@ func match_at_dfa (dfa_trans: #[U32]) -> (dfa_accept: #[U8]) -> (hay: #[U8]) -> 
     if dfa_accept[st] != 0u8:
       best := i
 
-// General Thompson NFA simulation (supports anchors ^/$, >64 states, lazy quantifiers).
-func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay_len: U32) -> (pos: U32) -> (gen: U32) -> (seen: own #[U32]) -> (list: own #[U32]) -> (s0: U32): (#[U32], #[U32]) =>
+// Check whether zero-width assertion `t` holds at byte offset `pos` in `hay`.
+func assertion_holds (t: U8) -> (hay: &[U8]) -> (pos: U32): Bool =>
+  let n = hay.length
+  if t == NFA_ANCHOR_START:
+    return pos == 0
+  if t == NFA_ANCHOR_END:
+    return pos == n
+  if t == NFA_ANCHOR_START_ML:
+    return pos == 0 or hay[pos - 1] == 10u8
+  if t == NFA_ANCHOR_END_ML:
+    return pos == n or hay[pos] == 10u8
+  let left_w = pos > 0 and is_word_byte hay[pos - 1]
+  let right_w = pos < n and is_word_byte hay[pos]
+  if t == NFA_WORD_BOUND:
+    return left_w != right_w
+  return left_w == right_w
+
+// General Thompson NFA simulation (supports anchors ^/$, multiline, \b/\B, >64 states, lazy quantifiers).
+func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay: &[U8]) -> (pos: U32) -> (gen: U32) -> (seen: own #[U32]) -> (list: own #[U32]) -> (s0: U32): (#[U32], #[U32]) =>
   let st = #[s0]
   for ever:
     if st.length == 0:
@@ -975,19 +1343,19 @@ func add_nfa_state (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (ha
         if nfa_a[s] != NO_STATE:
           st := self.push nfa_a[s]
       else:
-        if t == NFA_SPLIT:
-          // Push b first so a is visited first (respects greedy/lazy priority)
+        if t == NFA_SAVE:
           if nfa_b[s] != NO_STATE:
             st := self.push nfa_b[s]
-          if nfa_a[s] != NO_STATE:
-            st := self.push nfa_a[s]
         else:
-          if t == NFA_ANCHOR_START:
-            if pos == 0 and nfa_a[s] != NO_STATE:
+          if t == NFA_SPLIT:
+            // Push b first so a is visited first (respects greedy/lazy priority)
+            if nfa_b[s] != NO_STATE:
+              st := self.push nfa_b[s]
+            if nfa_a[s] != NO_STATE:
               st := self.push nfa_a[s]
           else:
-            if t == NFA_ANCHOR_END:
-              if pos == hay_len and nfa_a[s] != NO_STATE:
+            if t == NFA_ANCHOR_START or t == NFA_ANCHOR_END or t == NFA_ANCHOR_START_ML or t == NFA_ANCHOR_END_ML or t == NFA_WORD_BOUND or t == NFA_NOT_WORD_BOUND:
+              if assertion_holds t hay pos and nfa_a[s] != NO_STATE:
                 st := self.push nfa_a[s]
             else:
               list := self.push s
@@ -997,11 +1365,12 @@ func match_at_nfa (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
   let $Regex { nfa_tag, nfa_a, nfa_b, nfa_start, nfa_match, csets, has_lazy } = re
   let ns = nfa_tag.length
   let n = hay.length
+  let hay_v = &hay[..]
   let seen = @array.fill ns 0
   let cur: #[U32] = Array.with_capacity 16
   let nxt: #[U32] = Array.with_capacity 16
   let gen: U32 = 1
-  let (s1, c1) = add_nfa_state nfa_tag nfa_a nfa_b n start gen seen cur nfa_start
+  let (s1, c1) = add_nfa_state nfa_tag nfa_a nfa_b hay_v start gen seen cur nfa_start
   seen := s1
   cur := c1
   let best = NO_STATE
@@ -1028,10 +1397,11 @@ func match_at_nfa (re: Regex) -> (hay: #[U8]) -> (start: U32): U32 =>
       let ok =
         if t == NFA_BYTE then nfa_a[s] == b
         else if t == NFA_ANY then b != 10
+        else if t == NFA_ANY_ALL then true
         else if t == NFA_CLASS then cset_has csets nfa_a[s] b
         else false
       if ok:
-        let (s2, n2) = add_nfa_state nfa_tag nfa_a nfa_b n (i + 1) gen seen nxt nfa_b[s]
+        let (s2, n2) = add_nfa_state nfa_tag nfa_a nfa_b hay_v (i + 1) gen seen nxt nfa_b[s]
         seen := s2
         nxt := n2
     let tmp = cur
@@ -1263,3 +1633,374 @@ pub func replace_all_text (re: Regex) -> (replacement: Text) -> (hay: Text): Tex
   return case bytes.to_text res of
     $Just t => t.copy
     $Nothing => ""
+
+// ---------------------------------------------------------------------------
+// PikeVM capturing groups (linear-time O(n*m*groups), leftmost-first semantics)
+// ---------------------------------------------------------------------------
+
+func pike_add (nfa_tag: #[U8]) -> (nfa_a: #[U32]) -> (nfa_b: #[U32]) -> (hay: &[U8]) -> (pos: U32) -> (nslots: U32) -> (gen: U32) -> (seen: own #[U32]) -> (states: own #[U32]) -> (slots_out: own #[U32]) -> (s0: U32) -> (init_slots: &[U32]): (#[U32], #[U32], #[U32]) =>
+  let w_state: #[U32] = #[s0]
+  let w_slots: #[U32] = Array.extend_view (Array.with_capacity (nslots * 4)) init_slots
+  for ever:
+    if w_state.length == 0:
+      return (seen, states, slots_out)
+    let top = w_state.length - 1
+    let s = w_state[top]
+    let base = top * nslots
+    let cur_sl: #[U32] = Array.extend_view (Array.with_capacity nslots) (&w_slots[base..(base + nslots)])
+    w_state := Array.truncate self top
+    w_slots := Array.truncate self base
+    if s == NO_STATE or seen[s] == gen:
+      ()
+    else:
+      seen[s] := gen
+      let t = nfa_tag[s]
+      if t == NFA_EPS:
+        if nfa_a[s] != NO_STATE:
+          w_state := self.push nfa_a[s]
+          w_slots := Array.extend self cur_sl
+      else:
+        if t == NFA_SAVE:
+          let slot_i = nfa_a[s]
+          if slot_i < cur_sl.length:
+            cur_sl[slot_i] := pos
+          if nfa_b[s] != NO_STATE:
+            w_state := self.push nfa_b[s]
+            w_slots := Array.extend self cur_sl
+        else:
+          if t == NFA_SPLIT:
+            if nfa_b[s] != NO_STATE:
+              w_state := self.push nfa_b[s]
+              w_slots := Array.extend self (@copy cur_sl)
+            if nfa_a[s] != NO_STATE:
+              w_state := self.push nfa_a[s]
+              w_slots := Array.extend self cur_sl
+          else:
+            if t == NFA_ANCHOR_START or t == NFA_ANCHOR_END or t == NFA_ANCHOR_START_ML or t == NFA_ANCHOR_END_ML or t == NFA_WORD_BOUND or t == NFA_NOT_WORD_BOUND:
+              if assertion_holds t hay pos and nfa_a[s] != NO_STATE:
+                w_state := self.push nfa_a[s]
+                w_slots := Array.extend self cur_sl
+            else:
+              states := self.push s
+              slots_out := Array.extend self cur_sl
+
+func captures_at (re: Regex) -> (hay: &[U8]) -> (start: U32): Maybe #[Maybe (U32, U32)] =>
+  let $Regex { nfa_tag, nfa_a, nfa_b, nfa_start, nfa_match, csets, cap_count } = re
+  let ns = nfa_tag.length
+  let n = hay.length
+  let nslots = (cap_count + 1) * 2
+  let seen = @array.fill ns 0u32
+  let init_slots = @array.fill nslots NO_STATE
+  init_slots[0] := start
+  let gen: U32 = 1
+  let (s1, cur_st, cur_sl) = pike_add nfa_tag nfa_a nfa_b hay start nslots gen seen #[] #[] nfa_start (&init_slots[..])
+  seen := s1
+  let best = @array.fill nslots NO_STATE
+  let found = false
+  let i = start
+  for ever:
+    gen := self + 1
+    let nxt_st: #[U32] = #[]
+    let nxt_sl: #[U32] = #[]
+    for k in 0..cur_st.length:
+      let s = cur_st[k]
+      let base = k * nslots
+      if s == nfa_match:
+        for j in 0..nslots:
+          best[j] := cur_sl[base + j]
+        best[1] := i
+        found := true
+        break
+      if i < n:
+        let b = hay[i].to_u32
+        let t = nfa_tag[s]
+        let ok =
+          if t == NFA_BYTE then nfa_a[s] == b
+          else if t == NFA_ANY then b != 10
+          else if t == NFA_ANY_ALL then true
+          else if t == NFA_CLASS then cset_has csets nfa_a[s] b
+          else false
+        if ok:
+          let (s2, ns2, nsl2) = pike_add nfa_tag nfa_a nfa_b hay (i + 1) nslots gen seen nxt_st nxt_sl nfa_b[s] (&cur_sl[base..(base + nslots)])
+          seen := s2
+          nxt_st := ns2
+          nxt_sl := nsl2
+    if nxt_st.length == 0 or i >= n:
+      break
+    cur_st := nxt_st
+    cur_sl := nxt_sl
+    i := self + 1
+  if not found:
+    return $Nothing
+  let out: #[Maybe (U32, U32)] = Array.with_capacity (cap_count + 1)
+  for g in 0..(cap_count + 1):
+    let gs = best[g << 1]
+    let ge = best[(g << 1) + 1]
+    let span: Maybe (U32, U32) = if gs != NO_STATE and ge != NO_STATE then $Just (gs, ge) else $Nothing
+    out := self.push span
+  return $Just out
+
+/// Find the first match starting at or after `from` and return all capture spans
+/// (`result[0]` is the full match; `result[k]` is group `k`).
+pub func captures (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe #[Maybe (U32, U32)] =>
+  let $Just (start, _) = find re hay from else:
+    return $Nothing
+  return captures_at re (&hay[..]) start
+
+/// Find all non-overlapping matches with their capture spans.
+pub func captures_all (re: Regex) -> (hay: #[U8]): #[#[Maybe (U32, U32)]] =>
+  let out: #[#[Maybe (U32, U32)]] = #[]
+  let n = hay.length
+  let pos: U32 = 0
+  for ever:
+    if pos > n:
+      return out
+    let $Just caps = captures re hay pos else:
+      return out
+    let $Just (s, e) = caps[0] else:
+      return out
+    out := @storage.push self caps
+    pos := if e > s then e else s + 1
+
+func expand_capture_template (tpl: &[U8]) -> (hay: &[U8]) -> (caps: &[Maybe (U32, U32)]) -> (dst: own #[U8]): #[U8] =>
+  let n = tpl.length
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return dst
+    if tpl[i] == '$' and i + 1 < n:
+      let nxt = tpl[i + 1]
+      if nxt == '$':
+        dst := self.push '$'
+        i := self + 2
+      else:
+        if nxt >= '0' and nxt <= '9':
+          let gid = (nxt - '0').to_u32
+          if gid < caps.length:
+            if let $Just (s, e) = caps[gid]:
+              dst := Array.extend_view self (hay.slice_clamped s e)
+          i := self + 2
+        else:
+          if nxt == '{':
+            let j = i + 2
+            let closed = false
+            for ever:
+              if j >= n:
+                break
+              if tpl[j] == '}':
+                closed := true
+                break
+              j := self + 1
+            if closed:
+              if let $Just gid = bytes.parse_u32_view (tpl.slice_clamped (i + 2) j):
+                if gid < caps.length:
+                  if let $Just (s, e) = caps[gid]:
+                    dst := Array.extend_view self (hay.slice_clamped s e)
+                i := j + 1
+              else:
+                dst := self.push '$'
+                i := self + 1
+            else:
+              dst := self.push '$'
+              i := self + 1
+          else:
+            dst := self.push '$'
+            i := self + 1
+    else:
+      dst := self.push tpl[i]
+      i := self + 1
+
+/// Replace all matches using capture-group substitutions (`$0`..`$9`, `${n}`, `$$`).
+pub func replace_all_captures (re: Regex) -> (template: &[U8]) -> (hay: #[U8]): #[U8] =>
+  let n = hay.length
+  let dst: #[U8] = Array.with_capacity n
+  let pos: U32 = 0
+  let last_copy: U32 = 0
+  let hay_v = &hay[..]
+  for ever:
+    if pos > n:
+      break
+    let $Just caps = captures re hay pos else:
+      break
+    let $Just (ms, me) = caps[0] else:
+      break
+    if ms > last_copy:
+      dst := Array.extend_view self (hay_v.slice_clamped last_copy ms)
+    dst := expand_capture_template template hay_v (&caps[..]) self
+    last_copy := me
+    if me > ms:
+      pos := me
+    else:
+      if me < n:
+        dst := self.push hay[me]
+        last_copy := me + 1
+      pos := me + 1
+  if last_copy < n:
+    dst := Array.extend_view self (hay_v.slice_clamped last_copy n)
+  return dst
+
+/// Replace only the first match with literal `replacement`.
+pub func replace_first (re: Regex) -> (replacement: &[U8]) -> (hay: #[U8]): #[U8] =>
+  let $Just (ms, me) = find re hay 0 else:
+    return @copy hay
+  let out: #[U8] = Array.with_capacity hay.length
+  let hv = &hay[..]
+  if ms > 0:
+    out := Array.extend_view self (hv.slice_clamped 0 ms)
+  if replacement.length > 0:
+    out := Array.extend_view self replacement
+  if me < hay.length:
+    out := Array.extend_view self (hv.slice_clamped me hay.length)
+  return out
+
+/// Replace all matches by invoking `replacer` on each matched byte slice.
+pub func replace_with (re: Regex) -> (replacer: &[U8] -> #[U8] ! {| e}) -> (hay: #[U8]): #[U8] ! {| e} =>
+  let n = hay.length
+  let dst: #[U8] = Array.with_capacity n
+  let hv = &hay[..]
+  let pos: U32 = 0
+  let last_copy: U32 = 0
+  for ever:
+    if pos > n:
+      break
+    let $Just (ms, me) = find re hay pos else:
+      break
+    if ms > last_copy:
+      dst := Array.extend_view self (hv.slice_clamped last_copy ms)
+    use sub <- replacer (hv.slice_clamped ms me)
+    if sub.length > 0:
+      dst := Array.extend self sub
+    last_copy := me
+    if me > ms:
+      pos := me
+    else:
+      if me < n:
+        dst := self.push hay[me]
+        last_copy := me + 1
+      pos := me + 1
+  if last_copy < n:
+    dst := Array.extend_view self (hv.slice_clamped last_copy n)
+  return dst
+
+/// Split `hay` into segments separated by matches of `re`.
+pub func split (re: Regex) -> (hay: #[U8]): #[#[U8]] =>
+  let out: #[#[U8]] = #[]
+  let n = hay.length
+  let hv = &hay[..]
+  let pos: U32 = 0
+  let last_start: U32 = 0
+  for ever:
+    if pos > n:
+      break
+    let $Just (ms, me) = find re hay pos else:
+      break
+    let seg: #[U8] = Array.extend_view (Array.with_capacity (ms - last_start)) (hv.slice_clamped last_start ms)
+    out := @storage.push self seg
+    last_start := me
+    pos := if me > ms then me else me + 1
+  let tail: #[U8] = Array.extend_view (Array.with_capacity (n - last_start)) (hv.slice_clamped last_start n)
+  out := @storage.push self tail
+  return out
+
+// ---------------------------------------------------------------------------
+// View, String, lazy FindIter, and Regex receiver methods
+// ---------------------------------------------------------------------------
+
+pub func find_view (re: Regex) -> (hay: &[U8]) -> (from: U32): Maybe (U32, U32) =>
+  let owned: #[U8] = Array.extend_view (Array.with_capacity hay.length) hay
+  return find re owned from
+
+pub func is_match_view (re: Regex) -> (hay: &[U8]): Bool =>
+  Maybe.is_some (find_view re hay 0)
+
+pub func is_match_string (re: Regex) -> (hay: String): Bool =>
+  is_match re hay.to_bytes
+
+pub func find_string (re: Regex) -> (hay: String) -> (from: U32): Maybe (U32, U32) =>
+  find re hay.to_bytes from
+
+pub func find_all_string (re: Regex) -> (hay: String): #[(U32, U32)] =>
+  find_all re hay.to_bytes
+
+pub func count_string (re: Regex) -> (hay: String): U32 =>
+  count re hay.to_bytes
+
+pub func captures_string (re: Regex) -> (hay: String) -> (from: U32): Maybe #[Maybe String] =>
+  let raw = hay.to_bytes
+  let $Just caps = captures re raw from else:
+    return $Nothing
+  let out: #[Maybe String] = Array.with_capacity caps.length
+  for i in 0..caps.length:
+    let item: Maybe String = case caps[i] of
+      $Just (s, e) =>
+        case String.from_bytes_view (&raw[s..e]) of
+          $Just str => $Just str.copy
+          $Nothing => $Nothing
+      $Nothing => $Nothing
+    out := @storage.push self item
+  return $Just out
+
+pub func replace_first_string (re: Regex) -> (replacement: String) -> (hay: String): String =>
+  return case String.from_bytes_own (replace_first re replacement.as_bytes hay.to_bytes) of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func replace_all_string (re: Regex) -> (replacement: String) -> (hay: String): String =>
+  return case String.from_bytes_own (replace_all re replacement.to_bytes hay.to_bytes) of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func replace_all_captures_string (re: Regex) -> (template: String) -> (hay: String): String =>
+  return case String.from_bytes_own (replace_all_captures re template.as_bytes hay.to_bytes) of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func split_string (re: Regex) -> (hay: String): #[String] =>
+  let parts = split re hay.to_bytes
+  let out: #[String] = Array.with_capacity parts.length
+  for i in 0..parts.length:
+    let s = case String.from_bytes parts[i] of
+      $Just str => str.copy
+      $Nothing => ""
+    out := @storage.push self s
+  return out
+
+/// Lazy match iterator yielding `(start, end)` byte spans.
+pub type FindIter is data = $FindIter { re: Regex, hay: #[U8], pos: U32 }
+
+pub func find_iter (re: Regex) -> (hay: #[U8]): FindIter =>
+  $FindIter { re: @copy re, hay: @copy hay, pos: 0 }
+
+pub func FindIter.iter (c: FindIter): FindIter => @copy c
+
+pub func FindIter.next (c: FindIter): Maybe ((U32, U32), FindIter) =>
+  let $FindIter { re, hay, pos } = c
+  if pos > hay.length:
+    return $Nothing
+  let $Just (s, e) = find re hay pos else:
+    return $Nothing
+  let next_pos = if e > s then e else s + 1
+  return $Just ((s, e), $FindIter { re: @copy re, hay: @copy hay, pos: next_pos })
+
+// Receiver methods for Regex.
+pub func Regex.find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) => find re hay from
+pub func Regex.find_view (re: Regex) -> (hay: &[U8]) -> (from: U32): Maybe (U32, U32) => find_view re hay from
+pub func Regex.find_string (re: Regex) -> (hay: String) -> (from: U32): Maybe (U32, U32) => find_string re hay from
+pub func Regex.find_all (re: Regex) -> (hay: #[U8]): #[(U32, U32)] => find_all re hay
+pub func Regex.find_all_string (re: Regex) -> (hay: String): #[(U32, U32)] => find_all_string re hay
+pub func Regex.is_match (re: Regex) -> (hay: #[U8]): Bool => is_match re hay
+pub func Regex.is_match_view (re: Regex) -> (hay: &[U8]): Bool => is_match_view re hay
+pub func Regex.is_match_string (re: Regex) -> (hay: String): Bool => is_match_string re hay
+pub func Regex.count (re: Regex) -> (hay: #[U8]): U32 => count re hay
+pub func Regex.count_string (re: Regex) -> (hay: String): U32 => count_string re hay
+pub func Regex.captures (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe #[Maybe (U32, U32)] => captures re hay from
+pub func Regex.captures_string (re: Regex) -> (hay: String) -> (from: U32): Maybe #[Maybe String] => captures_string re hay from
+pub func Regex.captures_all (re: Regex) -> (hay: #[U8]): #[#[Maybe (U32, U32)]] => captures_all re hay
+pub func Regex.replace_first (re: Regex) -> (replacement: &[U8]) -> (hay: #[U8]): #[U8] => replace_first re replacement hay
+pub func Regex.replace_first_string (re: Regex) -> (replacement: String) -> (hay: String): String => replace_first_string re replacement hay
+pub func Regex.replace_all (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]): #[U8] => replace_all re replacement hay
+pub func Regex.replace_all_string (re: Regex) -> (replacement: String) -> (hay: String): String => replace_all_string re replacement hay
+pub func Regex.replace_all_captures (re: Regex) -> (template: &[U8]) -> (hay: #[U8]): #[U8] => replace_all_captures re template hay
+pub func Regex.replace_all_captures_string (re: Regex) -> (template: String) -> (hay: String): String => replace_all_captures_string re template hay
+pub func Regex.split (re: Regex) -> (hay: #[U8]): #[#[U8]] => split re hay
+pub func Regex.split_string (re: Regex) -> (hay: String): #[String] => split_string re hay

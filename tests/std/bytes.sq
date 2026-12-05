@@ -511,6 +511,49 @@ func view_parse_and_split_checks (): Unit ! { test.Test } =>
     @panic "expected suffix"
   use test.holds "strip_suffix_view" (bytes.equal_view b"hello" head)
   use test.is_nothing "strip_prefix_view miss" (bytes.strip_prefix_view b"nope" hello)
+
+  // Endianness binary readers/writers
+  let bin = bytes.builder ()
+  bin := bytes.append_u16_le 0x1234u16 self
+  bin := bytes.append_u16_be 0x1234u16 self
+  bin := bytes.append_i16_be (-1234i16) self
+  bin := bytes.append_u32_le 0x89ab_cdefu32 self
+  bin := bytes.append_u32_be 0x89ab_cdefu32 self
+  bin := bytes.append_u64_be 0x0102_0304_0506_0708u64 self
+  bin := bytes.append_f32_be 1.5f32 self
+  bin := bytes.append_f64_le (-3.25f64) self
+  let raw = bytes.finish bin
+  use test.eq "u16_le" ($Just 0x1234u16) (bytes.try_read_u16_le_view 0 raw)
+  use test.eq "u16_be" ($Just 0x1234u16) (bytes.try_read_u16_be_view 2 raw)
+  use test.eq "i16_be" ($Just (-1234i16)) (bytes.try_read_i16_be_view 4 raw)
+  use test.eq "u32_le" ($Just 0x89ab_cdefu32) (bytes.try_read_u32_le_view 6 raw)
+  use test.eq "u32_be" ($Just 0x89ab_cdefu32) (bytes.try_read_u32_be_view 10 raw)
+  use test.eq "u64_be" ($Just 0x0102_0304_0506_0708u64) (bytes.try_read_u64_be_view 14 raw)
+  use test.eq "f32_be" ($Just 1.5f32) (bytes.try_read_f32_be_view 22 raw)
+  use test.eq "f64_le" ($Just (-3.25f64)) (bytes.try_read_f64_le_view 26 raw)
+  use test.is_nothing "oob u64" (bytes.try_read_u64_le_view 30 raw)
+
+  // Multi-byte search, replace_view, split_once_byte_view
+  let hay = b"foo::bar::foo::baz"
+  use test.eq "index_of_view" ($Just 3u32) (bytes.index_of_view b"::" 0 hay)
+  use test.eq "last_index_of_byte_view" ($Just 14u32) (bytes.last_index_of_byte_view ':' hay)
+  use test.eq "last_index_of_view" ($Just 10u32) (bytes.last_index_of_view b"foo" hay)
+  use test.holds "contains_view" (bytes.contains_view b"bar" hay)
+  let $Just (sp_l, sp_r) = bytes.split_once_byte_view ':' hay else:
+    @panic "expected split_once"
+  use test.eq_bytes "split_once_byte left" b"foo" sp_l
+  use test.eq_bytes "split_once_byte right" b":bar::foo::baz" sp_r
+  use test.eq_bytes "replace_view" b"X::bar::X::baz" (bytes.replace_view b"foo" b"X" hay)
+
+  // Radix & float codecs
+  use test.eq "parse_u64_radix hex" ($Just 0xdead_beefu64) (bytes.parse_u64_radix_view 16 b"deadBEEF")
+  use test.eq "parse_i64_radix bin" ($Just (-42i64)) (bytes.parse_i64_radix_view 2 b"-101010")
+  use test.eq_bytes "append_u64_radix" b"FF" (bytes.append_u64_radix 16 true 255u64 (bytes.builder ()))
+  use test.eq "parse_f32_view" ($Just 2.5f32) (bytes.parse_f32_view b"2.5")
+  let fbuf = bytes.append_f64 1.25e20f64 (bytes.builder ())
+  let $Just parsed_big = bytes.parse_f64_view fbuf else:
+    @panic "expected float roundtrip"
+  use test.near_f64 "append_f64 sci roundtrip" 1e8f64 1.25e20f64 parsed_big
   return ()
 
 io test_view_parse_and_split (): test.Report => test.run view_parse_and_split_checks

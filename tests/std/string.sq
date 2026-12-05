@@ -198,6 +198,51 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   use test.eq "lines_iter lengths" #[2u32, 3, 1] line_lens
   let split_parts: #[String] = #[p | p <- string.split_iter "::" "one::two::three"]
   use test.eq "split_iter parts" #["one", "two", "three"] split_parts
+
+  // Batch 5 additions: case, repeat, pad, reverse search, trim_matches, replace_n, char_indices, parse/from, Builder methods, StringView
+  use test.holds "is_ascii true" (string.is_ascii "Hello 123!")
+  use test.holds_not "is_ascii false" (string.is_ascii "café")
+  use test.eq_string "to_ascii_lowercase" "hello world!" (string.to_ascii_lowercase "HeLLo WoRLd!")
+  use test.eq_string "to_ascii_uppercase" "HELLO WORLD!" (string.to_ascii_uppercase "HeLLo WoRLd!")
+  use test.holds "eq_ignore_ascii_case" (string.eq_ignore_ascii_case "SquidLang" "squidlang")
+  use test.eq_string "repeat" "ababab" (string.repeat 3 "ab")
+  use test.eq_string "pad_left" "0007" (string.pad_left 4 (Char.from '0') "7")
+  use test.eq_string "pad_right" "hi  " (string.pad_right 4 (Char.from ' ') "hi")
+  use test.eq "last_index_of" ($Just 7u32) (string.last_index_of "ab" "ab_xyz_ab_z")
+  let $Just (rl, rr) = string.rsplit_once "/" "a/b/c" else:
+    @panic "expected rsplit_once"
+  use test.eq_string "rsplit_once left" "a/b" rl
+  use test.eq_string "rsplit_once right" "c" rr
+  use test.eq "rsplit" #["c", "b", "a"] (string.rsplit "/" "a/b/c")
+  use test.eq_string "trim_matches" "hello" (string.trim_matches (func r => r.to_u32 == 45u32) "---hello--")
+  use test.eq "count_matches" 3u32 (string.count_matches "aa" "aaaaaa")
+  use test.eq_string "replace_n" "X-X-a" (string.replace_n 2 "a" "X" "a-a-a")
+
+  let ci_offsets: #[U32] = #[off | (off, _) <- string.char_indices "aéb"]
+  use test.eq "char_indices offsets" #[0u32, 1, 3] ci_offsets
+
+  use test.eq "parse_bool" ($Just true) (string.parse_bool "true")
+  use test.eq "parse_u8" ($Just 200u8) (string.parse_u8 "200")
+  use test.eq "parse_i16" ($Just (-1000i16)) (string.parse_i16 "-1000")
+  use test.eq "parse_u64_radix" ($Just 255u64) (string.parse_u64_radix 16 "ff")
+  use test.eq_string "from_f64" "3.5" (string.from_f64 3.5f64)
+
+  let b = string.builder ()
+  b := self.push_str "v="
+  b := self.push_f64 2.5f64
+  b := self.push_str ",ok="
+  b := self.push_bool true
+  use test.eq_string "Builder methods" "v=2.5,ok=true" b.finish
+
+  let sv = string.view_from_string "  key=val  "
+  let trimmed = sv.trim
+  use test.eq_string "StringView.trim" "key=val" trimmed.to_string
+  let $Just (sv_k, sv_v) = trimmed.split_once (string.view_from_string "=") else:
+    @panic "expected StringView.split_once"
+  use test.eq_string "StringView key" "key" sv_k.to_string
+  use test.eq_string "StringView val" "val" sv_v.to_string
+  use test.holds "StringView.Eq" (sv_k == string.view_from_string "key")
+  use test.is_nothing "view_from_bytes invalid utf8" (string.view_from_bytes #[0xffu8, 0xfeu8])
   return ()
 
 io test_ergonomics (): test.Report => test.run ergonomics_checks

@@ -2358,3 +2358,484 @@ pub func index_of_any2_view (a: U8) -> (b: U8) -> (start: U32) -> (end: U32) -> 
     if ch == a or ch == b:
       return $Just i
   return $Nothing
+
+// ---------------------------------------------------------------------------
+// Binary endianness readers (&[U8]) and writers (own Builder)
+// ---------------------------------------------------------------------------
+
+pub func try_read_u16_le_view (offset: U32) -> (buf: &[U8]): Maybe U16 =>
+  if offset > buf.length or buf.length - offset < 2:
+    return $Nothing
+  let v = buf[offset].to_u32 | (buf[offset + 1].to_u32 << 8)
+  return $Just v.to_u16
+
+pub func try_read_u16_be_view (offset: U32) -> (buf: &[U8]): Maybe U16 =>
+  if offset > buf.length or buf.length - offset < 2:
+    return $Nothing
+  let v = (buf[offset].to_u32 << 8) | buf[offset + 1].to_u32
+  return $Just v.to_u16
+
+pub func try_read_i16_le_view (offset: U32) -> (buf: &[U8]): Maybe I16 =>
+  case try_read_u16_le_view offset buf of
+    $Just v => $Just v.to_i16
+    $Nothing => $Nothing
+
+pub func try_read_i16_be_view (offset: U32) -> (buf: &[U8]): Maybe I16 =>
+  case try_read_u16_be_view offset buf of
+    $Just v => $Just v.to_i16
+    $Nothing => $Nothing
+
+pub func try_read_u32_le_view (offset: U32) -> (buf: &[U8]): Maybe U32 =>
+  if offset > buf.length or buf.length - offset < 4:
+    return $Nothing
+  return $Just (@bytes.load_u32_le buf offset)
+
+pub func try_read_u32_be_view (offset: U32) -> (buf: &[U8]): Maybe U32 =>
+  if offset > buf.length or buf.length - offset < 4:
+    return $Nothing
+  let v = (buf[offset].to_u32 << 24)
+    | (buf[offset + 1].to_u32 << 16)
+    | (buf[offset + 2].to_u32 << 8)
+    | buf[offset + 3].to_u32
+  return $Just v
+
+pub func try_read_i32_le_view (offset: U32) -> (buf: &[U8]): Maybe I32 =>
+  case try_read_u32_le_view offset buf of
+    $Just v => $Just v.to_i32
+    $Nothing => $Nothing
+
+pub func try_read_i32_be_view (offset: U32) -> (buf: &[U8]): Maybe I32 =>
+  case try_read_u32_be_view offset buf of
+    $Just v => $Just v.to_i32
+    $Nothing => $Nothing
+
+pub func try_read_u64_le_view (offset: U32) -> (buf: &[U8]): Maybe U64 =>
+  if offset > buf.length or buf.length - offset < 8:
+    return $Nothing
+  return $Just (@bytes.load_u64_le buf offset)
+
+pub func try_read_u64_be_view (offset: U32) -> (buf: &[U8]): Maybe U64 =>
+  if offset > buf.length or buf.length - offset < 8:
+    return $Nothing
+  let hi = (buf[offset].to_u32 << 24)
+    | (buf[offset + 1].to_u32 << 16)
+    | (buf[offset + 2].to_u32 << 8)
+    | buf[offset + 3].to_u32
+  let lo = (buf[offset + 4].to_u32 << 24)
+    | (buf[offset + 5].to_u32 << 16)
+    | (buf[offset + 6].to_u32 << 8)
+    | buf[offset + 7].to_u32
+  return $Just (lo.to_u64 | (hi.to_u64 << 32u64))
+
+pub func try_read_i64_le_view (offset: U32) -> (buf: &[U8]): Maybe I64 =>
+  case try_read_u64_le_view offset buf of
+    $Just v => $Just v.to_i64
+    $Nothing => $Nothing
+
+pub func try_read_i64_be_view (offset: U32) -> (buf: &[U8]): Maybe I64 =>
+  case try_read_u64_be_view offset buf of
+    $Just v => $Just v.to_i64
+    $Nothing => $Nothing
+
+pub func try_read_f32_le_view (offset: U32) -> (buf: &[U8]): Maybe F32 =>
+  case try_read_u32_le_view offset buf of
+    $Just bits => $Just (F32.from_bits bits)
+    $Nothing => $Nothing
+
+pub func try_read_f32_be_view (offset: U32) -> (buf: &[U8]): Maybe F32 =>
+  case try_read_u32_be_view offset buf of
+    $Just bits => $Just (F32.from_bits bits)
+    $Nothing => $Nothing
+
+pub func try_read_f64_le_view (offset: U32) -> (buf: &[U8]): Maybe F64 =>
+  case try_read_u64_le_view offset buf of
+    $Just bits => $Just (F64.from_bits bits)
+    $Nothing => $Nothing
+
+pub func try_read_f64_be_view (offset: U32) -> (buf: &[U8]): Maybe F64 =>
+  case try_read_u64_be_view offset buf of
+    $Just bits => $Just (F64.from_bits bits)
+    $Nothing => $Nothing
+
+pub func read_u16_le_view (offset: U32) -> (buf: &[U8]): U16 =>
+  case try_read_u16_le_view offset buf of
+    $Just v => v
+    $Nothing => @panic "read_u16_le_view out of bounds"
+
+pub func read_u16_be_view (offset: U32) -> (buf: &[U8]): U16 =>
+  case try_read_u16_be_view offset buf of
+    $Just v => v
+    $Nothing => @panic "read_u16_be_view out of bounds"
+
+pub func read_i16_le_view (offset: U32) -> (buf: &[U8]): I16 =>
+  (read_u16_le_view offset buf).to_i16
+
+pub func read_i16_be_view (offset: U32) -> (buf: &[U8]): I16 =>
+  (read_u16_be_view offset buf).to_i16
+
+pub func read_u32_be_view (offset: U32) -> (buf: &[U8]): U32 =>
+  case try_read_u32_be_view offset buf of
+    $Just v => v
+    $Nothing => @panic "read_u32_be_view out of bounds"
+
+pub func read_i32_le_view (offset: U32) -> (buf: &[U8]): I32 =>
+  (read_u32_le_view offset buf).to_i32
+
+pub func read_i32_be_view (offset: U32) -> (buf: &[U8]): I32 =>
+  (read_u32_be_view offset buf).to_i32
+
+pub func read_u64_be_view (offset: U32) -> (buf: &[U8]): U64 =>
+  case try_read_u64_be_view offset buf of
+    $Just v => v
+    $Nothing => @panic "read_u64_be_view out of bounds"
+
+pub func read_i64_le_view (offset: U32) -> (buf: &[U8]): I64 =>
+  (read_u64_le_view offset buf).to_i64
+
+pub func read_i64_be_view (offset: U32) -> (buf: &[U8]): I64 =>
+  (read_u64_be_view offset buf).to_i64
+
+pub func read_f32_le_view (offset: U32) -> (buf: &[U8]): F32 =>
+  F32.from_bits (read_u32_le_view offset buf)
+
+pub func read_f32_be_view (offset: U32) -> (buf: &[U8]): F32 =>
+  F32.from_bits (read_u32_be_view offset buf)
+
+pub func read_f64_le_view (offset: U32) -> (buf: &[U8]): F64 =>
+  F64.from_bits (read_u64_le_view offset buf)
+
+pub func read_f64_be_view (offset: U32) -> (buf: &[U8]): F64 =>
+  F64.from_bits (read_u64_be_view offset buf)
+
+pub func append_u16_le (value: U16) -> (out: own Builder): Builder =>
+  let v = value.to_u32
+  out := self.push (v & 0xff).to_u8
+  return out.push ((v >> 8) & 0xff).to_u8
+
+pub func append_u16_be (value: U16) -> (out: own Builder): Builder =>
+  let v = value.to_u32
+  out := self.push ((v >> 8) & 0xff).to_u8
+  return out.push (v & 0xff).to_u8
+
+pub func append_i16_le (value: I16) -> (out: own Builder): Builder =>
+  append_u16_le value.to_u16 out
+
+pub func append_i16_be (value: I16) -> (out: own Builder): Builder =>
+  append_u16_be value.to_u16 out
+
+pub func append_u32_le (value: U32) -> (out: own Builder): Builder =>
+  out := Array.reserve self 4
+  out := self.push (value & 0xff).to_u8
+  out := self.push ((value >> 8) & 0xff).to_u8
+  out := self.push ((value >> 16) & 0xff).to_u8
+  return out.push ((value >> 24) & 0xff).to_u8
+
+pub func append_u32_be (value: U32) -> (out: own Builder): Builder =>
+  out := Array.reserve self 4
+  out := self.push ((value >> 24) & 0xff).to_u8
+  out := self.push ((value >> 16) & 0xff).to_u8
+  out := self.push ((value >> 8) & 0xff).to_u8
+  return out.push (value & 0xff).to_u8
+
+pub func append_i32_le (value: I32) -> (out: own Builder): Builder =>
+  append_u32_le value.to_u32 out
+
+pub func append_i32_be (value: I32) -> (out: own Builder): Builder =>
+  append_u32_be value.to_u32 out
+
+pub func append_u64_le (value: U64) -> (out: own Builder): Builder =>
+  out := Array.reserve self 8
+  out := append_u32_le value.to_u32 self
+  return append_u32_le (value >> 32u64).to_u32 out
+
+pub func append_u64_be (value: U64) -> (out: own Builder): Builder =>
+  out := Array.reserve self 8
+  out := append_u32_be (value >> 32u64).to_u32 self
+  return append_u32_be value.to_u32 out
+
+pub func append_i64_le (value: I64) -> (out: own Builder): Builder =>
+  append_u64_le value.to_u64 out
+
+pub func append_i64_be (value: I64) -> (out: own Builder): Builder =>
+  append_u64_be value.to_u64 out
+
+pub func append_f32_le (value: F32) -> (out: own Builder): Builder =>
+  append_u32_le value.to_bits out
+
+pub func append_f32_be (value: F32) -> (out: own Builder): Builder =>
+  append_u32_be value.to_bits out
+
+pub func append_f64_le (value: F64) -> (out: own Builder): Builder =>
+  append_u64_le value.to_bits out
+
+pub func append_f64_be (value: F64) -> (out: own Builder): Builder =>
+  append_u64_be value.to_bits out
+
+// ---------------------------------------------------------------------------
+// Multi-byte search, split_once, and replace on views
+// ---------------------------------------------------------------------------
+
+/// Find the first occurrence of `needle` at or after `start` in `buf`.
+pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U32 =>
+  if needle.length == 0:
+    return if start <= buf.length then $Just start else $Nothing
+  if start > buf.length or needle.length > buf.length - start:
+    return $Nothing
+  let first = needle[0]
+  let limit = buf.length - needle.length + 1
+  let pos = start
+  for ever:
+    if pos >= limit:
+      return $Nothing
+    let $Just hit = index_of_byte_view first pos limit buf else:
+      return $Nothing
+    let matched = true
+    for j in 1..needle.length:
+      let idx = hit + j
+      if idx >= buf.length or buf[idx] != needle[j]:
+        matched := false
+        break
+    if matched:
+      return $Just hit
+    pos := hit + 1
+
+/// Find the last occurrence of `needle` byte in `buf`.
+pub func last_index_of_byte_view (needle: U8) -> (buf: &[U8]): Maybe U32 =>
+  let i = buf.length
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    if buf[i] == needle:
+      return $Just i
+
+/// Find the last occurrence of `needle` slice in `buf`.
+pub func last_index_of_view (needle: &[U8]) -> (buf: &[U8]): Maybe U32 =>
+  if needle.length == 0:
+    return $Just buf.length
+  if needle.length > buf.length:
+    return $Nothing
+  let i = buf.length - needle.length + 1
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    let matched = true
+    for j in 0..needle.length:
+      if buf[i + j] != needle[j]:
+        matched := false
+        break
+    if matched:
+      return $Just i
+
+pub func contains_view (needle: &[U8]) -> (buf: &[U8]): Bool =>
+  Maybe.is_some (index_of_view needle 0 buf)
+
+pub func split_once_byte_view (delim: U8) -> (buf: &[U8]): Maybe (&[U8], &[U8]) =>
+  let $Just hit = index_of_byte_view delim 0 buf.length buf else:
+    return $Nothing
+  return $Just (buf.slice_clamped 0 hit, buf.slice_clamped (hit + 1) buf.length)
+
+pub func replace_view (needle: &[U8]) -> (replacement: &[U8]) -> (buf: &[U8]): Bytes =>
+  if needle.length == 0:
+    return Array.extend_view (Array.with_capacity buf.length) buf
+  let out: Bytes = Array.with_capacity buf.length
+  let pos: U32 = 0
+  for ever:
+    let $Just hit = index_of_view needle pos buf else:
+      return Array.extend_view out (buf.slice_clamped pos buf.length)
+    if hit > pos:
+      out := Array.extend_view self (buf.slice_clamped pos hit)
+    if replacement.length > 0:
+      out := Array.extend_view self replacement
+    pos := hit + needle.length
+
+// ---------------------------------------------------------------------------
+// Float & radix codecs
+// ---------------------------------------------------------------------------
+
+pub func parse_f32_view (buf: &[U8]): Maybe F32 =>
+  case parse_f64_view buf of
+    $Just v => $Just v.to_f32
+    $Nothing => $Nothing
+
+func trim_trailing_zeros (start: U32) -> (out: own Builder): Builder =>
+  let end = out.length
+  for ever:
+    if end <= start or out[end - 1] != '0':
+      break
+    end := self - 1
+  if end > start and out[end - 1] == '.':
+    end := self - 1
+  return Array.truncate out end
+
+/// General decimal/scientific F64 formatter (round-trips cleanly with `parse_f64_view`).
+pub func append_f64 (value: F64) -> (out: own Builder): Builder =>
+  if value != value:
+    return Array.extend out b"NaN"
+  let bits = value.to_bits
+  if (bits >> 63u64) != 0u64:
+    out := self.push '-'
+  let a = F64.abs value
+  if a > 1.7976931348623157e308f64:
+    return Array.extend out b"inf"
+  if a == 0.0f64:
+    return out.push '0'
+  if a >= 1e-4f64 and a < 1e15f64:
+    let iv = F64.to_u64 a
+    if iv.to_f64 == a:
+      return append_u64 iv out
+    let start = out.length
+    out := append_f64_fixed 12 a self
+    return trim_trailing_zeros start out
+  // Scientific notation: normalize mantissa into [1, 10)
+  let m = a
+  let exp: I32 = 0i32
+  if m >= 1e256f64:
+    m := self * 1e-256f64
+    exp := self + 256i32
+  if m >= 1e128f64:
+    m := self * 1e-128f64
+    exp := self + 128i32
+  if m >= 1e64f64:
+    m := self * 1e-64f64
+    exp := self + 64i32
+  if m >= 1e32f64:
+    m := self * 1e-32f64
+    exp := self + 32i32
+  if m >= 1e16f64:
+    m := self * 1e-16f64
+    exp := self + 16i32
+  if m >= 1e8f64:
+    m := self * 1e-8f64
+    exp := self + 8i32
+  if m >= 1e4f64:
+    m := self * 1e-4f64
+    exp := self + 4i32
+  if m >= 1e2f64:
+    m := self * 1e-2f64
+    exp := self + 2i32
+  if m >= 10.0f64:
+    m := self * 0.1f64
+    exp := self + 1i32
+  if m < 1e-255f64:
+    m := self * 1e256f64
+    exp := self - 256i32
+  if m < 1e-127f64:
+    m := self * 1e128f64
+    exp := self - 128i32
+  if m < 1e-63f64:
+    m := self * 1e64f64
+    exp := self - 64i32
+  if m < 1e-31f64:
+    m := self * 1e32f64
+    exp := self - 32i32
+  if m < 1e-15f64:
+    m := self * 1e16f64
+    exp := self - 16i32
+  if m < 1e-7f64:
+    m := self * 1e8f64
+    exp := self - 8i32
+  if m < 1e-3f64:
+    m := self * 1e4f64
+    exp := self - 4i32
+  if m < 1e-1f64:
+    m := self * 1e2f64
+    exp := self - 2i32
+  if m < 1.0f64:
+    m := self * 10.0f64
+    exp := self - 1i32
+  if m >= 10.0f64:
+    m := self * 0.1f64
+    exp := self + 1i32
+  let start = out.length
+  out := append_f64_fixed 12 m self
+  out := trim_trailing_zeros start self
+  out := self.push 'e'
+  if exp < 0i32:
+    out := self.push '-'
+    return append_u32 (0u32 - exp.to_u32) out
+  out := self.push '+'
+  return append_u32 exp.to_u32 out
+
+pub func append_f32 (value: F32) -> (out: own Builder): Builder =>
+  append_f64 value.to_f64 out
+
+func radix_digit (b: U8): U32 =>
+  if b >= '0' and b <= '9':
+    return (b - '0').to_u32
+  if b >= 'a' and b <= 'z':
+    return (b - 'a').to_u32 + 10u32
+  if b >= 'A' and b <= 'Z':
+    return (b - 'A').to_u32 + 10u32
+  return 99u32
+
+/// Parse an unsigned 64-bit integer in base `radix` (`2 <= radix <= 36`).
+pub func parse_u64_radix_view (radix: U32) -> (buf: &[U8]): Maybe U64 =>
+  if radix < 2 or radix > 36 or buf.length == 0:
+    return $Nothing
+  let r64 = radix.to_u64
+  let limit = 0xffff_ffff_ffff_ffffu64 / r64
+  let rem_limit = 0xffff_ffff_ffff_ffffu64 % r64
+  let acc: U64 = 0u64
+  for i in 0..buf.length:
+    let d = radix_digit buf[i]
+    if d >= radix:
+      return $Nothing
+    let d64 = d.to_u64
+    if acc > limit or (acc == limit and d64 > rem_limit):
+      return $Nothing
+    acc := self * r64 + d64
+  return $Just acc
+
+/// Parse a signed 64-bit integer in base `radix` (`2 <= radix <= 36`).
+pub func parse_i64_radix_view (radix: U32) -> (buf: &[U8]): Maybe I64 =>
+  if radix < 2 or radix > 36 or buf.length == 0:
+    return $Nothing
+  let neg = buf[0] == '-'
+  let first: U32 = if neg then 1 else 0
+  if first >= buf.length:
+    return $Nothing
+  let max_mag = if neg then 0x8000_0000_0000_0000u64 else 0x7fff_ffff_ffff_ffffu64
+  let r64 = radix.to_u64
+  let limit = max_mag / r64
+  let rem_limit = max_mag % r64
+  let acc: U64 = 0u64
+  for i in first..buf.length:
+    let d = radix_digit buf[i]
+    if d >= radix:
+      return $Nothing
+    let d64 = d.to_u64
+    if acc > limit or (acc == limit and d64 > rem_limit):
+      return $Nothing
+    acc := self * r64 + d64
+  if neg:
+    return $Just (0u64 - acc).to_i64
+  return $Just acc.to_i64
+
+const RADIX_LOWER: #[U8] = b"0123456789abcdefghijklmnopqrstuvwxyz"
+const RADIX_UPPER: #[U8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+/// Format `value` in base `radix` (`2 <= radix <= 36`).
+pub func append_u64_radix (radix: U32) -> (upper: Bool) -> (value: U64) -> (out: own Builder): Builder =>
+  if radix < 2 or radix > 36:
+    @panic "radix must be in 2..=36"
+  if value == 0u64:
+    return out.push '0'
+  let table = if upper then RADIX_UPPER else RADIX_LOWER
+  let r64 = radix.to_u64
+  let rev: #[U8] = Array.with_capacity 64
+  let cur = value
+  for ever:
+    if cur == 0u64:
+      break
+    let rem = (cur % r64).to_u32
+    rev := self.push table[rem]
+    cur := self / r64
+  out := Array.reserve self rev.length
+  let i = rev.length
+  for ever:
+    if i == 0:
+      return out
+    i := self - 1
+    out := self.push rev[i]

@@ -15,6 +15,7 @@ pub const TAG_NUMBER: 3 = 3
 pub const TAG_STRING: 4 = 4
 pub const TAG_ARRAY: 5 = 5
 pub const TAG_OBJECT: 6 = 6
+pub const TAG_INT: 7 = 7
 
 pub const MAX_DEPTH: U32 = 512
 
@@ -31,6 +32,7 @@ pub type JsonDoc is data = $JsonDoc {
   data_a: #[U32],
   data_b: #[U32],
   nums: #[F64],
+  ints: #[I64],
   str_bytes: #[U8],
   children: #[U32],
   root: U32,
@@ -387,7 +389,8 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
   let tags: #[U8] = Array.with_capacity nodes
   let data_a: #[U32] = Array.with_capacity nodes
   let data_b: #[U32] = Array.with_capacity nodes
-  let nums: #[F64] = Array.with_capacity (nodes >> 1)
+  let nums: #[F64] = Array.with_capacity (nodes >> 2)
+  let ints: #[I64] = Array.with_capacity (nodes >> 1)
   let str_bytes: #[U8] = @array.fill strings 0u8
   let str_used: U32 = 0
   let children: #[U32] = Array.with_capacity nodes
@@ -497,17 +500,39 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
                 let (next, integer) = scan_number src pos
                 if next == 0:
                   return $Err "unexpected token"
-                let fv = integer.to_f64
-                if integer == 0xffffffff:
-                  let $Just parsed = bytes.parse_f64 src pos next else:
-                    return $Err "invalid number"
-                  fv := parsed
+                let stored_int = false
+                if integer != 0xffffffff:
+                  if not (ch == '-' and integer == 0):
+                    let iv = if ch == '-' then 0i64 - integer.to_i64 else integer.to_i64
+                    tag := TAG_INT
+                    a := ints.length
+                    ints := self.push iv
+                    stored_int := true
                 else:
-                  if ch == '-':
-                    fv := F64.neg self
-                tag := TAG_NUMBER
-                a := nums.length
-                nums := self.push fv
+                  let is_plain_int = true
+                  for k in pos..next:
+                    let bc = src[k]
+                    if bc == '.' or bc == 'e' or bc == 'E':
+                      is_plain_int := false
+                      break
+                  if is_plain_int and not (ch == '-' and next == pos + 2 and src[pos + 1] == '0'):
+                    if let $Just iv = bytes.parse_i64_view (&src[pos..next]):
+                      tag := TAG_INT
+                      a := ints.length
+                      ints := self.push iv
+                      stored_int := true
+                if not stored_int:
+                  let fv = integer.to_f64
+                  if integer == 0xffffffff:
+                    let $Just parsed = bytes.parse_f64 src pos next else:
+                      return $Err "invalid number"
+                    fv := parsed
+                  else:
+                    if ch == '-':
+                      fv := F64.neg self
+                  tag := TAG_NUMBER
+                  a := nums.length
+                  nums := self.push fv
                 pos := next
       tags := self.push tag
       data_a := self.push a
@@ -516,8 +541,12 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
   if pos != n:
     return $Err "trailing characters after JSON value"
   str_bytes := Array.truncate self str_used
-  return $Ok ($JsonDoc { tags, data_a, data_b, nums, str_bytes, children, root: last_val })
+  return $Ok ($JsonDoc { tags, data_a, data_b, nums, ints, str_bytes, children, root: last_val })
 
+
+pub func parse_view (src: &[U8]): Result [JsonDoc, Text] =>
+  let owned: #[U8] = Array.extend_view (Array.with_capacity src.length) src
+  return parse owned
 
 pub func parse_text (src: Text): Result [JsonDoc, Text] => parse (bytes.from_text src)
 pub func parse_string (src: String): Result [JsonDoc, Text] => parse src.to_bytes
@@ -535,7 +564,7 @@ pub func kind (doc: JsonDoc) -> (node: U32): JsonKind =>
     return $Null
   if t == TAG_FALSE or t == TAG_TRUE:
     return $Bool
-  if t == TAG_NUMBER:
+  if t == TAG_NUMBER or t == TAG_INT:
     return $Number
   if t == TAG_STRING:
     return $String
@@ -557,15 +586,29 @@ pub func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
   return $Nothing
 
 pub func as_f64 (doc: JsonDoc) -> (node: U32): Maybe F64 =>
-  let $JsonDoc { tags, data_a, nums } = doc
-  if tags[node] != TAG_NUMBER:
-    return $Nothing
-  return $Just nums[data_a[node]]
+  let $JsonDoc { tags, data_a, nums, ints } = doc
+  let t = tags[node]
+  if t == TAG_NUMBER:
+    return $Just nums[data_a[node]]
+  if t == TAG_INT:
+    return $Just ints[data_a[node]].to_f64
+  return $Nothing
 
 pub func as_i64 (doc: JsonDoc) -> (node: U32): Maybe I64 =>
-  case as_f64 doc node of
-    $Just v => $Just (F64.to_i64 v)
-    $Nothing => $Nothing
+  let $JsonDoc { tags, data_a, nums, ints } = doc
+  let t = tags[node]
+  if t == TAG_INT:
+    return $Just ints[data_a[node]]
+  if t == TAG_NUMBER:
+    return $Just (F64.to_i64 nums[data_a[node]])
+  return $Nothing
+
+/// Return the exact 64-bit integer only if the JSON node was parsed/constructed as an exact integer.
+pub func as_i64_exact (doc: JsonDoc) -> (node: U32): Maybe I64 =>
+  let $JsonDoc { tags, data_a, ints } = doc
+  if tags[node] != TAG_INT:
+    return $Nothing
+  return $Just ints[data_a[node]]
 
 pub func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
   let $JsonDoc { tags, data_a, data_b, str_bytes } = doc
@@ -692,7 +735,7 @@ func append_json_number (out: own #[U8]) -> (v: F64): #[U8] =>
 
 // Iterative serializer for any node in `doc`.
 pub func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
-  let $JsonDoc { tags, data_a, data_b, nums, str_bytes, children } = doc
+  let $JsonDoc { tags, data_a, data_b, nums, ints, str_bytes, children } = doc
   let out: #[U8] = Array.with_capacity 128
   // Explicit stack of (node_id, next_child_index).
   // next_child_index == 0xffffffff means node has not been opened yet.
@@ -727,17 +770,22 @@ pub func stringify_node_bytes (doc: JsonDoc) -> (start_node: U32): #[U8] =>
               st_id := Array.truncate self top
               st_idx := Array.truncate self top
             else:
-              if t == TAG_STRING:
-                out := append_escaped_range self str_bytes data_a[id] data_b[id]
+              if t == TAG_INT:
+                out := bytes.append_i64 ints[data_a[id]] self
                 st_id := Array.truncate self top
                 st_idx := Array.truncate self top
               else:
-                if t == TAG_ARRAY:
-                  out := self.push '['
-                  st_idx[top] := 0
+                if t == TAG_STRING:
+                  out := append_escaped_range self str_bytes data_a[id] data_b[id]
+                  st_id := Array.truncate self top
+                  st_idx := Array.truncate self top
                 else:
-                  out := self.push '{'
-                  st_idx[top] := 0
+                  if t == TAG_ARRAY:
+                    out := self.push '['
+                    st_idx[top] := 0
+                  else:
+                    out := self.push '{'
+                    st_idx[top] := 0
     else:
       let count = data_b[id]
       if idx >= count:
@@ -771,5 +819,298 @@ pub func stringify (doc: JsonDoc): Text =>
 
 pub func stringify_string (doc: JsonDoc): String =>
   return case String.from_bytes_own (stringify_bytes doc) of
+    $Just s => s.copy
+    $Nothing => ""
+
+func append_indent (spaces: U32) -> (out: own #[U8]): #[U8] =>
+  out := Array.reserve self spaces
+  for _ in 0..spaces:
+    out := self.push ' '
+  return out
+
+/// Pretty-print any JSON node with `indent_spaces` spaces per nesting level.
+pub func stringify_pretty_node_bytes (indent_spaces: U32) -> (doc: JsonDoc) -> (start_node: U32): #[U8] =>
+  let $JsonDoc { tags, data_a, data_b, nums, ints, str_bytes, children } = doc
+  let out: #[U8] = Array.with_capacity 128
+  let st_id: #[U32] = #[start_node]
+  let st_idx: #[U32] = #[0xffff_ffff]
+  for ever:
+    if st_id.length == 0:
+      return out
+    let top = st_id.length - 1
+    let id = st_id[top]
+    let idx = st_idx[top]
+    let t = tags[id]
+    if idx == 0xffff_ffff:
+      if t == TAG_NULL:
+        out := bytes.extend b"null" self
+        st_id := Array.truncate self top
+        st_idx := Array.truncate self top
+      else:
+        if t == TAG_FALSE:
+          out := bytes.extend b"false" self
+          st_id := Array.truncate self top
+          st_idx := Array.truncate self top
+        else:
+          if t == TAG_TRUE:
+            out := bytes.extend b"true" self
+            st_id := Array.truncate self top
+            st_idx := Array.truncate self top
+          else:
+            if t == TAG_NUMBER:
+              out := append_json_number self nums[data_a[id]]
+              st_id := Array.truncate self top
+              st_idx := Array.truncate self top
+            else:
+              if t == TAG_INT:
+                out := bytes.append_i64 ints[data_a[id]] self
+                st_id := Array.truncate self top
+                st_idx := Array.truncate self top
+              else:
+                if t == TAG_STRING:
+                  out := append_escaped_range self str_bytes data_a[id] data_b[id]
+                  st_id := Array.truncate self top
+                  st_idx := Array.truncate self top
+                else:
+                  let count = data_b[id]
+                  if count == 0:
+                    out := self.push (if t == TAG_ARRAY then '[' else '{')
+                    out := self.push (if t == TAG_ARRAY then ']' else '}')
+                    st_id := Array.truncate self top
+                    st_idx := Array.truncate self top
+                  else:
+                    out := self.push (if t == TAG_ARRAY then '[' else '{')
+                    st_idx[top] := 0
+    else:
+      let count = data_b[id]
+      if idx >= count:
+        out := self.push '\n'
+        out := append_indent (top * indent_spaces) self
+        out := self.push (if t == TAG_ARRAY then ']' else '}')
+        st_id := Array.truncate self top
+        st_idx := Array.truncate self top
+      else:
+        if idx > 0:
+          out := self.push ','
+        out := self.push '\n'
+        out := append_indent ((top + 1) * indent_spaces) self
+        st_idx[top] := idx + 1
+        if t == TAG_ARRAY:
+          let child = children[data_a[id] + idx]
+          st_id := self.push child
+          st_idx := self.push 0xffff_ffff
+        else:
+          let off = data_a[id] + (idx << 1)
+          let kid = children[off]
+          let vid = children[off + 1]
+          out := append_escaped_range self str_bytes data_a[kid] data_b[kid]
+          out := self.push ':'
+          out := self.push ' '
+          st_id := self.push vid
+          st_idx := self.push 0xffff_ffff
+
+pub func stringify_pretty_bytes (indent_spaces: U32) -> (doc: JsonDoc): #[U8] =>
+  stringify_pretty_node_bytes indent_spaces doc (root doc)
+
+pub func stringify_pretty (indent_spaces: U32) -> (doc: JsonDoc): String =>
+  return case String.from_bytes_own (stringify_pretty_bytes indent_spaces doc) of
+    $Just s => s.copy
+    $Nothing => ""
+
+// ---------------------------------------------------------------------------
+// Programmatic JsonBuilder for constructing JsonDoc values directly
+// ---------------------------------------------------------------------------
+
+pub type JsonBuilder is data = $JsonBuilder {
+  tags: #[U8],
+  data_a: #[U32],
+  data_b: #[U32],
+  nums: #[F64],
+  ints: #[I64],
+  str_bytes: #[U8],
+  children: #[U32],
+}
+
+pub func builder (): JsonBuilder =>
+  $JsonBuilder {
+    tags: #[],
+    data_a: #[],
+    data_b: #[],
+    nums: #[],
+    ints: #[],
+    str_bytes: #[],
+    children: #[],
+  }
+
+pub func add_null (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  tags := self.push TAG_NULL
+  data_a := self.push 0
+  data_b := self.push 0
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_bool (value: Bool) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  tags := self.push (if value then TAG_TRUE else TAG_FALSE)
+  data_a := self.push 0
+  data_b := self.push 0
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_f64 (value: F64) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  let ni = nums.length
+  nums := self.push value
+  tags := self.push TAG_NUMBER
+  data_a := self.push ni
+  data_b := self.push 0
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_i64 (value: I64) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  let ii = ints.length
+  ints := self.push value
+  tags := self.push TAG_INT
+  data_a := self.push ii
+  data_b := self.push 0
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_bytes (value: &[U8]) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  let s = str_bytes.length
+  str_bytes := Array.extend_view self value
+  let e = str_bytes.length
+  tags := self.push TAG_STRING
+  data_a := self.push s
+  data_b := self.push e
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_string (value: String) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  add_bytes value.as_bytes b
+
+pub func add_array (elems: &[U32]) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  let id = tags.length
+  let start = children.length
+  children := Array.extend_view self elems
+  tags := self.push TAG_ARRAY
+  data_a := self.push start
+  data_b := self.push elems.length
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func add_object (entries: &[(String, U32)]) -> (b: own JsonBuilder): (JsonBuilder, U32) =>
+  let cur = b
+  let pair_ids: #[U32] = Array.with_capacity (entries.length * 2)
+  for i in 0..entries.length:
+    let (k, vid) = entries[i]
+    let (next_b, kid) = add_string k cur
+    cur := next_b
+    pair_ids := self.push kid
+    pair_ids := self.push vid
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = cur
+  let id = tags.length
+  let start = children.length
+  children := Array.extend self pair_ids
+  tags := self.push TAG_OBJECT
+  data_a := self.push start
+  data_b := self.push entries.length
+  return ($JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children }, id)
+
+pub func build (root_node: U32) -> (b: own JsonBuilder): JsonDoc =>
+  let $JsonBuilder { tags, data_a, data_b, nums, ints, str_bytes, children } = b
+  return $JsonDoc { tags, data_a, data_b, nums, ints, str_bytes, children, root: root_node }
+
+pub func JsonBuilder.null (b: own JsonBuilder): (JsonBuilder, U32) => add_null b
+pub func JsonBuilder.bool (b: own JsonBuilder) -> (value: Bool): (JsonBuilder, U32) => add_bool value b
+pub func JsonBuilder.f64 (b: own JsonBuilder) -> (value: F64): (JsonBuilder, U32) => add_f64 value b
+pub func JsonBuilder.i64 (b: own JsonBuilder) -> (value: I64): (JsonBuilder, U32) => add_i64 value b
+pub func JsonBuilder.bytes (b: own JsonBuilder) -> (value: &[U8]): (JsonBuilder, U32) => add_bytes value b
+pub func JsonBuilder.string (b: own JsonBuilder) -> (value: String): (JsonBuilder, U32) => add_string value b
+pub func JsonBuilder.array (b: own JsonBuilder) -> (elems: &[U32]): (JsonBuilder, U32) => add_array elems b
+pub func JsonBuilder.object (b: own JsonBuilder) -> (entries: &[(String, U32)]): (JsonBuilder, U32) => add_object entries b
+pub func JsonBuilder.build (b: own JsonBuilder) -> (root_node: U32): JsonDoc => build root_node b
+
+// ---------------------------------------------------------------------------
+// JsonEncode trait & #for-based generic struct serializer
+// ---------------------------------------------------------------------------
+
+pub type JsonEncode a is trait = {
+  write_json: a -> #[U8],
+}
+
+pub func to_json_bytes (value: a): #[U8] where { JsonEncode a } =>
+  JsonEncode.write_json value
+
+pub func to_json_string (value: a): String where { JsonEncode a } =>
+  return case String.from_bytes_own (JsonEncode.write_json value) of
+    $Just s => s.copy
+    $Nothing => ""
+
+func encode_bool (v: Bool): #[U8] => if v then b"true" else b"false"
+func encode_u8 (v: U8): #[U8] => bytes.append_u32 v.to_u32 (Array.with_capacity 4)
+func encode_i8 (v: I8): #[U8] => bytes.append_i32 v.to_i32 (Array.with_capacity 4)
+func encode_u16 (v: U16): #[U8] => bytes.append_u32 v.to_u32 (Array.with_capacity 6)
+func encode_i16 (v: I16): #[U8] => bytes.append_i32 v.to_i32 (Array.with_capacity 6)
+func encode_u32 (v: U32): #[U8] => bytes.append_u32 v (Array.with_capacity 10)
+func encode_i32 (v: I32): #[U8] => bytes.append_i32 v (Array.with_capacity 11)
+func encode_u64 (v: U64): #[U8] => bytes.append_u64 v (Array.with_capacity 20)
+func encode_i64 (v: I64): #[U8] => bytes.append_i64 v (Array.with_capacity 20)
+func encode_f32 (v: F32): #[U8] => append_json_number (Array.with_capacity 20) v.to_f64
+func encode_f64 (v: F64): #[U8] => append_json_number (Array.with_capacity 24) v
+func encode_string (v: String): #[U8] =>
+  let raw = v.to_bytes
+  return append_escaped_range (Array.with_capacity (raw.length + 2)) raw 0 raw.length
+
+func encode_maybe (v: Maybe a): #[U8] where { JsonEncode a } =>
+  case v of
+    $Just inner => JsonEncode.write_json inner
+    $Nothing => b"null"
+
+func encode_array (xs: #[a]): #[U8] where { JsonEncode a } =>
+  let out: #[U8] = Array.with_capacity 32
+  out := self.push '['
+  for i in 0..xs.length:
+    if i > 0:
+      out := self.push ','
+    out := Array.extend self (JsonEncode.write_json xs[i])
+  return out.push ']'
+
+pub const Bool.JsonEncode: JsonEncode Bool = { write_json: encode_bool }
+pub const U8.JsonEncode: JsonEncode U8 = { write_json: encode_u8 }
+pub const I8.JsonEncode: JsonEncode I8 = { write_json: encode_i8 }
+pub const U16.JsonEncode: JsonEncode U16 = { write_json: encode_u16 }
+pub const I16.JsonEncode: JsonEncode I16 = { write_json: encode_i16 }
+pub const U32.JsonEncode: JsonEncode U32 = { write_json: encode_u32 }
+pub const I32.JsonEncode: JsonEncode I32 = { write_json: encode_i32 }
+pub const U64.JsonEncode: JsonEncode U64 = { write_json: encode_u64 }
+pub const I64.JsonEncode: JsonEncode I64 = { write_json: encode_i64 }
+pub const F32.JsonEncode: JsonEncode F32 = { write_json: encode_f32 }
+pub const F64.JsonEncode: JsonEncode F64 = { write_json: encode_f64 }
+pub const String.JsonEncode: JsonEncode String = { write_json: encode_string }
+pub const Maybe.JsonEncode: JsonEncode (Maybe a) where { JsonEncode a } = { write_json: encode_maybe }
+pub const Array.JsonEncode: JsonEncode #[a] where { JsonEncode a } = { write_json: encode_array }
+
+/// Serialize any struct whose fields implement `JsonEncode` to compact JSON bytes.
+pub func to_json_struct_bytes (value: t): #[U8] =>
+  let out: #[U8] = Array.with_capacity 64
+  out := self.push '{'
+  let first = true
+  #for field in #fields t:
+    if not first:
+      out := self.push ','
+    let key_bytes = bytes.from_text field.name
+    out := append_escaped_range self key_bytes 0 key_bytes.length
+    out := self.push ':'
+    out := Array.extend self (JsonEncode.write_json value.(field))
+    first := false
+  return out.push '}'
+
+/// Serialize any struct whose fields implement `JsonEncode` to a compact JSON `String`.
+pub func to_json_struct (value: t): String =>
+  return case String.from_bytes_own (to_json_struct_bytes value) of
     $Just s => s.copy
     $Nothing => ""

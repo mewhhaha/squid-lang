@@ -6,6 +6,10 @@
 //! join ", " #["squid", "utf8", "wasm"] // => "squid, utf8, wasm"
 //! ```
 
+import { Eq } from "./equality"
+import { Hash } from "./hash"
+import { Ord } from "./ord"
+import * as ord from "./ord"
 import * as bytes from "./bytes"
 import * as simd from "./simd"
 import * as text from "./text"
@@ -422,3 +426,417 @@ pub func from_u64 (value: U64): String =>
 
 pub func from_i64 (value: I64): String =>
   finish (push_i64 value (with_capacity 20))
+
+pub func from_bool (value: Bool): String =>
+  if value then "true" else "false"
+
+pub func from_f64 (value: F64): String =>
+  finish ($Builder { buf: bytes.append_f64 value (Array.with_capacity 24) })
+
+pub func from_f32 (value: F32): String =>
+  finish ($Builder { buf: bytes.append_f32 value (Array.with_capacity 16) })
+
+pub func from_u64_radix (radix: U32) -> (upper: Bool) -> (value: U64): String =>
+  finish ($Builder { buf: bytes.append_u64_radix radix upper value (Array.with_capacity 64) })
+
+pub func parse_bool (value: String): Maybe Bool =>
+  if value == "true":
+    return $Just true
+  if value == "false":
+    return $Just false
+  return $Nothing
+
+pub func parse_u8 (value: String): Maybe U8 =>
+  case parse_u32 value of
+    $Just v => if v <= 255u32 then $Just v.to_u8 else $Nothing
+    $Nothing => $Nothing
+
+pub func parse_i8 (value: String): Maybe I8 =>
+  case parse_i32 value of
+    $Just v => if v >= -128i32 and v <= 127i32 then $Just v.to_i8 else $Nothing
+    $Nothing => $Nothing
+
+pub func parse_u16 (value: String): Maybe U16 =>
+  case parse_u32 value of
+    $Just v => if v <= 65535u32 then $Just v.to_u16 else $Nothing
+    $Nothing => $Nothing
+
+pub func parse_i16 (value: String): Maybe I16 =>
+  case parse_i32 value of
+    $Just v => if v >= -32768i32 and v <= 32767i32 then $Just v.to_i16 else $Nothing
+    $Nothing => $Nothing
+
+pub func parse_f32 (value: String): Maybe F32 =>
+  bytes.parse_f32_view value.as_bytes
+
+pub func parse_u64_radix (radix: U32) -> (value: String): Maybe U64 =>
+  bytes.parse_u64_radix_view radix value.as_bytes
+
+pub func parse_i64_radix (radix: U32) -> (value: String): Maybe I64 =>
+  bytes.parse_i64_radix_view radix value.as_bytes
+
+// ---------------------------------------------------------------------------
+// ASCII case, checking, repeat, padding, reverse search, trim_matches, replace_n
+// ---------------------------------------------------------------------------
+
+pub func is_ascii (value: String): Bool =>
+  let raw = value.as_bytes
+  for i in 0..raw.length:
+    if raw[i] >= 128u8:
+      return false
+  return true
+
+pub func to_ascii_lowercase (value: String): String =>
+  let raw = value.as_bytes
+  let out: #[U8] = Array.with_capacity raw.length
+  for i in 0..raw.length:
+    let b = raw[i]
+    let mapped = if b >= 'A' and b <= 'Z' then b + 32u8 else b
+    out := self.push mapped
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func to_ascii_uppercase (value: String): String =>
+  let raw = value.as_bytes
+  let out: #[U8] = Array.with_capacity raw.length
+  for i in 0..raw.length:
+    let b = raw[i]
+    let mapped = if b >= 'a' and b <= 'z' then b - 32u8 else b
+    out := self.push mapped
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func eq_ignore_ascii_case (left: String) -> (right: String): Bool =>
+  let a = left.as_bytes
+  let b = right.as_bytes
+  if a.length != b.length:
+    return false
+  for i in 0..a.length:
+    let ca = if a[i] >= 'A' and a[i] <= 'Z' then a[i] + 32u8 else a[i]
+    let cb = if b[i] >= 'A' and b[i] <= 'Z' then b[i] + 32u8 else b[i]
+    if ca != cb:
+      return false
+  return true
+
+pub func repeat (count: U32) -> (value: String): String =>
+  if count == 0 or value.is_empty:
+    return ""
+  let raw = value.as_bytes
+  let buf: #[U8] = Array.with_capacity (raw.length * count)
+  for _ in 0..count:
+    buf := Array.extend_view self raw
+  return case String.from_bytes_own buf of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func pad_left (width: U32) -> (fill: Char) -> (value: String): String =>
+  let len = char_count value
+  if len >= width:
+    return value.copy
+  let pad = width - len
+  let b = with_capacity (value.length + pad)
+  for _ in 0..pad:
+    b := push_char fill self
+  b := push_str value self
+  return finish b
+
+pub func pad_right (width: U32) -> (fill: Char) -> (value: String): String =>
+  let len = char_count value
+  if len >= width:
+    return value.copy
+  let pad = width - len
+  let b = with_capacity (value.length + pad)
+  b := push_str value self
+  for _ in 0..pad:
+    b := push_char fill self
+  return finish b
+
+pub func last_index_of (needle: String) -> (haystack: String): Maybe U32 =>
+  bytes.last_index_of_view needle.as_bytes haystack.as_bytes
+
+pub func rsplit_once (delim: String) -> (value: String): Maybe (String, String) =>
+  if delim.length == 0:
+    return $Nothing
+  let $Just hit = last_index_of delim value else:
+    return $Nothing
+  return $Just (slice_or_empty value 0 hit, slice_or_empty value (hit + delim.length) value.length)
+
+pub func rsplit (delim: String) -> (value: String): #[String] =>
+  let parts = split delim value
+  return parts.reverse
+
+pub func trim_matches (pred: Rune -> Bool) -> (value: String): String =>
+  let cur = chars value
+  let start: U32 = 0
+  let end: U32 = 0
+  let started = false
+  for ever:
+    let pos = cur.index
+    let $Just (r, next) = Chars.next cur else:
+      break
+    if not (pred r):
+      if not started:
+        start := pos
+        started := true
+      end := next.index
+    cur := next
+  if not started:
+    return ""
+  return slice_or_empty value start end
+
+pub func count_matches (needle: String) -> (haystack: String): U32 =>
+  let n = needle.as_bytes
+  let h = haystack.as_bytes
+  if n.length == 0:
+    return char_count haystack + 1
+  let total: U32 = 0
+  let pos: U32 = 0
+  for ever:
+    let $Just hit = bytes.index_of_view n pos h else:
+      return total
+    total := self + 1
+    pos := hit + n.length
+
+pub func replace_n (limit: U32) -> (needle: String) -> (replacement: String) -> (value: String): String =>
+  if limit == 0 or needle.length == 0:
+    return value.copy
+  let n = needle.as_bytes
+  let r = replacement.as_bytes
+  let h = value.as_bytes
+  let out: #[U8] = Array.with_capacity h.length
+  let pos: U32 = 0
+  let done: U32 = 0
+  for ever:
+    if done >= limit:
+      break
+    let $Just hit = bytes.index_of_view n pos h else:
+      break
+    if hit > pos:
+      out := Array.extend_view self (h.slice_clamped pos hit)
+    if r.length > 0:
+      out := Array.extend_view self r
+    pos := hit + n.length
+    done := self + 1
+  if pos < h.length:
+    out := Array.extend_view self (h.slice_clamped pos h.length)
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+/// Borrowing cursor yielding `(byte_offset, Rune)` pairs.
+pub type CharIndices is data = $CharIndices { inner: Chars }
+
+pub func char_indices (value: String): CharIndices =>
+  $CharIndices { inner: chars value }
+
+pub func CharIndices.iter (c: CharIndices): CharIndices => c
+
+pub func CharIndices.next (c: CharIndices): Maybe ((U32, Rune), CharIndices) =>
+  let pos = c.inner.index
+  return case Chars.next c.inner of
+    $Just (r, next_inner) => $Just ((pos, r), $CharIndices { inner: next_inner })
+    $Nothing => $Nothing
+
+// ---------------------------------------------------------------------------
+// Builder receiver methods & extra pushers
+// ---------------------------------------------------------------------------
+
+pub func push_f64 (value: F64) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_f64 value buf }
+
+pub func push_f32 (value: F32) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  return $Builder { buf: bytes.append_f32 value buf }
+
+pub func push_bool (value: Bool) -> (out: own Builder): Builder =>
+  push_str (from_bool value) out
+
+@[inline]
+pub func Builder.length (b: Builder): U32 => b.buf.length
+@[inline]
+pub func Builder.is_empty (b: Builder): Bool => b.buf.length == 0
+pub func Builder.clear (b: own Builder): Builder =>
+  let $Builder { buf } = b
+  return $Builder { buf: Array.truncate buf 0 }
+pub func Builder.push_str (b: own Builder) -> (part: String): Builder => push_str part b
+pub func Builder.push_char (b: own Builder) -> (value: Char): Builder => push_char value b
+pub func Builder.push_rune (b: own Builder) -> (value: Rune): Builder => push_rune value b
+pub func Builder.push_u32 (b: own Builder) -> (value: U32): Builder => push_u32 value b
+pub func Builder.push_i32 (b: own Builder) -> (value: I32): Builder => push_i32 value b
+pub func Builder.push_u64 (b: own Builder) -> (value: U64): Builder => push_u64 value b
+pub func Builder.push_i64 (b: own Builder) -> (value: I64): Builder => push_i64 value b
+pub func Builder.push_f32 (b: own Builder) -> (value: F32): Builder => push_f32 value b
+pub func Builder.push_f64 (b: own Builder) -> (value: F64): Builder => push_f64 value b
+pub func Builder.push_bool (b: own Builder) -> (value: Bool): Builder => push_bool value b
+pub func Builder.finish (b: own Builder): String => finish b
+
+// ---------------------------------------------------------------------------
+// StringView: validated zero-copy borrowed UTF-8 slice
+// ---------------------------------------------------------------------------
+
+pub type StringView is opaque = &[U8]
+
+func valid_utf8_view (raw: &[U8]): Bool =>
+  let n = raw.length
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return true
+    let b0 = raw[i].to_u32
+    if b0 < 0x80:
+      i := self + 1
+    else:
+      if b0 >= 0xc2 and b0 <= 0xdf:
+        if n - i < 2 or (raw[i + 1] & 0xc0u8) != 0x80u8:
+          return false
+        i := self + 2
+      else:
+        if b0 >= 0xe0 and b0 <= 0xef:
+          if n - i < 3 or (raw[i + 1] & 0xc0u8) != 0x80u8 or (raw[i + 2] & 0xc0u8) != 0x80u8:
+            return false
+          let b1 = raw[i + 1].to_u32
+          if (b0 == 0xe0 and b1 < 0xa0) or (b0 == 0xed and b1 >= 0xa0):
+            return false
+          i := self + 3
+        else:
+          if b0 >= 0xf0 and b0 <= 0xf4:
+            if n - i < 4 or (raw[i + 1] & 0xc0u8) != 0x80u8 or (raw[i + 2] & 0xc0u8) != 0x80u8 or (raw[i + 3] & 0xc0u8) != 0x80u8:
+              return false
+            let b1 = raw[i + 1].to_u32
+            if (b0 == 0xf0 and b1 < 0x90) or (b0 == 0xf4 and b1 >= 0x90):
+              return false
+            i := self + 4
+          else:
+            return false
+
+pub func view_from_string (value: String): StringView => $StringView value.as_bytes
+
+pub func view_from_bytes (raw: &[U8]): Maybe StringView =>
+  if valid_utf8_view raw:
+    return $Just ($StringView raw)
+  return $Nothing
+
+pub func push_view (part: StringView) -> (out: own Builder): Builder =>
+  let $Builder { buf } = out
+  let $StringView raw = part
+  return $Builder { buf: Array.extend_view buf raw }
+
+pub func Builder.push_view (b: own Builder) -> (part: StringView): Builder => push_view part b
+
+pub func StringView.as_bytes (v: StringView): &[U8] =>
+  let $StringView raw = v
+  return raw
+
+pub func StringView.length (v: StringView): U32 =>
+  let $StringView raw = v
+  return raw.length
+
+pub func StringView.is_empty (v: StringView): Bool =>
+  let $StringView raw = v
+  return raw.length == 0
+
+pub func StringView.to_string (v: StringView): String =>
+  let $StringView raw = v
+  return view_to_string raw
+
+pub func StringView.chars (v: StringView): Chars =>
+  let $StringView raw = v
+  return $Chars { source: raw, index: 0 }
+
+pub func StringView.trim_start (v: StringView): StringView =>
+  let $StringView raw = v
+  let i: U32 = 0
+  for ever:
+    if i >= raw.length or not (ascii_space raw[i]):
+      return $StringView (raw.slice_clamped i raw.length)
+    i := self + 1
+
+pub func StringView.trim_end (v: StringView): StringView =>
+  let $StringView raw = v
+  let end = raw.length
+  for ever:
+    if end == 0:
+      return $StringView (raw.slice_clamped 0 0)
+    if not (ascii_space raw[end - 1]):
+      return $StringView (raw.slice_clamped 0 end)
+    end := self - 1
+
+pub func StringView.trim (v: StringView): StringView =>
+  v.trim_start.trim_end
+
+pub func StringView.starts_with (v: StringView) -> (prefix: StringView): Bool =>
+  let $StringView raw = v
+  let $StringView pre = prefix
+  return bytes.starts_with_view pre raw
+
+pub func StringView.ends_with (v: StringView) -> (suffix: StringView): Bool =>
+  let $StringView raw = v
+  let $StringView suf = suffix
+  return bytes.ends_with_view suf raw
+
+pub func StringView.strip_prefix (v: StringView) -> (prefix: StringView): Maybe StringView =>
+  let $StringView raw = v
+  let $StringView pre = prefix
+  return case bytes.strip_prefix_view pre raw of
+    $Just rest => $Just ($StringView rest)
+    $Nothing => $Nothing
+
+pub func StringView.strip_suffix (v: StringView) -> (suffix: StringView): Maybe StringView =>
+  let $StringView raw = v
+  let $StringView suf = suffix
+  return case bytes.strip_suffix_view suf raw of
+    $Just rest => $Just ($StringView rest)
+    $Nothing => $Nothing
+
+pub func StringView.index_of (v: StringView) -> (needle: StringView): Maybe U32 =>
+  let $StringView raw = v
+  let $StringView n = needle
+  return bytes.index_of_view n 0 raw
+
+pub func StringView.contains (v: StringView) -> (needle: StringView): Bool =>
+  Maybe.is_some (v.index_of needle)
+
+pub func StringView.split_once (v: StringView) -> (delim: StringView): Maybe (StringView, StringView) =>
+  let $StringView raw = v
+  let $StringView d = delim
+  if d.length == 0:
+    return $Nothing
+  let $Just hit = bytes.index_of_view d 0 raw else:
+    return $Nothing
+  return $Just ($StringView (raw.slice_clamped 0 hit), $StringView (raw.slice_clamped (hit + d.length) raw.length))
+
+func sv_eq (left: StringView) -> (right: StringView): Bool =>
+  let $StringView a = left
+  let $StringView b = right
+  return bytes.equal_view a b
+
+func sv_cmp (left: StringView) -> (right: StringView): ord.Ordering =>
+  let $StringView a = left
+  let $StringView b = right
+  let n = min a.length b.length
+  for i in 0..n:
+    if a[i] < b[i]:
+      return $ord.Less
+    if a[i] > b[i]:
+      return $ord.Greater
+  if a.length < b.length:
+    return $ord.Less
+  if a.length > b.length:
+    return $ord.Greater
+  return $ord.Equal
+
+func sv_hash (v: StringView): U64 =>
+  let $StringView raw = v
+  let h = 14695981039346656037u64
+  for i in 0..raw.length:
+    h := (self ^ raw[i].to_u64) * 1099511628211u64
+  return h
+
+pub const StringView.Eq: Eq StringView = { eq: sv_eq }
+pub func StringView.eq (left: StringView) -> (right: StringView): Bool => sv_eq left right
+pub func StringView.ne (left: StringView) -> (right: StringView): Bool => not (sv_eq left right)
+pub const StringView.Ord: Ord StringView = { cmp: sv_cmp }
+pub const StringView.Hash: Hash StringView = { hash: sv_hash }
