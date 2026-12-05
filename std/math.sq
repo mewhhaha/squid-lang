@@ -253,3 +253,921 @@ pub func from_digits_base (base: U64) -> (digits: &[U32]): U64 =>
   for d in digits:
     acc := self * base + d.to_u64
   return acc
+
+// ---------------------------------------------------------------------------
+// Numeric bounds and mathematical constants
+// ---------------------------------------------------------------------------
+
+pub const U8_MIN: U8 = 0u8
+pub const U8_MAX: U8 = 255u8
+pub const I8_MIN: I8 = -128i8
+pub const I8_MAX: I8 = 127i8
+pub const U16_MIN: U16 = 0u16
+pub const U16_MAX: U16 = 65535u16
+pub const I16_MIN: I16 = -32768i16
+pub const I16_MAX: I16 = 32767i16
+pub const U32_MIN: U32 = 0u32
+pub const U32_MAX: U32 = 0xffff_ffffu32
+pub const I32_MIN: I32 = -2147483648i32
+pub const I32_MAX: I32 = 2147483647i32
+pub const U64_MIN: U64 = 0u64
+pub const U64_MAX: U64 = 0xffff_ffff_ffff_ffffu64
+pub const I64_MIN: I64 = -9223372036854775808i64
+pub const I64_MAX: I64 = 9223372036854775807i64
+
+pub const F32_MIN: F32 = -3.402823466e38f32
+pub const F32_MAX: F32 = 3.402823466e38f32
+pub const F32_EPSILON: F32 = 1.1920928955078125e-7f32
+pub const F32_INFINITY: F32 = @f32.from_bits 0x7f80_0000u32
+pub const F32_NEG_INFINITY: F32 = @f32.from_bits 0xff80_0000u32
+pub const F32_NAN: F32 = @f32.from_bits 0x7fc0_0000u32
+
+pub const F64_MIN: F64 = -1.7976931348623157e308f64
+pub const F64_MAX: F64 = 1.7976931348623157e308f64
+pub const F64_EPSILON: F64 = 2.220446049250313e-16f64
+pub const F64_INFINITY: F64 = @f64.from_bits 0x7ff0_0000_0000_0000u64
+pub const F64_NEG_INFINITY: F64 = @f64.from_bits 0xfff0_0000_0000_0000u64
+pub const F64_NAN: F64 = @f64.from_bits 0x7ff8_0000_0000_0000u64
+
+pub const PI_F32: F32 = 3.141592653589793f32
+pub const TAU_F32: F32 = 6.283185307179586f32
+pub const FRAC_PI_2_F32: F32 = 1.5707963267948966f32
+pub const FRAC_PI_4_F32: F32 = 0.7853981633974483f32
+pub const E_F32: F32 = 2.718281828459045f32
+pub const SQRT_2_F32: F32 = 1.4142135623730951f32
+pub const LN_2_F32: F32 = 0.6931471805599453f32
+pub const LN_10_F32: F32 = 2.302585092994046f32
+
+pub const PI_F64: F64 = 3.1415926535897932384626433832795f64
+pub const TAU_F64: F64 = 6.283185307179586476925286766559f64
+pub const FRAC_PI_2_F64: F64 = 1.5707963267948966192313216916398f64
+pub const FRAC_PI_4_F64: F64 = 0.78539816339744830961566084581988f64
+pub const FRAC_PI_6_F64: F64 = 0.52359877559829887307710723054658f64
+pub const E_F64: F64 = 2.7182818284590452353602874713527f64
+pub const SQRT_2_F64: F64 = 1.4142135623730950488016887242097f64
+pub const LN_2_F64: F64 = 0.69314718055994530941723212145818f64
+pub const LN_10_F64: F64 = 2.3025850929940456840179914546844f64
+pub const LOG2_E_F64: F64 = 1.4426950408889634073599246810019f64
+pub const LOG10_E_F64: F64 = 0.43429448190325182765112891891661f64
+
+// ---------------------------------------------------------------------------
+// Checked, saturating, overflowing, and Euclidean integer arithmetic
+// ---------------------------------------------------------------------------
+
+pub func checked_add_u32 (a: U32) -> (b: U32): Maybe U32 =>
+  let s = a + b
+  return if s < a then $Nothing else $Just s
+
+pub func checked_sub_u32 (a: U32) -> (b: U32): Maybe U32 =>
+  return if a < b then $Nothing else $Just (a - b)
+
+pub func checked_mul_u32 (a: U32) -> (b: U32): Maybe U32 =>
+  let p = a.to_u64 * b.to_u64
+  return if p > 0xffff_ffffu64 then $Nothing else $Just p.to_u32
+
+pub func checked_div_u32 (a: U32) -> (b: U32): Maybe U32 =>
+  return if b == 0u32 then $Nothing else $Just (a / b)
+
+pub func checked_rem_u32 (a: U32) -> (b: U32): Maybe U32 =>
+  return if b == 0u32 then $Nothing else $Just (a % b)
+
+pub func checked_add_u64 (a: U64) -> (b: U64): Maybe U64 =>
+  let s = a + b
+  return if s < a then $Nothing else $Just s
+
+pub func checked_sub_u64 (a: U64) -> (b: U64): Maybe U64 =>
+  return if a < b then $Nothing else $Just (a - b)
+
+pub func checked_mul_u64 (a: U64) -> (b: U64): Maybe U64 =>
+  let (lo, hi) = U64.mul_wide a b
+  return if hi != 0u64 then $Nothing else $Just lo
+
+pub func checked_div_u64 (a: U64) -> (b: U64): Maybe U64 =>
+  return if b == 0u64 then $Nothing else $Just (a / b)
+
+pub func checked_rem_u64 (a: U64) -> (b: U64): Maybe U64 =>
+  return if b == 0u64 then $Nothing else $Just (a % b)
+
+pub func checked_add_i32 (a: I32) -> (b: I32): Maybe I32 =>
+  let s = a.to_i64 + b.to_i64
+  return if s < -2147483648i64 or s > 2147483647i64 then $Nothing else $Just s.to_i32
+
+pub func checked_sub_i32 (a: I32) -> (b: I32): Maybe I32 =>
+  let d = a.to_i64 - b.to_i64
+  return if d < -2147483648i64 or d > 2147483647i64 then $Nothing else $Just d.to_i32
+
+pub func checked_mul_i32 (a: I32) -> (b: I32): Maybe I32 =>
+  let p = a.to_i64 * b.to_i64
+  return if p < -2147483648i64 or p > 2147483647i64 then $Nothing else $Just p.to_i32
+
+pub func checked_div_i32 (a: I32) -> (b: I32): Maybe I32 =>
+  if b == 0i32 or (a == I32_MIN and b == -1i32):
+    return $Nothing
+  return $Just (a / b)
+
+pub func checked_rem_i32 (a: I32) -> (b: I32): Maybe I32 =>
+  if b == 0i32 or (a == I32_MIN and b == -1i32):
+    return $Nothing
+  return $Just (a % b)
+
+pub func checked_add_i64 (a: I64) -> (b: I64): Maybe I64 =>
+  let s = a + b
+  if (b > 0i64 and s < a) or (b < 0i64 and s > a):
+    return $Nothing
+  return $Just s
+
+pub func checked_sub_i64 (a: I64) -> (b: I64): Maybe I64 =>
+  let d = a - b
+  if (b < 0i64 and d < a) or (b > 0i64 and d > a):
+    return $Nothing
+  return $Just d
+
+pub func checked_mul_i64 (a: I64) -> (b: I64): Maybe I64 =>
+  if a == 0i64 or b == 0i64:
+    return $Just 0i64
+  if (a == I64_MIN and b == -1i64) or (b == I64_MIN and a == -1i64):
+    return $Nothing
+  let neg = (a < 0i64) != (b < 0i64)
+  let ua = if a < 0i64 then 0u64 - a.to_u64 else a.to_u64
+  let ub = if b < 0i64 then 0u64 - b.to_u64 else b.to_u64
+  let (lo, hi) = U64.mul_wide ua ub
+  if hi != 0u64:
+    return $Nothing
+  if neg:
+    if lo > 0x8000_0000_0000_0000u64:
+      return $Nothing
+    return $Just (0u64 - lo).to_i64
+  if lo > 0x7fff_ffff_ffff_ffffu64:
+    return $Nothing
+  return $Just lo.to_i64
+
+pub func checked_div_i64 (a: I64) -> (b: I64): Maybe I64 =>
+  if b == 0i64 or (a == I64_MIN and b == -1i64):
+    return $Nothing
+  return $Just (a / b)
+
+pub func checked_rem_i64 (a: I64) -> (b: I64): Maybe I64 =>
+  if b == 0i64 or (a == I64_MIN and b == -1i64):
+    return $Nothing
+  return $Just (a % b)
+
+pub func saturating_add_u8 (a: U8) -> (b: U8): U8 =>
+  let s = a.to_u32 + b.to_u32
+  return if s > 255u32 then 255u8 else s.to_u8
+
+pub func saturating_sub_u8 (a: U8) -> (b: U8): U8 =>
+  return if a <= b then 0u8 else a - b
+
+pub func saturating_add_i8 (a: I8) -> (b: I8): I8 =>
+  let s = a.to_i32 + b.to_i32
+  return if s > 127i32 then 127i8 else if s < -128i32 then I8_MIN else s.to_i8
+
+pub func saturating_sub_i8 (a: I8) -> (b: I8): I8 =>
+  let d = a.to_i32 - b.to_i32
+  return if d > 127i32 then 127i8 else if d < -128i32 then I8_MIN else d.to_i8
+
+pub func saturating_add_u16 (a: U16) -> (b: U16): U16 =>
+  let s = a.to_u32 + b.to_u32
+  return if s > 65535u32 then 65535u16 else s.to_u16
+
+pub func saturating_sub_u16 (a: U16) -> (b: U16): U16 =>
+  return if a <= b then 0u16 else a - b
+
+pub func saturating_add_i16 (a: I16) -> (b: I16): I16 =>
+  let s = a.to_i32 + b.to_i32
+  return if s > 32767i32 then 32767i16 else if s < -32768i32 then I16_MIN else s.to_i16
+
+pub func saturating_sub_i16 (a: I16) -> (b: I16): I16 =>
+  let d = a.to_i32 - b.to_i32
+  return if d > 32767i32 then 32767i16 else if d < -32768i32 then I16_MIN else d.to_i16
+
+pub func saturating_add_u32 (a: U32) -> (b: U32): U32 =>
+  let s = a + b
+  return if s < a then U32_MAX else s
+
+pub func saturating_sub_u32 (a: U32) -> (b: U32): U32 =>
+  return if a <= b then 0u32 else a - b
+
+pub func saturating_mul_u32 (a: U32) -> (b: U32): U32 =>
+  let p = a.to_u64 * b.to_u64
+  return if p > 0xffff_ffffu64 then U32_MAX else p.to_u32
+
+pub func saturating_add_u64 (a: U64) -> (b: U64): U64 =>
+  let s = a + b
+  return if s < a then U64_MAX else s
+
+pub func saturating_sub_u64 (a: U64) -> (b: U64): U64 =>
+  return if a <= b then 0u64 else a - b
+
+pub func saturating_mul_u64 (a: U64) -> (b: U64): U64 =>
+  let (lo, hi) = U64.mul_wide a b
+  return if hi != 0u64 then U64_MAX else lo
+
+pub func saturating_add_i32 (a: I32) -> (b: I32): I32 =>
+  let s = a.to_i64 + b.to_i64
+  return if s > 2147483647i64 then I32_MAX else if s < -2147483648i64 then I32_MIN else s.to_i32
+
+pub func saturating_sub_i32 (a: I32) -> (b: I32): I32 =>
+  let d = a.to_i64 - b.to_i64
+  return if d > 2147483647i64 then I32_MAX else if d < -2147483648i64 then I32_MIN else d.to_i32
+
+pub func saturating_mul_i32 (a: I32) -> (b: I32): I32 =>
+  let p = a.to_i64 * b.to_i64
+  return if p > 2147483647i64 then I32_MAX else if p < -2147483648i64 then I32_MIN else p.to_i32
+
+pub func saturating_add_i64 (a: I64) -> (b: I64): I64 =>
+  case checked_add_i64 a b of
+    $Just v => v
+    $Nothing => if b > 0i64 then I64_MAX else I64_MIN
+
+pub func saturating_sub_i64 (a: I64) -> (b: I64): I64 =>
+  case checked_sub_i64 a b of
+    $Just v => v
+    $Nothing => if b < 0i64 then I64_MAX else I64_MIN
+
+pub func saturating_mul_i64 (a: I64) -> (b: I64): I64 =>
+  case checked_mul_i64 a b of
+    $Just v => v
+    $Nothing => if (a < 0i64) != (b < 0i64) then I64_MIN else I64_MAX
+
+pub func overflowing_add_u32 (a: U32) -> (b: U32): (U32, Bool) =>
+  let s = a + b
+  return (s, s < a)
+
+pub func overflowing_sub_u32 (a: U32) -> (b: U32): (U32, Bool) =>
+  return (a - b, a < b)
+
+pub func overflowing_mul_u32 (a: U32) -> (b: U32): (U32, Bool) =>
+  let p = a.to_u64 * b.to_u64
+  return (p.to_u32, p > 0xffff_ffffu64)
+
+pub func overflowing_add_u64 (a: U64) -> (b: U64): (U64, Bool) =>
+  let s = a + b
+  return (s, s < a)
+
+pub func overflowing_sub_u64 (a: U64) -> (b: U64): (U64, Bool) =>
+  return (a - b, a < b)
+
+pub func overflowing_mul_u64 (a: U64) -> (b: U64): (U64, Bool) =>
+  let (lo, hi) = U64.mul_wide a b
+  return (lo, hi != 0u64)
+
+pub func div_euclid_i32 (a: I32) -> (b: I32): I32 =>
+  let q = a / b
+  let r = a % b
+  if r < 0i32:
+    return if b > 0i32 then q - 1i32 else q + 1i32
+  return q
+
+pub func rem_euclid_i32 (a: I32) -> (b: I32): I32 =>
+  let r = a % b
+  if r < 0i32:
+    return if b > 0i32 then r + b else r - b
+  return r
+
+pub func div_euclid_i64 (a: I64) -> (b: I64): I64 =>
+  let q = a / b
+  let r = a % b
+  if r < 0i64:
+    return if b > 0i64 then q - 1i64 else q + 1i64
+  return q
+
+pub func rem_euclid_i64 (a: I64) -> (b: I64): I64 =>
+  let r = a % b
+  if r < 0i64:
+    return if b > 0i64 then r + b else r - b
+  return r
+
+pub func ilog2_u32 (n: U32): Maybe U32 =>
+  return if n == 0u32 then $Nothing else $Just (31u32 - U32.leading_zeros n)
+
+pub func ilog2_u64 (n: U64): Maybe U32 =>
+  return if n == 0u64 then $Nothing else $Just (63u32 - U64.leading_zeros n)
+
+pub func next_power_of_two_u32 (n: U32): Maybe U32 =>
+  if n <= 1u32:
+    return $Just 1u32
+  if n > 0x8000_0000u32:
+    return $Nothing
+  let lz = U32.leading_zeros (n - 1u32)
+  return $Just (1u32 << (32u32 - lz))
+
+pub func next_power_of_two_u64 (n: U64): Maybe U64 =>
+  if n <= 1u64:
+    return $Just 1u64
+  if n > 0x8000_0000_0000_0000u64:
+    return $Nothing
+  let lz = U64.leading_zeros (n - 1u64)
+  return $Just (1u64 << (64u32 - lz).to_u64)
+
+// ---------------------------------------------------------------------------
+// Bit manipulation parity across integer widths
+// ---------------------------------------------------------------------------
+
+@[inline]
+pub func leading_zeros_u8 (v: U8): U32 => U32.leading_zeros v.to_u32 - 24u32
+@[inline]
+pub func trailing_zeros_u8 (v: U8): U32 => if v == 0u8 then 8u32 else U32.trailing_zeros v.to_u32
+@[inline]
+pub func rotate_left_u8 (v: U8) -> (n: U32): U8 =>
+  let s = n & 7u32
+  let x = v.to_u32
+  return (((x << s) | (x >> (8u32 - s))) & 0xffu32).to_u8
+@[inline]
+pub func rotate_right_u8 (v: U8) -> (n: U32): U8 =>
+  let s = n & 7u32
+  let x = v.to_u32
+  return (((x >> s) | (x << (8u32 - s))) & 0xffu32).to_u8
+pub func reverse_bits_u8 (v: U8): U8 =>
+  let x = v.to_u32
+  let x = ((x & 0x55u32) << 1u32) | ((x >> 1u32) & 0x55u32)
+  let x = ((x & 0x33u32) << 2u32) | ((x >> 2u32) & 0x33u32)
+  return (((x & 0x0fu32) << 4u32) | ((x >> 4u32) & 0x0fu32)).to_u8
+
+@[inline]
+pub func leading_zeros_i8 (v: I8): U32 => leading_zeros_u8 v.to_u8
+@[inline]
+pub func trailing_zeros_i8 (v: I8): U32 => trailing_zeros_u8 v.to_u8
+@[inline]
+pub func count_ones_i8 (v: I8): U32 => U8.count_ones v.to_u8
+
+@[inline]
+pub func leading_zeros_u16 (v: U16): U32 => U32.leading_zeros v.to_u32 - 16u32
+@[inline]
+pub func trailing_zeros_u16 (v: U16): U32 => if v == 0u16 then 16u32 else U32.trailing_zeros v.to_u32
+@[inline]
+pub func count_ones_u16 (v: U16): U32 => U32.count_ones v.to_u32
+@[inline]
+pub func rotate_left_u16 (v: U16) -> (n: U32): U16 =>
+  let s = n & 15u32
+  let x = v.to_u32
+  return (((x << s) | (x >> (16u32 - s))) & 0xffffu32).to_u16
+@[inline]
+pub func rotate_right_u16 (v: U16) -> (n: U32): U16 =>
+  let s = n & 15u32
+  let x = v.to_u32
+  return (((x >> s) | (x << (16u32 - s))) & 0xffffu32).to_u16
+@[inline]
+pub func swap_bytes_u16 (v: U16): U16 =>
+  let x = v.to_u32
+  return (((x & 0xffu32) << 8u32) | ((x >> 8u32) & 0xffu32)).to_u16
+pub func reverse_bits_u16 (v: U16): U16 =>
+  let x = v.to_u32
+  let x = ((x & 0x5555u32) << 1u32) | ((x >> 1u32) & 0x5555u32)
+  let x = ((x & 0x3333u32) << 2u32) | ((x >> 2u32) & 0x3333u32)
+  let x = ((x & 0x0f0fu32) << 4u32) | ((x >> 4u32) & 0x0f0fu32)
+  return (((x & 0x00ffu32) << 8u32) | ((x >> 8u32) & 0x00ffu32)).to_u16
+
+@[inline]
+pub func leading_zeros_i16 (v: I16): U32 => leading_zeros_u16 v.to_u16
+@[inline]
+pub func trailing_zeros_i16 (v: I16): U32 => trailing_zeros_u16 v.to_u16
+@[inline]
+pub func count_ones_i16 (v: I16): U32 => count_ones_u16 v.to_u16
+
+@[inline]
+pub func swap_bytes_u32 (v: U32): U32 =>
+  return ((v & 0x0000_00ffu32) << 24u32) | ((v & 0x0000_ff00u32) << 8u32) | ((v & 0x00ff_0000u32) >> 8u32) | ((v >> 24u32) & 0xffu32)
+
+pub func reverse_bits_u32 (v: U32): U32 =>
+  let x = ((v & 0x5555_5555u32) << 1u32) | ((v >> 1u32) & 0x5555_5555u32)
+  let x = ((x & 0x3333_3333u32) << 2u32) | ((x >> 2u32) & 0x3333_3333u32)
+  let x = ((x & 0x0f0f_0f0fu32) << 4u32) | ((x >> 4u32) & 0x0f0f_0f0fu32)
+  return swap_bytes_u32 x
+
+@[inline]
+pub func leading_zeros_i32 (v: I32): U32 => U32.leading_zeros v.to_u32
+@[inline]
+pub func trailing_zeros_i32 (v: I32): U32 => U32.trailing_zeros v.to_u32
+@[inline]
+pub func count_ones_i32 (v: I32): U32 => U32.count_ones v.to_u32
+@[inline]
+pub func rotate_left_i32 (v: I32) -> (n: U32): I32 => (U32.rotate_left v.to_u32 n).to_i32
+@[inline]
+pub func rotate_right_i32 (v: I32) -> (n: U32): I32 => (U32.rotate_right v.to_u32 n).to_i32
+
+@[inline]
+pub func swap_bytes_u64 (v: U64): U64 =>
+  let lo = swap_bytes_u32 v.to_u32
+  let hi = swap_bytes_u32 (v >> 32u64).to_u32
+  return (lo.to_u64 << 32u64) | hi.to_u64
+
+pub func reverse_bits_u64 (v: U64): U64 =>
+  let lo = reverse_bits_u32 v.to_u32
+  let hi = reverse_bits_u32 (v >> 32u64).to_u32
+  return (lo.to_u64 << 32u64) | hi.to_u64
+
+@[inline]
+pub func leading_zeros_i64 (v: I64): U32 => U64.leading_zeros v.to_u64
+@[inline]
+pub func trailing_zeros_i64 (v: I64): U32 => U64.trailing_zeros v.to_u64
+@[inline]
+pub func count_ones_i64 (v: I64): U32 => U64.count_ones v.to_u64
+@[inline]
+pub func rotate_left_i64 (v: I64) -> (n: U64): I64 => (U64.rotate_left v.to_u64 n).to_i64
+@[inline]
+pub func rotate_right_i64 (v: I64) -> (n: U64): I64 => (U64.rotate_right v.to_u64 n).to_i64
+
+// ---------------------------------------------------------------------------
+// Floating-point classification, rounding, and scaling (F64 & F32)
+// ---------------------------------------------------------------------------
+
+@[inline]
+pub func is_nan_f32 (x: F32): Bool => @f32.ne x x
+@[inline]
+pub func is_infinite_f32 (x: F32): Bool => (@f32.to_bits x & 0x7fff_ffffu32) == 0x7f80_0000u32
+@[inline]
+pub func copysign_f32 (mag: F32) -> (sign: F32): F32 =>
+  @f32.from_bits ((@f32.to_bits mag & 0x7fff_ffffu32) | (@f32.to_bits sign & 0x8000_0000u32))
+@[inline]
+pub func signum_f32 (x: F32): F32 => if is_nan_f32 x then x else copysign_f32 1.0f32 x
+pub func round_f32 (x: F32): F32 =>
+  if not (F32.is_finite x) or x == 0.0f32:
+    return x
+  let t = F32.trunc x
+  let f = F32.abs (x - t)
+  if f >= 0.5f32:
+    return if x >= 0.0f32 then t + 1.0f32 else t - 1.0f32
+  return t
+@[inline]
+pub func fract_f32 (x: F32): F32 => x - F32.trunc x
+@[inline]
+pub func to_degrees_f32 (rad: F32): F32 => rad * 57.29577951308232f32
+@[inline]
+pub func to_radians_f32 (deg: F32): F32 => deg * 0.017453292519943295f32
+
+@[inline]
+pub func is_nan_f64 (x: F64): Bool => @f64.ne x x
+@[inline]
+pub func is_infinite_f64 (x: F64): Bool => (@f64.to_bits x & 0x7fff_ffff_ffff_ffffu64) == 0x7ff0_0000_0000_0000u64
+@[inline]
+pub func copysign_f64 (mag: F64) -> (sign: F64): F64 =>
+  @f64.from_bits ((@f64.to_bits mag & 0x7fff_ffff_ffff_ffffu64) | (@f64.to_bits sign & 0x8000_0000_0000_0000u64))
+@[inline]
+pub func signum_f64 (x: F64): F64 => if is_nan_f64 x then x else copysign_f64 1.0f64 x
+pub func round_f64 (x: F64): F64 =>
+  if not (F64.is_finite x) or x == 0.0f64:
+    return x
+  let t = F64.trunc x
+  let f = F64.abs (x - t)
+  if f >= 0.5f64:
+    return if x >= 0.0f64 then t + 1.0f64 else t - 1.0f64
+  return t
+@[inline]
+pub func fract_f64 (x: F64): F64 => x - F64.trunc x
+@[inline]
+pub func to_degrees_f64 (rad: F64): F64 => rad * 57.295779513082320876798154814105f64
+@[inline]
+pub func to_radians_f64 (deg: F64): F64 => deg * 0.01745329251994329576923690768489f64
+
+pub func fmod_f64 (a: F64) -> (b: F64): F64 =>
+  if not (F64.is_finite a) or is_nan_f64 b or b == 0.0f64:
+    return F64_NAN
+  if is_infinite_f64 b:
+    return a
+  return a - F64.trunc (a / b) * b
+
+pub func fmod_f32 (a: F32) -> (b: F32): F32 => (fmod_f64 a.to_f64 b.to_f64).to_f32
+
+pub func rem_euclid_f64 (a: F64) -> (b: F64): F64 =>
+  let r = fmod_f64 a b
+  return if r < 0.0f64 then r + F64.abs b else r
+
+pub func rem_euclid_f32 (a: F32) -> (b: F32): F32 =>
+  let r = fmod_f32 a b
+  return if r < 0.0f32 then r + F32.abs b else r
+
+pub func wrap_f64 (period: F64) -> (value: F64): F64 =>
+  let wrapped = value - period * F64.floor (value / period)
+  if wrapped >= period:
+    return 0.0f64
+  if wrapped < 0.0f64:
+    return wrapped + period
+  return wrapped
+
+pub func lerp_angle_f64 (left: F64) -> (right: F64) -> (weight: F64): F64 =>
+  let diff = wrap_f64 TAU_F64 ((right - left) + PI_F64) - PI_F64
+  return left + diff * weight
+
+pub func length3_f64 (x: F64) -> (y: F64) -> (z: F64): F64 =>
+  F64.sqrt (x * x + y * y + z * z)
+
+pub func saturate_f64 (x: F64): F64 => F64.clamp 0.0f64 1.0f64 x
+
+pub func smoothstep_f64 (low: F64) -> (high: F64) -> (value: F64): F64 =>
+  let t = saturate_f64 ((value - low) / (high - low))
+  return t * t * (3.0f64 - 2.0f64 * t)
+
+/// Scale `x` by `2 ** exp` accurately across normal and subnormal ranges.
+pub func ldexp_f64 (x: F64) -> (exp: I32): F64 =>
+  if not (F64.is_finite x) or x == 0.0f64 or exp == 0i32:
+    return x
+  let cur = x
+  let e = exp
+  if e > 1023i32:
+    cur := self * @f64.from_bits 0x7fe0_0000_0000_0000u64
+    e := self - 1023i32
+    if e > 1023i32:
+      cur := self * @f64.from_bits 0x7fe0_0000_0000_0000u64
+      e := self - 1023i32
+      if e > 1023i32:
+        e := 1023i32
+  else:
+    if e < -1022i32:
+      cur := self * @f64.from_bits 0x0010_0000_0000_0000u64
+      e := self + 1022i32
+      if e < -1022i32:
+        cur := self * @f64.from_bits 0x0010_0000_0000_0000u64
+        e := self + 1022i32
+        if e < -1022i32:
+          e := -1022i32
+  let scale = @f64.from_bits ((e + 1023i32).to_u64 << 52u64)
+  return cur * scale
+
+/// Split `x` into `(mantissa, exp)` such that `x == mantissa * 2^exp` and `0.5 <= |mantissa| < 1.0`.
+pub func frexp_f64 (x: F64): (F64, I32) =>
+  if not (F64.is_finite x) or x == 0.0f64:
+    return (x, 0i32)
+  let bits = F64.to_bits x
+  let raw_exp = ((bits >> 52u64) & 0x7ffu64).to_i32
+  let adj: I32 = 0i32
+  let work_bits = bits
+  if raw_exp == 0i32:
+    let scaled = x * 18014398509481984.0f64 // 2^54
+    work_bits := F64.to_bits scaled
+    adj := -54i32
+  let exp_field = ((work_bits >> 52u64) & 0x7ffu64).to_i32
+  let exp = exp_field - 1022i32 + adj
+  let mant_bits = (work_bits & 0x800f_ffff_ffff_ffffu64) | 0x3fe0_0000_0000_0000u64
+  return (@f64.from_bits mant_bits, exp)
+
+// ---------------------------------------------------------------------------
+// Transcendental math (IEEE-754 F64 core + correctly-rounded F32 wrappers)
+// ---------------------------------------------------------------------------
+
+const LN2_HI: F64 = 0.693147180369123816490f64
+const LN2_LO: F64 = 1.90821492927058770002e-10f64
+
+// Degree-13 Taylor polynomial for exp(r) - 1 on |r| <= 0.35 (error < 5e-18).
+func expm1_poly (r: F64): F64 =>
+  let p = 1.6059043836821615e-10f64 + r * 1.2353110643708934e-11f64
+  let p = 2.08767569878681e-9f64 + r * p
+  let p = 2.505210838544172e-8f64 + r * p
+  let p = 2.7557319223985893e-7f64 + r * p
+  let p = 2.755731922398589e-6f64 + r * p
+  let p = 2.4801587301587302e-5f64 + r * p
+  let p = 1.9841269841269841e-4f64 + r * p
+  let p = 1.388888888888889e-3f64 + r * p
+  let p = 8.333333333333333e-3f64 + r * p
+  let p = 4.1666666666666664e-2f64 + r * p
+  let p = 1.6666666666666666e-1f64 + r * p
+  let p = 0.5f64 + r * p
+  return r + r * r * p
+
+pub func exp_f64 (x: F64): F64 =>
+  if is_nan_f64 x:
+    return x
+  if x >= 709.782712893384f64:
+    return F64_INFINITY
+  if x <= -745.1332191019412f64:
+    return 0.0f64
+  let kf = round_f64 (x * LOG2_E_F64)
+  let k = F64.to_i32 kf
+  let r = (x - kf * LN2_HI) - kf * LN2_LO
+  return ldexp_f64 (1.0f64 + expm1_poly r) k
+
+pub func exp_f32 (x: F32): F32 => (exp_f64 x.to_f64).to_f32
+
+pub func expm1_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x == 0.0f64:
+    return x
+  if F64.abs x < 0.35f64:
+    return expm1_poly x
+  if x < -40.0f64:
+    return -1.0f64
+  return exp_f64 x - 1.0f64
+
+pub func expm1_f32 (x: F32): F32 => (expm1_f64 x.to_f64).to_f32
+
+pub func exp2_f64 (x: F64): F64 =>
+  if is_nan_f64 x:
+    return x
+  if x >= 1024.0f64:
+    return F64_INFINITY
+  if x <= -1075.0f64:
+    return 0.0f64
+  let kf = round_f64 x
+  let k = F64.to_i32 kf
+  let frac = x - kf
+  return ldexp_f64 (1.0f64 + expm1_poly (frac * LN_2_F64)) k
+
+pub func exp2_f32 (x: F32): F32 => (exp2_f64 x.to_f64).to_f32
+
+// Series 2*s*(1 + s^2/3 + s^4/5 + ... + s^18/19) for |s| <= 0.172 (error < 1e-17).
+func ln_atanh_poly (s: F64): F64 =>
+  let s2 = s * s
+  let p = 0.058823529411764705f64 + s2 * 0.05263157894736842f64
+  let p = 0.06666666666666667f64 + s2 * p
+  let p = 0.07692307692307693f64 + s2 * p
+  let p = 0.09090909090909091f64 + s2 * p
+  let p = 0.1111111111111111f64 + s2 * p
+  let p = 0.14285714285714285f64 + s2 * p
+  let p = 0.2f64 + s2 * p
+  let p = 0.3333333333333333f64 + s2 * p
+  return 2.0f64 * s * (1.0f64 + s2 * p)
+
+pub func ln_f64 (x: F64): F64 =>
+  if is_nan_f64 x:
+    return x
+  if x < 0.0f64:
+    return F64_NAN
+  if x == 0.0f64:
+    return F64_NEG_INFINITY
+  if is_infinite_f64 x:
+    return F64_INFINITY
+  if x == 1.0f64:
+    return 0.0f64
+  let (m0, k0) = frexp_f64 x
+  // Shift m into [sqrt(0.5), sqrt(2)] for optimal series convergence.
+  let m = m0
+  let k = k0
+  if m < 0.7071067811865476f64:
+    m := self * 2.0f64
+    k := self - 1i32
+  let s = (m - 1.0f64) / (m + 1.0f64)
+  let kf = k.to_f64
+  return kf * LN2_HI + (kf * LN2_LO + ln_atanh_poly s)
+
+pub func ln_f32 (x: F32): F32 => (ln_f64 x.to_f64).to_f32
+
+pub func ln_1p_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x == 0.0f64:
+    return x
+  if x < -1.0f64:
+    return F64_NAN
+  if x == -1.0f64:
+    return F64_NEG_INFINITY
+  if F64.abs x < 0.25f64:
+    return ln_atanh_poly (x / (2.0f64 + x))
+  return ln_f64 (1.0f64 + x)
+
+pub func ln_1p_f32 (x: F32): F32 => (ln_1p_f64 x.to_f64).to_f32
+
+pub func log2_f64 (x: F64): F64 =>
+  if is_nan_f64 x:
+    return x
+  if x < 0.0f64:
+    return F64_NAN
+  if x == 0.0f64:
+    return F64_NEG_INFINITY
+  if is_infinite_f64 x:
+    return F64_INFINITY
+  let (m0, k0) = frexp_f64 x
+  let m = m0
+  let k = k0
+  if m < 0.7071067811865476f64:
+    m := self * 2.0f64
+    k := self - 1i32
+  if m == 1.0f64:
+    return k.to_f64
+  let s = (m - 1.0f64) / (m + 1.0f64)
+  return k.to_f64 + ln_atanh_poly s * LOG2_E_F64
+
+pub func log2_f32 (x: F32): F32 => (log2_f64 x.to_f64).to_f32
+
+pub func log10_f64 (x: F64): F64 => ln_f64 x * LOG10_E_F64
+pub func log10_f32 (x: F32): F32 => (log10_f64 x.to_f64).to_f32
+
+pub func powi_f64 (base: F64) -> (exp: I32): F64 =>
+  if exp == 0i32:
+    return 1.0f64
+  let neg = exp < 0i32
+  let e: U32 = if neg then 0u32 - exp.to_u32 else exp.to_u32
+  let result = 1.0f64
+  let cur = base
+  for ever:
+    if e == 0u32:
+      break
+    if (e & 1u32) != 0u32:
+      result := self * cur
+    cur := self * self
+    e := self >> 1u32
+  return if neg then 1.0f64 / result else result
+
+pub func powi_f32 (base: F32) -> (exp: I32): F32 => (powi_f64 base.to_f64 exp).to_f32
+
+pub func pow_f64 (base: F64) -> (exp: F64): F64 =>
+  if exp == 0.0f64 or base == 1.0f64:
+    return 1.0f64
+  if is_nan_f64 base or is_nan_f64 exp:
+    return F64_NAN
+  if exp == 1.0f64:
+    return base
+  if exp == 2.0f64:
+    return base * base
+  if exp == 0.5f64 and base >= 0.0f64:
+    return F64.sqrt base
+  // Check whether exp is an exact integer for negative base handling.
+  let is_int = F64.is_finite exp and F64.trunc exp == exp
+  if base == 0.0f64:
+    if exp > 0.0f64:
+      return 0.0f64
+    return F64_INFINITY
+  if base < 0.0f64:
+    if not is_int:
+      return F64_NAN
+    let half = exp * 0.5f64
+    let is_odd = F64.trunc half != half
+    let mag = exp_f64 (exp * ln_f64 (F64.abs base))
+    return if is_odd then F64.neg mag else mag
+  return exp_f64 (exp * ln_f64 base)
+
+pub func pow_f32 (base: F32) -> (exp: F32): F32 => (pow_f64 base.to_f64 exp.to_f64).to_f32
+
+pub func cbrt_f64 (x: F64): F64 =>
+  if not (F64.is_finite x) or x == 0.0f64:
+    return x
+  let neg = x < 0.0f64
+  let ax = F64.abs x
+  let (m, e) = frexp_f64 ax
+  // Decompose e = 3*q + r with r in {0, 1, 2}.
+  let q = div_euclid_i32 e 3i32
+  let r = rem_euclid_i32 e 3i32
+  let scaled = if r == 1i32 then m * 2.0f64 else if r == 2i32 then m * 4.0f64 else m
+  // Initial linear approximation + 4 Halley/Newton steps for full 53-bit precision.
+  let y = 0.492659620528969547f64 + scaled * (0.697570460207922770f64 - 0.191502161678719066f64 * scaled)
+  for _ in 0u32..4u32:
+    let y3 = y * y * y
+    y := y * (y3 + 2.0f64 * scaled) / (2.0f64 * y3 + scaled)
+  let res = ldexp_f64 y q
+  return if neg then F64.neg res else res
+
+pub func cbrt_f32 (x: F32): F32 => (cbrt_f64 x.to_f64).to_f32
+
+pub func hypot_f64 (x: F64) -> (y: F64): F64 =>
+  if is_infinite_f64 x or is_infinite_f64 y:
+    return F64_INFINITY
+  if is_nan_f64 x or is_nan_f64 y:
+    return F64_NAN
+  let ax = F64.abs x
+  let ay = F64.abs y
+  let hi = F64.max ax ay
+  let lo = F64.min ax ay
+  if hi == 0.0f64:
+    return 0.0f64
+  let r = lo / hi
+  return hi * F64.sqrt (1.0f64 + r * r)
+
+pub func hypot_f32 (x: F32) -> (y: F32): F32 => (hypot_f64 x.to_f64 y.to_f64).to_f32
+
+// Alternating Taylor series for atan(u) on |u| <= tan(pi/12) ~= 0.26795 (error < 2e-17).
+func atan_small (u: F64): F64 =>
+  let s = u * u
+  let p = -0.043478260869565216f64 + s * 0.04f64
+  let p = 0.047619047619047616f64 + s * p
+  let p = -0.05263157894736842f64 + s * p
+  let p = 0.058823529411764705f64 + s * p
+  let p = -0.06666666666666667f64 + s * p
+  let p = 0.07692307692307693f64 + s * p
+  let p = -0.09090909090909091f64 + s * p
+  let p = 0.1111111111111111f64 + s * p
+  let p = -0.14285714285714285f64 + s * p
+  let p = 0.2f64 + s * p
+  let p = -0.3333333333333333f64 + s * p
+  return u * (1.0f64 + s * p)
+
+pub func atan_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x == 0.0f64:
+    return x
+  let neg = x < 0.0f64
+  let ax = F64.abs x
+  if is_infinite_f64 ax:
+    return if neg then F64.neg FRAC_PI_2_F64 else FRAC_PI_2_F64
+  let invert = ax > 1.0f64
+  let v = if invert then 1.0f64 / ax else ax
+  let sqrt3 = 1.7320508075688772935274463415059f64
+  let tan_pi_12 = 0.26794919243112270647255365849413f64
+  let res =
+    if v > tan_pi_12 then FRAC_PI_6_F64 + atan_small ((sqrt3 * v - 1.0f64) / (sqrt3 + v))
+    else atan_small v
+  if invert:
+    res := FRAC_PI_2_F64 - self
+  return if neg then F64.neg res else res
+
+pub func atan_f32 (x: F32): F32 => (atan_f64 x.to_f64).to_f32
+
+pub func atan2_f64 (y: F64) -> (x: F64): F64 =>
+  if is_nan_f64 y or is_nan_f64 x:
+    return F64_NAN
+  if x == 0.0f64:
+    if y > 0.0f64:
+      return FRAC_PI_2_F64
+    if y < 0.0f64:
+      return F64.neg FRAC_PI_2_F64
+    return copysign_f64 (if (F64.to_bits x >> 63u64) != 0u64 then PI_F64 else 0.0f64) y
+  if is_infinite_f64 y and is_infinite_f64 x:
+    let base = if x > 0.0f64 then FRAC_PI_4_F64 else 3.0f64 * FRAC_PI_4_F64
+    return copysign_f64 base y
+  if is_infinite_f64 y:
+    return copysign_f64 FRAC_PI_2_F64 y
+  if is_infinite_f64 x:
+    return copysign_f64 (if x > 0.0f64 then 0.0f64 else PI_F64) y
+  let a = atan_f64 (y / x)
+  if x > 0.0f64:
+    return a
+  if y >= 0.0f64 and (F64.to_bits y >> 63u64) == 0u64:
+    return a + PI_F64
+  return a - PI_F64
+
+pub func atan2_f32 (y: F32) -> (x: F32): F32 => (atan2_f64 y.to_f64 x.to_f64).to_f32
+
+pub func asin_f64 (x: F64): F64 =>
+  if is_nan_f64 x or F64.abs x > 1.0f64:
+    return F64_NAN
+  return atan2_f64 x (F64.sqrt ((1.0f64 - x) * (1.0f64 + x)))
+
+pub func asin_f32 (x: F32): F32 => (asin_f64 x.to_f64).to_f32
+
+pub func acos_f64 (x: F64): F64 =>
+  if is_nan_f64 x or F64.abs x > 1.0f64:
+    return F64_NAN
+  return atan2_f64 (F64.sqrt ((1.0f64 - x) * (1.0f64 + x))) x
+
+pub func acos_f32 (x: F32): F32 => (acos_f64 x.to_f64).to_f32
+
+pub func sinh_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x == 0.0f64:
+    return x
+  let ax = F64.abs x
+  if ax > 710.4758600739439f64:
+    return copysign_f64 F64_INFINITY x
+  if ax < 1.0f64:
+    let e = expm1_f64 ax
+    return copysign_f64 (0.5f64 * (e + e / (e + 1.0f64))) x
+  if ax > 709.0f64:
+    let h = exp_f64 (ax * 0.5f64)
+    return copysign_f64 (0.5f64 * h * h) x
+  let e = exp_f64 ax
+  return copysign_f64 (0.5f64 * (e - 1.0f64 / e)) x
+
+pub func sinh_f32 (x: F32): F32 => (sinh_f64 x.to_f64).to_f32
+
+pub func cosh_f64 (x: F64): F64 =>
+  if is_nan_f64 x:
+    return x
+  let ax = F64.abs x
+  if ax > 710.4758600739439f64:
+    return F64_INFINITY
+  if ax > 709.0f64:
+    let h = exp_f64 (ax * 0.5f64)
+    return 0.5f64 * h * h
+  let e = exp_f64 ax
+  return 0.5f64 * (e + 1.0f64 / e)
+
+pub func cosh_f32 (x: F32): F32 => (cosh_f64 x.to_f64).to_f32
+
+pub func tanh_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x == 0.0f64:
+    return x
+  let ax = F64.abs x
+  if ax >= 20.0f64:
+    return copysign_f64 1.0f64 x
+  let e = expm1_f64 (2.0f64 * ax)
+  return copysign_f64 (e / (e + 2.0f64)) x
+
+pub func tanh_f32 (x: F32): F32 => (tanh_f64 x.to_f64).to_f32
+
+pub func asinh_f64 (x: F64): F64 =>
+  if is_nan_f64 x or is_infinite_f64 x or x == 0.0f64:
+    return x
+  let ax = F64.abs x
+  if ax > 1.0e8f64:
+    return copysign_f64 (ln_f64 ax + LN_2_F64) x
+  let root = F64.sqrt (1.0f64 + ax * ax)
+  return copysign_f64 (ln_1p_f64 (ax + ax * ax / (1.0f64 + root))) x
+
+pub func asinh_f32 (x: F32): F32 => (asinh_f64 x.to_f64).to_f32
+
+pub func acosh_f64 (x: F64): F64 =>
+  if is_nan_f64 x or x < 1.0f64:
+    return F64_NAN
+  if is_infinite_f64 x:
+    return F64_INFINITY
+  if x > 1.0e8f64:
+    return ln_f64 x + LN_2_F64
+  let xm1 = x - 1.0f64
+  return ln_1p_f64 (xm1 + F64.sqrt (xm1 * (x + 1.0f64)))
+
+pub func acosh_f32 (x: F32): F32 => (acosh_f64 x.to_f64).to_f32
+
+pub func atanh_f64 (x: F64): F64 =>
+  if is_nan_f64 x or F64.abs x > 1.0f64:
+    return F64_NAN
+  if x == 0.0f64:
+    return x
+  let ax = F64.abs x
+  if ax == 1.0f64:
+    return copysign_f64 F64_INFINITY x
+  return copysign_f64 (0.5f64 * ln_1p_f64 (2.0f64 * ax / (1.0f64 - ax))) x
+
+pub func atanh_f32 (x: F32): F32 => (atanh_f64 x.to_f64).to_f32

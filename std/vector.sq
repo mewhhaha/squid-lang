@@ -1,4 +1,4 @@
-//! Small 2D and 3D geometry vectors ([`Vec2`], [`Vec3`]).
+//! Small 2D, 3D, and 4D geometry vectors ([`Vec2`], [`Vec3`], [`Vec4`]).
 //!
 //! Import the types directly; arithmetic operators (`+`, `-`, `*`, `/`) follow
 //! their owning type automatically.
@@ -8,6 +8,11 @@
 //! a.length // => 5.0
 //! ```
 
+import { Eq } from "./equality"
+import { Default } from "./default"
+import { Format } from "./text"
+import * as text from "./text"
+
 // Two-dimensional `F32` vector with componentwise `+`, `-`, scalar `*`/`/`,
 // [`Vec2.dot`], [`Vec2.lerp`], [`Vec2.length`], and [`Vec2.normalized`].
 pub type Vec2 is data = $Vec2 { x: F32, y: F32 }
@@ -16,28 +21,49 @@ pub type Vec2 is data = $Vec2 { x: F32, y: F32 }
 // [`Vec3.length`], and [`Vec3.normalized`].
 pub type Vec3 is data = $Vec3 { x: F32, y: F32, z: F32 }
 
+// Four-dimensional `F32` vector (homogeneous coordinates / RGBA / SIMD lanes).
+pub type Vec4 is data = $Vec4 { x: F32, y: F32, z: F32, w: F32 }
+
+pub const vec2_zero: Vec2 = $Vec2 { x: 0.0, y: 0.0 }
+pub const vec2_unit_x: Vec2 = $Vec2 { x: 1.0, y: 0.0 }
+pub const vec2_unit_y: Vec2 = $Vec2 { x: 0.0, y: 1.0 }
+pub func vec2_splat (v: F32): Vec2 => $Vec2 { x: v, y: v }
+pub const Vec2.zero: Vec2 = vec2_zero
+pub const Vec2.unit_x: Vec2 = vec2_unit_x
+pub const Vec2.unit_y: Vec2 = vec2_unit_y
+pub func Vec2.splat (v: F32): Vec2 => vec2_splat v
+
 pub func Vec2.add (a: Vec2) -> (b: Vec2): Vec2 => return
   $Vec2 { x: a.x + b.x, y: a.y + b.y }
 pub func Vec2.sub (a: Vec2) -> (b: Vec2): Vec2 => return
   $Vec2 { x: a.x - b.x, y: a.y - b.y }
+pub func Vec2.neg (v: Vec2): Vec2 => $Vec2 { x: F32.neg v.x, y: F32.neg v.y }
 pub func Vec2.mul (value: Vec2) -> (scale: F32): Vec2 => return
   $Vec2 { x: value.x * scale, y: value.y * scale }
 pub func Vec2.rmul (scale: F32) -> (value: Vec2): Vec2 => return
   $Vec2 { x: scale * value.x, y: scale * value.y }
 pub func Vec2.div (value: Vec2) -> (scale: F32): Vec2 => return
   $Vec2 { x: value.x / scale, y: value.y / scale }
+pub func Vec2.mul_comp (a: Vec2) -> (b: Vec2): Vec2 => $Vec2 { x: a.x * b.x, y: a.y * b.y }
+pub func Vec2.div_comp (a: Vec2) -> (b: Vec2): Vec2 => $Vec2 { x: a.x / b.x, y: a.y / b.y }
+pub func Vec2.min (a: Vec2) -> (b: Vec2): Vec2 => $Vec2 { x: F32.min a.x b.x, y: F32.min a.y b.y }
+pub func Vec2.max (a: Vec2) -> (b: Vec2): Vec2 => $Vec2 { x: F32.max a.x b.x, y: F32.max a.y b.y }
+pub func Vec2.clamp (v: Vec2) -> (lo: Vec2) -> (hi: Vec2): Vec2 =>
+  $Vec2 { x: F32.clamp lo.x hi.x v.x, y: F32.clamp lo.y hi.y v.y }
+pub func Vec2.abs (v: Vec2): Vec2 => $Vec2 { x: F32.abs v.x, y: F32.abs v.y }
 pub func Vec2.lerp (a: Vec2) -> (b: Vec2) -> (weight: F32): Vec2 => return
   $Vec2 { x: F32.lerp a.x b.x weight, y: F32.lerp a.y b.y weight }
-// Dot product of two [`Vec2`] values.
-//
-// ```squid
-// let a = $Vec2 { x: 2.0, y: 3.0 }
-// let b = $Vec2 { x: 4.0, y: 5.0 }
-// a.dot b // => 23.0
-// ```
 pub func Vec2.dot (a: Vec2) -> (b: Vec2): F32 => a.x * b.x + a.y * b.y
+pub func Vec2.cross (a: Vec2) -> (b: Vec2): F32 => a.x * b.y - a.y * b.x
+pub func Vec2.perp (v: Vec2): Vec2 => $Vec2 { x: F32.neg v.y, y: v.x }
 pub func Vec2.length_squared (value: Vec2): F32 => Vec2.dot value value
 pub func Vec2.length (value: Vec2): F32 => sqrt (Vec2.length_squared value)
+pub func Vec2.distance_squared (a: Vec2) -> (b: Vec2): F32 => Vec2.length_squared (a - b)
+pub func Vec2.distance (a: Vec2) -> (b: Vec2): F32 => Vec2.length (a - b)
+pub func Vec2.reflect (v: Vec2) -> (normal: Vec2): Vec2 => v - normal * (2.0 * Vec2.dot v normal)
+pub func Vec2.project (v: Vec2) -> (onto: Vec2): Vec2 =>
+  let d = Vec2.length_squared onto
+  return if d == 0.0 then Vec2.zero else onto * (Vec2.dot v onto / d)
 // Zero normalizes to zero. Finite nonzero inputs scale before squaring to avoid overflow and underflow.
 pub func Vec2.normalized (value: Vec2): Vec2 =>
   if not (F32.is_finite value.x) or not (F32.is_finite value.y):
@@ -50,17 +76,54 @@ pub func Vec2.normalized (value: Vec2): Vec2 =>
   let sy = value.y / scale
   let length = sqrt (sx * sx + sy * sy)
   return $Vec2 { x: sx / length, y: sy / length }
+pub func Vec2.eq (a: Vec2) -> (b: Vec2): Bool => Eq.eq a.x b.x and Eq.eq a.y b.y
+pub func Vec2.ne (a: Vec2) -> (b: Vec2): Bool => not (Vec2.eq a b)
+
+func format_vec2 (v: Vec2): Text =>
+  let out = text.append "Vec2(" (text.builder ())
+  out := text.append (text.from_f32 v.x) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.y) self
+  out := text.push 41 self
+  return text.finish out
+
+pub const Vec2.Eq: Eq Vec2 = { eq: Vec2.eq }
+pub const Vec2.Default: Default Vec2 = { default: func () => Vec2.zero }
+pub const Vec2.Format: Format Vec2 = { format: format_vec2 }
+
+pub const vec3_zero: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const vec3_unit_x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const vec3_unit_y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const vec3_unit_z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+pub func vec3_splat (v: F32): Vec3 => $Vec3 { x: v, y: v, z: v }
+pub const Vec3.zero: Vec3 = vec3_zero
+pub const Vec3.unit_x: Vec3 = vec3_unit_x
+pub const Vec3.unit_y: Vec3 = vec3_unit_y
+pub const Vec3.unit_z: Vec3 = vec3_unit_z
+pub func Vec3.splat (v: F32): Vec3 => vec3_splat v
 
 pub func Vec3.add (a: Vec3) -> (b: Vec3): Vec3 => return
   $Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
 pub func Vec3.sub (a: Vec3) -> (b: Vec3): Vec3 => return
   $Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+pub func Vec3.neg (v: Vec3): Vec3 => $Vec3 { x: F32.neg v.x, y: F32.neg v.y, z: F32.neg v.z }
 pub func Vec3.mul (value: Vec3) -> (scale: F32): Vec3 => return
   $Vec3 { x: value.x * scale, y: value.y * scale, z: value.z * scale }
 pub func Vec3.rmul (scale: F32) -> (value: Vec3): Vec3 => return
   $Vec3 { x: scale * value.x, y: scale * value.y, z: scale * value.z }
 pub func Vec3.div (value: Vec3) -> (scale: F32): Vec3 => return
   $Vec3 { x: value.x / scale, y: value.y / scale, z: value.z / scale }
+pub func Vec3.mul_comp (a: Vec3) -> (b: Vec3): Vec3 =>
+  $Vec3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z }
+pub func Vec3.div_comp (a: Vec3) -> (b: Vec3): Vec3 =>
+  $Vec3 { x: a.x / b.x, y: a.y / b.y, z: a.z / b.z }
+pub func Vec3.min (a: Vec3) -> (b: Vec3): Vec3 =>
+  $Vec3 { x: F32.min a.x b.x, y: F32.min a.y b.y, z: F32.min a.z b.z }
+pub func Vec3.max (a: Vec3) -> (b: Vec3): Vec3 =>
+  $Vec3 { x: F32.max a.x b.x, y: F32.max a.y b.y, z: F32.max a.z b.z }
+pub func Vec3.clamp (v: Vec3) -> (lo: Vec3) -> (hi: Vec3): Vec3 =>
+  $Vec3 { x: F32.clamp lo.x hi.x v.x, y: F32.clamp lo.y hi.y v.y, z: F32.clamp lo.z hi.z v.z }
+pub func Vec3.abs (v: Vec3): Vec3 => $Vec3 { x: F32.abs v.x, y: F32.abs v.y, z: F32.abs v.z }
 pub func Vec3.lerp (a: Vec3) -> (b: Vec3) -> (weight: F32): Vec3 => return
   $Vec3 { x: F32.lerp a.x b.x weight, y: F32.lerp a.y b.y weight, z: F32.lerp a.z b.z weight }
 pub func Vec3.dot (a: Vec3) -> (b: Vec3): F32 => a.x * b.x + a.y * b.y + a.z * b.z
@@ -71,6 +134,12 @@ pub func Vec3.cross (a: Vec3) -> (b: Vec3): Vec3 => $Vec3 {
 }
 pub func Vec3.length_squared (value: Vec3): F32 => Vec3.dot value value
 pub func Vec3.length (value: Vec3): F32 => sqrt (Vec3.length_squared value)
+pub func Vec3.distance_squared (a: Vec3) -> (b: Vec3): F32 => Vec3.length_squared (a - b)
+pub func Vec3.distance (a: Vec3) -> (b: Vec3): F32 => Vec3.length (a - b)
+pub func Vec3.reflect (v: Vec3) -> (normal: Vec3): Vec3 => v - normal * (2.0 * Vec3.dot v normal)
+pub func Vec3.project (v: Vec3) -> (onto: Vec3): Vec3 =>
+  let d = Vec3.length_squared onto
+  return if d == 0.0 then Vec3.zero else onto * (Vec3.dot v onto / d)
 pub func Vec3.normalized (value: Vec3): Vec3 =>
   if not (F32.is_finite value.x) or not (F32.is_finite value.y) or not (F32.is_finite value.z):
     let length = Vec3.length value
@@ -83,3 +152,95 @@ pub func Vec3.normalized (value: Vec3): Vec3 =>
   let sz = value.z / scale
   let length = sqrt (sx * sx + sy * sy + sz * sz)
   return $Vec3 { x: sx / length, y: sy / length, z: sz / length }
+pub func Vec3.eq (a: Vec3) -> (b: Vec3): Bool => Eq.eq a.x b.x and Eq.eq a.y b.y and Eq.eq a.z b.z
+pub func Vec3.ne (a: Vec3) -> (b: Vec3): Bool => not (Vec3.eq a b)
+
+func format_vec3 (v: Vec3): Text =>
+  let out = text.append "Vec3(" (text.builder ())
+  out := text.append (text.from_f32 v.x) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.y) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.z) self
+  out := text.push 41 self
+  return text.finish out
+
+pub const Vec3.Eq: Eq Vec3 = { eq: Vec3.eq }
+pub const Vec3.Default: Default Vec3 = { default: func () => Vec3.zero }
+pub const Vec3.Format: Format Vec3 = { format: format_vec3 }
+
+pub const vec4_zero: Vec4 = $Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+pub const vec4_unit_x: Vec4 = $Vec4 { x: 1.0, y: 0.0, z: 0.0, w: 0.0 }
+pub const vec4_unit_y: Vec4 = $Vec4 { x: 0.0, y: 1.0, z: 0.0, w: 0.0 }
+pub const vec4_unit_z: Vec4 = $Vec4 { x: 0.0, y: 0.0, z: 1.0, w: 0.0 }
+pub const vec4_unit_w: Vec4 = $Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+pub func vec4_splat (v: F32): Vec4 => $Vec4 { x: v, y: v, z: v, w: v }
+pub func vec4_from_vec3 (v: Vec3) -> (w: F32): Vec4 => $Vec4 { x: v.x, y: v.y, z: v.z, w }
+pub const Vec4.zero: Vec4 = vec4_zero
+pub const Vec4.unit_x: Vec4 = vec4_unit_x
+pub const Vec4.unit_y: Vec4 = vec4_unit_y
+pub const Vec4.unit_z: Vec4 = vec4_unit_z
+pub const Vec4.unit_w: Vec4 = vec4_unit_w
+pub func Vec4.splat (v: F32): Vec4 => vec4_splat v
+pub func Vec4.from_vec3 (v: Vec3) -> (w: F32): Vec4 => vec4_from_vec3 v w
+pub func Vec4.xyz (v: Vec4): Vec3 => $Vec3 { x: v.x, y: v.y, z: v.z }
+
+pub func Vec4.add (a: Vec4) -> (b: Vec4): Vec4 =>
+  $Vec4 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z, w: a.w + b.w }
+pub func Vec4.sub (a: Vec4) -> (b: Vec4): Vec4 =>
+  $Vec4 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z, w: a.w - b.w }
+pub func Vec4.neg (v: Vec4): Vec4 =>
+  $Vec4 { x: F32.neg v.x, y: F32.neg v.y, z: F32.neg v.z, w: F32.neg v.w }
+pub func Vec4.mul (value: Vec4) -> (scale: F32): Vec4 =>
+  $Vec4 { x: value.x * scale, y: value.y * scale, z: value.z * scale, w: value.w * scale }
+pub func Vec4.rmul (scale: F32) -> (value: Vec4): Vec4 =>
+  $Vec4 { x: scale * value.x, y: scale * value.y, z: scale * value.z, w: scale * value.w }
+pub func Vec4.div (value: Vec4) -> (scale: F32): Vec4 =>
+  $Vec4 { x: value.x / scale, y: value.y / scale, z: value.z / scale, w: value.w / scale }
+pub func Vec4.mul_comp (a: Vec4) -> (b: Vec4): Vec4 =>
+  $Vec4 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z, w: a.w * b.w }
+pub func Vec4.div_comp (a: Vec4) -> (b: Vec4): Vec4 =>
+  $Vec4 { x: a.x / b.x, y: a.y / b.y, z: a.z / b.z, w: a.w / b.w }
+pub func Vec4.lerp (a: Vec4) -> (b: Vec4) -> (weight: F32): Vec4 =>
+  $Vec4 {
+    x: F32.lerp a.x b.x weight,
+    y: F32.lerp a.y b.y weight,
+    z: F32.lerp a.z b.z weight,
+    w: F32.lerp a.w b.w weight,
+  }
+pub func Vec4.dot (a: Vec4) -> (b: Vec4): F32 => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+pub func Vec4.length_squared (value: Vec4): F32 => Vec4.dot value value
+pub func Vec4.length (value: Vec4): F32 => sqrt (Vec4.length_squared value)
+pub func Vec4.distance (a: Vec4) -> (b: Vec4): F32 => Vec4.length (a - b)
+pub func Vec4.normalized (value: Vec4): Vec4 =>
+  if not (F32.is_finite value.x) or not (F32.is_finite value.y) or not (F32.is_finite value.z) or not (F32.is_finite value.w):
+    let length = Vec4.length value
+    return if length == 0.0 then value else value / length
+  let scale = F32.max (F32.max (F32.abs value.x) (F32.abs value.y)) (F32.max (F32.abs value.z) (F32.abs value.w))
+  if scale == 0.0:
+    return value
+  let sx = value.x / scale
+  let sy = value.y / scale
+  let sz = value.z / scale
+  let sw = value.w / scale
+  let length = sqrt (sx * sx + sy * sy + sz * sz + sw * sw)
+  return $Vec4 { x: sx / length, y: sy / length, z: sz / length, w: sw / length }
+pub func Vec4.eq (a: Vec4) -> (b: Vec4): Bool =>
+  Eq.eq a.x b.x and Eq.eq a.y b.y and Eq.eq a.z b.z and Eq.eq a.w b.w
+pub func Vec4.ne (a: Vec4) -> (b: Vec4): Bool => not (Vec4.eq a b)
+
+func format_vec4 (v: Vec4): Text =>
+  let out = text.append "Vec4(" (text.builder ())
+  out := text.append (text.from_f32 v.x) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.y) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.z) self
+  out := text.append ", " self
+  out := text.append (text.from_f32 v.w) self
+  out := text.push 41 self
+  return text.finish out
+
+pub const Vec4.Eq: Eq Vec4 = { eq: Vec4.eq }
+pub const Vec4.Default: Default Vec4 = { default: func () => Vec4.zero }
+pub const Vec4.Format: Format Vec4 = { format: format_vec4 }

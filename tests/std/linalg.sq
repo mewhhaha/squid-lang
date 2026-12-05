@@ -1,0 +1,69 @@
+import * as test from "std/test"
+import * as math from "std/math"
+import * as vec from "std/vector"
+import { Vec2, Vec3 } from "std/vector"
+import { Mul } from "std/ops"
+import * as linalg from "std/linalg"
+
+func linalg_checks (): Unit ! { test.Test } =>
+  // Vec2/Vec3/Vec4 extra ops
+  let v2 = $Vec2 { x: 3.0, y: 4.0 }
+  use test.near "Vec2 distance" 1e-6 5.0 (vec.vec2_zero.distance v2)
+  use test.eq "Vec2 perp" ($Vec2 { x: -4.0, y: 3.0 }) v2.perp
+  use test.near "Vec2 angle" 1e-5 math.FRAC_PI_4_F32 (linalg.vec2_angle ($Vec2 { x: 1.0, y: 1.0 }))
+  let v4 = vec.vec4_from_vec3 ($Vec3 { x: 1.0, y: 2.0, z: 3.0 }) 4.0
+  use test.near "Vec4 dot" 1e-6 30.0 (v4.dot v4)
+
+  // Quat rotation (90 degrees around Z sends +X to +Y)
+  let qz = linalg.quat_from_axis_angle vec.vec3_unit_z math.FRAC_PI_2_F32
+  let rot = qz * vec.vec3_unit_x
+  use test.near "Quat rot x" 1e-5 0.0 rot.x
+  use test.near "Quat rot y" 1e-5 1.0 rot.y
+  use test.near "Quat rot z" 1e-5 0.0 rot.z
+  let back = qz.inverse * rot
+  use test.near "Quat inv x" 1e-5 1.0 back.x
+  use test.near "Quat inv y" 1e-5 0.0 back.y
+  let mid = linalg.quat_slerp linalg.quat_identity qz 0.5
+  let rot45 = mid * vec.vec3_unit_x
+  use test.near "Quat slerp 45 x" 1e-5 (math.SQRT_2_F32 * 0.5) rot45.x
+  use test.near "Quat slerp 45 y" 1e-5 (math.SQRT_2_F32 * 0.5) rot45.y
+
+  // Mat2
+  let m2 = linalg.mat2_from_angle math.FRAC_PI_2_F32
+  let p2 = m2 * vec.vec2_unit_x
+  use test.near "Mat2 rot x" 1e-5 0.0 p2.x
+  use test.near "Mat2 rot y" 1e-5 1.0 p2.y
+  let $Just inv2 = m2.inverse else:
+    use test.fail "Mat2.inverse" "expected invertible"
+    return ()
+  let id2 = m2 * inv2
+  use test.near "Mat2 * inv c0.x" 1e-5 1.0 id2.c0.x
+  use test.near "Mat2 * inv c1.y" 1e-5 1.0 id2.c1.y
+
+  // Mat3 from Quat matches Quat.rotate and inverts cleanly
+  let m3 = linalg.mat3_from_quat qz
+  let m3p = m3 * vec.vec3_unit_x
+  use test.near "Mat3 rot y" 1e-5 1.0 m3p.y
+  let $Just inv3 = m3.inverse else:
+    use test.fail "Mat3.inverse" "expected invertible"
+    return ()
+  let id3 = m3 * inv3
+  use test.near "Mat3 * inv diag" 1e-5 1.0 id3.c0.x
+  use test.near "Mat3 * inv off" 1e-5 0.0 id3.c0.y
+
+  // Mat4 TRS + inverse round-trip
+  let trs = linalg.mat4_from_trs ($Vec3 { x: 10.0, y: -5.0, z: 2.0 }) qz ($Vec3 { x: 2.0, y: 3.0, z: 4.0 })
+  let world = trs.transform_point3 ($Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+  use test.near "Mat4 trs x" 1e-4 10.0 world.x
+  use test.near "Mat4 trs y" 1e-4 (-3.0) world.y
+  use test.near "Mat4 trs z" 1e-4 2.0 world.z
+  let $Just inv4 = trs.inverse else:
+    use test.fail "Mat4.inverse" "expected invertible"
+    return ()
+  let local = inv4.transform_point3 world
+  use test.near "Mat4 inv x" 1e-4 1.0 local.x
+  use test.near "Mat4 inv y" 1e-4 0.0 local.y
+  use test.near "Mat4 inv z" 1e-4 0.0 local.z
+  return ()
+
+io test_linalg (): test.Report => test.run linalg_checks

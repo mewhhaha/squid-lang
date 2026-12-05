@@ -1,0 +1,371 @@
+//! Linear algebra primitives: `Quat`, `Mat2`, `Mat3`, and `Mat4` (column-major).
+
+import { Vec2, Vec3, Vec4 } from "./vector"
+import * as vec from "./vector"
+import { Mul } from "./ops"
+import { Eq } from "./equality"
+import { Default } from "./default"
+import * as math from "./math"
+
+pub func vec2_angle (v: Vec2): F32 => math.atan2_f32 v.y v.x
+
+// ---------------------------------------------------------------------------
+// Quat (unit rotation quaternion: x*i + y*j + z*k + w)
+// ---------------------------------------------------------------------------
+
+pub type Quat is data = $Quat { x: F32, y: F32, z: F32, w: F32 }
+
+pub const quat_identity: Quat = $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+pub const Quat.identity: Quat = quat_identity
+
+pub func quat_from_axis_angle (axis: Vec3) -> (radians: F32): Quat =>
+  let u = axis.normalized
+  let half = radians * 0.5
+  let (s, c) = sin_cos half
+  return $Quat { x: u.x * s, y: u.y * s, z: u.z * s, w: c }
+
+pub func Quat.from_axis_angle (axis: Vec3) -> (radians: F32): Quat => quat_from_axis_angle axis radians
+
+pub func Quat.dot (a: Quat) -> (b: Quat): F32 =>
+  a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+
+pub func Quat.length_squared (q: Quat): F32 => Quat.dot q q
+pub func Quat.length (q: Quat): F32 => sqrt (Quat.length_squared q)
+
+pub func Quat.normalized (q: Quat): Quat =>
+  let len = Quat.length q
+  if len == 0.0 or not (F32.is_finite len):
+    return quat_identity
+  let inv = 1.0 / len
+  return $Quat { x: q.x * inv, y: q.y * inv, z: q.z * inv, w: q.w * inv }
+
+pub func Quat.conjugate (q: Quat): Quat =>
+  $Quat { x: F32.neg q.x, y: F32.neg q.y, z: F32.neg q.z, w: q.w }
+
+pub func Quat.inverse (q: Quat): Quat =>
+  let len2 = Quat.length_squared q
+  if len2 == 0.0:
+    return quat_identity
+  let inv = 1.0 / len2
+  return $Quat { x: F32.neg q.x * inv, y: F32.neg q.y * inv, z: F32.neg q.z * inv, w: q.w * inv }
+
+pub func Quat.mul (a: Quat) -> (b: Quat): Quat =>
+  $Quat {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  }
+
+pub func Quat.rotate (q: Quat) -> (v: Vec3): Vec3 =>
+  let u = $Vec3 { x: q.x, y: q.y, z: q.z }
+  let t = u.cross v * 2.0
+  return v + t * q.w + u.cross t
+
+pub func quat_nlerp (a: Quat) -> (b: Quat) -> (t: F32): Quat =>
+  let d = Quat.dot a b
+  let bx = if d < 0.0 then F32.neg b.x else b.x
+  let by = if d < 0.0 then F32.neg b.y else b.y
+  let bz = if d < 0.0 then F32.neg b.z else b.z
+  let bw = if d < 0.0 then F32.neg b.w else b.w
+  return Quat.normalized ($Quat {
+    x: F32.lerp a.x bx t,
+    y: F32.lerp a.y by t,
+    z: F32.lerp a.z bz t,
+    w: F32.lerp a.w bw t,
+  })
+
+pub func Quat.nlerp (a: Quat) -> (b: Quat) -> (t: F32): Quat => quat_nlerp a b t
+
+pub func quat_slerp (a: Quat) -> (b: Quat) -> (t: F32): Quat =>
+  let d = Quat.dot a b
+  let sign = if d < 0.0 then -1.0 else 1.0
+  let cos_theta = F32.clamp (-1.0) 1.0 (d * sign)
+  if cos_theta > 0.9995:
+    return quat_nlerp a b t
+  let theta = math.acos_f32 cos_theta
+  let sin_theta = sin theta
+  let w0 = sin ((1.0 - t) * theta) / sin_theta
+  let w1 = sin (t * theta) / sin_theta * sign
+  return $Quat {
+    x: a.x * w0 + b.x * w1,
+    y: a.y * w0 + b.y * w1,
+    z: a.z * w0 + b.z * w1,
+    w: a.w * w0 + b.w * w1,
+  }
+
+pub func Quat.slerp (a: Quat) -> (b: Quat) -> (t: F32): Quat => quat_slerp a b t
+
+pub func Quat.eq (a: Quat) -> (b: Quat): Bool =>
+  Eq.eq a.x b.x and Eq.eq a.y b.y and Eq.eq a.z b.z and Eq.eq a.w b.w
+pub func Quat.ne (a: Quat) -> (b: Quat): Bool => not (Quat.eq a b)
+
+pub const Quat.Eq: Eq Quat = { eq: Quat.eq }
+pub const Quat.Default: Default Quat = { default: func () => quat_identity }
+pub const Quat.MulVec3: Mul [Quat, Vec3] { output: Vec3 } = { mul: Quat.rotate }
+
+// ---------------------------------------------------------------------------
+// Mat2 (column-major: c0 = (m00, m10), c1 = (m01, m11))
+// ---------------------------------------------------------------------------
+
+pub type Mat2 is data = $Mat2 { c0: Vec2, c1: Vec2 }
+
+pub const mat2_identity: Mat2 = $Mat2 { c0: vec.vec2_unit_x, c1: vec.vec2_unit_y }
+pub const mat2_zero: Mat2 = $Mat2 { c0: vec.vec2_zero, c1: vec.vec2_zero }
+pub const Mat2.identity: Mat2 = mat2_identity
+pub const Mat2.zero: Mat2 = mat2_zero
+
+pub func mat2_from_angle (radians: F32): Mat2 =>
+  let (s, c) = sin_cos radians
+  return $Mat2 { c0: $Vec2 { x: c, y: s }, c1: $Vec2 { x: F32.neg s, y: c } }
+
+pub func Mat2.transpose (m: Mat2): Mat2 =>
+  $Mat2 {
+    c0: $Vec2 { x: m.c0.x, y: m.c1.x },
+    c1: $Vec2 { x: m.c0.y, y: m.c1.y },
+  }
+
+pub func Mat2.determinant (m: Mat2): F32 =>
+  m.c0.x * m.c1.y - m.c1.x * m.c0.y
+
+pub func Mat2.inverse (m: Mat2): Maybe Mat2 =>
+  let det = Mat2.determinant m
+  if F32.abs det < 1e-12 or not (F32.is_finite det):
+    return $Nothing
+  let inv = 1.0 / det
+  return $Just ($Mat2 {
+    c0: $Vec2 { x: m.c1.y * inv, y: F32.neg m.c0.y * inv },
+    c1: $Vec2 { x: F32.neg m.c1.x * inv, y: m.c0.x * inv },
+  })
+
+pub func Mat2.mul_vec (m: Mat2) -> (v: Vec2): Vec2 =>
+  m.c0 * v.x + m.c1 * v.y
+
+pub func Mat2.mul (a: Mat2) -> (b: Mat2): Mat2 =>
+  $Mat2 { c0: Mat2.mul_vec a b.c0, c1: Mat2.mul_vec a b.c1 }
+
+pub func Mat2.eq (a: Mat2) -> (b: Mat2): Bool => Eq.eq a.c0 b.c0 and Eq.eq a.c1 b.c1
+pub const Mat2.Eq: Eq Mat2 = { eq: Mat2.eq }
+pub const Mat2.Default: Default Mat2 = { default: func () => mat2_identity }
+pub const Mat2.MulVec2: Mul [Mat2, Vec2] { output: Vec2 } = { mul: Mat2.mul_vec }
+
+// ---------------------------------------------------------------------------
+// Mat3 (column-major)
+// ---------------------------------------------------------------------------
+
+pub type Mat3 is data = $Mat3 { c0: Vec3, c1: Vec3, c2: Vec3 }
+
+pub const mat3_identity: Mat3 = $Mat3 { c0: vec.vec3_unit_x, c1: vec.vec3_unit_y, c2: vec.vec3_unit_z }
+pub const mat3_zero: Mat3 = $Mat3 { c0: vec.vec3_zero, c1: vec.vec3_zero, c2: vec.vec3_zero }
+pub const Mat3.identity: Mat3 = mat3_identity
+pub const Mat3.zero: Mat3 = mat3_zero
+
+pub func mat3_from_quat (q: Quat): Mat3 =>
+  let u = q.normalized
+  let xx = u.x * u.x
+  let yy = u.y * u.y
+  let zz = u.z * u.z
+  let xy = u.x * u.y
+  let xz = u.x * u.z
+  let yz = u.y * u.z
+  let wx = u.w * u.x
+  let wy = u.w * u.y
+  let wz = u.w * u.z
+  return $Mat3 {
+    c0: $Vec3 { x: 1.0 - 2.0 * (yy + zz), y: 2.0 * (xy + wz), z: 2.0 * (xz - wy) },
+    c1: $Vec3 { x: 2.0 * (xy - wz), y: 1.0 - 2.0 * (xx + zz), z: 2.0 * (yz + wx) },
+    c2: $Vec3 { x: 2.0 * (xz + wy), y: 2.0 * (yz - wx), z: 1.0 - 2.0 * (xx + yy) },
+  }
+
+pub func Mat3.transpose (m: Mat3): Mat3 =>
+  $Mat3 {
+    c0: $Vec3 { x: m.c0.x, y: m.c1.x, z: m.c2.x },
+    c1: $Vec3 { x: m.c0.y, y: m.c1.y, z: m.c2.y },
+    c2: $Vec3 { x: m.c0.z, y: m.c1.z, z: m.c2.z },
+  }
+
+pub func Mat3.determinant (m: Mat3): F32 =>
+  m.c0.dot (m.c1.cross m.c2)
+
+pub func Mat3.inverse (m: Mat3): Maybe Mat3 =>
+  let r0 = m.c1.cross m.c2
+  let det = m.c0.dot r0
+  if F32.abs det < 1e-12 or not (F32.is_finite det):
+    return $Nothing
+  let inv = 1.0 / det
+  let r1 = m.c2.cross m.c0
+  let r2 = m.c0.cross m.c1
+  return $Just (Mat3.transpose ($Mat3 { c0: r0 * inv, c1: r1 * inv, c2: r2 * inv }))
+
+pub func Mat3.mul_vec (m: Mat3) -> (v: Vec3): Vec3 =>
+  m.c0 * v.x + m.c1 * v.y + m.c2 * v.z
+
+pub func Mat3.mul (a: Mat3) -> (b: Mat3): Mat3 =>
+  $Mat3 {
+    c0: Mat3.mul_vec a b.c0,
+    c1: Mat3.mul_vec a b.c1,
+    c2: Mat3.mul_vec a b.c2,
+  }
+
+pub func Mat3.eq (a: Mat3) -> (b: Mat3): Bool =>
+  Eq.eq a.c0 b.c0 and Eq.eq a.c1 b.c1 and Eq.eq a.c2 b.c2
+pub const Mat3.Eq: Eq Mat3 = { eq: Mat3.eq }
+pub const Mat3.Default: Default Mat3 = { default: func () => mat3_identity }
+pub const Mat3.MulVec3: Mul [Mat3, Vec3] { output: Vec3 } = { mul: Mat3.mul_vec }
+
+// ---------------------------------------------------------------------------
+// Mat4 (column-major 4x4 homogeneous transform matrix)
+// ---------------------------------------------------------------------------
+
+pub type Mat4 is data = $Mat4 { c0: Vec4, c1: Vec4, c2: Vec4, c3: Vec4 }
+
+pub const mat4_identity: Mat4 = $Mat4 {
+  c0: vec.vec4_unit_x,
+  c1: vec.vec4_unit_y,
+  c2: vec.vec4_unit_z,
+  c3: vec.vec4_unit_w,
+}
+
+pub const mat4_zero: Mat4 = $Mat4 {
+  c0: vec.vec4_zero,
+  c1: vec.vec4_zero,
+  c2: vec.vec4_zero,
+  c3: vec.vec4_zero,
+}
+
+pub const Mat4.identity: Mat4 = mat4_identity
+pub const Mat4.zero: Mat4 = mat4_zero
+
+pub func mat4_from_translation (t: Vec3): Mat4 =>
+  $Mat4 {
+    c0: vec.vec4_unit_x,
+    c1: vec.vec4_unit_y,
+    c2: vec.vec4_unit_z,
+    c3: $Vec4 { x: t.x, y: t.y, z: t.z, w: 1.0 },
+  }
+
+pub func mat4_from_scale (s: Vec3): Mat4 =>
+  $Mat4 {
+    c0: $Vec4 { x: s.x, y: 0.0, z: 0.0, w: 0.0 },
+    c1: $Vec4 { x: 0.0, y: s.y, z: 0.0, w: 0.0 },
+    c2: $Vec4 { x: 0.0, y: 0.0, z: s.z, w: 0.0 },
+    c3: vec.vec4_unit_w,
+  }
+
+pub func mat4_from_quat (q: Quat): Mat4 =>
+  let r = mat3_from_quat q
+  return $Mat4 {
+    c0: vec.vec4_from_vec3 r.c0 0.0,
+    c1: vec.vec4_from_vec3 r.c1 0.0,
+    c2: vec.vec4_from_vec3 r.c2 0.0,
+    c3: vec.vec4_unit_w,
+  }
+
+pub func mat4_from_trs (translation: Vec3) -> (rotation: Quat) -> (scale: Vec3): Mat4 =>
+  let r = mat3_from_quat rotation
+  return $Mat4 {
+    c0: vec.vec4_from_vec3 (r.c0 * scale.x) 0.0,
+    c1: vec.vec4_from_vec3 (r.c1 * scale.y) 0.0,
+    c2: vec.vec4_from_vec3 (r.c2 * scale.z) 0.0,
+    c3: vec.vec4_from_vec3 translation 1.0,
+  }
+
+pub func mat4_look_at_rh (eye: Vec3) -> (target: Vec3) -> (up: Vec3): Mat4 =>
+  let f = (target - eye).normalized
+  let s = (f.cross up).normalized
+  let u = s.cross f
+  return $Mat4 {
+    c0: $Vec4 { x: s.x, y: u.x, z: F32.neg f.x, w: 0.0 },
+    c1: $Vec4 { x: s.y, y: u.y, z: F32.neg f.y, w: 0.0 },
+    c2: $Vec4 { x: s.z, y: u.z, z: F32.neg f.z, w: 0.0 },
+    c3: $Vec4 { x: F32.neg (s.dot eye), y: F32.neg (u.dot eye), z: f.dot eye, w: 1.0 },
+  }
+
+pub func mat4_perspective_rh (fov_y: F32) -> (aspect: F32) -> (near: F32) -> (far: F32): Mat4 =>
+  let f = 1.0 / tan (fov_y * 0.5)
+  let inv_nf = 1.0 / (near - far)
+  return $Mat4 {
+    c0: $Vec4 { x: f / aspect, y: 0.0, z: 0.0, w: 0.0 },
+    c1: $Vec4 { x: 0.0, y: f, z: 0.0, w: 0.0 },
+    c2: $Vec4 { x: 0.0, y: 0.0, z: far * inv_nf, w: -1.0 },
+    c3: $Vec4 { x: 0.0, y: 0.0, z: far * near * inv_nf, w: 0.0 },
+  }
+
+pub func mat4_orthographic_rh (left: F32) -> (right: F32) -> (bottom: F32) -> (top: F32) -> (near: F32) -> (far: F32): Mat4 =>
+  let rml = right - left
+  let tmb = top - bottom
+  let fmn = far - near
+  return $Mat4 {
+    c0: $Vec4 { x: 2.0 / rml, y: 0.0, z: 0.0, w: 0.0 },
+    c1: $Vec4 { x: 0.0, y: 2.0 / tmb, z: 0.0, w: 0.0 },
+    c2: $Vec4 { x: 0.0, y: 0.0, z: -1.0 / fmn, w: 0.0 },
+    c3: $Vec4 { x: F32.neg (right + left) / rml, y: F32.neg (top + bottom) / tmb, z: F32.neg near / fmn, w: 1.0 },
+  }
+
+pub func Mat4.transpose (m: Mat4): Mat4 =>
+  $Mat4 {
+    c0: $Vec4 { x: m.c0.x, y: m.c1.x, z: m.c2.x, w: m.c3.x },
+    c1: $Vec4 { x: m.c0.y, y: m.c1.y, z: m.c2.y, w: m.c3.y },
+    c2: $Vec4 { x: m.c0.z, y: m.c1.z, z: m.c2.z, w: m.c3.z },
+    c3: $Vec4 { x: m.c0.w, y: m.c1.w, z: m.c2.w, w: m.c3.w },
+  }
+
+pub func Mat4.mul_vec (m: Mat4) -> (v: Vec4): Vec4 =>
+  m.c0 * v.x + m.c1 * v.y + m.c2 * v.z + m.c3 * v.w
+
+pub func Mat4.transform_point3 (m: Mat4) -> (p: Vec3): Vec3 =>
+  let r = Mat4.mul_vec m (vec.vec4_from_vec3 p 1.0)
+  return if r.w == 0.0 or r.w == 1.0 then r.xyz else r.xyz / r.w
+
+pub func Mat4.mul (a: Mat4) -> (b: Mat4): Mat4 =>
+  $Mat4 {
+    c0: Mat4.mul_vec a b.c0,
+    c1: Mat4.mul_vec a b.c1,
+    c2: Mat4.mul_vec a b.c2,
+    c3: Mat4.mul_vec a b.c3,
+  }
+
+pub func Mat4.determinant (m: Mat4): F32 =>
+  let a = m.c0.xyz
+  let b = m.c1.xyz
+  let c = m.c2.xyz
+  let d = m.c3.xyz
+  let s = a.cross b
+  let t = c.cross d
+  let u = a * m.c1.w - b * m.c0.w
+  let v = c * m.c3.w - d * m.c2.w
+  return s.dot v + t.dot u
+
+pub func Mat4.inverse (m: Mat4): Maybe Mat4 =>
+  let a = m.c0.xyz
+  let b = m.c1.xyz
+  let c = m.c2.xyz
+  let d = m.c3.xyz
+  let x = m.c0.w
+  let y = m.c1.w
+  let z = m.c2.w
+  let w = m.c3.w
+  let s = a.cross b
+  let t = c.cross d
+  let u = a * y - b * x
+  let v = c * w - d * z
+  let det = s.dot v + t.dot u
+  if F32.abs det < 1e-12 or not (F32.is_finite det):
+    return $Nothing
+  let inv = 1.0 / det
+  let r0 = (b.cross v + t * y) * inv
+  let r1 = (v.cross a - t * x) * inv
+  let r2 = (d.cross u + s * w) * inv
+  let r3 = (u.cross c - s * z) * inv
+  return $Just (Mat4.transpose ($Mat4 {
+    c0: vec.vec4_from_vec3 r0 (F32.neg (b.dot t) * inv),
+    c1: vec.vec4_from_vec3 r1 (a.dot t * inv),
+    c2: vec.vec4_from_vec3 r2 (F32.neg (d.dot s) * inv),
+    c3: vec.vec4_from_vec3 r3 (c.dot s * inv),
+  }))
+
+pub func Mat4.eq (a: Mat4) -> (b: Mat4): Bool =>
+  Eq.eq a.c0 b.c0 and Eq.eq a.c1 b.c1 and Eq.eq a.c2 b.c2 and Eq.eq a.c3 b.c3
+pub const Mat4.Eq: Eq Mat4 = { eq: Mat4.eq }
+pub const Mat4.Default: Default Mat4 = { default: func () => mat4_identity }
+pub const Mat4.MulVec4: Mul [Mat4, Vec4] { output: Vec4 } = { mul: Mat4.mul_vec }
