@@ -3889,6 +3889,35 @@ matched their witnesses.
 
 [Provider source, timings, cycle samples, and witnesses](pack-stream-provider-results.json)
 
+### Validating a complete copy reply before replay
+
+The prototype reduced a reply's input bounds and total output length
+before applying any spans. A second version kept the 64-byte copy in
+its own branch so the compiler could emit fixed-width moves. Both
+versions retained checked handling for short slices, long copies, and
+invalid replies.
+
+On the original pack traces, preflight with the fixed-width path used
+**3.5–4.7% more CPU** than the existing checked gather across both
+placements. Checking each span in one loop and keeping the fixed
+copy separate changed CPU by **−0.5% to +1.3%**. The runner keeps
+its existing gather.
+
+The same trace found only **6** repeated keys across **5,628** deltas
+when the base length and command bytes had to match exactly. Only
+**74** deltas had a one-span reply. These counts bound the benefit of
+caching exact plans or adding a scalar shortcut for one-span replies.
+The host can shorten individual checks within ABI 8. Eliminating the
+second walk would require binding the destination of an ordinary owned
+result with checked, exclusive access.
+[Checked destination and ABI evidence](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache)
+
+Each candidate matched all **5,628** reconstructed deltas and passed
+**5,500** shaped boundary checks. Both fixed-width kernels also matched
+**4,096** plans split across two replies.
+
+[Paired replays, range models, and boundary checks](pack-gather-bounds-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
