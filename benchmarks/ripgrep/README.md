@@ -121,6 +121,39 @@ sampling, with slower adaptation when the input changes.
 
 [Per-file-group counts and model source](native-view-pointer-results.json)
 
+#### Sampling during the recursive search
+
+Each worker sampled the first window of 8, 32, or 64 files already
+in its read buffer, then kept the selected pair for its remaining
+files. An existing padding byte carried the pair to the borrowed
+Squid scanner. The scanner checked the offsets and still compared
+the entire literal for each candidate.
+
+With 32 training files, the packet replay used **5.7–6.7% less**
+dense-source CPU than the same build with sampling disabled. In
+the full command, the profiled build with 64 training files used
+**0.6–2.8% less paired CPU** than the same build with sampling
+disabled, and **0.4–2.3% less** than the equivalent static-rank
+control. The best Squid builds in the profiled 21-round repeats
+still used **1.9–3.8% more dense-source CPU** than matched Rust.
+Both engines reached **256 KiB** scored peak RSS.
+
+In the five-plan repeat, the 64-file sampling arm used **1.9–3.7%
+more paired CPU** on four-worker sparse-source counts than the same
+arm with sampling disabled. The fastest Squid arms still led both
+stock ripgrep modes across the original count plans. The 192 KiB
+mapped reader used **16.4–23.2% less dense-log CPU** than matched
+Rust. The 64-file sampling arm ranged from **3.0% less to 4.2% more
+paired CPU** across the three holdout queries. The sampling change
+remains experimental.
+
+All **15,528** timed, **200** profiled, and **36** additional CLI
+outputs matched. Each packet oracle checked **256,512** cases across
+all 256 hint encodings and confirmed recovery after five malformed
+packets.
+
+[Paired timings, sampled-pair source, and witnesses](sampled-anchor-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
