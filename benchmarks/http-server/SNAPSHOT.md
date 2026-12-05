@@ -1933,6 +1933,68 @@ dedicated engines, and the original manifest served the expected bytes.
 
 [Paired timings, native artifacts, training, and witnesses](dedicated-catalog-results.json)
 
+#### Yielding once before file-region writes
+
+In the current west mixed traces, the Go reader was runnable for at
+least half the interval after the observed kernel arrival in **265 of
+344** Squid tail samples and **74 of 172** stock SWS tail samples.
+The 64 KiB responses made up **87 of 344** Squid tail samples, up from
+**24 of 152** requests in the plan. These traces used the same requests
+and checked all response statuses and body lengths. Scoring used the
+original client without tracing.
+
+Within the Squid tail, the median runnable delay after observed
+arrival was **994 µs** on 1 KiB responses and **131 µs** on 64 KiB
+responses. The median time from first byte to completion was **7 µs**
+and **375 µs**, respectively.
+
+The prototype yields once through Tokio before sending the header or
+body of a file-region reply. It keeps both owned by the connection
+until the next poll and uses the existing write limits. One policy
+yields when the worker or global task queue already has work. Another
+yields at the start of every file region. The previous queue-aware
+32 KiB write limit ran as a separate comparator.
+
+In the west mixed screen, one unconditional yield reduced Squid's
+paired p99 by **13.2%** and added **2.7% CPU per request**. The
+queue-aware yield cut p99 by **10.6%** and saved **0.8% CPU**. The east
+screen saw p99 rise by **0.6%** and **2.6%** respectively. Both policies
+used the existing guest and request plan.
+
+After training the exact build on **624,000** independent requests,
+the nine-round mixed confirmation gave these paired changes against
+immediate writes in the same binary.
+
+| Policy | West p99 | East p99 | West CPU per request | East CPU per request |
+| --- | ---: | ---: | ---: | ---: |
+| Yield with queued work | +6.8% | +10.3% | −0.6% | +4.3% |
+| Always yield once | +16.8% | −0.6% | +4.7% | +3.9% |
+| Queue-aware 32 KiB limit | +25.8% | +2.2% | +2.7% | +3.4% |
+
+The yield remains experimental. The existing Squid runner led the
+fastest stock west mixed p99 by **16.4%** in the paired comparison.
+It also led matched Rust by **5.4%** in paired p99 there. Across the
+six original comparisons, Squid led the measured stock servers on
+median CPU, throughput, and peak RSS and on paired p99. Compared with
+matched Rust by median, Squid led CPU in one comparison, p99 in three,
+and throughput in three. The lowest Squid peak RSS was **8–28 KiB**
+higher. Median CPU pressure at round start was **6.7%**.
+
+In two separate west runs with the trained host, unconditional
+yielding put median reader runnable delay after observed arrival at
+**1.08–1.81 ms** within the tail. The immediate path measured
+**0.26–0.53 ms**. A larger transport change could coordinate ready
+connections without waiting to fill a batch. It would need to keep
+response order, partial writes, and backpressure. A separate client
+host could show how much of the tail transfers beyond loopback.
+
+All **61,452,000** scored and **1,440,000** traced statuses and body
+lengths matched. Both yield policies passed the full, conditional,
+ordered, and wire response checks and the **8 MiB** graceful drain.
+Hyper passed **46** HTTP/1 tests, with one ignored.
+
+[Paired timings, receive traces, host patch, and witnesses](file-region-yield-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
