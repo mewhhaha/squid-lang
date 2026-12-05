@@ -78,3 +78,41 @@ test "flat U32 sets preserve zero through growth and extension":
   use test.holds_not "removed zero" (set.u32_contains 0 numbers)
   use test.holds_not "removed nonzero member" (set.u32_contains 16 numbers)
   use test.eq "remaining members" 31u32 (set.u32_length numbers)
+
+@[test.suite]
+test "insert_new and Set receiver methods":
+  let s: set.Set U32 = set.empty ()
+  use test.holds "Set.is_empty" s.is_empty
+  let (s1, added0) = s.insert_new 0u32
+  use test.holds "u32 insert_new 0 first" added0
+  let (s2, added0_again) = s1.insert_new 0u32
+  use test.holds_not "u32 insert_new 0 dup" added0_again
+  let (s3, added5) = s2.insert_new 5u32
+  use test.holds "u32 insert_new 5 first" added5
+  let (s4, added5_again) = s3.insert_new 5u32
+  use test.holds_not "u32 insert_new 5 dup" added5_again
+  use test.eq "Set.length" 2u32 s4.length
+  use test.holds "Set.contains" (s4.contains 5u32)
+  let s5 = s4.insert 7u32
+  let s6 = s5.remove 0u32
+  use test.eq "Set.to_array len" 2u32 s6.to_array.length
+
+  let names: set.Set String = set.empty ()
+  let (names, a1) = names.insert_new "alice"
+  let (names, a2) = names.insert_new "alice"
+  let (names, a3) = names.insert_new "bob"
+  use test.holds "generic insert_new first" a1
+  use test.holds_not "generic insert_new dup" a2
+  use test.holds "generic insert_new second" a3
+  use test.eq "generic Set.length" 2u32 names.length
+  let other = set.from_array #["bob", "carol"]
+  use test.eq "Set.union len" 3u32 (names.union other).length
+  use test.eq "Set.intersection len" 1u32 (names.intersection other).length
+  use test.eq "Set.difference len" 1u32 (names.difference other).length
+
+  let u: set.U32Set = set.u32_empty ()
+  let (u, u1) = set.u32_insert_new 42u32 u
+  let (u, u2) = set.u32_insert_new 42u32 u
+  use test.holds "u32_insert_new first" u1
+  use test.holds_not "u32_insert_new dup" u2
+  use test.eq "u32_length" 1u32 (set.u32_length u)

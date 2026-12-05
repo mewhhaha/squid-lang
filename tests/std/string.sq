@@ -168,3 +168,36 @@ func trait_and_json_checks (): Unit ! { test.Test } =>
 io test_core (): test.Report => test.run core_checks
 io test_ops (): test.Report => test.run ops_checks
 io test_traits_and_json (): test.Report => test.run trait_and_json_checks
+
+func ergonomics_checks (): Unit ! { test.Test } =>
+  // Module helpers + String receiver methods
+  use test.eq "strip_prefix hit" ($Just "world") ("hello world".strip_prefix "hello ")
+  use test.is_nothing "strip_prefix miss" ("hello world".strip_prefix "xyz")
+  use test.eq "strip_suffix hit" ($Just "hello") ("hello world".strip_suffix " world")
+  use test.eq "strip_surrounding hit" ($Just "1,2,3") ("(1,2,3)".strip_surrounding "(" ")")
+  use test.is_nothing "strip_surrounding miss" ("(1,2,3]".strip_surrounding "(" ")")
+  use test.eq "string.strip_surrounding" ($Just "abc") (string.strip_surrounding "[" "]" "[abc]")
+  use test.eq "trim_start" "hi  " ("  \t hi  ".trim_start)
+  use test.eq "trim_end" "  hi" ("  hi \r\n".trim_end)
+  use test.eq "trim" "hi" ("  hi  ".trim)
+  use test.holds "String.starts_with" ("abcdef".starts_with "abc")
+  use test.holds "String.ends_with" ("abcdef".ends_with "def")
+  use test.holds "String.contains" ("abcdef".contains "cd")
+  use test.eq "String.split" #["a", "b", "c"] ("a,b,c".split ",")
+  let $Just (k, v) = "k=v=1".split_once "=" else:
+    @panic "expected split_once"
+  use test.eq "String.split_once key" "k" k
+  use test.eq "String.split_once val" "v=1" v
+  use test.eq "String.split_whitespace" #["one", "two", "three"] ("  one\t two\nthree ".split_whitespace)
+  use test.eq "String.lines" #["x", "y"] ("x\r\ny\n".lines)
+  use test.eq "String.replace" "a-b-c" ("a::b::c".replace "::" "-")
+  use test.eq "string.replace" "banana" (string.replace "o" "a" "bonono")
+
+  // Lazy lines_iter and split_iter
+  let line_lens: #[U32] = #[l.length | l <- string.lines_iter "aa\nbbb\r\nc\n"]
+  use test.eq "lines_iter lengths" #[2u32, 3, 1] line_lens
+  let split_parts: #[String] = #[p | p <- string.split_iter "::" "one::two::three"]
+  use test.eq "split_iter parts" #["one", "two", "three"] split_parts
+  return ()
+
+io test_ergonomics (): test.Report => test.run ergonomics_checks

@@ -1,4 +1,11 @@
 import * as simd from "./simd"
+import { Eq, eq } from "./equality"
+import { Hash } from "./hash"
+import { Ord } from "./ord"
+import * as order from "./ord"
+import { Zero } from "./ops"
+import * as maps from "./map"
+import * as sets from "./set"
 
 pub func generate count -> generator => @array.generate count generator
 
@@ -497,3 +504,94 @@ pub func bottom_k_nonzero_indices (k: U32) -> (counts: &[U32]): #[U32] =>
         best_vals[pos] := v
         best_ids[pos] := id
   return best_ids
+
+/// Sum all elements of a readable array or view using `Zero` and `+`.
+@[inline]
+pub func sum (values: &[a]): a where { Zero a, associated "add" a a a } =>
+  let acc: a = Zero.zero ()
+  for i in 0..values.length:
+    acc := self + values[i]
+  return acc
+
+/// Return the least element according to `Ord`, or `$Nothing` if empty.
+pub func min_val (values: &[a]): Maybe a where { Ord a } =>
+  if values.length == 0:
+    return $Nothing
+  let best = values[0]
+  for i in 1..values.length:
+    best := order.min self values[i]
+  return $Just best
+
+/// Return the greatest element according to `Ord`, or `$Nothing` if empty.
+pub func max_val (values: &[a]): Maybe a where { Ord a } =>
+  if values.length == 0:
+    return $Nothing
+  let best = values[0]
+  for i in 1..values.length:
+    best := order.max self values[i]
+  return $Just best
+
+/// Remove consecutive duplicate elements, keeping the first of each run.
+pub func dedup (values: &[a]): #[a] where { Eq a } =>
+  let out: #[a] = #[]
+  for i in 0..values.length:
+    let item = values[i]
+    if i == 0 or not (eq values[i - 1] item):
+      out := @storage.push self (@copy item)
+  return out
+
+/// Keep the first occurrence of each distinct element, preserving order.
+pub func unique (values: &[a]): #[a] where { Hash a, Eq a } =>
+  let seen: sets.Set a = sets.with_capacity values.length
+  let out: #[a] = #[]
+  for i in 0..values.length:
+    let item = values[i]
+    let (next_seen, added) = sets.insert_new (@copy item) seen
+    seen := next_seen
+    if added:
+      out := @storage.push self (@copy item)
+  return out
+
+/// Split elements into `(matching, non_matching)` preserving order.
+pub func partition (predicate: a -> Bool) -> (values: &[a]): (#[a], #[a]) =>
+  let yes: #[a] = #[]
+  let no: #[a] = #[]
+  for i in 0..values.length:
+    let item = values[i]
+    if predicate item:
+      yes := @storage.push self (@copy item)
+    else:
+      no := @storage.push self (@copy item)
+  return (yes, no)
+
+/// Map each element to an array and concatenate all results in order.
+pub func flat_map (transform: a -> #[b]) -> (values: &[a]): #[b] =>
+  let out: #[b] = #[]
+  for i in 0..values.length:
+    let sub = transform values[i]
+    for item in sub:
+      out := @storage.push self item
+  return out
+
+/// Count occurrences of each element into a `Map [a, U32]`.
+pub func frequencies (values: &[a]): maps.Map [a, U32] where { Hash a, Eq a } =>
+  let counts: maps.Map [a, U32] = maps.empty ()
+  for i in 0..values.length:
+    counts := maps.upsert (@copy values[i]) 1u32 (func c => c + 1) self
+  return counts
+
+/// Swap elements at indices `i` and `j` in place.
+pub func swap (i: U32) -> (j: U32) -> (values: own #[a]): #[a] =>
+  Array.swap values i j
+
+/// Reverse an owned array in place.
+pub func reverse (values: own #[a]): #[a] =>
+  Array.reverse values
+
+/// Return a new array with elements in reverse order.
+pub func reversed (values: &[a]): #[a] =>
+  let n = values.length
+  let out: #[a] = Array.with_capacity n
+  for i in 0..n:
+    out := @storage.push self (@copy values[n - 1 - i])
+  return out

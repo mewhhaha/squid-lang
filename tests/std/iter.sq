@@ -196,3 +196,38 @@ test "composable ranges, bit masks, and cursor index proofs":
   use test.eq "run lut 0x16" 0x00000000_00040201u64 (COMPRESS_LUT.at 0x16)
   use test.eq "run lut 0xff" 0x07060504_03020100u64 (COMPRESS_LUT.at 0xff)
   use test.eq "run match lut" 100u32 (MATCH_LUT.at 0 + MATCH_LUT.at 1 + MATCH_LUT.at 2 + MATCH_LUT.at 3)
+
+@[test.suite]
+test "batch D stream collectors, filters, windows, chunks, zip_with, sum_of":
+  let xs = #[1u32, 2, 2, 3, 4, 5, 1]
+  let uniq_arr = iter.from_array xs |> iter.unique |> iter.collect_array
+  use test.eq "iter.unique" #[1u32, 2, 3, 4, 5] uniq_arr
+
+  let s = iter.from_array xs |> iter.collect_set
+  use test.eq "iter.collect_set len" 5u32 s.length
+  use test.holds "iter.collect_set contains 4" (s.contains 4u32)
+
+  let m = iter.from_array #[1u32, 2, 3] |> iter.map (func x => (x, x * x)) |> iter.collect_map
+  use test.eq "iter.collect_map" ($Just 9u32) (m.get 3u32)
+
+  let freqs = iter.from_array xs |> iter.frequencies
+  use test.eq "iter.frequencies 2" ($Just 2u32) (freqs.get 2u32)
+  use test.eq "iter.frequencies 1" ($Just 2u32) (freqs.get 1u32)
+
+  let tw = iter.from_array #[1u32, 2, 5, 2, 1] |> iter.take_while (func x => x < 4) |> iter.collect_array
+  use test.eq "iter.take_while" #[1u32, 2] tw
+
+  let sw = iter.from_array #[1u32, 2, 5, 2, 1] |> iter.skip_while (func x => x < 4) |> iter.collect_array
+  use test.eq "iter.skip_while" #[5u32, 2, 1] sw
+
+  let win_sums = iter.windows 3 #[1u32, 2, 3, 4, 5] |> iter.map (func w => iter.sum_of w) |> iter.collect_array
+  use test.eq "iter.windows + sum_of" #[6u32, 9, 12] win_sums
+
+  let ch_sums = iter.chunks 2 #[1u32, 2, 3, 4, 5] |> iter.map (func c => iter.sum_of c) |> iter.collect_array
+  use test.eq "iter.chunks + sum_of" #[3u32, 7, 5] ch_sums
+
+  let zw = iter.zip_with (func a -> b => a * 10 + b) #[1u32, 2, 3] #[4u32, 5, 6] |> iter.collect_array
+  use test.eq "iter.zip_with" #[14u32, 25, 36] zw
+
+  use test.eq "iter.sum_of array" 18u32 (iter.sum_of xs)
+  use test.eq "iter.sum_of range" 10u32 (iter.sum_of (1u32..5u32))

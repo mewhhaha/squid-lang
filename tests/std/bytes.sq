@@ -473,3 +473,44 @@ func color_rank_zero (c: U8): U32 => case c of
   _ => @panic "invalid color"
 
 io test_index_of_byte_view (): test.Report => test.run byte_view_checks
+
+func view_parse_and_split_checks (): Unit ! { test.Test } =>
+  // parse_*_view (using auto-borrow from Bytes!)
+  use test.eq "parse_i32_view neg" ($Just (-2147483647i32 - 1i32)) (bytes.parse_i32_view b"-2147483648")
+  use test.eq "parse_i32_view pos" ($Just 12345i32) (bytes.parse_i32_view b"12345")
+  use test.is_nothing "parse_i32_view overflow" (bytes.parse_i32_view b"2147483648")
+  use test.eq "parse_u64_view max" ($Just 18446744073709551615u64) (bytes.parse_u64_view b"18446744073709551615")
+  use test.is_nothing "parse_u64_view overflow" (bytes.parse_u64_view b"18446744073709551616")
+  use test.eq "parse_i64_view min" ($Just (-9223372036854775807i64 - 1i64)) (bytes.parse_i64_view b"-9223372036854775808")
+  let $Just fv = bytes.parse_f64_view b"-3.25e2" else:
+    @panic "expected f64"
+  use test.holds "parse_f64_view" (F64.abs (fv + 325.0f64) < 1e-12f64)
+
+  // split_byte_view & split_whitespace_view
+  let csv = b"10,20,,30"
+  let parts: #[U32] = #[v | seg <- bytes.split_byte_view ',' csv, if let $Just v = bytes.parse_u32_view seg]
+  use test.eq "split_byte_view + if let" #[10u32, 20, 30] parts
+  let seg_count = 0u32
+  for _ in bytes.split_byte_view ',' csv:
+    seg_count := self + 1
+  use test.eq "split_byte_view preserves empty" 4u32 seg_count
+
+  let ws = b"  -5\t 42 \r\n 100  "
+  let nums: #[I32] = #[v | tok <- bytes.split_whitespace_view ws, if let $Just v = bytes.parse_i32_view tok]
+  use test.eq "split_whitespace_view" #[-5i32, 42, 100] nums
+
+  // equal_view / starts_with_view / ends_with_view / strip_prefix_view / strip_suffix_view
+  let hello = b"hello world"
+  use test.holds "equal_view" (bytes.equal_view b"hello" (&hello[0..5]))
+  use test.holds "starts_with_view" (bytes.starts_with_view b"hello " hello)
+  use test.holds "ends_with_view" (bytes.ends_with_view b"world" hello)
+  let $Just rest = bytes.strip_prefix_view b"hello " hello else:
+    @panic "expected prefix"
+  use test.holds "strip_prefix_view" (bytes.equal_view b"world" rest)
+  let $Just head = bytes.strip_suffix_view b" world" hello else:
+    @panic "expected suffix"
+  use test.holds "strip_suffix_view" (bytes.equal_view b"hello" head)
+  use test.is_nothing "strip_prefix_view miss" (bytes.strip_prefix_view b"nope" hello)
+  return ()
+
+io test_view_parse_and_split (): test.Report => test.run view_parse_and_split_checks

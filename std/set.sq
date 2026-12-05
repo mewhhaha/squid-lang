@@ -64,6 +64,18 @@ pub func insert (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
     let $map.BucketTable { buckets, count, mask } = map.buckets_upsert_by bucket_hash eq value () identity ($map.BucketTable { buckets, count, mask })
     return $Set { buckets, keys, values, count, mask, has_zero }
 
+/// Insert `value` if absent, returning `(set, true)` if newly added or `(set, false)` if already present.
+@[inline]
+pub func insert_new (value: a) -> (set: own Set a): (Set a, Bool) where { Hash a, Eq a } =>
+  let $Set { buckets, keys, values, count, mask, has_zero } = set
+  #if :value == U32:
+    let table = $map.U32Map { keys, values, zero: 0, count, mask, has_zero }
+    let (next, added) = map.u32_insert_new (@flat.scalar value) 0 table
+    return (with_flat next buckets, added)
+  #else:
+    let ($map.BucketTable { buckets, count, mask }, added) = map.buckets_insert_new_by bucket_hash eq value () ($map.BucketTable { buckets, count, mask })
+    return ($Set { buckets, keys, values, count, mask, has_zero }, added)
+
 @[inline]
 pub func remove (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
   let $Set { buckets, keys, values, count, mask, has_zero } = set
@@ -176,6 +188,25 @@ pub const Set.FromIterator: FromIterator [Set a, cursor, a] where { Hash a, Eq a
   collect: collect_set,
 }
 
+// Receiver methods for dot-call ergonomics (`s.contains x`, `s.insert x`, etc.).
+@[inline]
+pub func Set.length (s: Set a): U32 => s.count
+@[inline]
+pub func Set.is_empty (s: Set a): Bool => s.count == 0
+@[inline]
+pub func Set.contains (s: Set a) -> (value: a): Bool where { Hash a, Eq a } => contains value s
+@[inline]
+pub func Set.insert (s: own Set a) -> (value: a): Set a where { Hash a, Eq a } => insert value s
+@[inline]
+pub func Set.insert_new (s: own Set a) -> (value: a): (Set a, Bool) where { Hash a, Eq a } => insert_new value s
+@[inline]
+pub func Set.remove (s: own Set a) -> (value: a): Set a where { Hash a, Eq a } => remove value s
+pub func Set.to_array (s: Set a): #[a] => to_array s
+pub func Set.extend (s: own Set a) -> (source: Set a): Set a where { Hash a, Eq a } => extend s source
+pub func Set.union (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => union s other
+pub func Set.intersection (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => intersection s other
+pub func Set.difference (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => difference s other
+
 /// A set of U32 values backed by the flat integer map.
 pub type U32Set is data = $U32Set map.U32Map
 pub type U32SetCursor is opaque = { keys: &[U32], index: U32, include_zero: Bool }
@@ -191,6 +222,12 @@ pub func u32_contains (value: U32) -> (($U32Set table): U32Set): Bool =>
 pub func u32_insert (value: U32) -> (values: own U32Set): U32Set =>
   let $U32Set table = values
   return $U32Set (map.u32_insert value 0 table)
+
+@[inline]
+pub func u32_insert_new (value: U32) -> (values: own U32Set): (U32Set, Bool) =>
+  let $U32Set table = values
+  let (next, added) = map.u32_insert_new value 0 table
+  return ($U32Set next, added)
 
 pub func u32_remove (value: U32) -> (values: own U32Set): U32Set =>
   let $U32Set table = values

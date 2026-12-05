@@ -6,9 +6,13 @@
 //! collections, and can carry effects in the step's effect row.
 
 import { Zero, One } from "./ops"
+import { Eq } from "./equality"
+import { Hash } from "./hash"
 import { Ord } from "./ord"
 import * as order from "./ord"
 import { Reducer } from "./fold"
+import * as maps from "./map"
+import * as sets from "./set"
 
 // Re-export the prelude cursor collector alongside the push-stream helpers.
 export { FromIterator, collect } from "./prelude"
@@ -241,6 +245,62 @@ pub func zip left
         break
     return state
 
+/// Push `f left[i] right[i]` across two readable arrays or views up to `min left.length right.length`.
+@[inline]
+pub func zip_with (f: a -> (b -> c ! { | e }))
+  -> left
+  -> right
+  -> (step: own acc -> (c -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    let n = if left.length < right.length then left.length else right.length
+    for i in 0..n:
+      use combined <- f (left.at i) (right.at i)
+      use next <- step state.value combined
+      state := next
+      if not state.more:
+        break
+    return state
+
+/// Push contiguous `&[a]` chunks of up to `size` elements from a view (or auto-borrowed array).
+@[inline]
+pub func chunks (size: U32)
+  -> (values: &[a])
+  -> (step: own acc -> (&[a] -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if size == 0:
+      return continue_with init
+    let state = continue_with init
+    let i: U32 = 0
+    for ever:
+      if i >= values.length:
+        break
+      let rem = values.length - i
+      let end = if rem <= size then values.length else i + size
+      use next <- step state.value (values.slice_clamped i end)
+      state := next
+      if not state.more:
+        break
+      i := end
+    return state
+
+/// Push overlapping `&[a]` sliding windows of length `size` from a view (or auto-borrowed array).
+@[inline]
+pub func windows (size: U32)
+  -> (values: &[a])
+  -> (step: own acc -> (&[a] -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if size == 0 or size > values.length:
+      return continue_with init
+    let state = continue_with init
+    let limit = values.length - size + 1
+    for i in 0..limit:
+      use next <- step state.value (values.slice_clamped i (i + size))
+      state := next
+      if not state.more:
+        break
+    return state
+
 // ---------------------------------------------------------------------------
 // Transformers
 // ---------------------------------------------------------------------------
@@ -340,6 +400,53 @@ pub func skip (offset: U32)
         return continue_with (rem - 1, acc)
       use next <- step acc x
       return keep_state 0u32 next) (offset, init)
+    return drop_state pair
+
+/// Yield elements while `pred` holds, stopping the source on the first failure.
+@[inline]
+pub func take_while (pred: a -> Bool ! { | e })
+  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use outcome <- source (func (state: own (Bool, acc)) -> x =>
+      let (_, acc) = state
+      use keep <- pred x
+      if not keep:
+        return stop_with (true, acc)
+      use next <- step acc x
+      return $Step { more: next.more, value: (false, next.value) }) (false, init)
+    let $Step { more, value: (stopped_here, result) } = outcome
+    return $Step { more: more or stopped_here, value: result }
+
+/// Skip leading elements while `pred` holds, then forward all remaining elements.
+@[inline]
+pub func skip_while (pred: a -> Bool ! { | e })
+  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (state: own (Bool, acc)) -> x =>
+      let (skipping, acc) = state
+      if skipping:
+        use drop <- pred x
+        if drop:
+          return continue_with (true, acc)
+      use next <- step acc x
+      return keep_state false next) (true, init)
+    return drop_state pair
+
+/// Forward only the first occurrence of each distinct element using a `Set a`.
+@[inline]
+pub func unique (source: (own (sets.Set a, acc) -> (a -> Step (sets.Set a, acc) ! { | e })) -> (own (sets.Set a, acc) -> Step (sets.Set a, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } where { Hash a, Eq a } =>
+    let empty_seen: sets.Set a = sets.empty ()
+    use pair <- source (func (state: own (sets.Set a, acc)) -> x =>
+      let (seen, acc) = state
+      let (next_seen, added) = sets.insert_new (@copy x) seen
+      if not added:
+        return continue_with (next_seen, acc)
+      use next <- step acc x
+      return keep_state next_seen next) (empty_seen, init)
     return drop_state pair
 
 /// Transform each element while threading running state `s`, emitting each `b`.
@@ -479,6 +586,11 @@ pub func sum (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! {
   where { Zero a, associated "add" a a a } =>
     return sum_from (Zero.zero ()) source
 
+/// Sum all elements of any `Iterable` directly without calling `from_iterable`.
+@[inline]
+pub func sum_of values =>
+  return from_iterable values |> sum
+
 @[inline]
 func product_from (initial: own a)
   -> (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a ! { | e })): a ! { | e }
@@ -566,6 +678,30 @@ pub func collect_packed (source: (own %[a] -> (a -> Step %[a] ! { | e })) -> (ow
 pub func collect_seq (source: (own ~[a] -> (a -> Step ~[a] ! { | e })) -> (own ~[a] -> Step ~[a] ! { | e })): ~[a] ! { | e } =>
   use out <- source (func (acc: own ~[a]) -> x => return continue_with (@storage.push acc x)) ~[]
   return out.value
+
+/// Materialize all elements of `source` into one owned `Set a`.
+@[inline]
+pub func collect_set (source: (own (sets.Set a) -> (a -> Step (sets.Set a) ! { | e })) -> (own (sets.Set a) -> Step (sets.Set a) ! { | e })): sets.Set a ! { | e }
+  where { Hash a, Eq a } =>
+    let empty_set: sets.Set a = sets.empty ()
+    use out <- source (func (acc: own (sets.Set a)) -> x => return continue_with (sets.insert x acc)) empty_set
+    return out.value
+
+/// Materialize `(k, v)` pairs of `source` into one owned `Map [k, v]`.
+@[inline]
+pub func collect_map (source: (own (maps.Map [k, v]) -> ((k, v) -> Step (maps.Map [k, v]) ! { | e })) -> (own (maps.Map [k, v]) -> Step (maps.Map [k, v]) ! { | e })): maps.Map [k, v] ! { | e }
+  where { Hash k, Eq k } =>
+    let empty_map: maps.Map [k, v] = maps.empty ()
+    use out <- source (func (acc: own (maps.Map [k, v])) -> (k, v) => return continue_with (maps.insert k v acc)) empty_map
+    return out.value
+
+/// Count element occurrences of `source` into one owned `Map [a, U32]`.
+@[inline]
+pub func frequencies (source: (own (maps.Map [a, U32]) -> (a -> Step (maps.Map [a, U32]) ! { | e })) -> (own (maps.Map [a, U32]) -> Step (maps.Map [a, U32]) ! { | e })): maps.Map [a, U32] ! { | e }
+  where { Hash a, Eq a } =>
+    let empty_map: maps.Map [a, U32] = maps.empty ()
+    use out <- source (func (acc: own (maps.Map [a, U32])) -> x => return continue_with (maps.upsert x 1u32 (func c => c + 1) acc)) empty_map
+    return out.value
 
 /// Run `action` on each element of `source` for its effects.
 @[inline]

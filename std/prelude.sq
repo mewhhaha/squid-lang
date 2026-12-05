@@ -296,6 +296,18 @@ pub func Maybe.unwrap_or_else fallback -> candidate => case candidate of
 pub func Maybe.to_result error -> candidate => case candidate of
   $Just value => $Ok value
   $Nothing => $Err error
+pub func Maybe.and_then (candidate: Maybe a) -> (next: a -> Maybe b): Maybe b => case candidate of
+  $Just value => next value
+  $Nothing => $Nothing
+pub func Maybe.ok_or (candidate: Maybe a) -> (error: e): Result [a, e] => case candidate of
+  $Just value => $Ok value
+  $Nothing => $Err error
+pub func Maybe.or_else (candidate: Maybe a) -> (fallback: Unit -> Maybe a): Maybe a => case candidate of
+  $Just _ => candidate
+  $Nothing => fallback ()
+pub func Maybe.map_or (candidate: Maybe a) -> (fallback: b) -> (transform: a -> b): b => case candidate of
+  $Just value => transform value
+  $Nothing => fallback
 
 pub func Result.pure value => $Ok value
 pub func Result.map transform -> candidate => case candidate of
@@ -333,6 +345,15 @@ pub func Result.is_ok candidate => case candidate of
 pub func Result.is_err candidate => case candidate of
   $Ok _ => false
   $Err _ => true
+pub func Result.and_then (candidate: Result [a, e]) -> (next: a -> Result [b, e]): Result [b, e] => case candidate of
+  $Ok value => next value
+  $Err error => $Err error
+pub func Result.map_err (candidate: Result [a, e]) -> (transform: e -> f): Result [a, f] => case candidate of
+  $Ok value => $Ok value
+  $Err error => $Err (transform error)
+pub func Result.or_else (candidate: Result [a, e]) -> (fallback: e -> Result [a, f]): Result [a, f] => case candidate of
+  $Ok value => $Ok value
+  $Err error => fallback error
 
 pub func Array.length (values: #[a]): U32 => @array.length values
 pub func View.length (values: &[a]): U32 => @storage.length values
@@ -439,6 +460,26 @@ pub func Array.pop (values: own #[a]): (#[a], a) =>
   return (values, value)
 // `values.copy` is independent storage with the same elements.
 pub func Array.copy (values: #[a]): #[a] => @copy values
+@[inline]
+pub func Array.as_view (values: #[a]): &[a] => @storage.full_view values
+pub func Array.swap (values: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
+  if i >= values.length or j >= values.length:
+    @panic "Array.swap index out of bounds"
+  if i != j:
+    let tmp = @copy values[i]
+    values[i] := @copy values[j]
+    values[j] := tmp
+  return values
+pub func Array.reverse (values: own #[a]): #[a] =>
+  let n = values.length
+  let half = n >> 1
+  for i in 0..half:
+    let j = n - 1 - i
+    if j < values.length:
+      let tmp = @copy values[i]
+      values[i] := @copy values[j]
+      values[j] := tmp
+  return values
 pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func Array.try_view (values: #[a]) -> (start: U32) -> (end: U32): Maybe &[a] =>
@@ -1140,3 +1181,189 @@ pub func String.gt (left: String) -> (right: String): Bool =>
 
 pub func String.ge (left: String) -> (right: String): Bool =>
   return Bool.not (String.lt left right)
+
+func ascii_space_byte (b: U8): Bool =>
+  return b == 32u8 or b == 9u8 or b == 10u8 or b == 13u8
+
+pub func String.starts_with (value: String) -> (prefix: String): Bool =>
+  let $String s = value
+  let $String p = prefix
+  if p.length > s.length:
+    return false
+  for i in 0..p.length:
+    if i >= s.length or s[i] != p[i]:
+      return false
+  return true
+
+pub func String.ends_with (value: String) -> (suffix: String): Bool =>
+  let $String s = value
+  let $String suf = suffix
+  if suf.length > s.length:
+    return false
+  let offset = s.length - suf.length
+  for i in 0..suf.length:
+    let idx = offset + i
+    if idx >= s.length or s[idx] != suf[i]:
+      return false
+  return true
+
+pub func String.strip_prefix (value: String) -> (prefix: String): Maybe String =>
+  if not (String.starts_with value prefix):
+    return $Nothing
+  let $String s = value
+  let $String p = prefix
+  return $Just ($String (@array.slice s p.length (s.length - p.length)))
+
+pub func String.strip_suffix (value: String) -> (suffix: String): Maybe String =>
+  if not (String.ends_with value suffix):
+    return $Nothing
+  let $String s = value
+  let $String suf = suffix
+  return $Just ($String (@array.slice s 0 (s.length - suf.length)))
+
+pub func String.strip_surrounding (value: String) -> (prefix: String) -> (suffix: String): Maybe String =>
+  let $Just after = String.strip_prefix value prefix else:
+    return $Nothing
+  return String.strip_suffix after suffix
+
+pub func String.trim_start (value: String): String =>
+  let $String s = value
+  let start: U32 = 0
+  for ever:
+    if start >= s.length or not (ascii_space_byte s[start]):
+      break
+    start := self + 1
+  return $String (@array.slice s start (s.length - start))
+
+pub func String.trim_end (value: String): String =>
+  let $String s = value
+  let end = s.length
+  for ever:
+    if end == 0:
+      break
+    let prev = end - 1
+    if prev >= s.length or not (ascii_space_byte s[prev]):
+      break
+    end := self - 1
+  return $String (@array.slice s 0 end)
+
+pub func String.trim (value: String): String =>
+  let $String s = value
+  let start: U32 = 0
+  for ever:
+    if start >= s.length or not (ascii_space_byte s[start]):
+      break
+    start := self + 1
+  let end = s.length
+  for ever:
+    if end <= start:
+      break
+    let prev = end - 1
+    if prev >= s.length or not (ascii_space_byte s[prev]):
+      break
+    end := self - 1
+  return $String (@array.slice s start (end - start))
+
+func string_find_from (s: #[U8]) -> (n: #[U8]) -> (from: U32): Maybe U32 =>
+  if n.length == 0:
+    return if from <= s.length then $Just from else $Nothing
+  if from > s.length or n.length > s.length - from:
+    return $Nothing
+  let limit = s.length - n.length + 1
+  let first = n[0]
+  for pos in from..limit:
+    if pos < s.length and s[pos] == first:
+      let matched = true
+      for j in 1..n.length:
+        let idx = pos + j
+        if idx >= s.length or s[idx] != n[j]:
+          matched := false
+          break
+      if matched:
+        return $Just pos
+  return $Nothing
+
+pub func String.contains (haystack: String) -> (needle: String): Bool =>
+  let $String s = haystack
+  let $String n = needle
+  return case string_find_from s n 0 of
+    $Just _ => true
+    $Nothing => false
+
+pub func String.split (value: String) -> (delim: String): #[String] =>
+  let $String s = value
+  let $String d = delim
+  let out: #[String] = #[]
+  if d.length == 0:
+    out := @storage.push self ($String (@copy s))
+    return out
+  let pos: U32 = 0
+  for ever:
+    let $Just hit = string_find_from s d pos else:
+      out := @storage.push self ($String (@array.slice s pos (s.length - pos)))
+      return out
+    out := @storage.push self ($String (@array.slice s pos (hit - pos)))
+    pos := hit + d.length
+
+pub func String.split_once (value: String) -> (delim: String): Maybe (String, String) =>
+  let $String s = value
+  let $String d = delim
+  if d.length == 0:
+    return $Nothing
+  let $Just hit = string_find_from s d 0 else:
+    return $Nothing
+  let after = hit + d.length
+  return $Just ($String (@array.slice s 0 hit), $String (@array.slice s after (s.length - after)))
+
+pub func String.split_whitespace (value: String): #[String] =>
+  let $String s = value
+  let out: #[String] = #[]
+  let i: U32 = 0
+  for ever:
+    for ever:
+      if i >= s.length or not (ascii_space_byte s[i]):
+        break
+      i := self + 1
+    if i >= s.length:
+      return out
+    let start = i
+    for ever:
+      if i >= s.length or ascii_space_byte s[i]:
+        break
+      i := self + 1
+    out := @storage.push self ($String (@array.slice s start (i - start)))
+
+pub func String.lines (value: String): #[String] =>
+  let $String s = value
+  let out: #[String] = #[]
+  let i: U32 = 0
+  for ever:
+    if i >= s.length:
+      return out
+    let start = i
+    for ever:
+      if i >= s.length or s[i] == 10u8:
+        break
+      i := self + 1
+    let end = if i > start and i < s.length and s[i - 1] == 13u8 then i - 1 else i
+    out := @storage.push self ($String (@array.slice s start (end - start)))
+    if i < s.length:
+      i := self + 1
+
+pub func String.replace (value: String) -> (needle: String) -> (replacement: String): String =>
+  let $String s = value
+  let $String n = needle
+  let $String r = replacement
+  if n.length == 0:
+    return $String (@copy s)
+  let out: #[U8] = Array.with_capacity s.length
+  let pos: U32 = 0
+  for ever:
+    let $Just hit = string_find_from s n pos else:
+      if pos < s.length:
+        out := Array.extend_view self (&s[pos..s.length])
+      return $String out
+    if hit > pos:
+      out := Array.extend_view self (&s[pos..hit])
+    out := Array.extend_view self (&r[0..r.length])
+    pos := hit + n.length

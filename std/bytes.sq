@@ -30,6 +30,42 @@ pub func equal (left: Bytes) -> (right: Bytes): Bool =>
       return false
   return true
 
+pub func equal_view (left: &[U8]) -> (right: &[U8]): Bool =>
+  if left.length != right.length:
+    return false
+  for i in 0..left.length:
+    if left[i] != right[i]:
+      return false
+  return true
+
+pub func starts_with_view (prefix: &[U8]) -> (buf: &[U8]): Bool =>
+  if prefix.length > buf.length:
+    return false
+  for i in 0..prefix.length:
+    if i >= buf.length or buf[i] != prefix[i]:
+      return false
+  return true
+
+pub func ends_with_view (suffix: &[U8]) -> (buf: &[U8]): Bool =>
+  if suffix.length > buf.length:
+    return false
+  let offset = buf.length - suffix.length
+  for i in 0..suffix.length:
+    let idx = offset + i
+    if idx >= buf.length or buf[idx] != suffix[i]:
+      return false
+  return true
+
+pub func strip_prefix_view (prefix: &[U8]) -> (buf: &[U8]): Maybe &[U8] =>
+  if starts_with_view prefix buf:
+    return $Just (buf.slice_clamped prefix.length buf.length)
+  return $Nothing
+
+pub func strip_suffix_view (suffix: &[U8]) -> (buf: &[U8]): Maybe &[U8] =>
+  if ends_with_view suffix buf:
+    return $Just (buf.slice_clamped 0 (buf.length - suffix.length))
+  return $Nothing
+
 pub func equal_range (buf: Bytes) -> (start: U32) -> (end: U32) -> (other: Bytes): Bool =>
   if start > buf.length or end < start:
     return false
@@ -510,6 +546,57 @@ pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let next_cbase = if mask != 0 then cbase else if nl_pos < n and cbase <= nl_pos and nl_pos < cbase + 16 then cbase + 16 else next_idx
   return $Just (source.slice_clamped start end, $Lines { source, index: next_idx, chunk_base: next_cbase, mask })
 
+// Zero-allocation lazy iterator splitting a borrowed byte view on a single delimiter byte.
+pub type SplitByte is data = $SplitByte { source: &[U8], delim: U8, index: U32, done: Bool }
+
+@[inline]
+pub func split_byte_view (delim: U8) -> (source: &[U8]): SplitByte =>
+  return $SplitByte { source, delim, index: 0, done: false }
+
+@[inline]
+pub func SplitByte.iter (cursor: SplitByte): SplitByte => cursor
+
+@[inline]
+pub func SplitByte.next (cursor: SplitByte): Maybe (&[U8], SplitByte) =>
+  if cursor.done:
+    return $Nothing
+  let source = cursor.source
+  let n = source.length
+  let start = cursor.index
+  case index_of_byte_view cursor.delim start n source of
+    $Just hit =>
+      return $Just (source.slice_clamped start hit, $SplitByte { source, delim: cursor.delim, index: hit + 1, done: false })
+    $Nothing =>
+      return $Just (source.slice_clamped start n, $SplitByte { source, delim: cursor.delim, index: n, done: true })
+
+// Zero-allocation lazy iterator splitting a borrowed byte view on ASCII whitespace.
+pub type SplitWhitespace is data = $SplitWhitespace { source: &[U8], index: U32 }
+
+@[inline]
+pub func split_whitespace_view (source: &[U8]): SplitWhitespace =>
+  return $SplitWhitespace { source, index: 0 }
+
+@[inline]
+pub func SplitWhitespace.iter (cursor: SplitWhitespace): SplitWhitespace => cursor
+
+@[inline]
+pub func SplitWhitespace.next (cursor: SplitWhitespace): Maybe (&[U8], SplitWhitespace) =>
+  let source = cursor.source
+  let n = source.length
+  let i = cursor.index
+  for ever:
+    if i >= n or not (is_whitespace source[i]):
+      break
+    i := self + 1
+  if i >= n:
+    return $Nothing
+  let start = i
+  for ever:
+    if i >= n or is_whitespace source[i]:
+      break
+    i := self + 1
+  return $Just (source.slice_clamped start i, $SplitWhitespace { source, index: i })
+
 pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
     return $Nothing
@@ -536,17 +623,17 @@ pub func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
       return $Nothing
   return $Just (U64.to_u32 acc)
 
-pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
-  if start >= end or end > buf.length:
+pub func parse_i32_view (buf: &[U8]): Maybe I32 =>
+  if buf.length == 0:
     return $Nothing
-  let negative = buf[start] == 45
-  let first = if negative then start + 1 else start
-  if first >= end:
+  let negative = buf[0] == 45
+  let first: U32 = if negative then 1 else 0
+  if first >= buf.length:
     return $Nothing
   let acc: U32 = 0
   let max_div10: U32 = 214748364
   let last: U32 = if negative then 8 else 7
-  for i in first..end:
+  for i in first..buf.length:
     let b = buf[i]
     if b.to_u32 - 48 > 9:
       return $Nothing
@@ -558,12 +645,17 @@ pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
     return $Just (U32.to_i32 (0 - acc))
   return $Just (U32.to_i32 acc)
 
-pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
+pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
   if start >= end or end > buf.length:
+    return $Nothing
+  return parse_i32_view (buf.slice_clamped start end)
+
+pub func parse_u64_view (buf: &[U8]): Maybe U64 =>
+  if buf.length == 0:
     return $Nothing
   let acc: U64 = 0
   let max_div10: U64 = 1844674407370955161
-  for i in start..end:
+  for i in 0..buf.length:
     let b = buf[i]
     if b.to_u32 - 48 > 9:
       return $Nothing
@@ -573,17 +665,22 @@ pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
     acc := self * 10 + d
   return $Just acc
 
-pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
+pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
   if start >= end or end > buf.length:
     return $Nothing
-  let negative = buf[start] == 45
-  let first = if negative then start + 1 else start
-  if first >= end:
+  return parse_u64_view (buf.slice_clamped start end)
+
+pub func parse_i64_view (buf: &[U8]): Maybe I64 =>
+  if buf.length == 0:
+    return $Nothing
+  let negative = buf[0] == 45
+  let first: U32 = if negative then 1 else 0
+  if first >= buf.length:
     return $Nothing
   let acc: U64 = 0
   let max_div10: U64 = 922337203685477580
   let last: U64 = if negative then 8 else 7
-  for i in first..end:
+  for i in first..buf.length:
     let b = buf[i]
     if b.to_u32 - 48 > 9:
       return $Nothing
@@ -595,6 +692,11 @@ pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
     let zero: U64 = 0
     return $Just (U64.to_i64 (zero - acc))
   return $Just (U64.to_i64 acc)
+
+pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
+  if start >= end or end > buf.length:
+    return $Nothing
+  return parse_i64_view (buf.slice_clamped start end)
 
 const SMALL_TEN: #[F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
 
@@ -1384,7 +1486,7 @@ func dyadic_digits (m: U64) -> (p: I32): Builder =>
     result := self.push (48 + d[i] / 100000000).to_u8
     result := append_eight (d[i] % 100000000) self
 
-func resolve_midpoint (buf: Bytes) -> (first: U32) -> (end: U32) -> (magnitude: I32) -> (low: U64): U64 =>
+func resolve_midpoint (buf: &[U8]) -> (first: U32) -> (end: U32) -> (magnitude: I32) -> (low: U64): U64 =>
   let field = (low >> 52u64).to_i32
   let fraction = low & 0x000fffffffffffffu64
   let mantissa = if field == 0i32 then fraction else fraction | 0x0010000000000000u64
@@ -1406,7 +1508,7 @@ func resolve_midpoint (buf: Bytes) -> (first: U32) -> (end: U32) -> (magnitude: 
       return low
   return low + (low & 1u64)
 
-pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
+func parse_f64_range (buf: &[U8]) -> (start: U32) -> (end: U32): Maybe F64 =>
   if start >= end or end > buf.length:
     return $Nothing
   if end - start <= 2:
@@ -1514,6 +1616,12 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
   if bits == 0x7ff0000000000000u64:
     return $Nothing
   return $Just (F64.from_bits (sign | bits))
+
+pub func parse_f64_view (buf: &[U8]): Maybe F64 =>
+  return parse_f64_range buf 0 buf.length
+
+pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
+  return parse_f64_range (&buf[0..buf.length]) start end
 
 pub func from_string (value: String): Bytes => value.to_bytes
 pub func to_string (buf: Bytes): Maybe String => String.from_bytes buf

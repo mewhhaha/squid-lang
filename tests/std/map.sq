@@ -54,7 +54,7 @@ type Key is data = $Key { group: U32, label: U32 }
 func same_group (left: Key) -> (right: Key): Bool =>
   return left.group == right.group
 
-func hash_group (key: Key): U32 => map.hash_u32 key.group
+func hash_group (key: Key): U64 => (map.hash_u32 key.group).to_u64
 
 const Key.Eq: Eq Key = { eq: same_group }
 const Key.Hash: Hash Key = { hash: hash_group }
@@ -173,3 +173,66 @@ func automatic_u64_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_automatic_u64 (): test.Report => test.run automatic_u64_checks
+
+@[derive(Eq, Hash)]
+type PathKey is data = $PathKey { node: U32, mask: U32 }
+
+func ergonomics_checks (): Unit ! { test.Test } =>
+  // Derived Eq + Hash works directly with std/map, including *PathKey!
+  let pm: map.Map [PathKey, U32] = map.empty ()
+  use test.holds "map is_empty" pm.is_empty
+  let k1 = $PathKey { node: 3, mask: 5 }
+  let k2 = $PathKey { node: 7, mask: 3 }
+  pm := self.insert k1 42
+  pm := self.insert k2 99
+  use test.holds_not "map non-empty" pm.is_empty
+  use test.eq "Map.length" 2 pm.length
+  use test.eq "Map.get derived" ($Just 42) (pm.get k1)
+  use test.eq "Map.get_or hit" 99 (pm.get_or k2 0)
+  use test.eq "Map.get_or miss" 7 (pm.get_or ($PathKey { node: 1, mask: 0 }) 7)
+  use test.holds "Map.contains" (pm.contains k1)
+  pm := self.upsert k1 1 (func old => old + 8)
+  use test.eq "Map.upsert" ($Just 50) (pm.get k1)
+  pm := map.update_or_insert k2 0 (func old => old + 1) self
+  use test.eq "update_or_insert" ($Just 100) (pm.get k2)
+  use test.eq "Map.keys len" 2 pm.keys.length
+  use test.eq "Map.values len" 2 pm.values.length
+  pm := self.remove k1
+  use test.eq "Map.remove" $Nothing (pm.get k1)
+
+  // Shared *PathKey as Map key
+  let spm: map.Map [*PathKey, U32] = map.empty ()
+  let sk: *PathKey = @freeze ($PathKey { node: 5, mask: 15 })
+  spm := self.insert sk 123
+  use test.eq "Map [*PathKey, U32] get" ($Just 123) (spm.get (@freeze ($PathKey { node: 5, mask: 15 })))
+
+  // Map.from_entries + tuple keys
+  let pairs = #[((1u32, 2u32), 10u32), ((3u32, 4u32), 20u32)]
+  let tm = map.from_entries pairs
+  use test.eq "from_entries tuple key" ($Just 20u32) (tm.get (3u32, 4u32))
+
+  // Prelude Maybe / Result / Array receiver helpers
+  let j: Maybe U32 = $Just 5u32
+  let n: Maybe U32 = $Nothing
+  use test.eq "Maybe.and_then hit" ($Just 10u32) (j.and_then (func x => $Just (x * 2)))
+  use test.eq "Maybe.and_then miss" $Nothing (n.and_then (func x => $Just (x * 2)))
+  use test.eq "Maybe.ok_or hit" ($Ok 5u32) (j.ok_or "err")
+  use test.eq "Maybe.ok_or miss" ($Err "err") (n.ok_or "err")
+  use test.eq "Maybe.or_else hit" ($Just 5u32) (j.or_else (func () => $Just 99u32))
+  use test.eq "Maybe.or_else miss" ($Just 99u32) (n.or_else (func () => $Just 99u32))
+  use test.eq "Maybe.map_or hit" 15u32 (j.map_or 0u32 (func x => x * 3))
+  use test.eq "Maybe.map_or miss" 7u32 (n.map_or 7u32 (func x => x * 3))
+  let okv: Result [U32, U32] = $Ok 4u32
+  let errv: Result [U32, U32] = $Err 9u32
+  use test.eq "Result.and_then ok" ($Ok 8u32) (okv.and_then (func x => $Ok (x * 2)))
+  use test.eq "Result.map_err err" ($Err 18u32) (errv.map_err (func e => e * 2))
+  use test.eq "Result.or_else err" ($Ok 19u32) (errv.or_else (func e => $Ok (e + 10)))
+  let arr = #[1u32, 2, 3, 4]
+  use test.eq "Array.as_view len" 4 arr.as_view.length
+  arr := self.swap 0 3
+  use test.eq "Array.swap" #[4u32, 2, 3, 1] arr
+  arr := self.reverse
+  use test.eq "Array.reverse" #[1u32, 3, 2, 4] arr
+  return ()
+
+io test_ergonomics (): test.Report => test.run ergonomics_checks

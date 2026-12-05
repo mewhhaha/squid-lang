@@ -130,6 +130,24 @@ pub func ends_with (suffix: String) -> (value: String): Bool =>
       return false
   return true
 
+pub func strip_prefix (prefix: String) -> (value: String): Maybe String =>
+  String.strip_prefix value prefix
+
+pub func strip_suffix (suffix: String) -> (value: String): Maybe String =>
+  String.strip_suffix value suffix
+
+pub func strip_surrounding (prefix: String) -> (suffix: String) -> (value: String): Maybe String =>
+  String.strip_surrounding value prefix suffix
+
+pub func trim_start (value: String): String =>
+  String.trim_start value
+
+pub func trim_end (value: String): String =>
+  String.trim_end value
+
+pub func replace (needle: String) -> (replacement: String) -> (value: String): String =>
+  String.replace value needle replacement
+
 pub func index_of (needle: String) -> (haystack: String): Maybe U32 =>
   let n = needle.as_bytes
   let h = haystack.as_bytes
@@ -251,6 +269,49 @@ pub func lines (value: String): #[String] =>
       out := @storage.push self s.copy
   return out
 
+// Lazy line iterator yielding borrowed UTF-8 byte views (&[U8]) for zero-alloc line traversal.
+pub func lines_iter (value: String): bytes.Lines =>
+  bytes.lines value.as_bytes
+
+// Lazy delimiter split iterator yielding String slices on demand.
+pub type SplitIter is data = $SplitIter { source: &[U8], delim: &[U8], pos: U32, done: Bool }
+
+pub func split_iter (delim: String) -> (value: String): SplitIter =>
+  return $SplitIter { source: value.as_bytes, delim: delim.as_bytes, pos: 0, done: false }
+
+pub func SplitIter.iter (cursor: SplitIter): SplitIter => cursor
+
+func view_to_string (view: &[U8]): String =>
+  case String.from_bytes_view view of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func SplitIter.next (cursor: SplitIter): Maybe (String, SplitIter) =>
+  if cursor.done:
+    return $Nothing
+  let s = cursor.source
+  let d = cursor.delim
+  if d.length == 0:
+    return $Just (view_to_string s, $SplitIter { source: s, delim: d, pos: s.length, done: true })
+  let pos = cursor.pos
+  let first = d[0]
+  let scan = pos
+  for ever:
+    if s.length - scan < d.length:
+      return $Just (view_to_string (s.slice_clamped pos s.length), $SplitIter { source: s, delim: d, pos: s.length, done: true })
+    let limit = s.length - d.length + 1
+    let $Just hit = bytes.index_of_byte_view first scan limit s else:
+      return $Just (view_to_string (s.slice_clamped pos s.length), $SplitIter { source: s, delim: d, pos: s.length, done: true })
+    let matched = true
+    for j in 1..d.length:
+      let idx = hit + j
+      if idx >= s.length or s[idx] != d[j]:
+        matched := false
+        break
+    if matched:
+      return $Just (view_to_string (s.slice_clamped pos hit), $SplitIter { source: s, delim: d, pos: hit + d.length, done: false })
+    scan := hit + 1
+
 pub func join (separator: String) -> (pieces: #[String]): String =>
   if pieces.length == 0:
     return ""
@@ -339,20 +400,16 @@ pub func parse_u32 (value: String): Maybe U32 =>
   bytes.parse_u32_view value.as_bytes
 
 pub func parse_i32 (value: String): Maybe I32 =>
-  let raw = value.to_bytes
-  return bytes.parse_i32 raw 0 raw.length
+  bytes.parse_i32_view value.as_bytes
 
 pub func parse_u64 (value: String): Maybe U64 =>
-  let raw = value.to_bytes
-  return bytes.parse_u64 raw 0 raw.length
+  bytes.parse_u64_view value.as_bytes
 
 pub func parse_i64 (value: String): Maybe I64 =>
-  let raw = value.to_bytes
-  return bytes.parse_i64 raw 0 raw.length
+  bytes.parse_i64_view value.as_bytes
 
 pub func parse_f64 (value: String): Maybe F64 =>
-  let raw = value.to_bytes
-  return bytes.parse_f64 raw 0 raw.length
+  bytes.parse_f64_view value.as_bytes
 
 pub func from_u32 (value: U32): String =>
   finish (push_u32 value (with_capacity 10))
