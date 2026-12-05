@@ -1,0 +1,48 @@
+import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import * as map from "std/map"
+import * as memo from "std/memo"
+import * as test from "std/test"
+
+func fib (n: U32): U64 ! { memo.Memo [U32, U64] } =>
+  if n <= 1:
+    return n.to_u64
+  return memo.memoize n (func () => do:
+    use a <- fib (n - 1)
+    use b <- fib (n - 2)
+    return a + b)
+
+@[derive(Eq, Hash)]
+type GridKey is data = $GridKey { r: U32, c: U32 }
+
+func grid_paths (r: U32) -> (c: U32): U64 ! { memo.Memo [GridKey, U64] } =>
+  if r == 0 or c == 0:
+    return 1u64
+  return memo.memoize ($GridKey { r, c }) (func () => do:
+    use up <- grid_paths (r - 1) c
+    use left <- grid_paths r (c - 1)
+    return up + left)
+
+func memo_checks (): Unit ! { test.Test } =>
+  // Dense array-backed memoization
+  let f50_arr = memo.with_array (memo.array_cache 51) (func () => fib 50)
+  use test.eq "fib(50) with_array" 12586269025u64 f50_arr
+
+  // Hash-map-backed memoization on U32 keys
+  let f50_map = memo.with_map (map.empty ()) (func () => fib 50)
+  use test.eq "fib(50) with_map" 12586269025u64 f50_map
+
+  // Derived struct key memoization (C(20, 10) = 184756)
+  let paths = memo.with_map (map.empty ()) (func () => grid_paths 10 10)
+  use test.eq "grid_paths(10, 10)" 184756u64 paths
+
+  // Explicit get / set
+  let key: String = "answer"
+  let manual = memo.with_map (map.empty ()) (func () => do:
+    use _ <- memo.set key.copy 42u32
+    use got <- memo.get key.copy
+    return got)
+  use test.eq "manual get/set" ($Just 42u32) manual
+  return ()
+
+io test_memo (): test.Report => test.run memo_checks

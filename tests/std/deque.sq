@@ -1,0 +1,48 @@
+import * as deque from "std/deque"
+import * as test from "std/test"
+
+func deque_checks (): Unit ! { test.Test } =>
+  let dq: deque.Deque U32 = deque.empty ()
+  use test.holds "empty initially" dq.is_empty
+  use test.is_nothing "peek_front empty" dq.peek_front
+  use test.is_nothing "peek_back empty" dq.peek_back
+
+  // FIFO push_back / pop_front with wrap-around and growth
+  for i in 0..30:
+    dq := self.push_back i
+  use test.eq "len after 30 pushes" 30u32 dq.length
+  use test.eq "peek_front 0" ($Just 0u32) dq.peek_front
+  use test.eq "peek_back 29" ($Just 29u32) dq.peek_back
+
+  let popped: #[U32] = #[]
+  for _ in 0..15:
+    let (next, item) = dq.pop_front
+    dq := next
+    if let $Just v = item:
+      popped := self.push v
+  use test.eq "popped first 15" 15u32 popped.length
+  use test.eq "first popped" ($Just 0u32) (popped.get 0)
+  use test.eq "15th popped" ($Just 14u32) (popped.get 14)
+
+  // Push front + back across wrap boundary and grow again
+  dq := self.push_front 999u32
+  dq := self.push_front 888u32
+  for i in 30..60:
+    dq := self.push_back i
+  use test.eq "peek_front 888" ($Just 888u32) dq.peek_front
+  use test.eq "peek_back 59" ($Just 59u32) dq.peek_back
+
+  let (dq2, back_val) = dq.pop_back
+  use test.eq "pop_back 59" ($Just 59u32) back_val
+  let (dq3, front_val) = dq2.pop_front
+  use test.eq "pop_front 888" ($Just 888u32) front_val
+
+  // Iteration & from_array / to_array
+  let small = deque.from_array #[10u32, 20, 30, 40]
+  let iterated = #[x * 2 | x <- small]
+  use test.eq "deque for-loop iter" #[20u32, 40, 60, 80] iterated
+  use test.eq "deque to_array" #[10u32, 20, 30, 40] small.to_array
+  use test.eq "remaining len" 45u32 dq3.length
+  return ()
+
+io test_deque (): test.Report => test.run deque_checks

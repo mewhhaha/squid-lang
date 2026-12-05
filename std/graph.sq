@@ -1,0 +1,180 @@
+//! Graph traversal and shortest-path algorithms: BFS reachability, BFS
+//! distances & shortest path, Dijkstra's algorithm, and Kahn's topological sort.
+
+import { Eq, eq } from "./equality"
+import { Hash } from "./hash"
+import * as map from "./map"
+import * as set from "./set"
+import * as deque from "./deque"
+import * as heap from "./heap"
+
+/// Return the set of all nodes reachable from `start` via `neighbors`.
+pub func bfs_reachable (start: n) -> (neighbors: n -> #[n] ! { | e }): set.Set n ! { | e }
+  where { Hash n, Eq n } =>
+    let visited: set.Set n = set.singleton (@copy start)
+    let q: deque.Deque n = deque.empty ()
+    q := self.push_back start
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just cur = popped else:
+        return visited
+      use nexts <- neighbors cur
+      for nxt in nexts:
+        let (next_v, added) = set.insert_new (@copy nxt) visited
+        visited := next_v
+        if added:
+          q := self.push_back nxt
+
+/// Return shortest unweighted distances (edge count) from `start` to every reachable node.
+pub func bfs_distances (start: n) -> (neighbors: n -> #[n] ! { | e }): map.Map [n, U32] ! { | e }
+  where { Hash n, Eq n } =>
+    let dist: map.Map [n, U32] = map.empty ()
+    dist := self.insert (@copy start) 0u32
+    let q: deque.Deque (n, U32) = deque.empty ()
+    q := self.push_back (start, 0u32)
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just (cur, d) = popped else:
+        return dist
+      use nexts <- neighbors cur
+      let nd = d + 1
+      for nxt in nexts:
+        if not (dist.contains nxt):
+          dist := self.insert (@copy nxt) nd
+          q := self.push_back (nxt, nd)
+
+func reconstruct_path (start: n) -> (goal: n) -> (parent: map.Map [n, n]): #[n]
+  where { Hash n, Eq n } =>
+    let rev: #[n] = #[@copy goal]
+    let cur = goal
+    for ever:
+      if eq cur start:
+        return rev.reverse
+      let $Just prev = parent.get cur else:
+        return rev.reverse
+      rev := @storage.push self (@copy prev)
+      cur := prev
+
+/// Find a shortest unweighted path `[start, ..., goal]` to the first node
+/// satisfying `is_goal`, or `$Nothing` if unreachable.
+pub func bfs_shortest_path (start: n)
+  -> (is_goal: n -> Bool ! { | e })
+  -> (neighbors: n -> #[n] ! { | e }): Maybe #[n] ! { | e }
+  where { Hash n, Eq n } =>
+    let visited: set.Set n = set.singleton (@copy start)
+    let parent: map.Map [n, n] = map.empty ()
+    let q: deque.Deque n = deque.empty ()
+    q := self.push_back (@copy start)
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just cur = popped else:
+        return $Nothing
+      use reached <- is_goal cur
+      if reached:
+        return $Just (reconstruct_path start cur parent)
+      use nexts <- neighbors cur
+      for nxt in nexts:
+        let (next_v, added) = set.insert_new (@copy nxt) visited
+        visited := next_v
+        if added:
+          parent := self.insert (@copy nxt) (@copy cur)
+          q := self.push_back nxt
+
+/// Dijkstra's single-source shortest paths with non-negative `U64` edge weights.
+/// Returns a map from each reachable node to its minimum distance from `start`.
+pub func dijkstra (start: n) -> (neighbors: n -> #[(n, U64)] ! { | e }): map.Map [n, U64] ! { | e }
+  where { Hash n, Eq n } =>
+    let dist: map.Map [n, U64] = map.empty ()
+    dist := self.insert (@copy start) 0u64
+    let pq: heap.PriorityQueue [U64, n] = heap.pq_empty ()
+    pq := self.push 0u64 start
+    for ever:
+      let (next_pq, popped) = pq.pop
+      pq := next_pq
+      let $Just (d, cur) = popped else:
+        return dist
+      if let $Just best = dist.get cur:
+        if d > best:
+          continue
+      use nexts <- neighbors cur
+      for (nxt, weight) in nexts:
+        let cand = d + weight
+        let improve = case dist.get nxt of
+          $Just old => cand < old
+          $Nothing => true
+        if improve:
+          dist := self.insert (@copy nxt) cand
+          pq := self.push cand nxt
+
+/// Dijkstra's algorithm stopping at the first popped node satisfying `is_goal`.
+/// Returns `$Just (total_cost, path)` or `$Nothing` if unreachable.
+pub func dijkstra_goal (start: n)
+  -> (is_goal: n -> Bool ! { | e })
+  -> (neighbors: n -> #[(n, U64)] ! { | e }): Maybe (U64, #[n]) ! { | e }
+  where { Hash n, Eq n } =>
+    let dist: map.Map [n, U64] = map.empty ()
+    dist := self.insert (@copy start) 0u64
+    let parent: map.Map [n, n] = map.empty ()
+    let pq: heap.PriorityQueue [U64, n] = heap.pq_empty ()
+    pq := self.push 0u64 (@copy start)
+    for ever:
+      let (next_pq, popped) = pq.pop
+      pq := next_pq
+      let $Just (d, cur) = popped else:
+        return $Nothing
+      if let $Just best = dist.get cur:
+        if d > best:
+          continue
+      use reached <- is_goal cur
+      if reached:
+        return $Just (d, reconstruct_path start cur parent)
+      use nexts <- neighbors cur
+      for (nxt, weight) in nexts:
+        let cand = d + weight
+        let improve = case dist.get nxt of
+          $Just old => cand < old
+          $Nothing => true
+        if improve:
+          dist := self.insert (@copy nxt) cand
+          parent := self.insert (@copy nxt) (@copy cur)
+          pq := self.push cand nxt
+
+/// Kahn's topological sort over `nodes` and directed outgoing edges `u -> edges u`.
+/// Returns `$Just order` if the graph is acyclic, or `$Nothing` if a cycle exists.
+pub func toposort (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): Maybe #[n] ! { | e }
+  where { Hash n, Eq n } =>
+    let indeg: map.Map [n, U32] = map.with_capacity nodes.length
+    let adj: map.Map [n, #[n]] = map.with_capacity nodes.length
+    for i in 0..nodes.length:
+      let u = @copy nodes[i]
+      indeg := self.upsert u 0u32 identity
+    for i in 0..nodes.length:
+      let u = @copy nodes[i]
+      use nexts <- edges u
+      for v in nexts:
+        indeg := self.upsert (@copy v) 1u32 (func d => d + 1)
+      adj := self.insert u nexts
+    let q: deque.Deque n = deque.empty ()
+    for i in 0..nodes.length:
+      let u = @copy nodes[i]
+      if indeg.get_or u 0u32 == 0u32:
+        q := self.push_back u
+    let order: #[n] = Array.with_capacity nodes.length
+    for ever:
+      let (next_q, popped) = q.pop_front
+      q := next_q
+      let $Just u = popped else:
+        break
+      order := @storage.push self (@copy u)
+      if let $Just nexts = adj.get u:
+        for v in nexts:
+          let next_d = indeg.get_or v 0u32 - 1
+          indeg := self.insert (@copy v) next_d
+          if next_d == 0u32:
+            q := self.push_back v
+    if order.length != nodes.length:
+      return $Nothing
+    return $Just order

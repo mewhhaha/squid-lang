@@ -1,0 +1,47 @@
+import * as heap from "std/heap"
+import * as test from "std/test"
+
+type Job is data = $Job { id: U32, label: String }
+
+func heap_checks (): Unit ! { test.Test } =>
+  // MinHeap push/peek/pop/into_sorted_array
+  let mh: heap.MinHeap U32 = heap.min_empty ()
+  use test.holds "min empty" mh.is_empty
+  use test.is_nothing "min peek empty" mh.peek
+  for x in #[5u32, 1, 9, 3, 7, 2, 8, 4, 6, 0]:
+    mh := self.push x
+  use test.eq "min len" 10u32 mh.length
+  use test.eq "min peek 0" ($Just 0u32) mh.peek
+  let (mh, first) = mh.pop
+  use test.eq "min pop 0" ($Just 0u32) first
+  use test.eq "min sorted rest" #[1u32, 2, 3, 4, 5, 6, 7, 8, 9] mh.into_sorted_array
+
+  // MinHeap Floyd heapify
+  let mh2 = heap.min_from_array #[40u32, 10, 30, 20, 50, 10]
+  use test.eq "min_from_array sorted" #[10u32, 10, 20, 30, 40, 50] mh2.into_sorted_array
+
+  // MaxHeap
+  let xh = heap.max_from_array #[3u32, 1, 4, 1, 5, 9, 2, 6]
+  use test.eq "max peek 9" ($Just 9u32) xh.peek
+  use test.eq "max sorted desc" #[9u32, 6, 5, 4, 3, 2, 1, 1] xh.into_sorted_array
+
+  // PriorityQueue with non-Ord payload
+  let pq: heap.PriorityQueue [U32, Job] = heap.pq_empty ()
+  pq := self.push 30u32 ($Job { id: 1, label: "low" })
+  pq := self.push 10u32 ($Job { id: 2, label: "high" })
+  pq := self.push 20u32 ($Job { id: 3, label: "mid" })
+  use test.eq "pq len" 3u32 pq.length
+  let labels: #[String] = #[]
+  let prios: #[U32] = #[]
+  for ever:
+    let (next, item) = pq.pop
+    pq := next
+    let $Just (p, $Job { label }) = item else:
+      break
+    prios := self.push p
+    labels := self.push label
+  use test.eq "pq prios order" #[10u32, 20, 30] prios
+  use test.eq "pq labels order" #["high", "mid", "low"] labels
+  return ()
+
+io test_heap (): test.Report => test.run heap_checks

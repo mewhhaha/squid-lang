@@ -16,7 +16,13 @@ serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
 `BigInt`, [simd.sq](simd.sq) for `v128` vector types
 (`F32x4`, `I32x4`, `F64x2` / `U64x2` including `f64_shuffle` and `u64_shuffle`, `U8x16` including `u8_swizzle` and
 unsigned comparisons, `I16x8`),
-[equality.sq](equality.sq) for structural equality contracts, and
+[equality.sq](equality.sq) for structural equality contracts,
+[math.sq](math.sq) for integer GCD/LCM/modular/isqrt/digit arithmetic,
+[deque.sq](deque.sq) for circular-buffer `Deque a`,
+[heap.sq](heap.sq) for `MinHeap a`, `MaxHeap a`, and `PriorityQueue [p, v]`,
+[memo.sq](memo.sq) for effect-based `Memo [k, v]` memoization,
+[grid.sq](grid.sq) for 2D `Point`, `Dir`, and flat `Grid a`,
+[graph.sq](graph.sq) for BFS, Dijkstra, and Kahn topological sort, and
 [codec.sq](codec.sq) for explicit numeric-lane codecs; the
 [derivation guide](../docs/host/derive.md) shows compiler-generated structural
 traits for data declarations. Only the root module's

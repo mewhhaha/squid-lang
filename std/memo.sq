@@ -1,0 +1,54 @@
+//! Effect-based memoization (`Memo [k, v]`) with map-backed and dense
+//! array-backed handlers (`with_map`, `with_array`).
+
+import { Eq } from "./equality"
+import { Hash } from "./hash"
+import * as map from "./map"
+
+pub type Memo [k, v] is effect = {
+  get: k -> Maybe v,
+  set: (k, v) -> Unit,
+}
+
+/// Look up a cached value for `key` in the active `Memo` handler.
+pub func get (key: k): Maybe v ! { Memo [k, v] } =>
+  use cached <- Memo.get key
+  return cached
+
+/// Store `value` under `key` in the active `Memo` handler.
+pub func set (key: k) -> (value: v): Unit ! { Memo [k, v] } =>
+  use Memo.set (key, value)
+  return ()
+
+/// Return the cached value for `key`, or compute, cache, and return it.
+pub func memoize (key: k) -> (compute: Unit -> v ! { Memo [k, v] | e }): v ! { Memo [k, v] | e } =>
+  use cached <- Memo.get (@copy key)
+  if let $Just value = cached:
+    return value
+  use value <- compute ()
+  use Memo.set (key, @copy value)
+  return value
+
+/// Allocate an empty dense array cache of `size` slots for `with_array`.
+pub func array_cache (size: U32): #[Maybe v] => @array.fill size $Nothing
+
+/// Run a memoized computation backed by a hash `Map [k, v]` (pass `map.empty ()` or `map.with_capacity n`).
+pub func with_map (initial: own map.Map [k, v]) -> (body: Unit -> r ! { Memo [k, v] | e }): r ! { | e } where { Hash k, Eq k } =>
+  let table: map.Map [k, v] = initial
+  handler h_memo: Memo [k, v] =>
+    get key => map.get key table
+    set (key, value) => table := map.insert key value self
+  return body.handle h_memo
+    .run ()
+
+/// Run a memoized computation backed by a dense `#[Maybe v]` table (pass `memo.array_cache size`).
+/// Keys `>= table.length` are treated as cache misses and are not stored.
+pub func with_array (initial: own #[Maybe v]) -> (body: Unit -> r ! { Memo [U32, v] | e }): r ! { | e } =>
+  let table: #[Maybe v] = initial
+  handler h_memo: Memo [U32, v] =>
+    get key => if key < table.length then @copy table[key] else $Nothing
+    set (key, value) =>
+      if key < table.length:
+        table[key] := $Just value
+  return body.handle h_memo
+    .run ()

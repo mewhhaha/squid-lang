@@ -1,0 +1,161 @@
+//! Growable circular-buffer double-ended queue (`Deque a`) with O(1) amortized
+//! push/pop at both ends.
+
+pub type Deque a is data = $Deque {
+  buf: #[Maybe a],
+  head: U32,
+  count: U32,
+  mask: U32,
+}
+
+func capacity_for (min_cap: U32): U32 =>
+  let cap: U32 = 8
+  for ever:
+    if cap >= min_cap or cap >= 0x40000000:
+      return cap
+    cap := self * 2
+
+/// Allocate an empty deque with space for at least `min_cap` elements.
+pub func with_capacity (min_cap: U32): Deque a =>
+  let cap = capacity_for min_cap
+  return $Deque { buf: @array.fill cap $Nothing, head: 0, count: 0, mask: cap - 1 }
+
+/// Create an empty deque.
+pub func empty (): Deque a => with_capacity 0
+
+@[inline]
+pub func length (dq: Deque a): U32 => dq.count
+
+@[inline]
+pub func is_empty (dq: Deque a): Bool => dq.count == 0
+
+func grow (dq: own Deque a): Deque a =>
+  let $Deque { buf, head, count, mask } = dq
+  let old_cap = mask + 1
+  let new_cap = old_cap * 2
+  let next: #[Maybe a] = @array.fill new_cap $Nothing
+  for i in 0..count:
+    let src_idx = (head + i) & mask
+    if src_idx < buf.length and i < next.length:
+      next[i] := @copy buf[src_idx]
+  return $Deque { buf: next, head: 0, count, mask: new_cap - 1 }
+
+/// Append `value` to the back of the deque in O(1) amortized time.
+pub func push_back (value: a) -> (dq: own Deque a): Deque a =>
+  let cur = if dq.count == dq.mask + 1 then grow dq else dq
+  let $Deque { buf, head, count, mask } = cur
+  let tail = (head + count) & mask
+  if tail < buf.length:
+    buf[tail] := $Just value
+  return $Deque { buf, head, count: count + 1, mask }
+
+/// Prepend `value` to the front of the deque in O(1) amortized time.
+pub func push_front (value: a) -> (dq: own Deque a): Deque a =>
+  let cur = if dq.count == dq.mask + 1 then grow dq else dq
+  let $Deque { buf, head, count, mask } = cur
+  let next_head = (head - 1) & mask
+  if next_head < buf.length:
+    buf[next_head] := $Just value
+  return $Deque { buf, head: next_head, count: count + 1, mask }
+
+/// Remove and return the front element, or `$Nothing` if empty.
+pub func pop_front (dq: own Deque a): (Deque a, Maybe a) =>
+  let $Deque { buf, head, count, mask } = dq
+  if count == 0:
+    return ($Deque { buf, head, count, mask }, $Nothing)
+  let item: Maybe a = if head < buf.length then @copy buf[head] else $Nothing
+  if head < buf.length:
+    buf[head] := $Nothing
+  let next_head = (head + 1) & mask
+  return ($Deque { buf, head: next_head, count: count - 1, mask }, item)
+
+/// Remove and return the back element, or `$Nothing` if empty.
+pub func pop_back (dq: own Deque a): (Deque a, Maybe a) =>
+  let $Deque { buf, head, count, mask } = dq
+  if count == 0:
+    return ($Deque { buf, head, count, mask }, $Nothing)
+  let tail = (head + count - 1) & mask
+  let item: Maybe a = if tail < buf.length then @copy buf[tail] else $Nothing
+  if tail < buf.length:
+    buf[tail] := $Nothing
+  return ($Deque { buf, head, count: count - 1, mask }, item)
+
+/// Inspect the front element without removing it.
+pub func peek_front (dq: Deque a): Maybe a =>
+  if dq.count == 0 or dq.head >= dq.buf.length:
+    return $Nothing
+  return @copy dq.buf[dq.head]
+
+/// Inspect the back element without removing it.
+pub func peek_back (dq: Deque a): Maybe a =>
+  if dq.count == 0:
+    return $Nothing
+  let tail = (dq.head + dq.count - 1) & dq.mask
+  if tail >= dq.buf.length:
+    return $Nothing
+  return @copy dq.buf[tail]
+
+/// Build a deque containing the elements of `items` in order (front to back).
+pub func from_array (items: &[a]): Deque a =>
+  let dq: Deque a = with_capacity items.length
+  for i in 0..items.length:
+    dq := push_back (@copy items[i]) self
+  return dq
+
+/// Copy the elements of `dq` into a fresh array in front-to-back order.
+pub func to_array (dq: Deque a): #[a] =>
+  let out: #[a] = Array.with_capacity dq.count
+  for i in 0..dq.count:
+    let idx = (dq.head + i) & dq.mask
+    if idx < dq.buf.length:
+      if let $Just v = dq.buf[idx]:
+        out := @storage.push self (@copy v)
+  return out
+
+// Borrowing cursor for `for item in dq:` front-to-back iteration.
+pub type DequeCursor a is data = $DequeCursor {
+  buf: &[Maybe a],
+  head: U32,
+  offset: U32,
+  count: U32,
+  mask: U32,
+}
+
+@[inline]
+pub func Deque.iter (dq: Deque a): DequeCursor a =>
+  return $DequeCursor { buf: &dq.buf[..], head: dq.head, offset: 0, count: dq.count, mask: dq.mask }
+
+@[inline]
+pub func DequeCursor.iter (cursor: DequeCursor a): DequeCursor a => cursor
+
+@[inline]
+pub func DequeCursor.next (cursor: DequeCursor a): Maybe (a, DequeCursor a) =>
+  if cursor.offset >= cursor.count:
+    return $Nothing
+  let idx = (cursor.head + cursor.offset) & cursor.mask
+  if idx >= cursor.buf.length:
+    return $Nothing
+  case cursor.buf[idx] of
+    $Just v =>
+      return $Just (@copy v, $DequeCursor { buf: cursor.buf, head: cursor.head, offset: cursor.offset + 1, count: cursor.count, mask: cursor.mask })
+    $Nothing =>
+      return $Nothing
+
+// Receiver methods for dot-call ergonomics (`dq.push_back x`, `dq.pop_front`, etc.).
+@[inline]
+pub func Deque.length (dq: Deque a): U32 => dq.count
+@[inline]
+pub func Deque.is_empty (dq: Deque a): Bool => dq.count == 0
+@[inline]
+pub func Deque.push_back (dq: own Deque a) -> (value: a): Deque a => push_back value dq
+@[inline]
+pub func Deque.push_front (dq: own Deque a) -> (value: a): Deque a => push_front value dq
+@[inline]
+pub func Deque.pop_front (dq: own Deque a): (Deque a, Maybe a) => pop_front dq
+@[inline]
+pub func Deque.pop_back (dq: own Deque a): (Deque a, Maybe a) => pop_back dq
+@[inline]
+pub func Deque.peek_front (dq: Deque a): Maybe a => peek_front dq
+@[inline]
+pub func Deque.peek_back (dq: Deque a): Maybe a => peek_back dq
+pub func Deque.to_array (dq: Deque a): #[a] => to_array dq

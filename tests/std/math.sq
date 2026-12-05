@@ -1,0 +1,62 @@
+import * as math from "std/math"
+import * as test from "std/test"
+
+func math_checks (): Unit ! { test.Test } =>
+  // gcd & lcm
+  use test.eq "gcd_u32" 6u32 (math.gcd_u32 48 18)
+  use test.eq "gcd_u32 zero" 7u32 (math.gcd_u32 0 7)
+  use test.eq "gcd u64" 14u64 (math.gcd 98u64 56u64)
+  use test.eq "lcm_u32" 144u32 (math.lcm_u32 48 18)
+  use test.eq "lcm_u32 zero" 0u32 (math.lcm_u32 0 18)
+  use test.eq "lcm u64" 392u64 (math.lcm 98u64 56u64)
+
+  // ext_gcd & mod_inv
+  let (g, x, y) = math.ext_gcd 240i64 46i64
+  use test.eq "ext_gcd g" 2i64 g
+  use test.eq "ext_gcd bezout" 2i64 (240i64 * x + 46i64 * y)
+  use test.eq "mod_inv exists" ($Just 4i64) (math.mod_inv 3i64 11i64)
+  use test.eq "mod_inv negative" ($Just 7i64) (math.mod_inv (-3i64) 11i64)
+  use test.is_nothing "mod_inv nonexistent" (math.mod_inv 6i64 9i64)
+
+  // mod_pow (including large modulus needing overflow-safe mul_mod)
+  use test.eq "mod_pow small" 445u64 (math.mod_pow 4u64 13u64 497u64)
+  use test.eq "mod_pow mod 1" 0u64 (math.mod_pow 5u64 3u64 1u64)
+  use test.eq "mod_pow large" 1u64 (math.mod_pow 2u64 1000000006u64 1000000007u64)
+  let big_mod = 1000000000039u64
+  use test.eq "mul_mod large" (2000000000000u64 % big_mod) (math.mul_mod 1000000000000u64 2u64 big_mod)
+
+  // abs_diff, clamp, div_ceil
+  use test.eq "abs_diff_u32" 7u32 (math.abs_diff_u32 3 10)
+  use test.eq "abs_diff_u64" 9u64 (math.abs_diff_u64 15u64 6u64)
+  use test.eq "abs_diff_i32" 15u32 (math.abs_diff_i32 (-10i32) 5i32)
+  use test.eq "abs_diff_i64" 25u64 (math.abs_diff_i64 10i64 (-15i64))
+  use test.eq "clamp low" 10u32 (math.clamp 10u32 20u32 3u32)
+  use test.eq "clamp mid" 15u32 (math.clamp 10u32 20u32 15u32)
+  use test.eq "clamp high" 20u32 (math.clamp 10u32 20u32 99u32)
+  use test.eq "div_ceil_u32 exact" 4u32 (math.div_ceil_u32 12 3)
+  use test.eq "div_ceil_u32 round up" 5u32 (math.div_ceil_u32 13 3)
+  use test.eq "div_ceil_u32 zero" 0u32 (math.div_ceil_u32 0 5)
+  use test.eq "div_ceil_u64" 4u64 (math.div_ceil_u64 10u64 3u64)
+
+  // isqrt & pow
+  use test.eq "isqrt_u32 0" 0u32 (math.isqrt_u32 0)
+  use test.eq "isqrt_u32 1" 1u32 (math.isqrt_u32 1)
+  use test.eq "isqrt_u32 15" 3u32 (math.isqrt_u32 15)
+  use test.eq "isqrt_u32 16" 4u32 (math.isqrt_u32 16)
+  use test.eq "isqrt_u32 max" 65535u32 (math.isqrt_u32 0xffff_ffffu32)
+  use test.eq "isqrt 10^12" 1000000u64 (math.isqrt 1000000000000u64)
+  use test.eq "isqrt max u64" 0xffff_ffffu64 (math.isqrt 0xffff_ffff_ffff_ffffu64)
+  use test.eq "pow_u32" 1024u32 (math.pow_u32 2 10)
+  use test.eq "pow_u64" 1000000000000u64 (math.pow_u64 10u64 12u64)
+
+  // digits_base, from_digits_base, digit_count
+  use test.eq "digit_count 0" 1u32 (math.digit_count 10u64 0u64)
+  use test.eq "digit_count 999" 3u32 (math.digit_count 10u64 999u64)
+  use test.eq "digit_count 1000" 4u32 (math.digit_count 10u64 1000u64)
+  use test.eq "digits_base 0" #[0u32] (math.digits_base 10u64 0u64)
+  use test.eq "digits_base 10" #[1u32, 2, 3, 4, 5] (math.digits_base 10u64 12345u64)
+  use test.eq "digits_base 16" #[15u32, 15] (math.digits_base 16u64 255u64)
+  use test.eq "from_digits_base" 12345u64 (math.from_digits_base 10u64 #[1u32, 2, 3, 4, 5])
+  return ()
+
+io test_math (): test.Report => test.run math_checks

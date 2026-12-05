@@ -1,0 +1,255 @@
+//! Integer math utilities: GCD/LCM, extended GCD, modular arithmetic,
+//! integer square root, exact powers, clamping, and base-N digit conversion.
+
+import { Ord } from "./ord"
+import * as order from "./ord"
+
+/// Greatest common divisor of two `U32` values.
+pub func gcd_u32 (a: U32) -> (b: U32): U32 =>
+  let x = a
+  let y = b
+  for ever:
+    if y == 0:
+      return x
+    let r = x % y
+    x := y
+    y := r
+
+/// Greatest common divisor of two `U64` values.
+pub func gcd (a: U64) -> (b: U64): U64 =>
+  let x = a
+  let y = b
+  for ever:
+    if y == 0u64:
+      return x
+    let r = x % y
+    x := y
+    y := r
+
+/// Least common multiple of two `U32` values (0 if either is 0).
+pub func lcm_u32 (a: U32) -> (b: U32): U32 =>
+  if a == 0 or b == 0:
+    return 0
+  return (a / gcd_u32 a b) * b
+
+/// Least common multiple of two `U64` values (0 if either is 0).
+pub func lcm (a: U64) -> (b: U64): U64 =>
+  if a == 0u64 or b == 0u64:
+    return 0u64
+  return (a / gcd a b) * b
+
+/// Extended Euclidean algorithm: returns `(g, x, y)` such that
+/// `a * x + b * y == g` and `g >= 0`.
+pub func ext_gcd (a: I64) -> (b: I64): (I64, I64, I64) =>
+  let old_r = a
+  let r = b
+  let old_s = 1i64
+  let s = 0i64
+  let old_t = 0i64
+  let t = 1i64
+  for ever:
+    if r == 0i64:
+      if old_r < 0i64:
+        return (0i64 - old_r, 0i64 - old_s, 0i64 - old_t)
+      return (old_r, old_s, old_t)
+    let q = old_r / r
+    let next_r = old_r - q * r
+    let next_s = old_s - q * s
+    let next_t = old_t - q * t
+    old_r := r
+    r := next_r
+    old_s := s
+    s := next_s
+    old_t := t
+    t := next_t
+
+/// Overflow-safe `(a * b) % modulus` for arbitrary `U64` inputs (requires `modulus > 0`).
+pub func mul_mod (a: U64) -> (b: U64) -> (modulus: U64): U64 =>
+  if modulus == 0u64:
+    @panic "mul_mod modulus must be nonzero"
+  if modulus == 1u64:
+    return 0u64
+  let x = a % modulus
+  let y = b % modulus
+  // Fast path when both operands fit in 32 bits (product < 2^64).
+  if (x >> 32u64) == 0u64 and (y >> 32u64) == 0u64:
+    return (x * y) % modulus
+  let acc = 0u64
+  for ever:
+    if y == 0u64:
+      return acc
+    if (y & 1u64) != 0u64:
+      let room = modulus - acc
+      acc := if x >= room then x - room else acc + x
+    let room_x = modulus - x
+    x := if x >= room_x then x - room_x else x + x
+    y := self >> 1u64
+
+/// Modular exponentiation `(base ** exp) % modulus` (requires `modulus > 0`).
+pub func mod_pow (base: U64) -> (exp: U64) -> (modulus: U64): U64 =>
+  if modulus == 0u64:
+    @panic "mod_pow modulus must be nonzero"
+  if modulus == 1u64:
+    return 0u64
+  let result = 1u64
+  let cur = base % modulus
+  let e = exp
+  for ever:
+    if e == 0u64:
+      return result
+    if (e & 1u64) != 0u64:
+      result := mul_mod self cur modulus
+    cur := mul_mod self self modulus
+    e := self >> 1u64
+
+/// Modular multiplicative inverse of `a` modulo `modulus` (`modulus > 0`),
+/// returning `$Just inv` in `[0, modulus)` if `gcd(|a|, modulus) == 1`, or `$Nothing`.
+pub func mod_inv (a: I64) -> (modulus: I64): Maybe I64 =>
+  if modulus <= 0i64:
+    return $Nothing
+  if modulus == 1i64:
+    return $Just 0i64
+  let (g, x, _) = ext_gcd a modulus
+  if g != 1i64:
+    return $Nothing
+  let r = x % modulus
+  return $Just (if r < 0i64 then r + modulus else r)
+
+/// Unsigned absolute difference between two `U32` values.
+@[inline]
+pub func abs_diff_u32 (a: U32) -> (b: U32): U32 =>
+  if a >= b then a - b else b - a
+
+/// Unsigned absolute difference between two `U64` values.
+@[inline]
+pub func abs_diff_u64 (a: U64) -> (b: U64): U64 =>
+  if a >= b then a - b else b - a
+
+/// Unsigned absolute difference between two `I32` values (overflow-safe across `I32` min/max).
+@[inline]
+pub func abs_diff_i32 (a: I32) -> (b: I32): U32 =>
+  if a >= b then a.to_u32 - b.to_u32 else b.to_u32 - a.to_u32
+
+/// Unsigned absolute difference between two `I64` values (overflow-safe across `I64` min/max).
+@[inline]
+pub func abs_diff_i64 (a: I64) -> (b: I64): U64 =>
+  if a >= b then a.to_u64 - b.to_u64 else b.to_u64 - a.to_u64
+
+/// Clamp `value` into `[low, high]` using `Ord`.
+@[inline]
+pub func clamp (low: a) -> (high: a) -> (value: a): a where { Ord a } =>
+  order.min high (order.max low value)
+
+/// Ceiling division `ceil(a / b)` for `U32` (requires `b > 0`).
+@[inline]
+pub func div_ceil_u32 (a: U32) -> (b: U32): U32 =>
+  if b == 0:
+    @panic "div_ceil_u32 division by zero"
+  if a == 0:
+    return 0
+  return (a - 1) / b + 1
+
+/// Ceiling division `ceil(a / b)` for `U64` (requires `b > 0`).
+@[inline]
+pub func div_ceil_u64 (a: U64) -> (b: U64): U64 =>
+  if b == 0u64:
+    @panic "div_ceil_u64 division by zero"
+  if a == 0u64:
+    return 0u64
+  return (a - 1u64) / b + 1u64
+
+/// Exact integer floor square root of a `U32`.
+pub func isqrt_u32 (n: U32): U32 =>
+  if n < 2:
+    return n
+  let shift = (32 - U32.leading_zeros n + 1) >> 1
+  let x: U64 = 1u64 << shift.to_u64
+  let target = n.to_u64
+  for ever:
+    let next = (x + target / x) >> 1u64
+    if next >= x:
+      return x.to_u32
+    x := next
+
+/// Exact integer floor square root of a `U64`.
+pub func isqrt (n: U64): U64 =>
+  if n < 2u64:
+    return n
+  // Starting estimate strictly >= floor(sqrt(n)) without overflowing U64.
+  let lz = @u64.leading_zeros n
+  let bits = 64u64 - lz
+  let shift = (bits + 1u64) >> 1u64
+  let x = if shift >= 32u64 then 0xffff_ffffu64 else 1u64 << shift
+  if x * x < n:
+    x := 0xffff_ffffu64
+  for ever:
+    let q = n / x
+    if q >= x:
+      return x
+    // (x + q) >> 1 without overflowing when x + q >= 2^64.
+    let next = (x >> 1u64) + (q >> 1u64) + ((x & q) & 1u64)
+    if next >= x:
+      return x
+    x := next
+
+/// Wrapping integer exponentiation `base ** exp` for `U32`.
+pub func pow_u32 (base: U32) -> (exp: U32): U32 =>
+  let result: U32 = 1
+  let cur = base
+  let e = exp
+  for ever:
+    if e == 0:
+      return result
+    if (e & 1) != 0:
+      result := self * cur
+    cur := self * self
+    e := self >> 1
+
+/// Wrapping integer exponentiation `base ** exp` for `U64`.
+pub func pow_u64 (base: U64) -> (exp: U64): U64 =>
+  let result = 1u64
+  let cur = base
+  let e = exp
+  for ever:
+    if e == 0u64:
+      return result
+    if (e & 1u64) != 0u64:
+      result := self * cur
+    cur := self * self
+    e := self >> 1u64
+
+/// Return the number of digits of `value` in `base` (requires `base >= 2`; `0` has 1 digit).
+pub func digit_count (base: U64) -> (value: U64): U32 =>
+  if base < 2u64:
+    @panic "digit_count base must be >= 2"
+  if value == 0u64:
+    return 1
+  let n = value
+  let count: U32 = 0
+  for ever:
+    if n == 0u64:
+      return count
+    n := self / base
+    count := self + 1
+
+/// Convert `value` to digits in `base` (most-significant digit first; `0` returns `#[0]`).
+pub func digits_base (base: U64) -> (value: U64): #[U32] =>
+  if base < 2u64:
+    @panic "digits_base base must be >= 2"
+  if value == 0u64:
+    return #[0u32]
+  let n = value
+  let rev: #[U32] = #[]
+  for ever:
+    if n == 0u64:
+      break
+    rev := self.push (n % base).to_u32
+    n := self / base
+  return rev.reverse
+
+/// Reconstruct a `U64` from big-endian digits in `base`.
+pub func from_digits_base (base: U64) -> (digits: &[U32]): U64 =>
+  let acc = 0u64
+  for d in digits:
+    acc := self * base + d.to_u64
+  return acc

@@ -1,0 +1,321 @@
+//! Binary heaps (`MinHeap a`, `MaxHeap a`) and min-priority queue (`PriorityQueue [p, v]`).
+
+import { Ord } from "./ord"
+
+// ---------------------------------------------------------------------------
+// MinHeap a
+// ---------------------------------------------------------------------------
+
+pub type MinHeap a is data = $MinHeap { items: #[a] }
+
+pub func min_empty (): MinHeap a => $MinHeap { items: #[] }
+
+pub func min_with_capacity (capacity: U32): MinHeap a =>
+  $MinHeap { items: Array.with_capacity capacity }
+
+@[inline]
+pub func min_length (h: MinHeap a): U32 => h.items.length
+
+@[inline]
+pub func min_is_empty (h: MinHeap a): Bool => h.items.length == 0
+
+func min_sift_up (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
+  let idx = start
+  for ever:
+    if idx == 0:
+      return items
+    let parent = (idx - 1) >> 1
+    if idx < items.length and parent < items.length and (Ord.cmp items[idx] items[parent]).is_less:
+      items := Array.swap self idx parent
+      idx := parent
+    else:
+      return items
+
+func min_sift_down (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
+  let n = items.length
+  let idx = start
+  for ever:
+    let left = (idx << 1) + 1
+    if left >= n:
+      return items
+    let right = left + 1
+    let smallest = left
+    if right < n and (Ord.cmp items[right] items[left]).is_less:
+      smallest := right
+    if idx < items.length and smallest < items.length and (Ord.cmp items[smallest] items[idx]).is_less:
+      items := Array.swap self idx smallest
+      idx := smallest
+    else:
+      return items
+
+/// Push `value` onto the min-heap in O(log n) time.
+pub func min_push (value: a) -> (h: own MinHeap a): MinHeap a where { Ord a } =>
+  let $MinHeap { items } = h
+  let pos = items.length
+  items := @storage.push self value
+  items := min_sift_up self pos
+  return $MinHeap { items }
+
+/// Inspect the minimum element without removing it.
+pub func min_peek (h: MinHeap a): Maybe a =>
+  if h.items.length == 0:
+    return $Nothing
+  return $Just (@copy h.items[0])
+
+/// Remove and return the minimum element in O(log n) time.
+pub func min_pop (h: own MinHeap a): (MinHeap a, Maybe a) where { Ord a } =>
+  let $MinHeap { items } = h
+  let n = items.length
+  if n == 0:
+    return ($MinHeap { items }, $Nothing)
+  if n == 1:
+    let (next, top) = items.pop
+    return ($MinHeap { items: next }, $Just top)
+  items := Array.swap self 0 (n - 1)
+  let (next, top) = items.pop
+  let fixed = min_sift_down next 0
+  return ($MinHeap { items: fixed }, $Just top)
+
+/// Build a min-heap from `values` in O(n) time (Floyd's heapify).
+pub func min_from_array (values: &[a]): MinHeap a where { Ord a } =>
+  let items: #[a] = Array.with_capacity values.length
+  for i in 0..values.length:
+    items := @storage.push self (@copy values[i])
+  let n = items.length
+  if n <= 1:
+    return $MinHeap { items }
+  let i = n >> 1
+  for ever:
+    if i == 0:
+      return $MinHeap { items }
+    i := self - 1
+    items := min_sift_down self i
+
+/// Drain a min-heap into an ascending sorted array.
+pub func min_into_sorted_array (h: own MinHeap a): #[a] where { Ord a } =>
+  let out: #[a] = Array.with_capacity h.items.length
+  let cur = h
+  for ever:
+    let (next, item) = min_pop cur
+    cur := next
+    case item of
+      $Just v =>
+        out := @storage.push self v
+      $Nothing =>
+        return out
+
+// Receiver methods for MinHeap.
+@[inline]
+pub func MinHeap.length (h: MinHeap a): U32 => h.items.length
+@[inline]
+pub func MinHeap.is_empty (h: MinHeap a): Bool => h.items.length == 0
+@[inline]
+pub func MinHeap.push (h: own MinHeap a) -> (value: a): MinHeap a where { Ord a } => min_push value h
+@[inline]
+pub func MinHeap.peek (h: MinHeap a): Maybe a => min_peek h
+@[inline]
+pub func MinHeap.pop (h: own MinHeap a): (MinHeap a, Maybe a) where { Ord a } => min_pop h
+pub func MinHeap.into_sorted_array (h: own MinHeap a): #[a] where { Ord a } => min_into_sorted_array h
+
+// ---------------------------------------------------------------------------
+// MaxHeap a
+// ---------------------------------------------------------------------------
+
+pub type MaxHeap a is data = $MaxHeap { items: #[a] }
+
+pub func max_empty (): MaxHeap a => $MaxHeap { items: #[] }
+
+pub func max_with_capacity (capacity: U32): MaxHeap a =>
+  $MaxHeap { items: Array.with_capacity capacity }
+
+@[inline]
+pub func max_length (h: MaxHeap a): U32 => h.items.length
+
+@[inline]
+pub func max_is_empty (h: MaxHeap a): Bool => h.items.length == 0
+
+func max_sift_up (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
+  let idx = start
+  for ever:
+    if idx == 0:
+      return items
+    let parent = (idx - 1) >> 1
+    if idx < items.length and parent < items.length and (Ord.cmp items[idx] items[parent]).is_greater:
+      items := Array.swap self idx parent
+      idx := parent
+    else:
+      return items
+
+func max_sift_down (items: own #[a]) -> (start: U32): #[a] where { Ord a } =>
+  let n = items.length
+  let idx = start
+  for ever:
+    let left = (idx << 1) + 1
+    if left >= n:
+      return items
+    let right = left + 1
+    let largest = left
+    if right < n and (Ord.cmp items[right] items[left]).is_greater:
+      largest := right
+    if idx < items.length and largest < items.length and (Ord.cmp items[largest] items[idx]).is_greater:
+      items := Array.swap self idx largest
+      idx := largest
+    else:
+      return items
+
+/// Push `value` onto the max-heap in O(log n) time.
+pub func max_push (value: a) -> (h: own MaxHeap a): MaxHeap a where { Ord a } =>
+  let $MaxHeap { items } = h
+  let pos = items.length
+  items := @storage.push self value
+  items := max_sift_up self pos
+  return $MaxHeap { items }
+
+/// Inspect the maximum element without removing it.
+pub func max_peek (h: MaxHeap a): Maybe a =>
+  if h.items.length == 0:
+    return $Nothing
+  return $Just (@copy h.items[0])
+
+/// Remove and return the maximum element in O(log n) time.
+pub func max_pop (h: own MaxHeap a): (MaxHeap a, Maybe a) where { Ord a } =>
+  let $MaxHeap { items } = h
+  let n = items.length
+  if n == 0:
+    return ($MaxHeap { items }, $Nothing)
+  if n == 1:
+    let (next, top) = items.pop
+    return ($MaxHeap { items: next }, $Just top)
+  items := Array.swap self 0 (n - 1)
+  let (next, top) = items.pop
+  let fixed = max_sift_down next 0
+  return ($MaxHeap { items: fixed }, $Just top)
+
+/// Build a max-heap from `values` in O(n) time (Floyd's heapify).
+pub func max_from_array (values: &[a]): MaxHeap a where { Ord a } =>
+  let items: #[a] = Array.with_capacity values.length
+  for i in 0..values.length:
+    items := @storage.push self (@copy values[i])
+  let n = items.length
+  if n <= 1:
+    return $MaxHeap { items }
+  let i = n >> 1
+  for ever:
+    if i == 0:
+      return $MaxHeap { items }
+    i := self - 1
+    items := max_sift_down self i
+
+/// Drain a max-heap into a descending sorted array.
+pub func max_into_sorted_array (h: own MaxHeap a): #[a] where { Ord a } =>
+  let out: #[a] = Array.with_capacity h.items.length
+  let cur = h
+  for ever:
+    let (next, item) = max_pop cur
+    cur := next
+    case item of
+      $Just v =>
+        out := @storage.push self v
+      $Nothing =>
+        return out
+
+// Receiver methods for MaxHeap.
+@[inline]
+pub func MaxHeap.length (h: MaxHeap a): U32 => h.items.length
+@[inline]
+pub func MaxHeap.is_empty (h: MaxHeap a): Bool => h.items.length == 0
+@[inline]
+pub func MaxHeap.push (h: own MaxHeap a) -> (value: a): MaxHeap a where { Ord a } => max_push value h
+@[inline]
+pub func MaxHeap.peek (h: MaxHeap a): Maybe a => max_peek h
+@[inline]
+pub func MaxHeap.pop (h: own MaxHeap a): (MaxHeap a, Maybe a) where { Ord a } => max_pop h
+pub func MaxHeap.into_sorted_array (h: own MaxHeap a): #[a] where { Ord a } => max_into_sorted_array h
+
+// ---------------------------------------------------------------------------
+// PriorityQueue [p, v] (min-priority by `p`; no `Ord v` required)
+// ---------------------------------------------------------------------------
+
+pub type PQEntry [p, v] is data = $PQEntry { priority: p, value: v }
+pub type PriorityQueue [p, v] is data = $PriorityQueue { items: #[PQEntry [p, v]] }
+
+pub func pq_empty (): PriorityQueue [p, v] => $PriorityQueue { items: #[] }
+
+pub func pq_with_capacity (capacity: U32): PriorityQueue [p, v] =>
+  $PriorityQueue { items: Array.with_capacity capacity }
+
+@[inline]
+pub func pq_length (q: PriorityQueue [p, v]): U32 => q.items.length
+
+@[inline]
+pub func pq_is_empty (q: PriorityQueue [p, v]): Bool => q.items.length == 0
+
+func pq_sift_up (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry [p, v]] where { Ord p } =>
+  let idx = start
+  for ever:
+    if idx == 0:
+      return items
+    let parent = (idx - 1) >> 1
+    if idx < items.length and parent < items.length and (Ord.cmp items[idx].priority items[parent].priority).is_less:
+      items := Array.swap self idx parent
+      idx := parent
+    else:
+      return items
+
+func pq_sift_down (items: own #[PQEntry [p, v]]) -> (start: U32): #[PQEntry [p, v]] where { Ord p } =>
+  let n = items.length
+  let idx = start
+  for ever:
+    let left = (idx << 1) + 1
+    if left >= n:
+      return items
+    let right = left + 1
+    let smallest = left
+    if right < n and (Ord.cmp items[right].priority items[left].priority).is_less:
+      smallest := right
+    if idx < items.length and smallest < items.length and (Ord.cmp items[smallest].priority items[idx].priority).is_less:
+      items := Array.swap self idx smallest
+      idx := smallest
+    else:
+      return items
+
+/// Push `(priority, value)` onto the min-priority queue in O(log n) time.
+pub func pq_push (priority: p) -> (value: v) -> (q: own PriorityQueue [p, v]): PriorityQueue [p, v] where { Ord p } =>
+  let $PriorityQueue { items } = q
+  let pos = items.length
+  items := @storage.push self ($PQEntry { priority, value })
+  items := pq_sift_up self pos
+  return $PriorityQueue { items }
+
+/// Inspect the lowest-priority `(priority, value)` pair without removing it.
+pub func pq_peek (q: PriorityQueue [p, v]): Maybe (p, v) =>
+  if q.items.length == 0:
+    return $Nothing
+  let $PQEntry { priority, value } = @copy q.items[0]
+  return $Just (priority, value)
+
+/// Remove and return the lowest-priority `(priority, value)` pair in O(log n) time.
+pub func pq_pop (q: own PriorityQueue [p, v]): (PriorityQueue [p, v], Maybe (p, v)) where { Ord p } =>
+  let $PriorityQueue { items } = q
+  let n = items.length
+  if n == 0:
+    return ($PriorityQueue { items }, $Nothing)
+  if n == 1:
+    let (next, $PQEntry { priority, value }) = items.pop
+    return ($PriorityQueue { items: next }, $Just (priority, value))
+  items := Array.swap self 0 (n - 1)
+  let (next, $PQEntry { priority, value }) = items.pop
+  let fixed = pq_sift_down next 0
+  return ($PriorityQueue { items: fixed }, $Just (priority, value))
+
+// Receiver methods for PriorityQueue.
+@[inline]
+pub func PriorityQueue.length (q: PriorityQueue [p, v]): U32 => q.items.length
+@[inline]
+pub func PriorityQueue.is_empty (q: PriorityQueue [p, v]): Bool => q.items.length == 0
+@[inline]
+pub func PriorityQueue.push (q: own PriorityQueue [p, v]) -> (priority: p) -> (value: v): PriorityQueue [p, v] where { Ord p } => pq_push priority value q
+@[inline]
+pub func PriorityQueue.peek (q: PriorityQueue [p, v]): Maybe (p, v) => pq_peek q
+@[inline]
+pub func PriorityQueue.pop (q: own PriorityQueue [p, v]): (PriorityQueue [p, v], Maybe (p, v)) where { Ord p } => pq_pop q
