@@ -6,7 +6,7 @@
 //! collections, and can carry effects in the step's effect row.
 
 import { Zero, One } from "./ops"
-import { Eq } from "./equality"
+import { Eq, eq } from "./equality"
 import { Hash } from "./hash"
 import { Ord } from "./ord"
 import * as order from "./ord"
@@ -126,6 +126,106 @@ pub func repeat (count: U32)
     let state = continue_with init
     for _ in 0..count:
       use next <- step state.value value
+      state := next
+      if not state.more:
+        break
+    return state
+
+/// Produce zero elements.
+@[inline]
+pub func empty
+  (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return continue_with init
+
+/// Produce a single element `value`.
+@[inline]
+pub func once (value: a)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return use step init value
+
+/// Unfold a stream from `seed` by calling `next state` until `$Nothing` or consumer stop.
+@[inline]
+pub func unfold (seed: s)
+  -> (next_fn: s -> Maybe (a, s) ! { | e })
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let cur = seed
+    let state = continue_with init
+    for ever:
+      use produced <- next_fn cur
+      case produced of
+        $Nothing =>
+          break
+        $Just (item, next_seed) =>
+          use next <- step state.value item
+          state := next
+          cur := next_seed
+          if not state.more:
+            break
+    return state
+
+/// Yield `first`, then `next prev`, until `$Nothing` or consumer stop.
+@[inline]
+pub func successors (first: Maybe a)
+  -> (next_fn: a -> Maybe a ! { | e })
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let cur = first
+    let state = continue_with init
+    for ever:
+      case cur of
+        $Nothing =>
+          break
+        $Just item =>
+          use next <- step state.value (@copy item)
+          state := next
+          if not state.more:
+            break
+          use following <- next_fn item
+          cur := following
+    return state
+
+/// Concatenate two push streams: run `first`, and if the consumer continues, run `second`.
+@[inline]
+pub func chain
+  (first: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (second: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use after_first <- first step init
+    if not after_first.more:
+      return after_first
+    return use second step after_first.value
+
+/// Repeat elements of `values` cyclically until the consumer stops. Empty input produces nothing.
+@[inline]
+pub func cycle (values: &[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if values.length == 0:
+      return continue_with init
+    let state = continue_with init
+    for ever:
+      for i in 0..values.length:
+        use next <- step state.value (@copy values[i])
+        state := next
+        if not state.more:
+          return state
+
+/// Push every element of `values` in reverse order (`length - 1` down to `0`).
+@[inline]
+pub func rev (values: &[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let state = continue_with init
+    let i = values.length
+    for ever:
+      if i == 0:
+        break
+      i := self - 1
+      use next <- step state.value (@copy values[i])
       state := next
       if not state.more:
         break
@@ -486,6 +586,87 @@ pub func scan_state (initial: s)
       return keep_state st2 acc2) (initial, init)
     return drop_state pair
 
+/// Drop consecutive duplicate elements (keeping the first of each run).
+@[inline]
+pub func dedup
+  (source: (own (Maybe a, acc) -> (a -> Step (Maybe a, acc) ! { | e })) -> (own (Maybe a, acc) -> Step (Maybe a, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } where { Eq a } =>
+    use pair <- source (func (state: own (Maybe a, acc)) -> x =>
+      let (prev, acc) = state
+      case prev of
+        $Just p =>
+          if eq p x:
+            return continue_with ($Just p, acc)
+        $Nothing =>
+          ()
+      let saved = @copy x
+      use next <- step acc x
+      return keep_state ($Just saved) next) ($Nothing, init)
+    return drop_state pair
+
+/// Flatten a stream of arrays `#[a]` into a stream of `a`.
+@[inline]
+pub func flatten
+  (source: (own acc -> (#[a] -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> items =>
+      let state = continue_with acc
+      for item in items:
+        use next <- step state.value item
+        state := next
+        if not state.more:
+          break
+      return state) init
+    return out
+
+/// Insert a copy of `sep` between consecutive items.
+@[inline]
+pub func intersperse (sep: a)
+  -> (source: (own (Bool, acc) -> (a -> Step (Bool, acc) ! { | e })) -> (own (Bool, acc) -> Step (Bool, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (state: own (Bool, acc)) -> x =>
+      let (started, acc) = state
+      if started:
+        use mid <- step acc (@copy sep)
+        if not mid.more:
+          return stop_with (true, mid.value)
+        use next <- step mid.value x
+        return keep_state true next
+      use next <- step acc x
+      return keep_state true next) (false, init)
+    return drop_state pair
+
+/// Run `action` on each item for its side effects, then forward the item unchanged.
+@[inline]
+pub func inspect (action: a -> Unit ! { | e })
+  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use out <- source (func (acc: own acc) -> x =>
+      use _ <- action x
+      use next <- step acc x
+      return next) init
+    return out
+
+/// Forward every `stride`-th item starting with index 0. A zero stride yields no items.
+@[inline]
+pub func step_by (stride: U32)
+  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if stride == 0:
+      return continue_with init
+    use pair <- source (func (state: own (U32, acc)) -> x =>
+      let (rem, acc) = state
+      if rem == 0:
+        use next <- step acc x
+        return keep_state (stride - 1) next
+      return continue_with (rem - 1, acc)) (0u32, init)
+    return drop_state pair
+
 // ---------------------------------------------------------------------------
 // Consumers
 // ---------------------------------------------------------------------------
@@ -711,3 +892,119 @@ pub func for_each (action: a -> Unit ! { | e })
       use _ <- action x
       return continue_with ()) ()
     return ()
+
+/// Partition elements into `(matching, non_matching)` preserving order.
+@[inline]
+pub func partition (pred: a -> Bool ! { | e })
+  -> (source: (own (#[a], #[a]) -> (a -> Step (#[a], #[a]) ! { | e })) -> (own (#[a], #[a]) -> Step (#[a], #[a]) ! { | e })): (#[a], #[a]) ! { | e } =>
+    let empty_yes: #[a] = #[]
+    let empty_no: #[a] = #[]
+    use out <- source (func (acc: own (#[a], #[a])) -> x =>
+      let (yes, no) = acc
+      use keep <- pred x
+      if keep:
+        return continue_with (@storage.push yes x, no)
+      return continue_with (yes, @storage.push no x)) (empty_yes, empty_no)
+    return out.value
+
+/// Return the zero-based index of the first element satisfying `pred`, or `$Nothing`.
+@[inline]
+pub func position (pred: a -> Bool ! { | e })
+  -> (source: (own (U32, Maybe U32) -> (a -> Step (U32, Maybe U32) ! { | e })) -> (own (U32, Maybe U32) -> Step (U32, Maybe U32) ! { | e })): Maybe U32 ! { | e } =>
+    use out <- source (func (state: own (U32, Maybe U32)) -> x =>
+      let (idx, _) = state
+      use hit <- pred x
+      if hit:
+        return stop_with (idx, $Just idx)
+      return continue_with (idx + 1, $Nothing)) (0u32, $Nothing)
+    let (_, found) = out.value
+    return found
+
+/// Return the `index`-th element (0-based), stopping early once reached, or `$Nothing`.
+@[inline]
+pub func nth (index: U32)
+  -> (source: (own (U32, Maybe a) -> (a -> Step (U32, Maybe a) ! { | e })) -> (own (U32, Maybe a) -> Step (U32, Maybe a) ! { | e })): Maybe a ! { | e } =>
+    use out <- source (func (state: own (U32, Maybe a)) -> x =>
+      let (rem, _) = state
+      if rem == 0:
+        return stop_with (0u32, $Just x)
+      return continue_with (rem - 1, $Nothing)) (index, $Nothing)
+    let (_, found) = out.value
+    return found
+
+/// Consume the stream and return its final element, or `$Nothing` if empty.
+@[inline]
+pub func last
+  (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+    use out <- source (func (_: own (Maybe a)) -> x => return continue_with ($Just x)) $Nothing
+    return out.value
+
+/// Return the least element according to comparator `cmp`, or `$Nothing` if empty.
+@[inline]
+pub func min_by (cmp: a -> a -> order.Ordering)
+  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+    return fold (func acc -> value => case acc of
+      $Nothing => $Just value
+      $Just best => if (cmp value best).is_less then $Just value else $Just best) $Nothing source
+
+/// Return the greatest element according to comparator `cmp`, or `$Nothing` if empty.
+@[inline]
+pub func max_by (cmp: a -> a -> order.Ordering)
+  -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
+    return fold (func acc -> value => case acc of
+      $Nothing => $Just value
+      $Just best => if (cmp value best).is_greater then $Just value else $Just best) $Nothing source
+
+/// Return the element minimizing `key_fn`, or `$Nothing` if empty.
+@[inline]
+pub func min_by_key (key_fn: a -> k)
+  -> (source: (own (Maybe (k, a)) -> (a -> Step (Maybe (k, a)) ! { | e })) -> (own (Maybe (k, a)) -> Step (Maybe (k, a)) ! { | e })): Maybe a ! { | e } where { Ord k } =>
+    use out <- fold (func acc -> value =>
+      let k = key_fn value
+      return case acc of
+        $Nothing => $Just (k, value)
+        $Just (bk, bv) => if (Ord.cmp k bk).is_less then $Just (k, value) else $Just (bk, bv)) $Nothing source
+    return case out of
+      $Nothing => $Nothing
+      $Just (_, v) => $Just v
+
+/// Return the element maximizing `key_fn`, or `$Nothing` if empty.
+@[inline]
+pub func max_by_key (key_fn: a -> k)
+  -> (source: (own (Maybe (k, a)) -> (a -> Step (Maybe (k, a)) ! { | e })) -> (own (Maybe (k, a)) -> Step (Maybe (k, a)) ! { | e })): Maybe a ! { | e } where { Ord k } =>
+    use out <- fold (func acc -> value =>
+      let k = key_fn value
+      return case acc of
+        $Nothing => $Just (k, value)
+        $Just (bk, bv) => if (Ord.cmp k bk).is_greater then $Just (k, value) else $Just (bk, bv)) $Nothing source
+    return case out of
+      $Nothing => $Nothing
+      $Just (_, v) => $Just v
+
+/// Fallible fold that short-circuits on the first `$Err`.
+@[inline]
+pub func try_fold (step: acc -> (a -> Result [acc, err] ! { | e }))
+  -> (init: own acc)
+  -> (source: (own (Result [acc, err]) -> (a -> Step (Result [acc, err]) ! { | e })) -> (own (Result [acc, err]) -> Step (Result [acc, err]) ! { | e })): Result [acc, err] ! { | e } =>
+    use out <- source (func (state: own (Result [acc, err])) -> x =>
+      case state of
+        $Ok acc =>
+          use res <- step acc x
+          return case res of
+            $Ok next => continue_with ($Ok next)
+            $Err err => stop_with ($Err err)
+        $Err err =>
+          return stop_with ($Err (@copy err))) ($Ok init)
+    return out.value
+
+/// Group elements into a `Map [k, #[a]]` by `key_fn`, preserving element order within each bucket.
+@[inline]
+pub func group_by (key_fn: a -> k ! { | e })
+  -> (source: (own (maps.Map [k, #[a]]) -> (a -> Step (maps.Map [k, #[a]]) ! { | e })) -> (own (maps.Map [k, #[a]]) -> Step (maps.Map [k, #[a]]) ! { | e })): maps.Map [k, #[a]] ! { | e }
+  where { Hash k, Eq k } =>
+    let empty_map: maps.Map [k, #[a]] = maps.empty ()
+    use out <- source (func (acc: own (maps.Map [k, #[a]])) -> x =>
+      use k <- key_fn x
+      let item = @copy x
+      return continue_with (maps.upsert k #[x] (func existing => Array.push (@copy existing) (@copy item)) acc)) empty_map
+    return out.value

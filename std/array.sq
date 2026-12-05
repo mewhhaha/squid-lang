@@ -595,3 +595,287 @@ pub func reversed (values: &[a]): #[a] =>
   for i in 0..n:
     out := @storage.push self (@copy values[n - 1 - i])
   return out
+
+/// Return the first element, or `$Nothing` if empty.
+pub func first (values: &[a]): Maybe a =>
+  if values.length == 0:
+    return $Nothing
+  return $Just (@copy values[0])
+
+/// Return the last element, or `$Nothing` if empty.
+pub func last (values: &[a]): Maybe a =>
+  if values.length == 0:
+    return $Nothing
+  return $Just (@copy values[values.length - 1])
+
+/// Return `true` if `target` occurs in `values`.
+pub func contains (target: a) -> (values: &[a]): Bool where { Eq a } =>
+  for i in 0..values.length:
+    if eq values[i] target:
+      return true
+  return false
+
+/// Return the first index of `target`, or `$Nothing` if absent.
+pub func index_of (target: a) -> (values: &[a]): Maybe U32 where { Eq a } =>
+  for i in 0..values.length:
+    if eq values[i] target:
+      return $Just i
+  return $Nothing
+
+/// Return the last index of `target`, or `$Nothing` if absent.
+pub func last_index_of (target: a) -> (values: &[a]): Maybe U32 where { Eq a } =>
+  let i = values.length
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    if eq values[i] target:
+      return $Just i
+
+/// Return the last element satisfying `predicate`, or `$Nothing`.
+pub func rfind (predicate: a -> Bool ! {| e}) -> (values: &[a]): Maybe a ! {| e} =>
+  let i = values.length
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    let value = values[i]
+    use matched <- predicate value
+    if matched:
+      return $Just (@copy value)
+
+/// Return the last index satisfying `predicate`, or `$Nothing`.
+pub func rposition (predicate: a -> Bool ! {| e}) -> (values: &[a]): Maybe U32 ! {| e} =>
+  let i = values.length
+  for ever:
+    if i == 0:
+      return $Nothing
+    i := self - 1
+    use matched <- predicate values[i]
+    if matched:
+      return $Just i
+
+/// Fold elements from right to left.
+pub func fold_right (reduce: a -> (b -> b ! {| e})) -> (initial: b) -> (values: &[a]): b ! {| e} =>
+  let state = initial
+  let i = values.length
+  for ever:
+    if i == 0:
+      return state
+    i := self - 1
+    use next <- reduce values[i] state
+    state := next
+
+/// Prefix scan over `values`, threading state `s` and collecting each emitted `b`.
+pub func scan (initial: s) -> (step: s -> (a -> (s, b) ! {| e})) -> (values: &[a]): #[b] ! {| e} =>
+  let state = initial
+  let out: #[b] = Array.with_capacity values.length
+  for i in 0..values.length:
+    use pair <- step state values[i]
+    let (next_state, emitted) = pair
+    state := next_state
+    out := @storage.push self emitted
+  return out
+
+/// Return `true` if `values` begins with `prefix`.
+pub func starts_with (prefix: &[a]) -> (values: &[a]): Bool where { Eq a } =>
+  if prefix.length > values.length:
+    return false
+  for i in 0..prefix.length:
+    if not (eq values[i] prefix[i]):
+      return false
+  return true
+
+/// Return `true` if `values` ends with `suffix`.
+pub func ends_with (suffix: &[a]) -> (values: &[a]): Bool where { Eq a } =>
+  if suffix.length > values.length:
+    return false
+  let offset = values.length - suffix.length
+  for i in 0..suffix.length:
+    if not (eq values[offset + i] suffix[i]):
+      return false
+  return true
+
+/// Split `values` into two owned arrays at `index` (clamped to `values.length`).
+pub func split_at (index: U32) -> (values: &[a]): (#[a], #[a]) =>
+  let mid = min index values.length
+  let left: #[a] = Array.with_capacity mid
+  for i in 0..mid:
+    left := @storage.push self (@copy values[i])
+  let right: #[a] = Array.with_capacity (values.length - mid)
+  for i in mid..values.length:
+    right := @storage.push self (@copy values[i])
+  return (left, right)
+
+/// Split `values` into segments separated by elements matching `predicate`.
+pub func split_by (predicate: a -> Bool) -> (values: &[a]): #[#[a]] =>
+  let out: #[#[a]] = #[]
+  let current: #[a] = #[]
+  for i in 0..values.length:
+    let item = values[i]
+    if predicate item:
+      out := @storage.push self (@copy current)
+      current := #[]
+    else:
+      current := @storage.push self (@copy item)
+  out := @storage.push self (@copy current)
+  return out
+
+/// Insert `value` at `index` in place, shifting subsequent elements right. Panics if `index > values.length`.
+pub func insert (index: U32) -> (value: a) -> (values: own #[a]): #[a] =>
+  let n = values.length
+  if index > n:
+    @panic "array insert index out of bounds"
+  let out = @storage.push values value
+  let i = n
+  for ever:
+    if i <= index:
+      return out
+    out := Array.swap self i (i - 1)
+    i := self - 1
+
+/// Remove and return the element at `index`, shifting subsequent elements left. Panics if out of bounds.
+pub func remove (index: U32) -> (values: own #[a]): (#[a], a) =>
+  let n = values.length
+  if index >= n:
+    @panic "array remove index out of bounds"
+  let out = values
+  for i in index..(n - 1):
+    out := Array.swap self i (i + 1)
+  return out.pop
+
+/// Remove and return the element at `index` in O(1) by swapping with the last element. Panics if out of bounds.
+pub func swap_remove (index: U32) -> (values: own #[a]): (#[a], a) =>
+  let n = values.length
+  if index >= n:
+    @panic "array swap_remove index out of bounds"
+  let out = if index < n - 1 then Array.swap values index (n - 1) else values
+  return out.pop
+
+/// Retain only elements satisfying `predicate` in place, preserving relative order.
+pub func retain (predicate: a -> Bool) -> (values: own #[a]): #[a] =>
+  let out = values
+  let write: U32 = 0
+  for read in 0..out.length:
+    if predicate out[read]:
+      if write != read:
+        out := Array.swap self write read
+      write := self + 1
+  return Array.truncate out write
+
+func reverse_range (start: U32) -> (end: U32) -> (values: own #[a]): #[a] =>
+  let out = values
+  let lo = start
+  let hi = end
+  for ever:
+    if lo + 1 >= hi:
+      return out
+    hi := self - 1
+    out := Array.swap self lo hi
+    lo := self + 1
+
+/// Rotate `values` left by `k` positions in place in O(n) time.
+pub func rotate_left (k: U32) -> (values: own #[a]): #[a] =>
+  let n = values.length
+  if n <= 1:
+    return values
+  let shift = k % n
+  if shift == 0:
+    return values
+  let out = reverse_range 0 shift values
+  out := reverse_range shift n self
+  return reverse_range 0 n out
+
+/// Rotate `values` right by `k` positions in place in O(n) time.
+pub func rotate_right (k: U32) -> (values: own #[a]): #[a] =>
+  let n = values.length
+  if n <= 1:
+    return values
+  let shift = k % n
+  if shift == 0:
+    return values
+  return rotate_left (n - shift) values
+
+/// Insert a copy of `sep` between adjacent elements.
+pub func intersperse (sep: a) -> (values: &[a]): #[a] =>
+  let n = values.length
+  if n <= 1:
+    let out: #[a] = Array.with_capacity n
+    for i in 0..n:
+      out := @storage.push self (@copy values[i])
+    return out
+  let out: #[a] = Array.with_capacity (n * 2 - 1)
+  for i in 0..n:
+    if i > 0:
+      out := @storage.push self (@copy sep)
+    out := @storage.push self (@copy values[i])
+  return out
+
+/// Combine paired elements of `left` and `right` with `f`, stopping at the shorter length.
+pub func zip_with (f: a -> (b -> c ! {| e})) -> (left: &[a]) -> (right: &[b]): #[c] ! {| e} =>
+  let n = min left.length right.length
+  let out: #[c] = Array.with_capacity n
+  for i in 0..n:
+    use item <- f left[i] right[i]
+    out := @storage.push self item
+  return out
+
+/// Return the least element according to custom comparator `cmp`, or `$Nothing` if empty.
+pub func min_by (cmp: a -> a -> order.Ordering) -> (values: &[a]): Maybe a =>
+  if values.length == 0:
+    return $Nothing
+  let best = @copy values[0]
+  for i in 1..values.length:
+    let item = values[i]
+    if (cmp item best).is_less:
+      best := @copy item
+  return $Just best
+
+/// Return the greatest element according to custom comparator `cmp`, or `$Nothing` if empty.
+pub func max_by (cmp: a -> a -> order.Ordering) -> (values: &[a]): Maybe a =>
+  if values.length == 0:
+    return $Nothing
+  let best = @copy values[0]
+  for i in 1..values.length:
+    let item = values[i]
+    if (cmp item best).is_greater:
+      best := @copy item
+  return $Just best
+
+/// Return the element minimizing `key`, or `$Nothing` if empty.
+pub func min_by_key (key: a -> k) -> (values: &[a]): Maybe a where { Ord k } =>
+  if values.length == 0:
+    return $Nothing
+  let best = @copy values[0]
+  let best_k = key best
+  for i in 1..values.length:
+    let item = values[i]
+    let k = key item
+    if (Ord.cmp k best_k).is_less:
+      best := @copy item
+      best_k := k
+  return $Just best
+
+/// Return the element maximizing `key`, or `$Nothing` if empty.
+pub func max_by_key (key: a -> k) -> (values: &[a]): Maybe a where { Ord k } =>
+  if values.length == 0:
+    return $Nothing
+  let best = @copy values[0]
+  let best_k = key best
+  for i in 1..values.length:
+    let item = values[i]
+    let k = key item
+    if (Ord.cmp k best_k).is_greater:
+      best := @copy item
+      best_k := k
+  return $Just best
+
+/// Return `true` if all elements are equal (vacuously `true` for 0 or 1 elements).
+pub func all_equal (values: &[a]): Bool where { Eq a } =>
+  if values.length <= 1:
+    return true
+  let head = values[0]
+  for i in 1..values.length:
+    if not (eq head values[i]):
+      return false
+  return true

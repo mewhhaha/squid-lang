@@ -57,6 +57,32 @@ func generational_pool (): Unit ! { test.Test } =>
     packed_sum_y := self + item.y
   // h1: 2+20=22, h4: 8+80=88, h3: 6+60=66 => 176
   use test.eq "packed SoA sum_y" 176 packed_sum_y
+
+  // Receiver methods, Pool.iter, remove_value, retain, clear, Handle traits
+  let p2: pool.Pool U32 = pool.new ()
+  let (ha, p2) = p2.alloc 10u32
+  let (hb, p2) = p2.alloc 25u32
+  let (hc, p2) = p2.alloc 40u32
+  let (hd, p2) = p2.alloc 5u32
+  use test.holds "Handle.Eq self" (ha == ha)
+  use test.holds "Handle.Eq distinct" (ha != hb)
+  let iter_sum = 0u32
+  for (_, v) in p2:
+    iter_sum := self + v
+  use test.eq "Pool.iter sum" 80u32 iter_sum
+  let (rv, p3) = (@copy p2).remove_value hb
+  use test.eq "Pool.remove_value" ($Just 25u32) rv
+  let (rv_stale, p4) = p3.remove_value hb
+  use test.is_nothing "Pool.remove_value stale" rv_stale
+  let p5 = p4.retain (func _ -> v => v >= 10u32)
+  use test.eq "Pool.retain len" 2u32 p5.length
+  use test.holds "Pool.retain kept ha" (p5.is_alive ha)
+  use test.holds "Pool.retain kept hc" (p5.is_alive hc)
+  use test.holds_not "Pool.retain dropped hd" (p5.is_alive hd)
+  let p6 = p5.clear
+  use test.holds "Pool.clear empty" p6.is_empty
+  use test.holds_not "Pool.clear invalidates ha" (p6.is_alive ha)
+  use test.holds_not "Pool.clear invalidates hc" (p6.is_alive hc)
   return ()
 
 io test_pool (): test.Report => test.run generational_pool

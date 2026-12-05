@@ -1,4 +1,5 @@
 //! Fixed-length sets of nonnegative integer indices and 2D bit grids, packed 64 bits per word.
+import { Eq } from "./equality"
 import * as simd from "./simd"
 
 pub type BitSet is opaque = { size: U32, words: #[U64] }
@@ -53,6 +54,207 @@ pub func count (set: BitSet): U32 =>
   for word in set.words:
     total := self + popcount word
   return total
+
+@[inline]
+pub func length (set: BitSet): U32 => set.size
+
+@[inline]
+pub func is_empty (set: BitSet): Bool => count set == 0
+
+/// Set `index` in `set` (ignored if `index >= set.size`).
+pub func insert (set: own BitSet) -> (index: U32): BitSet =>
+  let $BitSet { size, words } = set
+  if index < size:
+    let slot = index >> 6
+    if slot < words.length:
+      words[slot] := words[slot] | (1u64 << (index & 63).to_u64)
+  return $BitSet { size, words }
+
+/// Clear `index` in `set` (ignored if `index >= set.size`).
+pub func remove (set: own BitSet) -> (index: U32): BitSet =>
+  let $BitSet { size, words } = set
+  if index < size:
+    let slot = index >> 6
+    if slot < words.length:
+      words[slot] := words[slot] & (~(1u64 << (index & 63).to_u64))
+  return $BitSet { size, words }
+
+/// Set or clear `index` depending on `value`.
+pub func set (set: own BitSet) -> (index: U32) -> (value: Bool): BitSet =>
+  if value then insert set index else remove set index
+
+/// Flip bit `index` (ignored if `index >= set.size`).
+pub func toggle (set: own BitSet) -> (index: U32): BitSet =>
+  let $BitSet { size, words } = set
+  if index < size:
+    let slot = index >> 6
+    if slot < words.length:
+      words[slot] := words[slot] ^ (1u64 << (index & 63).to_u64)
+  return $BitSet { size, words }
+
+/// Clear all bits in place while preserving size.
+pub func clear (set: own BitSet): BitSet =>
+  let $BitSet { size, words } = set
+  for i in 0..words.length:
+    words[i] := 0u64
+  return $BitSet { size, words }
+
+/// Return the lowest set bit index, or `$Nothing` if empty.
+pub func first_one (set: BitSet): Maybe U32 =>
+  for i in 0..set.words.length:
+    let w = set.words[i]
+    if w != 0u64:
+      let bit = (i << 6) + w.trailing_zeros
+      if bit < set.size:
+        return $Just bit
+  return $Nothing
+
+func tail_mask (size: U32): U64 =>
+  let rem = size & 63
+  if rem == 0:
+    return 0xffff_ffff_ffff_ffffu64
+  return (1u64 << rem.to_u64) - 1u64
+
+func mask_tail (size: U32) -> (words: own #[U64]): #[U64] =>
+  if words.length > 0 and (size & 63) != 0:
+    let last = words.length - 1
+    words[last] := words[last] & tail_mask size
+  return words
+
+/// Bitwise union (`left | right`); logical size is `max left.size right.size`.
+pub func union (left: BitSet) -> (right: BitSet): BitSet =>
+  let size = max left.size right.size
+  let n = word_count size
+  let words = @array.generate n (func i =>
+    let a = if i < left.words.length then left.words[i] else 0u64
+    let b = if i < right.words.length then right.words[i] else 0u64
+    return a | b)
+  return $BitSet { size, words: mask_tail size words }
+
+/// Bitwise intersection (`left & right`); logical size is `min left.size right.size`.
+pub func intersection (left: BitSet) -> (right: BitSet): BitSet =>
+  let size = min left.size right.size
+  let n = word_count size
+  let words = @array.generate n (func i =>
+    let a = if i < left.words.length then left.words[i] else 0u64
+    let b = if i < right.words.length then right.words[i] else 0u64
+    return a & b)
+  return $BitSet { size, words: mask_tail size words }
+
+/// Bitwise difference (`left & ~right`); logical size is `left.size`.
+pub func difference (left: BitSet) -> (right: BitSet): BitSet =>
+  let size = left.size
+  let n = word_count size
+  let words = @array.generate n (func i =>
+    let a = if i < left.words.length then left.words[i] else 0u64
+    let b = if i < right.words.length then right.words[i] else 0u64
+    return a & (~b))
+  return $BitSet { size, words: mask_tail size words }
+
+/// Bitwise symmetric difference (`left ^ right`); logical size is `max left.size right.size`.
+pub func symmetric_difference (left: BitSet) -> (right: BitSet): BitSet =>
+  let size = max left.size right.size
+  let n = word_count size
+  let words = @array.generate n (func i =>
+    let a = if i < left.words.length then left.words[i] else 0u64
+    let b = if i < right.words.length then right.words[i] else 0u64
+    return a ^ b)
+  return $BitSet { size, words: mask_tail size words }
+
+/// Bitwise complement within `0..set.size`.
+pub func invert (set: BitSet): BitSet =>
+  let size = set.size
+  let n = word_count size
+  let words = @array.generate n (func i =>
+    let a = if i < set.words.length then set.words[i] else 0u64
+    return ~a)
+  return $BitSet { size, words: mask_tail size words }
+
+/// Borrowing cursor yielding set bit indices in ascending order in O(popcount) time.
+pub type BitSetCursor is opaque = {
+  words: &[U64],
+  word_idx: U32,
+  current: U64,
+  size: U32,
+}
+
+@[inline]
+pub func BitSet.iter (set: BitSet): BitSetCursor =>
+  let ws = &set.words[..]
+  let first = if ws.length > 0 then ws[0] else 0u64
+  return $BitSetCursor { words: ws, word_idx: 0, current: first, size: set.size }
+
+pub func ones (set: BitSet): BitSetCursor => BitSet.iter set
+
+pub func BitSetCursor.iter (cursor: BitSetCursor): BitSetCursor => cursor
+
+pub func BitSetCursor.next (cursor: BitSetCursor): Maybe (U32, BitSetCursor) =>
+  let $BitSetCursor { words, word_idx, current, size } = cursor
+  let idx = word_idx
+  let w = current
+  for ever:
+    if w != 0u64:
+      let bit = (idx << 6) + w.trailing_zeros
+      let rem = w & (w - 1u64)
+      if bit < size:
+        return $Just (bit, $BitSetCursor { words, word_idx: idx, current: rem, size })
+      return $Nothing
+    idx := self + 1
+    if idx >= words.length:
+      return $Nothing
+    w := words[idx]
+
+/// Collect all set bit indices in ascending order.
+pub func to_array (set: BitSet): #[U32] =>
+  let out: #[U32] = Array.with_capacity (count set)
+  for bit in set:
+    out := self.push bit
+  return out
+
+func bitset_eq (left: BitSet) -> (right: BitSet): Bool =>
+  if left.size != right.size:
+    return false
+  let n = word_count left.size
+  for i in 0..n:
+    let a = if i < left.words.length then left.words[i] else 0u64
+    let b = if i < right.words.length then right.words[i] else 0u64
+    if a != b:
+      return false
+  return true
+
+pub const BitSet.Eq: Eq BitSet = { eq: bitset_eq }
+pub func BitSet.eq (left: BitSet) -> (right: BitSet): Bool => bitset_eq left right
+pub func BitSet.ne (left: BitSet) -> (right: BitSet): Bool => not (bitset_eq left right)
+
+// Receiver methods for BitSet.
+@[inline]
+pub func BitSet.length (s: BitSet): U32 => s.size
+@[inline]
+pub func BitSet.count (s: BitSet): U32 => count s
+@[inline]
+pub func BitSet.is_empty (s: BitSet): Bool => is_empty s
+@[inline]
+pub func BitSet.contains (s: BitSet) -> (index: U32): Bool => contains s index
+@[inline]
+pub func BitSet.insert (s: own BitSet) -> (index: U32): BitSet => insert s index
+@[inline]
+pub func BitSet.remove (s: own BitSet) -> (index: U32): BitSet => remove s index
+@[inline]
+pub func BitSet.set (s: own BitSet) -> (index: U32) -> (value: Bool): BitSet => set s index value
+@[inline]
+pub func BitSet.toggle (s: own BitSet) -> (index: U32): BitSet => toggle s index
+@[inline]
+pub func BitSet.clear (s: own BitSet): BitSet => clear s
+@[inline]
+pub func BitSet.first_one (s: BitSet): Maybe U32 => first_one s
+pub func BitSet.union (s: BitSet) -> (other: BitSet): BitSet => union s other
+pub func BitSet.intersection (s: BitSet) -> (other: BitSet): BitSet => intersection s other
+pub func BitSet.difference (s: BitSet) -> (other: BitSet): BitSet => difference s other
+pub func BitSet.symmetric_difference (s: BitSet) -> (other: BitSet): BitSet => symmetric_difference s other
+pub func BitSet.invert (s: BitSet): BitSet => invert s
+pub func BitSet.to_array (s: BitSet): #[U32] => to_array s
+@[inline]
+pub func BitSet.view (s: BitSet): BitView => view s
 
 /// Borrow a bitset as an offsettable, read-only view.
 @[inline]
@@ -199,4 +401,29 @@ pub func BitGrid.intersect_count (left: BitGrid) -> (right: BitGrid): U32 =>
   let rem = pairs << 1
   if rem < n:
     total := self + (a[rem] & b[rem]).count_ones
+  return total
+
+pub func BitGrid.toggle (grid: own BitGrid) -> (row: U32) -> (col: U32): BitGrid =>
+  let $BitGrid { width, height, words_per_row, words } = grid
+  if row < height and col < width:
+    let idx = row * words_per_row + (col >> 6)
+    if idx < words.length:
+      words[idx] := words[idx] ^ (1u64 << (col & 63).to_u64)
+  return $BitGrid { width, height, words_per_row, words }
+
+pub func BitGrid.clear (grid: own BitGrid): BitGrid =>
+  let $BitGrid { width, height, words_per_row, words } = grid
+  for i in 0..words.length:
+    words[i] := 0u64
+  return $BitGrid { width, height, words_per_row, words }
+
+pub func BitGrid.union_count (left: BitGrid) -> (right: BitGrid): U32 =>
+  let a = left.words
+  let b = right.words
+  let n = max a.length b.length
+  let total = 0u32
+  for i in 0..n:
+    let wa = if i < a.length then a[i] else 0u64
+    let wb = if i < b.length then b[i] else 0u64
+    total := self + (wa | wb).count_ones
   return total

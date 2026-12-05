@@ -180,6 +180,28 @@ pub func pop_front (r: own Ring a): (Maybe a, Ring a) =>
   let next_head = (head + 1) & m
   return ($Just item, $Ring { buf, ring_mask, head: next_head, count: count - 1, fill })
 
+// Amortized O(1) push to front; doubles power-of-two capacity when full.
+pub func push_front (r: own Ring a) -> (value: a): Ring a =>
+  if is_full r:
+    r := grow_ring self
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if len == 0:
+    return @panic "empty ring backing"
+  let next_head = (head - 1) & (len - 1)
+  buf[next_head] := value
+  return $Ring { buf, ring_mask, head: next_head, count: count + 1, fill }
+
+pub func pop_back (r: own Ring a): (Maybe a, Ring a) =>
+  let $Ring { buf, ring_mask, head, count, fill } = r
+  let len = buf.length
+  if count == 0 or len == 0:
+    return ($Nothing, $Ring { buf, ring_mask, head, count, fill })
+  let m = len - 1
+  let tail = (head + count - 1) & m
+  let item = buf[tail]
+  return ($Just item, $Ring { buf, ring_mask, head, count: count - 1, fill })
+
 pub func clear (r: own Ring a): Ring a =>
   let $Ring { buf, ring_mask, head: _, count: _, fill } = r
   return $Ring { buf, ring_mask, head: 0, count: 0, fill }
@@ -206,3 +228,56 @@ pub func fold (r: Ring a) -> (init: b) -> (step: b -> a -> b): b =>
   for i in 0..count:
     acc := step self buf[(head + i) & m]
   return acc
+
+pub type RingCursor a is data = $RingCursor {
+  buf: &[a],
+  head: U32,
+  offset: U32,
+  count: U32,
+}
+
+@[inline]
+pub func Ring.iter (r: Ring a): RingCursor a =>
+  let $Ring { buf, head, count } = r
+  return $RingCursor { buf: &buf[..], head, offset: 0, count }
+
+@[inline]
+pub func RingCursor.iter (cursor: RingCursor a): RingCursor a => cursor
+
+@[inline]
+pub func RingCursor.next (cursor: RingCursor a): Maybe (a, RingCursor a) =>
+  if cursor.offset >= cursor.count or cursor.buf.length == 0:
+    return $Nothing
+  let slot = (cursor.head + cursor.offset) & (cursor.buf.length - 1)
+  return $Just (@copy cursor.buf[slot], $RingCursor { buf: cursor.buf, head: cursor.head, offset: cursor.offset + 1, count: cursor.count })
+
+// Receiver methods for Ring.
+@[inline]
+pub func Ring.length (r: Ring a): U32 => length r
+@[inline]
+pub func Ring.capacity (r: Ring a): U32 => capacity r
+@[inline]
+pub func Ring.mask_of (r: Ring a): U32 => mask_of r
+@[inline]
+pub func Ring.is_empty (r: Ring a): Bool => is_empty r
+@[inline]
+pub func Ring.is_full (r: Ring a): Bool => is_full r
+@[inline]
+pub func Ring.at_wrapped (r: Ring a) -> (raw_index: U32): a => at_wrapped r raw_index
+@[inline]
+pub func Ring.set_wrapped (r: own Ring a) -> (raw_index: U32) -> (value: a): Ring a => set_wrapped r raw_index value
+@[inline]
+pub func Ring.get (r: Ring a) -> (offset: U32): Maybe a => get r offset
+@[inline]
+pub func Ring.peek_front (r: Ring a): Maybe a => peek_front r
+@[inline]
+pub func Ring.peek_back (r: Ring a): Maybe a => peek_back r
+pub func Ring.push_overwrite (r: own Ring a) -> (value: a): Ring a => push_overwrite r value
+pub func Ring.push_back (r: own Ring a) -> (value: a): Ring a => push_back r value
+pub func Ring.push_front (r: own Ring a) -> (value: a): Ring a => push_front r value
+pub func Ring.pop_front (r: own Ring a): (Maybe a, Ring a) => pop_front r
+pub func Ring.pop_back (r: own Ring a): (Maybe a, Ring a) => pop_back r
+pub func Ring.clear (r: own Ring a): Ring a => clear r
+pub func Ring.to_array (r: Ring a): #[a] => to_array r
+@[inline]
+pub func Ring.fold (r: Ring a) -> (init: b) -> (step: b -> a -> b): b => fold r init step

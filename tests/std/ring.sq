@@ -71,6 +71,24 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
     hist := ring.set_wrapped self i (i * 3)
   use test.eq "wrapped slot 19" 57 (ring.at_wrapped hist 19)
   use test.eq "wrapped alias 3" 57 (ring.at_wrapped hist 3)
+
+  // Receiver methods, push_front, pop_back, Ring.iter
+  let r: ring.Ring U32 = ring.new 4 0
+  r := self.push_back 20
+  r := self.push_front 10
+  r := self.push_back 30
+  r := self.push_front 5
+  r := self.push_back 40
+  use test.eq "ring receiver len after grow" 5u32 r.length
+  let items = #[x | x <- r]
+  use test.eq "Ring.iter order" #[5u32, 10, 20, 30, 40] items
+  let (popped_b, r2) = (@copy r).pop_back
+  use test.eq "Ring.pop_back" ($Just 40u32) popped_b
+  let (popped_f, r3) = r2.pop_front
+  use test.eq "Ring.pop_front" ($Just 5u32) popped_f
+  use test.eq "Ring.to_array" #[10u32, 20, 30] r3.to_array
+  let r4 = r3.clear
+  use test.holds "Ring.clear" r4.is_empty
   return ()
 
 io test_pow2 (): test.Report => test.run pow2_proofs

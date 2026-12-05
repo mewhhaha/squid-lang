@@ -43,6 +43,26 @@ func deque_checks (): Unit ! { test.Test } =>
   use test.eq "deque for-loop iter" #[20u32, 40, 60, 80] iterated
   use test.eq "deque to_array" #[10u32, 20, 30, 40] small.to_array
   use test.eq "remaining len" 45u32 dq3.length
+
+  // Indexed get/at/set, extend, rotate, clear, reserve, Eq, FromIterator
+  let d = deque.from_array #[1u32, 2, 3, 4, 5]
+  use test.eq "deque.get 2" ($Just 3u32) (d.get 2)
+  use test.is_nothing "deque.get oob" (d.get 9)
+  use test.eq "deque.at 4" 5u32 (d.at 4)
+  d := self.set 2 30
+  use test.eq "deque.set" #[1u32, 2, 30, 4, 5] d.to_array
+  d := self.rotate_left 2
+  use test.eq "deque.rotate_left" #[30u32, 4, 5, 1, 2] d.to_array
+  d := self.rotate_right 1
+  use test.eq "deque.rotate_right" #[2u32, 30, 4, 5, 1] d.to_array
+  d := self.extend #[9u32, 8]
+  use test.eq "deque.extend" #[2u32, 30, 4, 5, 1, 9, 8] d.to_array
+  let d_same: deque.Deque U32 = collect #[2u32, 30, 4, 5, 1, 9, 8]
+  use test.holds "Deque.Eq + FromIterator" (d == d_same)
+  d := self.reserve 32
+  use test.eq "deque.reserve preserves data" #[2u32, 30, 4, 5, 1, 9, 8] d.to_array
+  d := self.clear
+  use test.holds "deque.clear" d.is_empty
   return ()
 
 io test_deque (): test.Report => test.run deque_checks

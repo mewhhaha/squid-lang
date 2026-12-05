@@ -1,4 +1,5 @@
 //! Linear-probing maps with backward-shift deletion.
+import { Default } from "./default"
 import { Eq, eq } from "./equality"
 import { Functor } from "./functor"
 import * as simd from "./simd"
@@ -421,6 +422,34 @@ pub func get_or (fallback: v) -> (key: k) -> (map: Map [k, v]): v where { Hash k
     $Just value => value
     $Nothing => fallback
 
+pub func get_or_else (fallback: Unit -> v ! {| e}) -> (key: k) -> (map: Map [k, v]): v ! {| e} where { Hash k, Eq k } =>
+  case get key map of
+    $Just value =>
+      return value
+    $Nothing =>
+      return use fallback ()
+
+pub func clear (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, mask, flat32, flat64 } = map
+  if buckets.length != 0:
+    for i in 0..buckets.length:
+      buckets[i] := $Empty
+    return $Map { buckets, count: 0, mask, has_zero: false, flat32, flat64 }
+  let $Flat32 { keys: k32, values: v32 } = flat32
+  for i in 0..k32.length:
+    k32[i] := 0u32
+  let $Flat64 { keys: k64, values: v64 } = flat64
+  for i in 0..k64.length:
+    k64[i] := 0u64
+  return $Map {
+    buckets,
+    count: 0,
+    mask,
+    has_zero: false,
+    flat32: $Flat32 { keys: k32, values: v32, zero: 0u32 },
+    flat64: $Flat64 { keys: k64, values: v64, zero: 0u64 },
+  }
+
 pub func keys (map: Map [k, v]): #[k] =>
   let pairs = entries map
   let out: #[k] = Array.with_capacity pairs.length
@@ -576,6 +605,117 @@ pub const Map.FromIterator: FromIterator [Map [k, v], cursor, (k, v)] where { Ha
   collect: collect_map,
 }
 
+/// Remove `key`, returning the updated map and the removed value if present.
+pub func remove_entry (key: k) -> (map: own Map [k, v]): (Map [k, v], Maybe v) where { Hash k, Eq k } =>
+  let found = get key map
+  case found of
+    $Just val =>
+      return (remove key map, $Just val)
+    $Nothing =>
+      return (map, $Nothing)
+
+/// Borrowing cursor over occupied `(key, value)` entries in unspecified order.
+pub type MapCursor [k, v] is opaque = {
+  buckets: &[Bucket [k, v]],
+  keys32: &[U32],
+  vals32: &[U32],
+  zero32: U32,
+  keys64: &[U64],
+  vals64: &[U64],
+  zero64: U64,
+  index: U32,
+  include_zero: Bool,
+}
+
+@[inline]
+pub func Map.iter (m: Map [k, v]): MapCursor [k, v] =>
+  let $Map { buckets, has_zero, flat32, flat64 } = m
+  let $Flat32 { keys: k32, values: v32, zero: z32 } = flat32
+  let $Flat64 { keys: k64, values: v64, zero: z64 } = flat64
+  return $MapCursor {
+    buckets: &buckets[..],
+    keys32: &k32[..],
+    vals32: &v32[..],
+    zero32: z32,
+    keys64: &k64[..],
+    vals64: &v64[..],
+    zero64: z64,
+    index: 0,
+    include_zero: has_zero,
+  }
+
+pub func MapCursor.iter (cursor: MapCursor [k, v]): MapCursor [k, v] => cursor
+
+@[inline]
+pub func MapCursor.next (cursor: MapCursor [k, v]): Maybe ((k, v), MapCursor [k, v]) =>
+  let $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero } = cursor
+  let key_type = :(func (value: k) => return value)
+  let value_type = :(func (value: v) => return value)
+  #if key_type == :word32 and value_type == :word32:
+    if buckets.length == 0:
+      if include_zero:
+        return $Just ((@flat.scalar 0u32, @flat.scalar zero32), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero: false })
+      for i in index..keys32.length:
+        let key = keys32[i]
+        if key != 0u32:
+          return $Just ((@flat.scalar key, @flat.scalar vals32[i]), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index: i + 1, include_zero: false })
+      return $Nothing
+  #if key_type == :word64 and value_type == :word64:
+    if buckets.length == 0:
+      if include_zero:
+        return $Just ((@flat.scalar 0u64, @flat.scalar zero64), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index, include_zero: false })
+      for i in index..keys64.length:
+        let key = keys64[i]
+        if key != 0u64:
+          return $Just ((@flat.scalar key, @flat.scalar vals64[i]), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index: i + 1, include_zero: false })
+      return $Nothing
+  for i in index..buckets.length:
+    if let $Occupied { key, value } = buckets.at i:
+      return $Just ((@copy key, @copy value), $MapCursor { buckets, keys32, vals32, zero32, keys64, vals64, zero64, index: i + 1, include_zero })
+  return $Nothing
+
+/// Insert every entry from `source` into `destination`, overwriting existing keys.
+pub func extend (destination: own Map [k, v]) -> (source: Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  let out = destination
+  for (k, v) in source:
+    out := insert k v self
+  return out
+
+/// Return a new map containing all entries from `left` and `right` (`right` wins on conflict).
+pub func merge (left: Map [k, v]) -> (right: Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  let out: Map [k, v] = with_capacity (left.count + right.count)
+  out := extend self left
+  return extend out right
+
+/// Return a map containing only entries satisfying `keep key value`.
+pub func filter (keep: k -> v -> Bool) -> (map: Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  let out: Map [k, v] = empty ()
+  for (k, v) in map:
+    if keep k v:
+      out := insert k v self
+  return out
+
+/// Retain only entries satisfying `keep key value`.
+pub func retain (keep: k -> v -> Bool) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  return filter keep map
+
+func map_eq (left: Map [k, v]) -> (right: Map [k, v]): Bool where { Hash k, Eq k, Eq v } =>
+  if left.count != right.count:
+    return false
+  for (k, v) in left:
+    case get k right of
+      $Just rv =>
+        if not (eq v rv):
+          return false
+      $Nothing =>
+        return false
+  return true
+
+pub const Map.Eq: Eq (Map [k, v]) where { Hash k, Eq k, Eq v } = { eq: map_eq }
+pub func Map.eq (left: Map [k, v]) -> (right: Map [k, v]): Bool where { Hash k, Eq k, Eq v } => map_eq left right
+pub func Map.ne (left: Map [k, v]) -> (right: Map [k, v]): Bool where { Hash k, Eq k, Eq v } => not (map_eq left right)
+pub const Map.Default: Default (Map [k, v]) = { default: empty }
+
 // Receiver methods for dot-call ergonomics (`m.get k`, `m.insert k v`, etc.).
 @[inline]
 pub func Map.length (m: Map [k, v]): U32 => m.count
@@ -586,6 +726,8 @@ pub func Map.get (m: Map [k, v]) -> (key: k): Maybe v where { Hash k, Eq k } => 
 @[inline]
 pub func Map.get_or (m: Map [k, v]) -> (key: k) -> (fallback: v): v where { Hash k, Eq k } => get_or fallback key m
 @[inline]
+pub func Map.get_or_else (m: Map [k, v]) -> (key: k) -> (fallback: Unit -> v ! {| e}): v ! {| e} where { Hash k, Eq k } => get_or_else fallback key m
+@[inline]
 pub func Map.contains (m: Map [k, v]) -> (key: k): Bool where { Hash k, Eq k } => contains key m
 @[inline]
 pub func Map.insert (m: own Map [k, v]) -> (key: k) -> (value: v): Map [k, v] where { Hash k, Eq k } => insert key value m
@@ -593,6 +735,14 @@ pub func Map.insert (m: own Map [k, v]) -> (key: k) -> (value: v): Map [k, v] wh
 pub func Map.upsert (m: own Map [k, v]) -> (key: k) -> (initial: v) -> (update: v -> v): Map [k, v] where { Hash k, Eq k } => upsert key initial update m
 @[inline]
 pub func Map.remove (m: own Map [k, v]) -> (key: k): Map [k, v] where { Hash k, Eq k } => remove key m
+@[inline]
+pub func Map.remove_entry (m: own Map [k, v]) -> (key: k): (Map [k, v], Maybe v) where { Hash k, Eq k } => remove_entry key m
+@[inline]
+pub func Map.clear (m: own Map [k, v]): Map [k, v] => clear m
+pub func Map.extend (m: own Map [k, v]) -> (source: Map [k, v]): Map [k, v] where { Hash k, Eq k } => extend m source
+pub func Map.filter (m: Map [k, v]) -> (keep: k -> v -> Bool): Map [k, v] where { Hash k, Eq k } => filter keep m
+pub func Map.retain (m: own Map [k, v]) -> (keep: k -> v -> Bool): Map [k, v] where { Hash k, Eq k } => retain keep m
+pub func Map.map_values (m: Map [k, a]) -> (transform: a -> b): Map [k, b] => map_values transform m
 pub func Map.entries (m: Map [k, v]): #[(k, v)] => entries m
 pub func Map.keys (m: Map [k, v]): #[k] => keys m
 pub func Map.values (m: Map [k, v]): #[v] => values m
@@ -610,7 +760,15 @@ pub func u32_with_capacity (min_entries: U32): U32Map =>
     zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
+pub func u32_empty (): U32Map => u32_with_capacity 0
 pub func u32_length (map: U32Map): U32 => map.count
+pub func u32_is_empty (map: U32Map): Bool => map.count == 0
+
+pub func u32_clear (map: own U32Map): U32Map =>
+  let $U32Map { keys, values, mask } = map
+  for i in 0..keys.length:
+    keys[i] := 0u32
+  return $U32Map { keys, values, zero: 0u32, has_zero: false, count: 0, mask }
 
 func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
   let idx = hash_u32 key & mask
@@ -737,6 +895,52 @@ pub func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
     count := self - 1
   return $U32Map { keys, values, zero, has_zero, count, mask }
 
+pub type U32MapCursor is opaque = {
+  keys: &[U32],
+  values: &[U32],
+  zero: U32,
+  index: U32,
+  include_zero: Bool,
+}
+
+pub func U32Map.iter (map: U32Map): U32MapCursor =>
+  let $U32Map { keys, values, zero, has_zero } = map
+  return $U32MapCursor { keys: &keys[..], values: &values[..], zero, index: 0, include_zero: has_zero }
+
+pub func U32MapCursor.iter (cursor: U32MapCursor): U32MapCursor => cursor
+
+pub func U32MapCursor.next (cursor: U32MapCursor): Maybe ((U32, U32), U32MapCursor) =>
+  let $U32MapCursor { keys, values, zero, index, include_zero } = cursor
+  if include_zero:
+    return $Just ((0u32, zero), $U32MapCursor { keys, values, zero, index, include_zero: false })
+  for i in index..keys.length:
+    let k = keys[i]
+    if k != 0u32:
+      return $Just ((k, values[i]), $U32MapCursor { keys, values, zero, index: i + 1, include_zero: false })
+  return $Nothing
+
+pub const U32Map.Default: Default U32Map = { default: u32_empty }
+
+@[inline]
+pub func U32Map.length (m: U32Map): U32 => m.count
+@[inline]
+pub func U32Map.is_empty (m: U32Map): Bool => m.count == 0
+@[inline]
+pub func U32Map.contains (m: U32Map) -> (key: U32): Bool => u32_contains key m
+@[inline]
+pub func U32Map.get (m: U32Map) -> (key: U32): Maybe U32 => u32_get key m
+@[inline]
+pub func U32Map.insert (m: own U32Map) -> (key: U32) -> (value: U32): U32Map => u32_insert key value m
+@[inline]
+pub func U32Map.upsert (m: own U32Map) -> (key: U32) -> (initial: U32) -> (update: U32 -> U32): U32Map => u32_upsert key initial update m
+@[inline]
+pub func U32Map.insert_new (m: own U32Map) -> (key: U32) -> (value: U32): (U32Map, Bool) => u32_insert_new key value m
+@[inline]
+pub func U32Map.remove (m: own U32Map) -> (key: U32): U32Map => u32_remove key m
+@[inline]
+pub func U32Map.clear (m: own U32Map): U32Map => u32_clear m
+pub func U32Map.entries (m: U32Map): #[(U32, U32)] => u32_entries m
+
 // Zero is the empty key marker. Its own binding lives in the map header.
 pub type U64Map is data = $U64Map {
   keys: #[U64], values: #[U64], zero: U64, has_zero: Bool, count: U32, mask: U32,
@@ -750,7 +954,15 @@ pub func u64_with_capacity (min_entries: U32): U64Map =>
     zero: z, has_zero: false, count: 0, mask: cap - 1,
   }
 
+pub func u64_empty (): U64Map => u64_with_capacity 0
 pub func u64_length (map: U64Map): U32 => map.count
+pub func u64_is_empty (map: U64Map): Bool => map.count == 0
+
+pub func u64_clear (map: own U64Map): U64Map =>
+  let $U64Map { keys, values, mask } = map
+  for i in 0..keys.length:
+    keys[i] := 0u64
+  return $U64Map { keys, values, zero: 0u64, has_zero: false, count: 0, mask }
 
 // Homes within a linear run are ordered in circular bucket order. When
 // the resident has travelled less far, the search key belongs before it.
@@ -784,6 +996,12 @@ func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -> (keys:
     carried_key := old
     pos := (self + 1) & mask
 
+pub func u64_contains (key: U64) -> (map: U64Map): Bool =>
+  if @u64.eq key 0:
+    return map.has_zero
+  let idx = u64_slot map.keys map.mask key
+  return @u64.eq map.keys[idx] key
+
 pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   if @u64.eq key 0:
     return if map.has_zero then $Just map.zero else $Nothing
@@ -792,7 +1010,7 @@ pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   return if @u64.eq keys[idx] key then $Just values[idx] else $Nothing
 
 @[inline]
-func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map: own U64Map): U64Map =>
+pub func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
   if @u64.eq key 0:
     let total = if has_zero then count else count + 1
@@ -826,6 +1044,40 @@ func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map: ow
 pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
   return u64_upsert key value (always value) map
 
+/// Insert `key`/`value` if absent; returns `(map, true)` when newly inserted and `(map, false)` if already present.
+@[inline]
+pub func u64_insert_new (key: U64) -> (value: U64) -> (map: own U64Map): (U64Map, Bool) =>
+  let $U64Map { keys, values, zero, has_zero, count, mask } = map
+  if @u64.eq key 0:
+    if has_zero:
+      return ($U64Map { keys, values, zero, has_zero, count, mask }, false)
+    return ($U64Map { keys, values, zero: value, has_zero: true, count: count + 1, mask }, true)
+  let idx = u64_slot keys mask key
+  if @u64.eq keys[idx] key:
+    return ($U64Map { keys, values, zero, has_zero, count, mask }, false)
+  if count >= max_entries (mask + 1):
+    let cap = (mask + 1) * 2
+    let z: U64 = 0
+    let dst_keys = @array.fill cap z
+    let dst_values = @array.fill cap z
+    mask := cap - 1
+    for i in 0..keys.length:
+      let k = keys[i]
+      if k != 0:
+        let slot = u64_slot dst_keys mask k
+        let (dk, dv) = u64_place slot mask k values[i] dst_keys dst_values
+        dst_keys := dk
+        dst_values := dv
+    keys := dst_keys
+    values := dst_values
+    idx := u64_slot keys mask key
+  let (ks, vs) = u64_place idx mask key value keys values
+  return ($U64Map { keys: ks, values: vs, zero, has_zero, count: count + 1, mask }, true)
+
+/// Return occupied entries in unspecified order, including the zero key.
+pub func u64_entries (map: U64Map): #[(U64, U64)] =>
+  return flat_entries map.keys map.values map.zero map.has_zero 0u64 map.count
+
 pub func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
   if @u64.eq key 0:
@@ -846,3 +1098,49 @@ pub func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
     keys[hole] := 0
     count := self - 1
   return $U64Map { keys, values, zero, has_zero, count, mask }
+
+pub type U64MapCursor is opaque = {
+  keys: &[U64],
+  values: &[U64],
+  zero: U64,
+  index: U32,
+  include_zero: Bool,
+}
+
+pub func U64Map.iter (map: U64Map): U64MapCursor =>
+  let $U64Map { keys, values, zero, has_zero } = map
+  return $U64MapCursor { keys: &keys[..], values: &values[..], zero, index: 0, include_zero: has_zero }
+
+pub func U64MapCursor.iter (cursor: U64MapCursor): U64MapCursor => cursor
+
+pub func U64MapCursor.next (cursor: U64MapCursor): Maybe ((U64, U64), U64MapCursor) =>
+  let $U64MapCursor { keys, values, zero, index, include_zero } = cursor
+  if include_zero:
+    return $Just ((0u64, zero), $U64MapCursor { keys, values, zero, index, include_zero: false })
+  for i in index..keys.length:
+    let k = keys[i]
+    if k != 0u64:
+      return $Just ((k, values[i]), $U64MapCursor { keys, values, zero, index: i + 1, include_zero: false })
+  return $Nothing
+
+pub const U64Map.Default: Default U64Map = { default: u64_empty }
+
+@[inline]
+pub func U64Map.length (m: U64Map): U32 => m.count
+@[inline]
+pub func U64Map.is_empty (m: U64Map): Bool => m.count == 0
+@[inline]
+pub func U64Map.contains (m: U64Map) -> (key: U64): Bool => u64_contains key m
+@[inline]
+pub func U64Map.get (m: U64Map) -> (key: U64): Maybe U64 => u64_get key m
+@[inline]
+pub func U64Map.insert (m: own U64Map) -> (key: U64) -> (value: U64): U64Map => u64_insert key value m
+@[inline]
+pub func U64Map.upsert (m: own U64Map) -> (key: U64) -> (initial: U64) -> (update: U64 -> U64): U64Map => u64_upsert key initial update m
+@[inline]
+pub func U64Map.insert_new (m: own U64Map) -> (key: U64) -> (value: U64): (U64Map, Bool) => u64_insert_new key value m
+@[inline]
+pub func U64Map.remove (m: own U64Map) -> (key: U64): U64Map => u64_remove key m
+@[inline]
+pub func U64Map.clear (m: own U64Map): U64Map => u64_clear m
+pub func U64Map.entries (m: U64Map): #[(U64, U64)] => u64_entries m

@@ -42,6 +42,35 @@ func heap_checks (): Unit ! { test.Test } =>
     labels := self.push label
   use test.eq "pq prios order" #[10u32, 20, 30] prios
   use test.eq "pq labels order" #["high", "mid", "low"] labels
+
+  // push_pop, replace, merge, clear, iter, FromIterator, pq_from_array, MaxPriorityQueue
+  let h = heap.min_from_array #[10u32, 20, 30]
+  let (h, pp1) = h.push_pop 5u32
+  use test.eq "min_push_pop smaller" 5u32 pp1
+  let (h, pp2) = h.push_pop 25u32
+  use test.eq "min_push_pop larger" 10u32 pp2
+  let (h, rep) = h.replace 15u32
+  use test.eq "min_replace" ($Just 20u32) rep
+  let h_merged = h.merge (heap.min_from_array #[1u32, 50])
+  let hsum = 0u32
+  for x in h_merged:
+    hsum := self + x
+  use test.eq "MinHeap.iter sum" 121u32 hsum
+  use test.eq "MinHeap.merge sorted" #[1u32, 15, 25, 30, 50] (@copy h_merged).into_sorted_array
+  let h_col: heap.MinHeap U32 = collect #[4u32, 2, 9]
+  use test.eq "MinHeap.FromIterator" #[2u32, 4, 9] h_col.into_sorted_array
+  let h_clr = (heap.min_from_array #[1u32, 2]).clear
+  use test.holds "MinHeap.clear" h_clr.is_empty
+
+  let mpq = heap.max_pq_from_array #[(10u32, "low"), (30u32, "high"), (20u32, "mid")]
+  use test.eq "MaxPQ.peek" ($Just (30u32, "high")) mpq.peek
+  let mpq1 = (@copy mpq).merge (heap.max_pq_from_array #[(40u32, "top")])
+  let (mpq2, top) = mpq1.pop
+  use test.eq "MaxPQ.pop" ($Just (40u32, "top")) top
+  let (mpq3, next_top) = mpq2.pop
+  use test.eq "MaxPQ.pop 2" ($Just (30u32, "high")) next_top
+  let mpq4 = mpq3.clear
+  use test.holds "MaxPQ.clear" mpq4.is_empty
   return ()
 
 io test_heap (): test.Report => test.run heap_checks

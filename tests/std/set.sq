@@ -116,3 +116,42 @@ test "insert_new and Set receiver methods":
   use test.holds "u32_insert_new first" u1
   use test.holds_not "u32_insert_new dup" u2
   use test.eq "u32_length" 1u32 (set.u32_length u)
+
+@[test.suite]
+test "Set clear/retain/from_view, U32Set algebra, and U64Set":
+  let s = set.from_view #[1u32, 2, 3, 4, 5]
+  let evens = s.filter (func x => (x & 1u32) == 0u32)
+  use test.eq "Set.filter len" 2u32 evens.length
+  use test.holds "Set.is_subset" (evens.is_subset s)
+  use test.holds "Set.is_superset" (s.is_superset evens)
+  let odd = s.retain (func x => (x & 1u32) == 1u32)
+  use test.holds "Set.is_disjoint" (evens.is_disjoint odd)
+  use test.eq "Set.symmetric_difference len" 5u32 (evens.symmetric_difference odd).length
+  let cleared = odd.clear
+  use test.holds "Set.clear" cleared.is_empty
+
+  let u1 = set.u32_from_array #[0u32, 1, 2, 3]
+  let u2 = set.u32_from_array #[2u32, 3, 4]
+  use test.eq "U32Set.union len" 5u32 (u1.union u2).length
+  use test.eq "U32Set.intersection len" 2u32 (u1.intersection u2).length
+  use test.eq "U32Set.difference len" 2u32 (u1.difference u2).length
+  use test.eq "U32Set.sym_diff len" 3u32 (u1.symmetric_difference u2).length
+  use test.holds "U32Set.Eq" (u1.intersection u2 == set.u32_from_array #[3u32, 2])
+  let u_clr = u1.clear
+  use test.holds "U32Set.clear" u_clr.is_empty
+
+  let w1 = set.u64_from_array #[0u64, 10000000000u64, 42u64]
+  let w2 = set.u64_from_array #[42u64, 99u64]
+  use test.eq "U64Set.length" 3u32 w1.length
+  use test.holds "U64Set.contains 0" (w1.contains 0u64)
+  use test.holds "U64Set.contains big" (w1.contains 10000000000u64)
+  use test.eq "U64Set.union len" 4u32 (w1.union w2).length
+  use test.eq "U64Set.intersection len" 1u32 (w1.intersection w2).length
+  use test.eq "U64Set.difference len" 2u32 (w1.difference w2).length
+  use test.holds "U64Set.is_subset" ((w1.intersection w2).is_subset w1)
+  let sum64 = 0u64
+  for x in w1:
+    sum64 := self + x
+  use test.eq "U64Set.iter sum" 10000000042u64 sum64
+  let w1_clr = (@copy w1).clear
+  use test.holds "U64Set.clear" w1_clr.is_empty

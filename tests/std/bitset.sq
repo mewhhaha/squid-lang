@@ -47,6 +47,40 @@ func shifted_intersections (): Unit ! { test.Test } =>
   let g3 = g1.set 0 0 false
   use test.eq "bitgrid after clear" 39 (g3.count)
   use test.holds_not "bitgrid cleared (0,0)" (g3.get 0 0)
+  let g4 = g3.toggle 0 0
+  use test.holds "bitgrid toggle" (g4.get 0 0)
+  use test.eq "bitgrid union_count" 60u32 (bitset.BitGrid.union_count g4 g2)
+  use test.eq "bitgrid clear" 0u32 (g4.clear).count
+
+  // BitSet single-bit mutation, set algebra, cursor iteration, Eq
+  let a = bitset.empty 70
+  use test.holds "BitSet.is_empty" a.is_empty
+  use test.is_nothing "BitSet.first_one empty" a.first_one
+  a := self.insert 3
+  a := self.insert 64
+  a := self.insert 69
+  use test.eq "BitSet.count" 3u32 a.count
+  use test.eq "BitSet.first_one" ($Just 3u32) a.first_one
+  use test.eq "BitSet.to_array" #[3u32, 64, 69] a.to_array
+  let iterated: #[U32] = #[]
+  for bit in a:
+    iterated := self.push bit
+  use test.eq "BitSet.iter" #[3u32, 64, 69] iterated
+  let b = (bitset.empty 70).insert 64
+  b := self.insert 10
+  use test.eq "BitSet.union" #[3u32, 10, 64, 69] (a.union b).to_array
+  use test.eq "BitSet.intersection" #[64u32] (a.intersection b).to_array
+  use test.eq "BitSet.difference" #[3u32, 69] (a.difference b).to_array
+  use test.eq "BitSet.symmetric_difference" #[3u32, 10, 69] (a.symmetric_difference b).to_array
+  let small = (bitset.empty 5).insert 1
+  small := self.insert 3
+  use test.eq "BitSet.invert" #[0u32, 2, 4] small.invert.to_array
+  use test.holds "BitSet.Eq double invert" (small == small.invert.invert)
+  small := self.toggle 1
+  small := self.remove 3
+  use test.holds "BitSet empty after remove" small.is_empty
+  a := self.clear
+  use test.holds "BitSet.clear" a.is_empty
   return ()
 
 io test_shifted_intersections (): test.Report => test.run shifted_intersections

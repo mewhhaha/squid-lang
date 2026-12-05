@@ -5,7 +5,48 @@
 // hole-free dense slice with zero dead-slot branches, while `alloc`, `get`,
 // `set`, `update`, and `remove` run in O(1) with generation-checked handles.
 
+import { Default } from "./default"
+import { Eq } from "./equality"
+import { Hash } from "./hash"
+import { Ord } from "./ord"
+import * as ord from "./ord"
+import { Format } from "./text"
+import * as text from "./text"
+
 pub type Handle a is data = $Handle { slot: U32, gen: U32 }
+
+func handle_eq (left: Handle a) -> (right: Handle a): Bool =>
+  left.slot == right.slot and left.gen == right.gen
+
+func handle_hash (h: Handle a): U64 =>
+  Hash.hash (h.slot.to_u64 | (h.gen.to_u64 << 32u64))
+
+func handle_cmp (left: Handle a) -> (right: Handle a): ord.Ordering =>
+  if left.slot < right.slot:
+    return $ord.Less
+  if left.slot > right.slot:
+    return $ord.Greater
+  if left.gen < right.gen:
+    return $ord.Less
+  if left.gen > right.gen:
+    return $ord.Greater
+  return $ord.Equal
+
+func handle_format (h: Handle a): Text =>
+  let b = text.builder ()
+  b := text.append "Handle(" self
+  b := text.append (text.from_u32 h.slot) self
+  b := text.append ":" self
+  b := text.append (text.from_u32 h.gen) self
+  b := text.append ")" self
+  return text.finish b
+
+pub const Handle.Eq: Eq (Handle a) = { eq: handle_eq }
+pub func Handle.eq (left: Handle a) -> (right: Handle a): Bool => handle_eq left right
+pub func Handle.ne (left: Handle a) -> (right: Handle a): Bool => not (handle_eq left right)
+pub const Handle.Hash: Hash (Handle a) = { hash: handle_hash }
+pub const Handle.Ord: Ord (Handle a) = { cmp: handle_cmp }
+pub const Handle.Format: Format (Handle a) = { format: handle_format }
 
 // `sparse_dense[slot]` stores `dense_idx + 1` when live, or `0` when free.
 pub type Pool a is data = $Pool {
@@ -194,3 +235,116 @@ pub func live_handles (p: Pool a): #[Handle a] =>
     if slot < gens.length:
       out := Array.push self ($Handle { slot, gen: gens[slot] })
   return out
+
+/// Remove and return the value associated with `h`, or `$Nothing` if stale/missing.
+pub func remove_value (p: own Pool a) -> (h: Handle a): (Maybe a, Pool a) =>
+  let $Pool { values, dense_slot, sparse_dense, gens, free } = p
+  let $Handle { slot, gen } = h
+  if slot >= sparse_dense.length or slot >= gens.length:
+    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+  let encoded = sparse_dense[slot]
+  if encoded == 0 or gens[slot] != gen:
+    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+  let dense_idx = encoded - 1
+  if dense_idx >= values.length or dense_idx >= dense_slot.length:
+    return ($Nothing, $Pool { values, dense_slot, sparse_dense, gens, free })
+  let last_idx = values.length - 1
+  let removed = @copy values[dense_idx]
+  let (next_vals, last_val) = Array.pop values
+  values := next_vals
+  let (next_dslots, last_slot) = Array.pop dense_slot
+  dense_slot := next_dslots
+  if dense_idx < last_idx and dense_idx < values.length and dense_idx < dense_slot.length:
+    values[dense_idx] := last_val
+    dense_slot[dense_idx] := last_slot
+    if last_slot < sparse_dense.length:
+      sparse_dense[last_slot] := dense_idx + 1
+  sparse_dense[slot] := 0
+  let next_gen = gen + 1
+  gens[slot] := if next_gen == 0 then 1 else next_gen
+  free := Array.push self slot
+  return ($Just removed, $Pool { values, dense_slot, sparse_dense, gens, free })
+
+/// Remove all live elements, bumping generations so all previously issued handles become invalid.
+pub func clear (p: own Pool a): Pool a =>
+  let $Pool { values: _, dense_slot, sparse_dense, gens, free } = p
+  for i in 0..dense_slot.length:
+    let slot = dense_slot[i]
+    if slot < sparse_dense.length and slot < gens.length:
+      sparse_dense[slot] := 0
+      let next_gen = gens[slot] + 1
+      gens[slot] := if next_gen == 0 then 1 else next_gen
+      free := Array.push self slot
+  return $Pool { values: #[], dense_slot: #[], sparse_dense, gens, free }
+
+/// Retain only live entries for which `keep handle value` returns `true`.
+pub func retain (p: own Pool a) -> (keep: Handle a -> a -> Bool): Pool a =>
+  let cur = p
+  let i = cur.values.length
+  for ever:
+    if i == 0:
+      return cur
+    i := self - 1
+    if i < cur.values.length and i < cur.dense_slot.length:
+      let slot = cur.dense_slot[i]
+      if slot < cur.gens.length:
+        let h = $Handle { slot, gen: cur.gens[slot] }
+        if not (keep h cur.values[i]):
+          let (_, next) = remove cur h
+          cur := next
+
+pub type PoolCursor a is data = $PoolCursor {
+  values: &[a],
+  dense_slot: &[U32],
+  gens: &[U32],
+  index: U32,
+}
+
+@[inline]
+pub func Pool.iter (p: Pool a): PoolCursor a =>
+  let $Pool { values, dense_slot, gens } = p
+  return $PoolCursor { values: &values[..], dense_slot: &dense_slot[..], gens: &gens[..], index: 0 }
+
+@[inline]
+pub func PoolCursor.iter (cursor: PoolCursor a): PoolCursor a => cursor
+
+@[inline]
+pub func PoolCursor.next (cursor: PoolCursor a): Maybe ((Handle a, a), PoolCursor a) =>
+  if cursor.index >= cursor.values.length or cursor.index >= cursor.dense_slot.length:
+    return $Nothing
+  let slot = cursor.dense_slot[cursor.index]
+  if slot >= cursor.gens.length:
+    return $Nothing
+  let h = $Handle { slot, gen: cursor.gens[slot] }
+  let val = @copy cursor.values[cursor.index]
+  return $Just ((h, val), $PoolCursor { values: cursor.values, dense_slot: cursor.dense_slot, gens: cursor.gens, index: cursor.index + 1 })
+
+pub const Pool.Default: Default (Pool a) = { default: new }
+
+// Receiver methods for Pool.
+@[inline]
+pub func Pool.length (p: Pool a): U32 => length p
+@[inline]
+pub func Pool.slot_count (p: Pool a): U32 => slot_count p
+@[inline]
+pub func Pool.is_empty (p: Pool a): Bool => is_empty p
+@[inline]
+pub func Pool.is_alive (p: Pool a) -> (h: Handle a): Bool => is_alive p h
+pub func Pool.alloc (p: own Pool a) -> (value: a): (Handle a, Pool a) => alloc p value
+@[inline]
+pub func Pool.get (p: Pool a) -> (h: Handle a): Maybe a => get p h
+pub func Pool.set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a => set p h value
+@[inline]
+pub func Pool.update (p: own Pool a) -> (h: Handle a) -> (f: a -> a): Pool a => update p h f
+pub func Pool.remove (p: own Pool a) -> (h: Handle a): (Bool, Pool a) => remove p h
+pub func Pool.remove_value (p: own Pool a) -> (h: Handle a): (Maybe a, Pool a) => remove_value p h
+pub func Pool.clear (p: own Pool a): Pool a => clear p
+pub func Pool.retain (p: own Pool a) -> (keep: Handle a -> a -> Bool): Pool a => retain p keep
+@[inline]
+pub func Pool.map_in_place (p: own Pool a) -> (f: a -> a): Pool a => map_in_place p f
+@[inline]
+pub func Pool.fold_live (p: Pool a) -> (init: b) -> (step: b -> Handle a -> a -> b): b => fold_live p init step
+@[inline]
+pub func Pool.values_view (p: Pool a): &[a] => values_view p
+pub func Pool.to_packed (p: Pool a): %[a] => to_packed p
+pub func Pool.live_handles (p: Pool a): #[Handle a] => live_handles p

@@ -233,6 +233,80 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   use test.eq "Array.swap" #[4u32, 2, 3, 1] arr
   arr := self.reverse
   use test.eq "Array.reverse" #[1u32, 3, 2, 4] arr
+
+  // Map.iter across bucket, flat32, and flat64 storage
+  let bm: map.Map [String, U32] = map.from_entries #[("a", 1u32), ("b", 2), ("c", 3)]
+  let bsum = 0u32
+  for (_, v) in bm:
+    bsum := self + v
+  use test.eq "bucket Map.iter sum" 6u32 bsum
+
+  let f32: map.Map [U32, U32] = map.empty ()
+  f32 := self.insert 0u32 10
+  f32 := self.insert 5u32 20
+  f32 := self.insert 9u32 30
+  let s32 = 0u32
+  for (k, v) in f32:
+    s32 := self + k + v
+  use test.eq "flat32 Map.iter" 74u32 s32
+
+  let f64: map.Map [U64, U64] = map.empty ()
+  f64 := self.insert 0u64 100
+  f64 := self.insert 2u64 200
+  let s64 = 0u64
+  for (k, v) in f64:
+    s64 := self + k + v
+  use test.eq "flat64 Map.iter" 302u64 s64
+
+  // clear, retain, filter, extend, merge, remove_entry, get_or_else, Eq
+  let m1 = map.from_entries #[("x", 1u32), ("y", 2), ("z", 3)]
+  let m2 = map.from_entries #[("z", 3u32), ("y", 2), ("x", 1)]
+  use test.holds "Map.Eq equal" (m1 == m2)
+  let (m1b, removed_y) = (@copy m1).remove_entry "y"
+  use test.eq "remove_entry hit" ($Just 2u32) removed_y
+  let (m1c, removed_miss) = m1b.remove_entry "missing"
+  use test.is_nothing "remove_entry miss" removed_miss
+  use test.eq "get_or_else hit" 1u32 (m1c.get_or_else "x" (func () => 99u32))
+  use test.eq "get_or_else miss" 99u32 (m1c.get_or_else "y" (func () => 99u32))
+  let m_ext = m1c.extend (map.from_entries #[("w", 4u32), ("x", 10)])
+  use test.eq "extend overwrite" ($Just 10u32) (m_ext.get "x")
+  use test.eq "extend new" ($Just 4u32) (m_ext.get "w")
+  let m_ret = m_ext.retain (func _ -> v => v >= 4u32)
+  use test.eq "retain len" 2u32 m_ret.length
+  let m_clr = m_ret.clear
+  use test.holds "clear empty" m_clr.is_empty
+
+  // U32Map & U64Map receiver methods, iter, insert_new, upsert, clear
+  let u32m = map.u32_empty ()
+  use test.holds "U32Map.is_empty" u32m.is_empty
+  u32m := self.insert 0u32 7
+  u32m := self.upsert 3u32 10 (func old => old + 5)
+  u32m := self.upsert 3u32 10 (func old => old + 5)
+  let u32_sum = 0u32
+  for (_, v) in u32m:
+    u32_sum := self + v
+  use test.eq "U32Map.iter sum" 22u32 u32_sum
+  let u32m_clr = (@copy u32m).clear
+  use test.holds "U32Map.clear" u32m_clr.is_empty
+
+  let u64m = map.u64_empty ()
+  use test.holds "U64Map.is_empty" u64m.is_empty
+  let (u64m, ins1) = u64m.insert_new 0u64 11
+  let (u64m, ins2) = u64m.insert_new 0u64 22
+  use test.holds "U64Map.insert_new zero first" ins1
+  use test.holds_not "U64Map.insert_new zero dup" ins2
+  let (u64m, ins3) = u64m.insert_new 99u64 33
+  use test.holds "U64Map.insert_new nonzero" ins3
+  use test.holds "U64Map.contains" (u64m.contains 99u64)
+  u64m := self.upsert 99u64 0 (func old => old + 7)
+  use test.eq "U64Map.upsert" ($Just 40u64) (u64m.get 99u64)
+  let u64_sum = 0u64
+  for (_, v) in u64m:
+    u64_sum := self + v
+  use test.eq "U64Map.iter sum" 51u64 u64_sum
+  use test.eq "U64Map.entries len" 2u32 u64m.entries.length
+  let u64m_clr = (@copy u64m).clear
+  use test.holds "U64Map.clear" u64m_clr.is_empty
   return ()
 
 io test_ergonomics (): test.Report => test.run ergonomics_checks

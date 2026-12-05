@@ -1,4 +1,5 @@
 import { Eq } from "./equality"
+import { Ord } from "./ord"
 import { Format } from "./text"
 import * as text from "./text"
 import * as simd from "./simd"
@@ -185,4 +186,200 @@ pub func is_err (label: Text) -> (value: Result [a, e]): Unit ! { Test } =>
     use Test.pass ()
   else:
     use mismatch label "expected Err" "$Err" "$Ok"
+  return ()
+
+pub func lt (label: Text) -> (left: a) -> (right: a): Unit ! { Test } where { Ord a, Format a } =>
+  if (Ord.cmp left right).is_less:
+    use Test.pass ()
+  else:
+    use mismatch label "expected left < right" (text.concat "< " (Format.format right)) (Format.format left)
+  return ()
+
+pub func le (label: Text) -> (left: a) -> (right: a): Unit ! { Test } where { Ord a, Format a } =>
+  if not (Ord.cmp left right).is_greater:
+    use Test.pass ()
+  else:
+    use mismatch label "expected left <= right" (text.concat "<= " (Format.format right)) (Format.format left)
+  return ()
+
+pub func gt (label: Text) -> (left: a) -> (right: a): Unit ! { Test } where { Ord a, Format a } =>
+  if (Ord.cmp left right).is_greater:
+    use Test.pass ()
+  else:
+    use mismatch label "expected left > right" (text.concat "> " (Format.format right)) (Format.format left)
+  return ()
+
+pub func ge (label: Text) -> (left: a) -> (right: a): Unit ! { Test } where { Ord a, Format a } =>
+  if not (Ord.cmp left right).is_less:
+    use Test.pass ()
+  else:
+    use mismatch label "expected left >= right" (text.concat ">= " (Format.format right)) (Format.format left)
+  return ()
+
+func close_f64 (tolerance: F64) -> (expected: F64) -> (actual: F64): Bool =>
+  F64.ge tolerance 0.0f64 and
+    (F64.eq expected actual or
+      (F64.is_finite expected and F64.is_finite actual and F64.abs (expected - actual) <= tolerance))
+
+pub func near_f64 (label: Text) -> (tolerance: F64) -> (expected: F64) -> (actual: F64): Unit ! { Test } =>
+  if close_f64 tolerance expected actual:
+    use Test.pass ()
+  else:
+    use mismatch label "values differ beyond tolerance" (Format.format expected) (Format.format actual)
+  return ()
+
+pub func near_f64_array (label: Text) -> (tolerance: F64) -> (expected: #[F64]) -> (actual: #[F64]): Unit ! { Test } =>
+  if not (F64.ge tolerance 0.0f64):
+    use mismatch label "tolerance must be non-negative" ">= 0.0" (Format.format tolerance)
+    return ()
+  if expected.length != actual.length:
+    use mismatch label "array lengths differ" (text.from_u32 expected.length) (text.from_u32 actual.length)
+    return ()
+  for index in 0..expected.length:
+    if not (close_f64 tolerance expected[index] actual[index]):
+      let message = text.concat "values differ beyond tolerance at index " (text.from_u32 index)
+      use mismatch label message (Format.format expected[index]) (Format.format actual[index])
+      return ()
+  use Test.pass ()
+  return ()
+
+pub func within_f64 (label: Text) -> (low: F64) -> (high: F64) -> (value: F64): Unit ! { Test } =>
+  if low <= value and value <= high:
+    use Test.pass ()
+  else:
+    let range = text.join "" #["[", Format.format low, ", ", Format.format high, "]"]
+    use mismatch label "value outside inclusive range" range (Format.format value)
+  return ()
+
+pub func bits_eq_f64 (label: Text) -> (expected: F64) -> (actual: F64): Unit ! { Test } =>
+  let left = expected.to_bits
+  let right = actual.to_bits
+  if left == right:
+    use Test.pass ()
+  else:
+    use mismatch label "IEEE-754 F64 bit patterns differ" (text.from_u64 left) (text.from_u64 right)
+  return ()
+
+pub func eq_bytes (label: Text) -> (expected: &[U8]) -> (actual: &[U8]): Unit ! { Test } =>
+  let same = expected.length == actual.length
+  if same:
+    for i in 0..expected.length:
+      if expected[i] != actual[i]:
+        same := false
+        break
+  if same:
+    use Test.pass ()
+  else:
+    use mismatch label "expected equal byte slices" (Format.format expected) (Format.format actual)
+  return ()
+
+pub func eq_string (label: Text) -> (expected: String) -> (actual: String): Unit ! { Test } =>
+  if expected == actual:
+    use Test.pass ()
+  else:
+    use mismatch label "expected equal strings" (Format.format expected) (Format.format actual)
+  return ()
+
+func bytes_starts_with (haystack: &[U8]) -> (prefix: &[U8]): Bool =>
+  if prefix.length > haystack.length:
+    return false
+  for i in 0..prefix.length:
+    if haystack[i] != prefix[i]:
+      return false
+  return true
+
+func bytes_ends_with (haystack: &[U8]) -> (suffix: &[U8]): Bool =>
+  if suffix.length > haystack.length:
+    return false
+  let offset = haystack.length - suffix.length
+  for i in 0..suffix.length:
+    if haystack[offset + i] != suffix[i]:
+      return false
+  return true
+
+func bytes_contains (haystack: &[U8]) -> (needle: &[U8]): Bool =>
+  if needle.length == 0:
+    return true
+  if needle.length > haystack.length:
+    return false
+  let limit = haystack.length - needle.length + 1
+  for i in 0..limit:
+    let matched = true
+    for j in 0..needle.length:
+      if haystack[i + j] != needle[j]:
+        matched := false
+        break
+    if matched:
+      return true
+  return false
+
+pub func contains_string (label: Text) -> (needle: String) -> (haystack: String): Unit ! { Test } =>
+  if bytes_contains haystack.as_bytes needle.as_bytes:
+    use Test.pass ()
+  else:
+    use mismatch label "expected string to contain substring" (Format.format needle) (Format.format haystack)
+  return ()
+
+pub func starts_with_string (label: Text) -> (prefix: String) -> (value: String): Unit ! { Test } =>
+  if bytes_starts_with value.as_bytes prefix.as_bytes:
+    use Test.pass ()
+  else:
+    use mismatch label "expected string to start with prefix" (Format.format prefix) (Format.format value)
+  return ()
+
+pub func ends_with_string (label: Text) -> (suffix: String) -> (value: String): Unit ! { Test } =>
+  if bytes_ends_with value.as_bytes suffix.as_bytes:
+    use Test.pass ()
+  else:
+    use mismatch label "expected string to end with suffix" (Format.format suffix) (Format.format value)
+  return ()
+
+pub func is_empty (label: Text) -> (values: &[a]): Unit ! { Test } =>
+  if values.length == 0:
+    use Test.pass ()
+  else:
+    use mismatch label "expected empty slice" "0" (text.from_u32 values.length)
+  return ()
+
+pub func some_eq (label: Text) -> (expected: a) -> (actual: Maybe a): Unit ! { Test } where { Eq a, Format a } =>
+  case actual of
+    $Just v =>
+      if Eq.eq expected v:
+        use Test.pass ()
+      else:
+        use mismatch label "expected Just equal value" (Format.format expected) (Format.format v)
+    $Nothing =>
+      use mismatch label "expected Just" (Format.format expected) "$Nothing"
+  return ()
+
+pub func ok_eq (label: Text) -> (expected: a) -> (actual: Result [a, e]): Unit ! { Test } where { Eq a, Format a } =>
+  case actual of
+    $Ok v =>
+      if Eq.eq expected v:
+        use Test.pass ()
+      else:
+        use mismatch label "expected Ok equal value" (Format.format expected) (Format.format v)
+    $Err _ =>
+      use mismatch label "expected Ok" (Format.format expected) "$Err"
+  return ()
+
+pub func err_eq (label: Text) -> (expected: e) -> (actual: Result [a, e]): Unit ! { Test } where { Eq e, Format e } =>
+  case actual of
+    $Err err =>
+      if Eq.eq expected err:
+        use Test.pass ()
+      else:
+        use mismatch label "expected Err equal value" (Format.format expected) (Format.format err)
+    $Ok _ =>
+      use mismatch label "expected Err" (Format.format expected) "$Ok"
+  return ()
+
+/// Mark an assertion as intentionally skipped (records a pass without failing the suite).
+pub func skip (_label: Text) -> (_reason: Text): Unit ! { Test } =>
+  use Test.pass ()
+  return ()
+
+/// Mark an unimplemented test assertion as a failing TODO.
+pub func todo (label: Text) -> (message: Text): Unit ! { Test } =>
+  use mismatch label (text.concat "TODO: " message) "" ""
   return ()

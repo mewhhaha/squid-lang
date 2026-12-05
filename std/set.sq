@@ -1,5 +1,6 @@
 //! Unordered sets using structural hashing and equality.
 
+import { Default } from "./default"
 import { Eq, eq } from "./equality"
 import { Hash, hash } from "./hash"
 import * as map from "./map"
@@ -89,6 +90,24 @@ pub func remove (value: a) -> (set: own Set a): Set a where { Hash a, Eq a } =>
 pub func singleton (value: a): Set a where { Hash a, Eq a } =>
   insert value (empty ())
 
+pub func clear (set: own Set a): Set a =>
+  let $Set { buckets, keys, values, mask } = set
+  for i in 0..buckets.length:
+    buckets[i] := $map.Empty
+  for i in 0..keys.length:
+    keys[i] := 0u32
+  return $Set { buckets, keys, values, count: 0, mask, has_zero: false }
+
+pub func filter (keep: a -> Bool) -> (set: Set a): Set a where { Hash a, Eq a } =>
+  let out: Set a = empty ()
+  for value in set:
+    if keep value:
+      out := insert value self
+  return out
+
+pub func retain (keep: a -> Bool) -> (set: own Set a): Set a where { Hash a, Eq a } =>
+  return filter keep set
+
 @[inline]
 pub func Set.iter (set: Set a): SetCursor a =>
   let $Set { buckets, keys, has_zero } = set
@@ -114,6 +133,12 @@ pub func from_array (items: #[a]): Set a where { Hash a, Eq a } =>
   let values: Set a = with_capacity items.length
   for value in items:
     values := insert value self
+  return values
+
+pub func from_view (items: &[a]): Set a where { Hash a, Eq a } =>
+  let values: Set a = with_capacity items.length
+  for value in items:
+    values := insert (@copy value) self
   return values
 
 /// Return the members in unspecified order.
@@ -173,6 +198,11 @@ pub func is_disjoint (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a 
 pub const Set.Eq: Eq (Set a) where { Hash a, Eq a } = {
   eq: func left -> right => length left == length right and is_subset left right,
 }
+pub func Set.eq (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
+  length left == length right and is_subset left right
+pub func Set.ne (left: Set a) -> (right: Set a): Bool where { Hash a, Eq a } =>
+  not (Set.eq left right)
+pub const Set.Default: Default (Set a) = { default: empty }
 
 func collect_set (source: cursor) -> (next: cursor -> Maybe (a, cursor)): Set a where { Hash a, Eq a } =>
   let values: Set a = empty ()
@@ -201,11 +231,19 @@ pub func Set.insert (s: own Set a) -> (value: a): Set a where { Hash a, Eq a } =
 pub func Set.insert_new (s: own Set a) -> (value: a): (Set a, Bool) where { Hash a, Eq a } => insert_new value s
 @[inline]
 pub func Set.remove (s: own Set a) -> (value: a): Set a where { Hash a, Eq a } => remove value s
+@[inline]
+pub func Set.clear (s: own Set a): Set a => clear s
+pub func Set.filter (s: Set a) -> (keep: a -> Bool): Set a where { Hash a, Eq a } => filter keep s
+pub func Set.retain (s: own Set a) -> (keep: a -> Bool): Set a where { Hash a, Eq a } => retain keep s
 pub func Set.to_array (s: Set a): #[a] => to_array s
 pub func Set.extend (s: own Set a) -> (source: Set a): Set a where { Hash a, Eq a } => extend s source
 pub func Set.union (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => union s other
 pub func Set.intersection (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => intersection s other
 pub func Set.difference (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => difference s other
+pub func Set.symmetric_difference (s: Set a) -> (other: Set a): Set a where { Hash a, Eq a } => symmetric_difference s other
+pub func Set.is_subset (s: Set a) -> (other: Set a): Bool where { Hash a, Eq a } => is_subset s other
+pub func Set.is_superset (s: Set a) -> (other: Set a): Bool where { Hash a, Eq a } => is_superset s other
+pub func Set.is_disjoint (s: Set a) -> (other: Set a): Bool where { Hash a, Eq a } => is_disjoint s other
 
 /// A set of U32 values backed by the flat integer map.
 pub type U32Set is data = $U32Set map.U32Map
@@ -268,3 +306,234 @@ pub func u32_extend (destination: own U32Set) -> (source: U32Set): U32Set =>
   for value in source:
     values := u32_insert value self
   return values
+
+pub func u32_is_empty (values: U32Set): Bool => u32_length values == 0
+
+pub func u32_clear (values: own U32Set): U32Set =>
+  let $U32Set table = values
+  return $U32Set (map.u32_clear table)
+
+pub func u32_from_array (items: &[U32]): U32Set =>
+  let values = u32_with_capacity items.length
+  for value in items:
+    values := u32_insert value self
+  return values
+
+pub func u32_union (left: U32Set) -> (right: U32Set): U32Set =>
+  let merged = u32_extend (u32_with_capacity (max (u32_length left) (u32_length right))) left
+  return u32_extend merged right
+
+pub func u32_intersection (left: U32Set) -> (right: U32Set): U32Set =>
+  let (smaller, larger) = if u32_length left <= u32_length right then (left, right) else (right, left)
+  let out = u32_empty ()
+  for v in smaller:
+    if u32_contains v larger:
+      out := u32_insert v self
+  return out
+
+pub func u32_difference (left: U32Set) -> (right: U32Set): U32Set =>
+  let out = u32_empty ()
+  for v in left:
+    if not (u32_contains v right):
+      out := u32_insert v self
+  return out
+
+pub func u32_symmetric_difference (left: U32Set) -> (right: U32Set): U32Set =>
+  let out = u32_difference left right
+  for v in right:
+    if not (u32_contains v left):
+      out := u32_insert v self
+  return out
+
+pub func u32_is_subset (left: U32Set) -> (right: U32Set): Bool =>
+  if u32_length left > u32_length right:
+    return false
+  for v in left:
+    if not (u32_contains v right):
+      return false
+  return true
+
+pub func u32_is_superset (left: U32Set) -> (right: U32Set): Bool => u32_is_subset right left
+
+pub func u32_is_disjoint (left: U32Set) -> (right: U32Set): Bool =>
+  let (smaller, larger) = if u32_length left <= u32_length right then (left, right) else (right, left)
+  for v in smaller:
+    if u32_contains v larger:
+      return false
+  return true
+
+pub const U32Set.Eq: Eq U32Set = {
+  eq: func left -> right => u32_length left == u32_length right and u32_is_subset left right,
+}
+pub func U32Set.eq (left: U32Set) -> (right: U32Set): Bool =>
+  u32_length left == u32_length right and u32_is_subset left right
+pub func U32Set.ne (left: U32Set) -> (right: U32Set): Bool =>
+  not (U32Set.eq left right)
+pub const U32Set.Default: Default U32Set = { default: u32_empty }
+
+@[inline]
+pub func U32Set.length (s: U32Set): U32 => u32_length s
+@[inline]
+pub func U32Set.is_empty (s: U32Set): Bool => u32_is_empty s
+@[inline]
+pub func U32Set.contains (s: U32Set) -> (value: U32): Bool => u32_contains value s
+@[inline]
+pub func U32Set.insert (s: own U32Set) -> (value: U32): U32Set => u32_insert value s
+@[inline]
+pub func U32Set.insert_new (s: own U32Set) -> (value: U32): (U32Set, Bool) => u32_insert_new value s
+@[inline]
+pub func U32Set.remove (s: own U32Set) -> (value: U32): U32Set => u32_remove value s
+@[inline]
+pub func U32Set.clear (s: own U32Set): U32Set => u32_clear s
+pub func U32Set.to_array (s: U32Set): #[U32] => u32_to_array s
+pub func U32Set.extend (s: own U32Set) -> (source: U32Set): U32Set => u32_extend s source
+pub func U32Set.union (s: U32Set) -> (other: U32Set): U32Set => u32_union s other
+pub func U32Set.intersection (s: U32Set) -> (other: U32Set): U32Set => u32_intersection s other
+pub func U32Set.difference (s: U32Set) -> (other: U32Set): U32Set => u32_difference s other
+pub func U32Set.symmetric_difference (s: U32Set) -> (other: U32Set): U32Set => u32_symmetric_difference s other
+pub func U32Set.is_subset (s: U32Set) -> (other: U32Set): Bool => u32_is_subset s other
+pub func U32Set.is_superset (s: U32Set) -> (other: U32Set): Bool => u32_is_superset s other
+pub func U32Set.is_disjoint (s: U32Set) -> (other: U32Set): Bool => u32_is_disjoint s other
+
+/// A set of U64 values backed by the flat 64-bit integer map.
+pub type U64Set is data = $U64Set map.U64Map
+pub type U64SetCursor is opaque = { keys: &[U64], index: U32, include_zero: Bool }
+
+pub func u64_with_capacity (capacity: U32): U64Set => $U64Set (map.u64_with_capacity capacity)
+pub func u64_empty (): U64Set => u64_with_capacity 0
+pub func u64_length (($U64Set table): U64Set): U32 => map.u64_length table
+pub func u64_is_empty (values: U64Set): Bool => u64_length values == 0
+
+pub func u64_contains (value: U64) -> (($U64Set table): U64Set): Bool =>
+  map.u64_contains value table
+
+@[inline]
+pub func u64_insert (value: U64) -> (values: own U64Set): U64Set =>
+  let $U64Set table = values
+  return $U64Set (map.u64_insert value 0u64 table)
+
+@[inline]
+pub func u64_insert_new (value: U64) -> (values: own U64Set): (U64Set, Bool) =>
+  let $U64Set table = values
+  let (next, added) = map.u64_insert_new value 0u64 table
+  return ($U64Set next, added)
+
+pub func u64_remove (value: U64) -> (values: own U64Set): U64Set =>
+  let $U64Set table = values
+  return $U64Set (map.u64_remove value table)
+
+pub func u64_clear (values: own U64Set): U64Set =>
+  let $U64Set table = values
+  return $U64Set (map.u64_clear table)
+
+pub func u64_singleton (value: U64): U64Set => u64_insert value (u64_empty ())
+
+pub func U64Set.iter (($U64Set table): U64Set): U64SetCursor =>
+  let keys = table.keys
+  return $U64SetCursor { keys: &keys[..], index: 0, include_zero: table.has_zero }
+
+pub func U64SetCursor.iter (cursor: U64SetCursor): U64SetCursor => cursor
+
+pub func U64SetCursor.next (cursor: U64SetCursor): Maybe (U64, U64SetCursor) =>
+  let $U64SetCursor { keys, index, include_zero } = cursor
+  if include_zero:
+    return $Just (0u64, $U64SetCursor { keys, index, include_zero: false })
+  for i in index..keys.length:
+    let key = keys[i]
+    if key != 0u64:
+      return $Just (key, $U64SetCursor { keys, index: i + 1, include_zero: false })
+  return $Nothing
+
+pub func u64_from_array (items: &[U64]): U64Set =>
+  let values = u64_with_capacity items.length
+  for value in items:
+    values := u64_insert value self
+  return values
+
+pub func u64_to_array (values: U64Set): #[U64] =>
+  let items: #[U64] = Array.with_capacity (u64_length values)
+  for value in values:
+    items := self.push value
+  return items
+
+pub func u64_extend (destination: own U64Set) -> (source: U64Set): U64Set =>
+  let values = destination
+  for value in source:
+    values := u64_insert value self
+  return values
+
+pub func u64_union (left: U64Set) -> (right: U64Set): U64Set =>
+  let merged = u64_extend (u64_with_capacity (max (u64_length left) (u64_length right))) left
+  return u64_extend merged right
+
+pub func u64_intersection (left: U64Set) -> (right: U64Set): U64Set =>
+  let (smaller, larger) = if u64_length left <= u64_length right then (left, right) else (right, left)
+  let out = u64_empty ()
+  for v in smaller:
+    if u64_contains v larger:
+      out := u64_insert v self
+  return out
+
+pub func u64_difference (left: U64Set) -> (right: U64Set): U64Set =>
+  let out = u64_empty ()
+  for v in left:
+    if not (u64_contains v right):
+      out := u64_insert v self
+  return out
+
+pub func u64_symmetric_difference (left: U64Set) -> (right: U64Set): U64Set =>
+  let out = u64_difference left right
+  for v in right:
+    if not (u64_contains v left):
+      out := u64_insert v self
+  return out
+
+pub func u64_is_subset (left: U64Set) -> (right: U64Set): Bool =>
+  if u64_length left > u64_length right:
+    return false
+  for v in left:
+    if not (u64_contains v right):
+      return false
+  return true
+
+pub func u64_is_superset (left: U64Set) -> (right: U64Set): Bool => u64_is_subset right left
+
+pub func u64_is_disjoint (left: U64Set) -> (right: U64Set): Bool =>
+  let (smaller, larger) = if u64_length left <= u64_length right then (left, right) else (right, left)
+  for v in smaller:
+    if u64_contains v larger:
+      return false
+  return true
+
+pub const U64Set.Eq: Eq U64Set = {
+  eq: func left -> right => u64_length left == u64_length right and u64_is_subset left right,
+}
+pub func U64Set.eq (left: U64Set) -> (right: U64Set): Bool =>
+  u64_length left == u64_length right and u64_is_subset left right
+pub func U64Set.ne (left: U64Set) -> (right: U64Set): Bool =>
+  not (U64Set.eq left right)
+pub const U64Set.Default: Default U64Set = { default: u64_empty }
+
+@[inline]
+pub func U64Set.length (s: U64Set): U32 => u64_length s
+@[inline]
+pub func U64Set.is_empty (s: U64Set): Bool => u64_is_empty s
+@[inline]
+pub func U64Set.contains (s: U64Set) -> (value: U64): Bool => u64_contains value s
+@[inline]
+pub func U64Set.insert (s: own U64Set) -> (value: U64): U64Set => u64_insert value s
+@[inline]
+pub func U64Set.insert_new (s: own U64Set) -> (value: U64): (U64Set, Bool) => u64_insert_new value s
+@[inline]
+pub func U64Set.remove (s: own U64Set) -> (value: U64): U64Set => u64_remove value s
+@[inline]
+pub func U64Set.clear (s: own U64Set): U64Set => u64_clear s
+pub func U64Set.to_array (s: U64Set): #[U64] => u64_to_array s
+pub func U64Set.extend (s: own U64Set) -> (source: U64Set): U64Set => u64_extend s source
+pub func U64Set.union (s: U64Set) -> (other: U64Set): U64Set => u64_union s other
+pub func U64Set.intersection (s: U64Set) -> (other: U64Set): U64Set => u64_intersection s other
+pub func U64Set.difference (s: U64Set) -> (other: U64Set): U64Set => u64_difference s other
+pub func U64Set.symmetric_difference (s: U64Set) -> (other: U64Set): U64Set => u64_symmetric_difference s other
+pub func U64Set.is_subset (s: U64Set) -> (other: U64Set): Bool => u64_is_subset s other
+pub func U64Set.is_superset (s: U64Set) -> (other: U64Set): Bool => u64_is_superset s other
+pub func U64Set.is_disjoint (s: U64Set) -> (other: U64Set): Bool => u64_is_disjoint s other
