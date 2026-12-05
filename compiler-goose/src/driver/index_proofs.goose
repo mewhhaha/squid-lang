@@ -2494,6 +2494,62 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
 
 // Static bounds proof for view slicing `&owner[start..end]`:
 // requires `start <= end` and `end <= owner.length`.
+fn isLeOwnerLenTerm(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, owner_binding: u32, term: u32, active: const Fact[:]) -> bool {
+    let t = origin(m, definitions, term);
+    let lt = lengthTargetNode(units, m, t);
+    if lt != 0 {
+        if sameTerm(units, m, definitions, owner, lt) { return true; }
+        let op = extractOwnerPath(m, definitions, owner);
+        let lp = extractOwnerPath(m, definitions, lt);
+        if op.binding != 0 && sameOwnerPath(m, definitions, op, lp) { return true; }
+    }
+    if owner_binding != 0 && hasLeOwnerLen(units, m, definitions, owner_binding, term, active) {
+        return true;
+    }
+    return false;
+}
+
+fn isStartLeTerm(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, owner_binding: u32, start: u32, term: u32, active: const Fact[:]) -> bool {
+    if hasLeFact(units, m, definitions, start, term, active) { return true; }
+    let t = origin(m, definitions, term);
+    if owner_binding != 0 {
+        let len_o = lengthOwner(units, m, t);
+        if len_o != 0 && keepsLength(m, definitions, owner_binding, len_o) {
+            if hasLeOwnerLen(units, m, definitions, owner_binding, start, active) { return true; }
+        }
+    }
+    // Non-wrapping `start + c` or `c + start` is `>= start`.
+    let tn = m.node(t);
+    if (tn.tag == squid_check_core::Tag.scalar || tn.tag == squid_check_core::Tag.associated) &&
+        scalarOperator(units, m, tn) == squid_check_core::Op.add {
+        var addend: u32 = 0;
+        if sameTerm(units, m, definitions, start, tn.a) { addend = tn.b; }
+        else if sameTerm(units, m, definitions, start, tn.b) { addend = tn.a; }
+        if addend != 0 {
+            var b: i64 = 64;
+            let rs = numberRange(units, m, definitions, start, active, [], b);
+            let ra = numberRange(units, m, definitions, addend, active, [], b);
+            if rs.hi + ra.hi <= (0xffffffff as u64) { return true; }
+            if owner_binding != 0 && hasLeOwnerLen(units, m, definitions, owner_binding, start, active) {
+                // `addend <= owner.length - start` guarantees non-wrapping and `<= owner.length`.
+                let ma, mb, is_m = matchMinExpr(units, m, definitions, addend);
+                if is_m {
+                    for part in [ma, mb] {
+                        let pn = m.node(origin(m, definitions, part));
+                        if (pn.tag == squid_check_core::Tag.scalar || pn.tag == squid_check_core::Tag.associated) &&
+                            scalarOperator(units, m, pn) == squid_check_core::Op.sub &&
+                            sameTerm(units, m, definitions, start, pn.b) {
+                            let lo = lengthOwner(units, m, origin(m, definitions, pn.a));
+                            if lo != 0 && keepsLength(m, definitions, owner_binding, lo) { return true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, start: u32, end: u32, facts: const Fact[:]) -> Failure {
     if owner == 0 { return Failure {node, false}; }
     let owner_binding = local(m, owner);
@@ -2557,6 +2613,49 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
         if exact_len != 0 && sameTerm(units, m, definitions, end, exact_len) &&
             hasLeOwnerLen(units, m, definitions, owner_binding, start, active) {
             start_le_end = true;
+        }
+    }
+    // `end = min(a, b)`: `end <= owner.length` if either branch is `<= owner.length`,
+    // and `start <= end` if `start <= a` and `start <= b`.
+    if !end_ok || !start_le_end {
+        let ma, mb, is_min = matchMinExpr(units, m, definitions, end);
+        if is_min {
+            if !end_ok {
+                end_ok = isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, ma, active) ||
+                    isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, mb, active);
+            }
+            if !start_le_end {
+                start_le_end = isStartLeTerm(units, m, definitions, owner, owner_binding, start, ma, active) &&
+                    isStartLeTerm(units, m, definitions, owner, owner_binding, start, mb, active);
+            }
+        }
+    }
+    // `end = start + min(stride, owner.length - start)` when `start <= owner.length`:
+    // guaranteed non-wrapping `start <= end <= owner.length`.
+    if (!end_ok || !start_le_end) && owner_binding != 0 && hasLeOwnerLen(units, m, definitions, owner_binding, start, active) {
+        let en = m.node(origin(m, definitions, end));
+        if (en.tag == squid_check_core::Tag.scalar || en.tag == squid_check_core::Tag.associated) &&
+            scalarOperator(units, m, en) == squid_check_core::Op.add {
+            var addend: u32 = 0;
+            if sameTerm(units, m, definitions, start, en.a) { addend = en.b; }
+            else if sameTerm(units, m, definitions, start, en.b) { addend = en.a; }
+            if addend != 0 {
+                let ma, mb, is_min = matchMinExpr(units, m, definitions, addend);
+                if is_min {
+                    for part in [ma, mb] {
+                        let pn = m.node(origin(m, definitions, part));
+                        if (pn.tag == squid_check_core::Tag.scalar || pn.tag == squid_check_core::Tag.associated) &&
+                            scalarOperator(units, m, pn) == squid_check_core::Op.sub &&
+                            sameTerm(units, m, definitions, start, pn.b) {
+                            let lo = lengthOwner(units, m, origin(m, definitions, pn.a));
+                            if lo != 0 && keepsLength(m, definitions, owner_binding, lo) {
+                                end_ok = true;
+                                start_le_end = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

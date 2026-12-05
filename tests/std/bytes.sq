@@ -234,6 +234,124 @@ func byte_view_checks (): Unit ! { test.Test } =>
   let shifted = bytes.shift1_or_into (@copy c) (&b[0..b.length])
   use test.eq "shift1_or_into" 0x1fu8 (shifted.at 18)
   use test.eq "popcnt_and3_view" 20 (bytes.popcnt_and3_view (&a[0..20]) (&b[0..20]) (&c[0..20]))
+
+  // Batch 6: auto-vectorized 16-wide U8 elementwise, popcnt, case-LUT min/max, and adjacent-pair loops
+  let dst = @copy a
+  let b_view = &b[0..b.length]
+  for i in 0..dst.length:
+    dst[i] := self & b_view[i]
+  use test.eq "u8 vec elemwise and" 0x0cu8 (dst.at 19)
+
+  let sh = @array.fill 20 0x0fu8
+  for i in 0..sh.length:
+    sh[i] := (c[i] << 1) | self
+  use test.eq "u8 vec elemwise shl1 or" 0x0fu8 (sh.at 18)
+  for i in 0..sh.length:
+    sh[i] := (a[i] >> 2) ^ 0x5au8
+  use test.eq "u8 vec elemwise shr2 xor" 0x55u8 (sh.at 17)
+
+  // Same-array non-overlapping vs overlapping alias safety check
+  let ov = @array.fill 36 0u8
+  ov[0] := 1u8
+  for i in 0..35:
+    ov[1 + i] := (ov[i] + ov[i]) | self
+  // Overlapping dst_ptr = src_ptr + 1 MUST preserve sequential dependency: ov[k] = 1 << (k & 7) for k < 8
+  use test.eq "u8 vec alias overlap [1]" 2u8 (ov.at 1)
+  use test.eq "u8 vec alias overlap [3]" 8u8 (ov.at 3)
+  use test.eq "u8 vec alias overlap [7]" 128u8 (ov.at 7)
+  // Non-overlapping same-array shift (d_off = 18 >= 16)
+  let nonov = @array.fill 40 3u8
+  for i in 0..18:
+    nonov[18 + i] := (nonov[i] << 1) | nonov[18 + i]
+  use test.eq "u8 vec non-overlap shift" 7u8 (nonov.at 35)
+
+  // Elementwise U8CaseLut (constant default)
+  let raw_colors = b"roygbvroygbvroygbv!xroygbv"
+  let raw_v = &raw_colors[0..raw_colors.length]
+  let mapped = @array.fill raw_colors.length 0u8
+  for i in 0..raw_colors.length:
+    mapped[i] := case raw_v[i] of
+      'r' => 1u8
+      'o' => 2u8
+      'y' => 3u8
+      'g' => 4u8
+      'b' => 5u8
+      'v' => 6u8
+      _ => 0u8
+  use test.eq "u8 vec lut [0]" 1u8 (mapped.at 0)
+  use test.eq "u8 vec lut [18] def" 0u8 (mapped.at 18)
+  use test.eq "u8 vec lut [25]" 6u8 (mapped.at 25)
+
+  // 16-wide U8 popcnt bitwise reduction (U32 and U64, with view + offset)
+  let pop32 = 0u32
+  for i in 0..20:
+    pop32 := self + (a[i] & b_view[i] & c[i]).count_ones
+  use test.eq "u8 vec popcnt u32" 20 pop32
+  let pop64 = 0u64
+  for i in 0..18:
+    pop64 := self + (a[2 + i] & b_view[i] & c[i]).count_ones.to_u64
+  use test.eq "u8 vec popcnt u64 off" 18u64 pop64
+
+  // 16-wide case-mapped min/max (both sentinel panic-default and constant-default)
+  let pure_colors = b"vvvbbgggoyyyvvvbbbgggoyyyvvvbbbgggv"
+  let pure_v = &pure_colors[0..pure_colors.length]
+  let best_min = 6u32
+  for i in 0..pure_v.length:
+    best_min := min self (color_rank_pos pure_v[i])
+  use test.eq "u8 vec case lut min" 1u32 best_min
+  let best_max = 0u32
+  for i in 0..pure_v.length:
+    let r = color_rank_pos pure_v[i]
+    if r > best_max:
+      best_max := r
+  use test.eq "u8 vec case lut max" 5u32 best_max
+
+  // 16-wide adjacent-pair comparison count (direct and LUT-mapped, both operand orders)
+  let wraps = 0u32
+  for i in 1..pure_v.length:
+    if color_rank_zero pure_v[i] <= color_rank_zero pure_v[i - 1]:
+      wraps := self + 1
+  let wraps_rev = 0u64
+  for i in 1..pure_v.length:
+    if color_rank_zero pure_v[i - 1] >= color_rank_zero pure_v[i]:
+      wraps_rev := self + 1
+  // Verify against scalar reference
+  let wraps_ref = 0u32
+  for i in 1..pure_v.length:
+    let cur = color_rank_zero (pure_v.at i)
+    let prev = color_rank_zero (pure_v.at (i - 1))
+    let d = if cur <= prev then 1u32 else 0u32
+    wraps_ref := self + d
+  use test.eq "u8 vec adj lut wraps" wraps_ref wraps
+  use test.eq "u8 vec adj lut wraps rev" wraps_ref.to_u64 wraps_rev
+
+  let inc_cnt = 0u32
+  for i in 1..pure_v.length:
+    if pure_v[i] > pure_v[i - 1]:
+      inc_cnt := self + 1
+  let inc_ref = 0u32
+  for i in 1..pure_v.length:
+    let d = if pure_v.at i > pure_v.at (i - 1) then 1u32 else 0u32
+    inc_ref := self + d
+  use test.eq "u8 vec adj raw gt" inc_ref inc_cnt
   return ()
+
+func color_rank_pos (c: U8): U32 => case c of
+  'o' => 1
+  'y' => 2
+  'g' => 3
+  'b' => 4
+  'v' => 5
+  'r' => 6
+  _ => @panic "invalid color"
+
+func color_rank_zero (c: U8): U32 => case c of
+  'r' => 0
+  'o' => 1
+  'y' => 2
+  'g' => 3
+  'b' => 4
+  'v' => 5
+  _ => @panic "invalid color"
 
 io test_index_of_byte_view (): test.Report => test.run byte_view_checks

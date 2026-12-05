@@ -173,6 +173,27 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
   use test.eq "bottom3_nonzero_indices 1" 22u32 b1
   use test.eq "bottom3_nonzero_indices 2" 17u32 b2
   use test.eq "bottom3_nonzero_indices 3" 2u32 b3
+
+  // Batch 6: static bounds proofs for strided / min-clamped view slices
+  let strided_sum = 0u32
+  let strided_chunks = 0u32
+  for start in (0..xs.length).step 2:
+    let end = start + min 2 (xs.length - start)
+    let sub = &xs[start..end]
+    strided_chunks := self + 1
+    for v in sub:
+      strided_sum := self + v
+  use test.eq "strided min-sub chunks" 3 strided_chunks
+  use test.eq "strided min-sub sum" 150 strided_sum
+
+  let clamped_sum = 0u32
+  for start in (0..xs.length).step 3:
+    if start <= 1000:
+      let end = min (start + 3) xs.length
+      let sub = &xs[start..end]
+      for v in sub:
+        clamped_sum := self + v
+  use test.eq "strided min-add sum" 150 clamped_sum
   return ()
 
 io test_view_and_proofs (): test.Report => test.run view_and_proof_checks

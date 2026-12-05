@@ -6629,9 +6629,26 @@ recursive fn noStorageResizeKnown(
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
             if variants.len != 0 { return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len); }
-            let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
+            let receiver_node = m.types.node(m.typeOf(n.a));
+            let receiver_ty = receiver_node.tag;
             if receiver_ty == squid_check_types::Tag.record || receiver_ty == squid_check_types::Tag.product {
                 return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            }
+            if (squid_check_types::isNumeric(receiver_ty) || receiver_ty == squid_check_types::Tag.boolean) && kc_depth < 8 {
+                let ident = squid_check_types::receiverIdentity(receiver_node);
+                if ident.present {
+                    let target, has_target = g.dispatchTarget(m, ident.value, proj.field, squid_check_types::Operator.none);
+                    if has_target && g.hasUnit(target.unit) {
+                        let tm .= g.units[target.unit - 1];
+                        let body .= tm.body(target.binding);
+                        if body && body.is_function && !body.exported && tm.bodyParameters(body).len == 1 {
+                            if !noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                            let empty_bs: u32[8] = [0; 8];
+                            let empty_kcs: i64[8] = [0; 8];
+                            return noStorageResizeKnown(g, f, tm, body.root, left, kc_depth + 1, empty_bs, empty_kcs, 0);
+                        }
+                    }
+                }
             }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
@@ -18321,10 +18338,16 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if !copy_range_done {
             let vec_err = tryEmitVectorForLoop(loop_plan, g, f, id, info, carry_in_place, index, w(g, end, 0));
             if vec_err != squid_direct_types::Error.none { return neverVal(), vec_err; }
+            let u8e_err = tryEmitU8ElementwiseForLoop(g, f, id, info, carry_in_place, index, w(g, end, 0));
+            if u8e_err != squid_direct_types::Error.none { return neverVal(), u8e_err; }
             let ainit_err = tryEmitAffineInitLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if ainit_err != squid_direct_types::Error.none { return neverVal(), ainit_err; }
             let red_err = tryEmitVectorReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if red_err != squid_direct_types::Error.none { return neverVal(), red_err; }
+            let u8p_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            if u8p_err != squid_direct_types::Error.none { return neverVal(), u8p_err; }
+            let u8c_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
+            if u8c_err != squid_direct_types::Error.none { return neverVal(), u8c_err; }
             let v3r_err = tryEmitVec3MaybeReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if v3r_err != squid_direct_types::Error.none { return neverVal(), v3r_err; }
             let esc_err = tryEmitVectorEscapeLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
