@@ -616,12 +616,22 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
         let len_r = lengthRange(units, m, definitions, owner, facts, b2);
         if right.lo >= 1 && right.hi <= len_r.lo { return true; }
     }
-    // A non-wrapping subtraction can only decrease a proven index.
-    if operator != squid_check_core::Op.sub || !proven(m, definitions, binding, local(m, node.a), facts) { return false; }
+    // A non-wrapping subtraction can only decrease a proven index,
+    // and subtracting `>= 1` from `a <= owner.length` with `a >= b` yields `< owner.length`.
+    if operator != squid_check_core::Op.sub { return false; }
+    let left_lt = proven(m, definitions, binding, local(m, node.a), facts);
+    let left_le = !left_lt && hasLeOwnerLen(units, m, definitions, binding, node.a, facts);
+    if !left_lt && !left_le { return false; }
     var budget: i64 = 128;
     let left = numberRange(units, m, definitions, node.a, facts, [], budget);
     let right = numberRange(units, m, definitions, node.b, facts, [], budget);
-    return left.lo >= right.hi;
+    if left_lt {
+        return left.lo >= right.hi;
+    }
+    if right.lo >= 1 && left.lo >= right.hi { return true; }
+    let rc, kr = sameConstU32(m, definitions, node.b);
+    if kr && rc >= 1 && bindingAtLeastConst(m, definitions, local(m, node.a), rc, facts) { return true; }
+    return false;
 }
 
 fn sameConstU32(m: const Module&, definitions: const u32[:], id: u32) -> u32, bool {
@@ -650,25 +660,23 @@ recursive fn sameTerm(units: const Module[:], m: const Module&, definitions: con
     }
     let sa = origin(m, definitions, a);
     let sb = origin(m, definitions, b);
-    if sa != a || sb != b {
-        if sa == sb { return true; }
-        let lsa = local(m, sa);
-        let lsb = local(m, sb);
-        if lsa != 0 && lsa == lsb { return true; }
-        let na = m.node(sa);
-        let nb = m.node(sb);
-        if (na.tag == squid_check_core::Tag.scalar || na.tag == squid_check_core::Tag.associated) && (nb.tag == squid_check_core::Tag.scalar || nb.tag == squid_check_core::Tag.associated) {
-            let opa = scalarOperator(units, m, na);
-            let opb = scalarOperator(units, m, nb);
-            if opa != squid_check_core::Op.none && opa == opb {
-                if sameTerm(units, m, definitions, na.a, nb.a, depth + 1) && sameTerm(units, m, definitions, na.b, nb.b, depth + 1) {
-                    return true;
-                }
-                if (opa == squid_check_core::Op.add || opa == squid_check_core::Op.mul) &&
-                    sameTerm(units, m, definitions, na.a, nb.b, depth + 1) &&
-                    sameTerm(units, m, definitions, na.b, nb.a, depth + 1) {
-                    return true;
-                }
+    if sa == sb { return true; }
+    let lsa = local(m, sa);
+    let lsb = local(m, sb);
+    if lsa != 0 && lsa == lsb { return true; }
+    let na = m.node(sa);
+    let nb = m.node(sb);
+    if (na.tag == squid_check_core::Tag.scalar || na.tag == squid_check_core::Tag.associated) && (nb.tag == squid_check_core::Tag.scalar || nb.tag == squid_check_core::Tag.associated) {
+        let opa = scalarOperator(units, m, na);
+        let opb = scalarOperator(units, m, nb);
+        if opa != squid_check_core::Op.none && opa == opb {
+            if sameTerm(units, m, definitions, na.a, nb.a, depth + 1) && sameTerm(units, m, definitions, na.b, nb.b, depth + 1) {
+                return true;
+            }
+            if (opa == squid_check_core::Op.add || opa == squid_check_core::Op.mul) &&
+                sameTerm(units, m, definitions, na.a, nb.b, depth + 1) &&
+                sameTerm(units, m, definitions, na.b, nb.a, depth + 1) {
+                return true;
             }
         }
     }
@@ -2925,8 +2933,8 @@ fn findForeverCarryCandidate(
             let big_owner = lengthOwner(units, m, origin(m, definitions, big));
             return true, true, big, big_owner;
         }
-        // 2. `incoming = owner.length` => non-strict `<= owner.length`
-        let lo = lengthOwner(units, m, inc_def);
+        // 2. `incoming = owner.length` (including via local alias `let n = owner.length`) => non-strict `<= owner.length`
+        let lo = lengthOwner(units, m, origin(m, definitions, inc_def));
         if lo != 0 {
             return true, false, inc_def, lo;
         }

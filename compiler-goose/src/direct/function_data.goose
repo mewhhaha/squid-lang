@@ -2460,6 +2460,39 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         if !want_sp.present { return neverVal(), false, squid_direct_types::Error.none; }
         let want_name = want_sp.value;
         let ctm .= g.units[cur_unit - 1];
+        if ctm.node(cur_node).tag == squid_check_core::Tag.staging &&
+            ctm.node(cur_node).c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate) {
+            let res_ty, lerr = g.types.lower(m, m.typeOf(id), f.env);
+            if lerr != squid_direct_types::Error.none || !g.types.concrete(res_ty, 0) {
+                g.dropFailure();
+                return neverVal(), false, squid_direct_types::Error.none;
+            }
+            let ctag = tagOf(g, res_ty);
+            if !isScalarTag(ctag) {
+                return neverVal(), false, squid_direct_types::Error.none;
+            }
+            var fnames: u32[8] = [0; 8];
+            var fcount: i64 = 0;
+            var s_idx = step + 1;
+            while s_idx > 0 {
+                s_idx -= 1;
+                let fid, hok = projectFieldNameId(g, m, proj_nodes[s_idx]);
+                if !hok || fcount >= 8 { return neverVal(), false, squid_direct_types::Error.none; }
+                fnames[fcount] = fid;
+                fcount += 1;
+            }
+            let low, high, sok = stagedProjectScalar(g, ctm, cur_node, fnames, fcount);
+            if !sok { return neverVal(), false, squid_direct_types::Error.none; }
+            for k in 0..inlined_len { g.recordInlined(inlined_units[k], inlined_bindings[k]); }
+            pushConstant(g, res_ty, low, high);
+            let value, perr = pop(g, f, res_ty, id);
+            if perr == squid_direct_types::Error.none && ctag == squid_direct_types::Tag.u32_ {
+                recordConstU32(f, w(g, value, 0), low);
+            } else if perr == squid_direct_types::Error.none && ctag == squid_direct_types::Tag.u64_ {
+                recordConstU64(f, w(g, value, 0), (low as u64) | ((high as u64) << 32));
+            }
+            return value, true, perr;
+        }
         if ctm.node(cur_node).tag == squid_check_core::Tag.construct {
             let cn = ctm.node(cur_node);
             if variants.len == 1 && projection.nominal.decl != 0 {

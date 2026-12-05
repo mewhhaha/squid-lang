@@ -2089,7 +2089,7 @@ pub func trim_end_view (buf: &[U8]): &[U8] =>
   for ever:
     if end == 0:
       break
-    if not (is_whitespace (buf.at (end - 1))):
+    if not (is_whitespace buf[end - 1]):
       break
     end := self - 1
   return buf.slice_clamped 0 end
@@ -2108,7 +2108,7 @@ pub func trim_ascii_view (buf: &[U8]): &[U8] =>
   for ever:
     if end <= start:
       break
-    if not (is_whitespace (buf.at (end - 1))):
+    if not (is_whitespace buf[end - 1]):
       break
     end := self - 1
   return buf.slice_clamped start end

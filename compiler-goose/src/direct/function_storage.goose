@@ -2126,9 +2126,103 @@ fn appendRodataScalar(g: Generator&, step: u32, low: u32, high: u32) {
     }
 }
 
+fn projectFieldNameId(g: Generator&, m: const Module&, proj_node_id: u32) -> u32, bool {
+    let pn = m.node(proj_node_id);
+    if pn.tag != squid_check_core::Tag.project { return 0, false; }
+    let projection = m.projection(pn.b);
+    let variants = m.projectionVariants(pn.b);
+    if variants.len > 1 { return 0, false; }
+    if variants.len == 1 && projection.nominal.decl == 0 { return 0, false; }
+    var name_sym = projection.field;
+    if variants.len == 1 && projection.nominal.decl != 0 {
+        var found = false;
+        for nom, ni in m.nominals {
+            if !sameNominal(nom.identity, projection.nominal) { continue; }
+            for ci in m.nominalConstructors(ni as u32) {
+                let ctor = m.constructors[ci];
+                if ctor.tag != variants[0].tag { continue; }
+                let payload = m.types.node(ctor.payload);
+                if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return 0, false; }
+                name_sym = m.types.recordField(payload, variants[0].field).name;
+                found = true;
+                break;
+            }
+            break;
+        }
+        if !found { return 0, false; }
+    }
+    let want_sp = m.fieldSpelling(name_sym);
+    if !want_sp.present { return 0, false; }
+    return g.types.fieldName(want_sp.value), true;
+}
+
+fn tryResolveRodataField(g: Generator&, f: const Fn&, base_node: u32, field_name: u32, field_arr_ty: Ty) -> squid_direct_emit::RodataEntry, bool {
+    if base_node == 0 || field_name == 0 { return squid_direct_emit::RodataEntry {}, false; }
+    let m .= g.units[f.unit - 1];
+    if m.node(base_node).tag != squid_check_core::Tag.reference { return squid_direct_emit::RodataEntry {}, false; }
+    let ref = m.reference(base_node);
+    if ref.unit == 0 || ref.unit == m.unit {
+        let _, bound_here = bindGet(g, f, ref.binding);
+        if bound_here { return squid_direct_emit::RodataEntry {}, false; }
+        let _, is_poly = g.s.polymorphic.get(polyKey(f, ref.binding));
+        if is_poly { return squid_direct_emit::RodataEntry {}, false; }
+    }
+    let target = g.resolve(m, ref);
+    if !g.hasUnit(target.unit) { return squid_direct_emit::RodataEntry {}, false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.is_function || body.scheme.variables.len != 0 { return squid_direct_emit::RodataEntry {}, false; }
+    let root = unwrapSingleBody(tm, body.root);
+    if root == 0 { return squid_direct_emit::RodataEntry {}, false; }
+    let node = tm.node(root);
+    let staged = node.tag == squid_check_core::Tag.staging && node.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate);
+    if !staged { return squid_direct_emit::RodataEntry {}, false; }
+    for fe in g.s.rodata_fields {
+        if fe.unit == target.unit && fe.binding == target.binding && fe.field_name == field_name {
+            g.recordInlined(target.unit, target.binding);
+            squid_direct_relocations::unpatchableOperand(target.unit, root);
+            return g.s.rodata_entries[fe.entry_idx as i64], true;
+        }
+    }
+    if tagOf(g, field_arr_ty) != squid_direct_types::Tag.array { return squid_direct_emit::RodataEntry {}, false; }
+    let elem_ty = g.types.node(field_arr_ty).a;
+    if g.types.isDomain(elem_ty) { return squid_direct_emit::RodataEntry {}, false; }
+    let elem_tag = tagOf(g, elem_ty);
+    var step: u32 = 0;
+    match elem_tag {
+        boolean, u8_, i8_ => { step = 1; },
+        u16_, i16_ => { step = 2; },
+        u32_, i32_, f32_ => { step = 4; },
+        u64_, i64_, f64_ => { step = 8; },
+        _ => { return squid_direct_emit::RodataEntry {}, false; },
+    }
+    if g.s.parallel_readonly {
+        g.s.parallel_aborted = true;
+        return squid_direct_emit::RodataEntry {}, false;
+    }
+    let entry, ready = stagedRodataField(g, tm, root, field_name, elem_ty, step);
+    if !ready { return entry, false; }
+    let idx = g.s.rodata_entries.len as u32;
+    g.s.rodata_entries.push(entry);
+    g.s.rodata_fields.push(squid_direct_emit::RodataFieldEntry { target.unit, target.binding, field_name, idx });
+    g.recordInlined(target.unit, target.binding);
+    squid_direct_relocations::unpatchableOperand(target.unit, root);
+    return entry, true;
+}
+
 fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_emit::RodataEntry, bool {
     if ref_node == 0 { return squid_direct_emit::RodataEntry {}, false; }
     let m .= g.units[f.unit - 1];
+    if m.node(ref_node).tag == squid_check_core::Tag.project {
+        let field_name, has_name = projectFieldNameId(g, m, ref_node);
+        if !has_name { return squid_direct_emit::RodataEntry {}, false; }
+        let arr_ty, aerr = g.types.lower(m, m.typeOf(ref_node), f.env);
+        if aerr != squid_direct_types::Error.none {
+            g.dropFailure();
+            return squid_direct_emit::RodataEntry {}, false;
+        }
+        return tryResolveRodataField(g, f, m.node(ref_node).a, field_name, arr_ty);
+    }
     if m.node(ref_node).tag != squid_check_core::Tag.reference { return squid_direct_emit::RodataEntry {}, false; }
     let ref = m.reference(ref_node);
     if ref.unit == 0 || ref.unit == m.unit {
@@ -2214,6 +2308,10 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: squid_direct_emit::RodataEntry, idx
         return loadElement(g, f, zero, rd.addr + cf.value * rd.step, rd.elem_ty, id);
     }
     var skip_bounds = squid_direct_proven::isProven(f.unit, id);
+    if (position.ty == squid_direct_types::u8_ && rd.count >= 256) ||
+        (position.ty == squid_direct_types::u16_ && rd.count >= 65536) {
+        skip_bounds = true;
+    }
     let cm = findCheckedMask(f, index);
     if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const < rd.count {
         skip_bounds = true;

@@ -193,6 +193,12 @@ struct RodataEntry {
     elem_ty: Ty = 0,
     step: u32 = 0,
 }
+struct RodataFieldEntry {
+    unit: u32 = 0,
+    binding: u32 = 0,
+    field_name: u32 = 0,
+    entry_idx: u32 = 0,
+}
 // Specialized recursive worker descriptor for a 1..4 function SCC.
 // param_modes[i]: 0 = normal, 1 = Mode R read-only (base, len),
 // 2 = Mode R mutable own non-resizing (base, len), 3 = Mode M own resizing (entry),
@@ -398,6 +404,7 @@ root struct State {
     // Direct .rodata constant scalar array tables: (unit, binding) -> 1-based index into rodata_entries.
     rodata_map: U64Map = U64Map {},
     rodata_entries: RodataEntry[>..] = [],
+    rodata_fields: RodataFieldEntry[>..] = [],
     rodata_started: bool = false,
     rodata_base: u32 = 0,
     // Single-shot static .bss scratch reserved before .rodata/stdin (16-byte aligned).

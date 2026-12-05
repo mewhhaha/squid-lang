@@ -417,7 +417,42 @@ func byte_view_checks (): Unit ! { test.Test } =>
   use test.eq "periodic_compat big conflict" false (bytes.periodic_compat_view 19 (&p_big[0..50]))
   p_big[21] := 2u8
   use test.eq "periodic_compat big ok" true (bytes.periodic_compat_view 19 (&p_big[0..50]))
+
+  // Batch 10: static .rodata for const #run struct fields + AsciiLut.at,
+  // non-wrapping sum guards, backward for-ever proof, and early-exit U8 SIMD vectorizer
+  use test.eq "const_lut mode" 4u8 CONST_TEST_LUT.mode
+  use test.eq "const_lut table.at" 32u8 (CONST_TEST_LUT.table.at 121u32)
+  use test.eq "const_lut.at" 0xffu8 (CONST_TEST_LUT.at '?')
+  let sum_guard_arr = @array.fill 40 0u8
+  let dst = 8u32
+  let h = 24u32
+  if dst <= dst + h and dst + h <= sum_guard_arr.length:
+    for i in 0..h:
+      sum_guard_arr[dst + i] := 7u8
+  use test.eq "sum guard write" 7u8 (sum_guard_arr.at 31)
+  use test.eq "sum guard outside" 0u8 (sum_guard_arr.at 32)
+  use test.eq "u8 early exit all ok" true (u8_early_exit_intersect (&m_a[0..35]) (&m_b[0..35]))
+  m_b[22] := 0x04u8
+  use test.eq "u8 early exit fail mid" false (u8_early_exit_intersect (&m_a[0..35]) (&m_b[0..35]))
+  use test.eq "u8 early exit find" ($Just 22u32) (u8_early_exit_find 0x04u8 (&m_b[0..35]))
   return ()
+
+const CONST_TEST_LUT: bytes.AsciiLut = #run (bytes.ascii_lut #[
+  ('b', 1u8), ('g', 2u8), ('o', 4u8), ('r', 8u8), ('v', 16u8), ('y', 32u8), ('?', 0xffu8)
+] 0u8)
+
+func u8_early_exit_intersect (a: &[U8]) -> (b: &[U8]): Bool =>
+  let n = min a.length b.length
+  for i in 0..n:
+    if (a[i] & b[i]) == 0u8:
+      return false
+  return true
+
+func u8_early_exit_find (needle: U8) -> (buf: &[U8]): Maybe U32 =>
+  for i in 0..buf.length:
+    if buf[i] == needle:
+      return $Just i
+  return $Nothing
 
 func color_rank_pos (c: U8): U32 => case c of
   'o' => 1

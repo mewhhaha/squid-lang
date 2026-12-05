@@ -297,7 +297,7 @@ struct Fn {
 
     // Only stable value locals have facts. Loop-carried copies and mutable
     // counters start out unknown. An in-place array carry keeps its handle.
-    const_u32: ConstU32[48] = [ConstU32 {}; 48],
+    const_u32: ConstU32[128] = [ConstU32 {}; 128],
     const_u32_len: i64 = 0,
     const_u64: ConstU64[24] = [ConstU64 {}; 24],
     const_u64_len: i64 = 0,
@@ -611,7 +611,10 @@ fn isAnyConstU32(f: const Fn&, local_id: u32) -> bool {
     return false;
 }
 fn recordConstU32(f: Fn&, local_id: u32, value: u32, unit: u32 = 0, node: u32 = 0, folded: FoldOrigins = FoldOrigins {}) {
-    if f.const_u32_len >= 48 { return; }
+    if f.const_u32_len >= 128 {
+        for i in 1..128 { f.const_u32[i - 1] = f.const_u32[i]; }
+        f.const_u32_len = 127;
+    }
     f.const_u32[f.const_u32_len] = ConstU32 { local_id, value, unit, node, folded };
     f.const_u32_len += 1;
 }

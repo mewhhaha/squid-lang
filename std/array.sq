@@ -386,3 +386,114 @@ pub func bottom3_nonzero_indices (counts: &[U32]): (U32, U32, U32) =>
           c3 := v
           id3 := id
   return (id1, id2, id3)
+
+/// Return the indices of the `k` largest `U32` counts (breaking ties toward smaller indices)
+/// using an 8-wide SIMD threshold skip filter.
+pub func top_k_indices (k: U32) -> (counts: &[U32]): #[U32] =>
+  let n = counts.length
+  let out_k = min k n
+  let best_vals = @array.fill out_k 0u32
+  let best_ids = @array.fill out_k 0u32
+  if out_k == 0:
+    return best_ids
+  let last = out_k - 1
+  let groups = n >> 3
+  for group in 0..groups:
+    let base = group << 3
+    let a = simd.load base counts
+    let b = simd.load (base + 4) counts
+    let highest = simd.u32_max a b
+    let cutoff = best_vals.at last
+    if simd.any_true (simd.u32_gt highest (simd.u32_splat cutoff)):
+      for id in base..(base + 8):
+        let v = counts[id]
+        if v > best_vals.at last:
+          let pos = last
+          for ever:
+            if pos == 0:
+              break
+            let pv = best_vals.at (pos - 1)
+            if v <= pv:
+              break
+            if pos < best_vals.length and pos < best_ids.length:
+              best_vals[pos] := pv
+              best_ids[pos] := best_ids.at (pos - 1)
+            pos := self - 1
+          if pos < best_vals.length and pos < best_ids.length:
+            best_vals[pos] := v
+            best_ids[pos] := id
+  for id in (groups << 3)..n:
+    let v = counts[id]
+    if v > best_vals.at last:
+      let pos = last
+      for ever:
+        if pos == 0:
+          break
+        let pv = best_vals.at (pos - 1)
+        if v <= pv:
+          break
+        if pos < best_vals.length and pos < best_ids.length:
+          best_vals[pos] := pv
+          best_ids[pos] := best_ids.at (pos - 1)
+        pos := self - 1
+      if pos < best_vals.length and pos < best_ids.length:
+        best_vals[pos] := v
+        best_ids[pos] := id
+  return best_ids
+
+/// Return the indices of the `k` smallest nonzero `U32` counts (breaking ties toward smaller indices)
+/// using an 8-wide SIMD threshold skip filter.
+pub func bottom_k_nonzero_indices (k: U32) -> (counts: &[U32]): #[U32] =>
+  let n = counts.length
+  let out_k = min k n
+  let best_vals = @array.fill out_k 0xffff_ffffu32
+  let best_ids = @array.fill out_k 0u32
+  if out_k == 0:
+    return best_ids
+  let last = out_k - 1
+  let ones = simd.u32_splat 1u32
+  let groups = n >> 3
+  for group in 0..groups:
+    let base = group << 3
+    let a = simd.load base counts
+    let b = simd.load (base + 4) counts
+    let lowest = simd.u32_min (simd.u32_sub a ones) (simd.u32_sub b ones)
+    let cutoff = best_vals.at last
+    if simd.any_true (simd.u32_lt lowest (simd.u32_splat (cutoff - 1))):
+      for id in base..(base + 8):
+        let v = counts[id]
+        if v != 0 and v < best_vals.at last:
+          let pos = last
+          for ever:
+            if pos == 0:
+              break
+            let pv = best_vals.at (pos - 1)
+            if v >= pv:
+              break
+            if pos < best_vals.length and pos < best_ids.length:
+              best_vals[pos] := pv
+              best_ids[pos] := best_ids.at (pos - 1)
+            pos := self - 1
+          if pos < best_vals.length and pos < best_ids.length:
+            best_vals[pos] := v
+            best_ids[pos] := id
+          if best_vals.at last == 1:
+            return best_ids
+  for id in (groups << 3)..n:
+    let v = counts[id]
+    if v != 0 and v < best_vals.at last:
+      let pos = last
+      for ever:
+        if pos == 0:
+          break
+        let pv = best_vals.at (pos - 1)
+        if v >= pv:
+          break
+        if pos < best_vals.length and pos < best_ids.length:
+          best_vals[pos] := pv
+          best_ids[pos] := best_ids.at (pos - 1)
+        pos := self - 1
+      if pos < best_vals.length and pos < best_ids.length:
+        best_vals[pos] := v
+        best_ids[pos] := id
+  return best_ids

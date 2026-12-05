@@ -2741,6 +2741,48 @@ fn positionalFieldName(g: Generator&, position: i64) -> u32 {
     return g.types.fieldName(digits[start..]);
 }
 
+recursive fn seedStageConstU32s(g: const Generator&, f: const Fn&, m: const Module&, s: Stage&, id: u32, left: i64&) {
+    if id == 0 || left <= 0 { return; }
+    left -= 1;
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.reference {
+        let b = localRef(m, id);
+        if b != 0 {
+            let _, already = stageBinding(s, 0, b);
+            if !already {
+                let val, ok = bindGet(g, f, b);
+                if ok && val.len == 1 && val.ty == squid_direct_types::u32_ {
+                    let cf, known = constU32(f, w(g, val, 0), true);
+                    if known {
+                        useConstU32(cf);
+                        squid_support_pooled_buffer::push(s.bindings, StageBinding { b, StageValue { cf.value, squid_check_types::u32_type, 0 } }, binding_runs);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    match n.tag {
+        scalar, logical, associated, apply => {
+            seedStageConstU32s(g, f, m, s, n.a, left);
+            seedStageConstU32s(g, f, m, s, n.b, left);
+        },
+        project, return_ => { seedStageConstU32s(g, f, m, s, n.a, left); },
+        call => {
+            for arg in m.call(id).arguments { seedStageConstU32s(g, f, m, s, arg, left); }
+        },
+        suite, block_, product, record, array, array_op, storage => {
+            for child in m.children(id) { seedStageConstU32s(g, f, m, s, child, left); }
+        },
+        if_value, if_stmt => {
+            seedStageConstU32s(g, f, m, s, n.a, left);
+            seedStageConstU32s(g, f, m, s, n.b, left);
+            seedStageConstU32s(g, f, m, s, n.c, left);
+        },
+        _ => {},
+    }
+}
+
 recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -2761,6 +2803,9 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let start_node = m.extra[n.c + 3];
         let end_node = m.extra[n.c + 4];
         var s = Stage {..};
+        var seed_budget: i64 = 128;
+        seedStageConstU32s(g, f, m, s, start_node, seed_budget);
+        seedStageConstU32s(g, f, m, s, end_node, seed_budget);
         let sv = evaluateStage(g, f, s, m, start_node, 0, 0);
         var failed = stageFailureText(s);
         var ev = StageValue {};
@@ -2973,6 +3018,8 @@ recursive fn comptimeIfNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     var s = Stage {..};
+    var seed_budget: i64 = 128;
+    seedStageConstU32s(g, f, m, s, n.a, seed_budget);
     let cond = evaluateStage(g, f, s, m, n.a, 0, 0);
     let failed = stageFailureText(s);
     squid_support_pooled_buffer::deinit(s.functions, stage_function_runs);
@@ -7825,6 +7872,206 @@ recursive fn exprPreservesHandle(
         _ => { return false; },
     }
 }
+recursive fn exprPreservesHandleWithKnown(
+    g: const Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    same: const u32[64]&,
+    same_len: i64,
+    depth: i64,
+    allow_calls: bool,
+    call_depth: i64,
+) -> bool {
+    if exprPreservesHandle(g, m, id, same, same_len, depth, allow_calls, call_depth) { return true; }
+    if id == 0 || depth >= 32 || !allow_calls || call_depth >= 2 { return false; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.apply {
+        var cargs: u32[8] = [0; 8];
+        var clen: i64 = 0;
+        var cur = id;
+        while m.node(cur).tag == squid_check_core::Tag.apply && clen < 8 {
+            cargs[clen] = m.node(cur).b;
+            clen += 1;
+            cur = m.node(cur).a;
+        }
+        let head_b = localRef(m, cur);
+        if head_b == 0 { return false; }
+        let hv, hok = bindGet(g, f, head_b);
+        if !hok || hv.len != 2 || tagOf(g, hv.ty) != squid_direct_types::Tag.function { return false; }
+        let kci = findKnownClosure(f, w(g, hv, 0), w(g, hv, 1));
+        if kci < 0 { return false; }
+        let kc = f.known_closures[kci];
+        if kc.kind != 2 || !g.hasUnit(kc.unit) { return false; }
+        let lm .= g.units[kc.unit - 1];
+        var peeled: i64 = 0;
+        var param_bs: u32[8] = [0; 8];
+        var final_body: u32 = 0;
+        var cnode = kc.id;
+        while peeled < clen && peeled < 8 {
+            if lm.node(cnode).tag != squid_check_core::Tag.closure { break; }
+            let ci = lm.closure(cnode);
+            if ci.parameter.binding == 0 { break; }
+            param_bs[peeled] = ci.parameter.binding;
+            final_body = ci.body;
+            peeled += 1;
+            let next = forwardingRoot(lm, final_body);
+            if peeled < clen && lm.node(next).tag == squid_check_core::Tag.closure {
+                cnode = next;
+            } else {
+                break;
+            }
+        }
+        if peeled != clen || final_body == 0 { return false; }
+        for pi in 0..peeled {
+            let arg_id = cargs[clen - 1 - pi];
+            if exprPreservesHandleWithKnown(g, f, m, arg_id, same, same_len, depth + 1, false, call_depth) {
+                if calleeReturnsParamHandle(g, lm, final_body, param_bs[pi], call_depth + 1) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+recursive fn carryStaysInPlaceWithKnown(
+    g: const Generator&,
+    f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    iter_binding: u32,
+    backedge_binding: u32,
+    budget: i64&,
+    call_depth: i64 = 0,
+) -> bool {
+    var same: u32[64] = [0; 64];
+    var same_len: i64 = 0;
+    addBindingSet(same, same_len, iter_binding);
+    if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
+    return backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding);
+}
+
+recursive fn scanCarryInPlaceWithKnown(
+    g: const Generator&,
+    f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    id: u32,
+    same: u32[64]&,
+    same_len: i64&,
+    budget: i64&,
+    call_depth: i64 = 0,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, block_ => {
+            for child in m.children(id) {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            if exprPreservesHandleWithKnown(g, f, m, n.b, same, same_len, 0, true, call_depth) { addBindingSet(same, same_len, n.a); }
+            return true;
+        },
+        if_stmt, if_value => {
+            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth) { return false; }
+            for merge in m.branchMerges(id) {
+                let then_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
+                let else_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
+                if (merge.then_binding != 0 || merge.else_binding != 0) && then_ok && else_ok {
+                    addBindingSet(same, same_len, merge.result);
+                }
+            }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, inp, same, same_len, budget, call_depth) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arm.guard_, same, same_len, budget, call_depth) ||
+                    !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arm.body, same, same_len, budget, call_depth) { return false; }
+            }
+            for merge in m.branchMerges(id) {
+                let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
+                let e_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
+                if (merge.then_binding != 0 || merge.else_binding != 0) && t_ok && e_ok {
+                    addBindingSet(same, same_len, merge.result);
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let ninfo = m.loopInfo(id);
+            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.first, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.end, same, same_len, budget, call_depth) { return false; }
+            for nc, nc_at in m.loopCarries(id) {
+                if inBindingSet(same, same_len, nc.incoming) {
+                    if carryStaysInPlaceWithKnown(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
+                        addBindingSet(same, same_len, nc.iteration);
+                        addBindingSet(same, same_len, nc.outgoing);
+                    }
+                }
+            }
+            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.body, same, same_len, budget, call_depth);
+        },
+        break_ => {
+            let vals = m.breakValues(id);
+            for child in vals {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+            }
+            if n.a == loop_id {
+                if carry_at >= vals.len || !exprPreservesHandleWithKnown(g, f, m, vals[carry_at], same, same_len, 0, true, call_depth) { return false; }
+            }
+            return true;
+        },
+        pattern_bind => {
+            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
+            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth);
+        },
+        update => {
+            let info = m.updateInfo(id);
+            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, info.root, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, info.value, same, same_len, budget, call_depth) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, sel.index, same, same_len, budget, call_depth) { return false; }
+            }
+            return true;
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arg, same, same_len, budget, call_depth) { return false; }
+            }
+            return true;
+        },
+        array_op, storage, product, record, array => {
+            for child in m.children(id) {
+                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+            }
+            return true;
+        },
+        construct => { return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth); },
+        return_, project, result_associated, fork_ => { return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth); },
+        scalar, logical, associated, apply => {
+            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) &&
+                scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth);
+        },
+        constant, reference, closure, panic, comptime_for, comptime_if => { return true; },
+        _ => { return false; },
+    }
+}
+
 recursive fn carryStaysInPlace(
     g: const Generator&,
     m: const Module&,
@@ -17799,6 +18046,10 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 } else {
                     var cbudget: i64 = 2048;
                     in_place = carryStaysInPlace(g, m, id, at, carries[at].iteration, carries[at].backedge, cbudget);
+                    if !in_place && f.known_closures_len > 0 {
+                        var kbudget: i64 = 2048;
+                        in_place = carryStaysInPlaceWithKnown(g, f, m, id, at, carries[at].iteration, carries[at].backedge, kbudget);
+                    }
                 }
             }
             if in_place {
@@ -18415,6 +18666,8 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if u8p_err != squid_direct_types::Error.none { return neverVal(), u8p_err; }
             let u8c_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if u8c_err != squid_direct_types::Error.none { return neverVal(), u8c_err; }
+            let u8x_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0));
+            if u8x_err != squid_direct_types::Error.none { return neverVal(), u8x_err; }
             let v3r_err = tryEmitVec3MaybeReductionLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
             if v3r_err != squid_direct_types::Error.none { return neverVal(), v3r_err; }
             let esc_err = tryEmitVectorEscapeLoop(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));

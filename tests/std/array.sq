@@ -173,6 +173,18 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
   use test.eq "bottom3_nonzero_indices 1" 22u32 b1
   use test.eq "bottom3_nonzero_indices 2" 17u32 b2
   use test.eq "bottom3_nonzero_indices 3" 2u32 b3
+  let top4 = array.top_k_indices 4 (&hist[0..hist.length])
+  use test.eq "top_k_indices len" 4u32 top4.length
+  use test.eq "top_k_indices [0]" 5u32 (top4.at 0)
+  use test.eq "top_k_indices [1]" 11u32 (top4.at 1)
+  use test.eq "top_k_indices [2]" 20u32 (top4.at 2)
+  use test.eq "top_k_indices [3]" 2u32 (top4.at 3)
+  let bot4 = array.bottom_k_nonzero_indices 4 (&hist[0..hist.length])
+  use test.eq "bottom_k_nonzero_indices len" 4u32 bot4.length
+  use test.eq "bottom_k_nonzero_indices [0]" 22u32 (bot4.at 0)
+  use test.eq "bottom_k_nonzero_indices [1]" 17u32 (bot4.at 1)
+  use test.eq "bottom_k_nonzero_indices [2]" 2u32 (bot4.at 2)
+  use test.eq "bottom_k_nonzero_indices [3]" 20u32 (bot4.at 3)
 
   // Batch 6: static bounds proofs for strided / min-clamped view slices
   let strided_sum = 0u32

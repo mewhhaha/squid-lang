@@ -170,6 +170,110 @@ fn stagedRodata(g: Generator&, m: const Module&, id: u32, elem_ty: Ty, step: u32
     return entry, ready;
 }
 
+// Extract a scalar array field from a #run const struct/record directly into .rodata
+// without materializing the enclosing struct on the guest heap.
+fn stagedRodataField(g: Generator&, m: const Module&, id: u32, field_name: u32, elem_ty: Ty, step: u32) -> squid_direct_emit::RodataEntry, bool {
+    let definition = Fn { unit: m.unit, .. };
+    var s = Stage {..};
+    let value = evaluateStage(g, definition, s, m, id, 0, 0);
+    var entry = squid_direct_emit::RodataEntry {};
+    var ready = stageFailureText(s).len == 0 && value.ty == stage_aggregate && value.returning_to == 0;
+    if ready {
+        var cur = value;
+        var agg = s.aggregates.items[cur.bits];
+        if agg.kind == squid_check_core::Tag.construct && agg.len == 1 {
+            let payload = s.parts.items[agg.start].value;
+            if payload.ty == stage_aggregate && payload.returning_to == 0 {
+                cur = payload;
+                agg = s.aggregates.items[cur.bits];
+            } else {
+                ready = false;
+            }
+        }
+        var found_field = false;
+        var field_val = StageValue {};
+        if ready && agg.kind == squid_check_core::Tag.record {
+            for at in 0..(agg.len as i64) {
+                if s.parts.items[agg.start + at].name == field_name {
+                    field_val = s.parts.items[agg.start + at].value;
+                    found_field = true;
+                    break;
+                }
+            }
+        }
+        ready = ready && found_field && field_val.ty == stage_aggregate && field_val.returning_to == 0;
+        if ready {
+            let array = s.aggregates.items[field_val.bits];
+            ready = array.kind == squid_check_core::Tag.array && array.tag == 0 && array.len < 65536 && rodataFits(g, array.len, step);
+            if ready {
+                let parts = s.parts.items[array.start..(array.start as i64) + array.len];
+                for part in parts {
+                    if part.value.ty == stage_aggregate || part.value.ty == stage_function || part.value.returning_to != 0 {
+                        ready = false;
+                        break;
+                    }
+                }
+                if ready {
+                    g.recordStagedDepUnit(m.unit);
+                    squid_direct_relocations::stagedRead(m.unit, id);
+                    recordStageValue(g, s, m.unit, id, value);
+                    entry = beginRodata(g, elem_ty, step, array.len);
+                    for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+                }
+            }
+        }
+    }
+    releaseStage(s);
+    return entry, ready;
+}
+
+// Project a chain of fields from a #run const struct/record to a scalar constant
+// without allocating the enclosing struct.
+fn stagedProjectScalar(g: Generator&, m: const Module&, id: u32, field_names: const u32[8]&, field_count: i64) -> u32, u32, bool {
+    let definition = Fn { unit: m.unit, .. };
+    var s = Stage {..};
+    let value = evaluateStage(g, definition, s, m, id, 0, 0);
+    var ok = stageFailureText(s).len == 0 && value.ty == stage_aggregate && value.returning_to == 0 && field_count > 0;
+    var cur = value;
+    for fi in 0..field_count {
+        if !ok || cur.ty != stage_aggregate || cur.returning_to != 0 { ok = false; break; }
+        var agg = s.aggregates.items[cur.bits];
+        if agg.kind == squid_check_core::Tag.construct && agg.len == 1 {
+            let payload = s.parts.items[agg.start].value;
+            if payload.ty == stage_aggregate && payload.returning_to == 0 {
+                cur = payload;
+                agg = s.aggregates.items[cur.bits];
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if agg.kind != squid_check_core::Tag.record { ok = false; break; }
+        var found = false;
+        for at in 0..(agg.len as i64) {
+            if s.parts.items[agg.start + at].name == field_names[fi] {
+                cur = s.parts.items[agg.start + at].value;
+                found = true;
+                break;
+            }
+        }
+        if !found { ok = false; break; }
+    }
+    var low: u32 = 0;
+    var high: u32 = 0;
+    if ok && cur.ty != stage_aggregate && cur.ty != stage_function && cur.returning_to == 0 {
+        g.recordStagedDepUnit(m.unit);
+        squid_direct_relocations::stagedRead(m.unit, id);
+        recordStageValue(g, s, m.unit, id, value);
+        low = cur.bits;
+        high = cur.high;
+    } else {
+        ok = false;
+    }
+    releaseStage(s);
+    return low, high, ok;
+}
+
 fn utf8Next(bytes: Chars, pos: i64) -> u32, i64 {
     let b0 = bytes[pos] as u32;
     if b0 < 0x80 { return b0, pos + 1; }

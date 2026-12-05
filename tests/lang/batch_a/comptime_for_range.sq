@@ -44,6 +44,15 @@ func staged_mask (): U32 =>
 
 const STAGED_EVEN_MASK: U32 = #run (staged_mask ())
 
+func sum_first_n (n: U32): U32 =>
+  let acc = 0u32
+  #for i in 0..n:
+    #if i == n - 1:
+      acc := self + i * 10
+    #else:
+      acc := self + i
+  return acc
+
 @[test.suite]
 test "comptime #for integer ranges unroll with carries, proofs, nesting, and #run":
   let raw = #[0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xabu8, 0xcdu8, 0xefu8]
@@ -65,3 +74,8 @@ test "comptime #for integer ranges unroll with carries, proofs, nesting, and #ru
 
   // #for inside #run
   use test.eq "#run with #for and #if" 0x55u32 STAGED_EVEN_MASK
+
+  // Specialized constant U32 parameter in #for and #if
+  // n=5: 0+1+2+3+(4*10) = 46; n=8: 0+1+2+3+4+5+6+(7*10) = 91
+  use test.eq "specialized #for/#if param n=5" 46u32 (sum_first_n 5)
+  use test.eq "specialized #for/#if param n=8" 91u32 (sum_first_n 8)
