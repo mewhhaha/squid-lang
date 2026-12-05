@@ -861,6 +861,12 @@ UseStmt = "use" (Pattern (":" Type)? "<-")? Expression
 - `use` statements execute strictly in source order; pure code between them may
   be reordered, shared, or eliminated while preserving traps.
 
+A callable header in `do adapt:` applies `adapt` to each `use` operand
+in that block, including discarded results and `return use`. The header
+is selected before the suite runs. Nested `do` blocks and functions set
+their own rules for `use`. Ordinary bindings and returns retain their usual
+meaning. Effect providers still install their existing handlers.
+
 ---
 
 ## 10. Compile-Time `#run` and Typed `#for` / `#if`

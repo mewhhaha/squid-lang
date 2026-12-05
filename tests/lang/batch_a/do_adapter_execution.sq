@@ -1,0 +1,39 @@
+import * as test from "std/test"
+
+func increment (value: U32): U32 => value + 1
+func double (value: U32): U32 => value * 2
+func add (offset: U32) -> (value: U32): U32 => offset + value
+
+func nested (): U32 => do increment:
+  use first <- 10
+  let inner = do double:
+    use value <- first
+    return value
+  let plain = do:
+    use value <- inner
+    return value
+  use last <- plain
+  return last
+
+func unwrap (candidate: Maybe U32): Maybe U32 =>
+  let try = func value =>
+    let $Some result = value else:
+      return[unwrap] $Nothing
+    return result
+  return do (try):
+    use number <- candidate
+    use add_two <- $Some true
+    return $Some (if add_two then number + 2 else number)
+
+func partial_application (): U32 => do add 10:
+  return use 32u32
+
+@[test.suite]
+test "do adapters apply to use in their own block":
+  use test.eq "nested adapters and plain do" 23 (nested ())
+  use test.eq "computed adapter and return use" 42 (partial_application ())
+
+@[test.suite]
+test "a polymorphic do adapter can exit its caller":
+  use test.eq "successful unwrap" ($Some 42) (unwrap ($Some 40))
+  use test.is_nothing "empty input" (unwrap $Nothing)

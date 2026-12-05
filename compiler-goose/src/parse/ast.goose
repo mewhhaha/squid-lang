@@ -109,6 +109,7 @@ let tag_type_str_lit: Tag = 106;
 let tag_type_union: Tag = 107;
 let tag_pattern_string: Tag = 108;
 let tag_pattern_range: Tag = 109;
+let tag_adapted_use: Tag = 110;
 type BinderSort = u32;
 let bindersort_type_: BinderSort = 0;
 let bindersort_row: BinderSort = 1;
@@ -516,10 +517,19 @@ fn type_conversion_origin(tree: const Tree&, id: Id) -> u32 {
  return point;
 }
 fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.items[range.start..range.start+range.len]; }
+// A named do block stores its synthetic binding ahead of the source suite.
+// Providers use the source suite as-is. Callable adapters bind the header once.
+fn blockChildren(tree: const Tree&, id: Id, include_adapter: bool) -> const Id[:] {
+ let n=node(tree,id);
+ let statements=list(tree,List {n.a,n.b, ..});
+ if n.c!=0 && !include_adapter { return statements[1..]; }
+ return statements;
+}
 fn children(tree: const Tree&, id: Id) -> const Id[:] {
  let n=node(tree,id);
  if n.tag == tag_record { return list(tree,List {n.b,n.c, ..}); }
- if n.tag == tag_product || n.tag == tag_array || n.tag == tag_block || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record || n.tag == tag_type_union { return list(tree,List {n.a,n.b, ..}); }
+ if n.tag == tag_block { return blockChildren(tree,id,false); }
+ if n.tag == tag_product || n.tag == tag_array || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record || n.tag == tag_type_union { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
 fn quantifier_predicates(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }

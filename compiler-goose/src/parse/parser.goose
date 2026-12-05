@@ -25,7 +25,7 @@ struct Parser {
  index: i64=0, expression_end: i64=0x7fffffffffffffff,
  depth: i64=0, declaration_origin: Span=Span {}, collection_names: u32=0,
  short_keys: u64[256]=[0;256], short_symbols: u32[256]=[0;256],
- block_returns: bool=false,
+ block_returns: bool=false, use_adapter: Symbol=0,
  test_count: u32=0, test_line: u32=1, test_line_offset: u32=0,
  failure: Error=squid_error::Error.none
 }
@@ -451,6 +451,7 @@ let a_index_access=squid_parse_ast::tag_index_access;
 let a_let_stmt=squid_parse_ast::tag_let_stmt;
 let a_rebind_stmt=squid_parse_ast::tag_rebind_stmt;
 let a_use_stmt=squid_parse_ast::tag_use_stmt;
+let a_adapted_use=squid_parse_ast::tag_adapted_use;
 let a_iterator_bind=squid_parse_ast::tag_iterator_bind;
 let a_function_return_stmt=squid_parse_ast::tag_function_return_stmt;
 let a_return_stmt=squid_parse_ast::tag_return_stmt;
@@ -1110,9 +1111,12 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
  parameters.deinit(); }
 recursive fn lambda_body(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,bool {
  let saved=p.block_returns;
+ let saved_adapter=p.use_adapter;
  p.block_returns=false;
+ p.use_adapter=0;
  let body,is_suite=parse_lambda_body(p,source,tokens);
  p.block_returns=saved;
+ p.use_adapter=saved_adapter;
  return body,is_suite;
 }
 recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,bool {
@@ -1150,9 +1154,17 @@ recursive fn do_block(p: Parser&,source: const u8[:],tokens: const Token[:],bloc
  if !at(p,source,tokens,t_colon) { resolver=application(p,source,tokens,false); }
  expect(p,source,tokens,t_colon);
  let saved=p.block_returns;
+ let saved_adapter=p.use_adapter;
  p.block_returns=block_returns;
- let block_=suite(p,source,tokens);
+ p.use_adapter=0;
+ var binding: Id=0;
+ if resolver!=0 {
+  p.use_adapter=collection_name(p,source,tokens,start);
+  binding=collection_binding(p,source,tokens,p.use_adapter,resolver,start);
+ }
+ let block_,ignored=suite_body(p,source,tokens,false,false,binding);
  p.block_returns=saved;
+ p.use_adapter=saved_adapter;
  if p.failure!=squid_error::Error.none { return 0; }
  p.tree.nodes.items[block_].c=resolver;
  p.tree.spans.items[block_].start=start;
@@ -1951,13 +1963,19 @@ fn return_target(p: Parser&, source: const u8[:], tokens: const Token[:], after_
  expect(p,source,tokens,t_r_bracket);
  return name;
 }
+fn adapted_use(p: Parser&, source: const u8[:], tokens: const Token[:], rhs: Id, start: u32) -> Id {
+ if p.use_adapter==0 { return rhs; }
+ let callee=add(p,source,tokens,a_name,p.use_adapter,0,0,start);
+ let call=add(p,source,tokens,a_apply,callee,rhs,0,start);
+ return add(p,source,tokens,a_adapted_use,rhs,call,0,start);
+}
 recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
  let scoped=p.block_returns&&target==0;
  let tag=if scoped {a_return_stmt} else {a_function_return_stmt};
  if eat(p,source,tokens,t_kw_use) {
   let tmp=collection_name(p,source,tokens,start);
   let value=expression(p,source,tokens);
-  let binding=add(p,source,tokens,a_use_stmt,tmp,value,0,start);
+  let binding=add(p,source,tokens,a_use_stmt,tmp,adapted_use(p,source,tokens,value,start),0,start);
   let reference=add(p,source,tokens,a_name,tmp,0,0,start);
   return binding,add(p,source,tokens,tag,reference,target,0,start);
  }
@@ -1966,9 +1984,10 @@ recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:
  let payload=if forwarding {1 as u32} else {target};
  return 0,add(p,source,tokens,tag,value,payload,0,start);
 }
-recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool) -> Id,bool {
+recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],unwrap_expr: bool,keep_block: bool,adapter_binding: Id=0) -> Id,bool {
  if !enter(p,source,tokens) { return 0,false; }
  let start=expect(p,source,tokens,t_newline).start; expect(p,source,tokens,t_indent); var statements=ScratchIdBuffer {};  newlines(p,source,tokens);
+ if adapter_binding!=0 { statements.push(adapter_binding); }
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_dedent)&&!at(p,source,tokens,t_eof) {
   if at(p,source,tokens,t_kw_return) {
    let token=advance(p,source,tokens);
@@ -2014,8 +2033,8 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  }
  if eat(p,source,tokens,t_kw_use) {
   if (at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false))&&has_use_binding(p,tokens) { return identifier_syntax(p,source,tokens); }
-  if at(p,source,tokens,t_identifier)&&has_use_binding(p,tokens) { let name=lower_identifier(p,source,tokens); var annotation: Id=0; if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); } expect(p,source,tokens,t_left_arrow); let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,name,value,annotation,start); }
-  let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,0,value,0,start);
+  if at(p,source,tokens,t_identifier)&&has_use_binding(p,tokens) { let name=lower_identifier(p,source,tokens); var annotation: Id=0; if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); } expect(p,source,tokens,t_left_arrow); let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,name,adapted_use(p,source,tokens,value,start),annotation,start); }
+  let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start);
  }
  let assignment=assignment_operator(p,tokens);
  if assignment==t_colon_equal {
