@@ -1827,6 +1827,49 @@ conditional, ordered, and graceful-shutdown response checks.
 
 [Emitter patch, replay, server timings, and witnesses](stack-floor-results.json)
 
+#### Validating URI paths in blocks
+
+The borrowed HTTP/1 parser validates an origin-form target before
+passing its path to either catalog. The prototype checks 16-byte
+blocks of ordinary path bytes together. Delimiters, bytes outside
+the checked set, and short tails go through the existing scanner.
+It uses the original target length limit and returns the same
+borrowed path and errors.
+
+On the original small and mixed target lists, the block path saved
+roughly **11–13 ns** per target in replay. It matched the scalar path
+across **125,372** checks covering byte positions, delimiters, length
+limits, and non-ASCII input. The original targets, independent aliases,
+and long-path tapes also matched before timing.
+
+Across nine paired rounds on each original plan and placement, the
+change in Squid server CPU ranged from **2.9% lower to 1.3% higher**
+against the scalar validator in the same aligned or page-reclaimed
+runner. Paired p99 ranged from **13.8% lower to 26.1% higher**. Median
+host CPU pressure at round start was **7.8%**, with a peak of **40.3%**.
+The block validator remains an experiment.
+
+The strongest Squid runs beat matched Rust on CPU in two of six
+comparisons and used **1.6–4.4% more CPU** in the other four. Peak RSS
+was **12–28 KiB** higher. Squid led the measured stock servers on
+median CPU, throughput, and peak RSS in all six comparisons. Squid
+led their paired p99 in five and was **3.4% higher** on east mixed
+traffic.
+
+The isolated savings suggest about **0.3%** of whole-request CPU on a
+concurrent plan. A larger parser change could pass validated spans
+through the request and catalog stages so each stage can reuse the
+same byte checks. It would need to retain the distinction between URI
+validation and path normalization, which have different rules for
+escapes and separators. Reducing the remaining kernel CPU would
+require a transport change measured with the same request plan.
+
+All **38,664,000** scored response statuses and body lengths matched.
+The original response, conditional, ordered, and wire witnesses and
+the **8 MiB** graceful drain also matched.
+
+[Paired timings, URI replays, host patches, and witnesses](origin-path-blocks-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
