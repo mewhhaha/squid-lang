@@ -363,6 +363,12 @@ func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
     if @u32.eq found 0 or @u32.eq found key:
       return idx
 
+pub func u32_contains (key: U32) -> (map: U32Map): Bool =>
+  if key == 0:
+    return map.has_zero
+  let slot = u32_slot map.keys map.mask key
+  return map.keys[slot] == key
+
 pub func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
   if @u32.eq key 0:
     return if map.has_zero then $Just map.zero else $Nothing

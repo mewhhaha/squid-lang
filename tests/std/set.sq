@@ -62,3 +62,17 @@ test "sets accept strings":
   let words: set.Set String = set.from_array #["north", "south", "north"]
   use test.eq "equal strings are deduplicated" 2u32 (set.length words)
   use test.holds "string membership" (set.contains "south" words)
+
+@[test.suite]
+test "flat U32 sets preserve zero through growth and extension":
+  let numbers = set.u32_singleton 0
+  for value in 0..32:
+    numbers := set.u32_insert value self
+  numbers := set.u32_extend self (set.u32_singleton 32)
+  use test.eq "count after growth" 33u32 (set.u32_length numbers)
+  use test.eq "all members" #[n | n <- 0..33] (sort.sort (set.u32_to_array numbers))
+  numbers := set.u32_remove 0 self
+  numbers := set.u32_remove 16 self
+  use test.holds_not "removed zero" (set.u32_contains 0 numbers)
+  use test.holds_not "removed nonzero member" (set.u32_contains 16 numbers)
+  use test.eq "remaining members" 31u32 (set.u32_length numbers)

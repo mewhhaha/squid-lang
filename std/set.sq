@@ -123,3 +123,53 @@ func collect_set (source: cursor) -> (next: cursor -> Maybe (a, cursor)): Set a 
 pub const Set.FromIterator: FromIterator [Set a, cursor, a] where { Hash a, Eq a } = {
   collect: collect_set,
 }
+
+/// A set of U32 values backed by the flat integer map.
+pub type U32Set is data = $U32Set map.U32Map
+pub type U32SetCursor is opaque = { keys: &[U32], index: U32, include_zero: Bool }
+
+pub func u32_with_capacity (capacity: U32): U32Set => $U32Set (map.u32_with_capacity capacity)
+pub func u32_empty (): U32Set => u32_with_capacity 0
+pub func u32_length (($U32Set table): U32Set): U32 => map.u32_length table
+
+pub func u32_contains (value: U32) -> (($U32Set table): U32Set): Bool =>
+  map.u32_contains value table
+
+@[inline]
+pub func u32_insert (value: U32) -> (values: own U32Set): U32Set =>
+  let $U32Set table = values
+  return $U32Set (map.u32_insert value 0 table)
+
+pub func u32_remove (value: U32) -> (values: own U32Set): U32Set =>
+  let $U32Set table = values
+  return $U32Set (map.u32_remove value table)
+
+pub func u32_singleton (value: U32): U32Set => u32_insert value (u32_empty ())
+
+pub func U32Set.iter (($U32Set table): U32Set): U32SetCursor =>
+  let keys = table.keys
+  return $U32SetCursor { keys: &keys[..], index: 0, include_zero: table.has_zero }
+
+pub func U32SetCursor.iter (cursor: U32SetCursor): U32SetCursor => cursor
+
+pub func U32SetCursor.next (cursor: U32SetCursor): Maybe (U32, U32SetCursor) =>
+  let $U32SetCursor { keys, index, include_zero } = cursor
+  if include_zero:
+    return $Just (0u32, $U32SetCursor { keys, index, include_zero: false })
+  for i in index..keys.length:
+    let key = keys[i]
+    if key != 0:
+      return $Just (key, $U32SetCursor { keys, index: i + 1, include_zero: false })
+  return $Nothing
+
+pub func u32_to_array (values: U32Set): #[U32] =>
+  let items: #[U32] = Array.with_capacity (u32_length values)
+  for value in values:
+    items := self.push value
+  return items
+
+pub func u32_extend (destination: own U32Set) -> (source: U32Set): U32Set =>
+  let values = destination
+  for value in source:
+    values := u32_insert value self
+  return values
