@@ -1,0 +1,450 @@
+--- /dev/null
++++ b/tools/wtime-aot/src/cgen/checked_view.rs
+@@ -0,0 +1,326 @@
++//! Fuse a typed view's guard with the host mapping's bounds check.
++
++use super::abi::c_ret_trap;
++use super::{BTreeMap, CEmitter, Immediate, Instruction, Module, Res, ValType};
++use std::fmt::Write as _;
++
++#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
++struct Span {
++    memory: u32,
++    base: u32,
++    length: u32,
++    width: u32,
++}
++
++#[derive(Clone, Copy)]
++struct Load {
++    span: Span,
++    index: u32,
++    opcode: u16,
++    end: usize,
++}
++
++#[derive(Default)]
++pub(super) struct CheckedViews {
++    loads: BTreeMap<usize, Load>,
++    groups: BTreeMap<Span, usize>,
++}
++
++fn op(code: &[Instruction], pc: usize, opcode: u16) -> Option<&Immediate> {
++    let insn = code.get(pc)?;
++    (insn.opcode == opcode).then_some(&insn.immediate)
++}
++
++fn get(code: &[Instruction], pc: usize) -> Option<u32> {
++    let Immediate::Index(local) = op(code, pc, 0x20)? else {
++        return None;
++    };
++    Some(*local)
++}
++
++fn constant(code: &[Instruction], pc: usize) -> Option<u32> {
++    let Immediate::I32(value) = op(code, pc, 0x41)? else {
++        return None;
++    };
++    u32::try_from(*value).ok()
++}
++
++fn plain_guard(code: &[Instruction], pc: usize) -> Option<()> {
++    (op(code, pc, 0x04)? == &Immediate::Block(-64)).then_some(())?;
++    op(code, pc + 1, 0x00)?;
++    op(code, pc + 2, 0x0b)?;
++    Some(())
++}
++
++fn guard(code: &[Instruction]) -> Option<(u32, u32, u32, usize)> {
++    // len < width || index > len - width
++    let len = get(code, 0)?;
++    if let Some(width) = constant(code, 1)
++        && op(code, 2, 0x49).is_some()
++    {
++        let index = get(code, 3)?;
++        if get(code, 4)? != len || constant(code, 5)? != width {
++            return None;
++        }
++        op(code, 6, 0x6b)?;
++        op(code, 7, 0x4b)?;
++        op(code, 8, 0x72)?;
++        plain_guard(code, 9)?;
++        return Some((len, index, width, 12));
++    }
++    // index >= len, the width-one form without a subtract.
++    let index = len;
++    let len = get(code, 1)?;
++    op(code, 2, 0x4f)?;
++    plain_guard(code, 3)?;
++    Some((len, index, 1, 6))
++}
++
++fn find_load(
++    module: &Module,
++    code: &[Instruction],
++    invariant_param: impl Fn(u32) -> bool,
++) -> Option<Load> {
++    let (length, index, width, address) = guard(code)?;
++    let base = get(code, address)?;
++    if !invariant_param(length) || !invariant_param(base) || get(code, address + 1)? != index {
++        return None;
++    }
++    op(code, address + 2, 0x6a)?;
++    let load = code.get(address + 3)?;
++    let supported_width = match load.opcode {
++        0x2c | 0x2d => 1,
++        0x28 => 4,
++        0xfd00 => 16,
++        _ => return None,
++    };
++    let Immediate::MemArg {
++        memory, offset: 0, ..
++    } = load.immediate
++    else {
++        return None;
++    };
++    if width != supported_width
++        || !module
++            .host_ro_mems
++            .get(&memory)
++            .is_some_and(|&cap| cap <= 0x1_0000_0000)
++    {
++        return None;
++    }
++    Some(Load {
++        span: Span {
++            memory,
++            base,
++            length,
++            width,
++        },
++        index,
++        opcode: load.opcode,
++        end: address + 4,
++    })
++}
++
++#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
++pub(super) struct CandidateBound {
++    subtract: u32,
++    group: usize,
++}
++
++impl CandidateBound {
++    pub(super) fn condition(self, cursor: u32, cutoff: u32, headroom: u32) -> String {
++        let Self { subtract, group } = self;
++        let extra = 32u32.saturating_sub(headroom);
++        // From the loop head, cursor + headroom <= cutoff. The cursor
++        // advances without wrapping and the guarded nonzero mask's CTZ
++        // is in 0..31, so upper is an exclusive bound on the candidate.
++        format!(
++            " && (uint32_t)l{cursor} >= (uint32_t)l{subtract} && (uint32_t)l{cutoff} >= (uint32_t)l{subtract} && (uint64_t)(uint32_t)l{cutoff} - (uint32_t)l{subtract} + {extra}u <= wt_read_end{group}"
++        )
++    }
++}
++
++fn local_write(code: &[Instruction], pc: usize) -> Option<u32> {
++    let Immediate::Index(local) = op(code, pc, 0x21)? else {
++        return None;
++    };
++    Some(*local)
++}
++
++fn guarded_ctz_candidate(code: &[Instruction], cursor: u32, index: u32) -> Option<u32> {
++    // Match the straight-line expression after an exit guard:
++    // if mask == 0 { copy remainder; br enclosing }; then the index is
++    // cursor - invariant + ctz(mask). No alternative enters mid-expression.
++    let mask = get(code, 0)?;
++    if constant(code, 1)? != 0 || get(code, 4)? != mask {
++        return None;
++    }
++    op(code, 2, 0x46)?;
++    (op(code, 3, 0x04)? == &Immediate::Block(-64)).then_some(())?;
++    local_write(code, 5)?;
++    let Immediate::Index(depth) = op(code, 6, 0x0c)? else {
++        return None;
++    };
++    if *depth == 0 {
++        return None;
++    }
++    let empty_else = usize::from(op(code, 7, 0x05).is_some());
++    op(code, 7 + empty_else, 0x0b)?;
++    let address = &code[8 + empty_else..];
++    if address.len() != 11 || get(address, 0)? != cursor || local_write(address, 10)? != index {
++        return None;
++    }
++    let subtract = get(address, 1)?;
++    op(address, 2, 0x6b)?;
++    let origin = local_write(address, 3)?;
++    if get(address, 4)? != mask {
++        return None;
++    }
++    op(address, 5, 0x68)?;
++    let shift = local_write(address, 6)?;
++    if origin == shift || origin == mask || get(address, 7)? != origin || get(address, 8)? != shift
++    {
++        return None;
++    }
++    op(address, 9, 0x6a)?;
++    Some(subtract)
++}
++
++impl CheckedViews {
++    pub(super) fn analyze(module: &Module, code: &[Instruction], params: &[ValType]) -> Self {
++        if module.host_ro_mems.is_empty() || !module.imports.is_empty() {
++            return Self::default();
++        }
++        let mut invariant: Vec<_> = params.iter().map(|&ty| ty == ValType::I32).collect();
++        for insn in code {
++            if matches!(insn.opcode, 0x21 | 0x22)
++                && let Immediate::Index(local) = insn.immediate
++                && let Some(slot) = invariant.get_mut(local as usize)
++            {
++                *slot = false;
++            }
++        }
++        let invariant_param = |local| invariant.get(local as usize).copied().unwrap_or(false);
++        let mut this = Self::default();
++        for pc in 0..code.len() {
++            if let Some(load) = find_load(module, &code[pc..], invariant_param) {
++                this.loads.insert(pc, load);
++            }
++        }
++        // The range calculation is shared even if uses sit in sibling loops.
++        let mut counts = BTreeMap::new();
++        for load in this.loads.values() {
++            *counts.entry(load.span).or_insert(0) += 1;
++        }
++        this.loads.retain(|_, load| counts[&load.span] >= 2);
++        for load in this.loads.values() {
++            let group = this.groups.len();
++            this.groups.entry(load.span).or_insert(group);
++        }
++        this
++    }
++
++    pub(super) fn load_len(&self, pc: usize) -> Option<usize> {
++        self.loads.get(&pc).map(|load| load.end)
++    }
++
++    pub(super) fn candidate_bound(
++        &self,
++        code: &[Instruction],
++        pc: usize,
++        cursor: u32,
++        slice_begin: usize,
++    ) -> Option<(u32, CandidateBound)> {
++        let load = self.loads.get(&pc)?;
++        let subtract = [19, 20].iter().find_map(|&width| {
++            let start = pc.checked_sub(width)?;
++            if start < slice_begin {
++                return None;
++            }
++            guarded_ctz_candidate(&code[start..pc], cursor, load.index)
++        })?;
++        Some((
++            subtract,
++            CandidateBound {
++                subtract,
++                group: self.groups[&load.span],
++            },
++        ))
++    }
++
++    pub(super) fn init(&self, out: &mut String) {
++        for (
++            &Span {
++                memory,
++                base,
++                length,
++                width,
++            },
++            &group,
++        ) in &self.groups
++        {
++            // The one-past-last physical endpoint before the 32-bit address
++            // wraps. Keeping the wrapped cases on the slow path preserves
++            // WebAssembly's wrapping add even for a malformed logical view.
++            writeln!(out, "  const uint64_t wt_limit{group} = wt_ro_len_{memory} < 0x100000000ULL ? wt_ro_len_{memory} : 0x100000000ULL;").unwrap();
++            writeln!(out, "  const uint64_t wt_start{group} = (uint32_t)l{base};").unwrap();
++            writeln!(out, "  const uint64_t wt_span{group} = wt_limit{group} > wt_start{group} ? wt_limit{group} - wt_start{group} : 0;").unwrap();
++            writeln!(out, "  const uint64_t wt_extent{group} = wt_span{group} < (uint32_t)l{length} ? wt_span{group} : (uint32_t)l{length};").unwrap();
++            writeln!(out, "  const uint32_t wt_view_end{group} = (uint32_t)l{length} >= {width}u ? (uint32_t)l{length} - {}u : 0;", width-1).unwrap();
++            writeln!(out, "  const uint32_t wt_read_end{group} = wt_extent{group} >= {width}u ? (uint32_t)(wt_extent{group} - {}u) : 0;", width-1).unwrap();
++        }
++    }
++
++    pub(super) fn try_emit(&self, e: &mut CEmitter, pc: usize, proven: bool) -> Res<usize> {
++        let Some(&Load {
++            span,
++            index,
++            opcode,
++            end,
++        }) = self.loads.get(&pc)
++        else {
++            return Ok(0);
++        };
++        let Span {
++            memory,
++            base,
++            width,
++            ..
++        } = span;
++        let group = self.groups[&span];
++        let (ty, raw_ty, name, result) = match opcode {
++            0x2c => (ValType::I32, "uint8_t", "tm8", "(int32_t)(int8_t)tm8"),
++            0x2d => (ValType::I32, "uint8_t", "tm8", "(int32_t)tm8"),
++            0x28 => (ValType::I32, "uint32_t", "tm32", "(int32_t)tm32"),
++            _ => (ValType::V128, "wt_v128", "tm128", "tm128"),
++        };
++        e.declare(name, raw_ty);
++        e.declare("wt_view_offset", "uint32_t");
++        e.line(&format!(
++            "wt_view_offset = (uint32_t)l{base} + (uint32_t)l{index};"
++        ));
++        if proven {
++            e.line("/* checked candidate span */");
++        }
++        if !proven {
++            let unreachable = c_ret_trap(&e.ret_abi, "TRAP_UNREACHABLE");
++            let oob = e.trap_oob_goto();
++            e.line(&format!(
++                "if (WT_UNLIKELY((uint32_t)l{index} >= wt_read_end{group})) {{"
++            ));
++            e.line(&format!(
++                "  if ((uint32_t)l{index} >= wt_view_end{group}) return {unreachable};"
++            ));
++            e.line(&format!(
++                "  if ((uint64_t)wt_view_offset + {width}u > wt_ro_len_{memory}) {oob}"
++            ));
++            e.line("}");
++        }
++        e.line("WT_SPEC_BARRIER();");
++        e.line(&format!(
++            "memcpy(&{name}, wt_ro_ptr_{memory} + wt_view_offset, {width});"
++        ));
++        e.push(ty, result)?;
++        Ok(end)
++    }
++}
+--- a/tools/wtime-aot/src/cgen/function.rs
++++ b/tools/wtime-aot/src/cgen/function.rs
+@@ -795,7 +795,19 @@
+             .take(2)
+             .count()
+             == 2;
++    let checked_views = if std::env::var_os("WTIME_PROBE_CHECKED_VIEW").is_some() {
++        super::checked_view::CheckedViews::analyze(module, code, &ty.params)
++    } else {
++        Default::default()
++    };
+     while pc < code.len() {
++        if e.frames.last().is_some_and(|f| !f.unreachable) {
++            let consumed = checked_views.try_emit(&mut e, pc, false)?;
++            if consumed != 0 {
++                pc += consumed;
++                continue;
++            }
++        }
+         if code[pc].opcode == 0x03 {
+             host_range::try_emit(
+                 module,
+@@ -806,6 +818,7 @@
+                 code,
+                 pc,
+                 &loop_written_globals,
++                Some(&checked_views),
+             )?;
+         }
+         if coalesce_simd_loads
+@@ -932,6 +945,7 @@
+         )
+         .unwrap();
+     }
++    checked_views.init(&mut out);
+     for (i, t) in locals.iter().enumerate().skip(n_params) {
+         writeln!(out, "  {} l{i} = {};", c_type(*t)?, c_zero(*t)?).unwrap();
+     }
+--- a/tools/wtime-aot/src/cgen/host_range.rs
++++ b/tools/wtime-aot/src/cgen/host_range.rs
+@@ -3,7 +3,7 @@
+ use super::{
+     BTreeMap, BTreeSet, CEmitter, Immediate, Instruction, Module, MultiRets, Res, ValType,
+ };
+-use super::{block_type, c_numeric_arity, emit_c_insn, simd};
++use super::{block_type, c_numeric_arity, checked_view::CheckedViews, emit_c_insn, simd};
+
+ const MAX_LOOP_INSNS: usize = 896;
+
+@@ -457,6 +457,7 @@
+     code: &[Instruction],
+     pc: usize,
+     loop_written_globals: &BTreeMap<usize, Vec<u32>>,
++    checked_views: Option<&CheckedViews>,
+ ) -> Res<()> {
+     if module.host_ro_mems.is_empty()
+         || emitter.frames.last().is_some_and(|frame| frame.unreachable)
+@@ -489,6 +490,28 @@
+     for (&memory, end) in &plan.span {
+         condition.push_str(&format!(" && {} <= wt_ro_len_{memory}", end.expr(cutoff)));
+     }
++    let setting = std::env::var("WTIME_PROBE_CHECKED_VIEW").unwrap_or_default();
++    let joined = checked_views.filter(|_| matches!(setting.as_str(), "clone" | "carry"));
++    let mut proven = BTreeSet::new();
++    if let Some(views) = joined
++        && setting == "carry"
++    {
++        let Some(head_end) = region_end(&code[pc..], plan.head) else { return Ok(()) };
++        let after_head = pc + head_end + 1;
++        let mut guards = BTreeSet::new();
++        for offset in after_head - pc .. plan.cursor_write {
++            if let Some((subtract, bound)) = views.candidate_bound(code, pc + offset, cursor, after_head)
++                && locals.get(subtract as usize) == Some(&ValType::I32)
++                && !code[pc..pc + plan.end].iter().any(|i| matches!(i.opcode, 0x21 | 0x22) && index(i) == Some(subtract))
++            {
++                proven.insert(offset);
++                guards.insert(bound);
++            }
++        }
++        for bound in guards {
++            condition.push_str(&bound.condition(cursor, cutoff, headroom));
++        }
++    }
+     emitter.line("#ifndef WT_SPECTRE_MITIGATIONS");
+     emitter.line(&format!("if ({condition}) {{"));
+     let setting = std::env::var("WTIME_PROBE_HOST_STREAMS").unwrap_or_default();
+@@ -521,6 +544,14 @@
+     let mut offset = 0;
+     let entry_dirty = emitter.dirty_globals.clone();
+     while offset <= plan.end {
++        if let Some(views) = joined
++            && emitter.frames.last().is_some_and(|frame| !frame.unreachable)
++            && let Some(width) = views.load_len(pc + offset)
++            && plan.reads.range(offset .. offset + width).next().is_none()
++        {
++            offset += views.try_emit(emitter, pc + offset, proven.contains(&offset))?;
++            continue;
++        }
+         if let Some(&end) = plan.guards.get(&offset) {
+             // The guard body contains only unreachable. Keep evaluation of
+             // its operands and any intervening local writes.
+--- a/tools/wtime-aot/src/cgen/mod.rs
++++ b/tools/wtime-aot/src/cgen/mod.rs
+@@ -13,6 +13,7 @@
+ mod build;
+ mod control;
+ mod function;
++mod checked_view;
+ mod host_range;
+ mod mem;
+ mod outline;
+--- a/tools/wtime-aot/src/cgen/outline.rs
++++ b/tools/wtime-aot/src/cgen/outline.rs
+@@ -768,6 +768,7 @@
+                     slice,
+                     spc,
+                     &loop_written_globals,
++                    None,
+                 )?;
+             }
+             if ce.frames.last().is_some_and(|f| !f.unreachable)

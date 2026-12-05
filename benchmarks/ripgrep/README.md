@@ -4,6 +4,71 @@ This case study compares a Squid scanner with the official ripgrep 16.0.0 Linux 
 
 ## Results
 
+### Sharing a checked bound for borrowed loads
+
+The scanner's Wasm checks the declared length of a view before reading
+it. The C backend also checks the actual host mapping at each load.
+The prototype recognizes the paired checks and computes the usable
+bound once for each immutable base, length, and access width. A valid
+load uses one comparison. When it fails, the original trap order and
+32-bit wrapping address semantics determine the result. The disabled
+build reproduces the archived generated C and shared library exactly.
+
+The prototype combined checks at **59** load sites. With the same
+training corpus and compiler flags, the native dense scanner body
+shrank from **9,879 to 5,746 bytes**. In the first packet replay,
+dense-source CPU fell **1.0–3.0%** on the two cores.
+
+The loop version also proves at entry that the first set bit of a
+nonzero candidate mask stays inside the usable bound. This covers
+the 16- and 32-position filters and removes one check from each of
+their two confirmation loads. Against the shared-bound build with
+the same native layout, the loop version used **0.7–2.6% less
+paired CPU** at 32,224 bytes, and **0.3% less to 1.4% more** at
+49,152 bytes.
+
+| Dense-source run | CPU vs matched Rust | Wall time vs matched Rust | Scored peak RSS |
+| --- | ---: | ---: | ---: |
+| First, 32,224 bytes | 0.5–1.1% lower | 6.1% lower to 1.6% higher | 256 KiB for both |
+| First, 49,152 bytes | 1.0–3.6% higher | 1.7% lower to 5.9% higher | 256 KiB for both |
+| With loop versions, 32,224 bytes | 2.0–4.0% higher | 7.1–7.9% higher | 256 KiB for both |
+| With loop versions, 49,152 bytes | 2.0–3.3% higher | 0.1% lower to 5.4% higher | 256 KiB for both |
+
+Each row compares the best per-metric medians in a 21-round run,
+including earlier link-time optimization, native layout, and matched
+reader controls. The second run used a broader set of reader controls.
+
+In the five-plan count sweep, Squid led both stock ripgrep modes on
+CPU, wall time, and peak RSS across both placements. Compared with
+matched Rust in the second sweep, Squid used **17.3–19.3% less CPU**
+on dense logs and **2.2–7.7% more CPU** on sparse logs. The sparse-log
+wall times were **6.0–8.5% lower** and peak RSS was **256 KiB** versus
+Rust's **128 KiB** on one placement. The lowest peak RSS tied at
+**256 KiB** on the other placement.
+
+Sharing the bound is a local C emitter change. The packet replay
+shows a modest dense-source CPU gain. The extra loop version has a
+layout-dependent effect and increases the amount of emitted code.
+A larger change would carry checked ranges through control-flow joins
+so that filters, confirmations, and newline reads can reuse one proof
+in a single hot loop. That needs range analysis in the backend and
+the original trap behavior on paths where the proof does not hold.
+At 49,152 bytes, the best profiled Squid builds spent **71–72 million**
+userspace cycles versus **64–66 million** for the matched Rust arm.
+That **4.9–7.8 million cycle** gap measures the opportunity across the
+whole run. The bounds experiment addresses only part of it and uses
+the original Squid source and Wasm.
+
+All **16,664** timed outputs, **200** profiled outputs, and **144**
+additional CLI outputs matched their witnesses. The native and
+hardened fixture builds ran **4,495,104** bound checks against an
+independent oracle, plus **80** short bindings. Four scanner builds
+each passed **13,518** packet cases and five failure-and-recovery
+cases. Each native Wtime gate passed **233** tests with two ignored.
+
+[Opt-in patch for the archived Wtime C emitter](borrowed-view-span.patch) ·
+[Raw timings, generated code identities, and trap witnesses](borrowed-span-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
