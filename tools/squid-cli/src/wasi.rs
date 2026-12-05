@@ -796,6 +796,7 @@ fn try_optimize_with_wasm_opt(
 
 const WASM_OPT_BASE_FEATURES: &[&str] = &[
     "--enable-bulk-memory",
+    "--enable-reference-types",
     "--enable-simd",
     "--enable-multivalue",
     "--enable-sign-ext",
@@ -805,8 +806,7 @@ const WASM_OPT_BASE_FEATURES: &[&str] = &[
 
 pub fn optimize_guest_wasm(wasm: &[u8], compiler_options: &[String]) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new("wasm-opt");
-    cmd.args(WASM_OPT_BASE_FEATURES)
-        .args(["--enable-reference-types", "-O2"]);
+    cmd.args(WASM_OPT_BASE_FEATURES).arg("-O2");
     for option in compiler_options {
         match option.as_str() {
             "--tail-calls" => {
@@ -3373,7 +3373,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_indirect_calls_and_element_table() {
+    fn preserves_indirect_calls_when_optimizing_multiple_tables() {
         let mut wasm = WASM_MAGIC.to_vec();
         // Types:
         // 0: (i32) -> (i64)  [solve]
@@ -3388,7 +3388,7 @@ mod tests {
 
         // Functions: 0 = dead, 1 = indirect_target, 2 = solve
         write_section(&mut wasm, SEC_FUNCTION, &[3, 2, 1, 0]);
-        write_section(&mut wasm, SEC_TABLE, &[1, 0x70, 0x00, 1]);
+        write_section(&mut wasm, SEC_TABLE, &[2, 0x70, 0x00, 1, 0x70, 0x00, 0]);
         write_section(&mut wasm, SEC_MEMORY, &[1, 0x01, 1, 1]);
 
         let exports = [ExportEntry {
@@ -3450,6 +3450,11 @@ mod tests {
         assert_eq!(run_wasi_module(&pruned.bytes, b""), b"777\n");
 
         let full = wrap_module_as_wasi(&wasm, None).expect("full");
+        assert!(
+            !matches!(full.wasm_opt, WasmOptStatus::Failed(_)),
+            "{:?}",
+            full.wasm_opt
+        );
         assert_eq!(run_wasi_module(&full.bytes, b""), b"777\n");
     }
 
