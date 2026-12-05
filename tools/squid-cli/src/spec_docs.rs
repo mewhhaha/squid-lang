@@ -186,11 +186,6 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Opens a deterministic scratch region that rewinds all local scratch allocations in O(1) on exit while statically forbidding borrowed views, references, or closures from escaping.",
             "Squid Spec §7, §9 — Deterministic Scratch Regions",
         )),
-        "freeze" => Some((
-            "freeze expr : *T",
-            "Converts a uniquely owned value `T` into an immutable, `O(1)`-shareable frozen handle `*T` with zero copying (spends the original owned binding).",
-            "Squid Spec §1, §9 — Frozen Values",
-        )),
         "@spark" => Some((
             "@spark #[expr | i <- 0 .. n]",
             "Auto-vectorizes a pure elementwise array comprehension straight to WebAssembly `v128` SIMD.",
@@ -320,12 +315,12 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "Seq" => Some((
             "type Seq t  // syntax: ~[t]",
-            "Reversible 16-way SIMD-RRB sequence (`~[T]`) with `O(1)` `.reverse`/`.copy`/`freeze` and `O(log_16 m)` `.split`/`.concat`/`.slice`.",
+            "Reversible 16-way SIMD-RRB sequence (`~[T]`) with `O(1)` `.reverse`/`.copy`/`@freeze` and `O(log_16 m)` `.split`/`.concat`/`.slice`.",
             "Squid Guide — Sequences",
         )),
         "Shared" => Some((
             "type Shared t  // syntax: *t",
-            "Frozen immutable value (`*T`) created by `freeze x` in `O(1)` time and shared freely across scopes with zero copying.",
+            "Frozen immutable value (`*T`) created by `@freeze x` in `O(1)` time and shared freely across scopes with zero copying.",
             "Squid Spec §1, §9 — Frozen Values",
         )),
         "View" => Some((
@@ -567,6 +562,7 @@ pub const INTRINSIC_DOCS: &[(&str, &str, &str)] = &[
     ("@panic", "@panic (msg: Text): Never", "Immediately traps the guest invocation with `msg`."),
     ("@todo", "@todo: Never", "Placeholder that traps if reached and emits a lint warning."),
     ("@copy", "@copy value", "Creates an independent owned copy."),
+    ("@freeze", "@freeze (value: own T): *T", "Consumes the owner and makes its value immutable and shareable without copying."),
     ("@spark", "@spark #[expr | i <- 0..n]", "Vectorizes a pure array comprehension."),
     ("@par_spark", "@par_spark #[expr | i <- 0..n]", "Runs a deterministic parallel array comprehension."),
     ("@par_reduce", "@par_reduce init combine #[expr | i <- 0..n]", "Runs a deterministic parallel map-reduce."),

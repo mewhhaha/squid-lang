@@ -14,7 +14,7 @@ const KEYWORDS = words(
 
 // The words Squid adds to say who owns a value and how wide it runs. With `:=`
 // and `self` they are the point of the language, so they share the loud colour.
-const OWNERSHIP = words("fork freeze own par_reduce par_spark region self spark");
+const OWNERSHIP = words("fork own par_reduce par_spark region self spark");
 
 const LITERALS = words("false true");
 

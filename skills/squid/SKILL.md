@@ -27,7 +27,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 - **Read-only parameter (default):** `func sum (xs: #[U32]): U32 => ...` — borrows `xs` with zero copies; caller keeps ownership.
 - **Update-and-return parameter:** `func push_one (xs: own #[U32]) -> (v: U32): #[U32] =>` — caller moves `xs` in, callee updates in place with `xs := self.push v` (or `return @storage.push xs v` / `xs[i] := ...`), and returns `xs` zero-copy.
 - **Need to keep the old value after moving or before updating a binding:** call `.copy` explicitly (`let snap = xs.copy` or `consume xs.copy`).
-- **Share read-only in O(1):** `let shared: *#[U32] = freeze xs`.
+- **Share read-only in O(1):** `let shared: *#[U32] = @freeze xs`.
 - **Choose the right collection:** `#[T]` for random access / `spark` SIMD, `#[n; T]` for fixed length, `%[T]` for append-and-scan SoA records or split-stream sums, `~[T]` for O(1) reverse/copy and O(log16 m) split/concat/front edits.
 - **Infix functions:** any 2-argument function can be called infix in backticks (``x `F32.min` y``) at precedence `80`.
 

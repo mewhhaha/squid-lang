@@ -38,7 +38,7 @@ const stops: Array<Stop> = [
             <dd>An independent copy of your own.</dd>
           </div>
           <div>
-            <dt>freeze x</dt>
+            <dt>@freeze x</dt>
             <dd>A read-only handle, shared for free.</dd>
           </div>
         </dl>

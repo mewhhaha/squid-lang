@@ -287,8 +287,8 @@ io const empty_after_freeze = func (input: U32) => return do:
   let access = render.empty_frame ()
   let empty: #[render.Draw] = #[]
   access := render.emit empty self
-  let frozen_vectors = freeze access.vectors
-  let frozen_draws = freeze access.draws
+  let frozen_vectors = @freeze access.vectors
+  let frozen_draws = @freeze access.draws
   return #[U32.to_f32 input, U32.to_f32 frozen_vectors.length, U32.to_f32 frozen_draws.length]
 "#;
 

@@ -25,7 +25,7 @@ const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
     "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
-    "where", "implement", "do", "fork", "region", "freeze", "layer", "test",
+    "where", "implement", "do", "fork", "region", "layer", "test",
 ];
 
 const BUILTIN_TYPES: &[&str] = &[
@@ -2975,12 +2975,6 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
                 )
         }
         "region" => next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":"),
-        "freeze" => {
-            prev.is_none_or(|p| !matches!(p.text.as_str(), "let" | "const" | "func" | "io" | "type"))
-                && next.is_some_and(|n| {
-                    !matches!(n.text.as_str(), "=" | ":=" | "," | ":" | ")" | "]" | "}")
-                })
-        }
         "self" => tokens[line_start..idx].iter().any(|t| t.text == ":="),
         // Ordinary functions/names, not syntax keywords
         "layer" | "panic" => false,
@@ -3114,8 +3108,6 @@ fn build_hover_json(
     if qual.is_none()
         && !is_ctor
         && is_spec_keyword_at_position(&tokens, word_start, &word)
-        && (word != "freeze"
-            || find_local_binding_info(&doc.text, &local_decls, &word, off).is_none())
         && let Some((sig, desc, sec)) = lookup_spec_doc(&word)
     {
         return hover_markdown_response(&format_spec_hover(sig, desc, sec));
@@ -8457,6 +8449,7 @@ io main (input: Text): U32 =>
         assert!(c4.contains("\"@panic\""), "expected @panic completion, got: {c4}");
         for (prefix, intrinsic) in [
             ("@co", "@copy"),
+            ("@fr", "@freeze"),
             ("@sp", "@spark"),
             ("@pa", "@par_spark"),
             ("@pa", "@par_reduce"),

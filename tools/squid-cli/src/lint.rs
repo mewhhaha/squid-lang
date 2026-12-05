@@ -1126,7 +1126,6 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
             | "do"
             | "fork"
             | "region"
-            | "freeze"
             | "layer"
             | "test"
     )
@@ -4081,7 +4080,7 @@ fn lint_optimizations(
                                     start: s,
                                     end: e,
                                     message: format!(
-                                        "Copying loop-invariant `{var}` on every iteration causes repeated heap allocation; hoist before the loop, borrow `&{var}[..]`, or `freeze {var}` once"
+                                        "Copying loop-invariant `{var}` on every iteration causes repeated heap allocation; hoist before the loop, borrow `&{var}[..]`, or `@freeze {var}` once"
                                     ),
                                     fix: None,
                                 });

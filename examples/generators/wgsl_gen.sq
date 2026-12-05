@@ -67,7 +67,7 @@ func is_token (tokens: #[Text]) -> (i: U32) -> (expected: Text): Bool =>
 func is_reserved_keyword (name: Text): Bool =>
   let reserved: #[Text] = #[
     "and", "as", "break", "case", "const", "continue", "copy", "data", "do",
-    "effect", "else", "ever", "export", "false", "for", "fork", "freeze",
+    "effect", "else", "ever", "export", "false", "for", "fork",
     "froM", "func", "if", "impl", "import", "in", "infix", "infixl", "infixr",
     "is", "let", "not", "of", "opaque", "or", "own", "return",
     "seal", "self", "spark", "test", "then", "true", "type", "use", "where",

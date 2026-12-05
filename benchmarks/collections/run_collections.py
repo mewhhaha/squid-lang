@@ -467,7 +467,7 @@ io run (n: U32): #[U32] =>
   let base: #[U32] = Array.with_capacity n
   for i in 0..n:
     base := base.push i
-  let frz = freeze base
+  let frz = @freeze base
   let acc: U32 = 0
   for v in 0..2000:
     let snap = copy frz
@@ -481,7 +481,7 @@ io run (n: U32): #[U32] =>
   let base: ~[U32] = ~[]
   for i in 0..n:
     base := base.push i
-  let frz = freeze base
+  let frz = @freeze base
   let acc: U32 = 0
   for v in 0..2000:
     let snap = copy frz
@@ -643,7 +643,7 @@ io run (n: U32): #[U32] =>
   let base: #[U32] = Array.with_capacity n
   for i in 0..n:
     base := base.push (i * 5 + 7)
-  let frz = freeze base
+  let frz = @freeze base
   let acc: U32 = 0
   let seed: U32 = 314159
   for _ in 0..500:
@@ -662,7 +662,7 @@ io run (n: U32): #[U32] =>
   let base: #[U32] = Array.with_capacity n
   for i in 0..n:
     base := base.push (i * 5 + 7)
-  let frz = freeze base
+  let frz = @freeze base
   let span = Seq.from_frozen_array frz
   let acc: U32 = 0
   let seed: U32 = 314159
@@ -699,7 +699,7 @@ io run (n: U32): #[U32] =>
       evs := evs.push ($Big { a: v, b: 1u64, c: 2u64, d: 3u64, e: 4u64, f: 5u64, g: 6u64, h: v + 7u64 })
     else:
       evs := evs.push $Tick
-  let frz = freeze evs
+  let frz = @freeze evs
   let acc: U32 = 0
   for v in 0..1000:
     let snap = copy frz
@@ -731,7 +731,7 @@ io run (n: U32): #[U32] =>
       evs := evs.push ($Big { a: v, b: 1u64, c: 2u64, d: 3u64, e: 4u64, f: 5u64, g: 6u64, h: v + 7u64 })
     else:
       evs := evs.push $Tick
-  let frz = freeze evs
+  let frz = @freeze evs
   let acc: U32 = 0
   for v in 0..1000:
     let snap = copy frz

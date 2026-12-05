@@ -649,7 +649,7 @@ fn read_only_handles() {
         ),
         (
             r#"io bad (): U32 =>
-  let s: *#[U32] = freeze #[1, 2]
+  let s: *#[U32] = @freeze #[1, 2]
   s[0] := 9
   return 0"#,
             "type_mismatch",
@@ -672,7 +672,7 @@ fn read_only_handles() {
         ),
         (
             r#"io bad (): U32 =>
-  let s: *{ x: U32, y: U32 } = freeze { x: 1, y: 2 }
+  let s: *{ x: U32, y: U32 } = @freeze { x: 1, y: 2 }
   s.x := 9
   return 0"#,
             "missing_field",
@@ -688,7 +688,7 @@ fn read_only_handles() {
         (
             r#"io bad (): U32 =>
   let rows: Array U32 = #[1, 2]
-  let s = freeze rows
+  let s = @freeze rows
   s := @storage.push self 3
   return 0"#,
             "type_mismatch",
@@ -730,12 +730,12 @@ io ok (v: U32): U32 =>
   let rec = { lanes: #[0, 0, 0, 0], tag: 1 }
   rec.lanes := @simd.store self 0 (1, 2, 3, 4)
   let g: #[U32] = #[v]
-  let frozen = freeze g
+  let frozen = @freeze g
   let seed: #[U32] = #[10, 20]
   let access = $ViewAccess { view: @storage.view seed 0 2, count: 0 }
   let checks: #[U32] = #[]
   let (access, checks) = inspect_access access v checks
-  let frozen_checks = freeze checks
+  let frozen_checks = @freeze checks
   return c.at 0 + c.at 3 + rec.lanes.at 2 + frozen.at 0 + access.view.at 0 + frozen_checks.at 0 + frozen_checks.at 1
 "#);
 
@@ -868,7 +868,7 @@ func touch (b: own Box): U32 =>
   let updated = @storage.push b.s[0] 9
   return updated[0]
 io bad (): U32 =>
-  return touch ($Box { s: freeze #[#[1]] })"#,
+  return touch ($Box { s: @freeze #[#[1]] })"#,
         ),
         (
             "@storage.push overlapping mutation inside value expression",
@@ -1011,39 +1011,39 @@ io bad (): U32 =>
 
     for (name, source, code) in [
         (
-            "freeze consumes ownership (spent on push {
+            "@freeze consumes ownership (spent on push {
 ",
             r#"io bad (): U32 =>
   let xs = #[1, 2]
-  let _ = freeze xs
+  let _ = @freeze xs
   xs := @storage.push self 3
   return xs[2]"#,
             "spent_value",
         ),
         (
-            "freeze on record field consumes that field",
+            "@freeze on record field consumes that field",
             r#"io bad (): U32 =>
   let g = #[1, 2]
   let rec = { g: g, tag: 0 }
-  let _ = freeze rec.g
+  let _ = @freeze rec.g
   rec.g := @storage.push self 3
   return rec.g[2]"#,
             "spent_value",
         ),
         (
-            "freeze on borrowed parameter rejected",
-            r#"func sneak (xs: #[U32]): *#[U32] => return freeze xs
+            "@freeze on borrowed parameter rejected",
+            r#"func sneak (xs: #[U32]): *#[U32] => return @freeze xs
 io bad (): U32 =>
   let s = sneak #[1]
   return s[0]"#,
             "own_argument",
         ),
         (
-            "freeze on aliased local rejected",
+            "@freeze on aliased local rejected",
             r#"io bad (): U32 =>
   let xs = #[1]
   let alias = xs
-  let s = freeze xs
+  let s = @freeze xs
   return alias[0] + s[0]"#,
             "own_argument",
         ),

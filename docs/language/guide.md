@@ -24,7 +24,7 @@ qualification.
   - `&[T]` / `&[n; T]` (read-only borrowed views),
   - `%[T]` (packed non-indexable sequential storage: SoA record/tuple columns and split-stream sums, equivalent to `Packed T`),
   - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
-  - `*T` (shared immutable handle via `freeze`),
+  - `*T` (shared immutable handle via `@freeze`),
   - `*(A -> B)` (frozen closure value).
   - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, and `for`.
 - **UTF-8 `String` & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
@@ -775,7 +775,7 @@ cursor-local edits. `#[]`, `#[1, 2]`, and `#[#[1], #[2]]` construct owned
 (`Packed T`) values; `~[]` and `~[1, 2]` construct owned `~[T]` (`Seq T`)
 values. Fixed-length arrays use `#[N; T]` (or `#[n; T]` to tie equal lengths
 across parameters), read-only borrowed slices use `&[T]` (`View T`), and frozen
-shared handles use `*T` (via `freeze value`).
+shared handles use `*T` (via `@freeze value`).
 
 Use `#[?n; T]` in a function signature to accept either a dynamic array or a
 fixed-length array while preserving the caller's length information. For
@@ -808,7 +808,7 @@ backend to pick dense sequential layouts automatically:
   buffer by cursor.
 
 `%[T]` supports comprehensions (`%[x * 2 | x <- xs]`), spreads
-(`%[a, ...xs, b]`), `for` loops, `freeze` (`*%[T]`), `fork` rollback, module
+(`%[a, ...xs, b]`), `for` loops, `@freeze` (`*%[T]`), `fork` rollback, module
 `const` values, and prelude methods (`Packed.length`, `is_empty`,
 `with_capacity`, `reserve`, `push`, `pop`, `extend`, `extend_array`,
 `extend_view`, `@copy`, `concat`, `to_array`, `from_array`, plus
@@ -819,7 +819,7 @@ readable inline focus gap and specialized leaves (flat buffers, split-stream
 packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, and
 `O(1)` `Seq.repeat` / `Seq.ramp` descriptors). They support indexing (`s[i]`),
 indexed updates (`s[i] := v`), `push`/`pop`/`push_front`/`pop_front`,
-`insert`/`remove`, `O(1)` `reverse`, `O(1)` `freeze` (`*~[T]`) and `@copy`
+`insert`/`remove`, `O(1)` `reverse`, `O(1)` `@freeze` (`*~[T]`) and `@copy`
 structural sharing (CoW), `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`,
 leaf-streaming `for` loops, `O(1)` `fork` rollback, comprehensions
 (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), and module `const` values.
@@ -1137,7 +1137,7 @@ func collect_lengths (rows: #[#[U32]]): *#[U32] =>
   let seen: #[U32] = #[]
   for row in rows:
     seen := self.push row.length
-  return freeze seen   // read-only shared handle *#[U32]
+  return @freeze seen   // read-only shared handle *#[U32]
 ```
 
 A closure bound to a name first, or passed to a call whose result is a
@@ -1330,7 +1330,7 @@ Use `&values[..]` for a view spanning the whole collection.
 `consume &values[..]` passes that view as one argument. A space before `&`
 and an adjacent operand after it mark an attached borrow in a call.
 `left & right` and `left&right` use the infix operator.
-`freeze value` produces a read-only shared `*T` handle without copying the
+`@freeze value` produces a read-only shared `*T` handle without copying the
 payload. Functions can return fresh owners directly; their checked lifetime
 transfers to the caller. Return an owner together with any borrowed fields that
 need it. A bare borrow cannot outlive its owner. Do not store borrowed rows in
@@ -2055,7 +2055,7 @@ length changes. Updates use `:=` on a uniquely owned local or `own` parameter
 (and fail with `aliased_update` while any borrow or alias is live; rebinding a
 scalar/record local with `:=` produces a new version while existing `&local`
 references keep reading the earlier value). `@copy` (`values.copy`)
-makes an independent copy. `freeze value` creates a read-only `*T` shared
+makes an independent copy. `@freeze value` creates a read-only `*T` shared
 handle; `@simd.store` likewise requires unique ownership.
 
 `Array.with_capacity n` (`@storage.with_capacity n`) allocates an empty owned

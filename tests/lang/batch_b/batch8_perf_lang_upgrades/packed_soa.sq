@@ -23,18 +23,18 @@ func step_body_alt (b: Body): Body =>
 
 io soa_pipeline (n: U32): U64 =>
   let init = @spark %[make_body i | i <- 0 .. n]
-  let cur: *%[Body] = freeze init
+  let cur: *%[Body] = @freeze init
   let dt: F32 = 0.016
   for _ in 0 .. 4:
     let next = @par_spark %[step_body b dt | b <- cur]
-    cur := freeze next
+    cur := @freeze next
   return @par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
 
 io soa_alias_safety (n: U32): U64 =>
   let init = @spark %[make_body i | i <- 0 .. n]
-  let cur: *%[Body] = freeze init
-  let a: *%[Body] = freeze (@par_spark %[step_body b 0.016 | b <- cur])
-  let b2: *%[Body] = freeze (@par_spark %[step_body_alt b | b <- cur])
+  let cur: *%[Body] = @freeze init
+  let a: *%[Body] = @freeze (@par_spark %[step_body b 0.016 | b <- cur])
+  let b2: *%[Body] = @freeze (@par_spark %[step_body_alt b | b <- cur])
   let ha = @par_reduce 0u64 (func x -> y => x + y) #[(p.x.to_bits.to_u64 ^ (p.mass.to_bits.to_u64 << 32u64)) | p <- a]
   let hb = @par_reduce 0u64 (func x -> y => x + y) #[(p.x.to_bits.to_u64 ^ (p.mass.to_bits.to_u64 << 32u64)) | p <- b2]
   return ha ^ hb
@@ -46,9 +46,9 @@ io soa_nan_canonical (n: U32): U32 =>
     a: if i % 3 == 0 then (0.0 / 0.0) else (i.to_f32 - 3.5),
     b: if i % 4 == 1 then (0.0 / 0.0) else (-0.0)
   } | i <- 0 .. n]
-  let fp: *%[PairF] = freeze ps
+  let fp: *%[PairF] = @freeze ps
   let out = @par_spark %[$PairF { a: (p.a + 1.0) * 0.5, b: -p.b } | p <- fp]
-  let fo: *%[PairF] = freeze out
+  let fo: *%[PairF] = @freeze out
   let bad = 0
   let i = 0
   for p in fo:

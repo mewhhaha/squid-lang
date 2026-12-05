@@ -21,3 +21,6 @@ const closure = func (own value) => return value
 
 #kernel func scale (own x: U32): U32 => return x
 //                      ^ variable.parameter
+
+const frozen = @freeze #[42]
+//             ^^^^^^^ function.builtin

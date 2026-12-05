@@ -12,8 +12,8 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 | `#[n; T]` | `#[4; F32]` | Equal-length-checked fixed array family | Matrices, small fixed vectors, zero-bounds-check hot inner loops |
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
-| `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
-| `*T` | `freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
+| `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`@freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
+| `*T` | `@freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
 
 Prefer `%[T]` when you only push and scan sequentially, especially for sum types (`for ev in events: case ev of ...` fuses tag scanning and skips runs in 16-byte SIMD) and wide records where loops only read a subset of fields (SoA). Prefer `~[T]` when you need cheap `.copy`, `.reverse`, `.split`, `.concat`, or front edits:
 
@@ -53,7 +53,7 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 - **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for large records holding storage) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). The compiler reuses the buffer or boxed record block in place with zero GC and zero extra allocation.
 - **Make timeline splits explicit.**
   - `x.copy` — O(n) independent uniquely owned copy (O(1) for `~[T]`).
-  - `freeze x` — O(1) immutable `*T` shared across scopes and closures.
+  - `@freeze x` — O(1) immutable `*T` shared across scopes and closures.
   - `fork x:` — O(edits) speculative update block that rolls back `x` automatically on exit (pure only; no `Foreign` effects inside `fork`).
   - `region:` — O(1) deterministic scratch arena block that rewinds all local scratch allocations on exit (and promotes/detaches an owned returned array), while statically rejecting escaping views, references, closures, or frozen handles.
   - Large local arrays automatically spill from the bounded bump stack to the power-of-two heap when the stack budget fills, and are reclaimed automatically on scope/region exit without manual `--stack-mb` tuning.
@@ -268,7 +268,7 @@ io main (): U32 =>
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
 | `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |
-| `freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `@par_spark` workers |
+| `@freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `@par_spark` workers |
 | `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
 | `@par_spark` / `@par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
 | `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |

@@ -21,9 +21,9 @@ func cmp_u32 (o: Ordering): U32 =>
 
 io run (_: Unit): #[U32] =>
   // 1. Shared *T lifts Eq, Hash, Ord (via Trait.method, generic where, and postfix .method)
-  let p1: *Pair = freeze ($Pair { a: 3, b: 4 })
-  let p2: *Pair = freeze ($Pair { a: 3, b: 4 })
-  let p3: *Pair = freeze ($Pair { a: 3, b: 9 })
+  let p1: *Pair = @freeze ($Pair { a: 3, b: 4 })
+  let p2: *Pair = @freeze ($Pair { a: 3, b: 4 })
+  let p3: *Pair = @freeze ($Pair { a: 3, b: 9 })
   let shared_eq = Eq.eq p1 p2 and not (Eq.eq p1 p3) and p1.eq p2 and same_generic p1 p2
   let shared_hash = Hash.hash p1 == Hash.hash p2
   let shared_ord = cmp_u32 (Ord.cmp p1 p3) == 0 and cmp_u32 (Ord.cmp p1 p2) == 1
@@ -35,8 +35,8 @@ io run (_: Unit): #[U32] =>
   let fixed_ok = Eq.eq fa fb and not (Eq.eq fa fc) and Hash.hash fa == Hash.hash fb and
     cmp_u32 (Ord.cmp fa fc) == 0 and text.equal (Format.format fa) "[10, 20, 30]"
 
-  let sa: *#[U32] = freeze #[7, 8]
-  let sb: *#[U32] = freeze #[7, 8]
+  let sa: *#[U32] = @freeze #[7, 8]
+  let sb: *#[U32] = @freeze #[7, 8]
   let shared_arr_ok = Eq.eq sa sb and Hash.hash sa == Hash.hash sb and text.equal (Format.format sa) "[7, 8]"
 
   // 3. Non-empty #[1..; U32] lifts Eq, Hash, Ord, Format
@@ -151,8 +151,8 @@ io run (_: Unit): #[F32] =>
   let gen_mv = apply_mul m v2
 
   // 3. Combined trait lifting + mixed-operand trait: (*Mat2) * (*Vec2)
-  let shared_m: *Mat2 = freeze m
-  let shared_v: *Vec2 = freeze v2
+  let shared_m: *Mat2 = @freeze m
+  let shared_v: *Vec2 = @freeze v2
   let shared_mv = shared_m * shared_v
 
   // 4. Affine Point2 - Point2 -> Vec2 and Point2 + Vec2 -> Point2

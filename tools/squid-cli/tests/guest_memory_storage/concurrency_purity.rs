@@ -211,7 +211,7 @@ io bad (): U32 =>
 
     reject(
         r#"io bad (): U32 =>
-  let s: *#[#[U32]] = freeze #[#[1, 2]]
+  let s: *#[#[U32]] = @freeze #[#[1, 2]]
   let c: #[#[U32]] = @copy s
   c[0][0] := 99
   return s[0][0]
@@ -893,7 +893,7 @@ func body (sw: *Holder) -> (x: U32): U32 =>
   let _ = @simd.store r.arr[0] 0 (99, 0, 0, 0)
   return x
 io bad (xs: #[U32]): #[U32] =>
-  let sw: *Holder = freeze ($Holder { arr: #[#[1, 2, 3, 4]] })
+  let sw: *Holder = @freeze ($Holder { arr: #[#[1, 2, 3, 4]] })
   return @spark #[body sw x | x <- xs]
 "#,
         "aliased_update",
@@ -910,7 +910,7 @@ func body (sw: *Holder) -> (x: U32): U32 =>
     return @u32.add ra[0] sa[0]
   return 0
 io good (xs: #[U32]): #[U32] =>
-  let sw: *Holder = freeze ($Holder { arr: #[1, 2, 3, 4] })
+  let sw: *Holder = @freeze ($Holder { arr: #[1, 2, 3, 4] })
   return @spark #[body sw x | x <- xs]
 "#);
         assert_eq!(guest.call("good", words([5, 7])).unwrap(), words([16, 18]));

@@ -39,7 +39,7 @@
 ["return" "break" "yield"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
 (handler_header "handler" @keyword.storage.type)
-["do" "fork" "region" "freeze" "test"] @keyword.control
+["do" "fork" "region" "test"] @keyword.control
 
 (self) @variable.builtin
 (intrinsic) @function.builtin

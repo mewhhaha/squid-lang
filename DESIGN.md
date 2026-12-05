@@ -17,7 +17,7 @@ compiler pruning and vNext implementation plan.
 1. **Pure shadowing (`let` / `:=` + `self`) + static linearity.** Every value is
    logically immutable. `let` always binds new names; `:=` evolves existing
    bindings, disjoint record paths, and loop/branch carries while reusing linear
-   memory in place—including zero-copy `freeze` transitions and same-shape
+   memory in place—including zero-copy `@freeze` transitions and same-shape
    sum-type reuse (FBIP).
 2. **Intrinsics are symbols; user types are names.**
    - Collections use four unified symbols: `#[T]` (dynamic contiguous
@@ -26,22 +26,22 @@ compiler pruning and vNext implementation plan.
      parameters for zero-cost bounds-check elimination), `%[T]` (packed
      non-indexable sequential `Packed T` lowering to split-stream sums, SoA
      records/tuples, and flat cursors), and `~[T]` (reversible generative
-     SIMD-RRB `Seq T` with `O(1)` `reverse`/`copy`/`freeze`/`repeat`/`ramp`,
+     SIMD-RRB `Seq T` with `O(1)` `reverse`/`copy`/`@freeze`/`repeat`/`ramp`,
      readable focus gap, packed leaves, and `O(log_16 m)` `split`/`concat`/`slice`).
      Borrowed read-only `#[T]` accepts `#[T]`, `#[n; T]`, and `*#[T]`.
-   - Frozen/shared values use `*T` (`O(1)` `freeze`, freely aliasable; explicit
+   - Frozen/shared values use `*T` (`O(1)` `@freeze`, freely aliasable; explicit
      `copy` to obtain a linear editable clone; zero refcount overhead on linear
      code).
 3. **No borrow-checker lifetimes, no hidden `O(n)` copies.**
    Read borrows are lexical. Ownership transfers explicitly with `own`. When
-   timelines diverge, code explicitly picks `copy` (eager `O(n)`), `freeze`
+   timelines diverge, code explicitly picks `copy` (eager `O(n)`), `@freeze`
    (`O(1)` immutable `*T`), or `fork x:` (`O(edits)` inner lexical shadowing via
    scratch undo log).
 4. **Curried `a -> b -> c` with 2A/2B callables.**
    Saturated calls emit direct Wasm calls. Downward partial applications and
    capturing lambdas are templated at zero cost and cannot escape. Storable
    `A -> B` values are 4-byte capture-free function pointers; storable capturing
-   closures use `*(A -> B)` via `freeze` and capture only inline or `*T` values.
+   closures use `*(A -> B)` via `@freeze` and capture only inline or `*T` values.
 5. **Simple, visible effects and zero-macro metaprogramming.**
    - `use x <- call` / `use call` / `return use call` keep pure regions visually
      distinct and reorderable. Templated downward callbacks eliminate open

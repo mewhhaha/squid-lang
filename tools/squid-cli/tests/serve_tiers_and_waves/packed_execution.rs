@@ -485,8 +485,8 @@ func sum_frozen_soa (f: *%[Vec2]): U32 =>
 
 io test_freeze_fork_const_nested (): #[U32] =>
   // 1. Freeze split-stream & SoA & flat
-  let fe: *%[Event] = freeze (%[$Tick, $Val 20, $Pair { a: 2, b: 3 }])
-  let fs: *%[Vec2] = freeze (%[$Vec2 { x: 7, y: 8 }, $Vec2 { x: 9, y: 10 }])
+  let fe: *%[Event] = @freeze (%[$Tick, $Val 20, $Pair { a: 2, b: 3 }])
+  let fs: *%[Vec2] = @freeze (%[$Vec2 { x: 7, y: 8 }, $Vec2 { x: 9, y: 10 }])
   let f_ev_sum = sum_frozen_events fe
   let f_ev_copy = fe.copy
   let f_ev_copy_grown = f_ev_copy.push ($Val 100)
@@ -672,7 +672,7 @@ io main (): U32 =>
         ),
         (
             r###"io main (): U32 =>
-  let f: *%[U32] = freeze %[1, 2]
+  let f: *%[U32] = @freeze %[1, 2]
   let g = f.push 3
   return g.length
 "###,

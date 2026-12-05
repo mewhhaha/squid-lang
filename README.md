@@ -74,7 +74,7 @@ func scale (items: own #[F32]) -> (k: F32): #[F32] =>
 | When timelines diverge | Cost | Gives you |
 |---|---|---|
 | `x.copy` | O(n) | An independent, uniquely owned copy |
-| `freeze x` | O(1) | A read-only `*T` shared freely across scopes |
+| `@freeze x` | O(1) | A read-only `*T` shared freely across scopes |
 | `fork x:` | O(edits) | Speculative updates that roll back automatically on exit |
 
 → [Owned updates and copies](docs/language/guide.md#owned-updates-and-copies)

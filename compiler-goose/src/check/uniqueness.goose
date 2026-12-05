@@ -4676,7 +4676,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             return Value { fact: fact, exits: container.exits, .. };
         }
         if operation == squid_check_storage_ops::Op.share {
-            // `freeze x`: takes over a linear value in O(1) and produces `*T`,
+            // `@freeze x`: takes over a linear value in O(1) and produces `*T`,
             // or freezes a closure/partial application into `*(A -> B)` (2B)
             // provided all captures are inline or `*T` (no linear/borrowed captures).
             let child = children[0];

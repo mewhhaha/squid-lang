@@ -9,7 +9,7 @@ The active compiler and language direction lives in [DESIGN.md](DESIGN.md),
 [docs/language/spec.md](docs/language/spec.md),
 [docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md), and
 [tasks/README.md](tasks/README.md). Values use pure shadowing (`:=`/`self`) on
-linear owned values, read-only borrows, explicit `.copy`, `freeze` (`*T`), and
+linear owned values, read-only borrows, explicit `.copy`, `@freeze` (`*T`), and
 copied-packet host workers.
 
 Keep these requirements while simplifying the implementation:

@@ -253,7 +253,7 @@ io main (s: Text): U32 => return s.length
 
 ## SPENT_VALUE
 
-**Cause:** A local binding or record field projection was moved (secondary `-` label shows the exact move site: `own` call, `freeze`, or field move) and then read again.
+**Cause:** A local binding or record field projection was moved (secondary `-` label shows the exact move site: `own` call, `@freeze`, or field move) and then read again.
 
 ```squid
 // Before
@@ -313,7 +313,7 @@ func set0 (a: own #[U32]): #[U32] =>
 
 ## OWN_ARGUMENT
 
-**Cause:** An `own` parameter (or `freeze`) was given a borrowed, aliased, or outer-loop value instead of a uniquely owned value.
+**Cause:** An `own` parameter (or `@freeze`) was given a borrowed, aliased, or outer-loop value instead of a uniquely owned value.
 
 - Pass `x.copy` if the caller still needs `x`.
 - Mark the caller's parameter `own` to forward ownership without copying.
@@ -350,7 +350,7 @@ func pick (xs: #[U32]): #[U32] => return xs.copy
 
 **Cause:** A `@par_spark` or `@par_reduce` body captured a non-frozen owned container (`#[T]`, `%[T]`, `~[T]`, or a record owning one).
 
-- Borrow a read-only view (`let v = &xs[0u32..xs.length]`) or `freeze` the owner (`*T`) before capturing it.
+- Borrow a read-only view (`let v = &xs[0u32..xs.length]`) or `@freeze` the owner (`*T`) before capturing it.
 
 ```squid
 // Before

@@ -1,0 +1,4 @@
+// rejects: unknown_value
+io bad (): U32 =>
+  let shared: *#[U32] = freeze #[1u32]
+  return shared.at 0

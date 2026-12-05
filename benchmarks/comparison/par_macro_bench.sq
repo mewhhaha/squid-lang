@@ -101,11 +101,11 @@ func step_body (b: Body) -> (dt: F32): Body =>
 
 io ecs_tick_par (n: U32): U64 =>
   let init_bodies = @spark %[make_body i | i <- 0 .. n]
-  let cur: *%[Body] = freeze init_bodies
+  let cur: *%[Body] = @freeze init_bodies
   let dt: F32 = 0.016
   for _ in 0 .. 8:
     let next = @par_spark %[step_body b dt | b <- cur]
-    cur := freeze next
+    cur := @freeze next
   return @par_reduce 0u64 (func a -> b => a + b) #[(b.x.to_bits.to_u64 ^ (b.y.to_bits.to_u64 << 32u64)) | b <- cur]
 
 // 3. 2x2 Box-filter RGB thumbnail downscale over frozen image `*#[U8]`.
@@ -123,7 +123,7 @@ io thumbnail_par (dim: U32): U64 =>
   let w = dim
   let h = dim
   let src_mut = @spark #[((i * 73 + 19) & 255).to_u8 | i <- 0 .. (w * h * 3)]
-  let src: *#[U8] = freeze src_mut
+  let src: *#[U8] = @freeze src_mut
   let out_w = w / 2
   let out_h = h / 2
   let row_stride = w * 3

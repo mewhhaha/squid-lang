@@ -37,7 +37,7 @@ const GUIDE_TOPICS: &[GuideTopic] = &[
     },
     GuideTopic {
         name: "ownership",
-        summary: "Zero-copy borrowing, own parameters, := self, copy, freeze, fork, region:",
+        summary: "Zero-copy borrowing, own parameters, := self, copy, @freeze, fork, region:",
         file: "IDIOMS.md",
         heading_prefix: Some("## 2. "),
     },

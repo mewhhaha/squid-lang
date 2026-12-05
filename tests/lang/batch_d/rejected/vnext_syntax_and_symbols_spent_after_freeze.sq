@@ -1,5 +1,5 @@
 // rejects: spent_value
 io bad (): U32 =>
   let xs = #[1, 2, 3]
-  let shared = freeze xs
+  let shared = @freeze xs
   return xs[0] + shared[0]

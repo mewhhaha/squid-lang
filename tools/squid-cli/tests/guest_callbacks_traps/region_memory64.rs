@@ -157,7 +157,7 @@ func bad (_: U32): U32 =>
 func bad (_: U32): U32 =>
   let f: *#[U32] = region:
     let tmp = #[1u32, 2u32, 3u32]
-    return freeze tmp
+    return @freeze tmp
   return f[0u32]
 "#,
             "result_not_owned",

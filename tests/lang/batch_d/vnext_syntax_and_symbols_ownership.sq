@@ -39,7 +39,7 @@ func build_and_read (): U32 =>
 func build_resize_and_freeze (): U32 =>
   let buf: #[U32] = #[5, 10, 15]
   let popped = @storage.pop buf
-  let shared: *#[U32] = freeze buf
+  let shared: *#[U32] = @freeze buf
   // shared is freely aliasable!
   let a = shared
   let b = shared
@@ -52,7 +52,7 @@ func build_resize_and_freeze (): U32 =>
 
 func freeze_and_copy_world (): U32 =>
   let w = $World { tick: 3, scores: #[1, 2, 3] }
-  let sw: *World = freeze w
+  let sw: *World = @freeze w
   // Auto-lifting field reads through *World, and passing *World to borrowed World
   let a = read_world_score sw
   let b = sw.tick + sw.scores.at 2
@@ -74,7 +74,7 @@ io test_world (): U32 => freeze_and_copy_world ()
 io test_linked (): U32 => linked_lengths ()
 
 @[test.suite]
-test "dynamic and sized arrays, freeze, copy and borrowed coercion":
+test "dynamic and sized arrays, @freeze, copy and borrowed coercion":
   use test.eq "test_seal" 60 (test_seal ())
   use test.eq "test_freeze_copy" 150 (test_freeze_copy ())
   use test.eq "test_world" 75 (test_world ())

@@ -151,7 +151,7 @@ io main (): U32 =>
   let xs = #[1, 2, 3]
   let leaked: *#[U32] = fork xs:
     xs[0] := 9
-    return freeze xs
+    return @freeze xs
   return leaked[0]
 "###,
         "result_not_owned",
@@ -189,14 +189,14 @@ type Pipeline is data = $Pipeline {
 func add (a: U32) -> (b: U32): U32 => a + b
 
 func make_adder (scale: U32): *(U32 -> U32) =>
-  return freeze (func x => x + scale)
+  return @freeze (func x => x + scale)
 
 func make_lookup (): *(U32 -> U32) =>
-  let table: *#[U32] = freeze #[10, 20, 30, 40]
-  return freeze (func i => table.at i)
+  let table: *#[U32] = @freeze #[10, 20, 30, 40]
+  return @freeze (func i => table.at i)
 
 func make_pipeline (offset: U32): Pipeline =>
-  return $Pipeline { step: freeze (add offset) }
+  return $Pipeline { step: @freeze (add offset) }
 
 func apply_all (fs: #[*(U32 -> U32)]) -> (x: U32): U32 =>
   let v = x
@@ -217,7 +217,7 @@ io run_closures (x: U32): U32 =>
         r###"
 io bad (): U32 =>
   let arr = #[10, 20, 30]
-  let f: *(U32 -> U32) = freeze (func i => arr[i])
+  let f: *(U32 -> U32) = @freeze (func i => arr[i])
   return f 0
 "###,
         "own_function_value",
@@ -227,14 +227,14 @@ io bad (): U32 =>
 func pick (arr: #[U32]) -> (i: U32): U32 => arr[i]
 io bad (): U32 =>
   let arr = #[10, 20, 30]
-  let f: *(U32 -> U32) = freeze (pick arr)
+  let f: *(U32 -> U32) = @freeze (pick arr)
   return f 0
 "###,
         "own_function_value",
     );
     reject(
         r###"
-func bad_wrap (cb: U32 -> U32): *(U32 -> U32) => freeze cb
+func bad_wrap (cb: U32 -> U32): *(U32 -> U32) => @freeze cb
 io main (): U32 =>
   let f = bad_wrap (func x => x + 1)
   return f 5
@@ -310,8 +310,8 @@ func test_fbip_big_record (iters: U32): U32 =>
 func test_linked_dot (): U32 =>
   let a: #[4; U32] = #[1, 2, 3, 4]
   let b: #[4; U32] = #[10, 20, 30, 40]
-  let sa: *#[4; U32] = freeze a
-  let sb: *#[4; U32] = freeze b
+  let sa: *#[4; U32] = @freeze a
+  let sb: *#[4; U32] = @freeze b
   let c: #[4; U32] = #[1, 2, 3, 4]
   let d: #[4; U32] = #[10, 20, 30, 40]
   return dot_linked c d + dot_shared_linked sa sb

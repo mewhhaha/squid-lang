@@ -36,7 +36,7 @@ func arr_set0 (v: U32) -> (xs: own #[U32]): #[U32] =>
 const Array.Mut2: Mut2 #[U32] = { set0: arr_set0 }
 io main (): U32 =>
   let xs: #[U32] = #[10, 20]
-  let f: *#[U32] = freeze xs
+  let f: *#[U32] = @freeze xs
   let alias: *#[U32] = f
   let updated = Mut2.set0 99 (own f)
   return alias[0] * 100 + updated[0]
@@ -165,7 +165,7 @@ io main (): U32 =>
 fn frozen_pools_cannot_be_mutated() {
     reject_cli(
         r####"
-const frozen_pool: *#[U32] = freeze #[10, 20, 30, 40]
+const frozen_pool: *#[U32] = @freeze #[10, 20, 30, 40]
 func bump_frozen (s: own *#[U32]): U32 =>
   let v = s[0]
   let _ = @simd.store s 0 (v + 1, 20, 30, 40)
@@ -181,7 +181,7 @@ fn generic_freeze_rejects_linear_array_captures() {
     reject_cli(
         r####"
 func generic_freeze (x: a): *a =>
-  return freeze x
+  return @freeze x
 io main (): U32 =>
   let xs = #[10, 20, 30]
   let f: *(U32 -> U32) = generic_freeze (func i => xs[i])
@@ -247,7 +247,7 @@ io main (): U32 =>
   let r = { a: #[10, 20], b: #[30, 40] }
   handler h_ping: Ping =>
     ping () =>
-      let f = freeze r.a
+      let f = @freeze r.a
       r.b[0] := 31
       return f
   let leaked = (func () => return use Ping.ping ()).handle h_ping
@@ -298,7 +298,7 @@ io main (): U32 =>
   handler h_freeze: FreezeEff =>
     go () =>
       arr[1] := 21
-      let _ = freeze arr
+      let _ = @freeze arr
       return ()
   (func () => use FreezeEff.go ()).handle h_freeze
     .run ()

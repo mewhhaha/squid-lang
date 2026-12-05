@@ -41,7 +41,7 @@ io test_syntax_and_ops (): #[U32] =>
   let op3 = 4 ~~ 2
   let app1 = sum_seq ~[10, 20, 30]
   let app2 = push_and_sum ~[1, 2] 9
-  let frz: *~[U32] = freeze ~[44, 55]
+  let frz: *~[U32] = @freeze ~[44, 55]
   let fh = frozen_head frz
   let ta = sum_seq (tight_arrow ())
   let empty_flag = if empty.is_empty then 1 else 0
@@ -396,7 +396,7 @@ io test_generative_and_span (): #[U32] =>
   let arr: #[U32] = Array.with_capacity 10_000
   for i in 0..10_000:
     arr := arr.push (i * 7 + 1)
-  let frz = freeze arr
+  let frz = @freeze arr
   let sp = Seq.from_frozen_array frz
   let sp_rev = sp.reverse
   if sp.length < 5001 or sp_rev.length == 0 or frz.length < 5001:
@@ -644,7 +644,7 @@ io test_const_and_freeze (): #[U32] =>
   for i in 0..200:
     s := s.push i
   s := s.insert 100 7777
-  let frz: *~[U32] = freeze s
+  let frz: *~[U32] = @freeze s
   let f_rev = frz.reverse
   let f_copy = frz.copy
   if frz.length < 101 or f_rev.length == 0 or f_copy.length < 101:
@@ -844,7 +844,7 @@ io test_empty_and_drain (): #[U32] =>
   let rep0 = Seq.repeat 0 42
   let rmp0 = Seq.ramp 10 3 0
   let empty_arr: #[U32] = #[]
-  let sp0 = Seq.from_frozen_array (freeze empty_arr)
+  let sp0 = Seq.from_frozen_array (@freeze empty_arr)
   let e_sum: U32 = 0
   for x in e:
     e_sum := self + x
@@ -890,7 +890,7 @@ io test_heterogeneous_and_height3 (): #[U32] =>
   for i in 0..50:
     arr := arr.push (1000 + i)
   let s_ramp = Seq.ramp 0 2 50
-  let s_span = Seq.from_frozen_array (freeze arr)
+  let s_span = Seq.from_frozen_array (@freeze arr)
   let s_rep = Seq.repeat 50 777
   let s_flat = ~[9001, 9002, 9003]
   let combo = ((s_ramp.concat s_span).concat s_rep).concat s_flat
@@ -1085,7 +1085,7 @@ io main (): U32 =>
         ),
         (
             r###"io main (): U32 =>
-  let s = freeze ~[1, 2, 3]
+  let s = @freeze ~[1, 2, 3]
   let s2 = s.push 4
   return s2.length
 "###,
@@ -1191,7 +1191,7 @@ io test_two_level_loops_and_radix (): #[U32] =>
   let ents: ~[Entity] = ~[]
   for i in 0..350:
     ents := ents.push { id: i, hp: i * 2 + 1, x: 1.0f64, y: 2.0f64, z: 3.0f64, vx: 4.0f64, vy: 5.0f64, vz: 6.0f64, mass: 7.0f64, flags: 1 }
-  let frz_ents = freeze (ents.copy)
+  let frz_ents = @freeze (ents.copy)
   let soa_cb: U32 = 0
   for { id, hp } in ents:
     if id == 63 or id == 64 or id == 127 or id == 128:

@@ -8,7 +8,6 @@ import support.structural;
 import std;
 enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_at, unzip, map_tuple, folds, sequence, full_view }
 fn lookupBare(name: const u8[:]) -> squid_support::Option<Op> {
-    if name == "freeze" { return squid_support::some(Op.share); }
     if name == "zip" { return squid_support::some(Op.zip); }
     if name == "unzip" { return squid_support::some(Op.unzip); }
     if name == "map_tuple" { return squid_support::some(Op.map_tuple); }
@@ -18,6 +17,7 @@ fn lookupBare(name: const u8[:]) -> squid_support::Option<Op> {
 }
 fn lookup(name: const u8[:]) -> squid_support::Option<Op> {
     if name == "@copy" { return squid_support::some(Op.copy); }
+    if name == "@freeze" { return squid_support::some(Op.share); }
     if !starts_with(name, "@storage.") { return squid_support::Option<Op> { false, Op.ref , ..}; }
     let tail = name[9..];
     if tail == "ref" { return squid_support::Option<Op> { true, Op.ref , ..}; }

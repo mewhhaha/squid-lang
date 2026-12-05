@@ -59,7 +59,7 @@ io run_nested (mode: U32): U32 =>
     return nested_and_suffix #[$Nothing, $Just 5]
   return nested_and_suffix #[$Nothing]
 io run_frozen (xs: #[U32]): U32 =>
-  let f: *#[U32] = freeze xs.copy
+  let f: *#[U32] = @freeze xs.copy
   return frozen_match f
 io run_let_else (xs: #[U32]): U32 => let_else_and_if_let xs
 io run_mutate (xs: #[U32]): U32 => mutate_after_scalar_case xs.copy
@@ -196,7 +196,7 @@ io run_soa (mode: U32): U32 =>
   if mode == 0:
     return packed_soa %[$Pt { x: 4, y: 7 }]
   let pts: %[Pt] = %[$Pt { x: 3, y: 1 }, $Pt { x: 9, y: 9 }, $Pt { x: 2, y: 8 }]
-  let frozen_pts: *%[Pt] = freeze pts
+  let frozen_pts: *%[Pt] = @freeze pts
   return case frozen_pts of
     [$Pt { x: x0 }, ..., $Pt { y: y1 }] => x0 * 100 + y1
     _ => 0
@@ -287,7 +287,7 @@ io run_leaves (mode: U32): U32 =>
     return ends_and_mid rev
   if mode == 3:
     // LEAF_SPAN from frozen array
-    let f: *#[U32] = freeze #[5, 15, 25, 35]
+    let f: *#[U32] = @freeze #[5, 15, 25, 35]
     let sp = Seq.from_frozen_array f
     return ends_and_mid sp
   // Multi-leaf large sequence (> 256 elements)
@@ -297,7 +297,7 @@ io run_leaves (mode: U32): U32 =>
   return ends_and_mid big
 
 io run_frozen_seq (): U32 =>
-  let f: *~[U32] = freeze ~[5, 6, 7]
+  let f: *~[U32] = @freeze ~[5, 6, 7]
   return frozen_seq_rest f
 
 io run_seq_sum_leaf (): U32 =>

@@ -357,7 +357,7 @@ io increment_dynamic (values: own #[U32]): #[U32] =>
 fn runtime_domains_reject_wrong_owners_and_escaping_proofs() {
     for source in [
         r####"io read (values: #[U32]): U32 =>
-  let other = freeze #[7]
+  let other = @freeze #[7]
   return @storage.with_indices values (func left => return do:
     let proof = @storage.index left 0
     break @storage.with_indices other (func right => right[proof])

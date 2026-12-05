@@ -59,14 +59,14 @@ io main (): U32 =>
   let fl = first_plus_len xs
   let fi = first_item xs
   // Read-only lift to *T
-  let fv: *Vec2 = freeze ($Vec2 { x: 3, y: 4 })
-  let fv2: *Vec2 = freeze ($Vec2 { x: 3, y: 4 })
+  let fv: *Vec2 = @freeze ($Vec2 { x: 3, y: 4 })
+  let fv2: *Vec2 = @freeze ($Vec2 { x: 3, y: 4 })
   let eq_shared = if fv.eq fv2 then 1 else 0
   // Array trait lift: #[U32] and *#[U32] covered by Array.Eq and Array.Collection
   let grow: #[U32] = #[10, 20, 30]
   let eq_grow = if grow.eq grow then 1 else 0
   let fl_grow = first_plus_len grow
-  let frozen_arr: *#[U32] = freeze grow
+  let frozen_arr: *#[U32] = @freeze grow
   let eq_frozen_arr = if frozen_arr.eq frozen_arr then 1 else 0
   let boxed: #[U32] = Boxer.wrap 9
   return a + v2.x + v2.y + eq_vec + eq_gen + eq_dict + fl + fi + eq_shared + eq_grow + fl_grow + eq_frozen_arr + boxed.at 0

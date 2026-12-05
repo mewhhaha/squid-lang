@@ -586,7 +586,6 @@ export default grammar({
         "fork",
         "region",
         "own",
-        "freeze",
         "return",
         "yield",
         "if",

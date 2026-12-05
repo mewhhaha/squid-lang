@@ -136,13 +136,13 @@ func mix (x: U32) -> (k: U32): U32 => (x * 2654435761) ^ (k * 40503)
 
 io map_frozen (n: U32): #[U32] =>
   let raw = @spark #[i * 3 + 1 | i <- 0 .. n]
-  let frozen: *#[U32] = freeze raw
+  let frozen: *#[U32] = @freeze raw
   let scale: U32 = 17
   return @par_spark #[mix frozen[i] scale | i <- 0 .. frozen.length]
 
 io map_source (n: U32): #[U32] =>
   let raw = @spark #[i + 5 | i <- 0 .. n]
-  let frozen: *#[U32] = freeze raw
+  let frozen: *#[U32] = @freeze raw
   return @par_spark #[x * x + 1 | x <- frozen]
 "###;
     let mut guest = guest(&compile(source));

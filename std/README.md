@@ -393,7 +393,7 @@ dynamic array supporting `push`, `pop`, `truncate`, `reserve`, and `extend` when
 uniquely owned). A fixed-length type annotation `#[N; T]` selects a statically
 sized array whose length cannot change. Arrays support indexing (`xs[i]`),
 views (`&xs[start..end]`), `length`, `is_empty`, `get`, `set`, `copy`, and
-`freeze` (`*#[T]`). Numeric arrays are the collection type accepted by the host
+`@freeze` (`*#[T]`). Numeric arrays are the collection type accepted by the host
 ABI.
 
 Import [array.sq](array.sq) for `map`, `filter`, `filter_map`, `fold_left`,
@@ -425,7 +425,7 @@ The prelude exposes `Packed.length`, `Packed.is_empty`, `Packed.with_capacity`,
 `Packed.to_array`, and `Packed.from_array`, alongside `Array.to_packed`,
 `Array.from_packed`, and `Array.extend_packed`. `%[T]` also supports `for`
 iteration, comprehensions (`%[x * 2 | x <- xs]`), spreads (`%[a, ...xs, b]`),
-`freeze` (`*%[T]`), `fork` rollback, and module `const` values.
+`@freeze` (`*%[T]`), `fork` rollback, and module `const` values.
 
 ### Reversible generative sequences (`~[T]` / `Seq T`)
 
@@ -445,7 +445,7 @@ The prelude exposes `Seq.length`, `Seq.is_empty`, `Seq.get`, `Seq.with_capacity`
 `Array.from_seq`, `Array.extend_seq`, `Packed.to_seq`, `Packed.from_seq`, and
 `Packed.extend_seq`. `~[T]` supports `s[i]`, `s[i] := v`, leaf-streaming `for`
 loops, comprehensions (`~[x * 2 | x <- xs]`), spreads (`~[a, ...xs, b]`), `O(1)`
-`freeze` (`*~[T]`), `O(1)` CoW `copy`, `O(1)` `fork` rollback, and module
+`@freeze` (`*~[T]`), `O(1)` CoW `copy`, `O(1)` `fork` rollback, and module
 `const` values.
 
 ### Rolling reductions, summaries, and SIMD
@@ -482,7 +482,7 @@ exact arithmetic and admission limits.
 Unique linear ownership and lexical borrow checks govern collections. Updates
 via `:=` apply only to a uniquely owned binding (never through an alias);
 retaining an independent version requires an explicit `.copy`, and read-only
-sharing uses `freeze` (`*T`). The runtime uses planned data stacks without a
+sharing uses `@freeze` (`*T`). The runtime uses planned data stacks without a
 tracing collector.
 
 ### Array library

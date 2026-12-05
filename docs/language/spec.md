@@ -26,7 +26,7 @@ WebAssembly. Every design rule below is an invariant:
 3. **No borrow-checker lifetimes, no hidden copies.** Read borrows are lexical
    and non-escaping. Ownership transfers explicitly via `own`. The compiler
    reuses linear memory in place and never inserts an implicit `O(n)` copy:
-   diverging timelines explicitly choose `@copy`, `freeze` (`*T`), or `fork`.
+   diverging timelines explicitly choose `@copy`, `@freeze` (`*T`), or `fork`.
 4. **A module parses without knowing any declaration.** Operator precedence and
    associativity are derived lexically, name casing decides syntactic class, and
    no declaration alters parsing.
@@ -161,7 +161,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `\|` | bitwise or; comprehension bar | data alternative | alternative |
 | `!` | | closed effect set (`! {Log}`) | |
 | `#` | compile-time (`#run`, `#for`, `#if`, `#fields`, `#variants`) | | |
-| `@` | intrinsic (`std` only) | tag (`@[expr]`) | |
+| `@` | compiler intrinsic (`@copy`, `@freeze`) | tag (`@[expr]`) | |
 | `_` | typed hole | | wildcard |
 
 ### 3.6 Significant Adjacency
@@ -428,13 +428,13 @@ unique ownership (`own`) rather than separate grow/resize types:
 | `#[T]` | Dynamic (`Array T`) | Contiguous indexable array; supports in-place element writes and `push` / `pop` / `truncate` / `reserve` / `extend` whenever uniquely owned (`own`), and read-only indexing/iteration when borrowed or frozen (`*#[T]`) |
 | `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, and forbids length changes |
 | `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
-| `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
-| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
+| `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `@freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
+| `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
 
 - **Read-only borrow coercion:** A borrowed (non-`own`) parameter of type `#[T]`
   accepts `#[T]`, `#[n; T]`, and `*#[T]`. Inside the callee the array cannot
   grow or shrink, so its length stays fixed for the call.
-- **Zero-copy freezing:** `freeze`: `own T -> *T` converts any linear value
+- **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.
 - **Linked-length fields:** When a record binds a length variable `n` across
@@ -444,7 +444,7 @@ unique ownership (`own`) rather than separate grow/resize types:
 ### 6.3 Frozen / Shared Values (`*T`)
 
 - `*T` is an immutable, freely aliasable value with `0..∞` holders.
-- Creating `*T` via `freeze` is `O(1)` and consumes the linear input (same
+- Creating `*T` via `@freeze` is `O(1)` and consumes the linear input (same
   memory, no copy).
 - Aliasing, storing in history buffers, or capturing `*T` in closures is `O(1)`.
 - Linear types (`#[T]`, `#[n; T]`, structs containing them) pay **zero**
@@ -470,7 +470,7 @@ forms with explicit cost and zero lifetime annotations:
    as `A -> B`. Represented as a single 4-byte Wasm table index with a closed
    effect set (`! {Log}`). Zero ownership/lifetime interaction.
 4. **Storable frozen closures (`*(A -> B)`) (2B)**: created explicitly via
-   `freeze (add 2)` or `freeze (func x => ...)`. Represented as a uniform 2-word
+   `@freeze (add 2)` or `@freeze (func x => ...)`. Represented as a uniform 2-word
    fat pointer `(fn_idx, *env)` with a closed effect set. Captures **must** be
    inline values or `*T`—never borrowed locals or unshared linear values—so no
    lifetime checker is ever required.
@@ -736,7 +736,7 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
   old leaf value. The root and all index expressions evaluate once, left to
   right.
 - **Type-changing shadowing:** `name := expr` (on a whole local, outside a loop
-  carry or branch join) may change `name`'s type (e.g., `xs := freeze self`),
+  carry or branch join) may change `name`'s type (e.g., `xs := @freeze self`),
   reusing the underlying allocation in place.
 - **In-place reuse & FBIP:** Updating an array path (`rows[i] := ...`) or
   reconstructing a matching data variant on a linear local reuses storage in
@@ -746,7 +746,7 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
   `for` carries out to the statements that follow (types must match at joins and
   loop backedges).
 
-### 9.3 Ownership, Borrowing, `own`, `freeze`, and `@copy`
+### 9.3 Ownership, Borrowing, `own`, `@freeze`, and `@copy`
 
 1. **Inline values** (scalars, tuples, flat records/enums containing no heap
    arrays) copy implicitly in `O(1)`.
@@ -769,10 +769,10 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
    - Every non-`io` call result is linear and belongs solely to the caller.
    - Partial application cannot supply an `own` parameter unless the whole call
      is saturated.
-4. **Explicit `@copy` and `freeze`:**
+4. **Explicit `@copy` and `@freeze`:**
    - `@copy x`: explicit independent linear clone (`O(n)`). When `x` is already
      linear at its last use, `@copy x` compiles to a zero-cost move.
-   - `freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
+   - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
 
 ### 9.4 Speculative Shadowing: `fork`
 
