@@ -192,13 +192,13 @@ fn staged_responses_publish_only_live_backing_and_reclaim_it_after_traps() {
 io build (input: #[U8]): #[U8] =>
   let count = (input.at 1).to_u32 * 32
   let out: #[U8] = @storage.with_capacity count
-  out := Array.extend_view self (&input[2..2 + count])
+  out := Array.extend_view self (input.view 2 (2 + count))
   if input.at 0 == 1:
     return @panic "abort staged response"
   if input.at 0 == 2:
     return input
   if input.at 0 == 3:
-    out := Array.extend_view self (&input[2..2 + count])
+    out := Array.extend_view self (input.view 2 (2 + count))
   return out
 
 io words (count: U32): #[U64] =>

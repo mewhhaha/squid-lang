@@ -4056,16 +4056,18 @@ fn forwardSimd(g: Generator&, f: Fn&, tm: const Module&, body: const squid_check
                 if forwardedParameter(tm, body, child) != 0 { return neverVal(), false, squid_direct_types::Error.none; }
             }
             let word = w(g, arg, 0);
-            let words = g.saveWords([word, word, word, word]);
-            return Val { result, words.start, words.len }, true, squid_direct_types::Error.none;
+            lget(g, word);
+            if arg.ty == squid_direct_types::f32_ { simdOp(g, SIMD_f32x4_splat); } else { simdOp(g, SIMD_i32x4_splat); }
+            return popV128(g, f, result), true, squid_direct_types::Error.none;
         }
         if n.b == 2 && (arg.ty == squid_direct_types::f64_ || arg.ty == squid_direct_types::u64_) {
             for child in tm.children(root) {
                 if forwardedParameter(tm, body, child) != 0 { return neverVal(), false, squid_direct_types::Error.none; }
             }
             let word = w(g, arg, 0);
-            let words = g.saveWords([word, word]);
-            return Val { result, words.start, words.len }, true, squid_direct_types::Error.none;
+            lget(g, word);
+            if arg.ty == squid_direct_types::f64_ { simdOp(g, SIMD_f64x2_splat); } else { simdOp(g, SIMD_i64x2_splat); }
+            return popV128(g, f, result), true, squid_direct_types::Error.none;
         }
     }
     return neverVal(), false, squid_direct_types::Error.none;

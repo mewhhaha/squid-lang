@@ -1991,9 +1991,9 @@ fn isSimdTupleType(g: const Generator&, ty: Ty) -> bool {
     }
     return false;
 }
-fn freshV128Shadow(g: Generator&, f: const Fn&, ty: Ty) -> Val {
+fn freshV128Shadow(g: Generator&, f: const Fn&, ty: Ty, depth: u32 = 0xffffffff) -> Val {
     let vloc = local(g, f, VT_v128);
-    return shadowV128(g, f, ty, vloc);
+    return shadowV128(g, f, ty, vloc, depth);
 }
 fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
     if from.ty == squid_direct_types::never { return squid_direct_types::Error.none; }

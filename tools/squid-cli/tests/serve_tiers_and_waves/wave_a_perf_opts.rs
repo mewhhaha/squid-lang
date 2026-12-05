@@ -563,7 +563,7 @@ io run_extend_view (reps: U32): #[U32] =>
     let sp = spans[i & 3]
     let ds = sp >> 4
     let dl = sp & 15
-    out := Array.extend_view self dict[ds .. ds + dl]
+    out := Array.extend_view self (dict.view ds (ds + dl))
     out := self.push ' '
   let h: U32 = 0
   for i in 0 .. out.length:

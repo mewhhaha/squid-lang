@@ -529,7 +529,7 @@ io other_field (n: U32) : U32 => return do:
       xs[0] := self + more.at 0
     break xs
   break world.counts.at 0 * 10 + more.at 0
-func window (rows: Array U32) => return &rows[0..1]
+func window (rows: Array U32) => return rows.view 0 1
 io view (n: U32) : U32 => return do:
   let world = { counts: #[n, 2], more: #[3] }
   let seen = window world.counts

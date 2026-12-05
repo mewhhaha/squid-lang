@@ -2051,6 +2051,11 @@
           "i16x8_extadd_pairwise_u",
           81,
           "i16x8_extadd_pairwise_u"
+        ],
+        [
+          "v128_bitcast",
+          82,
+          "v128_bitcast"
         ]
       ]
     },

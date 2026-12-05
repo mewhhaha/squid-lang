@@ -53,7 +53,12 @@ fn ink_sources(root: &Path) -> SourceFiles {
     for index in below_insets .. xs.length:
       let cur = xs[index].after_sprites
       xs[index].after_sprites := if cur <= 4294967295 - below_sprites then cur + below_sprites else 4294967295
-    break xs"#, 1);
+    break xs"#, 1)
+        .replacen(
+            "&access.probe_values[p.values.start..p.values.start + p.values.count]",
+            "access.probe_values.view p.values.start (p.values.start + p.values.count)",
+            1,
+        );
     let app = read("app.sq")
         .replacen("control[1] != 0", "control.at 1 != 0", 1)
         .replacen(
@@ -141,6 +146,21 @@ fn ink_sources(root: &Path) -> SourceFiles {
         .replacen(
             "func inspect (descriptor: Descriptor) -> decode -> payload ->",
             "func inspect (descriptor: Descriptor) -> decode -> (payload: &[U32]) ->",
+            1,
+        )
+        .replacen(
+            "&descriptor.text[span.start..span.start + span.count]",
+            "descriptor.text.view span.start (span.start + span.count)",
+            1,
+        )
+        .replacen(
+            "&descriptor.fields[variant.fields.start..variant.fields.start + variant.fields.count]",
+            "descriptor.fields.view variant.fields.start (variant.fields.start + variant.fields.count)",
+            1,
+        )
+        .replacen(
+            "&payload[cursor + 2..cursor + 2 + width]",
+            "payload.view (cursor + 2) (cursor + 2 + width)",
             1,
         );
     [
@@ -235,7 +255,7 @@ io const stream = func (input: U32) => return do:
   access.vectors := @storage.push self (math.vec4 (-1.0) (-0.0) 10.0 11.0)
   access.vectors := @storage.push self (math.vec4 (-2.0) 12.0 13.0 14.0)
 "#;
-const OTHER_EXPORTS: &str = r#"  let prefix = &access.vectors[0..2]
+const OTHER_EXPORTS: &str = r#"  let prefix = access.vectors.view 0 2
   return pack access.vectors access.draws prefix
 io const overlap = func (input: U32) => return do:
   let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0, math.vec4 7.0 8.0 9.0 10.0]
@@ -243,7 +263,7 @@ io const overlap = func (input: U32) => return do:
   let (_, access) = render.store_vectors (&seed[0..3]) access
   access := render.push_extra ($render.Draw {mesh: 1, material: 2, matrix: math.Mat4.identity, parameters: $Some (math.vec4 (-0.0) 0.0 2.0 3.0), extra: render.no_span}) (&seed[0..2]) self
   access := render.push_extra ($render.Draw {mesh: 3, material: 4, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[1..3]) self
-  let prefix = &access.vectors[0..3]
+  let prefix = access.vectors.view 0 3
   return pack access.vectors access.draws prefix
 io const self_rows = func (input: U32) => return do:
   let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
@@ -252,12 +272,12 @@ io const self_rows = func (input: U32) => return do:
   let snap1 = @copy access.draws
   for draw in snap1:
     let extra = @copy access.vectors
-    access := render.push_extra draw (&extra[draw.extra.start..@u32.add draw.extra.start draw.extra.count]) self
+    access := render.push_extra draw (extra.view draw.extra.start (@u32.add draw.extra.start draw.extra.count)) self
   let snap2 = @copy access.draws
   for draw in snap2:
     let extra = @copy access.vectors
-    access := render.push_extra draw (&extra[draw.extra.start..@u32.add draw.extra.start draw.extra.count]) self
-  let prefix = &access.vectors[0..2]
+    access := render.push_extra draw (extra.view draw.extra.start (@u32.add draw.extra.start draw.extra.count)) self
+  let prefix = access.vectors.view 0 2
   return pack access.vectors access.draws prefix
 io const empty_after_freeze = func (input: U32) => return do:
   let access = render.empty_frame ()

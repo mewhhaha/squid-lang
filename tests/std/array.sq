@@ -81,3 +81,51 @@ io trap_slice_oob (): Unit =>
   if sliced.length == 0:
     return ()
   return ()
+
+func view_and_proof_checks (): Unit ! { test.Test } =>
+  let xs = #[10u32, 20, 30, 40, 50]
+  let ys = #[1u32, 2, 3, 4, 5, 6, 7]
+
+  // try_view and slice_clamped on Array and View
+  use test.is_nothing "array try_view inverted" (xs.try_view 4 2)
+  use test.is_nothing "array try_view past end" (xs.try_view 2 6)
+  let ok_v = case xs.try_view 1 4 of
+    $Some v => v.length
+    $Nothing => 99
+  use test.eq "array try_view ok len" 3 ok_v
+
+  let full = &xs[0..xs.length]
+  use test.is_nothing "view try_view past end" (full.try_view 0 9)
+  let ok_sub = case full.try_view 2 5 of
+    $Some v => if v.length > 0 then v[0] else 0
+    $Nothing => 99
+  use test.eq "view try_view ok first" 30 ok_sub
+
+  let clamped1 = xs.slice_clamped 2 99
+  use test.eq "slice_clamped clamps end" 3 clamped1.length
+  use test.eq "slice_clamped first" 30 (if clamped1.length > 0 then clamped1[0] else 0)
+  let clamped2 = xs.slice_clamped 8 3
+  use test.eq "slice_clamped inverted -> empty" 0 clamped2.length
+  let clamped3 = full.slice_clamped 1 100
+  use test.eq "view slice_clamped len" 4 clamped3.length
+
+  // Stronger index proofs: length alias, min bound, transitive a.length <= b.length
+  let n = xs.length
+  let sum_alias = 0u32
+  for i in 0 .. n:
+    sum_alias := self + xs[i]
+  use test.eq "length alias loop" 150 sum_alias
+
+  let sum_min = 0u32
+  for i in 0 .. (min xs.length ys.length):
+    sum_min := self + xs[i] + ys[i]
+  use test.eq "min length loop" 165 sum_min
+
+  let sum_trans = 0u32
+  if xs.length <= ys.length:
+    for i in 0 .. xs.length:
+      sum_trans := self + ys[i]
+  use test.eq "transitive length inequality" 15 sum_trans
+  return ()
+
+io test_view_and_proofs (): test.Report => test.run view_and_proof_checks

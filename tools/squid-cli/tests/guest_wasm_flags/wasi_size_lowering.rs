@@ -649,7 +649,7 @@ io bad_sub1 (input: &[U8]): U32 =>
   let i = U8.to_u32 input[0]
   let payload = &input[1..input.length]
   if i < payload.length:
-    return (&payload[i - 1 .. i]).length
+    return (payload.view (i - 1) i).length
   return 0
 
 // Negative #2: 'or' instead of 'and' does NOT prove index > start -> MUST trap at index == 0 when flag is true!
@@ -661,7 +661,7 @@ io bad_or_slice (input: &[U8]): U32 =>
   let start: U32 = 0
   for i in start..payload.length:
     let end = if i > start or flag then i - 1 else i
-    return (&payload[start..end]).length
+    return (payload.view start end).length
   return 0
 
 // Negative #3: start > end or end > length MUST trap!
@@ -671,7 +671,7 @@ io bad_slice (input: &[U8]): U32 =>
   let s = U8.to_u32 input[0]
   let e = U8.to_u32 input[1]
   let payload = &input[2..input.length]
-  return (&payload[s..e]).length
+  return (payload.view s e).length
 "###,
         false,
     );
@@ -1178,7 +1178,7 @@ func scan_prefix_len (buf: &[U8]) -> (start: U32) -> (delim: U8): U32 =>
     if buf[i] == delim:
       break
     idx := i + 1
-  let slice = &buf[start..idx]
+  let slice = buf.view start idx
   return slice.length
 
 io test_scan_prefix (buf: &[U8]): U32 =>

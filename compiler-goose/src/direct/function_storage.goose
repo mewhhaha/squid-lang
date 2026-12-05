@@ -1683,8 +1683,8 @@ fn hostRoViewAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u3
 fn hostRoSimdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id: u32, lane_count: u32) -> u32 {
     let vstart = w(g, container, 2);
     let vlen = w(g, container, 3);
-    var in_window = false;
-    if f.checked_simd_len > 0 {
+    var in_window = squid_direct_proven::isProven(f.unit, id);
+    if !in_window && f.checked_simd_len > 0 {
         if findCheckedSimdWindow(f, vstart, vlen, 0xffffffff, index, 0, lane_count as i32) >= 0 {
             in_window = true;
         } else {
@@ -3054,8 +3054,8 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id: u32, core_ty: TId = 0, lane_count: u32 = 4) -> u32, Error {
     if tagOf(g, container.ty) == squid_direct_types::Tag.array {
         let base, len = ensureCheckedArray(g, f, container);
-        var in_window = false;
-        if f.checked_simd_len > 0 {
+        var in_window = squid_direct_proven::isProven(f.unit, id);
+        if !in_window && f.checked_simd_len > 0 {
             let slot = w(g, container, 0);
             let gen = w(g, container, 1);
             if findCheckedSimdWindow(f, slot, gen, 0xffffffff, index, 0, lane_count as i32) >= 0 {
@@ -3089,8 +3089,8 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
     if tagOf(g, container.ty) == squid_direct_types::Tag.view {
         let vstart = w(g, container, 2);
         let vlen = w(g, container, 3);
-        var in_window = false;
-        if f.checked_simd_len > 0 {
+        var in_window = squid_direct_proven::isProven(f.unit, id);
+        if !in_window && f.checked_simd_len > 0 {
             if findCheckedSimdWindow(f, vstart, vlen, 0xffffffff, index, 0, lane_count as i32) >= 0 {
                 in_window = true;
             } else {
@@ -3233,14 +3233,16 @@ fn emitRodataSimdRead(g: Generator&, f: Fn&, rd: squid_direct_emit::RodataEntry,
     let index, ierr = scalarLocal(g, f, position, id);
     if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
     let lanes = rodataSimdLaneCount(operation);
-    if rd.count < lanes {
-        i32Const(g, 1);
-    } else {
-        lget(g, index);
-        i32Const(g, rd.count - lanes);
-        op(g, OP_i32_gt_u);
+    if !squid_direct_proven::isProven(f.unit, id) {
+        if rd.count < lanes {
+            i32Const(g, 1);
+        } else {
+            lget(g, index);
+            i32Const(g, rd.count - lanes);
+            op(g, OP_i32_gt_u);
+        }
+        trapBounds(g, f, id);
     }
-    trapBounds(g, f, id);
     let base = constLocal(g, f, rd.addr);
     let address = emitOffsetAddress(g, f, base, index, rd.step);
     if operation == squid_backend_collection_ops::Op.simd_load {
@@ -3807,8 +3809,9 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
 fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u32, ty: Ty, id: u32) -> Val, Error {
     let length, error = lengthOf(g, f, container, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
-    var start_le_end = start == end || findCheckedLe2(f, start, end) || findCheckedBound(f, start, end) >= 0;
-    var end_le_len = end == length || findCheckedLe2(f, end, length) || findCheckedBound(f, end, length) >= 0;
+    let proven_view = squid_direct_proven::isProven(f.unit, id);
+    var start_le_end = proven_view || start == end || findCheckedLe2(f, start, end) || findCheckedBound(f, start, end) >= 0;
+    var end_le_len = proven_view || end == length || findCheckedLe2(f, end, length) || findCheckedBound(f, end, length) >= 0;
     let cs, ks = constU32(f, start);
     let ce, ke = constU32(f, end);
     let cl, kl = constU32(f, length);

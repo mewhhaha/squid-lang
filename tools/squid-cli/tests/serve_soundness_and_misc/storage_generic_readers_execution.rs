@@ -128,7 +128,7 @@ io const large_key = func (input: U32) => return do:
 type Research rows is data = $Research {rows: rows, add: U32}
 type Box value is data = $Box value
 const read = func (research: Research (&[U32])): U32 => return @u32.add (research.rows.at 0) research.add
-const read_research = func (rows: Array U32) -> (add: U32): U32 => return read ($Research {rows: &rows[0..1], add})
+const read_research = func (rows: Array U32) -> (add: U32): U32 => return read ($Research {rows: rows.view 0 1, add})
 const unwrap = func (box: Box value) => return case box of
   $Box value => value
 const present = func (maybe: Maybe value) => return case maybe of

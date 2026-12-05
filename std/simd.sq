@@ -188,6 +188,14 @@ pub func u64_popcnt_all (lanes: U64x2): U32 =>
   let (a, b) = lanes
   return a.count_ones + b.count_ones
 
+// Zero-cost 128-bit lane-view bitcasts between packed vector shapes.
+pub func u8x16_as_u32x4 (lanes: U8x16): U32x4 => @simd.u64x2.as_u32x4 lanes
+pub func u32x4_as_u8x16 (lanes: U32x4): U8x16 => @simd.u32x4.as_u64x2 lanes
+pub func u64x2_as_u32x4 (lanes: U64x2): U32x4 => @simd.u64x2.as_u32x4 lanes
+pub func u32x4_as_u64x2 (lanes: U32x4): U64x2 => @simd.u32x4.as_u64x2 lanes
+pub func i16x8_as_u32x4 (lanes: I16x8): U32x4 => @simd.u64x2.as_u32x4 lanes
+pub func u32x4_as_i16x8 (lanes: U32x4): I16x8 => @simd.u32x4.as_u64x2 lanes
+
 pub func u8_splat (value: U8): U8x16 => @simd.u8x16.splat value
 pub func u8_add (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.add left right
 pub func u8_sub (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.sub left right

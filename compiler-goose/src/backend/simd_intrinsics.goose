@@ -4,7 +4,7 @@ import check.core;
 import support.option;
 
 enum Lane { unsigned, floating }
-enum Shape { unary, convert, binary, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask }
+enum Shape { unary, convert, binary, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask, bitcast_to_u32x4, bitcast_to_u64x2 }
 struct Intrinsic { op: squid_check_core::Op, arity: u8 = 0, floating: bool = false, wide: bool = false, shape: Shape = Shape.unary }
 struct Entry { name: const u8[:], op: squid_check_core::Op, shape: Shape }
 fn lane(value: Intrinsic) -> Lane { if value.floating { return Lane.floating; } return Lane.unsigned; }
@@ -52,12 +52,14 @@ let integer_only = [
     Entry { "not", squid_check_core::Op.bit_not, Shape.unary , ..},
     Entry { "to_f32", squid_check_core::Op.convert_u32_f32, Shape.convert , ..},
     Entry { "from_bits", squid_check_core::Op.from_bits, Shape.convert , ..},
+    Entry { "as_u32x4", squid_check_core::Op.v128_bitcast, Shape.bitcast_to_u32x4 , ..},
     Entry { "shl", squid_check_core::Op.shift_left, Shape.shift , ..},
     Entry { "shr", squid_check_core::Op.shift_right, Shape.shift , ..},
     Entry { "sar", squid_check_core::Op.shift_right_signed, Shape.shift , ..},
     Entry { "any_true", squid_check_core::Op.any_true, Shape.reduce , ..},
     Entry { "all_true", squid_check_core::Op.all_true, Shape.reduce , ..},
     Entry { "to_f32_signed", squid_check_core::Op.convert_i32_f32, Shape.convert , ..},
+    Entry { "as_u64x2", squid_check_core::Op.v128_bitcast, Shape.bitcast_to_u64x2 , ..},
 ];
 let f64x2_ops = [
     Entry { "add", squid_check_core::Op.add, Shape.binary , ..},
@@ -95,6 +97,7 @@ let u64x2_ops = [
     Entry { "any_true", squid_check_core::Op.any_true, Shape.reduce , ..},
     Entry { "all_true", squid_check_core::Op.all_true, Shape.reduce , ..},
     Entry { "from_bits", squid_check_core::Op.from_bits, Shape.convert , ..},
+    Entry { "as_u32x4", squid_check_core::Op.v128_bitcast, Shape.bitcast_to_u32x4 , ..},
 ];
 let u8x16_ops = [
     Entry { "splat", squid_check_core::Op.i8x16_splat, Shape.splat_u8 , ..},
@@ -130,7 +133,7 @@ let i16x8_ops = [
     Entry { "max", squid_check_core::Op.i16x8_max_u, Shape.binary , ..},
 ];
 fn arity(shape: Shape) -> u8 {
-    if shape == Shape.unary || shape == Shape.convert || shape == Shape.reduce || shape == Shape.splat_u8 || shape == Shape.splat_u32 || shape == Shape.bitmask { return 1; }
+    if shape == Shape.unary || shape == Shape.convert || shape == Shape.reduce || shape == Shape.splat_u8 || shape == Shape.splat_u32 || shape == Shape.bitmask || shape == Shape.bitcast_to_u32x4 || shape == Shape.bitcast_to_u64x2 { return 1; }
     return 2;
 }
 fn equalBytes(left: const u8[:], right: const u8[:]) -> bool {

@@ -6596,6 +6596,8 @@ recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  splat_u8 => {return self_.types.function(squid_check_types::u8_type,vector);},
  splat_u32 => {return self_.types.function(squid_check_types::u32_type,vector);},
  bitmask => {return self_.types.function(vector,squid_check_types::u32_type);},
+ bitcast_to_u32x4 => {let out4,oerr=self_.types.product([squid_check_types::u32_type,squid_check_types::u32_type,squid_check_types::u32_type,squid_check_types::u32_type]);if oerr!=squid_error::Error.none {return 0,oerr;}return self_.types.function(vector,out4);},
+ bitcast_to_u64x2 => {let out2,oerr=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if oerr!=squid_error::Error.none {return 0,oerr;}return self_.types.function(vector,out2);},
  }}var element=squid_check_types::u32_type;if op.floating {element=squid_check_types::f32_type;}let vector,err=self_.types.product([element,element,element,element]);if err!=squid_error::Error.none {return 0,err;}let lanes,err=self_.types.product([squid_check_types::u32_type,squid_check_types::u32_type,squid_check_types::u32_type,squid_check_types::u32_type]);if err!=squid_error::Error.none {return 0,err;}var result_element=squid_check_types::u32_type;if op.resultLane()==squid_backend_simd_intrinsics::Lane.floating {result_element=squid_check_types::f32_type;}let output,err=self_.types.product([result_element,result_element,result_element,result_element]);if err!=squid_error::Error.none {return 0,err;}let pair,err=self_.types.product([vector,vector]);if err!=squid_error::Error.none {return 0,err;}match op.shape {
  unary,convert => {return self_.types.function(vector,output);},
  binary,compare => {return arrow2(self_,vector,vector,output);},
@@ -6608,6 +6610,8 @@ recursive fn intrinsic(self_:Engine&,id:u32,name:u32)->u32,squid_error::Error {
  splat_u8 => {return self_.types.function(squid_check_types::u8_type,vector);},
  splat_u32 => {return self_.types.function(squid_check_types::u32_type,vector);},
  bitmask => {return self_.types.function(vector,squid_check_types::u32_type);},
+ bitcast_to_u32x4 => {return self_.types.function(vector,lanes);},
+ bitcast_to_u64x2 => {let out2,oerr=self_.types.product([squid_check_types::u64_type,squid_check_types::u64_type]);if oerr!=squid_error::Error.none {return 0,oerr;}return self_.types.function(vector,out2);},
  }}
  if startsBytes(text,"@flat.") {
   if !self_.is_std {return self_.diagnosticFresh(Code.std_only_intrinsic,id);}

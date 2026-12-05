@@ -1285,7 +1285,7 @@ fn scalarPayload(g: Generator&, value: Val) -> Val, bool {
 }
 // The shadow's scalar locals are private to this immutable vector result.
 // Branch joins and loop carries still copy through the ordinary tuple layout.
-fn shadowV128(g: Generator&, f: const Fn&, ty: Ty, vloc: u32) -> Val {
+fn shadowV128(g: Generator&, f: const Fn&, ty: Ty, vloc: u32, depth: u32 = 0xffffffff) -> Val {
     let n = g.types.node(ty);
     let elem = g.types.words[n.a];
     let is_wide = n.b == 2;
@@ -1300,7 +1300,8 @@ fn shadowV128(g: Generator&, f: const Fn&, ty: Ty, vloc: u32) -> Val {
     let start = g.s.words.len as u32;
     let w0 = local(g, f, kind);
     let key = shadow_word_bit | ((g.s.v128_shadows.len as u32) << 2);
-    g.s.v128_shadows.push(squid_direct_emit::V128Shadow { w0, vloc, is_float, is_wide, f.depth, .. });
+    let eff_depth = if depth == 0xffffffff { f.depth } else { depth };
+    g.s.v128_shadows.push(squid_direct_emit::V128Shadow { w0, vloc, is_float, is_wide, eff_depth, .. });
     g.s.words.push(key);
     for lane in 1..(count as i64) {
         let _ = local(g, f, kind);
@@ -1621,7 +1622,7 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
             return wideLaneByteShuffle(g, f, left, right, result_ty, id, selector_node);
         }
         let a = ensureV128(g, f, left);
-        if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits {
+        if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits || op_ == squid_check_core::Op.v128_bitcast {
             return shadowV128(g, f, result_ty, a), squid_direct_types::Error.none;
         }
         if right.len == 4 {
@@ -1677,7 +1678,7 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         return lanePermutation(g, f, op_, left, right, result_ty, id, selector_node);
     }
     let a = ensureV128(g, f, left);
-    if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits {
+    if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits || op_ == squid_check_core::Op.v128_bitcast {
         return shadowV128(g, f, result_ty, a), squid_direct_types::Error.none;
     }
     if right.len == 8 {

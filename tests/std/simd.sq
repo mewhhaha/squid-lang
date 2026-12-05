@@ -245,6 +245,42 @@ func simd_checks (): Unit ! { test.Test } =>
   let arr64_out = simd.store_u64x2 0 v64_xor (array.fill 2 0u64)
   use test.holds "u64x2 load/store 0" (arr64_out[0] == 0x5555_6666_7777_8877u64)
   use test.holds "u64x2 load/store 1" (arr64_out[1] == 0x9999_aaaa_bbbb_cc33u64)
+
+  // Zero-cost lane-view bitcasts + zero-spill v128 branch joins & splat loop carries
+  let as_u32 = simd.u8x16_as_u32x4 bytes_v
+  let (w0, w1, w2, w3) = as_u32
+  use test.eq "u8x16_as_u32x4 lane 0" 0x0302_0100 w0
+  use test.eq "u8x16_as_u32x4 lane 1" 0x0706_0504 w1
+  use test.eq "u8x16_as_u32x4 lane 2" 0x0b0a_0908 w2
+  use test.eq "u8x16_as_u32x4 lane 3" 0x0f0e_0d0c w3
+  let back_u8 = simd.u32x4_as_u8x16 as_u32
+  let (bu0, bu1) = back_u8
+  use test.holds "u32x4_as_u8x16 roundtrip" (bu0 == 0x0706_0504_0302_0100u64 and bu1 == 0x0f0e_0d0c_0b0a_0908u64)
+
+  let chosen_v = if big_start > 0 then simd.u8_add bytes_v (simd.u8_splat 1u8) else bytes_hi
+  use test.eq "v128 if-join sum" 136 (simd.u8_sum_all chosen_v)
+
+  let splat_acc = simd.u32_splat 1u32
+  for k in 0 .. 4:
+    if (k & 1) == 0:
+      splat_acc := simd.u32_add self (simd.u32_splat (k + 1))
+    else:
+      splat_acc := simd.u32_splat (simd.u32_max_all self + 2)
+  // k=0: (2,2,2,2); k=1: (4,4,4,4); k=2: (7,7,7,7); k=3: (9,9,9,9)
+  use test.eq "v128 splat carry sum" 36 (simd.u32_sum splat_acc)
+
+  // Proven SIMD chunk loop (zero per-iteration bounds checks)
+  let chunk_src = array.generate 40 (func i => (i + 1).to_u8)
+  let blocks = chunk_src.length >> 4
+  let chunk_total = 0u32
+  for b in 0 .. blocks:
+    let blk = simd.load_u8x16 (b * 16) chunk_src
+    chunk_total := self + simd.u8_sum_all blk
+  let n = chunk_src.length
+  for i in (blocks * 16) .. n:
+    chunk_total := self + chunk_src[i].to_u32
+  // sum(1..40) = 40 * 41 / 2 = 820
+  use test.eq "proven simd chunk + alias tail sum" 820 chunk_total
   return ()
 
 io test_simd (): test.Report => test.run simd_checks

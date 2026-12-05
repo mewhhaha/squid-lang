@@ -312,7 +312,7 @@ fn scalarArity(op: squid_check_core::Op) -> u8,Error {
         none => { return 0,squid_error::Error.invalid_artifact; },
         neg,abs,ceil,floor,trunc,sqrt,
         convert_u32_f32,convert_f32_u32,convert_i32_f32,convert_f32_i32,numeric_convert,
-        bit_not,not_,any_true,all_true,bits,from_bits,trailing_zeros,leading_zeros,popcnt,
+        bit_not,not_,any_true,all_true,bits,from_bits,v128_bitcast,trailing_zeros,leading_zeros,popcnt,
         i8x16_splat,i8x16_bitmask,i8x16_popcnt,i16x8_splat,i16x8_extend_low_u,i16x8_extend_high_u,i16x8_extadd_pairwise_u => { return 1,squid_error::Error.none; },
         _ => { return 2,squid_error::Error.none; },
     }

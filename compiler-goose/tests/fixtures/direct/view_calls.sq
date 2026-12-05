@@ -1,5 +1,5 @@
 const texts: Array U32 = #[1, 2, 3, 4, 5, 6]
-func part (index: U32) => return &texts[index..index + 2]
+func part (index: U32) => return texts.view index (index + 2)
 func node (id: U32) -> (label: &[U32]) => return { id, size: label.length }
 func declare (item: { id: U32, size: U32 }) -> (labels: own Array U32): Array U32 => return do:
   labels := @storage.push self (item.id + item.size)

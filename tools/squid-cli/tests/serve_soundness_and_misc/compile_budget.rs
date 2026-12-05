@@ -74,9 +74,9 @@ fn assert_budget(source: &str, nodes: u64, allocated: u64, allocation_percent: u
     let metrics = &built.raw_response;
     let type_nodes = metrics.get("type_nodes").unwrap().as_u64().unwrap();
     // Across all four workloads, the prelude adds 262 type nodes for the zip
-    // cursor, 390 for Char and Rune, and 64 for the U32/U64 bit methods.
-    // Keep the entry source budget fixed.
-    let type_limit = (nodes * 150).div_ceil(100) + 262 + 390 + 64;
+    // cursor, 390 for Char and Rune, 64 for the U32/U64 bit methods, and 260
+    // for Array/View try_view and slice_clamped. Keep the entry source budget fixed.
+    let type_limit = (nodes * 150).div_ceil(100) + 262 + 390 + 64 + 260;
     assert!(
         type_nodes <= type_limit,
         "type_nodes: {type_nodes}, limit {type_limit}"

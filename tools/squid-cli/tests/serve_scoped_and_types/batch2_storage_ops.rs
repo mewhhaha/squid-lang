@@ -28,7 +28,8 @@ io test_extend (n: U32): #[U32] =>
   let chunk = @array.generate n (func i => i + 1)
   let out: #[U32] = Array.with_capacity (n * 3)
   out := self.extend chunk
-  out := self.extend_view (&chunk[1..n])
+  if n >= 1:
+    out := self.extend_view (&chunk[1..n])
   out := self.extend #[]
   return out
 

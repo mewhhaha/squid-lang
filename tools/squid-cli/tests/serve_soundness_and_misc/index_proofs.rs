@@ -915,3 +915,55 @@ io read_argument (xs: #[U8]): U32 =>
     guest.call_expect_trap("read_byte", U32(2));
     guest.call_expect_trap("read_word", U32(u32::MAX));
 }
+
+#[test]
+fn static_view_proofs_reject_unproved_and_elide_proven_bounds() {
+    reject_index_proof(
+        r####"io bad_view (xs: #[U32]) -> (s: U32) -> (e: U32): U32 =>
+  let v = &xs[s..e]
+  return v.length"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io bad_order (xs: #[U32]) -> (s: U32): U32 =>
+  if s <= xs.length:
+    let v = &xs[s..0]
+    return v.length
+  return 0"####,
+        "index_proof_required",
+    );
+    reject_index_proof(
+        r####"io impossible_view (): U32 =>
+  let xs = #[1u32, 2u32]
+  let v = &xs[0..3]
+  return v.length"####,
+        "array_bounds",
+    );
+
+    let source = r####"import * as simd from "std/simd"
+
+func sum_slice (xs: #[U8]) -> (s: U32) -> (e: U32): U32 =>
+  let total = 0u32
+  if s <= e and e <= xs.length:
+    let v = &xs[s..e]
+    let blocks = v.length >> 4
+    for b in 0..blocks:
+      let blk = simd.load_u8x16 (b * 16) v
+      total := self + simd.u8_sum_all blk
+    let n = v.length
+    for i in (blocks * 16)..n:
+      total := self + v[i].to_u32
+  return total
+
+io proven_slice_and_simd (xs: #[U8]): U32 =>
+  return sum_slice xs 0 xs.length
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    let data: Vec<u8> = (1..=40).collect();
+    assert_eq!(
+        call(&mut guest, "proven_slice_and_simd", AbiValue::Bytes(data)),
+        U32(820)
+    );
+}

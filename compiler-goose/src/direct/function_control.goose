@@ -3217,9 +3217,14 @@ fn deliverComptimeCarry(g: Generator&, f: Fn&, binding: u32, slot: i64, id: u32)
 fn deliver(g: Generator&, f: const Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
     if !g.s.slots[slot].present {
-        let made, error = fresh(g, f, value.ty, id);
-        if error != squid_direct_types::Error.none { return error; }
-        g.s.slots[slot] = squid_direct_emit::Slot { true, made, 0, Val {} };
+        if isShadowVal(g, value) {
+            let made = freshV128Shadow(g, f, value.ty, 0);
+            g.s.slots[slot] = squid_direct_emit::Slot { true, made, 0, Val {} };
+        } else {
+            let made, error = fresh(g, f, value.ty, id);
+            if error != squid_direct_types::Error.none { return error; }
+            g.s.slots[slot] = squid_direct_emit::Slot { true, made, 0, Val {} };
+        }
     }
     let sl .= g.s.slots[slot];
     let first_delivery = sl.deliver_count == 0;
@@ -17606,6 +17611,9 @@ fn isSimdCallExpr(g: const Generator&, m: const Module&, id: u32) -> bool {
         if rn.op == squid_check_core::Op.i8x16_splat || rn.op == squid_check_core::Op.i16x8_splat { return true; }
         if rn.a != 0 && tm.types.node(tm.typeOf(rn.a)).tag == squid_check_types::Tag.product { return true; }
     }
+    if rn.tag == squid_check_core::Tag.product && (rn.b == 4 || rn.b == 2) && tbody.parameters.len == 1 {
+        return true;
+    }
     if rn.tag == squid_check_core::Tag.array_op {
         let aop = tm.arrayOperation(root);
         return aop == squid_backend_collection_ops::Op.simd_load || aop == squid_backend_collection_ops::Op.simd_load_u8x16 || aop == squid_backend_collection_ops::Op.simd_load_f64x2 || aop == squid_backend_collection_ops::Op.simd_load_u16x8 || aop == squid_backend_collection_ops::Op.simd_load_u64x2 || aop == squid_backend_collection_ops::Op.simd_store || aop == squid_backend_collection_ops::Op.simd_store_u8x16 || aop == squid_backend_collection_ops::Op.simd_store_f64x2 || aop == squid_backend_collection_ops::Op.simd_store_u16x8 || aop == squid_backend_collection_ops::Op.simd_store_u64x2;
@@ -17628,6 +17636,22 @@ fn canShadowSimdCarry(g: const Generator&, m: const Module&, body: u32, carry: s
         if n.tag == squid_check_core::Tag.bind {
             if n.a == carry.backedge && isSimdCallExpr(g, m, n.b) { return true; }
             if sp < 128 { stack[sp] = n.b; sp += 1; }
+        } else if n.tag == squid_check_core::Tag.call {
+            let ci = m.call(id);
+            if isSimdCallExpr(g, m, id) {
+                for arg in ci.arguments {
+                    if localRef(m, arg) == carry.iteration { return true; }
+                }
+            }
+            for arg in ci.arguments {
+                if sp < 128 { stack[sp] = arg; sp += 1; }
+            }
+        } else if n.tag == squid_check_core::Tag.scalar && n.c == 0 {
+            if n.a != 0 && m.types.node(m.typeOf(n.a)).tag == squid_check_types::Tag.product {
+                if localRef(m, n.a) == carry.iteration || localRef(m, n.b) == carry.iteration { return true; }
+            }
+            if n.a != 0 && sp < 128 { stack[sp] = n.a; sp += 1; }
+            if n.b != 0 && sp < 128 { stack[sp] = n.b; sp += 1; }
         } else if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.block_ {
             for ch in m.children(id) {
                 if sp < 128 { stack[sp] = ch; sp += 1; }

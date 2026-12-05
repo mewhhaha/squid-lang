@@ -442,6 +442,24 @@ pub func Array.pop (values: own #[a]): (#[a], a) =>
 pub func Array.copy (values: #[a]): #[a] => @copy values
 pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
+pub func Array.try_view (values: #[a]) -> (start: U32) -> (end: U32): Maybe &[a] =>
+  if start <= end and end <= values.length:
+    return $Some (@storage.view values start end)
+  return $Nothing
+pub func View.try_view (values: &[a]) -> (start: U32) -> (end: U32): Maybe &[a] =>
+  if start <= end and end <= values.length:
+    return $Some (@storage.view values start end)
+  return $Nothing
+pub func Array.slice_clamped (values: #[a]) -> (start: U32) -> (end: U32): &[a] =>
+  let n = values.length
+  let e = if end < n then end else n
+  let s = if start < e then start else e
+  return @storage.view values s e
+pub func View.slice_clamped (values: &[a]) -> (start: U32) -> (end: U32): &[a] =>
+  let n = values.length
+  let e = if end < n then end else n
+  let s = if start < e then start else e
+  return @storage.view values s e
 pub func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
   if values.length > 0:
     let ne: #[1..; a] = values

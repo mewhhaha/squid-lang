@@ -852,6 +852,8 @@ const SCOPED: &str = r###"
 import * as simd from "std/simd"
 const shuffled = simd.f32_shuffle
 io const floating = func (values: Array F32): Array U32 => return do:
+  if values.length < 8:
+    return #[]
   let input = &values[0..8]
   let left = (input[0], input[1], input[2], input[3])
   let right = (input[4], input[5], input[6], input[7])
@@ -862,6 +864,8 @@ io const floating = func (values: Array F32): Array U32 => return do:
   let (q, r, s, t) = simd.f32_bits (simd.f32_broadcast 3 left)
   return #[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]
 io const integers = func (values: Array U32): Array U32 => return do:
+  if values.length < 8:
+    return #[]
   let input = &values[0..8]
   let left = (input[0], input[1], input[2], input[3])
   let right = (input[4], input[5], input[6], input[7])

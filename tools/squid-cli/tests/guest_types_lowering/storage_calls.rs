@@ -522,7 +522,7 @@ const folded = func (input: Bundle) => return do:
     total := self + rows[index]
   return {total, count: rows.length}
 const folded_slice = func (rows: Array U32) -> (start: U32) -> (end: U32) -> (bias: U32) => return
-  folded ($Bundle {rows: &rows[start..end], bias})
+  folded ($Bundle {rows: rows.slice_clamped start end, bias})
 io const answer = func (input: U32): U32 => return do:
   let first: Array U32 = #[99, input, 7]
   let second: Array U32 = #[11]
@@ -564,7 +564,7 @@ const folded = func transform -> (rows: &[U32]): U32 => return do:
     total := self + transform value
   return total
 const folded_with_bias = func (bias: Array U32) -> (rows: &[U32]): U32 => return do:
-  let captured = &bias[0..1]
+  let captured = bias.view 0 1
   let add = func (value: U32): U32 => return value + captured.at 0
   return folded add rows
 io const answer = func (input: U32): U32 => return do:
@@ -608,7 +608,7 @@ io const answer = func (input: U32): U32 => return do:
 fn returned_reader_aliases_remap_owners_variants_and_captured_view_bounds() {
     run(
         r##"
-const window = func (rows: &[U32]) -> (end: U32) => return &rows[1..end]
+const window = func (rows: &[U32]) -> (end: U32) => return rows.view 1 end
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[7, 11]
   let returned = window (&rows[0..2]) input

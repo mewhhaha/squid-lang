@@ -177,10 +177,10 @@ io const answer = func (input: U32) => return do:
     let (next_first, next_second) = mutate_pair first second index
     first := next_first
     second := next_second
-    total := @u32.add total (@u32.add (view_twice (&first[1..3])) (if 1 < second.length then ref_twice (@storage.at second 1) else 0))
+    total := @u32.add total (@u32.add (view_twice (first.view 1 3)) (if 1 < second.length then ref_twice (@storage.at second 1) else 0))
   links[0] := @u32.add links[0] 7
   links[1] := @u32.add links[1] 9
-  return #[before, total, view_twice (&first[1..3]), view_twice (&second[1..3]),
+  return #[before, total, view_twice (first.view 1 3), view_twice (second.view 1 3),
     if 1 < first.length then ref_twice (@storage.at first 1) else 0,
     if 1 < second.length then ref_twice (@storage.at second 1) else 0,
     link_twice (@storage.link links 0), link_twice (@storage.link links 1),

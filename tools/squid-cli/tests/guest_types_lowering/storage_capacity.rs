@@ -13,8 +13,8 @@ io const answer = func (overflow: Bool): Array U32 => return do:
   if overflow:
     small := @storage.push self 4
     small := @storage.push self 5
-  let first = &large[0..1]
-  return #[large.length + first[0] + small.length]
+  let first = large.view 0 1
+  return #[large.length + first.at 0 + small.length]
 "##,
         |guest| {
             for (flag, expected) in [(false, 300045), (true, 300047), (false, 300045)] {
