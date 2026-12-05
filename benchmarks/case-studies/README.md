@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. In the latest repeat they used 40.4–42.0% less CPU. | By median, Squid used 1.5–2.2% more CPU, took 0.8–2.3% longer, and used 52–116 KiB more peak RSS than the strongest matched Rust. Smaller executable mappings cut Squid peak RSS by 16.2–17.6% against the same-binary control. [Executable mapping repeat](#splitting-the-executables-file-backed-mappings) · [Cold-block repeat](#splitting-cold-blocks-in-the-pack-host) |
+| Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. In the latest repeat they used 40.5–41.5% less CPU. | By median, Squid used 1.4–2.5% more CPU and took 1.2–2.2% longer than the strongest matched Rust. Peak RSS was 12 KiB lower on one small-pack placement and 56–116 KiB higher in the other three comparisons. [Startup page repeat](#reclaiming-file-pages-faulted-during-startup) · [Cold-block repeat](#splitting-cold-blocks-in-the-pack-host) |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. In the latest count sweep, the 192 KiB mapped reader used 16.4–23.2% less dense-log CPU than matched Rust. | In the latest 21-round repeats, the best Squid builds used 1.9–3.8% more dense-source CPU and tied at 256 KiB peak RSS. Sparse-log CPU ranged from 6.5% lower to 1.8% higher. Peak RSS tied in the latest sweep and was 128 KiB higher in the preceding repeat. The separate filename repeat left Squid 0.8–4.1% behind tuned Rust on paired CPU. [Latest count repeat](../ripgrep/README.md#sampling-during-the-recursive-search) · [Filename repeat](../ripgrep/README.md#bounding-filename-refill-memory) |
 | Immutable-asset HTTP | The latest repeat led stock CPU, throughput, peak RSS, and paired p99 in all six comparisons. | Squid used 2.8–3.8% more CPU and 3.0–3.9% more peak RSS than the strongest matched Rust by median. Its best throughput led in two comparisons and its lowest p99 led in one. Isolating the guest image's zero tail saved 48 KiB of read-only PSS in the separate memory runs. Scored peak RSS changed by −0.3% to +1.9%. [Guest image repeat](../http-server/SNAPSHOT.md#measuring-compact-guest-images-and-file-page-residency) · [Native pacing repeat](../http-server/SNAPSHOT.md#keeping-the-accepted-sockets-pacing-cap-in-the-transport) |
 
@@ -3815,6 +3815,44 @@ byte for byte. The new executables passed **870** fixture and pipe
 comparisons, including corrupt streams and cache-boundary cases.
 
 [Paired timings, file-page samples, and startup-hook source](pack-mapping-ranges-results.json)
+
+### Reclaiming file pages faulted during startup
+
+Both pack runners already mapped executable pages before the previous
+startup hook split the load segments. The new hook uses `MADV_DONTNEED`
+on complete pages in non-writable ELF load segments after splitting
+them. The file remains the backing store. Subsequent faults install
+pages within the smaller mappings. [Linux file fault handling](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/ca20d5a011d35fc25e328fe31ac47f7aae557c5a/mm/memory.c#6088)
+
+A snapshot taken immediately after the hook put Squid's file-backed
+RSS at **56 KiB**, down from **320 KiB** with the same one-page split
+alone. Matched Rust went from **332 to 52 KiB**. Both effects appeared
+with the executable file warmed or evicted from the file cache before
+launch.
+
+Across thirteen paired rounds per pack and placement, discarding the
+startup pages after the one-page split reduced scored Squid peak RSS
+by **6.3–7.5%** and CPU by **0.1–1.1%** against the same binary with
+the split alone. The absolute median RSS savings were **128–256 KiB**.
+Matched Rust saved **6.5–7.5%** peak RSS with the same change. The best
+Squid builds still used **1.4–2.5%** more CPU than the fastest matched
+Rust. The lowest Squid peak RSS led by **12 KiB** on one small-pack
+placement and trailed by **56–116 KiB** in the other three comparisons.
+On the Squid-history holdout, median Squid peak RSS stayed at
+**52,968 KiB**, and paired CPU rose **0.4–0.9%**.
+
+Discarding the pages is a local startup change. The smallest mappings
+save the most resident memory and create the most mappings. A linker
+could instead isolate startup and infrequently used code from indexing
+code. That would require a layout that keeps hot pages together and
+preserves relocations and load permissions. The remaining matched CPU
+gap has a separate contributor in building and walking the copy plan.
+[Checked destination and ABI evidence](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache)
+
+All **3,066** timed indexes, **416** indexes from the residency runs,
+and **1,218** fixture and pipe comparisons matched their witnesses.
+
+[Paired timings, startup snapshots, and hook source](pack-startup-reclaim-results.json)
 
 ## Reproduce
 
