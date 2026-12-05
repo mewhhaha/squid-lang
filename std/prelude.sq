@@ -87,9 +87,25 @@ pub func Char.eq (left: Char) -> (right: Char): Bool => @u8.eq left.to_u8 right.
 @[inline]
 pub func Char.ne (left: Char) -> (right: Char): Bool => @u8.ne left.to_u8 right.to_u8
 @[inline]
+pub func Char.lt (left: Char) -> (right: Char): Bool => @u8.lt left.to_u8 right.to_u8
+@[inline]
+pub func Char.le (left: Char) -> (right: Char): Bool => @u8.le left.to_u8 right.to_u8
+@[inline]
+pub func Char.gt (left: Char) -> (right: Char): Bool => @u8.gt left.to_u8 right.to_u8
+@[inline]
+pub func Char.ge (left: Char) -> (right: Char): Bool => @u8.ge left.to_u8 right.to_u8
+@[inline]
 pub func Rune.eq (left: Rune) -> (right: Rune): Bool => @u32.eq left.to_u32 right.to_u32
 @[inline]
 pub func Rune.ne (left: Rune) -> (right: Rune): Bool => @u32.ne left.to_u32 right.to_u32
+@[inline]
+pub func Rune.lt (left: Rune) -> (right: Rune): Bool => @u32.lt left.to_u32 right.to_u32
+@[inline]
+pub func Rune.le (left: Rune) -> (right: Rune): Bool => @u32.le left.to_u32 right.to_u32
+@[inline]
+pub func Rune.gt (left: Rune) -> (right: Rune): Bool => @u32.gt left.to_u32 right.to_u32
+@[inline]
+pub func Rune.ge (left: Rune) -> (right: Rune): Bool => @u32.ge left.to_u32 right.to_u32
 
 pub func Char.try_from (code: U8): Maybe Char => do:
   let checked: Maybe CharCode = @domain.check code
@@ -1315,23 +1331,45 @@ pub func String.split_once (value: String) -> (delim: String): Maybe (String, St
   let after = hit + d.length
   return $Just ($String (@array.slice s 0 hit), $String (@array.slice s after (s.length - after)))
 
+func unicode_space_scalar (value: U32): Bool =>
+  if value - 33 < 100:
+    return false
+  if value <= 32:
+    return value == 32 or value - 9 <= 4
+  return
+    value == 0x85 or value == 0xA0
+    or value == 0x1680 or (value >= 0x2000 and value <= 0x200A)
+    or value == 0x2028 or value == 0x2029 or value == 0x202F
+    or value == 0x205F or value == 0x3000
+
+func decode_utf8_at (s: #[U8]) -> (i: U32): (U32, U32) =>
+  let b0 = s[i].to_u32
+  if b0 < 0x80:
+    return (b0, 1)
+  if b0 < 0xe0 and i + 1 < s.length:
+    return (((b0 & 0x1f) << 6) | (s[i + 1].to_u32 & 0x3f), 2)
+  if b0 < 0xf0 and i + 2 < s.length:
+    return (((b0 & 0x0f) << 12) | ((s[i + 1].to_u32 & 0x3f) << 6) | (s[i + 2].to_u32 & 0x3f), 3)
+  if i + 3 < s.length:
+    return (((b0 & 0x07) << 18) | ((s[i + 1].to_u32 & 0x3f) << 12) | ((s[i + 2].to_u32 & 0x3f) << 6) | (s[i + 3].to_u32 & 0x3f), 4)
+  return (b0, 1)
+
 pub func String.split_whitespace (value: String): #[String] =>
   let $String s = value
   let out: #[String] = #[]
   let i: U32 = 0
+  let start: U32 = 0
   for ever:
-    for ever:
-      if i >= s.length or not (ascii_space_byte s[i]):
-        break
-      i := self + 1
     if i >= s.length:
+      if start < i:
+        out := @storage.push self ($String (@array.slice s start (i - start)))
       return out
-    let start = i
-    for ever:
-      if i >= s.length or ascii_space_byte s[i]:
-        break
-      i := self + 1
-    out := @storage.push self ($String (@array.slice s start (i - start)))
+    let (cp, step) = decode_utf8_at s i
+    if unicode_space_scalar cp:
+      if start < i:
+        out := @storage.push self ($String (@array.slice s start (i - start)))
+      start := i + step
+    i := self + step
 
 pub func String.lines (value: String): #[String] =>
   let $String s = value

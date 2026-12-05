@@ -1,13 +1,18 @@
-import { Ord } from "std/sort"
+import { Ord, Ordering } from "std/sort"
+import * as ord from "std/ord"
 import * as sort from "std/sort"
 import * as test from "std/test"
 
 type Record is data = $Record { priority: U32, id: U32 }
 
-func priority_less (left: Record) -> (right: Record): Bool =>
-  return left.priority > right.priority
+func priority_cmp (left: Record) -> (right: Record): Ordering =>
+  if left.priority > right.priority:
+    return $ord.Less
+  if left.priority < right.priority:
+    return $ord.Greater
+  return $ord.Equal
 
-const Record.Ord: Ord Record = { less: priority_less }
+const Record.Ord: Ord Record = { cmp: priority_cmp }
 
 func sort_checks (): Unit ! { test.Test } =>
   // Empty and singleton arrays
@@ -118,6 +123,60 @@ func sort_checks (): Unit ! { test.Test } =>
   use test.eq "binary_search miss" $Nothing (sort.binary_search_u32 7 bs_arr)
   use test.eq "lower_bound" 3 (sort.lower_bound_u32 7 bs_arr)
   use test.eq "binary_search_by hit" ($Just 5) (sort.binary_search_by (func v => if v < 12 then -1i32 else if v > 12 then 1i32 else 0i32) bs_arr)
+
+  // Unified Ord: sort Strings, I8/U16/I16, Chars, and derived Ord types
+  let words: #[String] = #["cherry", "apple", "date", "banana", "apricot"]
+  let sorted_words = sort.sort words
+  use test.holds "strings sorted" (sort.is_sorted sorted_words)
+  use test.eq "sorted words" #["apple", "apricot", "banana", "cherry", "date"] sorted_words
+  use test.eq "generic binary_search string" ($Just 2u32) (sort.binary_search "banana" sorted_words)
+  use test.eq "generic binary_search miss" $Nothing (sort.binary_search "blueberry" sorted_words)
+  use test.eq "generic lower_bound" 1u32 (sort.lower_bound "apricot" sorted_words)
+  use test.eq "generic upper_bound" 2u32 (sort.upper_bound "apricot" sorted_words)
+
+  let dups = #[1i32, 2i32, 2i32, 2i32, 5i32]
+  use test.eq "lower_bound dup" 1u32 (sort.lower_bound 2i32 dups)
+  use test.eq "upper_bound dup" 4u32 (sort.upper_bound 2i32 dups)
+  use test.eq "partition_point" 4u32 (sort.partition_point (func x => x <= 2i32) dups)
+
+  let i8s = sort.sort #[10i8, -5i8, 0i8, -128i8, 127i8]
+  use test.eq "i8 sorted" #[-128i8, -5i8, 0i8, 10i8, 127i8] i8s
+  let u16s = sort.sort #[500u16, 12u16, 65535u16, 0u16]
+  use test.eq "u16 sorted" #[0u16, 12u16, 500u16, 65535u16] u16s
+
+  // sort_desc and sort_by_key
+  let desc_ord = sort.sort_desc #[3u32, 1, 4, 1, 5, 9, 2]
+  use test.eq "sort_desc" #[9u32, 5, 4, 3, 2, 1, 1] desc_ord
+  let keyed = sort.sort_by_key (func (k, _) => k) #[(3u32, "c"), (1u32, "a"), (2u32, "b")]
+  use test.eq "sort_by_key" #[(1u32, "a"), (2u32, "b"), (3u32, "c")] keyed
+
+  // Stable merge sort across > 16 elements preserves equal-key input order
+  let pairs: #[(U32, U32)] = Array.with_capacity 40
+  for idx in 0u32..40u32:
+    pairs := self.push (idx % 5u32, idx)
+  let stable = sort.sort_stable_by (func (k1, _) -> (k2, _) => (sort.compare k1 k2).to_i32) pairs
+  use test.eq "stable len" 40u32 stable.length
+  let stable_ok = true
+  for idx in 1u32..stable.length:
+    let (pk, pi) = stable[idx - 1]
+    let (ck, ci) = stable[idx]
+    if ck < pk or (ck == pk and ci <= pi):
+      stable_ok := false
+  use test.holds "stable sort preserves order of equal keys" stable_ok
+
+  let stable_nat = sort.sort_stable #["b", "a", "d", "c", "a"]
+  use test.eq "sort_stable strings" #["a", "a", "b", "c", "d"] stable_nat
+
+  // select_nth (quickselect)
+  let sel = sort.select_nth 5 #[9u32, 2, 7, 1, 8, 3, 6, 4, 5, 0]
+  use test.eq "select_nth median" 5u32 (sel.at 5)
+  let part_ok = true
+  for idx in 0u32..sel.length:
+    if idx < 5u32 and sel[idx] > sel.at 5:
+      part_ok := false
+    if idx > 5u32 and sel[idx] < sel.at 5:
+      part_ok := false
+  use test.holds "select_nth partitions around k" part_ok
   return ()
 
 io test_sort (): test.Report => test.run sort_checks

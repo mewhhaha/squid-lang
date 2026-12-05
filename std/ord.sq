@@ -162,6 +162,23 @@ func cmp_view (left: &[a]) -> (right: &[a]): Ordering where { Ord a } =>
 
 pub const View.Ord: Ord &[a] where { Ord a } = { cmp: cmp_view }
 
+func cmp_packed (left: %[a]) -> (right: %[a]): Ordering where { Ord a } =>
+  return cmp_array (Packed.to_array left) (Packed.to_array right)
+
+pub const Packed.Ord: Ord %[a] where { Ord a } = { cmp: cmp_packed }
+
+func cmp_seq (left: ~[a]) -> (right: ~[a]): Ordering where { Ord a } =>
+  let ln = Seq.length left
+  let rn = Seq.length right
+  let limit = if ln < rn then ln else rn
+  for i in 0..limit:
+    let ord = Ord.cmp left[i] right[i]
+    if not ord.is_equal:
+      return ord
+  return cmp_u32 ln rn
+
+pub const Seq.Ord: Ord ~[a] where { Ord a } = { cmp: cmp_seq }
+
 func cmp_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Ordering where { Ord a, Ord b } =>
   let ord = Ord.cmp a1 a2
   if not ord.is_equal:

@@ -1,5 +1,6 @@
 import { try_from } from "std/convert"
 import { Eq } from "std/equality"
+import * as char from "std/char"
 import * as test from "std/test"
 
 func checked_rune (code: U32): Maybe U32 => do:
@@ -38,3 +39,32 @@ test "Rune rejects surrogate code points and out-of-range values":
   use test.eq "after surrogates" ($Just 0xe000u32) (checked_rune 0xe000)
   use test.eq "highest scalar" ($Just 0x10ffffu32) (checked_rune 0x10ffff)
   use test.eq "outside Unicode" $Nothing (checked_rune 0x110000)
+
+@[test.suite]
+test "Char and Rune ordering and std/char helpers":
+  let a: Char = 'a'
+  let z: Char = 'z'
+  let up_a: Char = 'A'
+  let nine: Char = '9'
+  use test.holds "Char <" (a < z and up_a < a and a <= a and z >= a and z > a)
+  let r1: Rune = 'a'
+  let r2: Rune = 'é'
+  use test.holds "Rune <" (r1 < r2 and r2 > r1 and r1 <= r1 and r2 >= r2)
+  use test.holds "is_digit" (char.is_digit nine and not (char.is_digit a))
+  use test.holds "is_hexdigit" (char.is_hexdigit 'f' and char.is_hexdigit 'F' and not (char.is_hexdigit 'g'))
+  use test.holds "is_alphabetic" (char.is_alphabetic a and char.is_alphabetic up_a and not (char.is_alphabetic nine))
+  use test.holds "is_alphanumeric" (char.is_alphanumeric nine and not (char.is_alphanumeric '!'))
+  use test.holds "is_whitespace" (char.is_whitespace ' ' and char.is_whitespace '\t' and not (char.is_whitespace a))
+  use test.holds "is_punctuation" (char.is_punctuation '!' and not (char.is_punctuation a))
+  use test.holds "is_control" (char.is_control '\n' and not (char.is_control ' '))
+  use test.holds "case fold" (char.to_uppercase a == up_a and char.to_lowercase up_a == a)
+  use test.eq "to_digit hex" ($Just 15u32) (char.to_digit 16 'f')
+  use test.eq "to_digit oob" $Nothing (char.to_digit 10 'a')
+  use test.eq "from_digit" ($Just (Char.from 97u8)) (char.from_digit 16 10)
+  use test.holds "rune ascii" (char.rune_is_ascii r1 and not (char.rune_is_ascii r2))
+  use test.holds "rune whitespace" (char.rune_is_whitespace '　' and not (char.rune_is_whitespace r2))
+  use test.eq "rune utf8 len" 1u32 (char.rune_len_utf8 'A')
+  use test.eq "rune utf8 len 2" 2u32 (char.rune_len_utf8 'é')
+  use test.eq "rune utf8 len 4" 4u32 (char.rune_len_utf8 '🙂')
+  let uni: String = "  hi　世界\tthere "
+  use test.eq "prelude String.split_whitespace handles Unicode" #["hi", "世界", "there"] uni.split_whitespace

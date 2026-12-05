@@ -7,6 +7,13 @@
 
 import * as word from "./word"
 import * as bytes from "./bytes"
+import { Eq } from "./equality"
+import { Ord, Ordering } from "./ord"
+import * as ord from "./ord"
+import { Hash } from "./hash"
+import * as hash_mod from "./hash"
+import { Default } from "./default"
+import { Format } from "./text"
 
 pub const KARATSUBA_CUTOFF: U32 = 48
 pub const NTT_CUTOFF: U32 = 384
@@ -1835,3 +1842,67 @@ pub func int_to_text (x: BigInt): Text =>
       $Just s => s.copy
       $Nothing => "0"
   return t2
+
+// --- Operators and standard traits ---
+
+pub func BigUint.add (a: BigUint) -> (b: BigUint): BigUint => add a b
+pub func BigUint.sub (a: BigUint) -> (b: BigUint): BigUint => sub a b
+pub func BigUint.mul (a: BigUint) -> (b: BigUint): BigUint => mul a b
+pub func BigUint.div (a: BigUint) -> (b: BigUint): BigUint => div a b
+pub func BigUint.rem (a: BigUint) -> (b: BigUint): BigUint => rem a b
+pub func BigUint.eq (a: BigUint) -> (b: BigUint): Bool => equal a b
+pub func BigUint.ne (a: BigUint) -> (b: BigUint): Bool => not (equal a b)
+pub func BigUint.lt (a: BigUint) -> (b: BigUint): Bool => cmp a b < 0i32
+pub func BigUint.le (a: BigUint) -> (b: BigUint): Bool => cmp a b <= 0i32
+pub func BigUint.gt (a: BigUint) -> (b: BigUint): Bool => cmp a b > 0i32
+pub func BigUint.ge (a: BigUint) -> (b: BigUint): Bool => cmp a b >= 0i32
+
+func biguint_ord (a: BigUint) -> (b: BigUint): Ordering =>
+  case cmp a b of
+    -1 => $ord.Less
+    0 => $ord.Equal
+    _ => $ord.Greater
+
+func biguint_hash (x: BigUint): U64 =>
+  let $BigUint { limbs } = x
+  return Hash.hash limbs
+
+pub const BigUint.Eq: Eq BigUint = { eq: equal }
+pub const BigUint.Ord: Ord BigUint = { cmp: biguint_ord }
+pub const BigUint.Hash: Hash BigUint = { hash: biguint_hash }
+pub const BigUint.Format: Format BigUint = { format: to_text }
+pub const BigUint.Default: Default BigUint = { default: zero }
+
+pub func BigInt.add (a: BigInt) -> (b: BigInt): BigInt => int_add a b
+pub func BigInt.sub (a: BigInt) -> (b: BigInt): BigInt => int_sub a b
+pub func BigInt.mul (a: BigInt) -> (b: BigInt): BigInt => int_mul a b
+pub func BigInt.div (a: BigInt) -> (b: BigInt): BigInt =>
+  let (q, _) = int_div_rem a b
+  return q
+pub func BigInt.rem (a: BigInt) -> (b: BigInt): BigInt =>
+  let (_, r) = int_div_rem a b
+  return r
+pub func BigInt.neg (a: BigInt): BigInt => int_neg a
+pub func BigInt.abs (a: BigInt): BigUint => int_abs a
+pub func BigInt.eq (a: BigInt) -> (b: BigInt): Bool => int_equal a b
+pub func BigInt.ne (a: BigInt) -> (b: BigInt): Bool => not (int_equal a b)
+pub func BigInt.lt (a: BigInt) -> (b: BigInt): Bool => int_cmp a b < 0i32
+pub func BigInt.le (a: BigInt) -> (b: BigInt): Bool => int_cmp a b <= 0i32
+pub func BigInt.gt (a: BigInt) -> (b: BigInt): Bool => int_cmp a b > 0i32
+pub func BigInt.ge (a: BigInt) -> (b: BigInt): Bool => int_cmp a b >= 0i32
+
+func bigint_ord (a: BigInt) -> (b: BigInt): Ordering =>
+  case int_cmp a b of
+    -1 => $ord.Less
+    0 => $ord.Equal
+    _ => $ord.Greater
+
+func bigint_hash (x: BigInt): U64 =>
+  let $BigInt { neg, mag } = x
+  return hash_mod.combine (if neg then 1u64 else 0u64) (biguint_hash mag)
+
+pub const BigInt.Eq: Eq BigInt = { eq: int_equal }
+pub const BigInt.Ord: Ord BigInt = { cmp: bigint_ord }
+pub const BigInt.Hash: Hash BigInt = { hash: bigint_hash }
+pub const BigInt.Format: Format BigInt = { format: int_to_text }
+pub const BigInt.Default: Default BigInt = { default: int_zero }

@@ -123,6 +123,26 @@ func collection_checks (): Unit ! { test.Test } =>
   use test.is_nothing "surrogate array" (text.from_scalars #[0xd800])
   let owned: Text = @array.generate 1 (func _ => 0x96ea)
   use test.eq "text as scalars" #[0x96ea] (text.scalars owned)
+  use test.holds "text starts_with" (text.starts_with "he" "hello")
+  use test.holds "text ends_with" (text.ends_with "lo" "hello")
+  use test.eq "text strip_prefix" ($Just "llo") (text.strip_prefix "he" "hello")
+  use test.eq "text strip_suffix" ($Just "hel") (text.strip_suffix "lo" "hello")
+  use test.holds "text contains" (text.contains "ell" "hello")
+  use test.eq "text index_of" ($Just 1u32) (text.index_of "ell" "hello")
+  use test.eq_text "text trim" "hi" (text.trim "  \t hi \n ")
+  use test.eq_text "text replace" "a-b-c" (text.replace "," "-" "a,b,c")
+  use test.eq "text parse_i32" ($Just (-42i32)) (text.parse_i32 "-42")
+  use test.eq "text parse_i64" ($Just (-9999999999i64)) (text.parse_i64 "-9999999999")
+  use test.eq "text parse_u64" ($Just 9999999999u64) (text.parse_u64 "9999999999")
+  use test.eq_text "text from_i32" "-42" (text.from_i32 (-42i32))
+  use test.eq_text "text from_u64" "1234567890123" (text.from_u64 1234567890123u64)
+  use test.eq_text "text from_i64" "-1234567890123" (text.from_i64 (-1234567890123i64))
+  use test.eq_text "Pair Format" "(1, true)" (text.format (1u32, true))
+  use test.eq_text "Triple Format" "(1, 2, 3)" (text.format (1u32, 2u32, 3u32))
+  let pk: %[U32] = %[4u32, 5]
+  let sq: ~[U32] = ~[6u32, 7]
+  use test.eq_text "Packed Format" "[4, 5]" (text.format pk)
+  use test.eq_text "Seq Format" "[6, 7]" (text.format sq)
   return ()
 
 io test_collections (): test.Report => test.run collection_checks

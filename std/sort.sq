@@ -1,52 +1,26 @@
-//! In-place pattern-defeating quicksort, binary search, and slice order checks.
+//! In-place pattern-defeating quicksort, stable merge sort, selection,
+//! binary search, and slice order checks.
 //! Sorting consumes the array and preserves its length proof.
+//! Uses `std/ord.Ord` so all standard types and `@[derive(Ord)]` work directly.
 
-// Called with n > 24. The seed exposes no U32 leading-zero intrinsic.
+export { Ord, Ordering } from "./ord"
+import * as ord from "./ord"
+
+@[inline]
+func is_less (left: a) -> (right: a): Bool where { Ord a } =>
+  return (Ord.cmp left right).is_less
+
+// Called with n > 24.
+@[inline]
 func log2_u32 (n: U32): U32 =>
-  let v = n
-  let r = 0
-  if v >= 65536:
-    v := self >> 16
-    r := self + 16
-  if v >= 256:
-    v := self >> 8
-    r := self + 8
-  if v >= 16:
-    v := self >> 4
-    r := self + 4
-  if v >= 4:
-    v := self >> 2
-    r := self + 2
-  return if v >= 2 then r + 1 else r
-
-func float_less (a: t) -> (b: t): Bool where { associated "ne" t t Bool, associated "lt" t t Bool } =>
-  if b != b:
-    return not (a != a)
-  return a < b
-
-// Implement less as a strict ordering. Values for which neither direction
-// is less are equivalent for sorting.
-pub type Ord a is trait = { less: a -> a -> Bool }
-
-pub const U8.Ord: Ord U8 = { less: U8.lt }
-pub const U32.Ord: Ord U32 = { less: U32.lt }
-pub const I32.Ord: Ord I32 = { less: I32.lt }
-pub const U64.Ord: Ord U64 = { less: U64.lt }
-pub const I64.Ord: Ord I64 = { less: I64.lt }
-pub const F32.Ord: Ord F32 = { less: float_less }
-pub const F64.Ord: Ord F64 = { less: float_less }
-pub const Tuple.Ord: Ord (a, b) where { Ord a, Ord b } = {
-  less: func (a1, b1) -> (a2, b2) =>
-    Ord.less a1 a2 or (not (Ord.less a2 a1) and Ord.less b1 b2)
-}
+  return 31 - U32.leading_zeros n
 
 // Return a negative number, zero, or a positive number according to Ord.
 pub func compare (left: a) -> (right: a): -1 | 0 | 1 where { Ord a } =>
-  if Ord.less left right:
-    return -1
-  if Ord.less right left:
-    return 1
-  return 0
+  return case Ord.cmp left right of
+    $ord.Less => -1
+    $ord.Equal => 0
+    $ord.Greater => 1
 
 pub func reverse (xs: own #[?n; a]): #[?n; a] =>
   return reverse_range 0 xs.length xs
@@ -59,15 +33,15 @@ func reverse_range (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
     if j - i <= 1:
       break
     j := self - 1
-    let t = xs[i]
-    xs[i] := xs[j]
+    let t = @copy xs[i]
+    xs[i] := @copy xs[j]
     xs[j] := t
     i := self + 1
   return xs
 
 func exchange (i: U32) -> (j: U32) -> (xs: own #[?n; a]): #[?n; a] =>
-  let t = xs[i]
-  xs[i] := xs[j]
+  let t = @copy xs[i]
+  xs[i] := @copy xs[j]
   xs[j] := t
   return xs
 
@@ -83,16 +57,13 @@ func break_pattern (lo: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   return xs
 
 func median (i: U32) -> (j: U32) -> (k: U32) -> (xs: #[a]): U32 where { Ord a } =>
-  let a0 = xs[i]
-  let a1 = xs[j]
-  let a2 = xs[k]
-  if Ord.less a0 a1:
-    if Ord.less a1 a2:
+  if is_less xs[i] xs[j]:
+    if is_less xs[j] xs[k]:
       return j
-    return if Ord.less a0 a2 then k else i
-  if Ord.less a0 a2:
+    return if is_less xs[i] xs[k] then k else i
+  if is_less xs[i] xs[k]:
     return i
-  return if Ord.less a1 a2 then k else j
+  return if is_less xs[j] xs[k] then k else j
 
 func choose_pivot (lo: U32) -> (hi: U32) -> (xs: #[a]): U32 where { Ord a } =>
   let len = hi - lo
@@ -123,12 +94,12 @@ func insert (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Or
   for ever:
     if i == hi:
       break
-    let low = xs[i]
+    let low = @copy xs[i]
     let j = i
     i := self + 1
     if i < hi:
-      let high = xs[i]
-      if Ord.less high low:
+      let high = @copy xs[i]
+      if is_less high low:
         let t = high
         high := low
         low := t
@@ -136,37 +107,34 @@ func insert (start: U32) -> (hi: U32) -> (xs: own #[?n; a]): #[?n; a] where { Or
       for ever:
         if j == 0:
           break
-        let previous = xs[j - 1]
-        if not (Ord.less high previous):
+        if not (is_less high xs[j - 1]):
           break
-        xs[j + 1] := previous
+        xs[j + 1] := @copy xs[j - 1]
         j := self - 1
       xs[j + 1] := high
       i := self + 1
     for ever:
       if j == 0:
         break
-      let previous = xs[j - 1]
-      if not (Ord.less low previous):
+      if not (is_less low xs[j - 1]):
         break
-      xs[j] := previous
+      xs[j] := @copy xs[j - 1]
       j := self - 1
     xs[j] := low
   return xs
 
 func sift (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   let root = start
-  let key = xs[base + start]
+  let key = @copy xs[base + start]
   for ever:
     if root >= (len >> 1):
       break
     let child = 2 * root + 1
-    if child + 1 < len and Ord.less xs[base + child] xs[base + child + 1]:
+    if child + 1 < len and is_less xs[base + child] xs[base + child + 1]:
       child := self + 1
-    let v = xs[base + child]
-    if not (Ord.less key v):
+    if not (is_less key xs[base + child]):
       break
-    xs[base + root] := v
+    xs[base + root] := @copy xs[base + child]
     root := child
   xs[base + root] := key
   return xs
@@ -196,27 +164,27 @@ pub func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
     if n < 4:
       return insert 0 n xs
     // Sort four cached values before inserting the remaining pairs.
-    let a0 = xs[0]
-    let a1 = xs[1]
-    let a2 = xs[2]
-    let a3 = xs[3]
-    if Ord.less a1 a0:
+    let a0 = @copy xs[0]
+    let a1 = @copy xs[1]
+    let a2 = @copy xs[2]
+    let a3 = @copy xs[3]
+    if is_less a1 a0:
       let t = a0
       a0 := a1
       a1 := t
-    if Ord.less a3 a2:
+    if is_less a3 a2:
       let t = a2
       a2 := a3
       a3 := t
-    if Ord.less a2 a0:
+    if is_less a2 a0:
       let t = a0
       a0 := a2
       a2 := t
-    if Ord.less a3 a1:
+    if is_less a3 a1:
       let t = a1
       a1 := a3
       a3 := t
-    if Ord.less a2 a1:
+    if is_less a2 a1:
       let t = a1
       a1 := a2
       a2 := t
@@ -231,16 +199,16 @@ pub func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   for ever:
     if run == n:
       return xs
-    if Ord.less xs[run] xs[run - 1]:
+    if is_less xs[run] xs[run - 1]:
       break
     run := self + 1
   // Only test the other direction if the prefix was constant.
-  if not (Ord.less xs[0] xs[run - 1]):
+  if not (is_less xs[0] xs[run - 1]):
     let i = run + 1
     for ever:
       if i == n:
         break
-      if Ord.less xs[i - 1] xs[i]:
+      if is_less xs[i - 1] xs[i]:
         break
       i := self + 1
     if i == n:
@@ -250,7 +218,7 @@ pub func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
     if n - run >= 3:
       let at_front = true
       for i in run .. n:
-        if Ord.less xs[0] xs[i]:
+        if is_less xs[0] xs[i]:
           at_front := false
           break
       if at_front:
@@ -259,10 +227,10 @@ pub func sort (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
         return insert 1 (n - run) xs
     return insert run n xs
 
-  if run >= (n >> 1) and not (Ord.less xs[0] xs[n - 1]):
+  if run >= (n >> 1) and not (is_less xs[0] xs[n - 1]):
     let i = run + 1
     for ever:
-      if i == n or Ord.less xs[i] xs[i - 1]:
+      if i == n or is_less xs[i] xs[i - 1]:
         break
       i := self + 1
     if i == n:
@@ -287,15 +255,15 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
         xs := insert (lo + 1) hi self
     else:
       let pivot_index = choose_pivot lo hi xs
-      let pivot = xs[pivot_index]
-      if lo > 0 and not (Ord.less xs[lo - 1] pivot):
+      let pivot = @copy xs[pivot_index]
+      if lo > 0 and not (is_less xs[lo - 1] pivot):
         // The predecessor bounds this range. Compact the minimum class.
         let begin = lo
         for i in lo .. hi:
-          let value = xs[i]
-          if not (Ord.less pivot value):
+          if not (is_less pivot xs[i]):
             if i != begin:
-              xs[i] := xs[begin]
+              let value = @copy xs[i]
+              xs[i] := @copy xs[begin]
               xs[begin] := value
             begin := self + 1
         if begin > lo:
@@ -304,31 +272,30 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
 
       // Leave a hole at lo. The saved pivot fills its final slot after the scan.
       if pivot_index != lo:
-        xs[pivot_index] := xs[lo]
+        xs[pivot_index] := @copy xs[lo]
       let first = lo + 1
       let last = hi
       let already_partitioned = true
       for ever:
         if first >= last:
           break
-        let left_value = xs[first]
-        if Ord.less left_value pivot:
+        if is_less xs[first] pivot:
           first := self + 1
         else:
           for ever:
             last := self - 1
             if first == last:
               break
-            let right_value = xs[last]
-            if Ord.less right_value pivot:
-              xs[first] := right_value
+            if is_less xs[last] pivot:
+              let left_value = @copy xs[first]
+              xs[first] := @copy xs[last]
               xs[last] := left_value
               first := self + 1
               already_partitioned := false
               break
       let cut = first - 1
       if cut != lo:
-        xs[lo] := xs[cut]
+        xs[lo] := @copy xs[cut]
       xs[cut] := pivot
       let left = cut - lo
       let right = hi - first
@@ -342,18 +309,17 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
           let finished = true
           if end > begin:
             for i in (begin + 1) .. end:
-              let key = xs[i]
+              let key = @copy xs[i]
               let j = i
               for ever:
                 if j == begin:
                   break
-                let prev = xs[j - 1]
-                if not (Ord.less key prev):
+                if not (is_less key xs[j - 1]):
                   break
                 if shifts == 0:
                   finished := false
                   break
-                xs[j] := prev
+                xs[j] := @copy xs[j - 1]
                 j := self - 1
                 shifts := self - 1
               if j != i:
@@ -403,16 +369,13 @@ func pdq (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
   return xs
 
 func median_by (cmp: a -> a -> I32) -> (i: U32) -> (j: U32) -> (k: U32) -> (xs: #[a]): U32 =>
-  let a0 = xs[i]
-  let a1 = xs[j]
-  let a2 = xs[k]
-  if cmp a0 a1 < 0i32:
-    if cmp a1 a2 < 0i32:
+  if cmp xs[i] xs[j] < 0i32:
+    if cmp xs[j] xs[k] < 0i32:
       return j
-    return if cmp a0 a2 < 0i32 then k else i
-  if cmp a0 a2 < 0i32:
+    return if cmp xs[i] xs[k] < 0i32 then k else i
+  if cmp xs[i] xs[k] < 0i32:
     return i
-  return if cmp a1 a2 < 0i32 then k else j
+  return if cmp xs[j] xs[k] < 0i32 then k else j
 
 func choose_pivot_by (cmp: a -> a -> I32) -> (lo: U32) -> (hi: U32) -> (xs: #[a]): U32 =>
   let len = hi - lo
@@ -443,11 +406,11 @@ func insert_by (cmp: a -> a -> I32) -> (start: U32) -> (hi: U32) -> (xs: own #[?
   for ever:
     if i == hi:
       break
-    let low = xs[i]
+    let low = @copy xs[i]
     let j = i
     i := self + 1
     if i < hi:
-      let high = xs[i]
+      let high = @copy xs[i]
       if cmp high low < 0i32:
         let t = high
         high := low
@@ -456,37 +419,34 @@ func insert_by (cmp: a -> a -> I32) -> (start: U32) -> (hi: U32) -> (xs: own #[?
       for ever:
         if j == 0:
           break
-        let previous = xs[j - 1]
-        if cmp high previous >= 0i32:
+        if cmp high xs[j - 1] >= 0i32:
           break
-        xs[j + 1] := previous
+        xs[j + 1] := @copy xs[j - 1]
         j := self - 1
       xs[j + 1] := high
       i := self + 1
     for ever:
       if j == 0:
         break
-      let previous = xs[j - 1]
-      if cmp low previous >= 0i32:
+      if cmp low xs[j - 1] >= 0i32:
         break
-      xs[j] := previous
+      xs[j] := @copy xs[j - 1]
       j := self - 1
     xs[j] := low
   return xs
 
 func sift_by (cmp: a -> a -> I32) -> (base: U32) -> (len: U32) -> (start: U32) -> (xs: own #[?n; a]): #[?n; a] =>
   let root = start
-  let key = xs[base + start]
+  let key = @copy xs[base + start]
   for ever:
     if root >= (len >> 1):
       break
     let child = 2 * root + 1
     if child + 1 < len and cmp xs[base + child] xs[base + child + 1] < 0i32:
       child := self + 1
-    let v = xs[base + child]
-    if cmp key v >= 0i32:
+    if cmp key xs[base + child] >= 0i32:
       break
-    xs[base + root] := v
+    xs[base + root] := @copy xs[base + child]
     root := child
   xs[base + root] := key
   return xs
@@ -609,15 +569,15 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
         xs := insert_by cmp (lo + 1) hi self
     else:
       let pivot_index = choose_pivot_by cmp lo hi xs
-      let pivot = xs[pivot_index]
+      let pivot = @copy xs[pivot_index]
       if lo > 0 and cmp xs[lo - 1] pivot >= 0i32:
         // The predecessor bounds this range. Compact the minimum class.
         let begin = lo
         for i in lo .. hi:
-          let value = xs[i]
-          if cmp pivot value >= 0i32:
+          if cmp pivot xs[i] >= 0i32:
             if i != begin:
-              xs[i] := xs[begin]
+              let value = @copy xs[i]
+              xs[i] := @copy xs[begin]
               xs[begin] := value
             begin := self + 1
         if begin > lo:
@@ -626,37 +586,35 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
 
       // Leave a hole at lo. The saved pivot fills its final slot after the scan.
       if pivot_index != lo:
-        xs[pivot_index] := xs[lo]
+        xs[pivot_index] := @copy xs[lo]
       let first = lo + 1
       let last = hi
       let already_partitioned = true
       for ever:
         if first == last:
           break
-        let l = xs[first]
         for ever:
-          if cmp l pivot >= 0i32:
+          if cmp xs[first] pivot >= 0i32:
             break
           first := self + 1
           if first == last:
             break
-          l := xs[first]
         if first == last:
           break
         for ever:
           last := self - 1
           if first == last:
             break
-          let r = xs[last]
-          if cmp r pivot < 0i32:
-            xs[first] := r
+          if cmp xs[last] pivot < 0i32:
+            let l = @copy xs[first]
+            xs[first] := @copy xs[last]
             xs[last] := l
             first := self + 1
             already_partitioned := false
             break
       let cut = first - 1
       if cut != lo:
-        xs[lo] := xs[cut]
+        xs[lo] := @copy xs[cut]
       xs[cut] := pivot
       let left = cut - lo
       let right = hi - first
@@ -670,18 +628,17 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
           let finished = true
           if end > begin:
             for i in (begin + 1) .. end:
-              let key = xs[i]
+              let key = @copy xs[i]
               let j = i
               for ever:
                 if j == begin:
                   break
-                let prev = xs[j - 1]
-                if cmp key prev >= 0i32:
+                if cmp key xs[j - 1] >= 0i32:
                   break
                 if shifts == 0:
                   finished := false
                   break
-                xs[j] := prev
+                xs[j] := @copy xs[j - 1]
                 j := self - 1
                 shifts := self - 1
               if j != i:
@@ -730,15 +687,163 @@ func pdq_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
     bad := frames[sp + 2]
   return xs
 
-pub func is_sorted (xs: #[a]): Bool where { Ord a } =>
+/// Sort in descending order according to `Ord`.
+pub func sort_desc (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  return sort_by (func l -> r => (compare r l).to_i32) xs
+
+/// Sort ascending by an extracted key (computed on comparisons).
+pub func sort_by_key (key: a -> b) -> (xs: own #[?n; a]): #[?n; a] where { Ord b } =>
+  return sort_by (func l -> r => (compare (key l) (key r)).to_i32) xs
+
+/// Stable bottom-up merge sort using a three-way comparator.
+/// Preserves the relative order of elements for which `cmp a b == 0`.
+pub func sort_stable_by (cmp: a -> a -> I32) -> (xs: own #[?n; a]): #[?n; a] =>
+  let n = xs.length
+  if n <= 1:
+    return xs
+  // Sort small runs of 16 via insertion sort (stable).
+  let run: U32 = 16
+  let start: U32 = 0
+  for ever:
+    if start >= n:
+      break
+    let stop = if n - start < run then n else start + run
+    for i in (start + 1)..stop:
+      let key = @copy xs[i]
+      let j = i
+      for ever:
+        if j <= start or cmp key xs[j - 1] >= 0i32:
+          break
+        xs[j] := @copy xs[j - 1]
+        j := self - 1
+      if j != i:
+        xs[j] := key
+    start := self + run
+  if n <= run:
+    return xs
+  let buf = @copy xs
+  let width = run
+  let from_xs = true
+  for ever:
+    if width >= n:
+      break
+    let lo: U32 = 0
+    for ever:
+      if lo >= n:
+        break
+      let mid = if n - lo < width then n else lo + width
+      let hi = if n - mid < width then n else mid + width
+      let i = lo
+      let j = mid
+      let k = lo
+      if from_xs:
+        for ever:
+          if i >= mid or j >= hi:
+            break
+          if cmp xs[i] xs[j] <= 0i32:
+            buf[k] := @copy xs[i]
+            i := self + 1
+          else:
+            buf[k] := @copy xs[j]
+            j := self + 1
+          k := self + 1
+        for ever:
+          if i >= mid:
+            break
+          buf[k] := @copy xs[i]
+          i := self + 1
+          k := self + 1
+        for ever:
+          if j >= hi:
+            break
+          buf[k] := @copy xs[j]
+          j := self + 1
+          k := self + 1
+      else:
+        for ever:
+          if i >= mid or j >= hi:
+            break
+          if cmp buf[i] buf[j] <= 0i32:
+            xs[k] := @copy buf[i]
+            i := self + 1
+          else:
+            xs[k] := @copy buf[j]
+            j := self + 1
+          k := self + 1
+        for ever:
+          if i >= mid:
+            break
+          xs[k] := @copy buf[i]
+          i := self + 1
+          k := self + 1
+        for ever:
+          if j >= hi:
+            break
+          xs[k] := @copy buf[j]
+          j := self + 1
+          k := self + 1
+      lo := hi
+    from_xs := not self
+    width := self << 1
+  if not from_xs:
+    for i in 0..n:
+      xs[i] := @copy buf[i]
+  return xs
+
+/// Stable sort ascending according to `Ord`.
+pub func sort_stable (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  return sort_stable_by (func l -> r => (compare l r).to_i32) xs
+
+/// Reorder `xs` in place so `xs[k]` holds the element that would be at index `k`
+/// if sorted, with all smaller elements before `k` and all larger elements after `k`.
+pub func select_nth (k: U32) -> (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
+  let n = xs.length
+  if n <= 1 or k >= n:
+    return xs
+  let lo: U32 = 0
+  let hi = n
+  for ever:
+    if hi - lo <= 1:
+      return xs
+    if hi - lo <= 16:
+      xs := insert (lo + 1) hi self
+      return xs
+    let pivot_index = choose_pivot lo hi xs
+    let pivot = @copy xs[pivot_index]
+    xs := exchange lo pivot_index self
+    let lt = lo
+    let gt = hi - 1
+    let i = lo + 1
+    for ever:
+      if i > gt:
+        break
+      case Ord.cmp xs[i] pivot of
+        $ord.Less =>
+          xs := exchange lt i self
+          lt := self + 1
+          i := self + 1
+        $ord.Greater =>
+          xs := exchange i gt self
+          gt := self - 1
+        $ord.Equal =>
+          i := self + 1
+    if k < lt:
+      hi := lt
+    else:
+      if k > gt:
+        lo := gt + 1
+      else:
+        return xs
+
+pub func is_sorted (xs: &[a]): Bool where { Ord a } =>
   if xs.length <= 1:
     return true
   for i in 1 .. xs.length:
-    if Ord.less xs[i] xs[i - 1]:
+    if is_less xs[i] xs[i - 1]:
       return false
   return true
 
-pub func is_sorted_by (cmp: a -> a -> I32) -> (xs: #[a]): Bool =>
+pub func is_sorted_by (cmp: a -> a -> I32) -> (xs: &[a]): Bool =>
   if xs.length <= 1:
     return true
   for i in 1 .. xs.length:
@@ -746,7 +851,36 @@ pub func is_sorted_by (cmp: a -> a -> I32) -> (xs: #[a]): Bool =>
       return false
   return true
 
-pub func lower_bound_u32 (target: U32) -> (xs: #[U32]): U32 =>
+/// Return the first index `i` where `pred xs[i]` is false (or `xs.length` if all satisfy `pred`).
+/// Assumes `xs` is partitioned with all `true` elements before all `false` elements.
+pub func partition_point (pred: a -> Bool) -> (xs: &[a]): U32 =>
+  let lo: U32 = 0
+  let hi = xs.length
+  for ever:
+    if lo >= hi:
+      return lo
+    let mid = lo + ((hi - lo) >> 1)
+    if pred xs[mid]:
+      lo := mid + 1
+    else:
+      hi := mid
+
+/// First index where `xs[i] >= target` in a sorted slice.
+pub func lower_bound (target: a) -> (xs: &[a]): U32 where { Ord a } =>
+  return partition_point (func v => is_less v target) xs
+
+/// First index where `xs[i] > target` in a sorted slice.
+pub func upper_bound (target: a) -> (xs: &[a]): U32 where { Ord a } =>
+  return partition_point (func v => not (is_less target v)) xs
+
+/// Binary search a sorted slice for an element equal to `target` under `Ord`.
+pub func binary_search (target: a) -> (xs: &[a]): Maybe U32 where { Ord a } =>
+  let idx = lower_bound target xs
+  if idx < xs.length and (Ord.cmp xs[idx] target).is_equal:
+    return $Just idx
+  return $Nothing
+
+pub func lower_bound_u32 (target: U32) -> (xs: &[U32]): U32 =>
   let size = xs.length
   if size == 0:
     return 0
@@ -761,13 +895,13 @@ pub func lower_bound_u32 (target: U32) -> (xs: #[U32]): U32 =>
     size := self - half
   return if xs[base] < target then base + 1 else base
 
-pub func binary_search_u32 (target: U32) -> (xs: #[U32]): Maybe U32 =>
+pub func binary_search_u32 (target: U32) -> (xs: &[U32]): Maybe U32 =>
   let idx = lower_bound_u32 target xs
   if idx < xs.length and xs[idx] == target:
     return $Just idx
   return $Nothing
 
-pub func binary_search_by (cmp: a -> I32) -> (xs: #[a]): Maybe U32 =>
+pub func binary_search_by (cmp: a -> I32) -> (xs: &[a]): Maybe U32 =>
   let lo: U32 = 0
   let hi = xs.length
   for ever:

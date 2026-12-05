@@ -1,7 +1,10 @@
 import { default, Default } from "std/default"
-import { from_str, try_from, FromStr, TryFrom } from "std/convert"
+import { from_str, from_string, try_from, FromStr, FromString, TryFrom } from "std/convert"
 import { collect, FromIterator } from "std/iter"
 import { eq } from "std/equality"
+import { hash } from "std/hash"
+import { cmp } from "std/ord"
+import { encode, decode } from "std/codec"
 import * as map from "std/map"
 
 type Count is data = $Count U32
@@ -91,3 +94,42 @@ test "collect selects the destination and consumes the cursor in order":
   return eq values #[3, 2, 1] and eq packed.to_array values and eq seq.to_array values and
     eq from_seq values and empty.length == 0 and custom == 3 and
     eq (map.get "north" table) ($Just 9u32) and eq (map.get "south" table) ($Just 4u32)
+
+test "expanded I8/U16/I16, FromString, Default, Packed/Seq, and Codec coverage":
+  let d_i8: I8 = default ()
+  let d_u16: U16 = default ()
+  let d_i16: I16 = default ()
+  let d_str: String = default ()
+  let d_pair: (U16, String) = default ()
+  let t_i8: Maybe I8 = try_from (-128i32)
+  let t_i8_bad: Maybe I8 = try_from 128i32
+  let t_u16: Maybe U16 = try_from 65535u32
+  let t_u16_bad: Maybe U16 = try_from 65536u32
+  let t_i16: Maybe I16 = try_from (-32768i32)
+  let s_i8: Maybe I8 = from_string "-42"
+  let s_u16: Maybe U16 = from_string "60000"
+  let s_i16: Maybe I16 = from_string "-1234"
+  let s_u64: Maybe U64 = from_string "123456789012"
+  let s_bool: Maybe Bool = from_string "true"
+  let p1: %[U32] = %[1u32, 2, 3]
+  let p2: %[U32] = %[1u32, 2, 3]
+  let p3: %[U32] = %[1u32, 2, 4]
+  let sq1: ~[U32] = ~[1u32, 2, 3]
+  let sq2: ~[U32] = ~[1u32, 2, 3]
+  let sq3: ~[U32] = ~[1u32, 2, 4]
+  let c_pair: Maybe (Char, Rune) = decode (encode (Char.from 65u8, Rune.from 0x1f642u32))
+  let c_triple: Maybe (U16, I8, Bool) = decode (encode (42u16, -7i8, true))
+  let c_seq: Maybe ~[U32] = decode (encode sq1)
+  return d_i8 == 0i8 and d_u16 == 0u16 and d_i16 == 0i16 and d_str == "" and
+    eq d_pair (0u16, "") and
+    eq t_i8 ($Just (-128i8)) and eq t_i8_bad $Nothing and
+    eq t_u16 ($Just 65535u16) and eq t_u16_bad $Nothing and
+    eq t_i16 ($Just (-32768i16)) and
+    eq s_i8 ($Just (-42i8)) and eq s_u16 ($Just 60000u16) and
+    eq s_i16 ($Just (-1234i16)) and eq s_u64 ($Just 123456789012u64) and
+    eq s_bool ($Just true) and
+    eq p1 p2 and not (eq p1 p3) and hash p1 == hash p2 and (cmp p1 p3).is_less and
+    eq sq1 sq2 and not (eq sq1 sq3) and hash sq1 == hash sq2 and (cmp sq1 sq3).is_less and
+    eq c_pair ($Just (Char.from 65u8, Rune.from 0x1f642u32)) and
+    eq c_triple ($Just (42u16, -7i8, true)) and
+    eq c_seq ($Just sq1)

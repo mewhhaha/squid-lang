@@ -4451,6 +4451,9 @@ fn fuzzy_symbol_score(query: &str, candidate: &str) -> Option<u32> {
     let q_head = ql.split('_').next().unwrap_or("");
     let c_head = cl.split('_').next().unwrap_or("");
     if q_head.len() >= 3 && q_head == c_head {
+        if cl == q_head {
+            return Some(25);
+        }
         let len_diff = ql.len().abs_diff(cl.len()) as u32;
         return Some(30 + len_diff);
     }

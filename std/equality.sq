@@ -51,6 +51,24 @@ pub const View.Eq: Eq &[a] where { Eq a } = {
   eq: func left -> right => equal_view left right,
 }
 
+func equal_packed (left: %[a]) -> (right: %[a]): Bool where { Eq a } =>
+  if Packed.length left != Packed.length right:
+    return false
+  return equal_array (Packed.to_array left) (Packed.to_array right)
+
+pub const Packed.Eq: Eq %[a] where { Eq a } = { eq: equal_packed }
+
+func equal_seq (left: ~[a]) -> (right: ~[a]): Bool where { Eq a } =>
+  let n = Seq.length left
+  if n != Seq.length right:
+    return false
+  for i in 0..n:
+    if not (Eq.eq left[i] right[i]):
+      return false
+  return true
+
+pub const Seq.Eq: Eq ~[a] where { Eq a } = { eq: equal_seq }
+
 func equal_pair ((a1, b1): (a, b)) -> ((a2, b2): (a, b)): Bool where { Eq a, Eq b } =>
   return Eq.eq a1 a2 and Eq.eq b1 b2
 

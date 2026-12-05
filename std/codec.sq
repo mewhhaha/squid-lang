@@ -83,6 +83,24 @@ pub const Bool.Codec: Codec Bool = {
       return $Just true
     return $Nothing
 }
+func decode_char (values: #[U32]): Maybe Char =>
+  if values.length != 1 or values[0] > 127:
+    return $Nothing
+  return Char.try_from values[0].to_u8
+
+func decode_rune (values: #[U32]): Maybe Rune =>
+  if values.length != 1:
+    return $Nothing
+  return Rune.try_from values[0]
+
+pub const Char.Codec: Codec Char = {
+  encode: func value => #[value.to_u8.to_u32],
+  decode: decode_char,
+}
+pub const Rune.Codec: Codec Rune = {
+  encode: func value => #[value.to_u32],
+  decode: decode_rune,
+}
 
 func encode_string (value: String): #[U32] =>
   let raw = value.as_bytes
@@ -155,6 +173,90 @@ pub func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
 pub const Array.Codec: Codec #[a] where { Codec a } = {
   encode: func values => sequence_encode values,
   decode: func words => sequence_decode words,
+}
+
+func packed_encode (values: %[a]): #[U32] where { Codec a } =>
+  return sequence_encode (Packed.to_array values)
+
+func packed_decode (words: #[U32]): Maybe %[a] where { Codec a } =>
+  let $Just arr = sequence_decode words else:
+    return $Nothing
+  return $Just (Packed.from_array arr)
+
+pub const Packed.Codec: Codec %[a] where { Codec a } = {
+  encode: packed_encode,
+  decode: packed_decode,
+}
+
+func seq_encode (values: ~[a]): #[U32] where { Codec a } =>
+  return sequence_encode (Seq.to_array values)
+
+func seq_decode (words: #[U32]): Maybe ~[a] where { Codec a } =>
+  let $Just arr = sequence_decode words else:
+    return $Nothing
+  return $Just (Seq.from_array arr)
+
+pub const Seq.Codec: Codec ~[a] where { Codec a } = {
+  encode: seq_encode,
+  decode: seq_decode,
+}
+
+func pair_encode (pair: (x, y)): #[U32] where { Codec x, Codec y } =>
+  let (a, b) = pair
+  let ea = Codec.encode a
+  let eb = Codec.encode b
+  let out: #[U32] = #[ea.length]
+  out := Array.extend self ea
+  out := Array.extend self eb
+  return out
+
+func pair_decode (words: #[U32]): Maybe (x, y) where { Codec x, Codec y } =>
+  if words.length == 0:
+    return $Nothing
+  let len_a = words[0]
+  if len_a > words.length - 1:
+    return $Nothing
+  let $Just a = Codec.decode (@array.slice words 1 len_a) else:
+    return $Nothing
+  let $Just b = Codec.decode (@array.slice words (1 + len_a) (words.length - 1 - len_a)) else:
+    return $Nothing
+  return $Just (a, b)
+
+pub const Pair.Codec: Codec (x, y) where { Codec x, Codec y } = {
+  encode: pair_encode,
+  decode: pair_decode,
+}
+
+func triple_encode (triple: (x, y, z)): #[U32] where { Codec x, Codec y, Codec z } =>
+  let (a, b, c) = triple
+  let ea = Codec.encode a
+  let eb = Codec.encode b
+  let ec = Codec.encode c
+  let out: #[U32] = #[ea.length, eb.length]
+  out := Array.extend self ea
+  out := Array.extend self eb
+  out := Array.extend self ec
+  return out
+
+func triple_decode (words: #[U32]): Maybe (x, y, z) where { Codec x, Codec y, Codec z } =>
+  if words.length < 2:
+    return $Nothing
+  let len_a = words[0]
+  let len_b = words[1]
+  if len_a > words.length - 2 or len_b > words.length - 2 - len_a:
+    return $Nothing
+  let $Just a = Codec.decode (@array.slice words 2 len_a) else:
+    return $Nothing
+  let $Just b = Codec.decode (@array.slice words (2 + len_a) len_b) else:
+    return $Nothing
+  let off_c = 2 + len_a + len_b
+  let $Just c = Codec.decode (@array.slice words off_c (words.length - off_c)) else:
+    return $Nothing
+  return $Just (a, b, c)
+
+pub const Triple.Codec: Codec (x, y, z) where { Codec x, Codec y, Codec z } = {
+  encode: triple_encode,
+  decode: triple_decode,
 }
 
 func maybe_encode (value: Maybe a): #[U32] where { Codec a } =>

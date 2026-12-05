@@ -65,6 +65,22 @@ func hash_view (values: &[a]): U64 where { Hash a } =>
 
 pub const View.Hash: Hash &[a] where { Hash a } = { hash: hash_view }
 
+func hash_packed (values: %[a]): U64 where { Hash a } =>
+  let acc = mix64 (Packed.length values).to_u64
+  for value in values:
+    acc := combine self (Hash.hash value)
+  return acc
+
+pub const Packed.Hash: Hash %[a] where { Hash a } = { hash: hash_packed }
+
+func hash_seq (values: ~[a]): U64 where { Hash a } =>
+  let acc = mix64 (Seq.length values).to_u64
+  for value in values:
+    acc := combine self (Hash.hash value)
+  return acc
+
+pub const Seq.Hash: Hash ~[a] where { Hash a } = { hash: hash_seq }
+
 func hash_pair ((a, b): (x, y)): U64 where { Hash x, Hash y } =>
   return combine (Hash.hash a) (Hash.hash b)
 

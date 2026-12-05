@@ -6,14 +6,26 @@ pub func default (): a where { Default a } => Default.default ()
 pub const Unit.Default: Default Unit = { default: func () => () }
 pub const Bool.Default: Default Bool = { default: func () => false }
 pub const U8.Default: Default U8 = { default: func () => 0u8 }
+pub const I8.Default: Default I8 = { default: func () => 0i8 }
+pub const U16.Default: Default U16 = { default: func () => 0u16 }
+pub const I16.Default: Default I16 = { default: func () => 0i16 }
 pub const U32.Default: Default U32 = { default: func () => 0u32 }
 pub const I32.Default: Default I32 = { default: func () => 0i32 }
 pub const U64.Default: Default U64 = { default: func () => 0u64 }
 pub const I64.Default: Default I64 = { default: func () => 0i64 }
 pub const F32.Default: Default F32 = { default: func () => 0.0f32 }
 pub const F64.Default: Default F64 = { default: func () => 0.0f64 }
+pub const Char.Default: Default Char = { default: func () => Char.from 0u8 }
+pub const Rune.Default: Default Rune = { default: func () => Rune.from 0u32 }
+pub const String.Default: Default String = { default: func () => "" }
 
 pub const Array.Default: Default #[a] = { default: func () => #[] }
 pub const Packed.Default: Default %[a] = { default: func () => %[] }
 pub const Seq.Default: Default ~[a] = { default: func () => ~[] }
 pub const Maybe.Default: Default (Maybe a) = { default: func () => $Nothing }
+pub const Pair.Default: Default (a, b) where { Default a, Default b } = {
+  default: func () => (Default.default (), Default.default ()),
+}
+pub const Triple.Default: Default (a, b, c) where { Default a, Default b, Default c } = {
+  default: func () => (Default.default (), Default.default (), Default.default ()),
+}

@@ -125,3 +125,26 @@ func limb_comparison (): Unit ! { test.Test } =>
   return ()
 
 io test_limb_comparison (): test.Report => test.run limb_comparison
+
+func operator_and_trait_checks (): Unit ! { test.Test } =>
+  let a = bigint.from_u64 100u64
+  let b = bigint.from_u64 30u64
+  use test.holds "BigUint +" (a + b == bigint.from_u64 130u64)
+  use test.holds "BigUint -" (a - b == bigint.from_u64 70u64)
+  use test.holds "BigUint *" (a * b == bigint.from_u64 3000u64)
+  use test.holds "BigUint /" (a / b == bigint.from_u64 3u64)
+  use test.holds "BigUint %" (a % b == bigint.from_u64 10u64)
+  use test.holds "BigUint <" (b < a and b <= a and a > b and a >= b and a != b)
+  use test.eq_text "BigUint Format" "100" (text.format a)
+  let x = bigint.int_from_i64 (-50i64)
+  let y = bigint.int_from_i64 12i64
+  use test.holds "BigInt +" (x + y == bigint.int_from_i64 (-38i64))
+  use test.holds "BigInt -" (x - y == bigint.int_from_i64 (-62i64))
+  use test.holds "BigInt *" (x * y == bigint.int_from_i64 (-600i64))
+  use test.holds "BigInt /" (x / y == bigint.int_from_i64 (-4i64))
+  use test.holds "BigInt %" (x % y == bigint.int_from_i64 (-2i64))
+  use test.holds "BigInt <" (x < y and y > x)
+  use test.eq_text "BigInt Format" "-50" (text.format x)
+  return ()
+
+io test_operators_and_traits (): test.Report => test.run operator_and_trait_checks

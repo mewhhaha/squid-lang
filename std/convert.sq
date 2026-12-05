@@ -6,57 +6,129 @@ pub type TryFrom [target, source] is trait = { try_from: source -> Maybe target 
 pub func try_from (value: a): Maybe b where { TryFrom [b, a] } => TryFrom.try_from value
 
 func u8_from_unsigned (value: U64): Maybe U8 =>
-  return if value <= 255 then $Just value.to_u8 else $Nothing
+  return if value <= 255u64 then $Just value.to_u8 else $Nothing
+
+func i8_from_unsigned (value: U64): Maybe I8 =>
+  return if value <= 127u64 then $Just value.to_i8 else $Nothing
+
+func u16_from_unsigned (value: U64): Maybe U16 =>
+  return if value <= 65535u64 then $Just value.to_u16 else $Nothing
+
+func i16_from_unsigned (value: U64): Maybe I16 =>
+  return if value <= 32767u64 then $Just value.to_i16 else $Nothing
 
 func u32_from_unsigned (value: U64): Maybe U32 =>
-  return if value <= 4294967295 then $Just value.to_u32 else $Nothing
+  return if value <= 4294967295u64 then $Just value.to_u32 else $Nothing
 
 func i32_from_unsigned (value: U64): Maybe I32 =>
-  return if value <= 2147483647 then $Just value.to_i32 else $Nothing
+  return if value <= 2147483647u64 then $Just value.to_i32 else $Nothing
 
 func i64_from_unsigned (value: U64): Maybe I64 =>
-  return if value <= 9223372036854775807 then $Just value.to_i64 else $Nothing
+  return if value <= 9223372036854775807u64 then $Just value.to_i64 else $Nothing
 
 func u8_from_signed (value: I64): Maybe U8 =>
-  return if value >= 0 and value <= 255 then $Just value.to_u8 else $Nothing
+  return if value >= 0i64 and value <= 255i64 then $Just value.to_u8 else $Nothing
+
+func i8_from_signed (value: I64): Maybe I8 =>
+  return if value >= -128i64 and value <= 127i64 then $Just value.to_i8 else $Nothing
+
+func u16_from_signed (value: I64): Maybe U16 =>
+  return if value >= 0i64 and value <= 65535i64 then $Just value.to_u16 else $Nothing
+
+func i16_from_signed (value: I64): Maybe I16 =>
+  return if value >= -32768i64 and value <= 32767i64 then $Just value.to_i16 else $Nothing
 
 func u32_from_signed (value: I64): Maybe U32 =>
-  return if value >= 0 and value <= 4294967295 then $Just value.to_u32 else $Nothing
+  return if value >= 0i64 and value <= 4294967295i64 then $Just value.to_u32 else $Nothing
 
 func i32_from_signed (value: I64): Maybe I32 =>
-  return if value >= -2147483648i64 and value <= 2147483647 then $Just value.to_i32 else $Nothing
+  return if value >= -2147483648i64 and value <= 2147483647i64 then $Just value.to_i32 else $Nothing
 
 func u64_from_signed (value: I64): Maybe U64 =>
-  return if value >= 0 then $Just value.to_u64 else $Nothing
+  return if value >= 0i64 then $Just value.to_u64 else $Nothing
 
+// Target: U8
 pub const U8.TryFromU8: TryFrom [U8, U8] = { try_from: func value => $Just value }
+pub const U8.TryFromI8: TryFrom [U8, I8] = { try_from: func value => u8_from_signed value.to_i64 }
+pub const U8.TryFromU16: TryFrom [U8, U16] = { try_from: func value => u8_from_unsigned value.to_u64 }
+pub const U8.TryFromI16: TryFrom [U8, I16] = { try_from: func value => u8_from_signed value.to_i64 }
 pub const U8.TryFromU32: TryFrom [U8, U32] = { try_from: func value => u8_from_unsigned value.to_u64 }
 pub const U8.TryFromI32: TryFrom [U8, I32] = { try_from: func value => u8_from_signed value.to_i64 }
 pub const U8.TryFromU64: TryFrom [U8, U64] = { try_from: u8_from_unsigned }
 pub const U8.TryFromI64: TryFrom [U8, I64] = { try_from: u8_from_signed }
 
+// Target: I8
+pub const I8.TryFromU8: TryFrom [I8, U8] = { try_from: func value => i8_from_unsigned value.to_u64 }
+pub const I8.TryFromI8: TryFrom [I8, I8] = { try_from: func value => $Just value }
+pub const I8.TryFromU16: TryFrom [I8, U16] = { try_from: func value => i8_from_unsigned value.to_u64 }
+pub const I8.TryFromI16: TryFrom [I8, I16] = { try_from: func value => i8_from_signed value.to_i64 }
+pub const I8.TryFromU32: TryFrom [I8, U32] = { try_from: func value => i8_from_unsigned value.to_u64 }
+pub const I8.TryFromI32: TryFrom [I8, I32] = { try_from: func value => i8_from_signed value.to_i64 }
+pub const I8.TryFromU64: TryFrom [I8, U64] = { try_from: i8_from_unsigned }
+pub const I8.TryFromI64: TryFrom [I8, I64] = { try_from: i8_from_signed }
+
+// Target: U16
+pub const U16.TryFromU8: TryFrom [U16, U8] = { try_from: func value => $Just value.to_u16 }
+pub const U16.TryFromI8: TryFrom [U16, I8] = { try_from: func value => u16_from_signed value.to_i64 }
+pub const U16.TryFromU16: TryFrom [U16, U16] = { try_from: func value => $Just value }
+pub const U16.TryFromI16: TryFrom [U16, I16] = { try_from: func value => u16_from_signed value.to_i64 }
+pub const U16.TryFromU32: TryFrom [U16, U32] = { try_from: func value => u16_from_unsigned value.to_u64 }
+pub const U16.TryFromI32: TryFrom [U16, I32] = { try_from: func value => u16_from_signed value.to_i64 }
+pub const U16.TryFromU64: TryFrom [U16, U64] = { try_from: u16_from_unsigned }
+pub const U16.TryFromI64: TryFrom [U16, I64] = { try_from: u16_from_signed }
+
+// Target: I16
+pub const I16.TryFromU8: TryFrom [I16, U8] = { try_from: func value => $Just value.to_i16 }
+pub const I16.TryFromI8: TryFrom [I16, I8] = { try_from: func value => $Just value.to_i16 }
+pub const I16.TryFromU16: TryFrom [I16, U16] = { try_from: func value => i16_from_unsigned value.to_u64 }
+pub const I16.TryFromI16: TryFrom [I16, I16] = { try_from: func value => $Just value }
+pub const I16.TryFromU32: TryFrom [I16, U32] = { try_from: func value => i16_from_unsigned value.to_u64 }
+pub const I16.TryFromI32: TryFrom [I16, I32] = { try_from: func value => i16_from_signed value.to_i64 }
+pub const I16.TryFromU64: TryFrom [I16, U64] = { try_from: i16_from_unsigned }
+pub const I16.TryFromI64: TryFrom [I16, I64] = { try_from: i16_from_signed }
+
+// Target: U32
 pub const U32.TryFromU8: TryFrom [U32, U8] = { try_from: func value => $Just value.to_u32 }
+pub const U32.TryFromI8: TryFrom [U32, I8] = { try_from: func value => u32_from_signed value.to_i64 }
+pub const U32.TryFromU16: TryFrom [U32, U16] = { try_from: func value => $Just value.to_u32 }
+pub const U32.TryFromI16: TryFrom [U32, I16] = { try_from: func value => u32_from_signed value.to_i64 }
 pub const U32.TryFromU32: TryFrom [U32, U32] = { try_from: func value => $Just value }
 pub const U32.TryFromI32: TryFrom [U32, I32] = { try_from: func value => u32_from_signed value.to_i64 }
 pub const U32.TryFromU64: TryFrom [U32, U64] = { try_from: u32_from_unsigned }
 pub const U32.TryFromI64: TryFrom [U32, I64] = { try_from: u32_from_signed }
 
 pub const Char.TryFromU8: TryFrom [Char, U8] = { try_from: Char.try_from }
+pub const Char.TryFromRune: TryFrom [Char, Rune] = {
+  try_from: func r => if r.to_u32 <= 0x7f then Char.try_from r.to_u32.to_u8 else $Nothing,
+}
 pub const Rune.TryFromU32: TryFrom [Rune, U32] = { try_from: Rune.try_from }
+pub const Rune.TryFromChar: TryFrom [Rune, Char] = { try_from: func c => Rune.try_from c.to_u8.to_u32 }
 
+// Target: I32
 pub const I32.TryFromU8: TryFrom [I32, U8] = { try_from: func value => $Just value.to_i32 }
+pub const I32.TryFromI8: TryFrom [I32, I8] = { try_from: func value => $Just value.to_i32 }
+pub const I32.TryFromU16: TryFrom [I32, U16] = { try_from: func value => $Just value.to_i32 }
+pub const I32.TryFromI16: TryFrom [I32, I16] = { try_from: func value => $Just value.to_i32 }
 pub const I32.TryFromU32: TryFrom [I32, U32] = { try_from: func value => i32_from_unsigned value.to_u64 }
 pub const I32.TryFromI32: TryFrom [I32, I32] = { try_from: func value => $Just value }
 pub const I32.TryFromU64: TryFrom [I32, U64] = { try_from: i32_from_unsigned }
 pub const I32.TryFromI64: TryFrom [I32, I64] = { try_from: i32_from_signed }
 
+// Target: U64
 pub const U64.TryFromU8: TryFrom [U64, U8] = { try_from: func value => $Just value.to_u64 }
+pub const U64.TryFromI8: TryFrom [U64, I8] = { try_from: func value => u64_from_signed value.to_i64 }
+pub const U64.TryFromU16: TryFrom [U64, U16] = { try_from: func value => $Just value.to_u64 }
+pub const U64.TryFromI16: TryFrom [U64, I16] = { try_from: func value => u64_from_signed value.to_i64 }
 pub const U64.TryFromU32: TryFrom [U64, U32] = { try_from: func value => $Just value.to_u64 }
 pub const U64.TryFromI32: TryFrom [U64, I32] = { try_from: func value => u64_from_signed value.to_i64 }
 pub const U64.TryFromU64: TryFrom [U64, U64] = { try_from: func value => $Just value }
 pub const U64.TryFromI64: TryFrom [U64, I64] = { try_from: u64_from_signed }
 
+// Target: I64
 pub const I64.TryFromU8: TryFrom [I64, U8] = { try_from: func value => $Just value.to_i64 }
+pub const I64.TryFromI8: TryFrom [I64, I8] = { try_from: func value => $Just value.to_i64 }
+pub const I64.TryFromU16: TryFrom [I64, U16] = { try_from: func value => $Just value.to_i64 }
+pub const I64.TryFromI16: TryFrom [I64, I16] = { try_from: func value => $Just value.to_i64 }
 pub const I64.TryFromU32: TryFrom [I64, U32] = { try_from: func value => $Just value.to_i64 }
 pub const I64.TryFromI32: TryFrom [I64, I32] = { try_from: func value => $Just value.to_i64 }
 pub const I64.TryFromU64: TryFrom [I64, U64] = { try_from: i64_from_unsigned }
@@ -65,6 +137,20 @@ pub const I64.TryFromI64: TryFrom [I64, I64] = { try_from: func value => $Just v
 // Parse a complete Text value using the expected destination type.
 pub type FromStr a is trait = { from_str: Text -> Maybe a }
 pub func from_str (value: Text): Maybe a where { FromStr a } => FromStr.from_str value
+
+func parse_bool_view (raw: &[U8]): Maybe Bool =>
+  if bytes.equal_view raw b"true":
+    return $Just true
+  if bytes.equal_view raw b"false":
+    return $Just false
+  return $Nothing
+
+func parse_f32_view (raw: &[U8]): Maybe F32 =>
+  let $Just number = bytes.parse_f64_view raw else:
+    return $Nothing
+  let narrowed = number.to_f32
+  // Infinity from rounding a finite F64 does not fit in F32.
+  return if narrowed.to_bits & 0x7f800000 == 0x7f800000 then $Nothing else $Just narrowed
 
 func parse_bool (value: Text): Maybe Bool =>
   if text.equal value "true":
@@ -75,6 +161,23 @@ func parse_bool (value: Text): Maybe Bool =>
 
 func parse_u8 (value: Text): Maybe U8 =>
   let $Just number = text.parse_u32 value else:
+    return $Nothing
+  return try_from number
+
+func parse_i8 (value: Text): Maybe I8 =>
+  let input = bytes.from_text value
+  let $Just number = bytes.parse_i32_view input else:
+    return $Nothing
+  return try_from number
+
+func parse_u16 (value: Text): Maybe U16 =>
+  let $Just number = text.parse_u32 value else:
+    return $Nothing
+  return try_from number
+
+func parse_i16 (value: Text): Maybe I16 =>
+  let input = bytes.from_text value
+  let $Just number = bytes.parse_i32_view input else:
     return $Nothing
   return try_from number
 
@@ -95,17 +198,54 @@ func parse_f64 (value: Text): Maybe F64 =>
   return bytes.parse_f64 input 0 input.length
 
 func parse_f32 (value: Text): Maybe F32 =>
-  let $Just number = parse_f64 value else:
-    return $Nothing
-  let narrowed = number.to_f32
-  // Infinity from rounding a finite F64 does not fit in F32.
-  return if narrowed.to_bits & 0x7f800000 == 0x7f800000 then $Nothing else $Just narrowed
+  let input = bytes.from_text value
+  return parse_f32_view input
 
 pub const Bool.FromStr: FromStr Bool = { from_str: parse_bool }
 pub const U8.FromStr: FromStr U8 = { from_str: parse_u8 }
+pub const I8.FromStr: FromStr I8 = { from_str: parse_i8 }
+pub const U16.FromStr: FromStr U16 = { from_str: parse_u16 }
+pub const I16.FromStr: FromStr I16 = { from_str: parse_i16 }
 pub const U32.FromStr: FromStr U32 = { from_str: text.parse_u32 }
 pub const I32.FromStr: FromStr I32 = { from_str: parse_i32 }
 pub const U64.FromStr: FromStr U64 = { from_str: parse_u64 }
 pub const I64.FromStr: FromStr I64 = { from_str: parse_i64 }
 pub const F32.FromStr: FromStr F32 = { from_str: parse_f32 }
 pub const F64.FromStr: FromStr F64 = { from_str: parse_f64 }
+
+// Parse a complete UTF-8 String value directly without transcoding to Text.
+pub type FromString a is trait = { from_string: String -> Maybe a }
+pub func from_string (value: String): Maybe a where { FromString a } => FromString.from_string value
+
+func str_u8 (value: String): Maybe U8 =>
+  let $Just number = bytes.parse_u32_view value.as_bytes else:
+    return $Nothing
+  return try_from number
+
+func str_i8 (value: String): Maybe I8 =>
+  let $Just number = bytes.parse_i32_view value.as_bytes else:
+    return $Nothing
+  return try_from number
+
+func str_u16 (value: String): Maybe U16 =>
+  let $Just number = bytes.parse_u32_view value.as_bytes else:
+    return $Nothing
+  return try_from number
+
+func str_i16 (value: String): Maybe I16 =>
+  let $Just number = bytes.parse_i32_view value.as_bytes else:
+    return $Nothing
+  return try_from number
+
+pub const Bool.FromString: FromString Bool = { from_string: func s => parse_bool_view s.as_bytes }
+pub const U8.FromString: FromString U8 = { from_string: str_u8 }
+pub const I8.FromString: FromString I8 = { from_string: str_i8 }
+pub const U16.FromString: FromString U16 = { from_string: str_u16 }
+pub const I16.FromString: FromString I16 = { from_string: str_i16 }
+pub const U32.FromString: FromString U32 = { from_string: func s => bytes.parse_u32_view s.as_bytes }
+pub const I32.FromString: FromString I32 = { from_string: func s => bytes.parse_i32_view s.as_bytes }
+pub const U64.FromString: FromString U64 = { from_string: func s => bytes.parse_u64_view s.as_bytes }
+pub const I64.FromString: FromString I64 = { from_string: func s => bytes.parse_i64_view s.as_bytes }
+pub const F32.FromString: FromString F32 = { from_string: func s => parse_f32_view s.as_bytes }
+pub const F64.FromString: FromString F64 = { from_string: func s => bytes.parse_f64_view s.as_bytes }
+pub const String.FromString: FromString String = { from_string: func s => $Just s.copy }

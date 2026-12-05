@@ -7,6 +7,7 @@
 //! ```
 
 import * as simd from "./simd"
+import * as bytes from "./bytes"
 
 // Text is a #[U32] of Unicode scalar values. Equality compares scalar
 // sequences exactly; it does not normalize Unicode.
@@ -184,6 +185,87 @@ pub func split_once (delim: Text) -> (source: Text): Maybe (Text, Text) =>
     return $Nothing
   return $Just (copy_segment source 0 hit, copy_segment source (hit + delim.length) source.length)
 
+pub func starts_with (prefix: Text) -> (source: Text): Bool =>
+  if prefix.length > source.length:
+    return false
+  for i in 0..prefix.length:
+    if source[i] != prefix[i]:
+      return false
+  return true
+
+pub func ends_with (suffix: Text) -> (source: Text): Bool =>
+  if suffix.length > source.length:
+    return false
+  let off = source.length - suffix.length
+  for i in 0..suffix.length:
+    if source[off + i] != suffix[i]:
+      return false
+  return true
+
+pub func strip_prefix (prefix: Text) -> (source: Text): Maybe Text =>
+  if not (starts_with prefix source):
+    return $Nothing
+  return $Just (copy_segment source prefix.length source.length)
+
+pub func strip_suffix (suffix: Text) -> (source: Text): Maybe Text =>
+  if not (ends_with suffix source):
+    return $Nothing
+  return $Just (copy_segment source 0 (source.length - suffix.length))
+
+pub func index_of (needle: Text) -> (source: Text): Maybe U32 =>
+  if needle.length == 0:
+    return $Just 0
+  return find_delimiter needle source 0
+
+pub func contains (needle: Text) -> (source: Text): Bool =>
+  case index_of needle source of
+    $Just _ => true
+    $Nothing => false
+
+pub func trim_start (source: Text): Text =>
+  let start: U32 = 0
+  for ever:
+    if start >= source.length or not (is_whitespace source[start]):
+      break
+    start := self + 1
+  return copy_segment source start source.length
+
+pub func trim_end (source: Text): Text =>
+  let end = source.length
+  for ever:
+    if end == 0 or not (is_whitespace source[end - 1]):
+      break
+    end := self - 1
+  return copy_segment source 0 end
+
+pub func trim (source: Text): Text =>
+  let start: U32 = 0
+  for ever:
+    if start >= source.length or not (is_whitespace source[start]):
+      break
+    start := self + 1
+  let end = source.length
+  for ever:
+    if end <= start or not (is_whitespace source[end - 1]):
+      break
+    end := self - 1
+  return copy_segment source start end
+
+pub func replace (needle: Text) -> (replacement: Text) -> (source: Text): Text =>
+  if needle.length == 0:
+    return source.copy
+  let out = Array.with_capacity source.length
+  let pos: U32 = 0
+  for ever:
+    let $Just hit = find_delimiter needle source pos else:
+      if pos < source.length:
+        out := Array.extend_view self (&source[pos..source.length])
+      return out
+    if hit > pos:
+      out := Array.extend_view self (&source[pos..hit])
+    out := Array.extend self replacement
+    pos := hit + needle.length
+
 // Borrowed, nonempty words separated by Unicode whitespace. The input owns
 // the scalars; taking a word or copying the cursor does not copy the text.
 pub type Words is data = $Words { source: &[U32], index: U32 }
@@ -256,6 +338,28 @@ pub func parse_u32 value: Maybe U32 =>
       return $Nothing
     result := self * 10 + digit
   return $Just result
+
+pub func parse_i32 (value: Text): Maybe I32 =>
+  let raw = bytes.from_text value
+  return bytes.parse_i32_view raw
+
+pub func parse_u64 (value: Text): Maybe U64 =>
+  let raw = bytes.from_text value
+  return bytes.parse_u64_view raw
+
+pub func parse_i64 (value: Text): Maybe I64 =>
+  let raw = bytes.from_text value
+  return bytes.parse_i64_view raw
+
+pub func parse_f64 (value: Text): Maybe F64 =>
+  let raw = bytes.from_text value
+  return bytes.parse_f64_view raw
+
+pub func parse_f32 (value: Text): Maybe F32 =>
+  let $Just n = parse_f64 value else:
+    return $Nothing
+  let narrowed = n.to_f32
+  return if narrowed.to_bits & 0x7f800000 == 0x7f800000 then $Nothing else $Just narrowed
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.
 pub type Builder = #[U32]
@@ -337,7 +441,7 @@ func append_padded (value: U32) -> (width: U32) -> (out: own Builder): Builder =
     packed := self >> 4
   return out
 
-func append_u64 (value: U64) -> (out: own Builder): Builder =>
+pub func append_u64 (value: U64) -> (out: own Builder): Builder =>
   if value <= 0xffff_ffff:
     return append_u32 (U64.to_u32 value) out
   let high = value / 1000000000
@@ -350,15 +454,24 @@ func append_u64 (value: U64) -> (out: own Builder): Builder =>
     out := append_padded (U64.to_u32 (high - head * 1000000000)) 9 self
   return append_padded low 9 out
 
-func append_i32 (value: I32) -> (out: own Builder): Builder =>
+pub func append_i32 (value: I32) -> (out: own Builder): Builder =>
   if value < 0:
     return append_u32 (0u32 - I32.to_u32 value) (push 45 out)
   return append_u32 (I32.to_u32 value) out
 
-func append_i64 (value: I64) -> (out: own Builder): Builder =>
+pub func append_i64 (value: I64) -> (out: own Builder): Builder =>
   if value < 0:
     return append_u64 (0u64 - I64.to_u64 value) (push 45 out)
   return append_u64 (I64.to_u64 value) out
+
+pub func from_i32 (value: I32): Text =>
+  return finish (append_i32 value (Array.with_capacity 11))
+
+pub func from_u64 (value: U64): Text =>
+  return finish (append_u64 value (Array.with_capacity 20))
+
+pub func from_i64 (value: I64): Text =>
+  return finish (append_i64 value (Array.with_capacity 20))
 
 // Fixed decimal places (0..6), rounded half away from zero. Return Nothing
 // for NaN, infinities, excessive precision, or a scaled value outside U32.
@@ -430,6 +543,46 @@ pub func format_sequence (values: #[a]): Text where { Format a } =>
 pub const Array.Format: Format #[a] where { Format a } = {
   format: func values => format_sequence values,
 }
+func format_view (values: &[a]): Text where { Format a } =>
+  let out = push 91 (builder ())
+  let first = true
+  for i in 0..values.length:
+    if not first:
+      out := push 44 self
+      out := push 32 self
+    out := append (format values[i]) self
+    first := false
+  return finish (push 93 out)
+
+func format_pair (pair: (x, y)): Text where { Format x, Format y } =>
+  let (a, b) = pair
+  let out = push 40 (builder ())
+  out := append (Format.format a) self
+  out := append ", " self
+  out := append (Format.format b) self
+  out := push 41 self
+  return finish out
+
+func format_triple (triple: (x, y, z)): Text where { Format x, Format y, Format z } =>
+  let (a, b, c) = triple
+  let out = push 40 (builder ())
+  out := append (Format.format a) self
+  out := append ", " self
+  out := append (Format.format b) self
+  out := append ", " self
+  out := append (Format.format c) self
+  out := push 41 self
+  return finish out
+
+pub const View.Format: Format &[a] where { Format a } = { format: format_view }
+pub const Packed.Format: Format %[a] where { Format a } = {
+  format: func values => format_sequence (Packed.to_array values),
+}
+pub const Seq.Format: Format ~[a] where { Format a } = {
+  format: func values => format_sequence (Seq.to_array values),
+}
+pub const Pair.Format: Format (a, b) where { Format a, Format b } = { format: format_pair }
+pub const Triple.Format: Format (a, b, c) where { Format a, Format b, Format c } = { format: format_triple }
 
 func quote_escape (scalar: U32): U32 =>
   case scalar of
@@ -543,7 +696,7 @@ pub func from_f32 (value: F32): Text =>
 pub const F32.Format: Format F32 = { format: func value => from_f32 value }
 
 // Hexadecimal significands preserve all 52 fraction bits without decimal rounding.
-func from_f64 (value: F64): Text =>
+pub func from_f64_hex (value: F64): Text =>
   if not (F64.eq value value):
     return "NaN"
   let bits = F64.to_bits value
@@ -570,7 +723,7 @@ func from_f64 (value: F64): Text =>
   out := push (if biased >= 1023 then 43 else 45) self
   return finish (append_u32 magnitude out)
 
-pub const F64.Format: Format F64 = { format: func value => from_f64 value }
+pub const F64.Format: Format F64 = { format: func value => from_f64_hex value }
 
 func format_maybe (candidate: Maybe a): Text where { Format a } =>
   case candidate of
