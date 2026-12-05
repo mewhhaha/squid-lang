@@ -154,6 +154,37 @@ packets.
 
 [Paired timings, sampled-pair source, and witnesses](sampled-anchor-results.json)
 
+#### Testing for an empty candidate group before extracting its positions
+
+On the original four-worker dense-source command, the sampled-pair
+scanner's short-literal function accounted for **72–74%** of sampled
+userspace cycles. The instruction range covering its 32-position
+anchor test and first candidate confirmation accounted for about
+half of all samples across the two window widths and placements.
+The best tested Squid build used **73–80 million** median worker
+cycles in these samples. Matched Rust used **70–77 million**.
+
+The source experiment tested the union of the two 16-lane
+comparisons before extracting candidate positions. The byte-mask
+and vector-predicate expressions compiled to the same native binary.
+They used **4.7–8.0% more CPU** on the original dense-source packet
+tape. Forcing an AVX vector-flags branch on the same Wasm raised
+CPU by **8.4–9.5%**. The native loop continues to use one mask
+extraction for the full group.
+
+A local source guard adds a second predicate to the hot loop. The
+backend would need to keep a single widened predicate live from the
+checked loads through candidate extraction to remove that extra
+work. This requires preserving the vector width, bounds, and
+candidate order across native blocks. The measured branch change
+alone leaves that opportunity open.
+
+All **100** profiled commands and **1,824** timed packet replays
+matched their witnesses. Each candidate also passed **256,512**
+packet oracle cases and five failure-and-recovery checks.
+
+[Instruction samples, source diffs, and replay witnesses](candidate-mask-gate-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
