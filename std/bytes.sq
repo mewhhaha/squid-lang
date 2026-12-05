@@ -1491,3 +1491,162 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
 pub func from_string (value: String): Bytes => value.to_bytes
 pub func to_string (buf: Bytes): Maybe String => String.from_bytes buf
 pub func to_string_own (buf: own Bytes): Maybe String => String.from_bytes_own buf
+
+// ---------------------------------------------------------------------------
+// SIMD byte counting, match scanning, compaction, and rectangular ByteGrid
+// ---------------------------------------------------------------------------
+
+/// Count occurrences of `needle` in `buf` using 16-byte SIMD comparisons + popcnt.
+pub func count_byte_view (needle: U8) -> (buf: &[U8]): U32 =>
+  let n = buf.length
+  let v = simd.u8_splat needle
+  let blocks = n >> 4
+  let total = 0u32
+  for b in 0..blocks:
+    let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (b << 4) buf) v)
+    total := self + m.count_ones
+  for i in (blocks << 4)..n:
+    if buf[i] == needle:
+      total := self + 1
+  return total
+
+pub func count_byte (needle: U8) -> (buf: Bytes): U32 =>
+  return count_byte_view needle (&buf[0..buf.length])
+
+/// Fold over every byte offset in `buf` equal to `needle` using 16-byte SIMD scan + `.ones`.
+@[inline]
+pub func fold_matches_view (needle: U8)
+  -> (buf: &[U8])
+  -> (init: own acc)
+  -> (step: own acc -> (U32 -> acc ! {| e})): acc ! {| e} =>
+    let state = init
+    let n = buf.length
+    let v = simd.u8_splat needle
+    let blocks = n >> 4
+    for b in 0..blocks:
+      let base = b << 4
+      let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 base buf) v)
+      for bit in m.ones:
+        use next <- step state (base + bit)
+        state := next
+    for i in (blocks << 4)..n:
+      if buf[i] == needle:
+        use next <- step state i
+        state := next
+    return state
+
+@[inline]
+pub func fold_matches (needle: U8)
+  -> (buf: Bytes)
+  -> (init: own acc)
+  -> (step: own acc -> (U32 -> acc ! {| e})): acc ! {| e} =>
+    return use fold_matches_view needle (&buf[0..buf.length]) init step
+
+/// Visit every byte offset in `buf` equal to `needle` using 16-byte SIMD scan + `.ones`.
+@[inline]
+pub func for_each_byte_view (needle: U8) -> (buf: &[U8]) -> (visit: U32 -> () ! {| e}): () ! {| e} =>
+  let n = buf.length
+  let v = simd.u8_splat needle
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let base = b << 4
+    let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 base buf) v)
+    for bit in m.ones:
+      use visit (base + bit)
+  for i in (blocks << 4)..n:
+    if buf[i] == needle:
+      use visit i
+  return ()
+
+@[inline]
+pub func for_each_byte (needle: U8) -> (buf: Bytes) -> (visit: U32 -> () ! {| e}): () ! {| e} =>
+  return use for_each_byte_view needle (&buf[0..buf.length]) visit
+
+func build_compress_lut8 (): #[U64] =>
+  let out: #[U64] = Array.with_capacity 256
+  for mask in 0..256:
+    let w = 0u64
+    let shift = 0u32
+    for bit in 0..8:
+      if (mask & (1 << bit)) != 0:
+        w := self | (bit.to_u64 << shift.to_u64)
+        shift := self + 8
+    out := self.push w
+  return out
+
+const COMPRESS_LUT_8: #[U64] = #run (build_compress_lut8 ())
+
+/// Compact the lanes of `chunk` whose bit is set in the low 16 bits of `mask`
+/// to the front of the returned `U8x16`, returning `(compacted, count)`.
+@[inline]
+pub func compact_mask_u8x16 (chunk: simd.U8x16) -> (mask: U32): (simd.U8x16, U32) =>
+  let lo_mask = mask & 0xff
+  let hi_mask = (mask >> 8) & 0xff
+  let lo_cnt = lo_mask.count_ones
+  let hi_cnt = hi_mask.count_ones
+  let lo_idx = COMPRESS_LUT_8.at lo_mask
+  let hi_idx = COMPRESS_LUT_8.at hi_mask + 0x0808_0808_0808_0808u64
+  let sh_lo = if lo_cnt == 8 then lo_idx else lo_idx | (hi_idx << (lo_cnt << 3).to_u64)
+  let sh_hi = if lo_cnt == 0 then hi_idx else hi_idx >> ((8 - lo_cnt) << 3).to_u64
+  return (simd.u8_shuffle chunk chunk (sh_lo, sh_hi), lo_cnt + hi_cnt)
+
+/// Copy all bytes of `buf` that do not equal `skip` into a compact `Bytes` buffer via SIMD LUT compaction.
+pub func compact_not_byte_view (skip: U8) -> (buf: &[U8]): Bytes =>
+  let n = buf.length
+  let out = @array.fill (n + 16) 0u8
+  let v_skip = simd.u8_splat skip
+  let blocks = n >> 4
+  let pos = 0u32
+  for b in 0..blocks:
+    let chunk = simd.load_u8x16 (b << 4) buf
+    let keep = simd.u8_bitmask (simd.u8_ne chunk v_skip)
+    if keep != 0:
+      let (packed, cnt) = compact_mask_u8x16 chunk keep
+      if pos + 16 <= out.length:
+        out := simd.store_u8x16 pos packed self
+        pos := self + cnt
+  for i in (blocks << 4)..n:
+    let ch = buf[i]
+    if ch != skip and pos < out.length:
+      out[pos] := ch
+      pos := self + 1
+  return Array.truncate out pos
+
+/// Zero-copy rectangular 2D view over a newline-delimited byte buffer (handles LF and CRLF).
+pub type ByteGrid is data = $ByteGrid {
+  raw: &[U8],
+  width: U32,
+  height: U32,
+  stride: U32,
+}
+
+pub func ByteGrid.from_lines (raw: &[U8]): ByteGrid =>
+  let n = raw.length
+  if n == 0:
+    return $ByteGrid { raw, width: 0, height: 0, stride: 0 }
+  let nl = case index_of_byte_view 10u8 0 n raw of
+    $Just p => p
+    $Nothing => n
+  let width = if nl > 0 and nl <= n and raw[nl - 1] == 13u8 then nl - 1 else nl
+  let stride = if nl < n then nl + 1 else nl
+  if stride == 0:
+    return $ByteGrid { raw, width: 0, height: 0, stride: 0 }
+  let height = (n + stride - 1) / stride
+  return $ByteGrid { raw, width, height, stride }
+
+@[inline]
+pub func ByteGrid.at (grid: ByteGrid) -> (row: U32) -> (col: U32): U8 =>
+  return grid.raw.at (row * grid.stride + col)
+
+@[inline]
+pub func ByteGrid.row (grid: ByteGrid) -> (row: U32): &[U8] =>
+  let start = row * grid.stride
+  return grid.raw.slice_clamped start (start + grid.width)
+
+pub func ByteGrid.count_byte (grid: ByteGrid) -> (needle: U8): U32 =>
+  if grid.width == grid.stride:
+    return count_byte_view needle (grid.raw.slice_clamped 0 (grid.height * grid.stride))
+  let total = 0u32
+  for r in 0..grid.height:
+    total := self + count_byte_view needle (ByteGrid.row grid r)
+  return total

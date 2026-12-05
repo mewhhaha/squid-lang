@@ -140,6 +140,51 @@ func byte_view_checks (): Unit ! { test.Test } =>
   use test.eq "parse_u32_view max" ($Just 4294967295) (bytes.parse_u32_view (&max_bytes[0..max_bytes.length]))
   let over_bytes = b"4294967296"
   use test.is_nothing "parse_u32_view overflow" (bytes.parse_u32_view (&over_bytes[0..over_bytes.length]))
+
+  // SIMD count_byte, for_each_byte, compact_not_byte_view, and ByteGrid
+  let big = @array.generate 140 (func i => ((i % 7) + 48).to_u8)
+  let big_v = &big[5..138]
+  use test.eq "count_byte array" 20 (bytes.count_byte '0' big)
+  use test.eq "count_byte view" 19 (bytes.count_byte_view '0' big_v)
+
+  let (pos_cnt, pos_sum) = bytes.fold_matches_view '0' big_v (0u32, 0u32) (func (c, s) -> p => (c + 1, s + p))
+  use test.eq "fold_matches_view count" 19 pos_cnt
+  use test.eq "fold_matches_view sum" 1235 pos_sum
+
+  let compacted = bytes.compact_not_byte_view '0' big_v
+  use test.eq "compact_not_byte_view len" 114 compacted.length
+  use test.eq "compact_not_byte_view no zeros" 0 (bytes.count_byte '0' compacted)
+
+  let grid_buf = b"abcd\r\nefgh\r\nijkl\r\n"
+  let grid = bytes.ByteGrid.from_lines (&grid_buf[0..grid_buf.length])
+  use test.eq "bytegrid width" 4 grid.width
+  use test.eq "bytegrid height" 3 grid.height
+  use test.eq "bytegrid at (1,2)" 'g' (grid.at 1 2)
+  use test.eq "bytegrid row 2 len" 4 (grid.row 2).length
+  use test.eq "bytegrid count_byte" 1 (grid.count_byte 'k')
+
+  // Auto-vectorized 64-byte SIMD U8 loops on arrays and views (min, max, sum, eq count)
+  let max_a = 0u8
+  for i in 0..big.length:
+    if big[i] > max_a:
+      max_a := big[i]
+  use test.eq "simd loop u8 max array" '6' max_a
+
+  let min_v = 255u8
+  for i in 0..big_v.length:
+    min_v := if big_v[i] < self then big_v[i] else self
+  use test.eq "simd loop u8 min view" '0' min_v
+
+  let eq_v = 0u32
+  for i in 0..big_v.length:
+    if big_v[i] == '3':
+      eq_v := self + 1
+  use test.eq "simd loop u8 eq count view" 19 eq_v
+
+  let sum_v = 0u64
+  for i in 0..big_v.length:
+    sum_v := self + big_v[i].to_u64
+  use test.eq "simd loop u8 sum view" 6783u64 sum_v
   return ()
 
 io test_index_of_byte_view (): test.Report => test.run byte_view_checks

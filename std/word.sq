@@ -1,29 +1,27 @@
 //! Repeated two-word unsigned division using a normalized one-word divisor.
 pub type Divisor is opaque = { normalized: U64, inverse: U64, shift: U64 }
 
-pub func leading_zeros (x: U64): U32 =>
-  if x == 0u64:
-    return 64
-  let n: U32 = 0
-  let v = x
-  if (v & 0xffff_ffff_0000_0000u64) == 0u64:
-    n := self + 32
-    v := self << 32u64
-  if (v & 0xffff_0000_0000_0000u64) == 0u64:
-    n := self + 16
-    v := self << 16u64
-  if (v & 0xff00_0000_0000_0000u64) == 0u64:
-    n := self + 8
-    v := self << 8u64
-  if (v & 0xf000_0000_0000_0000u64) == 0u64:
-    n := self + 4
-    v := self << 4u64
-  if (v & 0xc000_0000_0000_0000u64) == 0u64:
-    n := self + 2
-    v := self << 2u64
-  if (v & 0x8000_0000_0000_0000u64) == 0u64:
-    n := self + 1
-  return n
+@[inline]
+pub func leading_zeros (x: U64): U32 => x.leading_zeros
+
+@[inline]
+pub func trailing_zeros (x: U64): U32 => x.trailing_zeros
+
+@[inline]
+pub func count_ones (x: U64): U32 => x.count_ones
+
+/// Replicate one byte across all 8 lanes of a 64-bit word (SWAR broadcast).
+@[inline]
+pub func repeat_byte (b: U8): U64 => b.to_u64 * 0x0101_0101_0101_0101u64
+
+/// True if any of the 8 bytes in `w` is zero (SWAR null-byte test).
+@[inline]
+pub func has_zero_byte (w: U64): Bool =>
+  return ((w - 0x0101_0101_0101_0101u64) & (~w) & 0x8080_8080_8080_8080u64) != 0u64
+
+/// True if any of the 8 bytes in `w` equals `b`.
+@[inline]
+pub func has_byte (w: U64) -> (b: U8): Bool => has_zero_byte (w ^ repeat_byte b)
 
 func reciprocal (dn: U64): U64 =>
   let un1 = ~dn

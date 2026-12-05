@@ -49,6 +49,15 @@ func carries (): Unit ! { test.Test } =>
   use test.holds "maximum words and incoming carry" (ones == max and c4)
   let (boundary, c5) = U64.add_with_carry (max - 1u64) 1u64 false
   use test.holds "maximum without overflow" (boundary == max and not c5)
+  use test.eq "leading_zeros 0" 64 (word.leading_zeros 0u64)
+  use test.eq "leading_zeros 1" 63 (word.leading_zeros 1u64)
+  use test.eq "trailing_zeros 8" 3 (word.trailing_zeros 8u64)
+  use test.eq "count_ones" 4 (word.count_ones 0x1010_1010u64)
+  use test.eq "repeat_byte" 0x4141_4141_4141_4141u64 (word.repeat_byte 0x41u8)
+  use test.holds "has_zero_byte true" (word.has_zero_byte 0x0102_0004_0506_0708u64)
+  use test.holds_not "has_zero_byte false" (word.has_zero_byte 0x0102_0304_0506_0708u64)
+  use test.holds "has_byte true" (word.has_byte 0x4142_4344_4546_4748u64 0x44u8)
+  use test.holds_not "has_byte false" (word.has_byte 0x4142_4344_4546_4748u64 0x5au8)
   return ()
 
 io test_carries (): test.Report => test.run carries

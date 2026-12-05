@@ -1,4 +1,6 @@
-//! Fixed-length sets of nonnegative integer indices, packed 64 bits per word.
+//! Fixed-length sets of nonnegative integer indices and 2D bit grids, packed 64 bits per word.
+import * as simd from "./simd"
+
 pub type BitSet is opaque = { size: U32, words: #[U64] }
 
 // The two views describe an intersection. A plain view uses its source twice.
@@ -44,11 +46,7 @@ pub func insert_stride (set: own BitSet) -> (first: U32) -> (step: U32): BitSet 
   return $BitSet { size, words }
 
 @[inline]
-func popcount (word: U64): U32 =>
-  let pairs = word - ((word >> 1) & 0x5555_5555_5555_5555)
-  let nibbles = (pairs & 0x3333_3333_3333_3333) + ((pairs >> 2) & 0x3333_3333_3333_3333)
-  let bytes = (nibbles + (nibbles >> 4)) & 0x0f0f_0f0f_0f0f_0f0f
-  return ((bytes * 0x0101_0101_0101_0101) >> 56).to_u32
+func popcount (word: U64): U32 => word.count_ones
 
 pub func count (set: BitSet): U32 =>
   let total = 0u32
@@ -113,4 +111,92 @@ pub func intersection_count (left: BitView) -> (right: BitView): U32 =>
       let word = a & shifted_word right (right_start + i) right_shift right_limit
       if word != 0:
         total := self + popcount word
+  return total
+
+/// Packed 1-bit 2D grid (`width x height`), with `words_per_row` `U64` words per row.
+pub type BitGrid is data = $BitGrid {
+  width: U32,
+  height: U32,
+  words_per_row: U32,
+  words: #[U64],
+}
+
+pub func BitGrid.empty (width: U32) -> (height: U32): BitGrid =>
+  let wpr = word_count width
+  return $BitGrid { width, height, words_per_row: wpr, words: @array.fill (height * wpr) 0u64 }
+
+/// Pack a byte grid slice (`stride` bytes per row) into a `BitGrid` marking bytes equal to `needle`.
+pub func BitGrid.from_bytes (raw: &[U8]) -> (width: U32) -> (height: U32) -> (stride: U32) -> (needle: U8): BitGrid =>
+  let wpr = word_count width
+  let total_words = height * wpr
+  let words = @array.fill total_words 0u64
+  if width == 0 or height == 0:
+    return $BitGrid { width, height, words_per_row: wpr, words }
+  let v_needle = simd.u8_splat needle
+  let blocks = width >> 4
+  let tail_start = blocks << 4
+  for r in 0..height:
+    let row_base = r * stride
+    let out_base = r * wpr
+    if row_base <= raw.length and width <= raw.length - row_base:
+      for b in 0..blocks:
+        let c = b << 4
+        let idx = out_base + (c >> 6)
+        if idx < words.length:
+          let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + c) raw) v_needle)
+          words[idx] := words[idx] | (m.to_u64 << (c & 63).to_u64)
+      for c in tail_start..width:
+        if raw[row_base + c] == needle:
+          let idx = out_base + (c >> 6)
+          if idx < words.length:
+            words[idx] := words[idx] | (1u64 << (c & 63).to_u64)
+  return $BitGrid { width, height, words_per_row: wpr, words }
+
+@[inline]
+pub func BitGrid.get (grid: BitGrid) -> (row: U32) -> (col: U32): Bool =>
+  if row >= grid.height or col >= grid.width:
+    return false
+  let idx = row * grid.words_per_row + (col >> 6)
+  if idx >= grid.words.length:
+    return false
+  return (grid.words[idx] & (1u64 << (col & 63).to_u64)) != 0u64
+
+pub func BitGrid.set (grid: own BitGrid) -> (row: U32) -> (col: U32) -> (value: Bool): BitGrid =>
+  let $BitGrid { width, height, words_per_row, words } = grid
+  if row < height and col < width:
+    let idx = row * words_per_row + (col >> 6)
+    if idx < words.length:
+      let bit = 1u64 << (col & 63).to_u64
+      words[idx] := if value then words[idx] | bit else words[idx] & (~bit)
+  return $BitGrid { width, height, words_per_row, words }
+
+/// Count total set bits in a `BitGrid` using 128-bit SIMD population count.
+pub func BitGrid.count (grid: BitGrid): U32 =>
+  let ws = grid.words
+  let n = ws.length
+  let total = 0u32
+  let pairs = n >> 1
+  for p in 0..pairs:
+    let v = simd.load_u64x2 (p << 1) ws
+    total := self + simd.u64_popcnt_all v
+  let rem = pairs << 1
+  if rem < n:
+    total := self + ws[rem].count_ones
+  return total
+
+/// Count bits set in both grids using 128-bit SIMD bitwise AND + popcnt.
+pub func BitGrid.intersect_count (left: BitGrid) -> (right: BitGrid): U32 =>
+  let a = left.words
+  let b = right.words
+  let n = min a.length b.length
+  let total = 0u32
+  let pairs = n >> 1
+  for p in 0..pairs:
+    let off = p << 1
+    let va = simd.load_u64x2 off a
+    let vb = simd.load_u64x2 off b
+    total := self + simd.u64_popcnt_all (simd.u64_and va vb)
+  let rem = pairs << 1
+  if rem < n:
+    total := self + (a[rem] & b[rem]).count_ones
   return total

@@ -31,6 +31,22 @@ func shifted_intersections (): Unit ! { test.Test } =>
   use test.eq "both sides shifted" 2u32 (bitset.intersection_count (common >> 1) ((common >> 1) >> 64))
   use test.eq "past end" 0u32 (bitset.intersection_count common (common >> 0xffff_ffff))
   use test.eq "different view lengths" 2u32 (bitset.intersection_count common (longer >> 130))
+
+  // BitGrid SIMD packing, get/set, 128-bit popcnt, and 128-bit intersection
+  let raw = b"@.@.@@@@@@@@@@@@@@@@\n.@.@................\n@@@@@@@@@@@@@@@@@@@@\n"
+  let g1 = bitset.BitGrid.from_bytes (&raw[0..raw.length]) 20 3 21 '@'
+  use test.eq "bitgrid count" 40 (g1.count)
+  use test.holds "bitgrid get (0,0)" (g1.get 0 0)
+  use test.holds_not "bitgrid get (0,1)" (g1.get 0 1)
+  use test.holds "bitgrid get (1,1)" (g1.get 1 1)
+  use test.holds_not "bitgrid get (1,0)" (g1.get 1 0)
+  let g2 = bitset.BitGrid.from_bytes (&raw[0..raw.length]) 20 3 21 '.'
+  use test.eq "bitgrid dot count" 20 (g2.count)
+  use test.eq "bitgrid disjoint intersect" 0 (bitset.BitGrid.intersect_count g1 g2)
+  use test.eq "bitgrid self intersect" 40 (bitset.BitGrid.intersect_count g1 g1)
+  let g3 = g1.set 0 0 false
+  use test.eq "bitgrid after clear" 39 (g3.count)
+  use test.holds_not "bitgrid cleared (0,0)" (g3.get 0 0)
   return ()
 
 io test_shifted_intersections (): test.Report => test.run shifted_intersections
