@@ -462,26 +462,53 @@ pub func to_chars (source: &[U8]): Maybe #[Char] =>
 
 // Split a borrowed byte view on LF, removing a CR immediately before it.
 // Interior empty lines remain, but an empty input or a final LF does not add a line.
-pub type Lines is data = $Lines { source: &[U8], index: U32 }
+pub type Lines is data = $Lines { source: &[U8], index: U32, chunk_base: U32, mask: U32 }
+
+@[inline]
 pub func lines (source: &[U8]): Lines =>
-  $Lines { source, index: 0 }
+  return $Lines { source, index: 0, chunk_base: 0, mask: 0 }
+
+@[inline]
 pub func Lines.iter (cursor: Lines): Lines => cursor
+
+@[inline]
 pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
   let source = cursor.source
+  let n = source.length
   let start = cursor.index
-  if start >= source.length:
+  if start >= n:
     return $Nothing
-  let index = start
-  let prev: U8 = 0
-  for i in start..source.length:
-    let b = source[i]
-    if b == 10:
-      break
-    prev := b
-    index := i + 1
-  let end = if index > start and index < source.length and prev == 13 then index - 1 else index
-  let next = if index < source.length then index + 1 else source.length
-  return $Just (&source[start..end], $Lines { source, index: next })
+  let mask = cursor.mask
+  let cbase = cursor.chunk_base
+  let nl_pos = n
+  if mask != 0:
+    let bit = U32.trailing_zeros mask
+    nl_pos := cbase + bit
+    mask := self & (self - 1)
+  else:
+    let p = if cbase > start then cbase else start
+    let v_nl = simd.u8_splat 10u8
+    for ever:
+      if p + 16 > n:
+        break
+      let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 p source) v_nl)
+      if m != 0:
+        let bit = U32.trailing_zeros m
+        nl_pos := p + bit
+        cbase := p
+        mask := m & (m - 1)
+        break
+      p := self + 16
+    if nl_pos == n:
+      cbase := n
+      for i in p..n:
+        if source[i] == 10u8:
+          nl_pos := i
+          break
+  let end = if nl_pos > start and nl_pos < n and source[nl_pos - 1] == 13u8 then nl_pos - 1 else nl_pos
+  let next_idx = if nl_pos < n then nl_pos + 1 else n
+  let next_cbase = if mask != 0 then cbase else if nl_pos < n and cbase <= nl_pos and nl_pos < cbase + 16 then cbase + 16 else next_idx
+  return $Just (source.slice_clamped start end, $Lines { source, index: next_idx, chunk_base: next_cbase, mask })
 
 pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
@@ -1649,4 +1676,282 @@ pub func ByteGrid.count_byte (grid: ByteGrid) -> (needle: U8): U32 =>
   let total = 0u32
   for r in 0..grid.height:
     total := self + count_byte_view needle (ByteGrid.row grid r)
+  return total
+
+// ---------------------------------------------------------------------------
+// Compile-time (#run) SIMD ASCII lookup tables, bulk U32 line folding, and
+// 16-byte SIMD slice bitwise / shift / intersection operations
+// ---------------------------------------------------------------------------
+
+/// Compact SIMD-accelerated byte lookup table built from `(key, value)` pairs.
+/// Construct via `#run (bytes.ascii_lut entries 0u8)` for zero-cost compile-time swizzle tables.
+pub type AsciiLut is data = $AsciiLut {
+  base_lo: U8,
+  tbl_lo: simd.U8x16,
+  base_hi: U8,
+  tbl_hi: simd.U8x16,
+  mode: U8,
+  table: #[U8],
+}
+
+func pack_u8x16_from (table: #[U8]) -> (base: U32): simd.U8x16 =>
+  let lo = 0u64
+  let hi = 0u64
+  for i in 0..8:
+    let idx = base + i
+    if idx < table.length:
+      lo := self | (table[idx].to_u64 << (i << 3).to_u64)
+  for i in 0..8:
+    let idx = base + 8 + i
+    if idx < table.length:
+      hi := self | (table[idx].to_u64 << (i << 3).to_u64)
+  return (lo, hi)
+
+/// Build an `AsciiLut` from `(byte, value)` pairs and a `default` byte.
+/// When `default == 0u8` and non-default keys span <= 16 (or <= 32) bytes,
+/// `translate_u8x16` runs in 1 (or 2) hardware `i8x16.swizzle` instructions.
+pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
+  let table: #[U8] = Array.with_capacity 256
+  for _ in 0..256:
+    table := self.push default
+  let min_k = 255u32
+  let max_k = 0u32
+  let any_set = false
+  for (k, v) in entries:
+    let ki = k.to_u32
+    if ki < table.length:
+      table[ki] := v
+    if v != default:
+      if not any_set or ki < min_k:
+        min_k := ki
+      if not any_set or ki > max_k:
+        max_k := ki
+      any_set := true
+  if default == 0u8 and any_set and max_k - min_k < 16:
+    return $AsciiLut {
+      base_lo: min_k.to_u8,
+      tbl_lo: pack_u8x16_from table min_k,
+      base_hi: 0u8,
+      tbl_hi: (0u64, 0u64),
+      mode: 1u8,
+      table,
+    }
+  if default == 0u8 and any_set and max_k - min_k < 32:
+    let hi_base = min_k + 16
+    return $AsciiLut {
+      base_lo: min_k.to_u8,
+      tbl_lo: pack_u8x16_from table min_k,
+      base_hi: hi_base.to_u8,
+      tbl_hi: pack_u8x16_from table hi_base,
+      mode: 2u8,
+      table,
+    }
+  return $AsciiLut {
+    base_lo: 0u8,
+    tbl_lo: (0u64, 0u64),
+    base_hi: 0u8,
+    tbl_hi: (0u64, 0u64),
+    mode: 0u8,
+    table,
+  }
+
+@[inline]
+pub func AsciiLut.at (lut: AsciiLut) -> (byte: U8): U8 =>
+  return lut.table.at byte.to_u32
+
+/// Translate 16 bytes through `lut` using 1 or 2 `i8x16.swizzle` instructions when possible.
+@[inline]
+pub func translate_u8x16 (lut: AsciiLut) -> (chunk: simd.U8x16): simd.U8x16 =>
+  if lut.mode == 1u8:
+    return simd.u8_swizzle lut.tbl_lo (simd.u8_sub chunk (simd.u8_splat lut.base_lo))
+  if lut.mode == 2u8:
+    let a = simd.u8_swizzle lut.tbl_lo (simd.u8_sub chunk (simd.u8_splat lut.base_lo))
+    let b = simd.u8_swizzle lut.tbl_hi (simd.u8_sub chunk (simd.u8_splat lut.base_hi))
+    return simd.u64_or a b
+  let (lo, hi) = chunk
+  let out_lo = 0u64
+  let out_hi = 0u64
+  for i in 0..8:
+    let shift = (i << 3).to_u64
+    let b0 = ((lo >> shift) & 0xffu64).to_u32
+    let b1 = ((hi >> shift) & 0xffu64).to_u32
+    out_lo := self | ((lut.table.at b0).to_u64 << shift)
+    out_hi := self | ((lut.table.at b1).to_u64 << shift)
+  return (out_lo, out_hi)
+
+/// Translate every byte in `buf` through `lut` into a new `Bytes` buffer.
+pub func translate_view (lut: AsciiLut) -> (buf: &[U8]): Bytes =>
+  let n = buf.length
+  let out = @array.fill n 0u8
+  if lut.mode != 0u8:
+    let blocks = n >> 4
+    for b in 0..blocks:
+      let off = b << 4
+      out := simd.store_u8x16 off (translate_u8x16 lut (simd.load_u8x16 off buf)) self
+    for i in (blocks << 4)..n:
+      out[i] := lut.table.at buf[i].to_u32
+    return out
+  for i in 0..n:
+    out[i] := lut.table.at buf[i].to_u32
+  return out
+
+/// Translate every byte in `buf` through `lut` and compact all nonzero results in one SIMD pass.
+pub func compact_translate_view (lut: AsciiLut) -> (buf: &[U8]): Bytes =>
+  let n = buf.length
+  let out = @array.fill (n + 16) 0u8
+  let pos = 0u32
+  if lut.mode != 0u8:
+    let zero = simd.u8_splat 0u8
+    let blocks = n >> 4
+    for b in 0..blocks:
+      let mapped = translate_u8x16 lut (simd.load_u8x16 (b << 4) buf)
+      let keep = simd.u8_bitmask (simd.u8_ne mapped zero)
+      if keep != 0:
+        let (packed, cnt) = compact_mask_u8x16 mapped keep
+        if pos + 16 <= out.length:
+          out := simd.store_u8x16 pos packed self
+          pos := self + cnt
+    for i in (blocks << 4)..n:
+      let v = lut.table.at buf[i].to_u32
+      if v != 0u8 and pos < out.length:
+        out[pos] := v
+        pos := self + 1
+    return Array.truncate out pos
+  for i in 0..n:
+    let v = lut.table.at buf[i].to_u32
+    if v != 0u8 and pos < out.length:
+      out[pos] := v
+      pos := self + 1
+  return Array.truncate out pos
+
+/// Fold every decimal `U32` line in `input` with a speculative SIMD 3-digit LF fast path
+/// (8 integers per 32-byte iteration) and automatic fallback to general LF/CRLF parsing.
+/// Returns `$Nothing` if any line is not a valid `U32`.
+@[inline]
+pub func fold_u32_lines (input: &[U8])
+  -> (init: own acc)
+  -> (step: own acc -> (U32 -> acc ! {| e})): Maybe acc ! {| e} =>
+    let state = init
+    let n = input.length
+    if n == 0:
+      return $Just state
+    let offset = 0u32
+    if n >= 32 and input[3] == 10u8:
+      let sub_mask = (0x0a30_3030_0a30_3030u64, 0x0a30_3030_0a30_3030u64)
+      let upper = (0x0009_0909_0009_0909u64, 0x0009_0909_0009_0909u64)
+      let shuf_d01 = (0xff0c_ff08_ff04_ff00u64, 0xff0d_ff09_ff05_ff01u64)
+      let shuf_d2 = (0xff0e_ff0a_ff06_ff02u64, 0xffff_ffff_ffff_ffffu64)
+      let weights = (0x0064_0064_0064_0064u64, 0x000a_000a_000a_000au64)
+      let pair_count = n >> 5
+      let failed_fast = false
+      for pair in 0..pair_count:
+        let off = pair << 5
+        let d0 = simd.u8_sub (simd.load_u8x16 off input) sub_mask
+        let d1 = simd.u8_sub (simd.load_u8x16 (off + 16) input) sub_mask
+        if simd.u64_any_true (simd.u64_or (simd.u8_gt d0 upper) (simd.u8_gt d1 upper)):
+          offset := off
+          failed_fast := true
+          break
+        let s0 = simd.i16_add (simd.i16_mul (simd.u8_swizzle d0 shuf_d01) weights) (simd.u8_swizzle d0 shuf_d2)
+        let (p0, _) = simd.i16_add s0 (simd.u64_shuffle (1, 0) s0 s0)
+        let s1 = simd.i16_add (simd.i16_mul (simd.u8_swizzle d1 shuf_d01) weights) (simd.u8_swizzle d1 shuf_d2)
+        let (p1, _) = simd.i16_add s1 (simd.u64_shuffle (1, 0) s1 s1)
+        use n0 <- step state (p0.to_u32 & 0xffff)
+        use n1 <- step n0 ((p0 >> 16u64).to_u32 & 0xffff)
+        use n2 <- step n1 ((p0 >> 32u64).to_u32 & 0xffff)
+        use n3 <- step n2 ((p0 >> 48u64).to_u32 & 0xffff)
+        use n4 <- step n3 (p1.to_u32 & 0xffff)
+        use n5 <- step n4 ((p1 >> 16u64).to_u32 & 0xffff)
+        use n6 <- step n5 ((p1 >> 32u64).to_u32 & 0xffff)
+        use n7 <- step n6 ((p1 >> 48u64).to_u32 & 0xffff)
+        state := n7
+      if not failed_fast:
+        offset := pair_count << 5
+    for line in lines (input.slice_clamped offset n):
+      let $Just v = parse_u32_view line else:
+        return $Nothing
+      use next <- step state v
+      state := next
+    return $Just state
+
+/// Elementwise in-place `dst[i] &= src[i]` over `min dst.length src.length` bytes using 16-byte SIMD.
+pub func and_into (dst: own Bytes) -> (src: &[U8]): Bytes =>
+  let n = min dst.length src.length
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let off = b << 4
+    let v = simd.u64_and (simd.load_u8x16 off dst) (simd.load_u8x16 off src)
+    dst := simd.store_u8x16 off v self
+  for i in (blocks << 4)..n:
+    dst[i] := dst[i] & src[i]
+  return dst
+
+/// Elementwise in-place `dst[i] |= src[i]` over `min dst.length src.length` bytes using 16-byte SIMD.
+pub func or_into (dst: own Bytes) -> (src: &[U8]): Bytes =>
+  let n = min dst.length src.length
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let off = b << 4
+    let v = simd.u64_or (simd.load_u8x16 off dst) (simd.load_u8x16 off src)
+    dst := simd.store_u8x16 off v self
+  for i in (blocks << 4)..n:
+    dst[i] := dst[i] | src[i]
+  return dst
+
+/// Elementwise in-place `dst[i] ^= src[i]` over `min dst.length src.length` bytes using 16-byte SIMD.
+pub func xor_into (dst: own Bytes) -> (src: &[U8]): Bytes =>
+  let n = min dst.length src.length
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let off = b << 4
+    let v = simd.u64_xor (simd.load_u8x16 off dst) (simd.load_u8x16 off src)
+    dst := simd.store_u8x16 off v self
+  for i in (blocks << 4)..n:
+    dst[i] := dst[i] ^ src[i]
+  return dst
+
+/// Elementwise in-place `dst[i] &= src[i]`; returns `(dst, true)` iff every intersected byte stays nonzero.
+pub func intersect_nonzero (dst: own Bytes) -> (src: &[U8]): (Bytes, Bool) =>
+  let n = min dst.length src.length
+  let zero = simd.u8_splat 0u8
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let off = b << 4
+    let v = simd.u64_and (simd.load_u8x16 off dst) (simd.load_u8x16 off src)
+    if simd.u64_any_true (simd.u8_eq v zero):
+      return (dst, false)
+    dst := simd.store_u8x16 off v self
+  for i in (blocks << 4)..n:
+    let v = dst[i] & src[i]
+    if v == 0u8:
+      return (dst, false)
+    dst[i] := v
+  return (dst, true)
+
+/// Elementwise in-place `dst[i] |= (src[i] << 1)` using 16-byte SIMD.
+pub func shift1_or_into (dst: own Bytes) -> (src: &[U8]): Bytes =>
+  let n = min dst.length src.length
+  let blocks = n >> 4
+  for b in 0..blocks:
+    let off = b << 4
+    let s = simd.load_u8x16 off src
+    let d = simd.load_u8x16 off dst
+    dst := simd.store_u8x16 off (simd.u64_or (simd.u8_add s s) d) self
+  for i in (blocks << 4)..n:
+    dst[i] := (src[i] + src[i]) | dst[i]
+  return dst
+
+/// Count total set bits in `a[i] & b[i] & c[i]` over `min(a, b, c)` bytes using 16-byte SIMD popcnt.
+pub func popcnt_and3_view (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]): U32 =>
+  let n = min a.length (min b.length c.length)
+  let blocks = n >> 4
+  let total = 0u32
+  for blk in 0..blocks:
+    let off = blk << 4
+    let hits = simd.u64_and (simd.load_u8x16 off a) (simd.u64_and (simd.load_u8x16 off b) (simd.load_u8x16 off c))
+    if simd.u64_any_true hits:
+      let (lo, hi) = hits
+      total := self + lo.count_ones + hi.count_ones
+  for i in (blocks << 4)..n:
+    total := self + (a[i] & b[i] & c[i]).count_ones
   return total

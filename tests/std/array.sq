@@ -138,6 +138,41 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
   use test.is_nothing "find > 99" (array.find (func v => v > 99) xs)
   use test.eq "position 40" ($Just 3) (array.position (func v => v == 40) xs)
   use test.is_nothing "position missing" (array.position (func v => v == 99) xs)
+
+  // chunks and windows zero-alloc cursors
+  let chunk_sum = 0u32
+  let chunk_cnt = 0u32
+  for ch in array.chunks 2 (&xs[0..xs.length]):
+    chunk_cnt := self + 1
+    chunk_sum := self + ch.length
+  use test.eq "chunks count" 3 chunk_cnt
+  use test.eq "chunks total len" 5 chunk_sum
+
+  let win_sum = 0u32
+  let win_cnt = 0u32
+  for w in array.windows 3 (&xs[0..xs.length]):
+    win_cnt := self + 1
+    if w.length == 3:
+      win_sum := self + w[0] + w[2]
+  use test.eq "windows count" 3 win_cnt
+  use test.eq "windows sum" (10 + 30 + 20 + 40 + 30 + 50) win_sum
+
+  // SIMD top3_indices and bottom3_nonzero_indices
+  let hist = @array.fill 24 0u32
+  hist[2] := 5
+  hist[5] := 12
+  hist[11] := 12
+  hist[17] := 3
+  hist[20] := 9
+  hist[22] := 1
+  let (t1, t2, t3) = array.top3_indices (&hist[0..hist.length])
+  use test.eq "top3_indices 1" 5u32 t1
+  use test.eq "top3_indices 2" 11u32 t2
+  use test.eq "top3_indices 3" 20u32 t3
+  let (b1, b2, b3) = array.bottom3_nonzero_indices (&hist[0..hist.length])
+  use test.eq "bottom3_nonzero_indices 1" 22u32 b1
+  use test.eq "bottom3_nonzero_indices 2" 17u32 b2
+  use test.eq "bottom3_nonzero_indices 3" 2u32 b3
   return ()
 
 io test_view_and_proofs (): test.Report => test.run view_and_proof_checks

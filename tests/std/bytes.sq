@@ -189,6 +189,51 @@ func byte_view_checks (): Unit ! { test.Test } =>
   for i in 0..big_v.length:
     sum_v := self + big_v[i].to_u64
   use test.eq "simd loop u8 sum view" 6783u64 sum_v
+
+  // Bitmask-buffered lines over > 32 bytes (4-byte lines, CRLF, empty lines, no trailing LF)
+  let many_lines = b"101\n202\n303\n404\n505\n606\n707\n808\n909\r\n111"
+  let line_cnt = 0u32
+  let line_sum = 0u32
+  for line in bytes.lines (&many_lines[0..many_lines.length]):
+    line_cnt := self + 1
+    if let $Just v = bytes.parse_u32_view line:
+      line_sum := self + v
+  use test.eq "simd lines count" 10 line_cnt
+  use test.eq "simd lines sum" 4656 line_sum
+
+  // #run AsciiLut + translate_view + compact_translate_view
+  let color_lut = #run (bytes.ascii_lut #[('r', 1u8), ('o', 2u8), ('y', 3u8), ('g', 4u8), ('b', 5u8), ('v', 6u8)] 0u8)
+  use test.eq "ascii_lut mode dual swizzle" 2u8 color_lut.mode
+  let color_src = b"roygbv\nroygbv\nroygbv\nroygbv"
+  let translated = bytes.translate_view color_lut (&color_src[0..color_src.length])
+  use test.eq "translate_view len" 27 translated.length
+  use test.eq "translate_view [0]" 1u8 (translated.at 0)
+  use test.eq "translate_view [6] nl->0" 0u8 (translated.at 6)
+  use test.eq "translate_view [26]" 6u8 (translated.at 26)
+  let compacted_colors = bytes.compact_translate_view color_lut (&color_src[0..color_src.length])
+  use test.eq "compact_translate_view len" 24 compacted_colors.length
+  use test.eq "compact_translate_view [5]" 6u8 (compacted_colors.at 5)
+  use test.eq "compact_translate_view [6]" 1u8 (compacted_colors.at 6)
+  use test.eq "compact_translate_view [23]" 6u8 (compacted_colors.at 23)
+
+  // fold_u32_lines (SIMD 3-digit LF fast path + CRLF/tail fallback)
+  let ids_buf = b"100\n200\n300\n400\n500\n600\n700\n800\n900\n12\n"
+  let folded = bytes.fold_u32_lines (&ids_buf[0..ids_buf.length]) 0u32 (func acc -> v => acc + v)
+  use test.eq "fold_u32_lines sum" ($Just 4512u32) folded
+
+  // SIMD slice bitwise / shift / intersect_nonzero / popcnt_and3_view
+  let a = @array.fill 20 0x3cu8
+  let b = @array.fill 20 0x0fu8
+  let c = @array.fill 20 0x05u8
+  let (inter, ok_nz) = bytes.intersect_nonzero (@copy a) (&b[0..b.length])
+  use test.holds "intersect_nonzero true" ok_nz
+  use test.eq "intersect_nonzero val" 0x0cu8 (inter.at 19)
+  let zero_b = @array.fill 20 0xc0u8
+  let (_, ok_z) = bytes.intersect_nonzero (@copy a) (&zero_b[0..zero_b.length])
+  use test.holds_not "intersect_nonzero false" ok_z
+  let shifted = bytes.shift1_or_into (@copy c) (&b[0..b.length])
+  use test.eq "shift1_or_into" 0x1fu8 (shifted.at 18)
+  use test.eq "popcnt_and3_view" 20 (bytes.popcnt_and3_view (&a[0..20]) (&b[0..20]) (&c[0..20]))
   return ()
 
 io test_index_of_byte_view (): test.Report => test.run byte_view_checks

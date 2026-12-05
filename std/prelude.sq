@@ -609,6 +609,8 @@ pub const U8.bit_and = @u8.bit_and
 pub const U8.bit_or = @u8.bit_or
 pub const U8.bit_xor = @u8.bit_xor
 pub const U8.bit_not = @u8.bit_not
+@[inline]
+pub func U8.count_ones (value: U8): U32 => @u32.popcnt (@u8.to_u32 value)
 pub const U8.shl = @u8.shl
 pub const U8.shr = @u8.shr
 pub const U8.abs = @u8.abs

@@ -1,3 +1,5 @@
+import * as simd from "./simd"
+
 pub func generate count -> generator => @array.generate count generator
 
 /// Return up to `count` successive values, starting with `seed`.
@@ -230,3 +232,157 @@ pub func position predicate -> values : Maybe U32 =>
     if matched:
       return $Just index
   return $Nothing
+
+// Zero-allocation chunked and sliding-window cursors over borrowed views.
+pub type Chunks a is data = $Chunks { values: &[a], size: U32, index: U32 }
+
+@[inline]
+pub func chunks (size: U32) -> (values: &[a]): Chunks a =>
+  return $Chunks { values, size, index: 0 }
+
+@[inline]
+pub func Chunks.iter (cursor: Chunks a): Chunks a => cursor
+
+@[inline]
+pub func Chunks.next (cursor: Chunks a): Maybe (&[a], Chunks a) =>
+  if cursor.size == 0 or cursor.index >= cursor.values.length:
+    return $Nothing
+  let rem = cursor.values.length - cursor.index
+  let end = if rem <= cursor.size then cursor.values.length else cursor.index + cursor.size
+  let view = cursor.values.slice_clamped cursor.index end
+  return $Just (view, $Chunks { values: cursor.values, size: cursor.size, index: end })
+
+pub type Windows a is data = $Windows { values: &[a], size: U32, index: U32 }
+
+@[inline]
+pub func windows (size: U32) -> (values: &[a]): Windows a =>
+  return $Windows { values, size, index: 0 }
+
+@[inline]
+pub func Windows.iter (cursor: Windows a): Windows a => cursor
+
+@[inline]
+pub func Windows.next (cursor: Windows a): Maybe (&[a], Windows a) =>
+  if cursor.size == 0 or cursor.size > cursor.values.length:
+    return $Nothing
+  if cursor.index > cursor.values.length - cursor.size:
+    return $Nothing
+  let end = cursor.index + cursor.size
+  let view = cursor.values.slice_clamped cursor.index end
+  return $Just (view, $Windows { values: cursor.values, size: cursor.size, index: cursor.index + 1 })
+
+/// Return the indices `(i1, i2, i3)` of the 3 largest `U32` counts (breaking ties toward smaller indices)
+/// using an 8-wide SIMD threshold skip filter.
+pub func top3_indices (counts: &[U32]): (U32, U32, U32) =>
+  let n = counts.length
+  let c1 = 0u32
+  let c2 = 0u32
+  let c3 = 0u32
+  let id1 = 0u32
+  let id2 = 0u32
+  let id3 = 0u32
+  let groups = n >> 3
+  for group in 0..groups:
+    let base = group << 3
+    let a = simd.load base counts
+    let b = simd.load (base + 4) counts
+    if simd.any_true (simd.u32_gt (simd.u32_max a b) (simd.u32_splat c3)):
+      for id in base..(base + 8):
+        let v = counts[id]
+        if v > c3:
+          if v > c1:
+            c3 := c2
+            id3 := id2
+            c2 := c1
+            id2 := id1
+            c1 := v
+            id1 := id
+          else:
+            if v > c2:
+              c3 := c2
+              id3 := id2
+              c2 := v
+              id2 := id
+            else:
+              c3 := v
+              id3 := id
+  for id in (groups << 3)..n:
+    let v = counts[id]
+    if v > c3:
+      if v > c1:
+        c3 := c2
+        id3 := id2
+        c2 := c1
+        id2 := id1
+        c1 := v
+        id1 := id
+      else:
+        if v > c2:
+          c3 := c2
+          id3 := id2
+          c2 := v
+          id2 := id
+        else:
+          c3 := v
+          id3 := id
+  return (id1, id2, id3)
+
+/// Return the indices `(i1, i2, i3)` of the 3 smallest nonzero `U32` counts (breaking ties toward smaller indices)
+/// using an 8-wide SIMD threshold skip filter.
+pub func bottom3_nonzero_indices (counts: &[U32]): (U32, U32, U32) =>
+  let n = counts.length
+  let c1 = 0xffff_ffffu32
+  let c2 = 0xffff_ffffu32
+  let c3 = 0xffff_ffffu32
+  let id1 = 0u32
+  let id2 = 0u32
+  let id3 = 0u32
+  let ones = simd.u32_splat 1u32
+  let groups = n >> 3
+  for group in 0..groups:
+    let base = group << 3
+    let a = simd.load base counts
+    let b = simd.load (base + 4) counts
+    let lowest = simd.u32_min (simd.u32_sub a ones) (simd.u32_sub b ones)
+    if simd.any_true (simd.u32_lt lowest (simd.u32_splat (c3 - 1))):
+      for id in base..(base + 8):
+        let v = counts[id]
+        if v != 0 and v < c3:
+          if v < c1:
+            c3 := c2
+            id3 := id2
+            c2 := c1
+            id2 := id1
+            c1 := v
+            id1 := id
+          else:
+            if v < c2:
+              c3 := c2
+              id3 := id2
+              c2 := v
+              id2 := id
+            else:
+              c3 := v
+              id3 := id
+          if c3 == 1:
+            return (id1, id2, id3)
+  for id in (groups << 3)..n:
+    let v = counts[id]
+    if v != 0 and v < c3:
+      if v < c1:
+        c3 := c2
+        id3 := id2
+        c2 := c1
+        id2 := id1
+        c1 := v
+        id1 := id
+      else:
+        if v < c2:
+          c3 := c2
+          id3 := id2
+          c2 := v
+          id2 := id
+        else:
+          c3 := v
+          id3 := id
+  return (id1, id2, id3)
