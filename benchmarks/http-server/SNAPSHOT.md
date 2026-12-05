@@ -1788,6 +1788,45 @@ on shutdown.
 
 [Paired timings, file-page snapshots, and hook source](startup-page-reclaim-results.json)
 
+#### Moving the cold stack lookup out of the request path
+
+The native stack check keeps each thread's usable stack range in
+thread-local storage. The cached path shared a function with Linux
+thread attribute discovery and paid for that function's stack frame on
+every call. The C emitter experiment moved the discovery into a cold
+helper and retained the range, budget, and trap checks.
+
+The route replay measured **2.4% less to 0.5% more** paired CPU across
+the original small and mixed paths and the alias holdout. The
+absolute change was **under 1 ns per lookup**. Across nine rounds on
+each original server plan and placement, paired server CPU ranged
+from **1.5% lower to 2.1% higher** against the freshly linked control.
+Paired p99 rose **1.4–16.7%**. The original stack helper remains in use.
+
+The best tested Squid build used **0.5–5.5% more CPU** than the
+strongest matched Rust across the six comparisons. Squid led on
+throughput in three and median p99 in four. Its lowest peak RSS tied
+in one comparison and was **8–16 KiB** higher in the other five.
+Squid led the measured stock servers on all four metrics in this
+repeat.
+
+Splitting the helper is a local backend change with a measured
+sub-nanosecond effect at this call site. A broader AOT change could
+generate a smaller entry function for a proven read-only call graph,
+passing only the stack limit and borrowed spans used by the graph.
+It would need to preserve the same stack and memory checks across
+calls. The earlier CPU profile put **71–76%** of request CPU in the
+kernel, so entry-code savings alone have limited reach on these
+server plans.
+[CPU profile](#keeping-the-accepted-sockets-pacing-cap-in-the-transport)
+
+All **23,220,000** scored response statuses and body lengths,
+**47,160** route checks, and **153,626** address and data checks
+matched their witnesses. The candidate also passed the full,
+conditional, ordered, and graceful-shutdown response checks.
+
+[Emitter patch, replay, server timings, and witnesses](stack-floor-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
