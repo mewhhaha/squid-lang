@@ -53,8 +53,8 @@ fn lex_line(line: &str) -> Vec<Token> {
             });
             break;
         }
-        // Byte string literal b"..."
-        if b == b'b' && i + 1 < n && bytes[i + 1] == b'"' {
+        // Byte strings and string patterns keep the prefix attached.
+        if matches!(b, b'b' | b's') && i + 1 < n && bytes[i + 1] == b'"' {
             let start = i;
             i += 2;
             while i < n {
@@ -2858,6 +2858,12 @@ pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::format_source;
+
+    #[test]
+    fn keeps_string_pattern_prefix_attached() {
+        let source = "func operand value => case value of\n  s\"*{n}\" => n\n  _ => \"\"\n";
+        assert_eq!(format_source(source), source);
+    }
 
     #[test]
     fn places_attributes_above_declarations() {

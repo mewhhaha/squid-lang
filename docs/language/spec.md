@@ -680,6 +680,12 @@ RegionExpr = "region" ":" Suite
 
 - `case` must be exhaustive; guards do not contribute to coverage. Value `case`
   arms must be expressions of the same type; statement `case` arms may be suites.
+- In a single-input `String` case, an arm can use a template pattern such as
+  `s"*{operand}"` or `s"{left}->{right}"`. The pattern matches the whole
+  string, and each capture binds a `String`. Literal separators between
+  captures match at their first occurrence. Captures may be empty. Write
+  `{{` or `}}` to match a literal brace. Each template occupies its own arm
+  and goes before an ordinary fallback arm.
 - `fork x:` creates an inner lexical shadow of one or more linear locals at
   `O(edits)` cost (Section 9.4).
 - `region:` (contextual keyword; `region` remains a valid identifier/field name

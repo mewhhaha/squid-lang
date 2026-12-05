@@ -1,0 +1,55 @@
+// Runtime matcher for s"..." patterns. The parser supplies the literal text
+// before, between, and after the captures.
+
+import { index_of_byte_view } from "./bytes"
+
+func matches_at (source: &[U8]) -> (literal: &[U8]) -> (start: U32): Bool =>
+  if start > source.length or literal.length > source.length - start:
+    return false
+  for i in 0..literal.length:
+    let pos = start + i
+    if pos >= source.length or source[pos] != literal[i]:
+      return false
+  return true
+
+func find_in (source: &[U8]) -> (literal: &[U8]) -> (start: U32) -> (end: U32): Maybe U32 =>
+  if literal.length == 0 or start > end or literal.length > end - start:
+    return $Nothing
+  let limit = end - literal.length + 1
+  let pos = start
+  for ever:
+    let $Some hit = index_of_byte_view literal[0] pos limit source else:
+      return $Nothing
+    if matches_at source literal hit:
+      return $Some hit
+    pos := hit + 1
+
+pub func match_segments (value: String) -> (segments: #[String]): Maybe #[String] =>
+  if segments.length < 2:
+    return $Nothing
+  let source = value.as_bytes
+  let suffix_index = segments.length - 1
+  let prefix = segments[0].as_bytes
+  let suffix = segments[suffix_index].as_bytes
+  if suffix.length > source.length:
+    return $Nothing
+  let end = source.length - suffix.length
+  if prefix.length > end or not (matches_at source prefix 0) or not (matches_at source suffix end):
+    return $Nothing
+
+  let start = prefix.length
+  let captures: #[String] = #[]
+  for i in 1..suffix_index:
+    if i >= segments.length:
+      return $Nothing
+    let delimiter = segments[i].as_bytes
+    let $Some hit = find_in source delimiter start end else:
+      return $Nothing
+    let $Some matched = String.slice_bytes value start hit else:
+      return $Nothing
+    captures := @storage.push self matched
+    start := hit + delimiter.length
+
+  let $Some matched = String.slice_bytes value start end else:
+    return $Nothing
+  return $Some (@storage.push captures matched)

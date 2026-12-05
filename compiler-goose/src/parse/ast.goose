@@ -142,6 +142,9 @@ let code_private_marker: Code = 15;
 let code_GPU_FRONTEND_SYNTAX_ERROR: Code = 16;
 let code_function_return_required: Code = 17;
 let code_spark_generator: Code = 18;
+let code_string_pattern: Code = 19;
+let code_string_pattern_arm: Code = 20;
+let code_string_pattern_fallback: Code = 21;
 
 struct Node { tag: Tag = 0, a: u32 = 0, b: u32 = 0, c: u32 = 0 }
 // Integer literal and integer pattern payloads contain a split u64 magnitude.
@@ -160,6 +163,9 @@ struct Diagnostic {
 fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_GPU_FRONTEND_SYNTAX_ERROR { return "This syntax is not allowed in this position"; }
  if value.code == code_expected_token { return "Expected a syntax token"; }
+ if value.code == code_string_pattern { return "Invalid string pattern. Use named captures separated by literal text, and double literal braces"; }
+ if value.code == code_string_pattern_arm { return "A string pattern must be the sole pattern of a single-input case arm"; }
+ if value.code == code_string_pattern_fallback { return "A string pattern case needs an ordinary fallback arm"; }
  if value.code == code_spark_generator { return "A spark requires one unguarded generator: @spark #[result | pattern <- source]"; }
  if value.code == code_expected_expression { return "Expected an expression"; }
  if value.code == code_function_return_required { return "A function body requires return or a do block with explicit returns"; }
@@ -576,6 +582,7 @@ fn import_binding(tree: const Tree&, id: Id) -> ImportBinding { let n=node(tree,
 fn code_name(code: Code) -> const u8[:] {
  if code==code_expected_token { return "expected_token"; }
  if code==code_spark_generator { return "spark_generator"; }
+ if code==code_string_pattern || code==code_string_pattern_arm || code==code_string_pattern_fallback { return "syntax_error"; }
  if code==code_expected_expression { return "expected_expression"; }
  if code==code_expected_type { return "expected_type"; }
  if code==code_expected_pattern { return "expected_pattern"; }

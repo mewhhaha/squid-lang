@@ -1,0 +1,53 @@
+import * as test from "std/test"
+
+func classify (word: String): String =>
+  case word of
+    "oct" => "octal"
+    s"*{operand}" => operand.copy
+    s"{left}->{right}" if left == "a" => right.copy
+    "b->c" => "literal fallback"
+    _ => "no match"
+
+func wrapped (word: String): Maybe String =>
+  case word of
+    s"é{{{first}:{second}}}☃" => $Some (first.concat second)
+    _ => $Nothing
+
+func literal_braces (word: String): Bool =>
+  case word of
+    s"{{}}" => true
+    _ => false
+
+func match_once (read: Unit -> String): String =>
+  case read () of
+    s"*{operand}" => operand.copy
+    s"/{operand}" => operand.copy
+    _ => "no match"
+
+func operand_length (word: String): U32 =>
+  let length = 0u32
+  case word of
+    s"*{operand}" => do:
+      length := operand.length
+    _ => do:
+      length := 9
+  return length
+
+@[test.suite]
+test "string patterns capture in arm order":
+  use test.eq "ordinary arm first" "octal" (classify "oct")
+  use test.eq "prefix capture preserves the whole remainder" "a->b" (classify "*a->b")
+  use test.eq "empty capture" "" (classify "*")
+  use test.eq "first separator" "b->c" (classify "a->b->c")
+  use test.eq "failed guard resumes the case" "literal fallback" (classify "b->c")
+  use test.eq "unmatched string" "no match" (classify "abc")
+  use test.eq "success after a failed template" "4" (match_once (func () => "/4"))
+  use test.eq "statement case rebinds in the captured arm" 4 (operand_length "*abcd")
+  use test.eq "statement case rebinds in the fallback arm" 9 (operand_length "abcd")
+
+@[test.suite]
+test "string patterns anchor Unicode literals and escape braces":
+  use test.eq "captured UTF-8" ($Some "海雪") (wrapped "é{海:雪}☃")
+  use test.is_nothing "leading text" (wrapped "!é{海:雪}☃")
+  use test.is_nothing "trailing text" (wrapped "é{海:雪}☃!")
+  use test.holds "literal braces" (literal_braces "{}")

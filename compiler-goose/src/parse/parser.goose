@@ -26,6 +26,7 @@ struct Parser {
  depth: i64=0, declaration_origin: Span=Span {}, collection_names: u32=0,
  short_keys: u64[256]=[0;256], short_symbols: u32[256]=[0;256],
  block_returns: bool=false, use_adapter: Symbol=0,
+ string_matcher: Symbol=0, string_matcher_point: u32=0,
  test_count: u32=0, test_line: u32=1, test_line_offset: u32=0,
  failure: Error=squid_error::Error.none
 }
@@ -509,6 +510,9 @@ let c_expected_type=squid_parse_ast::code_expected_type;
 let c_expected_pattern=squid_parse_ast::code_expected_pattern;
 let c_unexpected_token=squid_parse_ast::code_unexpected_token;
 let c_invalid_literal=squid_parse_ast::code_invalid_literal;
+let c_string_pattern=squid_parse_ast::code_string_pattern;
+let c_string_pattern_arm=squid_parse_ast::code_string_pattern_arm;
+let c_string_pattern_fallback=squid_parse_ast::code_string_pattern_fallback;
 let c_nesting_limit=squid_parse_ast::code_nesting_limit;
 let c_table_limit=squid_parse_ast::code_table_limit;
 let c_private_marker=squid_parse_ast::code_private_marker;
@@ -2326,26 +2330,207 @@ recursive fn pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> I
  let __cleanup_result_77_0: Id = fail(p,source,tokens,c_expected_pattern); { p.depth--; } return __cleanup_result_77_0;
  { p.depth--; } }
 fn pattern_row(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let start=current(p,source,tokens).start; var values=ScratchIdBuffer {};  values.push(pattern(p,source,tokens)); while p.failure==squid_error::Error.none&&eat(p,source,tokens,t_comma) { values.push(pattern(p,source,tokens)); } let __cleanup_result_73_0: Id = list_node(p,source,tokens,a_pattern_row,values.items,start); values.deinit(); return __cleanup_result_73_0;  values.deinit(); }
+fn string_pattern_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ let current_=current(p,source,tokens);
+ return current_.tag==t_identifier && text(p,source,current_)=="s" &&
+  peek(p,tokens,1)==t_string && current_.end==tokens[p.index+1].start;
+}
+
+fn capture_initial(ch: u8) -> bool { return (ch>='a' && ch<='z') || ch=='_'; }
+fn capture_continue(ch: u8) -> bool {
+ return capture_initial(ch) || (ch>='A' && ch<='Z') || (ch>='0' && ch<='9');
+}
+fn string_pattern_error(p: Parser&,token: Token,code: squid_parse_ast::Code) {
+ if p.failure!=squid_error::Error.none { return; }
+ p.tree.diagnostics.push(squid_parse_ast::Diagnostic {code:code,start:token.start,end:token.end, ..});
+ p.failure=squid_error::Error.syntax;
+}
+
+fn string_pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,Id {
+ let prefix=advance(p,source,tokens);
+ let quoted=expect(p,source,tokens,t_string);
+ let raw=text(p,source,quoted);
+ var captures=ScratchIdBuffer {};
+ var pieces=ScratchIdBuffer {};
+ var literal=Scratchu8Buffer {};
+ var i:i64=1;
+ let end=raw.len-1;
+ while i<end && p.failure==squid_error::Error.none {
+  let ch=raw[i];
+  i++;
+  if ch=='\\' {
+   if i>=end { string_pattern_error(p,quoted,c_string_pattern); break; }
+   let escaped=raw[i];
+   i++;
+   match escaped {
+    'n'=>{literal.push('\n');},
+    'r'=>{literal.push('\r');},
+    't'=>{literal.push('\t');},
+    '"','\\'=>{literal.push(escaped);},
+    _=>{string_pattern_error(p,quoted,c_string_pattern);},
+   }
+  } else if ch!='{' && ch!='}' {
+   literal.push(ch);
+  } else if i<end && raw[i]==ch {
+   literal.push(ch);
+   i++;
+  } else {
+   if ch=='}' || i>=end || !capture_initial(raw[i]) || (captures.len!=0 && literal.len==0) {
+    string_pattern_error(p,quoted,c_string_pattern); break;
+   }
+   let start=i;
+   while i<end && capture_continue(raw[i]) { i++; }
+   let name=raw[start..i];
+   if i>=end || raw[i]!='}' || squid_parse_token::keyword(name)!=t_identifier {
+    string_pattern_error(p,quoted,c_string_pattern); break;
+   }
+   let symbol=intern(p,source,tokens,name);
+   let capture=add(p,source,tokens,a_pattern_name,symbol,0,0,quoted.start+(start as u32));
+   p.tree.spans.items[capture].end=quoted.start+(i as u32);
+   captures.push(capture);
+   let part=intern(p,source,tokens,literal.items);
+   pieces.push(add(p,source,tokens,a_string,part,0,0,prefix.start));
+   literal.clear();
+   i++;
+  }
+ }
+ var pattern_:Id=0;
+ var segments:Id=0;
+ if p.failure==squid_error::Error.none {
+  let tail=intern(p,source,tokens,literal.items);
+  if captures.len==0 {
+   pattern_=add(p,source,tokens,a_pattern_string,tail,0,0,prefix.start);
+  } else {
+   pieces.push(add(p,source,tokens,a_string,tail,0,0,prefix.start));
+   let names=list_node(p,source,tokens,a_pattern_array,captures.items,prefix.start);
+   pattern_=add(p,source,tokens,a_pattern_constructor,intern(p,source,tokens,"Some"),names,0,prefix.start);
+   segments=list_node(p,source,tokens,a_array,pieces.items,prefix.start);
+  }
+ }
+ captures.deinit();
+ pieces.deinit();
+ literal.deinit();
+ return pattern_,segments;
+}
+
+fn make_case(p: Parser&,source: const u8[:],tokens: const Token[:],values: const Id[:],arms: const Id[:],start: u32) -> Id {
+ let inputs=list(p,source,tokens,values);
+ let cases=list(p,source,tokens,arms);
+ return add(p,source,tokens,a_case_expr,extra(p,source,tokens,[inputs.start,inputs.len]),cases.start,cases.len,start);
+}
+
+fn make_case_arm(p: Parser&,source: const u8[:],tokens: const Token[:],pattern_: Id,body: Id,start: u32) -> Id {
+ let row=list_node(p,source,tokens,a_pattern_row,[pattern_],start);
+ let range=list(p,source,tokens,[row]);
+ return add(p,source,tokens,a_case_arm,range.start,range.len,extra(p,source,tokens,[0 as Id,body]),start);
+}
+
+// Lower templates into ordinary matches of the library matcher's Maybe result.
+// The outer name arm evaluates the original scrutinee exactly once.
+fn lower_string_case(p: Parser&,source: const u8[:],tokens: const Token[:],value: Id,arms: const Id[:],templates: const Id[:],start: u32) -> Id {
+ let temp=collection_name(p,source,tokens,start);
+ let input=add(p,source,tokens,a_name,temp,0,0,start);
+ let wildcard=add(p,source,tokens,a_pattern_name,intern(p,source,tokens,"_"),0,0,start);
+ var fallback:Id=0;
+ var end=arms.len;
+ while end!=0 && p.failure==squid_error::Error.none {
+  let last=end-1;
+  let point=p.tree.span(arms[last]).start;
+  if templates[last]!=0 {
+   if fallback==0 {
+    let span=p.tree.span(arms[last]);
+    string_pattern_error(p,Token {t_string,span.start,span.end},c_string_pattern_fallback);
+    return 0;
+   }
+   if p.string_matcher==0 {
+    p.string_matcher=intern(p,source,tokens,"$string_pattern_match");
+    p.string_matcher_point=point;
+   }
+   let matcher=add(p,source,tokens,a_name,p.string_matcher,0,0,point);
+   let subject=add(p,source,tokens,a_apply,matcher,input,0,point);
+   let result=add(p,source,tokens,a_apply,subject,templates[last],0,point);
+   let otherwise=make_case_arm(p,source,tokens,wildcard,fallback,point);
+   fallback=make_case(p,source,tokens,[result],[arms[last],otherwise],point);
+   end=last;
+  } else {
+   var first=last;
+   while first>0 && templates[first-1]==0 { first--; }
+   if fallback==0 {
+    fallback=make_case(p,source,tokens,[input],arms[first..end],point);
+   } else {
+    var group=ScratchIdBuffer {};
+    group.append(arms[first..end]);
+    group.push(make_case_arm(p,source,tokens,wildcard,fallback,point));
+    fallback=make_case(p,source,tokens,[input],group.items,point);
+    group.deinit();
+   }
+   end=first;
+  }
+ }
+ let local=add(p,source,tokens,a_pattern_name,temp,0,0,start);
+ let arm=make_case_arm(p,source,tokens,local,fallback,start);
+ return make_case(p,source,tokens,[value],[arm],start);
+}
+
 recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
- let start=expect(p,source,tokens,t_kw_case).start; var values=ScratchIdBuffer {};
- values.push(expression(p,source,tokens)); while p.failure==squid_error::Error.none&&eat(p,source,tokens,t_comma) { values.push(expression(p,source,tokens)); }
- expect(p,source,tokens,t_kw_of); expect(p,source,tokens,t_newline); expect(p,source,tokens,t_indent); newlines(p,source,tokens); var arms=ScratchIdBuffer {};
- while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_dedent)&&!at(p,source,tokens,t_eof) {
+ let start=expect(p,source,tokens,t_kw_case).start;
+ var values=ScratchIdBuffer {};
+ values.push(expression(p,source,tokens));
+ while p.failure==squid_error::Error.none && eat(p,source,tokens,t_comma) { values.push(expression(p,source,tokens)); }
+ expect(p,source,tokens,t_kw_of); expect(p,source,tokens,t_newline); expect(p,source,tokens,t_indent);
+ newlines(p,source,tokens);
+ var arms=ScratchIdBuffer {};
+ var templates=ScratchIdBuffer {};
+ while p.failure==squid_error::Error.none && !at(p,source,tokens,t_dedent) && !at(p,source,tokens,t_eof) {
   let point=current(p,source,tokens).start;
-  var rows=ScratchIdBuffer {};  rows.push(pattern_row(p,source,tokens)); while p.failure==squid_error::Error.none&&eat(p,source,tokens,t_pipe) { rows.push(pattern_row(p,source,tokens)); } var guard_: Id=0; if eat(p,source,tokens,t_kw_if) { guard_=expression(p,source,tokens); }
-  expect(p,source,tokens,t_fat_arrow); var body: Id=0;
-  if at(p,source,tokens,t_newline)&&peek(p,tokens,1)==t_indent {
+  var rows=ScratchIdBuffer {};
+  var template:Id=0;
+  if string_pattern_ahead(p,source,tokens) {
+   let pattern_,segments=string_pattern(p,source,tokens);
+   template=segments;
+   if values.len!=1 || at(p,source,tokens,t_comma) || at(p,source,tokens,t_pipe) {
+    let _=fail(p,source,tokens,c_string_pattern_arm);
+   }
+   rows.push(list_node(p,source,tokens,a_pattern_row,[pattern_],point));
+  } else {
+   rows.push(pattern_row(p,source,tokens));
+   while p.failure==squid_error::Error.none && eat(p,source,tokens,t_pipe) {
+    if string_pattern_ahead(p,source,tokens) { let _=fail(p,source,tokens,c_string_pattern_arm); break; }
+    rows.push(pattern_row(p,source,tokens));
+   }
+  }
+  var guard_:Id=0;
+  if eat(p,source,tokens,t_kw_if) { guard_=expression(p,source,tokens); }
+  expect(p,source,tokens,t_fat_arrow);
+  var body:Id=0;
+  if at(p,source,tokens,t_newline) && peek(p,tokens,1)==t_indent {
    let parsed_arm,ignored=suite_body(p,source,tokens,true,false);
    body=parsed_arm;
-  } else {
-   body=expression(p,source,tokens);
-  }
-  let range=list(p,source,tokens,rows.items); arms.push(add(p,source,tokens,a_case_arm,range.start,range.len,extra(p,source,tokens,[guard_,body]),point));
+  } else { body=expression(p,source,tokens); }
+  let range=list(p,source,tokens,rows.items);
+  arms.push(add(p,source,tokens,a_case_arm,range.start,range.len,extra(p,source,tokens,[guard_,body]),point));
   rows.deinit();
-  if p.failure!=squid_error::Error.none { let __cleanup_result_76_0: Id = 0; arms.deinit(); values.deinit(); return __cleanup_result_76_0; } if !at(p,source,tokens,t_newline)&&!at(p,source,tokens,t_dedent) { let __cleanup_result_77_0: Id = fail(p,source,tokens,c_expected_token); arms.deinit(); values.deinit(); return __cleanup_result_77_0; } newlines(p,source,tokens);
+  if p.failure!=squid_error::Error.none { break; }
+  if template!=0 && templates.len==0 { templates.resize(arms.len-1,0); }
+  if template!=0 || templates.len!=0 { templates.push(template); }
+  if !at(p,source,tokens,t_newline) && !at(p,source,tokens,t_dedent) {
+   let _=fail(p,source,tokens,c_expected_token);
+   break;
+  }
+  newlines(p,source,tokens);
  }
- expect(p,source,tokens,t_dedent); let inputs=list(p,source,tokens,values.items); let cases=list(p,source,tokens,arms.items); let __cleanup_result_78_0: Id = add(p,source,tokens,a_case_expr,extra(p,source,tokens,[inputs.start,inputs.len]),cases.start,cases.len,start); arms.deinit(); values.deinit(); return __cleanup_result_78_0;
- arms.deinit(); values.deinit(); }
+ expect(p,source,tokens,t_dedent);
+ var result:Id=0;
+ if p.failure==squid_error::Error.none {
+  if templates.len!=0 { result=lower_string_case(p,source,tokens,values.items[0],arms.items,templates.items,start); }
+  else { result=make_case(p,source,tokens,values.items,arms.items,start); }
+ }
+ templates.deinit();
+ arms.deinit();
+ values.deinit();
+ return result;
+}
+
 fn operator_tag(tag: Tag) -> bool { return tag==t_symbol||tag==t_dollar||tag==t_star||tag==t_caret||tag==t_pipe||tag==t_kw_and||tag==t_kw_or||tag==t_backtick; }
 fn atom_tag(tag: Tag) -> bool { return tag==t_integer||tag==t_char_literal||tag==t_float||tag==t_string||tag==t_byte_string||tag==t_intrinsic||tag==t_identifier||tag==t_type_identifier||tag==t_selector||tag==t_hash||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_colon||tag==t_kw_true||tag==t_kw_false||tag==t_kw_spark||tag==t_kw_par_spark||tag==t_kw_par_reduce; }
 fn type_atom_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_type_identifier||tag==t_intrinsic||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_caret||tag==t_symbol; }
@@ -3032,6 +3217,20 @@ fn parse_work(source: const u8[:],tokens: const Token[:],pool: squid_parse_symbo
   if derr!=squid_error::Error.none { return derr; }
   let tag=tree.node(root).tag; if tag!=a_import_decl&&tag!=a_export_decl { declarations_seen=true; body_declarations_seen=true; }
   if !at(p,source,tokens,t_newline)&&!at(p,source,tokens,t_eof) { report(p,source,tokens,c_unexpected_token); recover(p,source,tokens,before); } newlines(p,source,tokens);
+ }
+ if p.string_matcher!=0 {
+  let point=p.string_matcher_point;
+  let first=tree.nodes.len as Id;
+  let matcher=intern(p,source,tokens,"match_segments");
+  let binding=add(p,source,tokens,a_import_binding,matcher,p.string_matcher,0,point);
+  let name=intern(p,source,tokens,"std/string_pattern");
+  let bindings=list(p,source,tokens,[binding]);
+  let metadata=extra(p,source,tokens,[bindings.len,0 as u32,point,point,point,point]);
+  let imported=add(p,source,tokens,a_import_decl,name,bindings.start,metadata,point);
+  if p.failure!=squid_error::Error.none { return p.failure; }
+  p.tree.spans.items[imported].end=point;
+  tree.roots.push(imported);
+  tree.declaration_nodes.push(squid_parse_ast::DeclarationNodes {imported,first,tree.nodes.len as Id});
  }
  return tree.failure();
 }
