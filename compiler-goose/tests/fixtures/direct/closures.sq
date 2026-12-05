@@ -22,8 +22,8 @@ io moved (n: U32): U32 => return do:
   let $Point { x, y } = p
   break x * 100 + y
 io maybe_map (n: U32): U32 => return do:
-  let m = Maybe.map (func v => return v * 2) ($Some n)
+  let m = Maybe.map (func v => return v * 2) ($Just n)
   break Maybe.unwrap_or 0 m
 io ctor_value (n: U32): U32 => return do:
-  let wrap = $Some
+  let wrap = $Just
   break Maybe.unwrap_or 9 (wrap n)

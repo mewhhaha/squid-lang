@@ -53,7 +53,7 @@ const BUILTIN_TYPES: &[&str] = &[
 ];
 
 const PRELUDE_CONSTRUCTORS: &[(&str, &str)] = &[
-    ("Some", "a -> Maybe a"),
+    ("Just", "a -> Maybe a"),
     ("Nothing", "Maybe a"),
     ("Ok", "ok -> Result [ok, err]"),
     ("Err", "err -> Result [ok, err]"),
@@ -1105,7 +1105,7 @@ fn expression_hole_span_at(source: &str, off: usize) -> Option<(usize, usize, bo
         return None;
     }
     // Inside a destructuring LHS before `=` / `in` / `=>`, e.g. `let (a, _) = pair`
-    // or `for (_, x) in xs:` or `$Some _ => ...`.
+    // or `for (_, x) in xs:` or `$Just _ => ...`.
     let trimmed_before = before.trim_start();
     let has_rhs_sep_before = before.contains(" = ")
         || before.ends_with('=')
@@ -3300,7 +3300,7 @@ fn build_hover_json(
         return hover_markdown_response(&md);
     }
 
-    // 10. Prelude constructors (`$Some`, `$Nothing`, `$Ok`, `$Err`)
+    // 10. Prelude constructors (`$Just`, `$Nothing`, `$Ok`, `$Err`)
     if is_ctor
         && let Some((_, sig)) = PRELUDE_CONSTRUCTORS.iter().find(|(n, _)| *n == word)
     {
@@ -5148,7 +5148,7 @@ fn build_scaffold_effect_handler_action(
     ))
 }
 
-/// Action 3: Convert `case` on `Maybe`/`Result` ↔ `let $Some ... else:`.
+/// Action 3: Convert `case` on `Maybe`/`Result` ↔ `let $Just ... else:`.
 fn build_convert_case_let_else_action(doc: &OpenDoc, cursor_off: usize) -> Option<String> {
     let (ls, le) = line_bounds_at(&doc.text, cursor_off);
     let line = &doc.text[ls..le];
@@ -5157,15 +5157,15 @@ fn build_convert_case_let_else_action(doc: &OpenDoc, cursor_off: usize) -> Optio
     let pad = " ".repeat(ind);
     let inner_pad = " ".repeat(ind + 2);
 
-    // Direction A: `let $Some v = expr else:` -> `case expr of`
+    // Direction A: `let $Just v = expr else:` -> `case expr of`
     if let Some(rest) = trimmed.strip_prefix("let ")
         && let Some(else_idx) = rest.find(" else:")
         && let Some(eq_idx) = rest[..else_idx].find('=')
     {
         let pat = rest[..eq_idx].trim();
         let expr = rest[eq_idx + 1..else_idx].trim();
-        if (pat.starts_with("$Some ") || pat.starts_with("$Ok ")) && !expr.is_empty() {
-            let neg_pat = if pat.starts_with("$Some ") {
+        if (pat.starts_with("$Just ") || pat.starts_with("$Ok ")) && !expr.is_empty() {
+            let neg_pat = if pat.starts_with("$Just ") {
                 "$Nothing"
             } else {
                 "$Err _"
@@ -5214,7 +5214,7 @@ fn build_convert_case_let_else_action(doc: &OpenDoc, cursor_off: usize) -> Optio
         }
     }
 
-    // Direction B: `case expr of` with `$Some x => ...` and `$Nothing => return ...` -> `let $Some x = expr else:`
+    // Direction B: `case expr of` with `$Just x => ...` and `$Nothing => return ...` -> `let $Just x = expr else:`
     if let Some(after_case) = trimmed.strip_prefix("case ")
         && let Some(expr) = after_case.strip_suffix(" of").map(|s| s.trim())
         && !expr.is_empty()
@@ -5259,7 +5259,7 @@ fn build_convert_case_let_else_action(doc: &OpenDoc, cursor_off: usize) -> Optio
                     None
                 }
             };
-            let matched = find_pair("$Some ", "$Nothing").or_else(|| find_pair("$Ok ", "$Err"));
+            let matched = find_pair("$Just ", "$Nothing").or_else(|| find_pair("$Ok ", "$Err"));
             if let Some((pos_pat, pos_body, neg_body)) = matched {
                 let neg_stmt = if neg_body.starts_with("return ")
                     || neg_body.starts_with("break")
@@ -6029,7 +6029,7 @@ fn build_code_actions_json(
                 code_upper.as_str(),
                 "UNKNOWN_VALUE" | "UNKNOWN_NAME" | "UNKNOWN_CONSTRUCTOR"
             )
-            && (matches!(span_text, "Some" | "Nothing" | "Ok" | "Err") || is_local_ctor)
+            && (matches!(span_text, "Just" | "Nothing" | "Ok" | "Err") || is_local_ctor)
         {
             let title = format!("Prefix constructor with `$` (`${span_text}`)");
             if seen_titles.insert(title.clone()) {
@@ -6100,7 +6100,7 @@ fn build_code_actions_json(
             }
         }
 
-        // 2f. Refutable `let $Some x = expr` -> add `else:` fallback
+        // 2f. Refutable `let $Just x = expr` -> add `else:` fallback
         if matches!(code_upper.as_str(), "REFUTABLE_PATTERN" | "NON_EXHAUSTIVE_MATCH") {
             let (ls, le) = line_bounds_at(&doc.text, diag.start);
             let line = &doc.text[ls..le];
@@ -6604,7 +6604,7 @@ fn build_code_actions_json(
         }
     }
 
-    // 3g. Convert `case` on `Maybe`/`Result` ↔ `let $Some ... else:`
+    // 3g. Convert `case` on `Maybe`/`Result` ↔ `let $Just ... else:`
     if let Some(act) = build_convert_case_let_else_action(doc, req_start) {
         actions.push(act);
     }
@@ -8854,9 +8854,9 @@ func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
   for i in 0..xs.length:
     let _ = xs[i] + 1
   case opt of
-    $Some v => v + 1
+    $Just v => v + 1
     $Nothing => 0
-  let $Some w = opt else:
+  let $Just w = opt else:
     return 0
   if w > 0:
     return w
@@ -8941,11 +8941,11 @@ func block_fn (xs: #[U32]) -> (opt: Maybe U32): U32 =>
             "expected indexed->for action, got: {a_for2}"
         );
 
-        // 6. Convert `case opt of` -> `let $Some v = opt else:` AND `let $Some w = opt else:` -> `case`
+        // 6. Convert `case opt of` -> `let $Just v = opt else:` AND `let $Just w = opt else:` -> `case`
         let a_case =
             build_code_actions_json(&tc, &doc, &open, 13, 4, 13, 4, &[], &mut serve, &mut index);
         assert!(
-            a_case.contains("Convert `case` to `let $Some v = opt else:`"),
+            a_case.contains("Convert `case` to `let $Just v = opt else:`"),
             "expected case->let-else action, got: {a_case}"
         );
         let a_let_else =
@@ -9611,7 +9611,7 @@ test \"basic work\":
 func bump (arr: own Array U32): U32 =>
   let acc = 0
   acc := self + 1
-  let m = $Some acc
+  let m = $Just acc
   let _ = @panic \"boom\"
   return acc
 func probe (value: String): String => case value of
@@ -9681,12 +9681,12 @@ func probe (value: String): String => case value of
                 .any(|&(l, _, len, t, m)| l == 3 && len == 4 && t == 4 && (m & 4) != 0),
             "expected `self` semantic token on line 3: {decoded:?}"
         );
-        // `$Some` on line 4 (type 6=enumMember)
+        // `$Just` on line 4 (type 6=enumMember)
         assert!(
             decoded
                 .iter()
                 .any(|&(l, _, len, t, _)| l == 4 && len == 5 && t == 6),
-            "expected `$Some` enumMember token on line 4: {decoded:?}"
+            "expected `$Just` enumMember token on line 4: {decoded:?}"
         );
         // `@panic` on line 5 (type 15=macro, mod bit 8=defaultLibrary)
         assert!(

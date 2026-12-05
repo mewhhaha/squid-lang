@@ -271,7 +271,7 @@ pub func filter (pred: a -> Bool ! { | e })
       return continue_with acc) init
     return out
 
-/// Transform and keep elements where `f` returns `$Some value`.
+/// Transform and keep elements where `f` returns `$Just value`.
 @[inline]
 pub func filter_map (f: a -> Maybe b ! { | e })
   -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
@@ -280,7 +280,7 @@ pub func filter_map (f: a -> Maybe b ! { | e })
     use out <- source (func (acc: own acc) -> x =>
       use res <- f x
       return case res of
-        $Some y => do:
+        $Just y => do:
           use next <- step acc y
           return next
         $Nothing => continue_with acc) init
@@ -504,16 +504,16 @@ pub func count (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> St
 pub func min (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
   where { Ord a } =>
     return fold (func acc -> value => case acc of
-      $Nothing => $Some value
-      $Some best => $Some (order.min best value)) $Nothing source
+      $Nothing => $Just value
+      $Just best => $Just (order.min best value)) $Nothing source
 
 /// Return the greatest element according to `Ord`, or `$Nothing` if empty.
 @[inline]
 pub func max (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e }
   where { Ord a } =>
     return fold (func acc -> value => case acc of
-      $Nothing => $Some value
-      $Some best => $Some (order.max best value)) $Nothing source
+      $Nothing => $Just value
+      $Just best => $Just (order.max best value)) $Nothing source
 
 /// Stop on the first element satisfying `pred`.
 @[inline]
@@ -539,7 +539,7 @@ pub func find (pred: a -> Bool ! { | e })
   -> (source: (own (Maybe a) -> (a -> Step (Maybe a) ! { | e })) -> (own (Maybe a) -> Step (Maybe a) ! { | e })): Maybe a ! { | e } =>
     use out <- source (func (_: own (Maybe a)) -> x =>
       use found <- pred x
-      return $Step { more: not found, value: if found then $Some x else $Nothing }) $Nothing
+      return $Step { more: not found, value: if found then $Just x else $Nothing }) $Nothing
     return out.value
 
 /// Materialize all elements of `source` into one owned `#[a]` array.

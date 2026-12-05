@@ -2,7 +2,7 @@ import * as text from "std/text"
 import * as test from "std/test"
 
 io parse (source: Text): Array U32 => return case text.parse_u32 source of
-  $Some value => #[value]
+  $Just value => #[value]
   $Nothing => #[]
 
 io whitespace (value: U32): Bool => return text.is_whitespace value
@@ -24,18 +24,18 @@ io lines (source: Text): Array U32 => return
 io numbers (source: Text): Array U32 => do:
   let result: Array U32 = #[]
   for token in text.split_whitespace source:
-    let $Some value = text.parse_u32 token else:
+    let $Just value = text.parse_u32 token else:
       return #[]
     result := @storage.push self value
   return result
 
 io independent (source: Text): Array U32 => do:
   let cursor = text.split_whitespace source
-  let $Some (first, rest) = cursor.next else:
+  let $Just (first, rest) = cursor.next else:
     return #[]
-  let $Some (second, _) = rest.next else:
+  let $Just (second, _) = rest.next else:
     return #[]
-  let $Some (again, _) = cursor.next else:
+  let $Just (again, _) = cursor.next else:
     return #[]
   return #[first.at 0, second.at 0, again.at 0]
 

@@ -13,7 +13,7 @@ io const replace = func (count: U32) => return do:
 io const checked = func (count: U32) => return do:
   let values = array.fill count 0
   for i in 0..count:
-    let $Some next = values.set(i)(i + 1) else:
+    let $Just next = values.set(i)(i + 1) else:
       break values
     values := next
   break values
@@ -60,15 +60,15 @@ io const singleton_arrays = func (count: U32) => return do:
 io const maybe_demand = func (count: U32) => return do:
   let total = 0
   for i in 0..count:
-    total := self + Maybe.unwrap_or_else (i + 1) ($Some i)
+    total := self + Maybe.unwrap_or_else (i + 1) ($Just i)
   break total
 
 io const maybe_match = func (count: U32) => return do:
   let total = 0
   for i in 0..count:
-    let value = $Some i
+    let value = $Just i
     total := self + (case value of
-      $Some x => x
+      $Just x => x
       $Nothing => i + 1)
   break total
 

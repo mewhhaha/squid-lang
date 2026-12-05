@@ -1,0 +1,33 @@
+//! Shape-preserving mapping for optional values and collections.
+
+pub type Functor [source, a, b] { output } is trait = {
+  map: (a -> b) -> source -> output,
+}
+
+pub func (<$>) (transform: a -> b) -> (source: f): out where { Functor [f, a, b] { output: out } } =>
+  Functor.map transform source
+
+pub const Maybe.Functor: Functor [Maybe a, a, b] { output: Maybe b } = { map: Maybe.map }
+pub const Result.Functor: Functor [Result [a, e], a, b] { output: Result [b, e] } = { map: Result.map }
+
+func map_view (transform: a -> b) -> (values: &[a]): #[b] =>
+  @array.generate values.length (func index => transform (values.at index))
+
+func map_packed (transform: a -> b) -> (values: %[a]): %[b] =>
+  let output: %[b] = Packed.with_capacity values.length
+  for value in values:
+    output := self.push (transform value)
+  return output
+
+func map_seq (transform: a -> b) -> (values: ~[a]): ~[b] =>
+  let output: ~[b] = Seq.with_capacity values.length
+  for value in values:
+    output := self.push (transform value)
+  return output
+
+pub const Array.Functor: Functor [#[a], a, b] { output: #[b] } = {
+  map: func transform -> values => @array.generate values.length (func index => transform (values.at index)),
+}
+pub const View.Functor: Functor [&[a], a, b] { output: #[b] } = { map: map_view }
+pub const Packed.Functor: Functor [%[a], a, b] { output: %[b] } = { map: map_packed }
+pub const Seq.Functor: Functor [~[a], a, b] { output: ~[b] } = { map: map_seq }

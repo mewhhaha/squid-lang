@@ -22,7 +22,7 @@ pub func from_bytes_view (raw: &[U8]): Maybe String => String.from_bytes_view ra
 pub func from_ascii_bytes_own (raw: own #[U8]): Maybe String => String.from_ascii_bytes_own raw
 pub func from_text (value: Text): String =>
   return case String.from_bytes_own (bytes.from_text value) of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""
 
 pub func to_text (value: String): Text => text.from_string value
@@ -69,9 +69,9 @@ pub func chars (value: String): Chars =>
 pub func Chars.iter (cursor: Chars): Chars => cursor
 
 func decoded_rune (code: U32) -> (rest: Chars): Maybe (Rune, Chars) => do:
-  let $Some rune = Rune.try_from code else:
+  let $Just rune = Rune.try_from code else:
     return $Nothing
-  return $Some (rune, rest)
+  return $Just (rune, rest)
 
 pub func Chars.next (cursor: Chars): Maybe (Rune, Chars) =>
   let raw = cursor.source
@@ -80,7 +80,7 @@ pub func Chars.next (cursor: Chars): Maybe (Rune, Chars) =>
     return $Nothing
   let b0 = raw[i].to_u32
   if b0 < 0x80:
-    return $Some (Rune.from b0, $Chars { source: raw, index: i + 1 })
+    return $Just (Rune.from b0, $Chars { source: raw, index: i + 1 })
   if b0 < 0xe0:
     let i1 = i + 1
     if i1 >= raw.length:
@@ -134,7 +134,7 @@ pub func index_of (needle: String) -> (haystack: String): Maybe U32 =>
   let n = needle.as_bytes
   let h = haystack.as_bytes
   if n.length == 0:
-    return $Some 0
+    return $Just 0
   if n.length > h.length:
     return $Nothing
   let first = n[0]
@@ -143,7 +143,7 @@ pub func index_of (needle: String) -> (haystack: String): Maybe U32 =>
   for ever:
     if pos >= limit:
       return $Nothing
-    let $Some hit = bytes.index_of_byte_view first pos limit h else:
+    let $Just hit = bytes.index_of_byte_view first pos limit h else:
       return $Nothing
     let matched = true
     for j in 1..n.length:
@@ -152,12 +152,12 @@ pub func index_of (needle: String) -> (haystack: String): Maybe U32 =>
         matched := false
         break
     if matched:
-      return $Some hit
+      return $Just hit
     pos := hit + 1
 
 pub func contains (needle: String) -> (haystack: String): Bool =>
   case index_of needle haystack of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
 
 func ascii_space (b: U8): Bool =>
@@ -180,12 +180,12 @@ pub func trim (value: String): String =>
       break
     end := self - 1
   return case String.slice_bytes value start end of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""
 
 func slice_or_empty (value: String) -> (start: U32) -> (end: U32): String =>
   case String.slice_bytes value start end of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""
 
 pub func split (delim: String) -> (value: String): #[String] =>
@@ -203,7 +203,7 @@ pub func split (delim: String) -> (value: String): #[String] =>
       out := @storage.push self (slice_or_empty value seg_start s.length)
       return out
     let limit = s.length - d.length + 1
-    let $Some hit = bytes.index_of_byte_view first pos limit s else:
+    let $Just hit = bytes.index_of_byte_view first pos limit s else:
       out := @storage.push self (slice_or_empty value seg_start s.length)
       return out
     let matched = true
@@ -223,9 +223,9 @@ pub func split (delim: String) -> (value: String): #[String] =>
 pub func split_once (delim: String) -> (value: String): Maybe (String, String) =>
   if delim.length == 0:
     return $Nothing
-  let $Some hit = index_of delim value else:
+  let $Just hit = index_of delim value else:
     return $Nothing
-  return $Some (slice_or_empty value 0 hit, slice_or_empty value (hit + delim.length) value.length)
+  return $Just (slice_or_empty value 0 hit, slice_or_empty value (hit + delim.length) value.length)
 
 // Split on Unicode whitespace, skipping leading, trailing, and repeated separators.
 pub func split_whitespace (value: String): #[String] =>
@@ -234,7 +234,7 @@ pub func split_whitespace (value: String): #[String] =>
   let start: U32 = 0
   for ever:
     let end = cursor.index
-    let $Some (rune, next) = Chars.next cursor else:
+    let $Just (rune, next) = Chars.next cursor else:
       if start < end:
         out := @storage.push self (slice_or_empty value start end)
       return out
@@ -247,7 +247,7 @@ pub func split_whitespace (value: String): #[String] =>
 pub func lines (value: String): #[String] =>
   let out: #[String] = #[]
   for line in bytes.lines value.as_bytes:
-    if let $Some s = String.from_bytes_view line:
+    if let $Just s = String.from_bytes_view line:
       out := @storage.push self s.copy
   return out
 
@@ -266,7 +266,7 @@ pub func join (separator: String) -> (pieces: #[String]): String =>
     buf := Array.extend_view self sep
     buf := Array.extend_view self pieces[i].as_bytes
   return case String.from_bytes_own buf of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""
 
 // Growable UTF-8 string builder; finish validates UTF-8 with zero copy.
@@ -306,7 +306,7 @@ pub func push_i64 (value: I64) -> (out: own Builder): Builder =>
 pub func finish (out: own Builder): String =>
   let $Builder { buf } = out
   return case String.from_bytes_own buf of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""
 
 pub func from_char (value: Char): String =>

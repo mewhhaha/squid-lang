@@ -246,10 +246,10 @@ func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
 
 io queued (i: U32): U32 =>
   let values: #[3; U32] = #[15, 23, 42]
-  let $Some proof = index.checked values i else:
+  let $Just proof = index.checked values i else:
     return 0
   let queue = #[proof]
-  let $Some front = take_first queue else:
+  let $Just front = take_first queue else:
     return 0
   values[front] := values[front] + 1
   return values[front]
@@ -299,11 +299,11 @@ func take_first (queue: #[Index n]): Maybe (Index n) => queue.get 0
 
 io queued_dynamic (values: #[U32]): U32 =>
   return @storage.with_indices values (func domain => return do:
-    let $Some raw = domain.get 0 else:
+    let $Just raw = domain.get 0 else:
       break 0
-    let $Some proof = index.checked domain raw else:
+    let $Just proof = index.checked domain raw else:
       break 0
-    let $Some queued = take_first #[proof] else:
+    let $Just queued = take_first #[proof] else:
       break 0
     break domain[queued]
   )

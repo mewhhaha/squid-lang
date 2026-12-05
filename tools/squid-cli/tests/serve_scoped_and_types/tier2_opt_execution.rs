@@ -181,7 +181,7 @@ io bool_flat_roundtrip (mask: U32): U32 =>
   ]
   let words = flat.encode arr
   let dec: Maybe #[4; Bool] = flat.decode words
-  if let $Some out = dec:
+  if let $Just out = dec:
     let res: U32 = 0
     for i in 0 .. 4:
       if out[i]:

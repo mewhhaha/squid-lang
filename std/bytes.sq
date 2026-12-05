@@ -77,11 +77,11 @@ pub func index_of_byte_view (needle: U8) -> (start: U32) -> (end: U32) -> (buf: 
     let chunk = simd.load_u8x16 i buf
     let mask = simd.u8_bitmask (simd.u8_eq chunk target)
     if mask != 0:
-      return $Some (i + first_mask_bit mask)
+      return $Just (i + first_mask_bit mask)
     i := self + 16
   for pos in i..end:
     if buf[pos] == needle:
-      return $Some pos
+      return $Just pos
   return $Nothing
 
 // SIMD 16-byte scan for `needle` starting at `start`.
@@ -238,13 +238,13 @@ pub func to_text (buf: Bytes): Maybe Text =>
       out := simd.store (i + 12) (widen_four (hi >> 32u64).to_u32) self
       i := self + 16
     if i == n:
-      return $Some out
+      return $Just out
   let count = i
   for ever:
     if i >= n:
       if count < n:
         out := Array.truncate self count
-      return $Some out
+      return $Just out
     let b0 = U8.to_u32 buf[i]
     if b0 < 0x80:
       out[count] := b0
@@ -455,10 +455,10 @@ pub func is_whitespace (byte: U8): Bool => return
 pub func to_chars (source: &[U8]): Maybe #[Char] =>
   let out: #[Char] = Array.with_capacity source.length
   for byte in source:
-    let $Some char = Char.try_from byte else:
+    let $Just char = Char.try_from byte else:
       return $Nothing
     out := self.push char
-  return $Some out
+  return $Just out
 
 // Split a borrowed byte view on LF, removing a CR immediately before it.
 // Interior empty lines remain, but an empty input or a final LF does not add a line.
@@ -481,7 +481,7 @@ pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
     index := i + 1
   let end = if index > start and index < source.length and prev == 13 then index - 1 else index
   let next = if index < source.length then index + 1 else source.length
-  return $Some (&source[start..end], $Lines { source, index: next })
+  return $Just (&source[start..end], $Lines { source, index: next })
 
 pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
   if buf.length == 0:
@@ -494,7 +494,7 @@ pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
     acc := self * 10 + U32.to_u64 d
     if U64.to_u32 (acc >> 32u64) != 0:
       return $Nothing
-  return $Some (U64.to_u32 acc)
+  return $Just (U64.to_u32 acc)
 
 pub func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
   if start >= end or end > buf.length:
@@ -507,7 +507,7 @@ pub func parse_u32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U32 =>
     acc := self * 10 + U32.to_u64 d
     if U64.to_u32 (acc >> 32u64) != 0:
       return $Nothing
-  return $Some (U64.to_u32 acc)
+  return $Just (U64.to_u32 acc)
 
 pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
   if start >= end or end > buf.length:
@@ -528,8 +528,8 @@ pub func parse_i32 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I32 =>
       return $Nothing
     acc := self * 10 + d
   if negative:
-    return $Some (U32.to_i32 (0 - acc))
-  return $Some (U32.to_i32 acc)
+    return $Just (U32.to_i32 (0 - acc))
+  return $Just (U32.to_i32 acc)
 
 pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
   if start >= end or end > buf.length:
@@ -544,7 +544,7 @@ pub func parse_u64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe U64 =>
     if acc > max_div10 or (acc == max_div10 and d > 5):
       return $Nothing
     acc := self * 10 + d
-  return $Some acc
+  return $Just acc
 
 pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
   if start >= end or end > buf.length:
@@ -566,8 +566,8 @@ pub func parse_i64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe I64 =>
     acc := self * 10 + d
   if negative:
     let zero: U64 = 0
-    return $Some (U64.to_i64 (zero - acc))
-  return $Some (U64.to_i64 acc)
+    return $Just (U64.to_i64 (zero - acc))
+  return $Just (U64.to_i64 acc)
 
 const SMALL_TEN: #[F64] = #[1e0f64, 1e1f64, 1e2f64, 1e3f64, 1e4f64, 1e5f64, 1e6f64, 1e7f64, 1e8f64, 1e9f64, 1e10f64, 1e11f64, 1e12f64, 1e13f64, 1e14f64, 1e15f64, 1e16f64, 1e17f64, 1e18f64, 1e19f64, 1e20f64, 1e21f64, 1e22f64]
 
@@ -1386,10 +1386,10 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
     let digit = buf[start].to_u32 - 48
     if digit <= 9:
       if end - start == 1:
-        return $Some digit.to_f64
+        return $Just digit.to_f64
       let last = buf[start + 1].to_u32 - 48
       if last <= 9:
-        return $Some (digit * 10 + last).to_f64
+        return $Just (digit * 10 + last).to_f64
   let negative = buf[start] == '-'
   let sign = if negative then 0x8000000000000000u64 else 0u64
   let i = if negative or buf[start] == '+' then start + 1 else start
@@ -1413,7 +1413,7 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
         k := self + 1
     if k == end and (dot > i or end - i > 1):
       let f = if dot == end then acc.to_f64 else acc.to_f64 / SMALL_TEN[end - dot - 1]
-      return $Some (if negative then F64.neg f else f)
+      return $Just (if negative then F64.neg f else f)
   let w = 0u64
   let used: U32 = 0
   let first = i
@@ -1467,17 +1467,17 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
     q := if minus then self - exp else self + exp
   let magnitude = q + used.to_i64
   if w == 0u64 or magnitude < -323i64:
-    return $Some (F64.from_bits sign)
+    return $Just (F64.from_bits sign)
   if magnitude > 309i64:
     return $Nothing
   if q == 0i64 and not sticky:
     let f = w.to_f64
-    return $Some (if negative then F64.neg f else f)
+    return $Just (if negative then F64.neg f else f)
   if not sticky and w <= 9007199254740992u64 and q >= -22i64 and q <= 22i64:
     let exp = (if q < 0i64 then 0i64 - q else q).to_u32
     let multiplier = SMALL_TEN[exp]
     let f = if q < 0i64 then w.to_f64 / multiplier else w.to_f64 * multiplier
-    return $Some (if negative then F64.neg f else f)
+    return $Just (if negative then F64.neg f else f)
   let (lower, hi) = endpoint w q.to_i32
   let upper = hi
   if sticky:
@@ -1486,7 +1486,7 @@ pub func parse_f64 (buf: Bytes) -> (start: U32) -> (end: U32): Maybe F64 =>
   let bits = if lower == upper then lower else resolve_midpoint buf first mant_end magnitude.to_i32 lower
   if bits == 0x7ff0000000000000u64:
     return $Nothing
-  return $Some (F64.from_bits (sign | bits))
+  return $Just (F64.from_bits (sign | bits))
 
 pub func from_string (value: String): Bytes => value.to_bytes
 pub func to_string (buf: Bytes): Maybe String => String.from_bytes buf

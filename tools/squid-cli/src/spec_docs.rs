@@ -334,8 +334,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9 — Views & Borrows",
         )),
         "Maybe" => Some((
-            "type Maybe a is data = $Some a | $Nothing",
-            "Prelude optional value type representing either presence (`$Some value`) or absence (`$Nothing`).",
+            "type Maybe a is data = $Just a | $Nothing",
+            "Prelude optional value type representing either presence (`$Just value`) or absence (`$Nothing`).",
             "Squid Prelude — std/prelude.sq",
         )),
         "Result" => Some((
@@ -489,7 +489,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "$" => Some((
             "$Constructor [payload]",
-            "Nominal data constructor prefix in expressions and patterns (e.g. `$Some 1`, `$Nothing`, `$Point { x: 1, y: 2 }`). Must touch the PascalCase constructor name.",
+            "Nominal data constructor prefix in expressions and patterns (e.g. `$Just 1`, `$Nothing`, `$Point { x: 1, y: 2 }`). Must touch the PascalCase constructor name.",
             "Squid Spec §3.5, §3.6 — Constructors",
         )),
         "==" => Some((

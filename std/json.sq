@@ -499,7 +499,7 @@ pub func parse (src: #[U8]): Result [JsonDoc, Text] =>
                   return $Err "unexpected token"
                 let fv = integer.to_f64
                 if integer == 0xffffffff:
-                  let $Some parsed = bytes.parse_f64 src pos next else:
+                  let $Just parsed = bytes.parse_f64 src pos next else:
                     return $Err "invalid number"
                   fv := parsed
                 else:
@@ -551,20 +551,20 @@ pub func as_bool (doc: JsonDoc) -> (node: U32): Maybe Bool =>
   let $JsonDoc { tags } = doc
   let t = tags[node]
   if t == TAG_TRUE:
-    return $Some true
+    return $Just true
   if t == TAG_FALSE:
-    return $Some false
+    return $Just false
   return $Nothing
 
 pub func as_f64 (doc: JsonDoc) -> (node: U32): Maybe F64 =>
   let $JsonDoc { tags, data_a, nums } = doc
   if tags[node] != TAG_NUMBER:
     return $Nothing
-  return $Some nums[data_a[node]]
+  return $Just nums[data_a[node]]
 
 pub func as_i64 (doc: JsonDoc) -> (node: U32): Maybe I64 =>
   case as_f64 doc node of
-    $Some v => $Some (F64.to_i64 v)
+    $Just v => $Just (F64.to_i64 v)
     $Nothing => $Nothing
 
 pub func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
@@ -574,16 +574,16 @@ pub func as_bytes (doc: JsonDoc) -> (node: U32): Maybe #[U8] =>
   let s = data_a[node]
   let e = data_b[node]
   let out: #[U8] = Array.with_capacity (e - s)
-  return $Some (Array.extend_view out (&str_bytes[s..e]))
+  return $Just (Array.extend_view out (&str_bytes[s..e]))
 
 pub func as_text (doc: JsonDoc) -> (node: U32): Maybe Text =>
   case as_bytes doc node of
-    $Some b => bytes.to_text b
+    $Just b => bytes.to_text b
     $Nothing => $Nothing
 
 pub func as_string (doc: JsonDoc) -> (node: U32): Maybe String =>
   case as_bytes doc node of
-    $Some b => String.from_bytes b
+    $Just b => String.from_bytes b
     $Nothing => $Nothing
 
 pub func array_len (doc: JsonDoc) -> (node: U32): U32 =>
@@ -596,7 +596,7 @@ pub func array_get (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe U32 =>
   let $JsonDoc { tags, data_a, data_b, children } = doc
   if tags[node] != TAG_ARRAY or index >= data_b[node]:
     return $Nothing
-  return $Some children[data_a[node] + index]
+  return $Just children[data_a[node] + index]
 
 pub func object_len (doc: JsonDoc) -> (node: U32): U32 =>
   let $JsonDoc { tags, data_b } = doc
@@ -609,7 +609,7 @@ pub func object_entry (doc: JsonDoc) -> (node: U32) -> (index: U32): Maybe (U32,
   if tags[node] != TAG_OBJECT or index >= data_b[node]:
     return $Nothing
   let off = data_a[node] + (index << 1)
-  return $Some (children[off], children[off + 1])
+  return $Just (children[off], children[off + 1])
 
 pub func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U32 =>
   let $JsonDoc { tags, data_a, data_b, str_bytes, children } = doc
@@ -622,7 +622,7 @@ pub func object_get_bytes (doc: JsonDoc) -> (node: U32) -> (key: #[U8]): Maybe U
     let ks = data_a[kid]
     let ke = data_b[kid]
     if bytes.equal_range str_bytes ks ke key:
-      return $Some children[start + (i << 1) + 1]
+      return $Just children[start + (i << 1) + 1]
   return $Nothing
 
 pub func object_get (doc: JsonDoc) -> (node: U32) -> (key: Text): Maybe U32 =>
@@ -766,10 +766,10 @@ pub func stringify_bytes (doc: JsonDoc): #[U8] => stringify_node_bytes doc (root
 pub func stringify (doc: JsonDoc): Text =>
   let raw = stringify_bytes doc
   return case bytes.to_text raw of
-    $Some t => t.copy
+    $Just t => t.copy
     $Nothing => ""
 
 pub func stringify_string (doc: JsonDoc): String =>
   return case String.from_bytes_own (stringify_bytes doc) of
-    $Some s => s.copy
+    $Just s => s.copy
     $Nothing => ""

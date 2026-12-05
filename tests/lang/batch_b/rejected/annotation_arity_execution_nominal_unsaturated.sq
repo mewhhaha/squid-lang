@@ -2,5 +2,5 @@
 // rejects: type_arity
 // rejects-message: partially applied type constructor requires another argument
 
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 const value: Maybe = $Nothing

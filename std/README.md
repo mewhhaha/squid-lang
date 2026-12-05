@@ -137,48 +137,54 @@ implementation.
 ## Maybe and Result
 
 ```squid
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 type Result [value, error] is data = $Ok value | $Err error
 type Iteration [state, result] is data = $Continue state | $Done result
 ```
 
 Those declarations describe the prelude's types; do not redeclare them unless
-you intend a new nominal type. Constructors are ordinary values. `$Some value`
-and `$Some(value)` are equivalent in expressions and patterns.
+you intend a new nominal type. Constructors are ordinary values. `$Just value`
+and `$Just(value)` are equivalent in expressions and patterns.
 
 | Function                               | Behavior                                                             |
 | -------------------------------------- | -------------------------------------------------------------------- |
-| `Maybe.pure value`                     | `$Some value`                                                        |
+| `Maybe.pure value`                     | `$Just value`                                                        |
 | `Maybe.map transform candidate`        | Transforms a present value                                           |
 | `Maybe.bind candidate next`            | Calls `next` on a present value; `next` returns a `Maybe`            |
 | `Maybe.iterate initial step`           | Iterates with constant call stack; `$Nothing` stops immediately      |
-| `Maybe.unwrap_or fallback candidate`   | Extracts `$Some`, otherwise returns `fallback`                       |
+| `Maybe.unwrap_or fallback candidate`   | Extracts `$Just`, otherwise returns `fallback`                       |
 | `Maybe.is_some candidate`              | Returns a Bool                                                       |
-| `Maybe.to_result error candidate`      | Converts `$Some value` to `$Ok value`, or `$Nothing` to `$Err error` |
+| `Maybe.to_result error candidate`      | Converts `$Just value` to `$Ok value`, or `$Nothing` to `$Err error` |
 | `Result.pure value`                    | `$Ok value`                                                          |
 | `Result.map transform candidate`       | Transforms only `$Ok`                                                |
 | `Result.map_error transform candidate` | Transforms only `$Err`                                               |
 | `Result.bind candidate next`           | Calls `next` on `$Ok`; `next` returns a `Result`                     |
 | `Result.iterate initial step`          | Iterates with constant call stack; preserves the first `$Err`        |
 | `Result.unwrap_or fallback candidate`  | Extracts `$Ok`, otherwise returns `fallback`                         |
-| `Result.to_maybe candidate`            | Keeps `$Ok` as `$Some`, discards `$Err` as `$Nothing`                |
+| `Result.to_maybe candidate`            | Keeps `$Ok` as `$Just`, discards `$Err` as `$Nothing`                |
+
+Import `(<$>)` from `std/functor` to map over a value using its `Functor`
+implementation. `transform <$> source` maps the payload of a `Maybe`, the
+success value of a `Result`, or the elements of an array, view, packed array,
+or sequence. Views and sized arrays map to ordinary arrays. Maps transform
+their values and preserve their keys.
 
 ```squid
 const nonzero = func value => do:
   if value == 0:
     return $Nothing
-  return $Some value
+  return $Just value
 
-const candidate = Maybe.bind ($Some 40) nonzero
+const candidate = Maybe.bind ($Just 40) nonzero
 
 io const answer = func () => do:
-  let $Some value = Maybe.map (U32.add 2) candidate else:
+  let $Just value = Maybe.map (U32.add 2) candidate else:
     return 0
-  return Result.unwrap_or 0 (Maybe.to_result false ($Some value))
+  return Result.unwrap_or 0 (Maybe.to_result false ($Just value))
 
-io const inspect = func () => return case $Some ($Some 42) of
-  $Some ($Some value) => value
-  $Some $Nothing => 0
+io const inspect = func () => return case $Just ($Just 42) of
+  $Just ($Just value) => value
+  $Just $Nothing => 0
   $Nothing => 0
 ```
 
@@ -215,7 +221,7 @@ work as ordinary calls:
 
 ```squid
 const step = func count => return
-  if count < 42 then $Some ($Continue (count + 1)) else $Some ($Done count)
+  if count < 42 then $Just ($Continue (count + 1)) else $Just ($Done count)
 io const answer = func () => return Maybe.unwrap_or 0 (Maybe.iterate 0 step)
 ```
 
@@ -230,7 +236,7 @@ do not require an `iterate` member.
 `unwrap_or` is eager. `Maybe.unwrap_or_else fallback candidate` and
 `Result.unwrap_or_else fallback candidate` take an ordinary Unit callback: they
 call `fallback ()` only for `$Nothing` or `$Err`, once per invocation.
-`Maybe.filter predicate candidate` keeps a matching `$Some`, and `Maybe.flatten`
+`Maybe.filter predicate candidate` keeps a matching `$Just`, and `Maybe.flatten`
 removes one nested `Maybe`.
 
 ## U32 and operators
@@ -596,7 +602,7 @@ Additional functions in `std/array`:
 | --------------------------------------------- | ---------------------------------------------- |
 | `map transform values`                        | Transforms elements in order                   |
 | `filter predicate values`                     | Keeps matching elements in order               |
-| `filter_map transform values`                 | Keeps the payloads of `$Some` results          |
+| `filter_map transform values`                 | Keeps the payloads of `$Just` results          |
 | `indices flags`                               | Indices of `true` values, in order             |
 | `prefix_sums values`                          | Inclusive U32 prefix sums, wrapping at 32 bits |
 | `slice start count values`                    | Copies a checked contiguous range              |

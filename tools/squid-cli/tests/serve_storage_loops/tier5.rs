@@ -410,8 +410,8 @@ io vec3_indirect_step (packed: U32): #[U32] =>
     if (i % 3) != 1:
       let y0 = if i == 3 then inf else f * 2.0
       let vy0 = if i == 3 then (if mode == 1 then inf else 0.0 - inf) else 0.5
-      pos[i] := $Some ($Pos { x: f, y: y0, z: f * 0.25 })
-      vel[i] := $Some ($Vel { vx: 0.25, vy: vy0, vz: 0.125 })
+      pos[i] := $Just ($Pos { x: f, y: y0, z: f * 0.25 })
+      vel[i] := $Just ($Vel { vx: 0.25, vy: vy0, vz: 0.125 })
   let ids = @array.fill n 0
   if ids.length < n:
     return #[]
@@ -424,9 +424,9 @@ io vec3_indirect_step (packed: U32): #[U32] =>
         let id = ids[k]
         if id >= pos.length or id >= vel.length:
           return @panic "oob"
-        if let $Some ($Pos { z, x, y }) = pos[id]:
-          if let $Some ($Vel { vz, vx, vy }) = vel[id]:
-            pos[id] := $Some ($Pos { z: z - vz, y: y - vy, x: x - vx })
+        if let $Just ($Pos { z, x, y }) = pos[id]:
+          if let $Just ($Vel { vz, vx, vy }) = vel[id]:
+            pos[id] := $Just ($Pos { z: z - vz, y: y - vy, x: x - vx })
   else:
     // Add via indirect index scan (mode=0 valid, mode=2 traps on ids[n-1] == n)
     for _ in 0 .. steps:
@@ -434,9 +434,9 @@ io vec3_indirect_step (packed: U32): #[U32] =>
         let id = ids[k]
         if id >= pos.length or id >= vel.length:
           return @panic "oob"
-        if let $Some ($Pos { x, y, z }) = pos[id]:
-          if let $Some ($Vel { vx, vy, vz }) = vel[id]:
-            pos[id] := $Some ($Pos { x: x + vx, y: y + vy, z: z + vz })
+        if let $Just ($Pos { x, y, z }) = pos[id]:
+          if let $Just ($Vel { vx, vy, vz }) = vel[id]:
+            pos[id] := $Just ($Pos { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
   if pos.length < n:
     return out
@@ -444,7 +444,7 @@ io vec3_indirect_step (packed: U32): #[U32] =>
     let base = i * 4
     if base < out.length and 4 <= out.length - base:
       case pos[i] of
-        $Some ($Pos { x, y, z }) =>
+        $Just ($Pos { x, y, z }) =>
           out[base] := 1
           out[base + 1] := f32_bits x
           out[base + 2] := f32_bits y
@@ -460,18 +460,18 @@ io vec3_self_alias (n: U32): #[U32] =>
     return #[]
   for i in 0 .. n:
     let f = U32.to_f32 (i + 1)
-    pos[i] := $Some ($Pos { x: f, y: f * 2.0, z: f * 3.0 })
+    pos[i] := $Just ($Pos { x: f, y: f * 2.0, z: f * 3.0 })
   for _ in 0 .. 3:
     for i in 0 .. n:
-      if let $Some ($Pos { x, y, z }) = pos[i]:
-        if let $Some ($Pos { x: vx, y: vy, z: vz }) = pos[i]:
-          pos[i] := $Some ($Pos { x: x + vx, y: y + vy, z: z + vz })
+      if let $Just ($Pos { x, y, z }) = pos[i]:
+        if let $Just ($Pos { x: vx, y: vy, z: vz }) = pos[i]:
+          pos[i] := $Just ($Pos { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill n 0
   if out.length < n:
     return out
   for i in 0 .. n:
     case pos[i] of
-      $Some ($Pos { x, y, z }) =>
+      $Just ($Pos { x, y, z }) =>
         out[i] := F32.to_u32 (x + y + z)
       $Nothing =>
         out[i] := 0

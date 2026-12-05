@@ -265,9 +265,9 @@ io test_split_sum (): #[U32] =>
   // 7. Wave C 2-variant nullable-pointer niche: %[Maybe BigBox]
   let boxes: %[Maybe BigBox] = %[
     $Nothing,
-    $Some ($BigBox { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }),
+    $Just ($BigBox { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }),
     $Nothing,
-    $Some ($BigBox { a: 10, b: 20, c: 30, d: 40, e: 50, f: 60 }),
+    $Just ($BigBox { a: 10, b: 20, c: 30, d: 40, e: 50, f: 60 }),
   ]
   let box_sum: U32 = 0
   let nothing_count: U32 = 0
@@ -275,7 +275,7 @@ io test_split_sum (): #[U32] =>
     case mb of
       $Nothing =>
         nothing_count := self + 1
-      $Some ($BigBox { a, f }) =>
+      $Just ($BigBox { a, f }) =>
         box_sum := self + a + f
 
   // 8. Wave C skewed cold-outlined sum: %[Skewed]

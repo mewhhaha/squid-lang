@@ -7731,8 +7731,8 @@ recursive fn collectCondNarrowings(self_: Engine&, raw_id: u32, negate: bool, ou
         if sb != 0 && sty != 0 {
             let want_pos = !negate;
             var cname: const u8[:] = "";
-            if pred_idx == 0 { cname = if want_pos { "Some" } else { "Nothing" }; }
-            else if pred_idx == 1 { cname = if want_pos { "Nothing" } else { "Some" }; }
+            if pred_idx == 0 { cname = if want_pos { "Just" } else { "Nothing" }; }
+            else if pred_idx == 1 { cname = if want_pos { "Nothing" } else { "Just" }; }
             else if pred_idx == 2 { cname = if want_pos { "Ok" } else { "Err" }; }
             else { cname = if want_pos { "Err" } else { "Ok" }; }
             let ctor_id = findNominalCtorByName(self_, sty, cname);

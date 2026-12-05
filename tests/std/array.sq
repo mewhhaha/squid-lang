@@ -52,26 +52,26 @@ io trap_transpose_ragged (): U32 =>
 func binary_search_checks (): Unit ! { test.Test } =>
   let empty: #[U32] = #[]
   use test.is_nothing "empty search" (array.binary_search_u32 0 empty)
-  use test.eq "singleton hit" ($Some 0) (array.binary_search_u32 7 #[7])
+  use test.eq "singleton hit" ($Just 0) (array.binary_search_u32 7 #[7])
   use test.is_nothing "singleton miss" (array.binary_search_u32 0 #[7])
 
   let even = #[2, 4, 6, 8, 10, 12, 14, 16]
-  use test.eq "power of two first" ($Some 0) (array.binary_search_u32 2 even)
-  use test.eq "power of two middle" ($Some 4) (array.binary_search_u32 10 even)
-  use test.eq "power of two last" ($Some 7) (array.binary_search_u32 16 even)
+  use test.eq "power of two first" ($Just 0) (array.binary_search_u32 2 even)
+  use test.eq "power of two middle" ($Just 4) (array.binary_search_u32 10 even)
+  use test.eq "power of two last" ($Just 7) (array.binary_search_u32 16 even)
   use test.is_nothing "power of two below" (array.binary_search_u32 1 even)
   use test.is_nothing "power of two between" (array.binary_search_u32 7 even)
   use test.is_nothing "power of two above" (array.binary_search_u32 17 even)
 
   let odd = #[2, 4, 6, 8, 0xffff_ffff]
-  use test.eq "odd first" ($Some 0) (array.binary_search_u32 2 odd)
-  use test.eq "odd middle" ($Some 2) (array.binary_search_u32 6 odd)
-  use test.eq "odd last with unsigned comparison" ($Some 4) (array.binary_search_u32 0xffff_ffff odd)
+  use test.eq "odd first" ($Just 0) (array.binary_search_u32 2 odd)
+  use test.eq "odd middle" ($Just 2) (array.binary_search_u32 6 odd)
+  use test.eq "odd last with unsigned comparison" ($Just 4) (array.binary_search_u32 0xffff_ffff odd)
   use test.is_nothing "odd below" (array.binary_search_u32 0 odd)
   use test.is_nothing "odd between" (array.binary_search_u32 5 odd)
   use test.is_nothing "odd above" (array.binary_search_u32 20 #[2, 4, 6, 8, 10])
-  use test.eq "duplicates return the last occurrence" ($Some 3) (array.binary_search_u32 4 #[2, 4, 4, 4, 6, 8])
-  use test.eq "all entries match" ($Some 2) (array.binary_search_u32 0 #[0, 0, 0])
+  use test.eq "duplicates return the last occurrence" ($Just 3) (array.binary_search_u32 4 #[2, 4, 4, 4, 6, 8])
+  use test.eq "all entries match" ($Just 2) (array.binary_search_u32 0 #[0, 0, 0])
   return ()
 
 io test_binary_search (): test.Report => test.run binary_search_checks
@@ -90,14 +90,14 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
   use test.is_nothing "array try_view inverted" (xs.try_view 4 2)
   use test.is_nothing "array try_view past end" (xs.try_view 2 6)
   let ok_v = case xs.try_view 1 4 of
-    $Some v => v.length
+    $Just v => v.length
     $Nothing => 99
   use test.eq "array try_view ok len" 3 ok_v
 
   let full = &xs[0..xs.length]
   use test.is_nothing "view try_view past end" (full.try_view 0 9)
   let ok_sub = case full.try_view 2 5 of
-    $Some v => if v.length > 0 then v[0] else 0
+    $Just v => if v.length > 0 then v[0] else 0
     $Nothing => 99
   use test.eq "view try_view ok first" 30 ok_sub
 
@@ -134,9 +134,9 @@ func view_and_proof_checks (): Unit ! { test.Test } =>
   use test.holds "zip_any false" (not (array.zip_any (func a -> b => a == b) xs ys))
   use test.eq "zip_fold dot" 550 (array.zip_fold (func acc -> a -> b => acc + a * b) 0 xs ys)
   use test.eq "count > 20" 3 (array.count (func v => v > 20) xs)
-  use test.eq "find > 25" ($Some 30) (array.find (func v => v > 25) (&xs[0..xs.length]))
+  use test.eq "find > 25" ($Just 30) (array.find (func v => v > 25) (&xs[0..xs.length]))
   use test.is_nothing "find > 99" (array.find (func v => v > 99) xs)
-  use test.eq "position 40" ($Some 3) (array.position (func v => v == 40) xs)
+  use test.eq "position 40" ($Just 3) (array.position (func v => v == 40) xs)
   use test.is_nothing "position missing" (array.position (func v => v == 99) xs)
   return ()
 

@@ -39,10 +39,10 @@ test "extrema respect custom ordering and return Nothing for an empty stream":
   let minimum = iter.from_array values |> iter.min
   let maximum = iter.from_array values |> iter.max
   use test.holds "reversed minimum" (case minimum of
-    $Some ($Score 9) => true
+    $Just ($Score 9) => true
     _ => false)
   use test.holds "reversed maximum" (case maximum of
-    $Some ($Score 2) => true
+    $Just ($Score 2) => true
     _ => false)
   use test.is_nothing "empty minimum" (iter.range 0 0 |> iter.min)
   use test.is_nothing "empty maximum" (iter.range 0 0 |> iter.max)

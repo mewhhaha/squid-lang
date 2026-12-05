@@ -75,7 +75,7 @@ fn partial_collection_shapes_preserve_generic_reuse() {
 const nothing = $Nothing
 const result = func candidate => return Result.unwrap_or 0 candidate
 io const create = func () => return count #[...empty, 1] + count #[...empty, 2.0] * 10
-io const maybe = func () => return Maybe.unwrap_or 40 nothing + Maybe.unwrap_or 2 ($Some 2)
+io const maybe = func () => return Maybe.unwrap_or 40 nothing + Maybe.unwrap_or 2 ($Just 2)
 io const ok = func () => return result ($Ok 42)
 io const error = func () => return result ($Err false)
 "###,

@@ -9,36 +9,36 @@ pub func decode (words: #[U32]): Maybe a where { Codec a } => Codec.decode words
 
 pub const Unit.Codec: Codec Unit = {
   encode: func _ => #[],
-  decode: func values => if values.length == 0 then $Some () else $Nothing,
+  decode: func values => if values.length == 0 then $Just () else $Nothing,
 }
 pub const U8.Codec: Codec U8 = {
   encode: func value => #[value.to_u32],
-  decode: func values => if values.length == 1 and values[0] <= 255 then $Some values[0].to_u8 else $Nothing,
+  decode: func values => if values.length == 1 and values[0] <= 255 then $Just values[0].to_u8 else $Nothing,
 }
 pub const I8.Codec: Codec I8 = {
   encode: func value => #[value.to_u8.to_u32],
-  decode: func values => if values.length == 1 and values[0] <= 255 then $Some values[0].to_u8.to_i8 else $Nothing,
+  decode: func values => if values.length == 1 and values[0] <= 255 then $Just values[0].to_u8.to_i8 else $Nothing,
 }
 pub const U16.Codec: Codec U16 = {
   encode: func value => #[value.to_u32],
-  decode: func values => if values.length == 1 and values[0] <= 65535 then $Some values[0].to_u16 else $Nothing,
+  decode: func values => if values.length == 1 and values[0] <= 65535 then $Just values[0].to_u16 else $Nothing,
 }
 pub const I16.Codec: Codec I16 = {
   encode: func value => #[value.to_u16.to_u32],
-  decode: func values => if values.length == 1 and values[0] <= 65535 then $Some values[0].to_u16.to_i16 else $Nothing,
+  decode: func values => if values.length == 1 and values[0] <= 65535 then $Just values[0].to_u16.to_i16 else $Nothing,
 }
 pub const U32.Codec: Codec U32 = {
   encode: func value => #[value],
-  decode: func values => if values.length == 1 then $Some values[0] else $Nothing,
+  decode: func values => if values.length == 1 then $Just values[0] else $Nothing,
 }
 pub const I32.Codec: Codec I32 = {
   encode: func value => #[value.to_u32],
-  decode: func values => if values.length == 1 then $Some values[0].to_i32 else $Nothing,
+  decode: func values => if values.length == 1 then $Just values[0].to_i32 else $Nothing,
 }
 func decode_u64 (values: #[U32]): Maybe U64 =>
   if values.length != 2:
     return $Nothing
-  return $Some (values[0].to_u64 | (values[1].to_u64 << 32u64))
+  return $Just (values[0].to_u64 | (values[1].to_u64 << 32u64))
 
 pub const U64.Codec: Codec U64 = {
   encode: func value => #[value.to_u32, (value >> 32u64).to_u32],
@@ -50,7 +50,7 @@ func encode_i64 (value: I64): #[U32] =>
 func decode_i64 (values: #[U32]): Maybe I64 =>
   if values.length != 2:
     return $Nothing
-  return $Some ((values[0].to_u64 | (values[1].to_u64 << 32u64)).to_i64)
+  return $Just ((values[0].to_u64 | (values[1].to_u64 << 32u64)).to_i64)
 
 pub const I64.Codec: Codec I64 = {
   encode: encode_i64,
@@ -58,7 +58,7 @@ pub const I64.Codec: Codec I64 = {
 }
 pub const F32.Codec: Codec F32 = {
   encode: func value => #[@f32.to_bits value],
-  decode: func values => if values.length == 1 then $Some (@f32.from_bits values[0]) else $Nothing,
+  decode: func values => if values.length == 1 then $Just (@f32.from_bits values[0]) else $Nothing,
 }
 func encode_f64 (value: F64): #[U32] =>
   let bits = @f64.to_bits value
@@ -66,7 +66,7 @@ func encode_f64 (value: F64): #[U32] =>
 func decode_f64 (values: #[U32]): Maybe F64 =>
   if values.length != 2:
     return $Nothing
-  return $Some (@f64.from_bits (values[0].to_u64 | (values[1].to_u64 << 32u64)))
+  return $Just (@f64.from_bits (values[0].to_u64 | (values[1].to_u64 << 32u64)))
 
 pub const F64.Codec: Codec F64 = {
   encode: encode_f64,
@@ -78,9 +78,9 @@ pub const Bool.Codec: Codec Bool = {
     if values.length != 1:
       return $Nothing
     if values[0] == 0:
-      return $Some false
+      return $Just false
     if values[0] == 1:
-      return $Some true
+      return $Just true
     return $Nothing
 }
 
@@ -145,13 +145,13 @@ pub func sequence_decode (words: #[U32]): Maybe #[a] where { Codec a } =>
       return $Nothing
     let payload = @array.slice words cursor width
     let decoded: Maybe a = Codec.decode payload
-    let $Some value = decoded else:
+    let $Just value = decoded else:
       return $Nothing
     output := @storage.push self value
     cursor := self + width
   if cursor != words.length:
     return $Nothing
-  return $Some output
+  return $Just output
 pub const Array.Codec: Codec #[a] where { Codec a } = {
   encode: func values => sequence_encode values,
   decode: func words => sequence_decode words,
@@ -160,20 +160,20 @@ pub const Array.Codec: Codec #[a] where { Codec a } = {
 func maybe_encode (value: Maybe a): #[U32] where { Codec a } =>
   case value of
     $Nothing => #[0]
-    $Some inner => @array.concat #[1] (Codec.encode inner)
+    $Just inner => @array.concat #[1] (Codec.encode inner)
 
 func maybe_decode (words: #[U32]): Maybe (Maybe a) where { Codec a } =>
   if words.length == 0:
     return $Nothing
   if words[0] == 0:
     if words.length == 1:
-      return $Some $Nothing
+      return $Just $Nothing
     return $Nothing
   if words[0] == 1:
     let payload = @array.slice words 1 (words.length - 1)
-    let $Some inner = Codec.decode payload else:
+    let $Just inner = Codec.decode payload else:
       return $Nothing
-    return $Some ($Some inner)
+    return $Just ($Just inner)
   return $Nothing
 
 pub const Maybe.Codec: Codec (Maybe a) where { Codec a } = {
@@ -191,13 +191,13 @@ func result_decode (words: #[U32]): Maybe (Result [a, e]) where { Codec a, Codec
     return $Nothing
   let payload = @array.slice words 1 (words.length - 1)
   if words[0] == 0:
-    let $Some ok = Codec.decode payload else:
+    let $Just ok = Codec.decode payload else:
       return $Nothing
-    return $Some ($Ok ok)
+    return $Just ($Ok ok)
   if words[0] == 1:
-    let $Some err = Codec.decode payload else:
+    let $Just err = Codec.decode payload else:
       return $Nothing
-    return $Some ($Err err)
+    return $Just ($Err err)
   return $Nothing
 
 pub const Result.Codec: Codec (Result [a, e]) where { Codec a, Codec e } = {
@@ -214,4 +214,4 @@ pub func take_field (field_id: U32) -> (words: #[U32]) : Maybe (#[U32], #[U32]) 
   let width = words[1]
   if width > words.length - 2:
     return $Nothing
-  return $Some (@array.slice words 2 width, @array.slice words (width + 2) (words.length - width - 2))
+  return $Just (@array.slice words 2 width, @array.slice words (width + 2) (words.length - width - 2))

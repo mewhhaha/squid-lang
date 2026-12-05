@@ -409,11 +409,11 @@ type Box is data = $Box U32
 const mapped = func transform -> candidate => return Maybe.map transform candidate
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
-  let first = mapped (func value => return $Some (value + rows[0])) ($Some 2)
-  let second = mapped (func value => return $Box (value + rows[0])) ($Some 3)
-  let $Some ($Some a) = first else:
+  let first = mapped (func value => return $Just (value + rows[0])) ($Just 2)
+  let second = mapped (func value => return $Box (value + rows[0])) ($Just 3)
+  let $Just ($Just a) = first else:
     return 0
-  let $Some ($Box b) = second else:
+  let $Just ($Box b) = second else:
     return 0
   return a + b
 "##,
@@ -444,12 +444,12 @@ type Box is data = $Box U32
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input]
   let result = Maybe.map (func (outer: U32) => return do:
-    let previous = Maybe.map (func value => return $Some (value + rows[0])) ($Some outer)
+    let previous = Maybe.map (func value => return $Just (value + rows[0])) ($Just outer)
     return Maybe.map (func candidate => return do:
-      let $Some value = candidate else:
+      let $Just value = candidate else:
         return $Box 0
-      return $Box (value + 3)) previous) ($Some 2)
-  let $Some ($Some ($Box value)) = result else:
+      return $Box (value + 3)) previous) ($Just 2)
+  let $Just ($Just ($Box value)) = result else:
     return 0
   return value
 "##,
@@ -540,10 +540,10 @@ io const answer = func (input: U32): U32 => return do:
     run(
         r##"
 const read = func (rows: &[Maybe U32]): U32 => return case rows.at 0 of
-  $Some value => value
+  $Just value => value
   $Nothing => 3
 io const answer = func (input: U32): U32 => return do:
-  let first: Array (Maybe U32) = #[$Some input]
+  let first: Array (Maybe U32) = #[$Just input]
   let second: Array (Maybe U32) = #[$Nothing]
   return read (&first[0..1]) + read (&second[0..1])
 "##,
@@ -643,7 +643,7 @@ fn returned_optional_views_preserve_impossible_and_dynamic_borrow_alternatives()
         r##"
 const absent = func (rows: &[U32]): Maybe (&[U32]) => return $Nothing
 const maybe = func (rows: &[U32]) -> (present: Bool): Maybe (&[U32]) => return
-  if present then $Some rows else $Nothing
+  if present then $Just rows else $Nothing
 io const answer = func (input: U32): U32 => return do:
   let rows: Array U32 = #[input, 7]
   let empty = absent (&rows[0..2])
@@ -651,13 +651,13 @@ io const answer = func (input: U32): U32 => return do:
   let second = maybe (&rows[0..1]) (input == 0)
   let a = case empty of
     $Nothing => 1
-    $Some view => view.at 0
+    $Just view => view.at 0
   let b = case first of
     $Nothing => 2
-    $Some view => view.at 0
+    $Just view => view.at 0
   let c = case second of
     $Nothing => 3
-    $Some view => view.at 0
+    $Just view => view.at 0
   return a + b + c
 "##,
         |guest| {

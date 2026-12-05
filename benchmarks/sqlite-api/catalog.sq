@@ -19,7 +19,7 @@ func slug_byte (ch: U8): Bool =>
 
 // The HTTP host supplies the three URL-decoded fields, separated by NUL.
 func parse_page (query: #[U8]): Maybe Page =>
-  let $Some end_category = bytes.index_of_byte 0 0 query else:
+  let $Just end_category = bytes.index_of_byte 0 0 query else:
     return $Nothing
   if end_category == 0 or end_category > 32:
     return $Nothing
@@ -27,15 +27,15 @@ func parse_page (query: #[U8]): Maybe Page =>
     if not (slug_byte (query.at i)):
       return $Nothing
   let start_after = end_category + 1
-  let $Some end_after = bytes.index_of_byte 0 start_after query else:
+  let $Just end_after = bytes.index_of_byte 0 start_after query else:
     return $Nothing
-  let $Some after = bytes.parse_u32 query start_after end_after else:
+  let $Just after = bytes.parse_u32 query start_after end_after else:
     return $Nothing
-  let $Some limit = bytes.parse_u32 query (end_after + 1) query.length else:
+  let $Just limit = bytes.parse_u32 query (end_after + 1) query.length else:
     return $Nothing
   if limit == 0 or limit > 100:
     return $Nothing
-  return $Some ($Page { category: query.slice 0 end_category, after, limit })
+  return $Just ($Page { category: query.slice 0 end_category, after, limit })
 
 // A successful batch starts with zero. Each row has a little-endian ID and
 // name length followed by UTF-8. Names are read directly from the batch.
@@ -66,7 +66,7 @@ func encode_items (rows: #[U8]): #[U8] =>
   return out
 
 func list_items (query: #[U8]): Reply ! {Catalog.list} =>
-  let $Some page = parse_page query else:
+  let $Just page = parse_page query else:
     return $Reply { status: 400, body: b"{\"error\":\"invalid query\"}" }
   use result <- Catalog.list page
   return case result of

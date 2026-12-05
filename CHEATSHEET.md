@@ -8,8 +8,8 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 |---|---|---|
 | `fn add(a, b) -> U32 { ... }` | `func add (a: U32) -> (b: U32): U32 =>` | `func`, curried `->`, return after `:`, indented suite after `=>` |
 | `[1, 2, 3]` (as expression) | `#[1, 2, 3]` | Collection literals use `#[...]`, `%[...]`, `~[...]`; bare `[...]` is for destructuring patterns |
-| `type Opt = Some U32 \| Nothing` | `type Opt is data = $Some U32 \| $Nothing` | Data types need `is data` and `$` constructors |
-| `Some 1`, `None` | `$Some 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Some` / `$Nothing` |
+| `type Opt = Some U32 \| Nothing` | `type Opt is data = $Just U32 \| $Nothing` | Data types need `is data` and `$` constructors |
+| `Some 1`, `None` | `$Just 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Just` / `$Nothing` |
 | `a && b`, `a \|\| b`, `!a` | `a and b`, `a or b`, `not a` | Word boolean operators |
 | `xs.len` | `xs.length` | Array length property is `.length` |
 | `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local rebinding uses `:=` (`x := self + 1`) |
@@ -31,7 +31,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 - Sequences: `~[T]` (`Seq T`, constructed with `~[1, 2]`, `~[x * 2 | x <- xs]`, `~[a, ...xs]`, `Seq.repeat`, `Seq.ramp`, `Seq.from_frozen_array`) — reversible generative 16-way SIMD-RRB sequence with focus gap and packed leaves. Supports `s[i]`, `s[i] := v`, `.push`, `.pop`, `.push_front`, `.pop_front`, `.insert`, `.remove`, `O(1)` `.reverse`/`.copy`/`freeze` (`*~[T]`), `O(log_16 m)` `.split`/`.concat`/`.slice`/`.reverse_range`, `.to_array`, and `.to_packed`.
 - Strings & Text: `String` (`type String is opaque = #[U8]`, UTF-8 bytes; see `std/string`) is the default type of `"..."` string literals. `Text` (`#[U32]` Unicode scalar values; see `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains (`"red" | "green"`).
 - Traits, derives & operators: `@[derive(Eq, Hash, Ord, Codec)]` generates structural implementations for `std/equality`, `std/hash`, `std/ord`, and `std/codec`. Read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains (while producer/owning traits like `Default` and `Codec` refuse unsafe lifting). Mixed-operand operators support right-operand fallback (`2.0 * v` via `Vec2.rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
-- Flow narrowing & type guards: `if` / `and` / `or` / `not` narrow local bindings, record paths (`p.x`), sum variants (`$Some`, `$Ok`), and cross-function predicate helpers.
+- Flow narrowing & type guards: `if` / `and` / `or` / `not` narrow local bindings, record paths (`p.x`), sum variants (`$Just`, `$Ok`), and cross-function predicate helpers.
 - Standard modules: `std/prelude`, `std/string`, `std/text`, `std/bytes`, `std/ops`, `std/equality`, `std/hash`, `std/ord`, `std/codec`, `std/map` (open-addressed hash map `Map K V`), `std/iter` (zero-alloc push `Stream`), `std/ring` (`Pow2`, `Ring a`), `std/pool` (generational dense-sparse `Pool a`/`Handle a`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
 - Compiler attributes: `@[inline]` (prioritize inlining on small helpers) and `@[cold]` (de-prioritize cold/error paths via `squid:cold`).
 - Wide 64×64->128 multiply: `U64.mul_wide a b` returns `(lo, hi)` as `(U64, U64)`.
@@ -77,7 +77,7 @@ func describe (xs: #[U32]): U32 => case xs of
   [first, ...rest, last] => first + last + rest.length
 
 func unwrap_or_zero (opt: Maybe U32): U32 =>
-  let $Some v = opt else:
+  let $Just v = opt else:
     return 0
   return v
 ```

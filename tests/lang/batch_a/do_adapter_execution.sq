@@ -17,13 +17,13 @@ func nested (): U32 => do increment:
 
 func unwrap (candidate: Maybe U32): Maybe U32 =>
   let try = func value =>
-    let $Some result = value else:
+    let $Just result = value else:
       return[unwrap] $Nothing
     return result
   return do (try):
     use number <- candidate
-    use add_two <- $Some true
-    return $Some (if add_two then number + 2 else number)
+    use add_two <- $Just true
+    return $Just (if add_two then number + 2 else number)
 
 func partial_application (): U32 => do add 10:
   return use 32u32
@@ -35,5 +35,5 @@ test "do adapters apply to use in their own block":
 
 @[test.suite]
 test "a polymorphic do adapter can exit its caller":
-  use test.eq "successful unwrap" ($Some 42) (unwrap ($Some 40))
+  use test.eq "successful unwrap" ($Just 42) (unwrap ($Just 40))
   use test.is_nothing "empty input" (unwrap $Nothing)

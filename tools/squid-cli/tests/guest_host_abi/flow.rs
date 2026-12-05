@@ -6,7 +6,7 @@ use squid_cli::test_harness::{
 use squid_cli::wasm_abi::GuestError;
 use std::sync::{Arc, Mutex};
 const BOTTOM: &str = r#"
-type Maybe a is data= $Some a| $None
+type Maybe a is data= $Just a| $None
 const stop=func value=> return @panic "first-body"
 const ignore=func value=> return 42
 io const direct:Unit->U32=func()=> return do:
@@ -14,11 +14,11 @@ io const direct:Unit->U32=func()=> return do:
   break 42
 io const strict:Unit->U32=func()=> return stop 1 (@panic "later-arg")
 io const product=func(flag:Bool)=> return do:
-  let $Some value=if flag then $Some 42 else $None else:
+  let $Just value=if flag then $Just 42 else $None else:
     let stop=(@panic "product",0)
   break value
 io const array=func(flag:Bool)=> return do:
-  let $Some value=if flag then $Some 42 else $None else:
+  let $Just value=if flag then $Just 42 else $None else:
     let stop=#[0,@panic "array"]
   break value
 io const merge=func(flag:Bool)=> return do:

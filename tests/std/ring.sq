@@ -13,11 +13,11 @@ func pow2_proofs (): Unit ! { test.Test } =>
   use test.holds_not "is_pow2 0" (ring.is_pow2 0)
   use test.holds_not "is_pow2 12" (ring.is_pow2 12)
   let exact_ok = case ring.pow2_exact 32 of
-    $Some p => ring.mask p == 31
+    $Just p => ring.mask p == 31
     $Nothing => false
   use test.holds "pow2_exact 32" exact_ok
   let exact_no = case ring.pow2_exact 18 of
-    $Some _ => false
+    $Just _ => false
     $Nothing => true
   use test.holds "pow2_exact 18 none" exact_no
   return ()
@@ -33,7 +33,7 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
   let (first, q1) = ring.pop_front q
   q := q1
   let first_val = case first of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
   use test.eq "pop 10" 10 first_val
   q := ring.push_back self 40
@@ -57,10 +57,10 @@ func ring_queue_and_window (): Unit ! { test.Test } =>
   use test.eq "overwrite cap" 4 (ring.capacity win)
   use test.eq "overwrite len" 4 (ring.length win)
   let front_val = case ring.peek_front win of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
   let back_val = case ring.peek_back win of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
   use test.eq "overwrite front" 4 front_val
   use test.eq "overwrite back" 7 back_val

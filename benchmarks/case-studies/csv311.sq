@@ -14,20 +14,20 @@ func after_field (input: #[U8]) -> (start: U32) -> (end: U32) -> (separator_at: 
     if separator_at == input.length:
       if eof:
         let value: Field = {start, end, next: separator_at, separator: 10, escaped}
-        return $Some value
+        return $Just value
       return $Nothing
     return @panic "CSV separator out of bounds"
   let separator = input[separator_at]
   if separator == 44 or separator == 10:
     let value: Field = {start, end, next: separator_at + 1, separator, escaped}
-    return $Some value
+    return $Just value
   if separator == 13:
     let next_at = separator_at + 1
     if next_at == input.length and not eof:
       return $Nothing
     if next_at < input.length and input[next_at] == 10:
       let value: Field = {start, end, next: separator_at + 2, separator: 10, escaped}
-      return $Some value
+      return $Just value
   return @panic "invalid CSV separator"
 
 func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
@@ -36,7 +36,7 @@ func field (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Field =>
     let scan = start
     let escaped = false
     for ever:
-      let $Some end = bytes.index_of_byte 34 scan input else:
+      let $Just end = bytes.index_of_byte 34 scan input else:
         if eof:
           return @panic "unterminated quoted CSV field"
         return $Nothing
@@ -78,7 +78,7 @@ func quoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
   let borough: Span = {start: at + a + 3, end: at + b, escaped: false}
   let complaint: Span = {start: at + b + 3, end: at + c, escaped: false}
   let row: Row = {agency, borough, complaint, next: at + c + 2}
-  return $Some row
+  return $Just row
 
 // A plain row has two commas and a line feed, with no quote or carriage return.
 func unquoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
@@ -115,7 +115,7 @@ func unquoted_record (input: #[U8]) -> (at: U32): Maybe Row =>
   let borough: Span = {start: at + a + 1, end: at + b, escaped: false}
   let complaint: Span = {start: at + b + 1, end: at + c, escaped: false}
   let row: Row = {agency, borough, complaint, next: at + c + 1}
-  return $Some row
+  return $Just row
 
 func field_span (field: Field): Span =>
   return {start: field.start, end: field.end, escaped: field.escaped}
@@ -124,26 +124,26 @@ func record (input: #[U8]) -> (at: U32) -> (eof: Bool): Maybe Row =>
   if at >= input.length:
     return @panic "CSV record out of bounds"
   if input[at] == 34:
-    if let $Some row = quoted_record input at:
-      return $Some row
+    if let $Just row = quoted_record input at:
+      return $Just row
   else:
-    if let $Some row = unquoted_record input at:
-      return $Some row
-  let $Some agency = field input at eof else:
+    if let $Just row = unquoted_record input at:
+      return $Just row
+  let $Just agency = field input at eof else:
     return $Nothing
   if agency.separator != 44:
     return @panic "expected three CSV columns"
-  let $Some borough = field input agency.next eof else:
+  let $Just borough = field input agency.next eof else:
     return $Nothing
   if borough.separator != 44:
     return @panic "expected three CSV columns"
-  let $Some complaint = field input borough.next eof else:
+  let $Just complaint = field input borough.next eof else:
     return $Nothing
   if complaint.separator != 10:
     return @panic "expected three CSV columns"
   let value: Row = {agency: field_span agency, borough: field_span borough,
     complaint: field_span complaint, next: complaint.next}
-  return $Some value
+  return $Just value
 
 func key_into (input: #[U8]) -> (span: Span) -> (key: own #[U8]) =>
   if not span.escaped:
@@ -384,7 +384,7 @@ io stream_counts (read: U32 -> #[U8] ! {Foreign}): #[U8] ! {Foreign} =>
     for ever:
       if at == input.length:
         break
-      let $Some row = record input at eof else:
+      let $Just row = record input at eof else:
         break
       let agency = row.agency
       let borough = row.borough

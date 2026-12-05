@@ -305,7 +305,7 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
         }
         // Multi-char symbols
         let start = i;
-        let sym_len = if i + 2 < n && &bytes[i..i + 3] == b"..." {
+        let sym_len = if bytes[i..].starts_with(b"...") || bytes[i..].starts_with(b"<$>") {
             3
         } else if i + 1 < n
             && matches!(
@@ -1133,7 +1133,7 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
 }
 
 /// Extract variable names introduced by a pattern slice (e.g., `x`, `(a, b)`,
-/// `$Some v`, `$Map { buckets, count: c2 }`).
+/// `$Just v`, `$Map { buckets, count: c2 }`).
 fn extract_pattern_bindings(toks: &[Tok]) -> Vec<(String, usize, usize)> {
     let mut out = Vec::new();
     let n = toks.len();
@@ -3630,7 +3630,7 @@ fn lint_optimizations(
                             start: cond[0].start,
                             end: cond.last().unwrap().end,
                             message: format!(
-                                "Double hash lookup on `{map_name}` (`contains` then `get`); combine into `if let $Some value = {get_call}:` for a single probe"
+                                "Double hash lookup on `{map_name}` (`contains` then `get`); combine into `if let $Just value = {get_call}:` for a single probe"
                             ),
                             fix: None,
                         });
@@ -5107,13 +5107,13 @@ fn lint_prefer_prelude(
                             }
                         }
 
-                        // Pair up ($Some v, body_some) and ($Nothing, body_nothing) in either order
+                        // Pair up ($Just v, body_some) and ($Nothing, body_nothing) in either order
                         let maybe_pair = if let (Some(Some(v)), Some(None)) =
-                            (is_ctor_pat(p1, "Some"), is_ctor_pat(p2, "Nothing"))
+                            (is_ctor_pat(p1, "Just"), is_ctor_pat(p2, "Nothing"))
                         {
                             Some((v, b1, b2))
                         } else if let (Some(None), Some(Some(v))) =
-                            (is_ctor_pat(p1, "Nothing"), is_ctor_pat(p2, "Some"))
+                            (is_ctor_pat(p1, "Nothing"), is_ctor_pat(p2, "Just"))
                         {
                             Some((v, b2, b1))
                         } else {
@@ -5188,7 +5188,7 @@ fn lint_prefer_prelude(
                                 && b_none[1].text == "Nothing"
                                 && b_some.len() == 6
                                 && b_some[0].text == "$"
-                                && b_some[1].text == "Some"
+                                && b_some[1].text == "Just"
                                 && b_some[2].text == "("
                                 && b_some[3].kind == TokKind::Ident
                                 && b_some[4].text == v
@@ -5237,7 +5237,7 @@ fn lint_prefer_prelude(
                                 }
                             } else if b_ok.len() == 3
                                 && b_ok[0].text == "$"
-                                && b_ok[1].text == "Some"
+                                && b_ok[1].text == "Just"
                                 && b_ok[2].text == v
                                 && b_err.len() == 2
                                 && b_err[0].text == "$"
@@ -5481,7 +5481,7 @@ func dead_after_if (x: U32): U32 =>
 func dead_arm (x: Maybe U32): U32 =>
   case x of
     _ => 0
-    $Some n => n
+    $Just n => n
 ";
         let diags = lint_source(src);
         assert!(diags.iter().any(|d| d.code == "UNREACHABLE_CODE"));
@@ -5599,7 +5599,7 @@ func dup_case (m: Maybe U32): U32 =>
   case m of
     $Nothing => return 0
     $Nothing => return 1
-    $Some v => return v
+    $Just v => return v
 ";
         let diags = lint_source(src);
         let has = |code: &str| diags.iter().any(|d| d.code == code);
@@ -5769,16 +5769,16 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
   for item in xs:
     copy_xs := self.push item
   let u1 = case opt of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
   let is1 = case opt of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
   let mapped = case opt of
-    $Some v => $Some (id_fn v)
+    $Just v => $Just (id_fn v)
     $Nothing => $Nothing
   let mb = case res of
-    $Ok v => $Some v
+    $Ok v => $Just v
     $Err _ => $Nothing
   let _ = (m2, a1, c1, k_fn, big, s1, n1, l1, g1, filled, copy_xs, u1, is1, mapped, mb)
   return collect xs |> Array.length

@@ -10,7 +10,7 @@ func classify (word: String): String =>
 
 func wrapped (word: String): Maybe String =>
   case word of
-    s"é{{{first}:{second}}}☃" => $Some (first.concat second)
+    s"é{{{first}:{second}}}☃" => $Just (first.concat second)
     _ => $Nothing
 
 func literal_braces (word: String): Bool =>
@@ -47,7 +47,7 @@ test "string patterns capture in arm order":
 
 @[test.suite]
 test "string patterns anchor Unicode literals and escape braces":
-  use test.eq "captured UTF-8" ($Some "海雪") (wrapped "é{海:雪}☃")
+  use test.eq "captured UTF-8" ($Just "海雪") (wrapped "é{海:雪}☃")
   use test.is_nothing "leading text" (wrapped "!é{海:雪}☃")
   use test.is_nothing "trailing text" (wrapped "é{海:雪}☃!")
   use test.holds "literal braces" (literal_braces "{}")

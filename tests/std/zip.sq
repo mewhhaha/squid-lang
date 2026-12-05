@@ -65,7 +65,7 @@ test "zip is a cursor source":
     sum := self + score
   use test.eq "length" 2u32 pairs.length
   use test.eq "value" 7u32 sum
-  let $Some ((first, flag), _) = together.iter.next else:
+  let $Just ((first, flag), _) = together.iter.next else:
     @panic "expected a zipped item"
   use test.eq "first item" 7u32 first
   use test.eq "first flag" true flag
@@ -99,7 +99,7 @@ test "zip accepts owned arrays and mixed arrays/views directly":
   use test.eq "zip view and owned array" 96u32 mixed
 
   let together = zip (a, b)
-  let $Some ((first_a, first_b), _) = together.iter.next else:
+  let $Just ((first_a, first_b), _) = together.iter.next else:
     @panic "expected zipped array item"
   use test.eq "zip array cursor first_a" 10u32 first_a
   use test.eq "zip array cursor first_b" 1u32 first_b

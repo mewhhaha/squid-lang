@@ -12,13 +12,13 @@ func regex_checks (): Unit ! { test.Test } =>
       let dna = b"xxagggtaaayyytttaccctzzagggtaaa"
       use test.eq "count DNA variant" 3 (regex.count re dna)
       case regex.find re dna 0 of
-        $Some (s, e) =>
+        $Just (s, e) =>
           use test.eq "find first start" 2 s
           use test.eq "find first end" 10 e
         $Nothing =>
           use test.holds "find first matched" false
       case regex.find re dna 10 of
-        $Some (s, e) =>
+        $Just (s, e) =>
           use test.eq "find second start" 13 s
           use test.eq "find second end" 21 e
         $Nothing =>
@@ -79,7 +79,7 @@ func regex_checks (): Unit ! { test.Test } =>
     $Ok re =>
       use test.eq "lazy matches 2 tags" 2 (regex.count_text re "<a>mid<b>")
       case regex.find re b"<a>mid<b>" 0 of
-        $Some (s, e) =>
+        $Just (s, e) =>
           use test.eq "lazy start" 0 s
           use test.eq "lazy end" 3 e
         $Nothing =>

@@ -36,14 +36,14 @@ func number_checks (): Unit ! { test.Test } =>
   use test.eq_text "huge magnitude bits" "0x7149f2ca" (text.from_f32 1e30)
   use test.eq_text "upper decimal boundary" "0x4f800000" (text.from_f32 4294967296.0)
   use test.eq_text "F32.Format" "1.5" (text.format 1.5)
-  use test.eq "fixed formatting" ($Some "2.50") (text.from_f32_fixed 2 2.5)
+  use test.eq "fixed formatting" ($Just "2.50") (text.from_f32_fixed 2 2.5)
   let (below_half, neg_below_half, below_cent_half, _) = simd.f32_from_bits (0x3eff_ffff, 0xbeff_ffff, 0x3ba3_d709, 0)
-  use test.eq "fixed below half rounds down" ($Some "0") (text.from_f32_fixed 0 below_half)
-  use test.eq "fixed negative below half rounds toward zero" ($Some "-0") (text.from_f32_fixed 0 neg_below_half)
-  use test.eq "fixed exact half rounds up" ($Some "1") (text.from_f32_fixed 0 0.5)
-  use test.eq "fixed negative exact half rounds away from zero" ($Some "-1") (text.from_f32_fixed 0 (-0.5))
-  use test.eq "fixed large odd integer exact" ($Some "8388609") (text.from_f32_fixed 0 8388609.0)
-  use test.eq "fixed scaled below half rounds down" ($Some "0.00") (text.from_f32_fixed 2 below_cent_half)
+  use test.eq "fixed below half rounds down" ($Just "0") (text.from_f32_fixed 0 below_half)
+  use test.eq "fixed negative below half rounds toward zero" ($Just "-0") (text.from_f32_fixed 0 neg_below_half)
+  use test.eq "fixed exact half rounds up" ($Just "1") (text.from_f32_fixed 0 0.5)
+  use test.eq "fixed negative exact half rounds away from zero" ($Just "-1") (text.from_f32_fixed 0 (-0.5))
+  use test.eq "fixed large odd integer exact" ($Just "8388609") (text.from_f32_fixed 0 8388609.0)
+  use test.eq "fixed scaled below half rounds down" ($Just "0.00") (text.from_f32_fixed 2 below_cent_half)
   use test.is_nothing "fixed scaled overflow" (text.from_f32_fixed 6 1e35)
   use test.is_nothing "invalid fixed precision" (text.from_f32_fixed 7 1.0)
   return ()
@@ -72,11 +72,11 @@ func format_checks (): Unit ! { test.Test } =>
     (text.format_struct ($Item { z: 7, value: 1.5, active: true }))
   use test.eq_text "structural fields" "{ a: 3, b: false }" (text.format_struct { a: 3, b: false })
   let nothing: Maybe U32 = $Nothing
-  let ok: Result [Maybe U32, Bool] = $Ok ($Some 7)
+  let ok: Result [Maybe U32, Bool] = $Ok ($Just 7)
   let err: Result [Maybe U32, Bool] = $Err false
-  use test.eq_text "Some format" "$Some 1.5" (text.format ($Some 1.5))
+  use test.eq_text "Some format" "$Just 1.5" (text.format ($Just 1.5))
   use test.eq_text "Nothing format" "$Nothing" (text.format nothing)
-  use test.eq_text "nested Ok format" "$Ok $Some 7" (text.format ok)
+  use test.eq_text "nested Ok format" "$Ok $Just 7" (text.format ok)
   use test.eq_text "Err format" "$Err false" (text.format err)
   let sample_text: Text = "é🙂"
   use test.eq_text "Text uses array format" "[233, 128578]" (text.format sample_text)
@@ -97,7 +97,7 @@ func collection_checks (): Unit ! { test.Test } =>
     (text.split "→" "→é→→🚀→")
   use test.eq "split matches without overlap" #["", "ba"] (text.split "aba" "ababa")
   use test.eq "empty delimiter leaves text whole" #["é🚀"] (text.split "" "é🚀")
-  let $Some (left, right) = text.split_once "->" "é->🚀->" else:
+  let $Just (left, right) = text.split_once "->" "é->🚀->" else:
     @panic "Expected a split"
   use test.eq_text "split once left" "é" left
   use test.eq_text "split once leaves later matches" "🚀->" right
@@ -108,7 +108,7 @@ func collection_checks (): Unit ! { test.Test } =>
     (copy_tokens (text.split_whitespace words))
   use test.eq "CRLF and interior empty lines" #["one", "", "三"]
     (copy_tokens (text.lines "one\r\n\n三\n"))
-  use test.eq "parse max" ($Some 0xffff_ffff) (text.parse_u32 "4294967295")
+  use test.eq "parse max" ($Just 0xffff_ffff) (text.parse_u32 "4294967295")
   use test.is_nothing "parse overflow" (text.parse_u32 "4294967296")
   use test.is_nothing "parse rejects signs" (text.parse_u32 "+1")
   use test.eq_text "join Unicode" "a /  / 世界🙂" (text.join " / " #["a", "", "世界🙂"])
@@ -119,7 +119,7 @@ func collection_checks (): Unit ! { test.Test } =>
   use test.holds "empty text" (text.is_empty text.empty)
   use test.holds "whitespace scalar" (text.is_whitespace 0x3000)
   use test.holds_not "invalid scalar" (text.valid_scalar 0xd800)
-  use test.eq "valid scalar array" ($Some "雪") (text.from_scalars #[0x96ea])
+  use test.eq "valid scalar array" ($Just "雪") (text.from_scalars #[0x96ea])
   use test.is_nothing "surrogate array" (text.from_scalars #[0xd800])
   let owned: Text = @array.generate 1 (func _ => 0x96ea)
   use test.eq "text as scalars" #[0x96ea] (text.scalars owned)

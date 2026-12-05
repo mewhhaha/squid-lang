@@ -20,7 +20,7 @@ pub func is_pow2 (n: U32): Bool =>
 
 pub func pow2_exact (n: U32): Maybe Pow2 =>
   if is_pow2 n:
-    return $Some ($Pow2 { cap: n, mask: n - 1 })
+    return $Just ($Pow2 { cap: n, mask: n - 1 })
   return $Nothing
 
 @[inline]
@@ -118,7 +118,7 @@ pub func get (r: Ring a) -> (offset: U32): Maybe a =>
   if offset >= count or buf.length == 0:
     return $Nothing
   let slot = (head + offset) & (buf.length - 1)
-  return $Some buf[slot]
+  return $Just buf[slot]
 
 pub func peek_front (r: Ring a): Maybe a =>
   return get r 0
@@ -178,7 +178,7 @@ pub func pop_front (r: own Ring a): (Maybe a, Ring a) =>
   let slot = head & m
   let item = buf[slot]
   let next_head = (head + 1) & m
-  return ($Some item, $Ring { buf, ring_mask, head: next_head, count: count - 1, fill })
+  return ($Just item, $Ring { buf, ring_mask, head: next_head, count: count - 1, fill })
 
 pub func clear (r: own Ring a): Ring a =>
   let $Ring { buf, ring_mask, head: _, count: _, fill } = r

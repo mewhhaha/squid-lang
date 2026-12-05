@@ -92,23 +92,23 @@ func drop_first (combine: s -> s -> s) -> (node: Node s) : Node s => case node o
 // input never computes a summary and is never polled after its first end.
 func read_nodes (identity: s) -> (count: U32) -> (cursor: i) : Maybe (Node s, i) =>
   if @u32.eq count 0:
-    return $Some ($Empty, cursor)
+    return $Just ($Empty, cursor)
   if @u32.eq count 1:
     use step <- cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       return $Nothing
-    return $Some ($Leaf value, rest)
+    return $Just ($Leaf value, rest)
   let half = @u32.div count 2
   use first <- read_nodes identity half cursor
-  let $Some (left, middle) = first else:
+  let $Just (left, middle) = first else:
     return $Nothing
   use last <- read_nodes identity (@u32.sub count half) middle
-  let $Some (right, rest) = last else:
+  let $Just (right, rest) = last else:
     return $Nothing
   let height = node_height left
   if U32.gt (node_height right) height:
     height := node_height right
-  return $Some ($Branch { length: count, height: @u32.add height 1, total: identity, left, right }, rest)
+  return $Just ($Branch { length: count, height: @u32.add height 1, total: identity, left, right }, rest)
 
 func reduced (combine: s -> s -> s) -> (node: Node s) : Node s => case node of
   $Empty => $Empty
@@ -125,9 +125,9 @@ func length ($Tree node) => node_length node
 func total identity -> ($Tree node) => node_total identity node
 func read identity -> count -> cursor =>
   use result <- read_nodes identity count cursor
-  let $Some (node, rest) = result else:
+  let $Just (node, rest) = result else:
     return $Nothing
-  return $Some ($Tree node, rest)
+  return $Just ($Tree node, rest)
 func reduce (combine: s -> s -> s) -> ($Tree node) => $Tree (reduced combine node)
 func fold step -> initial -> ($Tree node) => folded step initial node
 func first_node (node: Node s) : s => case node of
@@ -145,7 +145,7 @@ func build (combine: s -> s -> s) -> values =>
   use cursor <- values.iter
   for ever:
     use step <- cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       break
     cursor := rest
     let node: Node s = $Leaf value

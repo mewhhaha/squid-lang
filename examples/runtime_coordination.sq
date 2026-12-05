@@ -109,7 +109,7 @@ func run_pipeline (seed: U32): U32 ! { runtime.Runtime } =>
     return 0
   use _ <- process.advance 1
   use polled_res <- process.poll ticket
-  let $Some ($Ok reply) = polled_res else:
+  let $Just ($Ok reply) = polled_res else:
     return 0
   let $LedgerReply { total: final_total, count: _ } = reply
   use _ <- process.close pid

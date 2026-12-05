@@ -14,5 +14,5 @@ const invoke = func callback => return callback ()
 const same = func a => return func b => return if :a == :b then true else false
 const project = .x
 const choose = func value => return case value of
-  $Some a | $Some a if a > 0 => a
+  $Just a | $Just a if a > 0 => a
   _ => 0

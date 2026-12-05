@@ -1,5 +1,6 @@
 //! Linear-probing maps with backward-shift deletion.
 import { Eq, eq } from "./equality"
+import { Functor } from "./functor"
 import * as simd from "./simd"
 
 pub func hash_u64 (value: U64): U32 =>
@@ -132,7 +133,7 @@ func hash_array (values: #[a]): U32 where { Hash a } =>
 func hash_maybe (value: Maybe a): U32 where { Hash a } =>
   case value of
     $Nothing => 0
-    $Some item => hash_u32 ((hash item) ^ 1)
+    $Just item => hash_u32 ((hash item) ^ 1)
 
 func hash_result (value: Result [a, e]): U32 where { Hash a, Hash e } =>
   case value of
@@ -194,14 +195,14 @@ pub func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (m
     case buckets[idx] of
       $Occupied { key: ek, value: ev, hash: eh } =>
         if eh == h and eq_fn ek key:
-          return $Some ev
+          return $Just ev
         idx := (self + 1) & mask
       $Empty =>
         return $Nothing
 
 pub func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
   case get_by hash_fn eq_fn key map of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
 
 func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket [k, v]] =>
@@ -288,7 +289,7 @@ pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
 
 pub func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
   case get key map of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
 
 pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
@@ -305,6 +306,20 @@ pub func entries (map: Map [k, v]): #[(k, v)] =>
       out := self.push (key, value)
   return out
 
+func map_bucket (transform: a -> b) -> (bucket: Bucket [k, a]): Bucket [k, b] =>
+  case bucket of
+    $Empty => $Empty
+    $Occupied { key, value, hash } =>
+      $Occupied { key: @copy key, value: transform value, hash }
+
+/// Transform each value while retaining the keys, hashes, and bucket positions.
+pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
+  let $Map { buckets, count, mask } = table
+  let mapped = @array.generate buckets.length (func index => map_bucket transform (buckets.at index))
+  return $Map { buckets: mapped, count, mask }
+
+pub const Map.Functor: Functor [Map [k, a], a, b] { output: Map [k, b] } = { map: map_values }
+
 pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
   return remove_by hash eq key map
 
@@ -312,7 +327,7 @@ func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): M
   let out: Map [k, v] = empty ()
   let current = source
   for ever:
-    let $Some ((key, value), rest) = next current else:
+    let $Just ((key, value), rest) = next current else:
       break
     out := insert key value self
     current := rest
@@ -350,19 +365,19 @@ func u32_slot (keys: #[U32]) -> (mask: U32) -> (key: U32): U32 =>
 
 pub func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
   if @u32.eq key 0:
-    return if map.has_zero then $Some map.zero else $Nothing
+    return if map.has_zero then $Just map.zero else $Nothing
   let $U32Map { keys, values, mask } = map
   let idx = hash_u32 key & mask
   let first = keys[idx]
   if @u32.eq first key:
-    return $Some values[idx]
+    return $Just values[idx]
   if @u32.eq first 0:
     return $Nothing
   for ever:
     idx := (self + 1) & mask
     let found = keys[idx]
     if @u32.eq found key:
-      return $Some values[idx]
+      return $Just values[idx]
     if @u32.eq found 0:
       return $Nothing
 
@@ -482,10 +497,10 @@ func u64_place (idx: U32) -> (mask: U32) -> (key: U64) -> (value: U64) -> (keys:
 
 pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   if @u64.eq key 0:
-    return if map.has_zero then $Some map.zero else $Nothing
+    return if map.has_zero then $Just map.zero else $Nothing
   let $U64Map { keys, values, mask } = map
   let idx = u64_slot keys mask key
-  return if @u64.eq keys[idx] key then $Some values[idx] else $Nothing
+  return if @u64.eq keys[idx] key then $Just values[idx] else $Nothing
 
 pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map

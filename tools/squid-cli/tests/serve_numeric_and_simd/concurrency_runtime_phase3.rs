@@ -598,11 +598,11 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
     bigs: bigs
   }
   let enc = flat.encode p
-  // Verify decode returns $Some with fresh non-aliasing values (1 + 6 + 60 = 67 words!)
+  // Verify decode returns $Just with fresh non-aliasing values (1 + 6 + 60 = 67 words!)
   let dec1: Maybe Packet = flat.decode enc
   let dec_sum = case dec1 of
     $Nothing => 0
-    $Some q => do:
+    $Just q => do:
       let g = q.grid
       let g1 = g[1]
       let bs = q.bigs
@@ -611,7 +611,7 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
   let dec2: Maybe Packet = flat.decode #[1, 2, 3]
   let bad_len = case dec2 of
     $Nothing => 1
-    $Some _ => 0
+    $Just _ => 0
   // Verify non-canonical Bool (> 1) returns $Nothing in @flat.decode!
   // Field order of Packet (UTF-8 sorted!): bigs (60), flag (1 at index 60), grid (6)
   let bad_enc = @copy enc
@@ -620,7 +620,7 @@ io test_flat_roundtrip (seed: U32): #[U32] =>
   let dec3: Maybe Packet = flat.decode bad_enc
   let bad_bool = case dec3 of
     $Nothing => 1
-    $Some _ => 0
+    $Just _ => 0
   // Verify represented Kernel handle getters match squid:kernels!
   let kid = flat.kernel_id prepared_k
   let (bh_lo, bh_hi) = flat.kernel_binding_hash prepared_k

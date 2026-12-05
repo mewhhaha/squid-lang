@@ -28,7 +28,7 @@ const cancelled = func computation => return do:
         break
   break 0
 
-complete $Some value =>
+complete $Just value =>
 // <- keyword.control
 //       ^^^^ constructor
 //            ^^^^^ variable.parameter

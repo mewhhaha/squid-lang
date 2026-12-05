@@ -76,7 +76,7 @@ pub func run (k: Kernel [Unit, item, out]) -> (items: #[item]): Result [#[out], 
   if status != runtime.status_ok:
     return $Err (decode_kernel_err status (runtime.tail_words resp 2))
   let body = runtime.tail_words resp 2
-  let $Some decoded = flat.decode_batch body else:
+  let $Just decoded = flat.decode_batch body else:
     return $Err $DecodeError
   return $Ok decoded
 
@@ -108,7 +108,7 @@ pub func run_prepared (p: Prepared [ctx, item, out]) -> (items: #[item]): Result
   if status != runtime.status_ok:
     return $Err (decode_kernel_err status (runtime.tail_words resp 2))
   let body = runtime.tail_words resp 2
-  let $Some decoded = flat.decode_batch body else:
+  let $Just decoded = flat.decode_batch body else:
     return $Err $DecodeError
   return $Ok decoded
 
@@ -156,20 +156,20 @@ pub func poll (job: KernelJob out): Maybe (Result [#[out], KernelErr]) ! { runti
   let req = runtime.pack_request runtime.op_kernel_poll #[job_id] #[]
   use resp <- runtime.Runtime.call req
   if not (runtime.valid_response resp 3):
-    return $Some ($Err $DecodeError)
+    return $Just ($Err $DecodeError)
   if resp[1] != runtime.status_ok:
-    return $Some ($Err (decode_kernel_err resp[1] (runtime.tail_words resp 2)))
+    return $Just ($Err (decode_kernel_err resp[1] (runtime.tail_words resp 2)))
   let state = resp[2]
   if state == 0:
     return $Nothing
   if state == 1:
     let body = runtime.tail_words resp 3
-    let $Some decoded = flat.decode_batch body else:
-      return $Some ($Err $DecodeError)
-    return $Some ($Ok decoded)
+    let $Just decoded = flat.decode_batch body else:
+      return $Just ($Err $DecodeError)
+    return $Just ($Ok decoded)
   if resp.length < 4:
-    return $Some ($Err $DecodeError)
-  return $Some ($Err (decode_kernel_err resp[3] (runtime.tail_words resp 4)))
+    return $Just ($Err $DecodeError)
+  return $Just ($Err (decode_kernel_err resp[3] (runtime.tail_words resp 4)))
 
 // Wait for a submitted [`KernelJob`] to finish (consumes the job handle).
 pub func await_job (job: own KernelJob out): Result [#[out], KernelErr] ! { runtime.Runtime } =>
@@ -182,7 +182,7 @@ pub func await_job (job: own KernelJob out): Result [#[out], KernelErr] ! { runt
   if status != runtime.status_ok:
     return $Err (decode_kernel_err status (runtime.tail_words resp 2))
   let body = runtime.tail_words resp 2
-  let $Some decoded = flat.decode_batch body else:
+  let $Just decoded = flat.decode_batch body else:
     return $Err $DecodeError
   return $Ok decoded
 
@@ -196,25 +196,25 @@ pub func unpack_u16 (lane: F32): Maybe U32 =>
   let v = F32.to_u32 lane
   if U32.to_f32 v != lane:
     return $Nothing
-  return $Some v
+  return $Just v
 
 pub func unpack_u32 (lo_lane: F32) -> (hi_lane: F32): Maybe U32 =>
-  let $Some lo = unpack_u16 lo_lane else:
+  let $Just lo = unpack_u16 lo_lane else:
     return $Nothing
-  let $Some hi = unpack_u16 hi_lane else:
+  let $Just hi = unpack_u16 hi_lane else:
     return $Nothing
-  return $Some (lo | (hi << 16))
+  return $Just (lo | (hi << 16))
 
 // Lossless 64-bit hash <-> four 16-bit exact-integer F32 lanes.
 pub func pack_hash (h: Hash64) =>
   (U32.to_f32 (h.lo & 65535), U32.to_f32 (h.lo >> 16), U32.to_f32 (h.hi & 65535), U32.to_f32 (h.hi >> 16))
 
 pub func unpack_hash (w0: F32) -> (w1: F32) -> (w2: F32) -> (w3: F32): Maybe Hash64 =>
-  let $Some lo = unpack_u32 w0 w1 else:
+  let $Just lo = unpack_u32 w0 w1 else:
     return $Nothing
-  let $Some hi = unpack_u32 w2 w3 else:
+  let $Just hi = unpack_u32 w2 w3 else:
     return $Nothing
-  return $Some ($Hash64 { lo, hi })
+  return $Just ($Hash64 { lo, hi })
 
 // Single-byte step of standard 64-bit FNV-1a:
 //   H = (H ^ byte) * 0x00000100_000001b3  (mod 2^64)

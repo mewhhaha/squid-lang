@@ -2,18 +2,18 @@ type Cell is data = $Cell { x: F32, y: F32 }
 
 // 1. Nested loop + if-let in-place updates (hoisted array checks + CheckedElem read-then-write)
 io nested_match_update (n: U32): U32 =>
-  let xs: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 1.0, y: 2.0 }))
-  let ys: #[Maybe Cell] = @array.fill n ($Some ($Cell { x: 0.5, y: 0.25 }))
+  let xs: #[Maybe Cell] = @array.fill n ($Just ($Cell { x: 1.0, y: 2.0 }))
+  let ys: #[Maybe Cell] = @array.fill n ($Just ($Cell { x: 0.5, y: 0.25 }))
   for _ in 0 .. 4:
     if xs.length < n or ys.length < n:
       break
     for i in 0 .. n:
-      if let $Some ($Cell { x, y }) = xs[i]:
-        if let $Some ($Cell { x: dx, y: dy }) = ys[i]:
-          xs[i] := $Some ($Cell { x: x + dx, y: y + dy })
+      if let $Just ($Cell { x, y }) = xs[i]:
+        if let $Just ($Cell { x: dx, y: dy }) = ys[i]:
+          xs[i] := $Just ($Cell { x: x + dx, y: y + dy })
   let sum = 0.0
   for i in 0 .. xs.length:
-    if let $Some ($Cell { x, y }) = xs[i]:
+    if let $Just ($Cell { x, y }) = xs[i]:
       sum := self + x + y
   return F32.to_u32 (sum * 10.0)
 
@@ -40,7 +40,7 @@ io nested_resize_growth (n: U32): U32 =>
   let out: #[U32] = #[1]
   for outer in 0 .. 2:
     for i in 0 .. n:
-      if let $Some v = $Some (outer * 100 + i):
+      if let $Just v = $Just (outer * 100 + i):
         out := @storage.push self v
   let last = out.length - 1
   if last < out.length:

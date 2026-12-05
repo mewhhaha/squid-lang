@@ -264,12 +264,12 @@ pub func sub_checked (a: BigUint) -> (b: BigUint): Maybe BigUint =>
     return $Nothing
   let $BigUint { limbs: al } = a
   let $BigUint { limbs: bl } = b
-  return $Some ($BigUint { limbs: sub_limbs al bl })
+  return $Just ($BigUint { limbs: sub_limbs al bl })
 
 // Saturating subtraction (returns 0 if a < b).
 pub func sub (a: BigUint) -> (b: BigUint): BigUint =>
   case sub_checked a b of
-    $Some v => clone v
+    $Just v => clone v
     $Nothing => zero ()
 
 pub func mul_u64 (a: BigUint) -> (k: U64): BigUint =>
@@ -1671,7 +1671,7 @@ pub func from_bytes (src: #[U8]): Maybe BigUint =>
   let i: U32 = 0
   for ever:
     if i >= n:
-      return $Some res
+      return $Just res
     let chunk_val: U64 = 0u64
     let mult: U64 = 1u64
     let k: U32 = 0
@@ -1723,7 +1723,7 @@ pub func to_bytes (x: BigUint): #[U8] =>
 pub func to_text (x: BigUint): Text =>
   let b = to_bytes x
   return case bytes.to_text b of
-    $Some t => t.copy
+    $Just t => t.copy
     $Nothing => "0"
 
 // --- Signed BigInt ---
@@ -1815,7 +1815,7 @@ pub func int_from_text (src: Text): Maybe BigInt =>
   for i in start .. raw.length:
     digits[i - start] := raw[i]
   return case from_bytes digits of
-    $Some mag => $Some (make_int neg (clone mag))
+    $Just mag => $Just (make_int neg (clone mag))
     $Nothing => $Nothing
 
 pub func int_to_text (x: BigInt): Text =>
@@ -1824,7 +1824,7 @@ pub func int_to_text (x: BigInt): Text =>
   if not neg:
     let t =
       case bytes.to_text body of
-        $Some s => s.copy
+        $Just s => s.copy
         $Nothing => "0"
     return t
   let out = Array.with_capacity (body.length + 1)
@@ -1832,6 +1832,6 @@ pub func int_to_text (x: BigInt): Text =>
   out := bytes.extend body self
   let t2 =
     case bytes.to_text out of
-      $Some s => s.copy
+      $Just s => s.copy
       $Nothing => "0"
   return t2

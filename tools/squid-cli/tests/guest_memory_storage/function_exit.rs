@@ -79,12 +79,12 @@ fn return_exits_do_and_break_exits_loop() {
 #[test]
 fn return_exits_if_let_let_else_and_loop() {
     let mut guest = run(r#"io const matched = func (flag: Bool) : U32 => do:
-  let candidate = if flag then $Some 42 else $Nothing
-  if let $Some value = candidate:
+  let candidate = if flag then $Just 42 else $Nothing
+  if let $Just value = candidate:
     return value
   return 7
 io const fallback = func (flag: Bool) : U32 => do:
-  let $Some value = if flag then $Some 42 else $Nothing else:
+  let $Just value = if flag then $Just 42 else $Nothing else:
     return 9
   return value
 io const looped = func (flag: Bool) : U32 => do:

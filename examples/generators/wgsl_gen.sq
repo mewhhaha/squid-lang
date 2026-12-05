@@ -161,7 +161,7 @@ func float_literal (raw: Text): Maybe Text =>
     let body = @array.generate end (func i => raw.at i)
     return decimal body
   let mantissa = @array.generate exp_at (func i => raw.at i)
-  let $Some canon = decimal mantissa else:
+  let $Just canon = decimal mantissa else:
     return $Nothing
   let exp_start = exp_at + 1
   if exp_start >= end:
@@ -177,29 +177,29 @@ func float_literal (raw: Text): Maybe Text =>
   out := text.push 101 self
   for i in exp_start..end:
     out := text.push raw[i] self
-  return $Some (text.finish out)
+  return $Just (text.finish out)
 
 func constant (raw: Text): Maybe (Text, Text) =>
   if text.equal raw "true" or text.equal raw "false":
-    return $Some ("Bool", @copy raw)
+    return $Just ("Bool", @copy raw)
   if raw.length == 0:
     return $Nothing
   if raw.at (raw.length - 1) == 117:
-    let $Some value = text.parse_u32 (&raw[0..raw.length - 1]) else:
+    let $Just value = text.parse_u32 (&raw[0..raw.length - 1]) else:
       return $Nothing
-    return $Some ("U32", text.from_u32 value)
+    return $Just ("U32", text.from_u32 value)
   let is_float = raw.at (raw.length - 1) == 102
   for scalar in raw:
     if scalar == 46 or scalar == 101 or scalar == 69:
       is_float := true
       break
   if not is_float:
-    let $Some int_value = text.parse_u32 raw else:
+    let $Just int_value = text.parse_u32 raw else:
       return $Nothing
-    return $Some ("U32", text.from_u32 int_value)
-  let $Some value = float_literal raw else:
+    return $Just ("U32", text.from_u32 int_value)
+  let $Just value = float_literal raw else:
     return $Nothing
-  return $Some ("F32", value)
+  return $Just ("F32", value)
 
 func read_const (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =>
   let name = token tokens (start + 1)
@@ -207,7 +207,7 @@ func read_const (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =>
     return $Err "Expected WGSL const name = literal;"
   if is_reserved_keyword name:
     return $Err (text.join "" #["WGSL constant '", name, "' collides with a reserved Squid keyword"])
-  let $Some (ty, literal) = constant (token tokens (start + 3)) else:
+  let $Just (ty, literal) = constant (token tokens (start + 3)) else:
     return $Err (text.concat "Unsupported WGSL constant value for " name)
   return $Ok (text.join "" #["pub const ", name, ": ", ty, " = ", literal, "\n"], start + 5)
 

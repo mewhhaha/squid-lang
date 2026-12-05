@@ -8,11 +8,11 @@ io doubled (value: U32): U32 => value * 2
 io const add_two = U32.add 2
 io const transform = compose doubled increment
 
-io const const_answer = Maybe.unwrap_or 0 $ Maybe.map transform $ $Some 20
+io const const_answer = Maybe.unwrap_or 0 $ Maybe.map transform $ $Just 20
 
 io answer () =>
-  let candidate = Maybe.map add_two ($Some 40)
-  let $Some value = candidate else:
+  let candidate = Maybe.map add_two ($Just 40)
+  let $Just value = candidate else:
     return 0
   return Result.unwrap_or 0 $ Result.map identity $ $Ok value
 
@@ -28,10 +28,10 @@ func plus left -> right => left + right
 io named_operator () => plus 20 22
 
 io inspect (enabled: Bool) =>
-  let candidate = $Some (if enabled then $Some 42 else $Nothing)
+  let candidate = $Just (if enabled then $Just 42 else $Nothing)
   return case candidate of
-    $Some ($Some value) => value
-    $Some $Nothing => 0
+    $Just ($Just value) => value
+    $Just $Nothing => 0
     $Nothing => 0
 
 io recover (enabled: Bool) =>

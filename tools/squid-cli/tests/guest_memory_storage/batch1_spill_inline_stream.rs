@@ -162,7 +162,7 @@ io test_pipelines (n: U32): #[U32] =>
     |> iter.sum
 
   let arr: #[U32] = iter.range 0 n
-    |> iter.filter_map (func x => return if x % 3 == 0 then $Some (x * 2) else $Nothing)
+    |> iter.filter_map (func x => return if x % 3 == 0 then $Just (x * 2) else $Nothing)
     |> iter.collect_array
 
   let arr_sum = iter.from_array arr |> iter.sum
@@ -199,7 +199,7 @@ io test_pipelines (n: U32): #[U32] =>
     |> iter.sum
 
   let found = case (iter.range 0 10 |> iter.find (func x => return x * x > 20)) of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
 
   let has_big = if (iter.range 0 10 |> iter.any (func x => return x > 8)) then 1 else 0

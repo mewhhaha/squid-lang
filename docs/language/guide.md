@@ -450,7 +450,7 @@ Declare nominal algebraic types with `type ... is data`, including generic
 parameters: `type Tree a is data = $Leaf a | $Branch (Tree a, Tree a)`.
 Constructors have zero or one payload; use a tuple or named fields for several
 values. Constructors themselves are values/functions. The prelude defines
-`Maybe a = $Some a | $Nothing` and
+`Maybe a = $Just a | $Nothing` and
 `Result [value, error] = $Ok value | $Err error`.
 
 Constructors use `$` in declarations, expressions and patterns:
@@ -611,16 +611,16 @@ func length position => return do:
   let $Vec2 { x, y } = position
   break F32.sqrt (x * x + y * y)
 func unpack candidate => return do:
-  let $Some value = candidate else:
+  let $Just value = candidate else:
     break 0
   break value
 
 io distance () => return length ($Vec2 { y: 4.0, x: 3.0 })
 io classify (key: U32) => return case key, true of
-  ^selected, true => unpack ($Some 42)
+  ^selected, true => unpack ($Just 42)
   _, _ => 0
 io conditional () => return do:
-  if let $Some (number, true) = $Some (42, true):
+  if let $Just (number, true) = $Just (42, true):
     break number
   break 0
 ```
@@ -863,7 +863,7 @@ implicit snapshots of outer bindings.
 
 `for` and comprehension generators also accept user-defined iterables. The
 ordinary associated `iter` function creates a cursor once; its `next` function
-returns `$Some (value, next_cursor)` or `$Nothing`. These are the usual prelude
+returns `$Just (value, next_cursor)` or `$Nothing`. These are the usual prelude
 Maybe constructors. Iterator types and adapters receive no name-specific
 optimization.
 
@@ -873,7 +873,7 @@ const Countdown.iter = func (cursor: Countdown) => return cursor
 const Countdown.next = func (cursor: Countdown) => return do:
   let $Countdown remaining = cursor
   break if remaining == 0 then $Nothing
-    else $Some (remaining, $Countdown (remaining - 1))
+    else $Just (remaining, $Countdown (remaining - 1))
 
 io sum count => return do:
   let total = 0
@@ -924,8 +924,8 @@ io answer (): U32 =>
 independent storage.
 
 Direct array reads and updates check bounds at runtime and fail during constant
-evaluation for an invalid index. `values.get(index)` returns `$Some value` or
-`$Nothing`; `values.set(index)(replacement)` returns `$Some updated_array` or
+evaluation for an invalid index. `values.get(index)` returns `$Just value` or
+`$Nothing`; `values.set(index)(replacement)` returns `$Just updated_array` or
 `$Nothing`. These are ordinary functions, including their bounds checks. A guard
 such as `if index < values.length:` is also useful. Direct accesses keep their
 bounds checks inside guards; no proof token is required.
@@ -1139,7 +1139,7 @@ result is the caller's. So everything that can be a function value obeys
 the result rule, closures included, wherever they are written. A
 constructor, a primitive or an effect operation keeps its argument, so it
 cannot stand for a function value where that owns an array
-(`lent_result_value`); write `func value => return $Some value.copy`. Where
+(`lent_result_value`); write `func value => return $Just value.copy`. Where
 the result type has a part that borrows (a view, a reference, a function),
 a call through a function value shares its arguments and its result is
 not unique.
@@ -1432,7 +1432,7 @@ to bind the return value of a function that traces. `@panic` takes a literal
 message and stops execution.
 
 `text.parse_u32 value` accepts a nonempty sequence of ASCII decimal digits
-in a Text or borrowed text slice, returning `$Some number` (leading zeroes
+in a Text or borrowed text slice, returning `$Just number` (leading zeroes
 are allowed) or `$Nothing` for any other character, an empty sequence or U32
 overflow. It does not trim whitespace or accept signs.
 `text.is_whitespace` recognizes the Unicode White_Space property.
@@ -1448,7 +1448,7 @@ import * as text from "std/text"
 io total (source: Text): U32 => do:
   let sum = 0
   for word in text.split_whitespace source:
-    let $Some number = text.parse_u32 word else:
+    let $Just number = text.parse_u32 word else:
       @panic "expected U32"
     sum := self + number
   return sum
@@ -2159,7 +2159,7 @@ const try = monad Maybe
 func sequence candidate => do try:
   use value <- candidate
   return value + 1
-io answer () => return Maybe.unwrap_or 0 (sequence ($Some 41))
+io answer () => return Maybe.unwrap_or 0 (sequence ($Just 41))
 ```
 
 `use` calls the selected type's `bind` with the remaining block as a function.
@@ -2179,7 +2179,7 @@ call stack; failure skips later steps, and `return value` still exits the neares
 
 ```squid
 func step count => return
-  if count < 42 then $Some ($Continue (count + 1)) else $Some ($Done count)
+  if count < 42 then $Just ($Continue (count + 1)) else $Just ($Done count)
 io answer () => return Maybe.unwrap_or 0 (Maybe.iterate 0 step)
 ```
 

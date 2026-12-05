@@ -60,28 +60,28 @@ func run_scoped (world: own World) -> action =>
 
 func get (witness: p -> a): a => State.get ()
 func set value => State.set value
-func get_column exemplar => get (func () => $Column #[$Some exemplar])
+func get_column exemplar => get (func () => $Column #[$Just exemplar])
 
 func create (): World => $World {
   time: $Time { seconds: 0.5 },
   positions: $Column #[
-    $Some ($Position { x: 0.0, y: 0.0 }),
-    $Some ($Position { x: 10.0, y: 20.0 }),
+    $Just ($Position { x: 0.0, y: 0.0 }),
+    $Just ($Position { x: 10.0, y: 20.0 }),
     $Nothing,
-    $Some ($Position { x: 1.0, y: 2.0 }),
+    $Just ($Position { x: 1.0, y: 2.0 }),
   ],
   velocities: $Column #[
-    $Some ($Velocity { x: 2.0, y: 4.0 }),
+    $Just ($Velocity { x: 2.0, y: 4.0 }),
     $Nothing,
-    $Some ($Velocity { x: 1.0, y: 1.0 }),
-    $Some ($Velocity { x: 4.0, y: 2.0 }),
+    $Just ($Velocity { x: 1.0, y: 1.0 }),
+    $Just ($Velocity { x: 4.0, y: 2.0 }),
   ],
   ghosts: $Column (array.generate 4 (func index: Maybe Ghost => $Nothing)),
 }
 
 func move_position position -> velocity -> seconds => case position, velocity of
-  $Some ($Position { x, y }), $Some ($Velocity { x: vx, y: vy }) =>
-    $Some ($Position { x: x + vx * seconds, y: y + vy * seconds })
+  $Just ($Position { x, y }), $Just ($Velocity { x: vx, y: vy }) =>
+    $Just ($Position { x: x + vx * seconds, y: y + vy * seconds })
   _, _ => position
 
 func move () =>
@@ -102,7 +102,7 @@ func add_ghost () =>
   let $Column ghosts = stored
   let next = ghosts.copy
   for index in 0..next.length:
-    next[index] := $Some ($Ghost { remaining: 1.0 })
+    next[index] := $Just ($Ghost { remaining: 1.0 })
   return use set ($Column next)
 
 func update () =>
@@ -122,7 +122,7 @@ func checksum_scoped () =>
   let $Column positions = stored
   let total = 0.0
   for position in positions:
-    if let $Some ($Position { x, y }) = position:
+    if let $Just ($Position { x, y }) = position:
       total := self + x + y
   return total
 
@@ -136,7 +136,7 @@ func count_ghosts (world: World): U32 =>
     let $Column ghosts = stored
     let count = 0
     for ghost in ghosts:
-      if let $Some _ = ghost:
+      if let $Just _ = ghost:
         count := self + 1
     return count)
   return count

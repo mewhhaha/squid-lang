@@ -63,7 +63,7 @@ const Ticket.Codec: _derive_codec.Codec Ticket = {
       let payload0 = @array.slice words cursor width0
       cursor := self + width0
       let decoded0: Maybe Bool = _derive_codec.Codec.decode payload0
-      let $Some value0 = decoded0 else:
+      let $Just value0 = decoded0 else:
         return $Nothing
       if words.length - cursor < 2:
         return $Nothing
@@ -76,17 +76,17 @@ const Ticket.Codec: _derive_codec.Codec Ticket = {
       let payload1 = @array.slice words cursor width1
       cursor := self + width1
       let decoded1: Maybe U32 = _derive_codec.Codec.decode payload1
-      let $Some value1 = decoded1 else:
+      let $Just value1 = decoded1 else:
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Ticket { active: value0, number: value1 })
+      return $Just ($Ticket { active: value0, number: value1 })
     if tag == 4:
       if count != 0:
         return $Nothing
       if words.length != 3:
         return $Nothing
-      return $Some ($Empty)
+      return $Just ($Empty)
     return $Nothing
 }
 
@@ -94,7 +94,7 @@ io const encode_v2 = func () => return _derive_codec.encode ($Ticket { active: t
 io const decode_v2 = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Ticket = _derive_codec.Codec.decode words
   break case decoded of
-    $Some ($Ticket { active: true, number: number }) => number
+    $Just ($Ticket { active: true, number: number }) => number
     _ => 0
 // The application owns migration from its published version 1 layout.
 io const migrate_v1 = func (words: Array U32) : Array U32 => return do:

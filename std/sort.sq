@@ -764,7 +764,7 @@ pub func lower_bound_u32 (target: U32) -> (xs: #[U32]): U32 =>
 pub func binary_search_u32 (target: U32) -> (xs: #[U32]): Maybe U32 =>
   let idx = lower_bound_u32 target xs
   if idx < xs.length and xs[idx] == target:
-    return $Some idx
+    return $Just idx
   return $Nothing
 
 pub func binary_search_by (cmp: a -> I32) -> (xs: #[a]): Maybe U32 =>
@@ -776,7 +776,7 @@ pub func binary_search_by (cmp: a -> I32) -> (xs: #[a]): Maybe U32 =>
     let mid = lo + ((hi - lo) >> 1)
     let c = cmp xs[mid]
     if c == 0i32:
-      return $Some mid
+      return $Just mid
     if c < 0i32:
       lo := mid + 1
     else:

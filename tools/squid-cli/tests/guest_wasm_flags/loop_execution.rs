@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 fn continue_range_collection_and_pattern_guard() {
     let mut guest = compile(
         r###"
-type Maybe a is data = $Some a | $None
+type Maybe a is data = $Just a | $None
 io const range = func () => return do:
   let total = 0
   for index in 0..6:
@@ -30,8 +30,8 @@ io const nested = func () => return do:
   break total
 io const guarded = func () => return do:
   let total = 0
-  for candidate in #[$None, $Some 2, $Some 5]:
-    let $Some value = candidate else:
+  for candidate in #[$None, $Just 2, $Just 5]:
+    let $Just value = candidate else:
       continue
     total := @u32.add self value
   break total
@@ -559,7 +559,7 @@ import { lines, parse_u32 } from "std/text"
 io parsed_ids (input: Text): U32 =>
   let parsed = #[parse_u32 line | line <- lines input]
   let total = 0
-  for $Some id in parsed:
+  for $Just id in parsed:
     total := self * 10 + id
     if id == 3:
       break

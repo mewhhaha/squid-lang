@@ -146,7 +146,7 @@ io echo (x: I16): I16 => return x
 io echo_array (xs: #[F64]): #[F64] => return xs.copy
 io echo_string (bytes: #[U8]): #[U8] =>
   return case String.from_bytes bytes of
-    $Some s => s.to_bytes
+    $Just s => s.to_bytes
     $Nothing => #[]
 io echo_text (s: Text): Text => return s.copy
 

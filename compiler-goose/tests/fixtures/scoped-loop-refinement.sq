@@ -13,10 +13,10 @@ io const trace = func (count: U32): Array U32 => return do:
   let observations: Array U32 = #[]
   for index in 0 .. count:
     let replace: Bool = true
-    if let $Some previous = best:
+    if let $Just previous = best:
       replace := index < previous
     if replace:
-      best := $Some index
+      best := $Just index
     observations := @storage.push self (Maybe.unwrap_or 99 best)
   return observations
 
@@ -24,27 +24,27 @@ io const nested = func (count: U32): Array U32 => return do:
   let state: {best: Maybe U32, visits: U32} = {best: $Nothing, visits: 0}
   let observations: Array U32 = #[]
   for index in 0 .. count:
-    if let $Some previous = state.best:
+    if let $Just previous = state.best:
       state.visits := self + 1
     else:
-      state.best := $Some index
+      state.best := $Just index
     observations := @storage.push self (Maybe.unwrap_or 99 state.best)
   observations := @storage.push self state.visits
   return observations
 
 io const alternating = func (count: U32): Array U32 => return do:
-  let state: Maybe (Maybe U32) = $Some $Nothing
+  let state: Maybe (Maybe U32) = $Just $Nothing
   let observations: Array U32 = #[]
   for index in 0 .. count:
     let observed = 100 + index
-    if let $Some value = state:
-      if let $Some previous = value:
+    if let $Just value = state:
+      if let $Just previous = value:
         observed := previous
         state := $Nothing
       else:
-        state := $Some ($Some index)
+        state := $Just ($Just index)
     else:
-      state := $Some $Nothing
+      state := $Just $Nothing
     observations := @storage.push self observed
   return observations
 
@@ -65,25 +65,25 @@ io const mixed = func (count: U32): Array U32 => return do:
 io const borrowed = func (count: U32): Array U32 => return do:
   let labels: Array U32 = #[7]
   let view = &labels[0..1]
-  let selected: Maybe (&[U32]) = $Some view
+  let selected: Maybe (&[U32]) = $Just view
   let observations: Array U32 = #[]
   for index in 0 .. count:
     observations := @storage.push self (case selected of
-      $Some values => values.at 0
+      $Just values => values.at 0
       $Nothing => 99)
-    selected := if index % 2 == 0 then $Nothing else $Some view
+    selected := if index % 2 == 0 then $Nothing else $Just view
   return observations
 
 io const borrowed_continue = func (count: U32): Array U32 => return do:
   let labels: Array U32 = #[7]
   let view = &labels[0..1]
-  let selected: Maybe (&[U32]) = $Some view
+  let selected: Maybe (&[U32]) = $Just view
   let observations: Array U32 = #[]
   for index in 0 .. count:
     observations := @storage.push self (case selected of
-      $Some values => values.at 0
+      $Just values => values.at 0
       $Nothing => 99)
-    selected := if index % 2 == 0 then $Nothing else $Some view
+    selected := if index % 2 == 0 then $Nothing else $Just view
     continue
   return observations
 
@@ -94,24 +94,24 @@ const arrived = func (value: Forecast) => return case value.end of
 const choose = func (forecasts: Array (Maybe Forecast)): Maybe U32 => return do:
   let best: Maybe U32 = $Nothing
   for index in 0 .. forecasts.length:
-    let $Some candidate = forecasts[index] else:
+    let $Just candidate = forecasts[index] else:
       continue
     let replace: Bool = true
-    if let $Some previous = best:
-      let $Some old = forecasts.at previous else:
+    if let $Just previous = best:
+      let $Just old = forecasts.at previous else:
         return @panic "missing forecast"
       replace := if arrived candidate != arrived old then arrived candidate
         else if arrived candidate then candidate.distance < old.distance
         else candidate.remaining < old.remaining or (candidate.remaining == old.remaining and candidate.distance < old.distance)
     if replace:
-      best := $Some index
+      best := $Just index
   return best
 
 // Preserve the real forecast layout: the candidate has a borrowed point view
 // as well as pose/motion records. A scalar-only minimum uses another path.
 io const minimum = func (values: Array F32): U32 => return do:
   let points: Array Vec3 = #[]
-  let forecasts: Array (Maybe Forecast) = array.map (func (distance: F32) => return $Some $Forecast {
+  let forecasts: Array (Maybe Forecast) = array.map (func (distance: F32) => return $Just $Forecast {
     end: $Arrived,
     pose: $Pose3 {position: $Vec3 {x: 0.0, y: 0.0, z: 0.0}, rotation: $Quat {x: 0.0, y: 0.0, z: 0.0, w: 1.0}, scale: $Vec3 {x: 1.0, y: 1.0, z: 1.0}},
     motion: $Motion {yaw: 0.0, speed: 0.0, phase: 0.0},

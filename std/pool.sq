@@ -99,7 +99,7 @@ pub func get (p: Pool a) -> (h: Handle a): Maybe a =>
   let dense_idx = encoded - 1
   if dense_idx >= values.length:
     return $Nothing
-  return $Some values[dense_idx]
+  return $Just values[dense_idx]
 
 pub func set (p: own Pool a) -> (h: Handle a) -> (value: a): Pool a =>
   let $Pool { values, dense_slot, sparse_dense, gens, free } = p

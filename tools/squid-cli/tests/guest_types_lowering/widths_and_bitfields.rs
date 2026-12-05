@@ -357,7 +357,7 @@ io test_flags20 (_: Unit): U32 =>
 io test_maybe_niche (_: Unit): U32 =>
   let xs: #[Maybe TinyFlags] = #[
     $Nothing,
-    $Some ($TinyFlags { alive: true, visible: true, team: 2, kind: $Earth }),
+    $Just ($TinyFlags { alive: true, visible: true, team: 2, kind: $Earth }),
     $Nothing,
   ]
   let total: U32 = 0
@@ -365,7 +365,7 @@ io test_maybe_niche (_: Unit): U32 =>
     case item of
       $Nothing =>
         total := total + 100
-      $Some f =>
+      $Just f =>
         let t: U32 = f.team
         total := total + t + (kind_num f.kind) * 10
   return total
@@ -463,7 +463,7 @@ io test_packed_stream (n: U32): U32 =>
 
 io test_dense_memory (n: U32): U32 =>
   let xs: #[TinyFlags] = Array.create n ($TinyFlags { alive: true, visible: false, team: 2 })
-  let ys: #[Maybe TinyFlags] = Array.create n ($Some ($TinyFlags { alive: true, visible: true, team: 1 }))
+  let ys: #[Maybe TinyFlags] = Array.create n ($Just ($TinyFlags { alive: true, visible: true, team: 1 }))
   let zs: #[I16] = Array.create n (-5i16)
   return xs.length + ys.length + zs.length
 

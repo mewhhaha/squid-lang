@@ -104,7 +104,7 @@ and `deferred-body.sq` now report `missing_member` at check stage instead of
 `storage_unsupported` in emit, `discard-fixtures/deferred-alias.sq` exits 0
 on its dead unreferenced alias tuple, `result_selected_operand.sq` drops from
 45 to 43 emitted functions, `discard-fixtures/runtime-panic.sq` drops from 35
-to 34 functions, and `direct/closures.sq` keeps monomorphic `let wrap = $Some`.
+to 34 functions, and `direct/closures.sq` keeps monomorphic `let wrap = $Just`.
 
 Unified Dynamic Arrays Phase 5 (24 November 2026) removed `#[+T]`/`#[~T]`/
 `GrowArray`/`ResizeArray`/`seal`/`@storage.freeze`/`@storage.reserve`, unified
@@ -461,7 +461,7 @@ narrowing with nullary-constructor equality, cross-function type guards, and
 `@[derive(Eq, Hash, Ord, Codec)]`) added 1/2-hop field-path flow narrowing
 (`req.method`, `req.cfg.count`, `req.items.first`/`.last`), direct nullary-
 constructor `==`/`!=` tag comparison lowering and sum-type exhaustiveness /
-irrefutable `let $Some v = opt` narrowing (`x != $Nothing`, `x.is_some`,
+irrefutable `let $Just v = opt` narrowing (`x != $Nothing`, `x.is_some`,
 `not x.is_none`, `res.is_ok`, `s != $Idle`), automatic cross-function & composed
 type guards (`is_positive`, `is_write_method`, `is_non_empty`, `is_present`,
 `or`-union narrowing), `Maybe.is_none` / `Result.{is_ok,is_err}` in

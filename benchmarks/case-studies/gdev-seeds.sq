@@ -7,7 +7,7 @@ io positions (lanes: #[F32]): #[U32] => fixture.run (func access =>
   let (_, access) = world.decode_state access lanes
   let out: #[U32] = #[]
   for id in ecs.indices access.entities access.pose3:
-    if let $Some pose = ecs.read access.pose3 id:
+    if let $Just pose = ecs.read access.pose3 id:
       out := @storage.push self (I32.to_u32 (F32.to_i32 (pose.position.x * 1024.0)))
       out := @storage.push self (I32.to_u32 (F32.to_i32 (pose.position.z * 1024.0)))
   return out)

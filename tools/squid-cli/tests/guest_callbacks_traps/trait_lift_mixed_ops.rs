@@ -41,9 +41,9 @@ io run (_: Unit): #[U32] =>
 
   // 3. Non-empty #[1..; U32] lifts Eq, Hash, Ord, Format
   let ne_ok = case Array.non_empty #[5u32, 6u32] of
-    $Some ne1 =>
+    $Just ne1 =>
       case Array.non_empty #[5u32, 6u32] of
-        $Some ne2 => Eq.eq ne1 ne2 and Hash.hash ne1 == Hash.hash ne2 and text.equal (Format.format ne1) "[5, 6]"
+        $Just ne2 => Eq.eq ne1 ne2 and Hash.hash ne1 == Hash.hash ne2 and text.equal (Format.format ne1) "[5, 6]"
         $Nothing => false
     $Nothing => false
 
@@ -88,7 +88,7 @@ io main (): U32 =>
   let b: #[U32] = #[]
   let dec: Maybe 1.. = Codec.decode b
   return case dec of
-    $Some x => x
+    $Just x => x
     $Nothing => 0
 "#,
     ] {

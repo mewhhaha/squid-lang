@@ -86,7 +86,7 @@ fn dependent_length_bounds() {
 import * as index from "std/index"
 
 func sum_three (a: #[n; U32]) -> (b: #[n; U32]) -> (c: #[n; U32]) -> (idx: U32): U32 =>
-  if let $Some proof = index.checked a idx:
+  if let $Just proof = index.checked a idx:
     return a[proof] + b[proof] + c[proof]
   return 0
 

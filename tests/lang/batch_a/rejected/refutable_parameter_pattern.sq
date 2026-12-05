@@ -1,4 +1,4 @@
 // rejects: non_exhaustive_match
-func unwrap $Some value => value
+func unwrap $Just value => value
 
-io main (): U32 => unwrap ($Some 42)
+io main (): U32 => unwrap ($Just 42)

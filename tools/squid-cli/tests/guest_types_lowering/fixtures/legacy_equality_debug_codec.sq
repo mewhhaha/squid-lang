@@ -18,7 +18,7 @@ impl PositiveFormat : _derive_text.Format Positive = {
 }
 impl PositiveCodec : _derive_codec.Codec Positive = {
   const encode = func ($Positive value) => return #[value],
-  const decode = func words => return if words.length == 1 and words[0] > 0 then $Some ($Positive words[0]) else $Nothing,
+  const decode = func words => return if words.length == 1 and words[0] > 0 then $Just ($Positive words[0]) else $Nothing,
 }
 func Ticket.eq left -> right => case left, right of
   $Ticket { number: l0, active: l1 }, $Ticket { number: r0, active: r1 } =>
@@ -78,7 +78,7 @@ const Ticket.Codec: _derive_codec.Codec Ticket = {
       let payload0 = @array.slice words cursor width0
       cursor := self + width0
       let decoded1: Maybe Bool = _derive_codec.Codec.decode payload0
-      let $Some value1 = decoded1 else:
+      let $Just value1 = decoded1 else:
         return $Nothing
       if words.length - cursor < 2:
         return $Nothing
@@ -91,17 +91,17 @@ const Ticket.Codec: _derive_codec.Codec Ticket = {
       let payload1 = @array.slice words cursor width1
       cursor := self + width1
       let decoded0: Maybe U32 = _derive_codec.Codec.decode payload1
-      let $Some value0 = decoded0 else:
+      let $Just value0 = decoded0 else:
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Ticket { number: value0, active: value1 })
+      return $Just ($Ticket { number: value0, active: value1 })
     if tag == 4:
       if count != 0:
         return $Nothing
       if words.length != 3:
         return $Nothing
-      return $Some ($Empty)
+      return $Just ($Empty)
     return $Nothing
 }
 
@@ -181,7 +181,7 @@ const Box.Codec: _derive_codec.Codec (Box a) where { _derive_codec.Codec a } = {
           return $Nothing
         let item_words0 = @array.slice payload0 cursor0 element_width0
         let item_decoded0: Maybe a = _derive_codec.Codec.decode item_words0
-        let $Some item0 = item_decoded0 else:
+        let $Just item0 = item_decoded0 else:
           return $Nothing
         @storage.push value0 item0
         cursor0 := self + element_width0
@@ -189,13 +189,13 @@ const Box.Codec: _derive_codec.Codec (Box a) where { _derive_codec.Codec a } = {
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Box { values: value0 })
+      return $Just ($Box { values: value0 })
     if tag == 3:
       if count != 0:
         return $Nothing
       if words.length != 3:
         return $Nothing
-      return $Some ($Missing)
+      return $Just ($Missing)
     return $Nothing
 }
 
@@ -245,11 +245,11 @@ const Envelope.Codec: _derive_codec.Codec Envelope = {
       let payload0 = @array.slice words cursor width0
       cursor := self + width0
       let decoded0: Maybe Positive = _derive_codec.Codec.decode payload0
-      let $Some value0 = decoded0 else:
+      let $Just value0 = decoded0 else:
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Envelope { value: value0 })
+      return $Just ($Envelope { value: value0 })
     return $Nothing
 }
 
@@ -269,22 +269,22 @@ io const roundtrip = func () => return do:
   let encoded = _derive_codec.encode original
   let decoded: Maybe (Box U32) = _derive_codec.Codec.decode encoded
   break case decoded of
-    $Some value => if value == original then 1 else 0
+    $Just value => if value == original then 1 else 0
     $Nothing => 0
 io const nested_roundtrip = func () => return do:
   let original = $Box { values: #[$Ticket { number: 42, active: true }, $Empty] }
   let encoded = _derive_codec.encode original
   let decoded: Maybe (Box Ticket) = _derive_codec.Codec.decode encoded
   break case decoded of
-    $Some value => if value == original then 1 else 0
+    $Just value => if value == original then 1 else 0
     $Nothing => 0
 io const decode_record = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Ticket = _derive_codec.Codec.decode words
   break case decoded of
-    $Some ($Ticket { number: value, active: flag }) => if flag then value else 0
+    $Just ($Ticket { number: value, active: flag }) => if flag then value else 0
     _ => 0
 io const decode_envelope = func (words: Array U32) : U32 => return do:
   let decoded: Maybe Envelope = _derive_codec.Codec.decode words
   break case decoded of
-    $Some ($Envelope { value: $Positive number }) => number
+    $Just ($Envelope { value: $Positive number }) => number
     _ => 0

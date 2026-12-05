@@ -79,7 +79,7 @@ fn nested_maybe_returns_preserve_fused_slot() {
 func inner (x: F32): Maybe F32 =>
   if x == 0.0:
     return $Nothing
-  return $Some (x * 2.0 + 1.0)
+  return $Just (x * 2.0 + 1.0)
 
 func outer (flag: U32) -> (x: F32): Maybe F32 =>
   if flag == 1:
@@ -89,19 +89,19 @@ func outer (flag: U32) -> (x: F32): Maybe F32 =>
 io probe (mode: U32): #[F32] =>
   let a = 0.0
   let ok_a = 0.0
-  let $Some v1 = outer 1 3.0 else:
+  let $Just v1 = outer 1 3.0 else:
     return #[99.0]
   a := v1
   ok_a := 1.0
   let b = 0.0
   let ok_b = 0.0
   if mode == 0:
-    let $Some v2 = outer 0 4.0 else:
+    let $Just v2 = outer 0 4.0 else:
       return #[a, ok_a, 0.0, 0.0]
     b := v2
     ok_b := 1.0
   else:
-    let $Some v2 = outer 0 0.0 else:
+    let $Just v2 = outer 0 0.0 else:
       return #[a, ok_a, -1.0, 0.0]
     b := v2
     ok_b := 1.0

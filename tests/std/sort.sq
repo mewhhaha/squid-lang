@@ -114,10 +114,10 @@ func sort_checks (): Unit ! { test.Test } =>
   use test.eq "reverse[3]" 10 (r.at 3)
 
   let bs_arr = #[2, 4, 6, 8, 10, 12, 14]
-  use test.eq "binary_search hit" ($Some 3) (sort.binary_search_u32 8 bs_arr)
+  use test.eq "binary_search hit" ($Just 3) (sort.binary_search_u32 8 bs_arr)
   use test.eq "binary_search miss" $Nothing (sort.binary_search_u32 7 bs_arr)
   use test.eq "lower_bound" 3 (sort.lower_bound_u32 7 bs_arr)
-  use test.eq "binary_search_by hit" ($Some 5) (sort.binary_search_by (func v => if v < 12 then -1i32 else if v > 12 then 1i32 else 0i32) bs_arr)
+  use test.eq "binary_search_by hit" ($Just 5) (sort.binary_search_by (func v => if v < 12 then -1i32 else if v > 12 then 1i32 else 0i32) bs_arr)
   return ()
 
 io test_sort (): test.Report => test.run sort_checks

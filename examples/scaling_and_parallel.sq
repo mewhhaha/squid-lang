@@ -45,7 +45,7 @@ io run_pipeline (n: U32): U32 =>
   for i in 0u32..summary.length:
     r := ring.push_overwrite r summary[i]
   let ring_head = case ring.peek_front r of
-    $Some v => v
+    $Just v => v
     $Nothing => 0u32
 
   // 3. Generational dense-sparse pool with O(1) lookup & removal:
@@ -54,6 +54,6 @@ io run_pipeline (n: U32): U32 =>
   let (h1, p2) = pool.alloc p1 (ring_head + 2u32)
   let (_removed, p3) = pool.remove p2 h0
   let kept = case pool.get p3 h1 of
-    $Some v => v
+    $Just v => v
     $Nothing => 0u32
   return kept

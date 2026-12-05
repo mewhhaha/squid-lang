@@ -1,7 +1,7 @@
 // Fixed-length index proofs are portable between collections of the same length.
 pub func checked (values: #[n; a]) -> (position: U32): Maybe (Index n) =>
   if position < values.length:
-    return $Some (@storage.index values position)
+    return $Just (@storage.index values position)
   return $Nothing
 
 // Materialize a reusable batch. To visit each index once, use a counted loop.
@@ -11,7 +11,7 @@ pub func all (values: #[n; a]): #[Index n] =>
 // Scoped windows have the same proofs and use their own zero-based extent.
 pub func checked_view (values: SizedView n a) -> (position: U32): Maybe (Index n) =>
   if position < @storage.length values:
-    return $Some (@storage.index values position)
+    return $Just (@storage.index values position)
   return $Nothing
 
 pub func all_view (values: SizedView n a): #[Index n] =>

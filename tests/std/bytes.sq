@@ -8,16 +8,16 @@ func bytes_checks (): Unit ! { test.Test } =>
   let utf8 = bytes.from_text sample
   use test.holds "utf8 byte length > scalar length" (utf8.length > sample.length)
   case bytes.to_text utf8 of
-    $Some decoded =>
+    $Just decoded =>
       use test.holds "utf8 round-trip" (text.equal sample decoded)
     $Nothing =>
       use test.holds "utf8 decode succeeded" false
 
   // SIMD index_of_byte across 16-byte boundary and tail
   let haystack = bytes.from_text "0123456789abcdefXYZ!hello"
-  use test.eq "find X at 16" ($Some 16) (bytes.index_of_byte 88 0 haystack)
-  use test.eq "find ! at 19" ($Some 19) (bytes.index_of_byte 33 0 haystack)
-  use test.eq "find o in tail" ($Some 24) (bytes.index_of_byte 111 0 haystack)
+  use test.eq "find X at 16" ($Just 16) (bytes.index_of_byte 88 0 haystack)
+  use test.eq "find ! at 19" ($Just 19) (bytes.index_of_byte 33 0 haystack)
+  use test.eq "find o in tail" ($Just 24) (bytes.index_of_byte 111 0 haystack)
   use test.eq "missing byte" $Nothing (bytes.index_of_byte 63 0 haystack)
   use test.eq "start beyond the end" $Nothing (bytes.index_of_byte 'X' 0xffffffff haystack)
 
@@ -63,27 +63,27 @@ func bytes_checks (): Unit ! { test.Test } =>
   let n1 = bytes.from_text "-42"
   let want_i32: I32 = -42
   case bytes.parse_i32 n1 0 n1.length of
-    $Some v =>
+    $Just v =>
       use test.holds "parse_i32" (v == want_i32)
     $Nothing =>
       use test.holds "parse_i32" false
   let n2 = bytes.from_text "18446744073709551615"
   let want_u64: U64 = 18446744073709551615
   case bytes.parse_u64 n2 0 n2.length of
-    $Some v =>
+    $Just v =>
       use test.holds "parse_u64 max" (v == want_u64)
     $Nothing =>
       use test.holds "parse_u64 max" false
   let n3 = bytes.from_text "-9223372036854775808"
   let want_i64: I64 = -9223372036854775808
   case bytes.parse_i64 n3 0 n3.length of
-    $Some v =>
+    $Just v =>
       use test.holds "parse_i64 min" (v == want_i64)
     $Nothing =>
       use test.holds "parse_i64 min" false
   let f1 = bytes.from_text "-12.5e-2"
   case bytes.parse_f64 f1 0 f1.length of
-    $Some v =>
+    $Just v =>
       use test.holds "parse_f64" (F64.abs (v - (-0.125)) < 1e-12)
     $Nothing =>
       use test.holds "parse_f64" false
@@ -93,7 +93,7 @@ io test_bytes (): test.Report => test.run bytes_checks
 
 func byte_view_checks (): Unit ! { test.Test } =>
   let ascii = #[0u8, 0x7fu8]
-  let $Some chars = bytes.to_chars (&ascii[..]) else:
+  let $Just chars = bytes.to_chars (&ascii[..]) else:
     @panic "Expected ASCII"
   use test.eq "ASCII conversion preserves both boundary bytes" ascii
     #[char.to_u8 | char <- chars]
@@ -101,22 +101,22 @@ func byte_view_checks (): Unit ! { test.Test } =>
   use test.is_nothing "ASCII conversion rejects bytes above 0x7F" (bytes.to_chars (&non_ascii[..]))
   let buf = b"!A123456789abcdeBC123456789abcdeD!?"
   let short = &buf[1..4]
-  use test.eq "short subview starts at zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 3 short)
-  use test.eq "short subview last byte" ($Some 2) (bytes.index_of_byte_view '2' 0 3 short)
+  use test.eq "short subview starts at zero" ($Just 0) (bytes.index_of_byte_view 'A' 0 3 short)
+  use test.eq "short subview last byte" ($Just 2) (bytes.index_of_byte_view '2' 0 3 short)
   use test.is_nothing "short subview omits adjacent bytes" (bytes.index_of_byte_view '!' 0 3 short)
   use test.is_nothing "empty subview" (bytes.index_of_byte_view 'A' 0 0 (&buf[1..1]))
 
   let block = &buf[1..17]
-  use test.eq "vector lane zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 16 block)
-  use test.eq "vector lane fifteen" ($Some 15) (bytes.index_of_byte_view 'B' 0 16 block)
+  use test.eq "vector lane zero" ($Just 0) (bytes.index_of_byte_view 'A' 0 16 block)
+  use test.eq "vector lane fifteen" ($Just 15) (bytes.index_of_byte_view 'B' 0 16 block)
   use test.is_nothing "exact vector omits next byte" (bytes.index_of_byte_view 'C' 0 16 block)
 
   let view = &buf[1..34]
-  use test.eq "start of the second vector" ($Some 16) (bytes.index_of_byte_view 'C' 0 32 view)
-  use test.eq "last byte of the second vector" ($Some 31) (bytes.index_of_byte_view 'D' 0 32 view)
-  use test.eq "last byte of the subview" ($Some 32) (bytes.index_of_byte_view '!' 0 33 view)
-  use test.eq "first of repeated bytes" ($Some 1) (bytes.index_of_byte_view '1' 0 33 view)
-  use test.eq "offset search skips an earlier match" ($Some 17) (bytes.index_of_byte_view '1' 2 33 view)
+  use test.eq "start of the second vector" ($Just 16) (bytes.index_of_byte_view 'C' 0 32 view)
+  use test.eq "last byte of the second vector" ($Just 31) (bytes.index_of_byte_view 'D' 0 32 view)
+  use test.eq "last byte of the subview" ($Just 32) (bytes.index_of_byte_view '!' 0 33 view)
+  use test.eq "first of repeated bytes" ($Just 1) (bytes.index_of_byte_view '1' 0 33 view)
+  use test.eq "offset search skips an earlier match" ($Just 17) (bytes.index_of_byte_view '1' 2 33 view)
   use test.is_nothing "range end is exclusive" (bytes.index_of_byte_view '!' 0 32 view)
   use test.is_nothing "no match across vectors and tail" (bytes.index_of_byte_view '?' 0 33 view)
   use test.is_nothing "end outside the subview" (bytes.index_of_byte_view 'A' 0 34 view)
@@ -131,13 +131,13 @@ func byte_view_checks (): Unit ! { test.Test } =>
   let count = 0
   for line in bytes.lines (&sample[0..sample.length]):
     count := self + 1
-    if let $Some n = bytes.parse_u32_view line:
+    if let $Just n = bytes.parse_u32_view line:
       if n < 100:
         sum := self + n
   use test.eq "lines count with CRLF and empty line" 4 count
   use test.eq "parsed small lines sum" 30 sum
   let max_bytes = b"4294967295"
-  use test.eq "parse_u32_view max" ($Some 4294967295) (bytes.parse_u32_view (&max_bytes[0..max_bytes.length]))
+  use test.eq "parse_u32_view max" ($Just 4294967295) (bytes.parse_u32_view (&max_bytes[0..max_bytes.length]))
   let over_bytes = b"4294967296"
   use test.is_nothing "parse_u32_view overflow" (bytes.parse_u32_view (&over_bytes[0..over_bytes.length]))
   return ()

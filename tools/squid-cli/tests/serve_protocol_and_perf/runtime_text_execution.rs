@@ -33,16 +33,16 @@ io const built = func (count: U32) => return do:
 io const decimal = func (number: U32) => return text.format number
 io const custom = func (number: U32) => return text.format ($Ticket number)
 io const fixed = func (value: F32) => return case text.from_f32_fixed 2 value of
-  $Some formatted => formatted
+  $Just formatted => formatted
   $Nothing => "invalid"
 io const bad_precision = func () => return case text.from_f32_fixed 7 1.0 of
   $Nothing => 1
-  $Some _ => 0
+  $Just _ => 0
 io const invalid = func (host: U32 -> Array U32 ! {Foreign}) => return do:
   use input <- host 0
   break case text.from_scalars input of
     $Nothing => 0
-    $Some _ => 1
+    $Just _ => 1
 io const roundtrip = func (host: Array U32 -> Array U32 ! {Foreign}) => return do:
   use output <- host "Hi, 世界🙂"
   break output

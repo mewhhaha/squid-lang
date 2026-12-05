@@ -1,25 +1,25 @@
-type Maybe a is data = $Some a | $None
+type Maybe a is data = $Just a | $None
 io const matching = func () => return do:
-  let $Some value = $Some 42 else:
+  let $Just value = $Just 42 else:
     @panic "unreachable"
   break value
 io const choose = func (flag: Bool) => return do:
-  let $Some value = if flag then $Some 42 else $None else:
+  let $Just value = if flag then $Just 42 else $None else:
     @panic "missing"
   break value
 io const floating = func (flag: Bool) => return do:
-  let $Some value = if flag then $Some 42.5 else $None else:
+  let $Just value = if flag then $Just 42.5 else $None else:
     @panic "missing float"
   break value
 io const branches = func (flag: Bool) => return do:
-  let $Some value = if flag then $Some 42 else $None else:
+  let $Just value = if flag then $Just 42 else $None else:
     if flag:
       @panic "first branch"
     else:
       @panic "second branch"
   break value
 io const nested = func (flag: Bool) => return do:
-  let $Some value = if flag then $Some 42 else $None else:
+  let $Just value = if flag then $Just 42 else $None else:
     do:
       @panic "nested"
   break value
@@ -33,7 +33,7 @@ io const merged = func (flag: Bool) => return do:
 io const folded = matching ()
 io const observed = func (host: Unit -> U32 ! {Foreign}) => return do:
   use flag <- host ()
-  let $Some value = if @u32.eq flag 0 then $None else $Some 42 else:
+  let $Just value = if @u32.eq flag 0 then $None else $Just 42 else:
     use _ <- host ()
     @panic "after callback"
   break value

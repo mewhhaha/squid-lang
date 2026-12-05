@@ -44,19 +44,19 @@ io contig_step (packed: U32): #[U32] =>
     let present = if mode == 1 then ((i % 5) != 2 and (i % 7) != 0) else true
     if present:
       let y0 = if i == 5 and mode != 2 then inf else f * 2.0
-      pos[i] := $Some ($Vec3 { x: f, y: y0, z: f * 0.25 })
+      pos[i] := $Just ($Vec3 { x: f, y: y0, z: f * 0.25 })
       if i < vlen:
         let vy0 = if i == 5 and mode != 2 then (if mode == 1 then inf else 0.0 - inf) else 0.5
-        vel[i] := $Some ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
+        vel[i] := $Just ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
   if mode == 1:
     if steps > 0:
       if pos.length < n or vel.length < n:
         return @panic "oob"
       for _ in 0 .. steps:
         for i in 0 .. n:
-          if let $Some ($Vec3 { x, y, z }) = pos[i]:
-            if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
-              pos[i] := $Some ($Vec3 { x: x - vx, y: y - vy, z: z - vz })
+          if let $Just ($Vec3 { x, y, z }) = pos[i]:
+            if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
+              pos[i] := $Just ($Vec3 { x: x - vx, y: y - vy, z: z - vz })
   else:
     if mode == 2:
       if steps > 0:
@@ -64,18 +64,18 @@ io contig_step (packed: U32): #[U32] =>
           return @panic "oob"
         for _ in 0 .. steps:
           for i in 0 .. n:
-            if let $Some ($Vec3 { x, y, z }) = pos[i]:
-              if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = pos[i]:
-                pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+            if let $Just ($Vec3 { x, y, z }) = pos[i]:
+              if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = pos[i]:
+                pos[i] := $Just ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
     else:
       if steps > 0:
         if pos.length < n or vel.length < n:
           return @panic "oob"
         for _ in 0 .. steps:
           for i in 0 .. n:
-            if let $Some ($Vec3 { x, y, z }) = pos[i]:
-              if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
-                pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+            if let $Just ($Vec3 { x, y, z }) = pos[i]:
+              if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
+                pos[i] := $Just ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
   if pos.length < n:
     return out
@@ -83,7 +83,7 @@ io contig_step (packed: U32): #[U32] =>
     let b = i * 4
     if b < out.length and 4 <= out.length - b:
       case pos[i] of
-        $Some ($Vec3 { x, y, z }) =>
+        $Just ($Vec3 { x, y, z }) =>
           out[b] := 1
           out[b + 1] := f32_bits x
           out[b + 2] := f32_bits y
@@ -108,8 +108,8 @@ io indirect_step (packed: U32): #[U32] =>
     if (i % 9) != 4:
       let y0 = if i == 6 and mode < 4 then inf else f * 2.0
       let vy0 = if i == 6 and mode < 4 then 0.0 - inf else 0.5
-      pos[i] := $Some ($Vec3 { x: f, y: y0, z: f * 0.25 })
-      vel[i] := $Some ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
+      pos[i] := $Just ($Vec3 { x: f, y: y0, z: f * 0.25 })
+      vel[i] := $Just ($Vec3 { x: 0.25, y: vy0, z: 0.125 })
   let ids = @array.fill m 0
   if ids.length < m:
     return #[]
@@ -126,18 +126,18 @@ io indirect_step (packed: U32): #[U32] =>
         let id = ids[k]
         if id >= pos.length:
           return @panic "oob"
-        if let $Some ($Vec3 { x, y, z }) = pos[id]:
-          if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = pos[id]:
-            pos[id] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+        if let $Just ($Vec3 { x, y, z }) = pos[id]:
+          if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = pos[id]:
+            pos[id] := $Just ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   else:
     for _ in 0 .. steps:
       for k in 0 .. m:
         let id = ids[k]
         if id >= pos.length or id >= vel.length:
           return @panic "oob"
-        if let $Some ($Vec3 { x, y, z }) = pos[id]:
-          if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[id]:
-            pos[id] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+        if let $Just ($Vec3 { x, y, z }) = pos[id]:
+          if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = vel[id]:
+            pos[id] := $Just ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
   if pos.length < n:
     return out
@@ -145,7 +145,7 @@ io indirect_step (packed: U32): #[U32] =>
     let b = i * 4
     if b < out.length and 4 <= out.length - b:
       case pos[i] of
-        $Some ($Vec3 { x, y, z }) =>
+        $Just ($Vec3 { x, y, z }) =>
           out[b] := 1
           out[b + 1] := f32_bits x
           out[b + 2] := f32_bits y

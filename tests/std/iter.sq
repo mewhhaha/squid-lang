@@ -11,7 +11,7 @@ test "short-circuiting consumers stop upstream effects":
   use found <- iter.range 0 8
     |> iter.map guarded
     |> iter.find (func value => return value == 2u32)
-  let $Some match_value = found else:
+  let $Just match_value = found else:
     use test.holds "find returned a match" false
     return ()
   use test.eq "find result" 2u32 match_value
@@ -55,7 +55,7 @@ test "flat_map distinguishes an inner take limit from a downstream stop":
       use test.eq "downstream stop prevents another inner stream" 1u32 from
       return iter.range from 10 |> iter.take 1)
     |> iter.find (func _ => return true)
-  let $Some value = found else:
+  let $Just value = found else:
     use test.holds "nested find returned a match" false
     return ()
   use test.eq "take forwards the stop even on its last item" 1u32 value
@@ -72,7 +72,7 @@ test "a stop propagates through stateful adapters":
       let (index, item) = pair
       return (sum + item, index + sum + item))
     |> iter.find (func _ => return true)
-  let $Some emitted = value else:
+  let $Just emitted = value else:
     use test.holds "scan emitted an item" false
     return ()
   use test.eq "first scan output" 3u32 emitted
@@ -97,7 +97,7 @@ func Meter.next ($Meter position): Maybe (U32, Meter) ! { test.Test } =>
   if position == 8u32:
     return $Nothing
   use test.holds "the cursor stops after two pulls" (position <= 4u32)
-  return $Some (position, $Meter (position + 1))
+  return $Just (position, $Meter (position + 1))
 
 @[test.suite]
 test "cursor traversal, pair transformation, and reducer products compose":
@@ -108,7 +108,7 @@ test "cursor traversal, pair transformation, and reducer products compose":
     |> iter.reduce (fold.both (fold.count (), fold.both (fold.min (), fold.sum ())))
   let (count, (minimum, sum)) = stats
   use test.eq "count" 2u32 count
-  use test.eq "minimum includes the seed pair" ($Some 13u32) minimum
+  use test.eq "minimum includes the seed pair" ($Just 13u32) minimum
   use test.eq "both pairs contribute" 47u32 sum
 
   let (size, smallest) = iter.range 0 0 |> iter.reduce (fold.both (fold.count (), fold.min ()))

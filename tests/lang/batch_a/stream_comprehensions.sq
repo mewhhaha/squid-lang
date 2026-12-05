@@ -12,7 +12,7 @@ func Rows.next ($Rows row): Maybe (U32, Rows) ! { test.Test } =>
   if row == 8u32:
     return $Nothing
   use test.holds "the consumer stops before pulling another row" (row <= 2u32)
-  return $Some (row, $Rows (row + 1))
+  return $Just (row, $Rows (row + 1))
 
 @[inline]
 func coordinates (n: U32)
@@ -43,4 +43,4 @@ test "a stream comprehension stops all its generators":
     return row * 10 + column
   use found <- flow.stream [observed row column | row <- $Rows 1u32, column <- 0u32..3u32]
     |> flow.find (func value => value == 21u32)
-  use test.eq "find result" ($Some 21u32) found
+  use test.eq "find result" ($Just 21u32) found

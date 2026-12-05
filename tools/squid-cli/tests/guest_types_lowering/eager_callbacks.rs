@@ -18,7 +18,7 @@ __STORAGE__  use skipped_and <- false and (host 100 == 100)
   use skipped_or <- true or (host 200 == 200)
   use selected_and <- true and (host 3 == 3)
   use selected_or <- false or (host 4 == 4)
-  use present <- Maybe.unwrap_or_else (func () => return host 1) ($Some 40)
+  use present <- Maybe.unwrap_or_else (func () => return host 1) ($Just 40)
   let success_value: Result [U32, Unit] = $Ok 2
   use success <- Result.unwrap_or_else (func () => return host 2) success_value
   use absent <- Maybe.unwrap_or_else (func () => return host 5) $Nothing

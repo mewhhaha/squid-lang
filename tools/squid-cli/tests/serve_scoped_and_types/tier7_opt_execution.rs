@@ -18,7 +18,7 @@ func make_pool (n: U32) -> (mode: U32): #[Maybe Pos] =>
       let x = if mode == 3 and i == 4 then 0.0 / 0.0 else f * 0.25
       let y = if mode == 3 and i == 8 then -100.0 else f * 0.5
       let z = f * 0.125
-      out := @storage.push self ($Some ($Pos { z, x, y }))
+      out := @storage.push self ($Just ($Pos { z, x, y }))
     else:
       out := @storage.push self $Nothing
   return out
@@ -26,14 +26,14 @@ func make_pool (n: U32) -> (mode: U32): #[Maybe Pos] =>
 func sum_simd (pos: #[Maybe Pos]) -> (scale: F32): U32 =>
   let sum: U32 = 0
   for i in 0 .. pos.length:
-    if let $Some ($Pos { x, y, z }) = pos[i]:
+    if let $Just ($Pos { x, y, z }) = pos[i]:
       sum := self + F32.to_u32 ((x + y + z) * scale)
   return sum
 
 func xor_simd (pos: #[Maybe Pos]): U32 =>
   let acc: U32 = 0
   for i in 0 .. pos.length:
-    if let $Some ($Pos { x, y, z }) = pos[i]:
+    if let $Just ($Pos { x, y, z }) = pos[i]:
       acc := self ^ F32.to_u32 ((x + y - z) * 8.0)
   return acc
 
@@ -43,7 +43,7 @@ func sum_scalar_ref (pos: #[Maybe Pos]) -> (scale: F32): U32 =>
   for ever:
     if i >= pos.length:
       break
-    if let $Some ($Pos { x, y, z }) = pos[i]:
+    if let $Just ($Pos { x, y, z }) = pos[i]:
       sum := self + F32.to_u32 ((x + y + z) * scale)
     i := self + 1
   return sum
@@ -54,7 +54,7 @@ func xor_scalar_ref (pos: #[Maybe Pos]): U32 =>
   for ever:
     if i >= pos.length:
       break
-    if let $Some ($Pos { x, y, z }) = pos[i]:
+    if let $Just ($Pos { x, y, z }) = pos[i]:
       acc := self ^ F32.to_u32 ((x + y - z) * 8.0)
     i := self + 1
   return acc
@@ -76,7 +76,7 @@ io oob_sum (n: U32): U32 =>
   if lim > pool.length:
     return @panic "oob"
   for i in 0 .. lim:
-    if let $Some ($Pos { x, y, z }) = pool[i]:
+    if let $Just ($Pos { x, y, z }) = pool[i]:
       sum := self + F32.to_u32 ((x + y + z) * 16.0)
   return sum
 "####,

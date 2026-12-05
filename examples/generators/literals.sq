@@ -26,7 +26,7 @@ func decimal (value: Text): Maybe Text =>
   for i in first..end:
     out := text.push value[i] self
   if end >= value.length:
-    return $Some (text.finish (text.append ".0" out))
+    return $Just (text.finish (text.append ".0" out))
   if value[end] != 46 or end + 1 == value.length:
     return $Nothing
   out := text.push 46 self
@@ -34,4 +34,4 @@ func decimal (value: Text): Maybe Text =>
     if not (digit value[i]):
       return $Nothing
     out := text.push value[i] self
-  return $Some (text.finish out)
+  return $Just (text.finish out)

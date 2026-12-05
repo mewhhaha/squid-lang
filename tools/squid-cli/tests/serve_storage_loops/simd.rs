@@ -501,10 +501,10 @@ io const held = func (n: U32) : F32 => return do:
     acc := simd.f32_add acc acc
   let holder = $Holder { lanes: acc, count: n }
   let $Holder { lanes, count } = holder
-  let maybe = if count > 0 then $Some lanes else $Nothing
+  let maybe = if count > 0 then $Just lanes else $Nothing
   let sum = func (offset: F32) => return simd.f32_sum (simd.f32_add lanes (offset, offset, offset, offset))
   let rows = #[lanes, acc]
-  let $Some kept = maybe else:
+  let $Just kept = maybe else:
     break sum 0.0
   break simd.f32_sum kept + sum 1.0 + simd.f32_dot rows[0] rows[1]
 "###;

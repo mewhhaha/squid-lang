@@ -31,7 +31,7 @@ Run `squid explain <CODE>` for the built-in CLI lookup or jump straight to the m
 **Most frequent agent mistakes:**
 - Using `fn` instead of `func`, or `-> Ret` instead of `: Ret =>`.
 - Using `{ ... }` braces for function/if/loop bodies instead of indented suites after `=>` / `:`.
-- Writing `type Opt = Some U32 | Nothing` instead of `type Opt is data = $Some U32 | $Nothing`.
+- Writing `type Opt = Some U32 | Nothing` instead of `type Opt is data = $Just U32 | $Nothing`.
 - Writing `&&` / `||` / `!` instead of `and` / `or` / `not`, or `mut` / `var` instead of `let` + `:=`.
 
 ```squid
@@ -95,18 +95,18 @@ io main (): #[U32] => return #[1, 2, 3]
 **Cause:** Identifier is not bound in scope.
 
 **Most frequent fixes:**
-- Missing `$` prefix on a data constructor: `Some 1` → `$Some 1`, `None` → `$Nothing`.
+- Missing `$` prefix on a data constructor: `Some 1` → `$Just 1`, `None` → `$Nothing`.
 - Typo in local/global name (follow the compiler's `did you mean \`...\`?` hint).
 - Non-Squid primitive names: use `U32`, `F32`, `Bool`, `Unit`, and `Text` (Unicode scalar strings `#[U32]` with `std/text`).
 
 ```squid
 // Before
-type Opt is data = $Some U32 | $Nothing
+type Opt is data = $Just U32 | $Nothing
 io main (): Opt => return Some 1
 
 // After
-type Opt is data = $Some U32 | $Nothing
-io main (): Opt => return $Some 1
+type Opt is data = $Just U32 | $Nothing
+io main (): Opt => return $Just 1
 ```
 
 ---
@@ -206,12 +206,12 @@ func eq_box (a: Box) -> (b: Box): Bool => return a.v == b.v
 
 ```squid
 // Before
-type Opt is data = $Some U32 | $Nothing
-io main (): Opt => return $Some 1 2
+type Opt is data = $Just U32 | $Nothing
+io main (): Opt => return $Just 1 2
 
 // After
-type Opt is data = $Some U32 | $Nothing
-io main (): Opt => return $Some 1
+type Opt is data = $Just U32 | $Nothing
+io main (): Opt => return $Just 1
 ```
 
 ---
@@ -512,12 +512,12 @@ io main (x: U32): U32 => return helper x
 ```squid
 // Before
 func unwrap (opt: Maybe U32): U32 =>
-  let $Some value = opt
+  let $Just value = opt
   return value
 
 // After
 func unwrap (opt: Maybe U32): U32 =>
-  let $Some value = opt else:
+  let $Just value = opt else:
     return 0
   return value
 ```

@@ -54,7 +54,7 @@ const nested = $library.time.Clock { ticks: 42 }
 //                      ^^^^ namespace
 //                           ^^^^^ constructor
 
-if let $Some value = candidate:
+if let $Just value = candidate:
 //      ^^^^ constructor
 
   break $Ok value

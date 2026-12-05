@@ -65,7 +65,7 @@ pub func call (pid: Pid [cmd, reply]) -> (command: cmd): Result [reply, ProcessE
   if status != runtime.status_ok:
     return $Err (decode_process_err status (runtime.tail_words resp 2))
   let body = runtime.tail_words resp 2
-  let $Some decoded = flat.decode_wire body else:
+  let $Just decoded = flat.decode_wire body else:
     return $Err $DecodeError
   return $Ok decoded
 
@@ -90,20 +90,20 @@ pub func poll (ticket: Ticket reply): Maybe (Result [reply, ProcessErr]) ! { run
   let req = runtime.pack_request runtime.op_proc_poll #[endpoint, epoch, ticket_id] #[]
   use resp <- runtime.Runtime.call req
   if not (runtime.valid_response resp 3):
-    return $Some ($Err $DecodeError)
+    return $Just ($Err $DecodeError)
   if resp[1] != runtime.status_ok:
-    return $Some ($Err (decode_process_err resp[1] (runtime.tail_words resp 2)))
+    return $Just ($Err (decode_process_err resp[1] (runtime.tail_words resp 2)))
   let state = resp[2]
   if state == 0:
     return $Nothing
   if state == 1:
     let body = runtime.tail_words resp 3
-    let $Some decoded = flat.decode_wire body else:
-      return $Some ($Err $DecodeError)
-    return $Some ($Ok decoded)
+    let $Just decoded = flat.decode_wire body else:
+      return $Just ($Err $DecodeError)
+    return $Just ($Ok decoded)
   if resp.length < 4:
-    return $Some ($Err $DecodeError)
-  return $Some ($Err (decode_process_err resp[3] (runtime.tail_words resp 4)))
+    return $Just ($Err $DecodeError)
+  return $Just ($Err (decode_process_err resp[3] (runtime.tail_words resp 4)))
 
 // Advance pending process mailboxes deterministically up to `budget` turns.
 pub func advance (budget: U32): U32 ! { runtime.Runtime } =>

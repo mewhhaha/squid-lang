@@ -153,9 +153,9 @@ pub const Array.Ord: Ord #[a] where { Ord a } = { cmp: cmp_array }
 func cmp_maybe (left: Maybe a) -> (right: Maybe a): Ordering where { Ord a } =>
   case left, right of
     $Nothing, $Nothing => $Equal
-    $Nothing, $Some _ => $Less
-    $Some _, $Nothing => $Greater
-    $Some a, $Some b => Ord.cmp a b
+    $Nothing, $Just _ => $Less
+    $Just _, $Nothing => $Greater
+    $Just a, $Just b => Ord.cmp a b
 
 pub const Maybe.Ord: Ord (Maybe a) where { Ord a } = { cmp: cmp_maybe }
 

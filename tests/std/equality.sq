@@ -17,9 +17,9 @@ func equality_checks (): Unit ! { test.Test } =>
   use test.holds_not "different array elements" (equality.equal_array #[1, 2] #[1, 3])
   let none: Maybe F32 = $Nothing
   use test.holds "Nothing Eq" (equality.eq none none)
-  use test.holds "Some Eq" (equality.eq ($Some 1.5) ($Some 1.5))
-  use test.holds_not "Some mismatch" (equality.eq ($Some 1.5) ($Some 1.25))
-  use test.holds_not "Maybe constructor mismatch" (equality.eq none ($Some 1.5))
+  use test.holds "Some Eq" (equality.eq ($Just 1.5) ($Just 1.5))
+  use test.holds_not "Some mismatch" (equality.eq ($Just 1.5) ($Just 1.25))
+  use test.holds_not "Maybe constructor mismatch" (equality.eq none ($Just 1.5))
   let ok: Result [U32, Bool] = $Ok 7
   let err: Result [U32, Bool] = $Err false
   let other_ok: Result [U32, Bool] = $Ok 8

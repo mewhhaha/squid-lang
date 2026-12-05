@@ -70,7 +70,7 @@ pub func from_scalars (values: own #[U32]) : Maybe Text =>
   for index in start..values.length:
     if not (valid_scalar values[index]):
       return $Nothing
-  return $Some values
+  return $Just values
 pub func scalars (value: own Text) => value
 pub func to_string (value: Text): String =>
   let out: #[U8] = Array.with_capacity value.length
@@ -93,7 +93,7 @@ pub func to_string (value: Text): String =>
           out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
           out := @storage.push self (0x80 | (s & 63)).to_u8
   return case String.from_bytes_own out of
-    $Some str => str.copy
+    $Just str => str.copy
     $Nothing => ""
 
 pub func from_string (value: String): Text =>
@@ -160,7 +160,7 @@ func find_delimiter (delim: Text) -> (source: Text) -> (start: U32): Maybe U32 =
         matched := false
         break
     if matched:
-      return $Some index
+      return $Just index
   return $Nothing
 
 func copy_segment (source: Text) -> (start: U32) -> (end: U32): Text =>
@@ -173,16 +173,16 @@ pub func split (delim: Text) -> (source: Text): #[Text] =>
   let pieces: #[Text] = #[]
   let start: U32 = 0
   for ever:
-    let $Some hit = find_delimiter delim source start else:
+    let $Just hit = find_delimiter delim source start else:
       return @storage.push pieces (copy_segment source start source.length)
     pieces := @storage.push self (copy_segment source start hit)
     start := hit + delim.length
 
 // Split at the first match. An empty or absent delimiter yields $Nothing.
 pub func split_once (delim: Text) -> (source: Text): Maybe (Text, Text) =>
-  let $Some hit = find_delimiter delim source 0 else:
+  let $Just hit = find_delimiter delim source 0 else:
     return $Nothing
-  return $Some (copy_segment source 0 hit, copy_segment source (hit + delim.length) source.length)
+  return $Just (copy_segment source 0 hit, copy_segment source (hit + delim.length) source.length)
 
 // Borrowed, nonempty words separated by Unicode whitespace. The input owns
 // the scalars; taking a word or copying the cursor does not copy the text.
@@ -204,7 +204,7 @@ pub func Words.next (cursor: Words): Maybe (&[U32], Words) =>
     if is_whitespace source[index]:
       break
     end := self + 1
-  return $Some (&source[start..end], $Words { source, index: end })
+  return $Just (&source[start..end], $Words { source, index: end })
 
 // Split on LF, removing a CR immediately before it. Interior empty lines
 // remain, but an empty input or a final LF does not add a line.
@@ -223,7 +223,7 @@ pub func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
   for index in start..source.length:
     if source[index] == 10:
       let end = if index > start and source[index - 1] == 13 then index - 1 else index
-      return $Some (&source[start..end], $Lines { source, index: index + 1 })
+      return $Just (&source[start..end], $Lines { source, index: index + 1 })
     pos := index + 1
     if pos - start == 8:
       break
@@ -239,8 +239,8 @@ pub func Lines.next (cursor: Lines): Maybe (&[U32], Lines) =>
   for index in pos..source.length:
     if source[index] == 10:
       let end = if index > start and source[index - 1] == 13 then index - 1 else index
-      return $Some (&source[start..end], $Lines { source, index: index + 1 })
-  return $Some (&source[start..source.length], $Lines { source, index: source.length })
+      return $Just (&source[start..end], $Lines { source, index: index + 1 })
+  return $Just (&source[start..source.length], $Lines { source, index: source.length })
 
 // Accept a nonempty sequence of ASCII decimal digits, including a borrowed
 // text slice. Reject signs, whitespace, other characters and U32 overflow.
@@ -255,7 +255,7 @@ pub func parse_u32 value: Maybe U32 =>
     if result >= 429496729 and (result != 429496729 or digit > 5):
       return $Nothing
     result := self * 10 + digit
-  return $Some result
+  return $Just result
 
 // Append into an owned #[U32] builder; finishing returns the final Text with zero copy.
 pub type Builder = #[U32]
@@ -389,7 +389,7 @@ pub func from_f32_fixed (places: U32) -> (value: F32) : Maybe Text =>
   if places > 0:
     out := push 46 self
     out := append_padded (rounded - whole * factor) places self
-  return $Some (finish out)
+  return $Just (finish out)
 
 // Libraries and applications can provide their own Format implementations.
 pub type Format a is trait = { format: a -> Text }
@@ -575,7 +575,7 @@ pub const F64.Format: Format F64 = { format: func value => from_f64 value }
 func format_maybe (candidate: Maybe a): Text where { Format a } =>
   case candidate of
     $Nothing => "$Nothing"
-    $Some value => concat "$Some " (Format.format value)
+    $Just value => concat "$Just " (Format.format value)
 
 pub const Maybe.Format: Format (Maybe a) where { Format a } = { format: format_maybe }
 

@@ -6,7 +6,7 @@ func sight (map: grid.Grid) -> (origin: U32) -> (direction: grid.Direction): (Bo
   let position = origin
   let distance = 0
   for ever:
-    let $Some next = grid.neighbor map position direction else:
+    let $Just next = grid.neighbor map position direction else:
       break (true, distance)
     distance := self + 1
     if map.cells.at next >= height:

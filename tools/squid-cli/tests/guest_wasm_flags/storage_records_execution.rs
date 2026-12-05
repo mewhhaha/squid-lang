@@ -66,14 +66,14 @@ type Choice is data = $No | $Rows &[U32]
 const choose = func (absent: Bool): Maybe Choice => return do:
   if absent:
     return $Nothing
-  return $Some $No
+  return $Just $No
 io const answer = func (absent: Bool): U32 => return do:
   let marker: Array U32 = #[]
   let values: Array (Maybe Choice) = #[choose absent]
   return case values[0] of
     $Nothing => 7
-    $Some $No => 42
-    $Some ($Rows rows) => rows.at 0
+    $Just $No => 42
+    $Just ($Rows rows) => rows.at 0
 "###,
     );
     check(&mut guest, "answer", Bool(false), U32(42));
@@ -294,14 +294,14 @@ const choose = func (value: U32): Maybe (Array U32) => return do:
   if value == 0:
     return $Nothing
   let rows: Array U32 = #[value, value + 1]
-  return $Some rows
+  return $Just rows
 io const answer = func (value: U32): U32 => return do:
   let result = choose value
   let other = choose (value + 2)
   let total = case result of
-    $Some rows => rows.at 0 + rows.at 1
+    $Just rows => rows.at 0 + rows.at 1
     $Nothing => 10
-  let $Some rows = other else:
+  let $Just rows = other else:
     return 999
   return total + rows.at 0 + rows.at 1
 "###,

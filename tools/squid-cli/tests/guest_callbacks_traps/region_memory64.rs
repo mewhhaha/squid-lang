@@ -199,7 +199,7 @@ io mem64_workload (n: U32): U32 =>
       q := ring.push_overwrite q vb[i]
     let acc = @par_reduce 0u32 (+) #[vb[i] | i <- 0u32..vb.length]
     let head = case ring.peek_front q of
-      $Some v => v
+      $Just v => v
       $Nothing => 0u32
     return acc + head
   return sum

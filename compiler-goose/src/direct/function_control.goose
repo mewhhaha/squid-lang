@@ -3610,7 +3610,7 @@ fn resolveLazyVariantArrayRead(g: Generator&, f: const Fn&, m: const Module&, in
     return 0, 0, BindingRef { 0, 0 }, false;
 }
 // 5B-1: Extract 3 F32 field pattern bindings mapped to physical layout slots 0..2
-// from `$Some ($Pos { x, y, z })`-shaped single-constructor record patterns.
+// from `$Just ($Pos { x, y, z })`-shaped single-constructor record patterns.
 fn extract3F32PayloadPat(
     g: Generator&,
     m: const Module&,
@@ -3879,10 +3879,10 @@ fn matchVec3MaybeSimdUpdate(
     return true;
 }
 // 5B-1: Intra-element v128 SIMD for 16-byte `Maybe Vec3` updates:
-//   if let $Some ($Pos { x, y, z }) = pos[idx]:
-//     if let $Some ($Vel { vx, vy, vz }) = vel[idx]:
-//       pos[idx] := $Some ($Pos { x: x +- vx, y: y +- vy, z: z +- vz })
-// Since tag($Some) == 0 == IEEE-754 +0.0, `+0.0 +- +0.0 == +0.0 == 0x00000000`,
+//   if let $Just ($Pos { x, y, z }) = pos[idx]:
+//     if let $Just ($Vel { vx, vy, vz }) = vel[idx]:
+//       pos[idx] := $Just ($Pos { x: x +- vx, y: y +- vy, z: z +- vz })
+// Since tag($Just) == 0 == IEEE-754 +0.0, `+0.0 +- +0.0 == +0.0 == 0x00000000`,
 // collapsing 11 scalar mem/FP ops to 2 v128.load + 1 f32x4.{add,sub} + 1 v128.store.
 fn tryEmitVec3MaybeSimdUpdate(
     g: Generator&,
@@ -4406,7 +4406,7 @@ fn isNullMatchPattern(m: const Module&, pat_id: u32, null_tag: u32, allow_wildca
 }
 
 // Lowers a 2-arm match on a call/associated/project/construct returning a 2-variant
-// unit-tagged sum (nullable-niche or non-boxed flat nominal, e.g. `if let $Some i = parse_u32_view line:`)
+// unit-tagged sum (nullable-niche or non-boxed flat nominal, e.g. `if let $Just i = parse_u32_view line:`)
 // by threading `fail_depth` directly into the inlined callee so `return $Nothing`
 // branches straight to the null arm without a discriminant local or tag check.
 recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
@@ -17414,7 +17414,7 @@ recursive fn emitLoopCore(
                 }
             }
         }
-        // Detect iterator-loop prefix (`let step = cursor.next; let $Some (item, rest) = step else: break; cursor := rest`,
+        // Detect iterator-loop prefix (`let step = cursor.next; let $Just (item, rest) = step else: break; cursor := rest`,
         // or the direct 2-statement form without `step`) so `next` writes `rest` straight into `carry.iteration`'s locals.
         var body_list = info.body;
         for step in 0..8 {
@@ -19474,7 +19474,7 @@ fn buildFlatSumPayload(g: Generator&, f: Fn&, payload_ty: Ty, pat_bind_id: u32, 
     return fresh(g, f, payload_ty, id);
 }
 
-// Fuses `let tmp = <call/assoc/construct of nullable-niche sum>; let $Some (...) = tmp else ...`
+// Fuses `let tmp = <call/assoc/construct of nullable-niche sum>; let $Just (...) = tmp else ...`
 // (notably the Core expansion of `for x in iter`) so the sum never allocates on the arena.
 recursive fn tryEmitFlatBindPatternBind(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u32) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];

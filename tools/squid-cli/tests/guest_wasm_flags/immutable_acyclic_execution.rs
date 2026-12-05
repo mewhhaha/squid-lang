@@ -146,7 +146,7 @@ const draw_of = func (stack: Stack) => return func (above: U32) => return $Draw 
   mesh: 1,
   material: above,
   matrix: m.Mat4.translation stack.x (U32.to_f32 above) stack.z,
-  parameters: $Some ($m.Vec4 { x: stack.x, y: 0.0, z: stack.z, w: 1.0 }),
+  parameters: $Just ($m.Vec4 { x: stack.x, y: 0.0, z: stack.z, w: 1.0 }),
   extra: #[],
 }
 const stack_draws = func (stack: Stack) => return

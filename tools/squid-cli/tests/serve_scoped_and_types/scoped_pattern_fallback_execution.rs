@@ -30,7 +30,7 @@ io const joined = func (count: U32): U32 => return do:
 io const fallback_return = func (value: U32): Array U32 => return do:
   let ticks: Array U32 = #[0]
   let absent: Maybe Row = $Nothing
-  let $Some row = absent else:
+  let $Just row = absent else:
     ticks[0] := self + 1
     return #[value, ticks[0]]
   return #[row.text.at 0, ticks[0]]
@@ -38,7 +38,7 @@ io const fallback_break = func (count: U32): Array U32 => return do:
   let ticks: Array U32 = #[0]
   for index in 0 .. count:
     let absent: Maybe Row = $Nothing
-    let $Some row = absent else:
+    let $Just row = absent else:
       ticks[0] := self + 1
       break
     return #[row.text.at 0, ticks[0]]
@@ -47,7 +47,7 @@ io const fallback_continue = func (count: U32): Array U32 => return do:
   let ticks: Array U32 = #[0]
   for index in 0 .. count:
     let absent: Maybe Row = $Nothing
-    let $Some row = absent else:
+    let $Just row = absent else:
       ticks[0] := self + 1
       continue
     return #[row.text.at 0, ticks[0]]
@@ -60,7 +60,7 @@ io const evaluated = func (value: U32): Array U32 => return do:
   let second = do:
     ticks[0] := self + 1
     break value
-  let ($Some item, ^needle) = (absent, second) else:
+  let ($Just item, ^needle) = (absent, second) else:
     ticks[0] := self + 1
     return #[99, ticks[0]]
   return #[item, ticks[0]]
@@ -68,8 +68,8 @@ io const dynamic = func (value: U32): Array U32 => return do:
   let ticks: Array U32 = #[0]
   let candidate: Maybe U32 = if value == 0 then $Nothing else do:
     ticks[0] := self + 1
-    break $Some value
-  let $Some item = candidate else:
+    break $Just value
+  let $Just item = candidate else:
     ticks[0] := self + 1
     return #[99, ticks[0]]
   return #[item, ticks[0]]

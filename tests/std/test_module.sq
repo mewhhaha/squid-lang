@@ -20,11 +20,11 @@ func passing (): Unit ! { test.Test } =>
   let (nan, negative_zero, _, _) = simd.f32_from_bits (0x7fc0_0001, 0x8000_0000, 0, 0)
   use test.bits_eq "same NaN payload" nan nan
   use test.bits_eq "same negative zero" negative_zero negative_zero
-  let some: Maybe U32 = $Some 1
+  let some: Maybe U32 = $Just 1
   let nothing: Maybe U32 = $Nothing
   let ok: Result [U32, Bool] = $Ok 1
   let err: Result [U32, Bool] = $Err false
-  use test.is_some "Some" some
+  use test.is_some "Just" some
   use test.is_nothing "Nothing" nothing
   use test.is_ok "Ok" ok
   use test.is_err "Err" err
@@ -52,11 +52,11 @@ func failure_cases (): Unit ! { test.Test } =>
   let (negative_zero, nan_a, nan_b, _) = simd.f32_from_bits (0x8000_0000, 0x7fc0_0001, 0x7fc0_0002, 0)
   use test.bits_eq "signed zero" negative_zero 0.0
   use test.bits_eq "NaN payload" nan_a nan_b
-  let some: Maybe U32 = $Some 1
+  let some: Maybe U32 = $Just 1
   let nothing: Maybe U32 = $Nothing
   let ok: Result [U32, Bool] = $Ok 1
   let err: Result [U32, Bool] = $Err false
-  use test.is_some "Some" nothing
+  use test.is_some "Just" nothing
   use test.is_nothing "Nothing" some
   use test.is_ok "Ok" err
   use test.is_err "Err" ok
@@ -94,8 +94,8 @@ func wire_checks (): Unit ! { test.Test } =>
     (wire_record "" "outside" "value outside inclusive range" "[1.0, 2.0]" "3.0"),
     (wire_record "" "signed zero" "IEEE-754 bit patterns differ" "2147483648" "0"),
     (wire_record "" "NaN payload" "IEEE-754 bit patterns differ" "2143289345" "2143289346"),
-    (wire_record "" "Some" "expected Some" "$Some" "$Nothing"),
-    (wire_record "" "Nothing" "expected Nothing" "$Nothing" "$Some"),
+    (wire_record "" "Just" "expected Just" "$Just" "$Nothing"),
+    (wire_record "" "Nothing" "expected Nothing" "$Nothing" "$Just"),
     (wire_record "" "Ok" "expected Ok" "$Ok" "$Err"),
     (wire_record "" "Err" "expected Err" "$Err" "$Ok")]
   use test.eq "exact BTST v1 packet" expected (test.run failure_cases)

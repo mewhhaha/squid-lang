@@ -18,8 +18,8 @@ func ord_checks (): Unit ! { test.Test } =>
   use test.holds "Array lexicographic" (cmp #[1, 3] #[1, 2, 9]).is_greater
   use test.holds "Array equal" (cmp #[1, 2] #[1, 2]).is_equal
   let none_u: Maybe U32 = $Nothing
-  use test.holds "Nothing < Some" (cmp none_u ($Some 0u32)).is_less
-  use test.holds "Some < Some" (cmp ($Some 2u32) ($Some 5u32)).is_less
+  use test.holds "Nothing < Some" (cmp none_u ($Just 0u32)).is_less
+  use test.holds "Some < Some" (cmp ($Just 2u32) ($Just 5u32)).is_less
   let r1: Result [U32, U32] = $Ok 10
   let r2: Result [U32, U32] = $Err 1
   use test.holds "Ok < Err" (cmp r1 r2).is_less

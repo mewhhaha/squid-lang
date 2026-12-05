@@ -190,7 +190,7 @@ const build = func (count: U32) : Array U32 => return do:
   break packed
 const grown = build {count}
 io const ends = if grown.length >= {count} then grown[{}] else 0
-const selected = array.filter_map (func x => return if x % 2 == 0 then $Some x else $Nothing) (array.generate 4097 identity)
+const selected = array.filter_map (func x => return if x % 2 == 0 then $Just x else $Nothing) (array.generate 4097 identity)
 io const selected_last = if selected.length > 2048 then selected[2048] else 0
 "#,
         count - 1

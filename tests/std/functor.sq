@@ -1,0 +1,43 @@
+import { Eq } from "std/equality"
+import { Functor, (<$>) } from "std/functor"
+import { Hash } from "std/map"
+import * as map from "std/map"
+import * as test from "std/test"
+
+func even (value: U32): Bool => (value & 1) == 0
+func next (value: U32): U32 => value + 1
+func mapped_result (value: Result [U32, U8]): Result [Bool, U8] => even <$> value
+
+type Item a is data = $Item a
+func map_item (transform: a -> b) -> (item: Item a): Item b =>
+  let $Item value = item
+  return $Item (transform value)
+const Item.Functor: Functor [Item a, a, b] { output: Item b } = { map: map_item }
+
+@[test.suite]
+test "functor maps payloads and preserves failures":
+  use test.eq "a value in Maybe" ($Just false) (even <$> $Just 1u32)
+  let absent: Maybe U32 = $Nothing
+  use test.is_nothing "nothing in Maybe" (even <$> absent)
+  use test.eq "success in Result" ($Ok true) (mapped_result ($Ok 2u32))
+  use test.eq "error in Result" ($Err 7u8) (mapped_result ($Err 7u8))
+  let $Item item = even <$> $Item 2u32
+  use test.holds "user-defined functor" item
+
+@[test.suite]
+test "functor maps collections in order":
+  let array = #[1u32, 2u32]
+  let fixed: #[2; U32] = #[1u32, 2u32]
+  let packed = %[1u32, 2u32]
+  let sequence = ~[1u32, 2u32]
+  use test.eq "array" #[false, true] (even <$> array)
+  use test.eq "sized array" #[false, true] (even <$> fixed)
+  use test.eq "view" #[false, true] (even <$> &array[..])
+  use test.eq "packed" #[2u32, 3u32] (Packed.to_array (next <$> packed))
+  use test.eq "sequence" #[false, true] (Seq.to_array (even <$> sequence))
+  let table: map.Map [Text, U32] = map.empty ()
+  table := map.insert "first" 1 self
+  table := map.insert "second" 2 self
+  let mapped = even <$> table
+  use test.eq "map preserves the first key" ($Just false) (map.get "first" mapped)
+  use test.eq "map preserves the second key" ($Just true) (map.get "second" mapped)

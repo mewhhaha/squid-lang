@@ -5,17 +5,17 @@ import * as test from "std/test"
 type Node is data = $End | $Next (Unit -> Node)
 type Range is data = $Range { current: U32, end: U32 }
 func Range.iter (r: Range) => r
-func Range.next ($Range { current, end }) => if current < end then $Some (current, $Range { current: @u32.add current 1, end }) else $Nothing
+func Range.next ($Range { current, end }) => if current < end then $Just (current, $Range { current: @u32.add current 1, end }) else $Nothing
 type Mapped [i, f] is data = $Mapped { cursor: i, transform: f }
 func Mapped.iter (m: Mapped [i, f]) => m
 func Mapped.next ($Mapped { cursor, transform }) => case cursor.next of
   $Nothing => $Nothing
-  $Some (value, rest) => $Some (transform value, $Mapped { cursor: rest, transform })
+  $Just (value, rest) => $Just (transform value, $Mapped { cursor: rest, transform })
 func fold_left step -> initial -> values =>
   let acc = initial
   let cursor = values.iter
   for ever:
-    let $Some (value, rest) = cursor.next else:
+    let $Just (value, rest) = cursor.next else:
       break
     acc := step acc value
     cursor := rest

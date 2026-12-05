@@ -207,7 +207,7 @@ func (+*) (a: U32) -> (b: U32): U32 => a * b + 1
 func clamp_hi (x: U32) -> (hi: U32): U32 => if x > hi then hi else x
 
 func first_or_zero (xs: #[U32]): U32 =>
-  let $Some x = xs.get 0 else:
+  let $Just x = xs.get 0 else:
     return 0
   return (x `clamp_hi` 10) +* 3
 ```

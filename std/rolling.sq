@@ -24,19 +24,19 @@ pub func Fold.next (state: Fold [i, a, s, f]) => case state.window of
     let buf: #[a] = #[]
     for _ in 0..state.width:
       use step <- cursor.next
-      let $Some (value, rest) = step else:
+      let $Just (value, rest) = step else:
         return $Nothing
       buf := @array.append self value
       cursor := rest
     use total <- fold_window state.step state.initial buf
-    return $Some (total, $Fold { width: state.width, cursor, step: state.step, initial: state.initial, window: $Some buf })
-  $Some previous => do:
+    return $Just (total, $Fold { width: state.width, cursor, step: state.step, initial: state.initial, window: $Just buf })
+  $Just previous => do:
     use step <- state.cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       return $Nothing
     let next_buf = @array.append (@array.slice previous 1 (@u32.sub state.width 1)) value
     use total <- fold_window state.step state.initial next_buf
-    return $Some (total, $Fold { width: state.width, cursor: rest, step: state.step, initial: state.initial, window: $Some next_buf })
+    return $Just (total, $Fold { width: state.width, cursor: rest, step: state.step, initial: state.initial, window: $Just next_buf })
 
 pub type Monoid [i, s, f] is opaque = {
   width: U32,
@@ -53,16 +53,16 @@ pub func Monoid.iter (state: Monoid [i, s, f]) => state
 pub func Monoid.next (state: Monoid [i, s, f]) => case state.window of
   $Nothing => do:
     use result <- tree.read state.identity state.width state.cursor
-    let $Some (buffer, rest) = result else:
+    let $Just (buffer, rest) = result else:
       return $Nothing
     let summarized = tree.reduce state.combine buffer
-    return $Some (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Some summarized })
-  $Some previous => do:
+    return $Just (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Just summarized })
+  $Just previous => do:
     use step <- state.cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       return $Nothing
     let summarized = tree.shift state.combine value previous
-    return $Some (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Some summarized })
+    return $Just (tree.total state.identity summarized, $Monoid { width: state.width, cursor: rest, combine: state.combine, identity: state.identity, window: $Just summarized })
 
 pub type Group [i, s, f, g] is opaque = {
   width: U32,
@@ -81,16 +81,16 @@ pub func Group.iter (state: Group [i, s, f, g]) => state
 pub func Group.next (state: Group [i, s, f, g]) => case state.window of
   $Nothing => do:
     use result <- tree.read state.identity state.width state.cursor
-    let $Some (buffer, rest) = result else:
+    let $Just (buffer, rest) = result else:
       return $Nothing
     let total = tree.fold state.combine state.identity buffer
-    return $Some (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Some buffer, total })
-  $Some previous => do:
+    return $Just (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Just buffer, total })
+  $Just previous => do:
     use step <- state.cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       return $Nothing
     let total = state.combine (state.combine (state.inverse (tree.first previous)) state.total) value
     let identity = state.identity
     let unused = func left -> right => identity
     let buffer = tree.shift unused value previous
-    return $Some (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Some buffer, total })
+    return $Just (total, $Group { width: state.width, cursor: rest, combine: state.combine, inverse: state.inverse, identity: state.identity, window: $Just buffer, total })

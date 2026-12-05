@@ -39,7 +39,7 @@ pub func le left -> right => @type.call "le" left right
 pub func gt left -> right => @type.call "gt" left right
 pub func ge left -> right => @type.call "ge" left right
 
-pub type Maybe a is data = $Some a | $Nothing
+pub type Maybe a is data = $Just a | $Nothing
 pub type Result [value, error] is data = $Ok value | $Err error
 pub type Iteration [state, result] is data = $Continue state | $Done result
 pub type Type witness is data = $Type witness
@@ -259,43 +259,43 @@ pub func smoothstep low -> high -> value =>
   let t = saturate ((value - low) / (high - low))
   return t * t * (3.0 - 2.0 * t)
 
-pub func Maybe.pure value => $Some value
+pub func Maybe.pure value => $Just value
 pub func Maybe.map transform -> candidate => case candidate of
-  $Some value => $Some (transform value)
+  $Just value => $Just (transform value)
   $Nothing => $Nothing
 pub func Maybe.bind candidate -> next => case candidate of
-  $Some value => next value
+  $Just value => next value
   $Nothing => $Nothing
 // Finish each callback before advancing, so iteration uses constant stack.
 pub func Maybe.iterate initial -> step =>
   let state = initial
   for ever:
     use candidate <- step state
-    if let $Some ($Done result) = candidate:
-      return $Some result
-    let $Some ($Continue next) = candidate else:
+    if let $Just ($Done result) = candidate:
+      return $Just result
+    let $Just ($Continue next) = candidate else:
       return $Nothing
     state := next
 pub func Maybe.unwrap_or fallback -> candidate => case candidate of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback
 pub func Maybe.is_some candidate => case candidate of
-  $Some _ => true
+  $Just _ => true
   $Nothing => false
 pub func Maybe.is_none candidate => case candidate of
-  $Some _ => false
+  $Just _ => false
   $Nothing => true
 pub func Maybe.filter predicate -> candidate => case candidate of
-  $Some value => if predicate value then candidate else $Nothing
+  $Just value => if predicate value then candidate else $Nothing
   $Nothing => $Nothing
 pub func Maybe.flatten candidate => case candidate of
-  $Some inner => inner
+  $Just inner => inner
   $Nothing => $Nothing
 pub func Maybe.unwrap_or_else fallback -> candidate => case candidate of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback ()
 pub func Maybe.to_result error -> candidate => case candidate of
-  $Some value => $Ok value
+  $Just value => $Ok value
   $Nothing => $Err error
 
 pub func Result.pure value => $Ok value
@@ -326,7 +326,7 @@ pub func Result.unwrap_or_else fallback -> candidate => case candidate of
   $Ok value => value
   $Err _ => fallback ()
 pub func Result.to_maybe candidate => case candidate of
-  $Ok value => $Some value
+  $Ok value => $Just value
   $Err _ => $Nothing
 pub func Result.is_ok candidate => case candidate of
   $Ok _ => true
@@ -345,15 +345,15 @@ pub func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
 pub func Array.is_empty (values: #[a]): Bool => Array.length values == 0
 pub func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:
-    return $Some (@array.get values index)
+    return $Just (@array.get values index)
   return $Nothing
 pub func View.get (values: &[a]) -> (index: U32): Maybe a =>
   if index < View.length values:
-    return $Some (@storage.read values index)
+    return $Just (@storage.read values index)
   return $Nothing
 pub func Array.set (values: #[a]) -> (index: U32) -> (value: a): Maybe #[a] =>
   if index < Array.length values:
-    return $Some (@array.set values index value)
+    return $Just (@array.set values index value)
   return $Nothing
 
 // Pool iteration borrows a captured range.
@@ -361,7 +361,7 @@ pub type PoolCursor a is data = $PoolCursor { values: &[a], index: U32 }
 pub func Array.iter (values: #[a]) => $PoolCursor {values: &values[0..values.length], index: 0}
 pub func View.iter (values: &[a]) => $PoolCursor {values, index: 0}
 pub func PoolCursor.iter (cursor: PoolCursor a) => cursor
-pub func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Some (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
+pub func PoolCursor.next (cursor: PoolCursor a) => if cursor.index < cursor.values.length then $Just (cursor.values[cursor.index], $PoolCursor {values: cursor.values, index: cursor.index + 1}) else $Nothing
 
 pub type ZipCursor [sources, items] is data = $ZipCursor { values: Zipped sources items, index: U32, length: U32 }
 pub func Zipped.iter (values: Zipped sources items): ZipCursor [sources, items] =>
@@ -371,14 +371,14 @@ pub func ZipCursor.next (cursor: ZipCursor [sources, items]): Maybe (items, ZipC
   if cursor.index >= cursor.length:
     return $Nothing
   let value = @storage.zip_at cursor.values cursor.index
-  return $Some (value, $ZipCursor { values: cursor.values, index: cursor.index + 1, length: cursor.length })
+  return $Just (value, $ZipCursor { values: cursor.values, index: cursor.index + 1, length: cursor.length })
 
 pub type SeqCursor a is data = $SeqCursor { values: ~[a], index: U32 }
 pub func Seq.iter (values: ~[a]): SeqCursor a => $SeqCursor { values: Seq.copy values, index: 0 }
 pub func SeqCursor.iter (cursor: SeqCursor a): SeqCursor a => $SeqCursor { values: Seq.copy cursor.values, index: cursor.index }
 pub func SeqCursor.next (cursor: SeqCursor a): Maybe (a, SeqCursor a) =>
   if cursor.index < Seq.length cursor.values:
-    return $Some (@storage.read cursor.values cursor.index, $SeqCursor { values: Seq.copy cursor.values, index: cursor.index + 1 })
+    return $Just (@storage.read cursor.values cursor.index, $SeqCursor { values: Seq.copy cursor.values, index: cursor.index + 1 })
   return $Nothing
 
 // Build a collection from any iterable cursor using the expected result type.
@@ -393,7 +393,7 @@ func collect_array (source: cursor) -> (next: cursor -> Maybe (a, cursor)): #[a]
   let out: #[a] = #[]
   let current = source
   for ever:
-    let $Some (item, rest) = next current else:
+    let $Just (item, rest) = next current else:
       break
     out := @storage.push self item
     current := rest
@@ -403,7 +403,7 @@ func collect_packed (source: cursor) -> (next: cursor -> Maybe (a, cursor)): %[a
   let out: %[a] = %[]
   let current = source
   for ever:
-    let $Some (item, rest) = next current else:
+    let $Just (item, rest) = next current else:
       break
     out := self.push item
     current := rest
@@ -413,7 +413,7 @@ func collect_seq (source: cursor) -> (next: cursor -> Maybe (a, cursor)): ~[a] =
   let out: ~[a] = ~[]
   let current = source
   for ever:
-    let $Some (item, rest) = next current else:
+    let $Just (item, rest) = next current else:
       break
     out := self.push item
     current := rest
@@ -444,11 +444,11 @@ pub func Array.view (values: #[a]) -> (start: U32) -> (end: U32) => @storage.vie
 pub func View.view (values: &[a]) -> (start: U32) -> (end: U32) => @storage.view values start end
 pub func Array.try_view (values: #[a]) -> (start: U32) -> (end: U32): Maybe &[a] =>
   if start <= end and end <= values.length:
-    return $Some (@storage.view values start end)
+    return $Just (@storage.view values start end)
   return $Nothing
 pub func View.try_view (values: &[a]) -> (start: U32) -> (end: U32): Maybe &[a] =>
   if start <= end and end <= values.length:
-    return $Some (@storage.view values start end)
+    return $Just (@storage.view values start end)
   return $Nothing
 pub func Array.slice_clamped (values: #[a]) -> (start: U32) -> (end: U32): &[a] =>
   let n = values.length
@@ -463,11 +463,11 @@ pub func View.slice_clamped (values: &[a]) -> (start: U32) -> (end: U32): &[a] =
 pub func Array.non_empty (values: #[a]): Maybe #[1..; a] =>
   if values.length > 0:
     let ne: #[1..; a] = values
-    return $Some (@copy ne)
+    return $Just (@copy ne)
   return $Nothing
 pub func Array.non_empty_own (values: own #[a]): Maybe #[1..; a] =>
   if values.length > 0:
-    return $Some values
+    return $Just values
   return $Nothing
 
 // Sized arrays (`#[n; a]`) and non-empty arrays (`#[1..; a]`): total access and length-tracking updates.
@@ -526,7 +526,7 @@ pub func Seq.length (values: ~[a]): U32 => @storage.length values
 pub func Seq.is_empty (values: ~[a]): Bool => Seq.length values == 0
 pub func Seq.get (values: ~[a]) -> (index: U32): Maybe a =>
   if index < Seq.length values:
-    return $Some (@storage.read values index)
+    return $Just (@storage.read values index)
   return $Nothing
 pub func Seq.with_capacity (capacity: U32): ~[a] => @storage.with_capacity capacity
 pub func Seq.reserve (values: own ~[a]) -> (additional: U32): ~[a] =>
@@ -966,7 +966,7 @@ pub func Range.iter (r: Range): Range => r
 pub func Range.next (r: Range): Maybe (U32, Range) =>
   if r.start >= r.end:
     return $Nothing
-  return $Some (r.start, $Range { start: r.start + 1, end: r.end })
+  return $Just (r.start, $Range { start: r.start + 1, end: r.end })
 
 @[inline]
 pub func RevRange.iter (r: RevRange): RevRange => r
@@ -975,7 +975,7 @@ pub func RevRange.next (r: RevRange): Maybe (U32, RevRange) =>
   if r.cur <= r.start:
     return $Nothing
   let next = r.cur - 1
-  return $Some (next, $RevRange { start: r.start, cur: next })
+  return $Just (next, $RevRange { start: r.start, cur: next })
 
 @[inline]
 pub func StepRange.iter (r: StepRange): StepRange => r
@@ -985,7 +985,7 @@ pub func StepRange.next (r: StepRange): Maybe (U32, StepRange) =>
     return $Nothing
   let rem = r.end - r.cur
   let next = if rem <= r.stride then r.end else r.cur + r.stride
-  return $Some (r.cur, $StepRange { cur: next, end: r.end, stride: r.stride })
+  return $Just (r.cur, $StepRange { cur: next, end: r.end, stride: r.stride })
 
 @[inline]
 pub func U32.ones (mask: U32): BitMask32 => $BitMask32 mask
@@ -997,7 +997,7 @@ pub func BitMask32.next (m: BitMask32): Maybe (U32, BitMask32) =>
   if mask == 0:
     return $Nothing
   let bit = U32.trailing_zeros mask
-  return $Some (bit, $BitMask32 (mask & (mask - 1)))
+  return $Just (bit, $BitMask32 (mask & (mask - 1)))
 
 @[inline]
 pub func U64.ones (mask: U64): BitMask64 => $BitMask64 mask
@@ -1009,7 +1009,7 @@ pub func BitMask64.next (m: BitMask64): Maybe (U32, BitMask64) =>
   if mask == 0u64:
     return $Nothing
   let bit = U64.trailing_zeros mask
-  return $Some (bit, $BitMask64 (mask & (mask - 1u64)))
+  return $Just (bit, $BitMask64 (mask & (mask - 1u64)))
 
 // RFC 3629 strict UTF-8 validation over byte slices and owned byte arrays.
 func utf8_view_valid (raw: &[U8]): Bool =>
@@ -1075,24 +1075,24 @@ pub func String.to_bytes (value: String): #[U8] =>
 pub func String.from_bytes_view (raw: &[U8]): Maybe String =>
   if not (utf8_view_valid raw):
     return $Nothing
-  return $Some ($String (Array.extend_view (Array.with_capacity raw.length) raw))
+  return $Just ($String (Array.extend_view (Array.with_capacity raw.length) raw))
 
 pub func String.from_bytes (raw: #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):
     return $Nothing
-  return $Some ($String (@copy raw))
+  return $Just ($String (@copy raw))
 
 pub func String.from_bytes_own (raw: own #[U8]): Maybe String =>
   if not (utf8_view_valid (&raw[0..raw.length])):
     return $Nothing
-  return $Some ($String raw)
+  return $Just ($String raw)
 
 // ASCII bytes are valid UTF-8. Transfer the buffer after validating it.
 pub func String.from_ascii_bytes_own (raw: own #[U8]): Maybe String =>
   for byte in raw:
     if byte > 0x7fu8:
       return $Nothing
-  return $Some ($String raw)
+  return $Just ($String raw)
 
 pub func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
   let $String bytes = value
@@ -1102,7 +1102,7 @@ pub func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe
     return $Nothing
   if end < bytes.length and (bytes[end] & 0xc0u8) == 0x80u8:
     return $Nothing
-  return $Some ($String (@array.slice bytes start (end - start)))
+  return $Just ($String (@array.slice bytes start (end - start)))
 
 pub func String.concat (left: String) -> (right: String): String =>
   let $String a = left

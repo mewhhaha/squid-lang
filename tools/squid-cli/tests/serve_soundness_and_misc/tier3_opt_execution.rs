@@ -347,20 +347,20 @@ io lazy_variant_scan (n: U32): U32 =>
   for i in 0 .. n:
     if (i % 4) == 0:
       let f = U32.to_f32 (i + 1)
-      pool[i] := $Some ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
+      pool[i] := $Just ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
   let sum = 0.0
   let present: U32 = 0
   for i in 0 .. n:
-    if let $Some ($Vec3 { x, y, z }) = pool[i]:
+    if let $Just ($Vec3 { x, y, z }) = pool[i]:
       sum := self + x + y + z
     present := self + (case pool[i] of
-      $Some _ => 1
+      $Just _ => 1
       $Nothing => 0)
   return F32.to_u32 sum * 100 + present
 
 io lazy_variant_oob (n: U32): U32 =>
   let pool: #[Maybe Vec3] = @array.fill n $Nothing
-  if let $Some ($Vec3 { x, y, z }) = pool.at n:
+  if let $Just ($Vec3 { x, y, z }) = pool.at n:
     return F32.to_u32 (x + y + z)
   return 0
 "####,

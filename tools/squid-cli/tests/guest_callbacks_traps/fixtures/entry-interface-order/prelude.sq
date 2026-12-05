@@ -38,7 +38,7 @@ func (>=) left -> right => return @type.call "ge" left right
 func (|>) value -> function => return @pipe value function
 func (<|) function -> value => return @pipe value function
 
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 type Result [value, error] is data = $Ok value | $Err error
 type Iteration [state, result] is data = $Continue state | $Done result
 type Type witness is data = $Type witness
@@ -211,42 +211,42 @@ const smoothstep = func low => return func high => return func value => return d
   let t = saturate ((value - low) / (high - low))
   break t * t * (3.0 - 2.0 * t)
 
-const Maybe.pure = func value => return $Some value
+const Maybe.pure = func value => return $Just value
 const Maybe.map = func transform => return func candidate => return case candidate of
-  $Some value => $Some (transform value)
+  $Just value => $Just (transform value)
   $Nothing => $Nothing
 const Maybe.bind = func candidate => return func next => return case candidate of
-  $Some value => next value
+  $Just value => next value
   $Nothing => $Nothing
 // Finish each callback before advancing, so iteration uses constant stack.
 const Maybe.iterate = func initial => return func step => return do:
   let state = initial
   for ever:
     use candidate <- step state
-    if let $Some ($Done result) = candidate:
-      break $Some result
-    let $Some ($Continue next) = candidate else:
+    if let $Just ($Done result) = candidate:
+      break $Just result
+    let $Just ($Continue next) = candidate else:
       break $Nothing
     state := next
 const Maybe.unwrap_or = func fallback => return func candidate => return case candidate of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback
 const Maybe.is_some = func candidate => return case candidate of
-  $Some _ => true
+  $Just _ => true
   $Nothing => false
 const Maybe.filter = func predicate => return func candidate => return case candidate of
-  $Some value => case predicate value of
+  $Just value => case predicate value of
     true => candidate
     false => $Nothing
   $Nothing => $Nothing
 const Maybe.flatten = func candidate => return case candidate of
-  $Some inner => inner
+  $Just inner => inner
   $Nothing => $Nothing
 const Maybe.unwrap_or_else = func fallback => return func candidate => return case candidate of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback ()
 const Maybe.to_result = func error => return func candidate => return case candidate of
-  $Some value => $Ok value
+  $Just value => $Ok value
   $Nothing => $Err error
 
 const Result.pure = func value => return $Ok value
@@ -265,27 +265,27 @@ const Result.iterate = func initial => return func step => return do:
     use candidate <- step state
     let (next, finished) = case candidate of
       $Ok ($Continue next) => (next, $Nothing)
-      $Ok ($Done result) => (state, $Some ($Ok result))
-      $Err error => (state, $Some ($Err error))
-    if let $Some result = finished:
+      $Ok ($Done result) => (state, $Just ($Ok result))
+      $Err error => (state, $Just ($Err error))
+    if let $Just result = finished:
       break result
     state := next
 const Result.unwrap_or = func fallback => return func candidate => return case candidate of
   $Ok value => value
   $Err _ => fallback
 const Result.to_maybe = func candidate => return case candidate of
-  $Ok value => $Some value
+  $Ok value => $Just value
   $Err _ => $Nothing
 
 const Array.length: Array a -> U32 = func values => return @array.length values
 const Array.is_empty: Array a -> Bool = func values => return Array.length values == 0
 const Array.get: Array a -> U32 -> Maybe a = func values => return func index => return do:
   if index < Array.length values:
-    break $Some (@array.get values index)
+    break $Just (@array.get values index)
   break $Nothing
 const Array.set: Array a -> U32 -> a -> Maybe (Array a) = func values => return func index => return func value => return do:
   if index < Array.length values:
-    break $Some (@array.set values index value)
+    break $Just (@array.set values index value)
   break $Nothing
 
 

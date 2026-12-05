@@ -121,11 +121,11 @@ func read_concrete (xs: #[3; U32]) -> (i: Index 3): U32 =>
 
 io fixed_graph (_: Unit): U32 =>
   let weights: #[4; U32] = #[10, 20, 30, 40]
-  let $Some i0 = index.checked weights 0 else:
+  let $Just i0 = index.checked weights 0 else:
     return 0
-  let $Some i2 = index.checked weights 2 else:
+  let $Just i2 = index.checked weights 2 else:
     return 0
-  let $Some i3 = index.checked weights 3 else:
+  let $Just i3 = index.checked weights 3 else:
     return 0
   let g: Graph 4 = $Graph {
     weights,
@@ -135,9 +135,9 @@ io fixed_graph (_: Unit): U32 =>
 
 io dynamic_graph (ws: #[U32]): U32 =>
   return @storage.with_indices ws (func sized => return do:
-    let $Some i0 = index.checked sized 0 else:
+    let $Just i0 = index.checked sized 0 else:
       break 0
-    let $Some last = index.checked sized (sized.length - 1) else:
+    let $Just last = index.checked sized (sized.length - 1) else:
       break 0
     let g = $Graph { weights: sized, edges: #[$Edge { from: i0, to: last }] }
     break sum_graph g
@@ -145,7 +145,7 @@ io dynamic_graph (ws: #[U32]): U32 =>
 
 io concrete_index (_: Unit): U32 =>
   let xs: #[3; U32] = #[11, 22, 33]
-  let $Some idx = index.checked xs 1 else:
+  let $Just idx = index.checked xs 1 else:
     return 0
   return read_concrete xs idx
 "###;
@@ -226,7 +226,7 @@ io guarded_is_empty (xs: #[U32]): U32 =>
 
 io via_non_empty (xs: #[U32]): U32 =>
   case xs.non_empty of
-    $Some ne => ne.first + ne.last
+    $Just ne => ne.first + ne.last
     $Nothing => 0
 "###;
     let wasm = strict_wasm(source);
@@ -319,27 +319,27 @@ io test_niches (_: Unit): U32 =>
   // 16384 Maybe (1u16..) elements occupy 32 KiB (2 bytes each with 0 sentinel),
   // 16384 Maybe (1..) elements occupy 64 KiB (4 bytes each with 0 sentinel).
   let a8: #[Maybe NonZeroU8] = @array.generate 16384 (func i =>
-    if (i & 1) == 0 then $Nothing else $Some 255u8)
+    if (i & 1) == 0 then $Nothing else $Just 255u8)
   let a16: #[Maybe NonZeroU16] = @array.generate 16384 (func i =>
-    if (i & 1) == 0 then $Nothing else $Some 65535u16)
+    if (i & 1) == 0 then $Nothing else $Just 65535u16)
   let a32: #[Maybe NonZeroU32] = @array.generate 16384 (func i =>
-    if (i & 1) == 0 then $Nothing else $Some 0xffffffff)
+    if (i & 1) == 0 then $Nothing else $Just 0xffffffff)
   let sum = 0
   sum := self + case a8[0] of
     $Nothing => 0
-    $Some _ => 1000
+    $Just _ => 1000
   sum := self + case a8[1] of
     $Nothing => 1000
-    $Some v => v.to_u32
+    $Just v => v.to_u32
   sum := self + case a16[1] of
     $Nothing => 1000
-    $Some v => v.to_u32
+    $Just v => v.to_u32
   sum := self + case a32[0] of
     $Nothing => 0
-    $Some _ => 1000
+    $Just _ => 1000
   sum := self + case a32[1] of
     $Nothing => 1000
-    $Some v => if v == 0xffffffff then 1 else 0
+    $Just v => if v == 0xffffffff then 1 else 0
   return sum
 "###;
     let wasm = strict_wasm(source);

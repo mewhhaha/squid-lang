@@ -18,10 +18,10 @@ func find_in (source: &[U8]) -> (literal: &[U8]) -> (start: U32) -> (end: U32): 
   let limit = end - literal.length + 1
   let pos = start
   for ever:
-    let $Some hit = index_of_byte_view literal[0] pos limit source else:
+    let $Just hit = index_of_byte_view literal[0] pos limit source else:
       return $Nothing
     if matches_at source literal hit:
-      return $Some hit
+      return $Just hit
     pos := hit + 1
 
 pub func match_segments (value: String) -> (segments: #[String]): Maybe #[String] =>
@@ -43,13 +43,13 @@ pub func match_segments (value: String) -> (segments: #[String]): Maybe #[String
     if i >= segments.length:
       return $Nothing
     let delimiter = segments[i].as_bytes
-    let $Some hit = find_in source delimiter start end else:
+    let $Just hit = find_in source delimiter start end else:
       return $Nothing
-    let $Some matched = String.slice_bytes value start hit else:
+    let $Just matched = String.slice_bytes value start hit else:
       return $Nothing
     captures := @storage.push self matched
     start := hit + delimiter.length
 
-  let $Some matched = String.slice_bytes value start end else:
+  let $Just matched = String.slice_bytes value start end else:
     return $Nothing
-  return $Some (@storage.push captures matched)
+  return $Just (@storage.push captures matched)

@@ -170,9 +170,13 @@ fn ink_sources(root: &Path) -> SourceFiles {
         ("color.sq", color),
         ("lanes.sq", lanes),
         ("codec.sq", codec_index_reads(&codec)),
+        ("math.sq", read("math.sq")),
+        ("time.sq", read("time.sq")),
+        ("transform.sq", read("transform.sq")),
     ]
     .into_iter()
-    .map(|(name, source)| (root.join(name), Some(source)))
+    // Compile the checkout's sources with the current prelude constructors.
+    .map(|(name, source)| (root.join(name), Some(source.replace("$Some", "$Just"))))
     .collect()
 }
 
@@ -227,7 +231,7 @@ const PACKING: &str = r#"const pack = func (vectors: #[math.Vec4]) -> (draws: #[
     case draw.parameters of
       $Nothing => do:
         output := @storage.push self 0.0
-      $Some value => do:
+      $Just value => do:
         output := @storage.push self 1.0
         output := @storage.push self value.x
         output := @storage.push self value.y
@@ -261,7 +265,7 @@ io const overlap = func (input: U32) => return do:
   let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0, math.vec4 7.0 8.0 9.0 10.0]
   let access = render.empty_frame ()
   let (_, access) = render.store_vectors (&seed[0..3]) access
-  access := render.push_extra ($render.Draw {mesh: 1, material: 2, matrix: math.Mat4.identity, parameters: $Some (math.vec4 (-0.0) 0.0 2.0 3.0), extra: render.no_span}) (&seed[0..2]) self
+  access := render.push_extra ($render.Draw {mesh: 1, material: 2, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (-0.0) 0.0 2.0 3.0), extra: render.no_span}) (&seed[0..2]) self
   access := render.push_extra ($render.Draw {mesh: 3, material: 4, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[1..3]) self
   let prefix = access.vectors.view 0 3
   return pack access.vectors access.draws prefix
@@ -296,7 +300,7 @@ fn source(owned: bool) -> String {
         let a = at + 1;
         let b = at + 3;
         let parameters = if at % 2 == 0 {
-            format!("$Some (math.vec4 (U32.to_f32 input) {a}.0 (-0.0) (-1.0))")
+            format!("$Just (math.vec4 (U32.to_f32 input) {a}.0 (-0.0) (-1.0))")
         } else {
             "$Nothing".to_owned()
         };

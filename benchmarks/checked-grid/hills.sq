@@ -35,7 +35,7 @@ func distances (map: grid.Grid) -> (finish: U32): Array U32 => do:
       @panic "cell index out of bounds"
     head := self + 1
     for direction in grid.directions:
-      let $Some next = grid.neighbor map here direction else:
+      let $Just next = grid.neighbor map here direction else:
         continue
       if next >= steps.length:
         @panic "neighbor index out of bounds"

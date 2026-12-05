@@ -52,11 +52,11 @@ const Token.Codec: _derive_codec.Codec Token = {
       let payload0 = @array.slice words cursor width0
       cursor := self + width0
       let decoded0: Maybe U32 = _derive_codec.Codec.decode payload0
-      let $Some value0 = decoded0 else:
+      let $Just value0 = decoded0 else:
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Token value0)
+      return $Just ($Token value0)
     return $Nothing
 }
 func Pair.eq left -> right => case left, right of
@@ -117,7 +117,7 @@ const Pair.Codec: _derive_codec.Codec (Pair [a, b]) where { _derive_codec.Codec 
       let payload0 = @array.slice words cursor width0
       cursor := self + width0
       let decoded0: Maybe a = _derive_codec.Codec.decode payload0
-      let $Some value0 = decoded0 else:
+      let $Just value0 = decoded0 else:
         return $Nothing
       if words.length - cursor < 2:
         return $Nothing
@@ -130,17 +130,17 @@ const Pair.Codec: _derive_codec.Codec (Pair [a, b]) where { _derive_codec.Codec 
       let payload1 = @array.slice words cursor width1
       cursor := self + width1
       let decoded1: Maybe b = _derive_codec.Codec.decode payload1
-      let $Some value1 = decoded1 else:
+      let $Just value1 = decoded1 else:
         return $Nothing
       if cursor != words.length:
         return $Nothing
-      return $Some ($Pair (value0, value1))
+      return $Just ($Pair (value0, value1))
     if tag == 5:
       if count != 0:
         return $Nothing
       if words.length != 3:
         return $Nothing
-      return $Some ($Missing)
+      return $Just ($Missing)
     return $Nothing
 }
 
@@ -149,5 +149,5 @@ io const run = func () => return do:
   let words = _derive_codec.encode original
   let decoded: Maybe (Pair [Token, Bool]) = _derive_codec.Codec.decode words
   break case decoded of
-    $Some value => if value == original then 1 else 0
+    $Just value => if value == original then 1 else 0
     $Nothing => 0

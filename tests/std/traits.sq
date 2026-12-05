@@ -8,24 +8,24 @@ type Count is data = $Count U32
 const Count.Default: Default Count = { default: func () => $Count 9 }
 
 func parse_count (value: Text): Maybe Count =>
-  let $Some number: Maybe U32 = from_str value else:
+  let $Just number: Maybe U32 = from_str value else:
     return $Nothing
-  return $Some ($Count number)
+  return $Just ($Count number)
 
 const Count.FromStr: FromStr Count = { from_str: parse_count }
-const Count.TryFromU32: TryFrom [Count, U32] = { try_from: func value => $Some ($Count value) }
+const Count.TryFromU32: TryFrom [Count, U32] = { try_from: func value => $Just ($Count value) }
 
 type Counter is data = $Counter U32
 func Counter.iter (source: Counter): Counter => source
 func Counter.next (source: Counter): Maybe (U32, Counter) =>
   let $Counter value = source
-  return if value == 0 then $Nothing else $Some (value, $Counter (value - 1))
+  return if value == 0 then $Nothing else $Just (value, $Counter (value - 1))
 
 func collect_count (source: cursor) -> (next: cursor -> Maybe (U32, cursor)): Count =>
   let current = source
   let count: U32 = 0
   for ever:
-    let $Some (_, rest) = next current else:
+    let $Just (_, rest) = next current else:
       break
     current := rest
     count := self + 1
@@ -52,11 +52,11 @@ test "try_from checks numeric boundaries and supports application conversions":
   let signed_overflow: Maybe I64 = try_from 9223372036854775808u64
   let signed_min: Maybe I32 = try_from (-2147483648i64)
   let signed_underflow: Maybe I32 = try_from (-2147483649i64)
-  let $Some ($Count custom): Maybe Count = try_from 3u32 else:
+  let $Just ($Count custom): Maybe Count = try_from 3u32 else:
     return false
-  return eq byte ($Some 255u8) and eq byte_overflow $Nothing and eq unsigned_negative $Nothing and
-    eq signed_max ($Some 9223372036854775807i64) and eq signed_overflow $Nothing and
-    eq signed_min ($Some (-2147483647i32 - 1i32)) and eq signed_underflow $Nothing and custom == 3
+  return eq byte ($Just 255u8) and eq byte_overflow $Nothing and eq unsigned_negative $Nothing and
+    eq signed_max ($Just 9223372036854775807i64) and eq signed_overflow $Nothing and
+    eq signed_min ($Just (-2147483647i32 - 1i32)) and eq signed_underflow $Nothing and custom == 3
 
 test "from_str parses complete values and rejects invalid input":
   let bool: Maybe Bool = from_str "true"
@@ -68,14 +68,14 @@ test "from_str parses complete values and rejects invalid input":
   let tiny: Maybe F64 = from_str "0.00125"
   let long_fraction: Maybe F64 = from_str "1234567890123456789.0123"
   let float_overflow: Maybe F32 = from_str "1e39"
-  let $Some ($Count custom): Maybe Count = from_str "7" else:
+  let $Just ($Count custom): Maybe Count = from_str "7" else:
     return false
-  let $Some fraction = tiny else:
+  let $Just fraction = tiny else:
     return false
-  let $Some long = long_fraction else:
+  let $Just long = long_fraction else:
     return false
-  return eq bool ($Some true) and eq spaces $Nothing and eq unsigned_max ($Some 18446744073709551615u64) and
-    eq overflow $Nothing and eq signed_min ($Some (-9223372036854775807i64 - 1i64)) and eq with_junk $Nothing and
+  return eq bool ($Just true) and eq spaces $Nothing and eq unsigned_max ($Just 18446744073709551615u64) and
+    eq overflow $Nothing and eq signed_min ($Just (-9223372036854775807i64 - 1i64)) and eq with_junk $Nothing and
     F64.abs (fraction - 0.00125f64) < 1e-12f64 and long > 1e18f64 and
     eq float_overflow $Nothing and custom == 7
 
@@ -90,4 +90,4 @@ test "collect selects the destination and consumes the cursor in order":
     return false
   return eq values #[3, 2, 1] and eq packed.to_array values and eq seq.to_array values and
     eq from_seq values and empty.length == 0 and custom == 3 and
-    eq (map.get "north" table) ($Some 9u32) and eq (map.get "south" table) ($Some 4u32)
+    eq (map.get "north" table) ($Just 9u32) and eq (map.get "south" table) ($Just 4u32)

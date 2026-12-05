@@ -18,8 +18,8 @@ func sum_view (v: &[U32]): U32 => case v of
   [head, ...tail] => head + sum_view tail
 
 func nested_and_suffix (xs: #[Maybe U32]): U32 => case xs of
-  [$Some a, $Nothing, ..., $Some z] => a * 10 + z
-  [..., $Some last] => last
+  [$Just a, $Nothing, ..., $Just z] => a * 10 + z
+  [..., $Just last] => last
   _ => 0
 
 func frozen_match (xs: *#[U32]): U32 => case xs of
@@ -54,9 +54,9 @@ io run_classify (xs: #[U32]): U32 => classify xs
 io run_sum_view (xs: #[U32]): U32 => sum_view (&xs[0..xs.length])
 io run_nested (mode: U32): U32 =>
   if mode == 0:
-    return nested_and_suffix #[$Some 4, $Nothing, $Some 99, $Some 8]
+    return nested_and_suffix #[$Just 4, $Nothing, $Just 99, $Just 8]
   if mode == 1:
-    return nested_and_suffix #[$Nothing, $Some 5]
+    return nested_and_suffix #[$Nothing, $Just 5]
   return nested_and_suffix #[$Nothing]
 io run_frozen (xs: #[U32]): U32 =>
   let f: *#[U32] = freeze xs.copy
@@ -122,8 +122,8 @@ func sum_pairs (rows: #[#[2; U32]]): U32 =>
   return acc
 
 func nested_and_multi (rows: #[#[2; U32]]) -> (opt: Maybe #[U32]): U32 => case rows, opt of
-  [[a, b], ..., [c, d]], $Some [head, ...rest] => a + b * 10 + c * 100 + d * 1000 + head + rest.length
-  [[a, b]], $Some [] => a + b
+  [[a, b], ..., [c, d]], $Just [head, ...rest] => a + b * 10 + c * 100 + d * 1000 + head + rest.length
+  [[a, b]], $Just [] => a + b
   _, _ => 0
 
 io run_dot3 (): U32 => dot3 #[1, 2, 3] #[4, 5, 6]
@@ -139,9 +139,9 @@ io run_nested_multi (mode: U32): U32 =>
   let p1: #[2; U32] = #[3, 4]
   let p2: #[2; U32] = #[5, 6]
   if mode == 0:
-    return nested_and_multi #[p0, p1, p2] ($Some #[7, 8, 9])
+    return nested_and_multi #[p0, p1, p2] ($Just #[7, 8, 9])
   if mode == 1:
-    return nested_and_multi #[p0] ($Some #[])
+    return nested_and_multi #[p0] ($Just #[])
   return nested_and_multi #[] $Nothing
 "###);
     assert_eq!(scalar(&mut guest, "run_dot3", ()), 32);

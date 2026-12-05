@@ -238,11 +238,11 @@ fn cli_reports_compiler_codes_spans_and_ownership_origins() {
         (
             "missing_dollar.sq",
             false,
-            "type Opt is data = $Some U32 | $Nothing\nio main (): Opt => return Some 1\n",
+            "type Opt is data = $Just U32 | $Nothing\nio main (): Opt => return Just 1\n",
             "unknown_name",
-            "Some",
+            "Just",
             (2, 27),
-            "`$Some`",
+            "`$Just`",
         ),
         (
             "typo_name.sq",
@@ -390,12 +390,12 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
         (
             "missing_dollar.sq",
             false,
-            "type Opt is data = $Some U32 | $Nothing\nfunc main (): Opt => return Some 1\n",
+            "type Opt is data = $Just U32 | $Nothing\nfunc main (): Opt => return Just 1\n",
             "unknown_name",
-            "Some",
-            "$Some",
+            "Just",
+            "$Just",
             "start",
-            Some("$Some"),
+            Some("$Just"),
         ),
         (
             "none_to_nothing.sq",

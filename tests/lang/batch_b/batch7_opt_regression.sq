@@ -87,7 +87,7 @@ io check_text_and_bytes (seed: U32): U32 =>
     h := self * 31 + ch
   let raw = @spark #[((i * 13 + 7) & 255).to_u8 | i <- 0 .. 40]
   let found = case bytes.index_of_byte_view (raw.at 29) 5 35 (&raw[0 .. 40]) of
-    $Some idx => idx
+    $Just idx => idx
     $Nothing => 999
   return h ^ found
 

@@ -9,19 +9,19 @@ func bigint_checks (): Unit ! { test.Test } =>
   case bigint.from_text s1 of
     $Nothing =>
       use test.holds "parse s1" false
-    $Some a =>
+    $Just a =>
       use test.holds "round-trip 40 digits" (text.equal s1 (bigint.to_text a))
       case bigint.from_text s2 of
         $Nothing =>
           use test.holds "parse s2" false
-        $Some b =>
+        $Just b =>
           let sum = bigint.add a b
           use test.holds "add large" (text.equal "1234567891111111110111111111011111111100" (bigint.to_text sum))
           use test.holds "sub back to a" (bigint.equal a (bigint.sub sum b))
           let underflow =
             case bigint.sub_checked b a of
               $Nothing => true
-              $Some _ => false
+              $Just _ => false
           use test.eq "sub_checked underflow" true underflow
 
           // Exact multiplication + Knuth D multi-limb division identity: q*b + r == a
@@ -98,11 +98,11 @@ func bigint_checks (): Unit ! { test.Test } =>
           case bigint.int_from_text "-1000000000000000000000000" of
             $Nothing =>
               use test.holds "parse neg_a" false
-            $Some neg_a =>
+            $Just neg_a =>
               case bigint.int_from_text "333333333333333333333333" of
                 $Nothing =>
                   use test.holds "parse pos_b" false
-                $Some pos_b =>
+                $Just pos_b =>
                   let (iq, ir) = bigint.int_div_rem neg_a pos_b
                   use test.holds "signed div" (text.equal "-3" (bigint.int_to_text iq))
                   use test.holds "signed rem" (text.equal "-1" (bigint.int_to_text ir))

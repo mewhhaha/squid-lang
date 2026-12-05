@@ -87,7 +87,7 @@ io matmul_tiled12 (seed: U32): U32 =>
 io bsearch_const_unroll (needle: U32): U32 =>
   let values = @spark #[i * 3 | i <- 0 .. 16]
   return case array.binary_search_u32 needle values of
-    $Some idx => idx + 1
+    $Just idx => idx + 1
     $Nothing => 0
 
 io bsearch_dynamic (args: #[U32]): U32 =>
@@ -97,7 +97,7 @@ io bsearch_dynamic (args: #[U32]): U32 =>
   let needle = args[1]
   let values = @spark #[i * 3 | i <- 0 .. n]
   return case array.binary_search_u32 needle values of
-    $Some idx => idx + 1
+    $Just idx => idx + 1
     $Nothing => 0
 
 io fib_pair_unroll (n: U32): U32 =>

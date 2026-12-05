@@ -61,9 +61,9 @@ func homes_after_match (source: #[plan.Intent]) -> (count: U32): #[U32] =>
   let homes: #[U32] = #[]
   for i in 0 .. count:
     let value = case source[i % source.length] of
-      $plan.Deliver home => $Some (plan.home_word home)
-      $plan.Rest home => $Some (plan.home_word home)
+      $plan.Deliver home => $Just (plan.home_word home)
+      $plan.Rest home => $Just (plan.home_word home)
       _ => $Nothing
-    if let $Some word = value:
+    if let $Just word = value:
       homes := self.push word
   return homes

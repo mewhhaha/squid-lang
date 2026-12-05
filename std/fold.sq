@@ -33,11 +33,11 @@ pub func count (): (U32, (U32, a) -> U32, U32 -> U32) =>
 /// Find the smallest element, returning $Nothing for empty input.
 pub func min (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
   return reducer $Nothing (func state -> item => case state of
-    $Some current => $Some (order.min current item)
-    $Nothing => $Some item) identity
+    $Just current => $Just (order.min current item)
+    $Nothing => $Just item) identity
 
 /// Find the largest element, returning $Nothing for empty input.
 pub func max (): (Maybe a, (Maybe a, a) -> Maybe a, Maybe a -> Maybe a) where { Ord a } =>
   return reducer $Nothing (func state -> item => case state of
-    $Some current => $Some (order.max current item)
-    $Nothing => $Some item) identity
+    $Just current => $Just (order.max current item)
+    $Nothing => $Just item) identity

@@ -29,8 +29,8 @@ test "folds share a traversal with independent state":
   let (sum, count, minimum, maximum) = folds (fold.sum (), fold.count (), fold.min (), fold.max ()) values
   use test.eq "sum" 13u32 sum
   use test.eq "count" 3u32 count
-  use test.eq "minimum" ($Some 2u32) minimum
-  use test.eq "maximum" ($Some 7u32) maximum
+  use test.eq "minimum" ($Just 2u32) minimum
+  use test.eq "maximum" ($Just 7u32) maximum
 
 @[test.suite]
 test "folds preserve order and finish empty states":
@@ -45,14 +45,14 @@ test "folds preserve order and finish empty states":
 
 @[test.suite]
 test "sequence preserves fields and the first failure":
-  let candidates = ($Some 7u32, $Some true, $Some b"cat")
-  let $Some (amount, ready, word) = sequence candidates else:
+  let candidates = ($Just 7u32, $Just true, $Just b"cat")
+  let $Just (amount, ready, word) = sequence candidates else:
     @panic "expected a sequenced tuple"
   use test.eq "amount" 7u32 amount
   use test.eq "ready" true ready
   use test.eq "word" b"cat" word
   let missing: Maybe Bool = $Nothing
-  use test.eq "missing field" true (Maybe.is_none (sequence ($Some 4u32, missing)))
+  use test.eq "missing field" true (Maybe.is_none (sequence ($Just 4u32, missing)))
   let first: Result [U32, U32] = $Err 17u32
   let second: Result [Bool, U32] = $Err 29u32
   let $Err error = sequence (first, second) else:

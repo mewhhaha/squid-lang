@@ -1,10 +1,10 @@
 
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 const identity = func value => return value
 const empty = $Nothing
-const nested = $Some ($Some 42)
+const nested = $Just ($Just 42)
 const reference = identity
-const constructor = $Some
+const constructor = $Just
 const closure = (func captured => return func value => return @u32.add captured value) 2
 io const answer = func () => return closure 40
 io const probe = func () => return do:

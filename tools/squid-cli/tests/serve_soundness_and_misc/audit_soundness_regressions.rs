@@ -486,8 +486,8 @@ type Wrap a is data = $Wrap { items: #[a] = #[], count: U32 = 9 }
 type HasArr is data = $HasArr { xs: #[U32] = #[1, 2, 3], n: U32 = 9 }
 type Holder = { a: #[U32], b: #[U32] }
 
-func maybe_even (x: U32): Maybe U32 => if (x & 1) == 0 then $Some x else $Nothing
-func maybe_at (at: U32): Maybe U32 => if at == 1 then $Some 10 else $Nothing
+func maybe_even (x: U32): Maybe U32 => if (x & 1) == 0 then $Just x else $Nothing
+func maybe_at (at: U32): Maybe U32 => if at == 1 then $Just 10 else $Nothing
 
 func make_has_arr (): HasArr =>
   return #for f in #fields HasArr:
@@ -509,12 +509,12 @@ io test_staging_eq (): U32 =>
 io test_carries (): U32 =>
   let misses: U32 = 0
   for i in 0..5:
-    let $Some _ = maybe_even i else:
+    let $Just _ = maybe_even i else:
       misses := misses + 1
       continue
   let at1: U32 = 0
   let p1: Pair = #for f in #fields Pair:
-    let $Some v = maybe_at at1 else:
+    let $Just v = maybe_at at1 else:
       at1 := at1 + 1
       break 7
     break v
@@ -757,13 +757,13 @@ const empty_epochs: #[Maybe BigEpoch] = #[$Nothing, $Nothing]
 func inspect_epoch (opt: Maybe BigEpoch): U32 =>
   return case opt of
     $Nothing => 17
-    $Some ep => ep.a + ep.f + ep.tiles.length
+    $Just ep => ep.a + ep.f + ep.tiles.length
 
 io main (k: U32): U32 =>
   let sum = inspect_epoch no_epoch
   for item in empty_epochs:
     sum := self + inspect_epoch item
-  let live = $Some ($BigEpoch { a: k, b: 1, c: 2, d: 3, e: 4, f: 5, tiles: #[9, 10, 11] })
+  let live = $Just ($BigEpoch { a: k, b: 1, c: 2, d: 3, e: 4, f: 5, tiles: #[9, 10, 11] })
   sum := self + inspect_epoch live
   return sum
 "####,
@@ -1022,7 +1022,7 @@ fn tuple_operations_enforce_field_shapes() {
         "unzip #[1u32, 2u32]",
         "map_tuple (identity,) (1u32, true)",
         "folds ((0u32, identity, identity),) #[true]",
-        "sequence ($Some 1u32, $Ok true)",
+        "sequence ($Just 1u32, $Ok true)",
     ] {
         let source = format!(
             "io main (): U32 =>\n  let _ = {expression}\n  return 0u32\n"

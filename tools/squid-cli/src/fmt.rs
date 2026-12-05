@@ -190,8 +190,8 @@ fn lex_line(line: &str) -> Vec<Token> {
         // Multi-char symbols (longest match first)
         let rem = &line[i..];
         let multi = [
-            "...", "..=", "<<<", ">>>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=", "<=", ">=",
-            "<<", ">>", "**", "..",
+            "...", "..=", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=",
+            "<=", ">=", "<<", ">>", "**", "..",
         ]
         .iter()
         .copied()
@@ -248,6 +248,7 @@ fn is_unary_context(prev: Option<&Token>) -> bool {
                 | "<-"
                 | "|>"
                 | "<|"
+                | "<$>"
                 | "+"
                 | "-"
                 | "*"
@@ -288,7 +289,7 @@ fn binary_op_prec(tok: &Token, prev: Option<&Token>) -> Option<u8> {
         "|>" | "<|" => Some(5),
         "or" => Some(20),
         "and" => Some(25),
-        "==" | "!=" | "<" | "<=" | ">" | ">=" => Some(30),
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "<$>" => Some(30),
         "|" => Some(40),
         "^" => {
             if is_unary_context(prev) {
@@ -404,6 +405,7 @@ fn line_starts_with_continuation(line: &str) -> bool {
             | "or"
             | "|>"
             | "<|"
+            | "<$>"
             | "."
             | ".."
             | "["
@@ -2860,6 +2862,15 @@ mod tests {
     use super::format_source;
 
     #[test]
+    fn keeps_functor_operator_attached() {
+        let source = "func next value => increment<$>$Just value\n";
+        assert_eq!(
+            format_source(source),
+            "func next value => increment <$> $Just value\n",
+        );
+    }
+
+    #[test]
     fn keeps_string_pattern_prefix_attached() {
         let source = "func operand value => case value of\n  s\"*{n}\" => n\n  _ => \"\"\n";
         assert_eq!(format_source(source), source);
@@ -2881,11 +2892,11 @@ mod tests {
 
     #[test]
     fn preserves_storage_and_constructors_and_backticks() {
-        let src = "func f (xs: own #[U32])-> #[U32] =>\r\n  let y=xs[0]  +  -1\r\n  let z = x `add` y // comment\r\n  return $Some #[1,2,3]\r\n\r\n\r\n";
+        let src = "func f (xs: own #[U32])-> #[U32] =>\r\n  let y=xs[0]  +  -1\r\n  let z = x `add` y // comment\r\n  return $Just #[1,2,3]\r\n\r\n\r\n";
         let out = format_source(src);
         assert_eq!(
             out,
-            "func f (xs: own #[U32]) -> #[U32] =>\n  let y = xs[0] + -1\n  let z = x `add` y  // comment\n  return $Some #[1, 2, 3]\n"
+            "func f (xs: own #[U32]) -> #[U32] =>\n  let y = xs[0] + -1\n  let z = x `add` y  // comment\n  return $Just #[1, 2, 3]\n"
         );
         // Idempotent on second pass.
         assert_eq!(format_source(&out), out);
@@ -2909,7 +2920,7 @@ mod tests {
 func classify (xs: *#[U32]) -> (ps: *%[U32]) -> (sq: *~[U32]): U32 =>
   for[x,y] in rows:
     acc:=self+x+y
-  if let $Some [first,... rest]=opt:
+  if let $Just [first,... rest]=opt:
     return first+rest.length
   return case xs of
     []=>0
@@ -2924,7 +2935,7 @@ func classify (xs: *#[U32]) -> (ps: *%[U32]) -> (sq: *~[U32]): U32 =>
 func classify (xs: *#[U32]) -> (ps: *%[U32]) -> (sq: *~[U32]): U32 =>
   for [x, y] in rows:
     acc := self + x + y
-  if let $Some [first, ...rest] = opt:
+  if let $Just [first, ...rest] = opt:
     return first + rest.length
   return case xs of
     [] => 0

@@ -98,7 +98,7 @@ type Envelope is data = $Envelope { payload: Maybe #[U32], state: State }
 
 func maybe_sum (opt: Maybe #[U32]): U32 =>
   if opt != $Nothing:
-    let $Some xs = opt
+    let $Just xs = opt
     return xs.length
   return 0
 
@@ -106,16 +106,16 @@ func swapped_check (opt: Maybe U32): U32 =>
   if $Nothing == opt:
     return 0
   return case opt of
-    $Some v => v * 2
+    $Just v => v * 2
 
 func is_some_and_is_none (opt: Maybe U32): U32 =>
   let total = 0
   if opt.is_some:
-    let $Some v = opt
+    let $Just v = opt
     total := self + v
   if not opt.is_none:
     total := self + case opt of
-      $Some v => v + 1
+      $Just v => v + 1
   return total
 
 func result_preds (res: Result [U32, U32]): U32 =>
@@ -135,7 +135,7 @@ func state_after_idle (s: State): U32 =>
 func envelope_narrow (env: Envelope): U32 =>
   let out = 0
   if env.payload != $Nothing:
-    let $Some xs = env.payload
+    let $Just xs = env.payload
     out := self + xs.length
   if env.state != $Idle:
     out := self + case env.state of
@@ -144,12 +144,12 @@ func envelope_narrow (env: Envelope): U32 =>
   return out
 
 io run_sum_narrow (_: Unit): U32 =>
-  let a = maybe_sum ($Some #[1, 2, 3]) + maybe_sum $Nothing
-  let b = swapped_check ($Some 7) + swapped_check $Nothing
-  let c = is_some_and_is_none ($Some 10) + is_some_and_is_none $Nothing
+  let a = maybe_sum ($Just #[1, 2, 3]) + maybe_sum $Nothing
+  let b = swapped_check ($Just 7) + swapped_check $Nothing
+  let c = is_some_and_is_none ($Just 10) + is_some_and_is_none $Nothing
   let d = result_preds ($Ok 5) + result_preds ($Err 9)
   let e = state_after_idle $Idle + state_after_idle ($Running { tick: 42 }) + state_after_idle ($Failed 3)
-  let f = envelope_narrow ($Envelope { payload: $Some #[8, 9], state: $Running { tick: 11 } })
+  let f = envelope_narrow ($Envelope { payload: $Just #[8, 9], state: $Running { tick: 11 } })
   // a=3, b=14, c=21, d=105+9=114, e=42+1003=1045, f=2+11=13 -> total = 1210
   return a + b + c + d + e + f
 "#);
@@ -158,14 +158,14 @@ io run_sum_narrow (_: Unit): U32 =>
         r#"
 func bad (opt: Maybe U32): U32 =>
   case opt of
-    $Some v => v
-io main (_: Unit): U32 => bad ($Some 1)
+    $Just v => v
+io main (_: Unit): U32 => bad ($Just 1)
 "#,
         r#"
 func bad (opt: Maybe U32): U32 =>
-  let $Some v = opt
+  let $Just v = opt
   return v
-io main (_: Unit): U32 => bad ($Some 1)
+io main (_: Unit): U32 => bad ($Just 1)
 "#,
     ] {
         reject(source, "non_exhaustive_match");
@@ -194,17 +194,17 @@ func process (req: Request): U32 =>
       "PUT" => 200
     let per_try = div_nz 60 req.retries + (120 / req.retries)
     let ends = req.items.first + req.items.last
-    let $Some b = req.body
+    let $Just b = req.body
     return method_code + per_try + ends + b
   if not is_present req.body:
     return 1
-  let $Some b = req.body
+  let $Just b = req.body
   return b + 10
 
 io run_guards (_: Unit): U32 =>
-  let r1 = $Request { method: "POST", retries: 3, items: #[4, 8], body: $Some 7 }
-  let r2 = $Request { method: "PUT", retries: 6, items: #[5], body: $Some 2 }
-  let r3 = $Request { method: "GET", retries: 0, items: #[], body: $Some 9 }
+  let r1 = $Request { method: "POST", retries: 3, items: #[4, 8], body: $Just 7 }
+  let r2 = $Request { method: "PUT", retries: 6, items: #[5], body: $Just 2 }
+  let r3 = $Request { method: "GET", retries: 0, items: #[], body: $Just 9 }
   let r4 = $Request { method: "DELETE", retries: 0, items: #[], body: $Nothing }
   // r1: 100 + (20 + 40) + (4 + 8) + 7 = 179
   // r2: 200 + (10 + 20) + (5 + 5) + 2 = 242
@@ -258,7 +258,7 @@ io run_derives (_: Unit): U32 =>
     ok := self + 1
   let c_dec: Maybe Color = decode (encode $Blue)
   if c_dec.is_some:
-    let $Some c = c_dec
+    let $Just c = c_dec
     if eq c $Blue:
       ok := self + 1
 
@@ -270,7 +270,7 @@ io run_derives (_: Unit): U32 =>
     ok := self + 1
   let p_dec: Maybe Point = decode (encode p3)
   if p_dec.is_some:
-    let $Some pv = p_dec
+    let $Just pv = p_dec
     if eq pv p3:
       ok := self + 1
 
@@ -285,8 +285,8 @@ io run_derives (_: Unit): U32 =>
   let s2_dec: Maybe Shape = decode (encode s2)
   let s3_dec: Maybe Shape = decode (encode s3)
   if s2_dec.is_some and s3_dec.is_some:
-    let $Some d2 = s2_dec
-    let $Some d3 = s3_dec
+    let $Just d2 = s2_dec
+    let $Just d3 = s3_dec
     if eq d2 s2 and eq d3 s3:
       ok := self + 1
 
@@ -297,7 +297,7 @@ io run_derives (_: Unit): U32 =>
     ok := self + 1
   let b_dec: Maybe (Box Shape) = decode (encode b1)
   if b_dec.is_some:
-    let $Some bv = b_dec
+    let $Just bv = b_dec
     if eq bv b1 and hash bv == hash b1:
       ok := self + 1
 
@@ -308,7 +308,7 @@ io run_derives (_: Unit): U32 =>
     ok := self + 1
   let u_dec: Maybe UserId = decode (encode u2)
   if u_dec.is_some:
-    let $Some uv = u_dec
+    let $Just uv = u_dec
     if eq uv u2:
       ok := self + 1
 
@@ -341,7 +341,7 @@ io run_qualified (_: Unit): U32 =>
   let y = $Pair { a: 10, b: 3i16 }
   let dec: Maybe Pair = codecm.decode (codecm.encode x)
   if dec.is_some:
-    let $Some v = dec
+    let $Just v = dec
     if eqm.eq v x and hashm.hash v == hashm.hash x and (ordm.cmp x y).is_less:
       return 1
   return 0

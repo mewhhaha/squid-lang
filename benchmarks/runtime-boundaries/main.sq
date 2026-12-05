@@ -49,10 +49,10 @@ io scalar_generate (count: U32): U32 =>
     total := self + row.a
   return total
 io optional_generate (count: U32): U32 =>
-  let rows = array.generate count (func index => return $Some ($Pair {a: index + 1, b: index + 1}))
+  let rows = array.generate count (func index => return $Just ($Pair {a: index + 1, b: index + 1}))
   let total = 0
   for row in rows:
-    if let $Some value = row:
+    if let $Just value = row:
       total := self + value.a
   return total
 io optional_scalar (count: U32): U32 =>

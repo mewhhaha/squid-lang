@@ -23,14 +23,14 @@ io run (_: Unit): #[U32] =>
   let enc = Codec.encode a
   let dec: Maybe Entry = Codec.decode enc
   let codec_ok = case dec of
-    $Some v => Eq.eq v a
+    $Just v => Eq.eq v a
     $Nothing => false
 
   let m1 = $Say "héllo🚀"
   let menc = Codec.encode m1
   let mdec: Maybe Msg = Codec.decode menc
   let sum_ok = case mdec of
-    $Some v => Eq.eq v m1
+    $Just v => Eq.eq v m1
     $Nothing => false
 
   return #[

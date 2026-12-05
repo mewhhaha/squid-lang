@@ -163,12 +163,12 @@ pub func is_some (label: Text) -> (value: Maybe a): Unit ! { Test } =>
   if Maybe.is_some value:
     use Test.pass ()
   else:
-    use mismatch label "expected Some" "$Some" "$Nothing"
+    use mismatch label "expected Just" "$Just" "$Nothing"
   return ()
 
 pub func is_nothing (label: Text) -> (value: Maybe a): Unit ! { Test } =>
   if Maybe.is_some value:
-    use mismatch label "expected Nothing" "$Nothing" "$Some"
+    use mismatch label "expected Nothing" "$Nothing" "$Just"
   else:
     use Test.pass ()
   return ()

@@ -85,7 +85,7 @@ func checksum_pos (pos: ecs.Pool Pos): U32 =>
       sum := self + F32.to_u32 ((x + y + z) * 16.0)
     return sum
   for i in 0 .. pos.length:
-    if let $Some ($Pos { x, y, z }) = ecs.read pos i:
+    if let $Just ($Pos { x, y, z }) = ecs.read pos i:
       sum := self + F32.to_u32 ((x + y + z) * 16.0)
   return sum
 
@@ -103,8 +103,8 @@ func step_dense (pos: own ecs.Pool Pos) -> (vel: ecs.Pool Vel): ecs.Pool Pos =>
   let n = pos.length
   for _ in 0 .. 100:
     for i in 0 .. n:
-      if let $Some ($Pos { x, y, z }) = ecs.read pos i:
-        if let $Some ($Vel { vx, vy, vz }) = ecs.read vel i:
+      if let $Just ($Pos { x, y, z }) = ecs.read pos i:
+        if let $Just ($Vel { vx, vy, vz }) = ecs.read vel i:
           pos := ecs.write_row self i ($Pos { x: x + vx, y: y + vy, z: z + vz })
   return pos
 
@@ -123,8 +123,8 @@ func step_selected (pos: own ecs.Pool Pos) -> (vel: ecs.Pool Vel) -> (ids: #[U32
   for _ in 0 .. 100:
     for k in 0 .. m:
       let id = ids[k]
-      if let $Some ($Pos { x, y, z }) = ecs.read pos id:
-        if let $Some ($Vel { vx, vy, vz }) = ecs.read vel id:
+      if let $Just ($Pos { x, y, z }) = ecs.read pos id:
+        if let $Just ($Vel { vx, vy, vz }) = ecs.read vel id:
           pos := ecs.write_row self id ($Pos { x: x + vx, y: y + vy, z: z + vz })
   return pos
 

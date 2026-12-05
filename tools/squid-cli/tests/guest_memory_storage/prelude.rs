@@ -14,7 +14,7 @@ const F32.add = func left => return func right => return @f32.add left right
 const U32.to_f32 = func (value: U32) => return @u32.to_f32 value
 const convert = func value => return value.to_f32
 const identity = func value => return value
-type Maybe value is data = $Some value | $Nothing
+type Maybe value is data = $Just value | $Nothing
 "#;
 const HELPER: &str = "const base = identity 44\n";
 const MAIN: &str = r#"
@@ -24,8 +24,8 @@ io const primitive = func () : U32 => return @u32.add 40 2
 io const floating = func () : F32 => return identity (1.5 + 2.5)
 io const converted = func (value: U32) : F32 => return convert value
 io const accessor = func (value: U32) : F32 => return (.to_f32) value
-io const nominal = func (value: U32) : U32 => return case $Some value of
-  $Some item => identity item
+io const nominal = func (value: U32) : U32 => return case $Just value of
+  $Just item => identity item
   $Nothing => 0
 "#;
 

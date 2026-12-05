@@ -94,7 +94,7 @@ io main (): F32 =>
 type Mode is data = $Fast | $Safe
 
 func pick_limit (mode: Mode) -> (opt: Maybe U32): U32 =>
-  let $Some cap = opt else:
+  let $Just cap = opt else:
     return 0
   return case mode, cap > 100 of
     $Fast, true => 100
@@ -103,7 +103,7 @@ func pick_limit (mode: Mode) -> (opt: Maybe U32): U32 =>
 
 func bounded_step (xs: #[U32]) -> (idx: U32): U32 =>
   let found = do:
-    if let $Some v = xs.get idx:
+    if let $Just v = xs.get idx:
       break v + 1
     break 0
   return found
@@ -116,7 +116,7 @@ func split_ends (sq: ~[U32]) -> (pair: #[2; U32]): U32 =>
     [head, ...mid, tail] => head + tail + mid.length
   return px + py + ends
 
-io main (): U32 => pick_limit $Fast ($Some 140) + bounded_step #[10, 20] 1 + split_ends ~[3, 4, 5, 6] #[1, 2]
+io main (): U32 => pick_limit $Fast ($Just 140) + bounded_step #[10, 20] 1 + split_ends ~[3, 4, 5, 6] #[1, 2]
 ```
 
 ## 4. High-Throughput SIMD, Deterministic Parallelism & Scaling Primitives
@@ -263,7 +263,7 @@ io main (): U32 =>
 
 | Prefer | Avoid | Why |
 |---|---|---|
-| `let $Some v = opt else: return 0` | Nested `case` pyramids | Keeps the happy path flat |
+| `let $Just v = opt else: return 0` | Nested `case` pyramids | Keeps the happy path flat |
 | `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays per iteration | Updates uniquely owned storage in place with zero copies |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |

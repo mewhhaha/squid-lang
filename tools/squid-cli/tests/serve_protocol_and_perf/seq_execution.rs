@@ -99,10 +99,10 @@ io test_deque_and_focus (): #[U32] =>
   if s3.length > 1:
     s3[1] := 55
   let g0 = case s3.get 0 of
-    $Some v => v
+    $Just v => v
     $Nothing => 9999
   let g_oob = case s3.get 10 of
-    $Some v => v
+    $Just v => v
     $Nothing => 7777
   let out = s3.to_array
   out := out.push p_back

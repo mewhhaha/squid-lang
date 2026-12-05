@@ -1,7 +1,7 @@
 import * as test from "std/test"
 
-func transform value => if value % 5 == 0 then $Nothing else $Some (value * 3 + 1)
-func transform_pos value => if value % 7 == 0 then $Some (value * 5 + 2) else $Nothing
+func transform value => if value % 5 == 0 then $Nothing else $Just (value * 3 + 1)
+func transform_pos value => if value % 7 == 0 then $Just (value * 5 + 2) else $Nothing
 
 io opt_callee (args: #[U32]): U32 =>
   let seed = args.at 0
@@ -9,7 +9,7 @@ io opt_callee (args: #[U32]): U32 =>
   let total = 0
   for i in 0 .. n:
     let v = transform (seed + i)
-    if let $Some x = v:
+    if let $Just x = v:
       total := self + x
   return total
 
@@ -19,7 +19,7 @@ io opt_pos_xor (args: #[U32]): U32 =>
   let total = 0
   for i in 0 .. n:
     let v = transform_pos (seed + i)
-    if let $Some x = v:
+    if let $Just x = v:
       total := self ^ (x * 3 + i)
   return total
 
@@ -29,7 +29,7 @@ io opt_inline (args: #[U32]): U32 =>
   let seed = args.at 2
   let total = 0
   for i in start .. end_:
-    if let $Some x = (if (seed + i) % 3 == 0 then $Nothing else $Some ((seed + i) * 7 + 1)):
+    if let $Just x = (if (seed + i) % 3 == 0 then $Nothing else $Just ((seed + i) * 7 + 1)):
       total := self + x
   return total
 

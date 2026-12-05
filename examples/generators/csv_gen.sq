@@ -68,9 +68,9 @@ io generate (source: Text): Result [Text, Text] =>
     else:
       if fields[0].length == 0:
         return $Err "Expected a unit name in CSV row"
-      let $Some hp = text.parse_u32 fields[1] else:
+      let $Just hp = text.parse_u32 fields[1] else:
         return $Err "Expected unsigned integer hp in CSV row"
-      let $Some speed = decimal fields[2] else:
+      let $Just speed = decimal fields[2] else:
         return $Err "Expected decimal speed in CSV row"
       out := text.append "$UnitSpec { name: " self
       out := text.append (quote fields[0]) self

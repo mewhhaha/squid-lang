@@ -1,10 +1,10 @@
 import * as token from "./facade"
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 type WordKind is data = $WordKind U32
 type FloatKind is data = $FloatKind F32
 type Delivery kind is data = $Delivery {target: token.Handle kind, amount: U32}
 
-const select = func (flag: Bool) -> local => return if flag then $Some local else $Nothing
+const select = func (flag: Bool) -> local => return if flag then $Just local else $Nothing
 const word_handle = func (packet: View U32) => return
   if @u32.lt 4 (@storage.length packet) then token.make ($WordKind packet[0]) packet[1] packet[2] packet[3] packet[4] else @panic "bad packet"
 
@@ -15,13 +15,13 @@ io const roundtrip = func (packet: Array U32) : Array U32 => return do:
   let amount = if @u32.lt 0 (@array.length packet) then packet[0] else 0
   let flag_word = if @u32.lt 0 (@storage.length input) then input[0] else 0
   let local = $Delivery {target: word_handle input, amount: amount}
-  let $Some selected = select (if @u32.eq flag_word 0 then false else true) local else:
+  let $Just selected = select (if @u32.eq flag_word 0 then false else true) local else:
     return #[0, 0, 0, 0]
   return token.words selected.target
 
 io const floating = func (value: F32) : F32 => return do:
   let handle = token.make ($FloatKind value) 12 13 14 15
-  let $Some selected = select true ($Delivery {target: handle, amount: 7}) else:
+  let $Just selected = select true ($Delivery {target: handle, amount: 7}) else:
     return 99.0
   let $FloatKind result = token.kind selected.target
   return result
@@ -29,9 +29,9 @@ io const floating = func (value: F32) : F32 => return do:
 io const records = func (value: U32) : U32 => return do:
   let first = token.wrap {tail: 2.5, head: value}
   let second = token.wrap {extra: true, tail: value, head: 3.5}
-  let $Some left = select true first else:
+  let $Just left = select true first else:
     return 0
-  let $Some right = select true second else:
+  let $Just right = select true second else:
     return 0
   let a = token.unwrap left
   let b = token.unwrap right
@@ -40,7 +40,7 @@ io const records = func (value: U32) : U32 => return do:
 io const owned = func (value: U32) : U32 => return do:
   let original = #[value]
   let wrapped = token.wrap original
-  let $Some kept = select true wrapped else:
+  let $Just kept = select true wrapped else:
     return 0
   let unwrapped = token.unwrap kept
   return if @u32.lt 0 (@array.length unwrapped) then unwrapped[0] else 0

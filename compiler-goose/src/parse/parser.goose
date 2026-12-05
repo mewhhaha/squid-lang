@@ -1613,7 +1613,7 @@ fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id
   let iter=add(p,source,tokens,a_field_access,value,intern(p,source,tokens,"iter"),0,start); let initialize=add(p,source,tokens,a_iterator_bind,cursor,iter,0,start);
   let step=collection_name(p,source,tokens,start); let next=add(p,source,tokens,a_field_access,cursor_ref,intern(p,source,tokens,"next"),0,start); let next_step=add(p,source,tokens,a_iterator_bind,step,next,0,start);
   let item=collection_name(p,source,tokens,start); let item_pattern=add(p,source,tokens,a_pattern_name,item,0,0,start); let rest=collection_name(p,source,tokens,start); let rest_pattern=add(p,source,tokens,a_pattern_name,rest,0,0,start);
-  let pair=list_node(p,source,tokens,a_pattern_product,[item_pattern,rest_pattern],start); let some=add(p,source,tokens,a_pattern_constructor,intern(p,source,tokens,"Some"),pair,0,start);
+  let pair=list_node(p,source,tokens,a_pattern_product,[item_pattern,rest_pattern],start); let some=add(p,source,tokens,a_pattern_constructor,intern(p,source,tokens,"Just"),pair,0,start);
   let broken=add(p,source,tokens,a_break_stmt,0,0,0,start); let stop=list_node(p,source,tokens,a_block,[broken],start);
   let step_ref=add(p,source,tokens,a_name,step,0,0,start); let unpack=add(p,source,tokens,a_let_stmt,some,step_ref,extra(p,source,tokens,[0 as u32,0,0,stop,0]),start);
   let rest_ref=add(p,source,tokens,a_name,rest,0,0,start); let update=add(p,source,tokens,a_rebind_stmt,cursor_ref,rest_ref,0,start);
@@ -2417,7 +2417,7 @@ fn string_pattern(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,I
   } else {
    pieces.push(add(p,source,tokens,a_string,tail,0,0,prefix.start));
    let names=list_node(p,source,tokens,a_pattern_array,captures.items,prefix.start);
-   pattern_=add(p,source,tokens,a_pattern_constructor,intern(p,source,tokens,"Some"),names,0,prefix.start);
+   pattern_=add(p,source,tokens,a_pattern_constructor,intern(p,source,tokens,"Just"),names,0,prefix.start);
    segments=list_node(p,source,tokens,a_array,pieces.items,prefix.start);
   }
  }
@@ -3036,7 +3036,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
    append_derive_where(buf, pool, prefix, "Codec", data_params);
    buf.append(" =>\n  case ");
    buf.append(prefix);
-   buf.append("Codec.decode __w of\n    $Some __f0 => $Some (");
+   buf.append("Codec.decode __w of\n    $Just __f0 => $Just (");
    append_derive_ctor_construct(buf, tree, pool, ctors[0], "__f");
    buf.append(")\n    $Nothing => $Nothing\n");
      buf.append("const ");
@@ -3082,24 +3082,24 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
  buf.append(" (__w: #[U32]): Maybe ");
  append_derive_type_sig(buf, tree, pool, type_name, params, true);
  append_derive_where(buf, pool, prefix, "Codec", data_params);
- buf.append(" =>\n  let $Some __tag = __w.get 0 else:\n    return $Nothing\n");
+ buf.append(" =>\n  let $Just __tag = __w.get 0 else:\n    return $Nothing\n");
  for cid, ci in ctors {
   let arity, _ = derive_ctor_arity(tree, cid);
   buf.append("  if __tag == ");
   append_u32_decimal(buf, ci as u32);
   buf.append("u32:\n");
   if arity == 0 {
-   buf.append("    if __w.length != 1:\n      return $Nothing\n    return $Some (");
+   buf.append("    if __w.length != 1:\n      return $Nothing\n    return $Just (");
    append_derive_ctor_construct(buf, tree, pool, cid, "__f");
    buf.append(")\n");
   } else {
    buf.append("    let __cur = 1\n");
    for fi in 0..arity {
-    buf.append("    let $Some __len");
+    buf.append("    let $Just __len");
     append_u32_decimal(buf, fi as u32);
     buf.append(" = __w.get __cur else:\n      return $Nothing\n    __cur := self + 1\n    if __len");
     append_u32_decimal(buf, fi as u32);
-    buf.append(" > __w.length - __cur:\n      return $Nothing\n    let $Some __f");
+    buf.append(" > __w.length - __cur:\n      return $Nothing\n    let $Just __f");
     append_u32_decimal(buf, fi as u32);
     buf.append(" = ");
     buf.append(prefix);
@@ -3109,7 +3109,7 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
     append_u32_decimal(buf, fi as u32);
     buf.push('\n');
    }
-   buf.append("    if __cur != __w.length:\n      return $Nothing\n    return $Some (");
+   buf.append("    if __cur != __w.length:\n      return $Nothing\n    return $Just (");
    append_derive_ctor_construct(buf, tree, pool, cid, "__f");
    buf.append(")\n");
   }

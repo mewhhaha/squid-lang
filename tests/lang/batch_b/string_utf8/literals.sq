@@ -51,23 +51,23 @@ io run (_: Unit): #[U32] =>
   let dt: Text = d
   let d_ok = ds == "POST" and d.to_string == "POST" and text.equal d.to_text "POST" and dt.length == 4 and "POST" == d
   let c1: U32 = case parse_method_str "DELETE" of
-    $Some "DELETE" => 1
+    $Just "DELETE" => 1
     _ => 0
   let c2: U32 = case parse_method_text "GET" of
-    $Some "GET" => 1
+    $Just "GET" => 1
     _ => 0
   let c3: U32 = case parse_method_str "NOPE" of
     $Nothing => 1
     _ => 0
 
-  // 5. Deferred StrDomain coerced through polymorphic $Some works for both Maybe String and Maybe Text
-  let ms: Maybe String = $Some (pick_method false)
-  let mt: Maybe Text = $Some (pick_method true)
+  // 5. Deferred StrDomain coerced through polymorphic $Just works for both Maybe String and Maybe Text
+  let ms: Maybe String = $Just (pick_method false)
+  let mt: Maybe Text = $Just (pick_method true)
   let ms_ok = case ms of
-    $Some x => x == "GET"
+    $Just x => x == "GET"
     $Nothing => false
   let mt_ok = case mt of
-    $Some x => text.equal x "POST"
+    $Just x => text.equal x "POST"
     $Nothing => false
   let poly_ok = ms_ok and mt_ok
 

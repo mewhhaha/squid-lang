@@ -8,7 +8,7 @@ fn real_array_library_preserves_generic_empty_chunks_filtering_and_zipping() {
 import * as array from "std/array"
 const numbers = #[1, 2, 3, 4, 5]
 const even = func value => return value % 2 == 0
-const choose = func value => return if even value then $Some (value * 10) else $Nothing
+const choose = func value => return if even value then $Just (value * 10) else $Nothing
 io const answer = func () => return do:
   let selected = array.filter even numbers
   let mapped = array.filter_map choose numbers

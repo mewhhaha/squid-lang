@@ -1,7 +1,7 @@
 type Mode is data = $Fast | $Safe
 
 func limit (mode: Mode) -> (cap: Maybe U32): U32 =>
-  let $Some n = cap else:
+  let $Just n = cap else:
     return 0
   return case mode, n > 100 of
     $Fast, true => 100

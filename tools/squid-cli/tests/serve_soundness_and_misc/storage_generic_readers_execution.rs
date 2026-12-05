@@ -132,7 +132,7 @@ const read_research = func (rows: Array U32) -> (add: U32): U32 => return read (
 const unwrap = func (box: Box value) => return case box of
   $Box value => value
 const present = func (maybe: Maybe value) => return case maybe of
-  $Some value => value
+  $Just value => value
   $Nothing => @panic "missing"
 const factory = func base => return func extra => return $Box (base + extra)
 io const answer = func (input: U32) => return do:
@@ -146,11 +146,11 @@ io const answer = func (input: U32) => return do:
 io const integer = func () => return do:
   let rows: Array U32 = #[1]
   let wrap = factory rows[0]
-  return unwrap (present ($Some (wrap 2)))
+  return unwrap (present ($Just (wrap 2)))
 io const floating = func () => return do:
   let rows: Array F32 = #[1.25]
   let wrap = factory rows[0]
-  return unwrap (present ($Some (wrap 2.5)))
+  return unwrap (present ($Just (wrap 2.5)))
 "####.replace("LONG_FIELD", &"x".repeat(7000));
     let mut guest = overlay_guest(&source, &Default::default(), 30);
     for input in [-100.0_f32, -1.25, -0.0, 0.0, 1.25] {

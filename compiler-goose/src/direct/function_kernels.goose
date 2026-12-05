@@ -746,7 +746,7 @@ fn extractMaybeInner(g: Generator&, f: const Fn&, result_core_ty: TId, maybe_ty:
     if cerr != squid_direct_types::Error.none || cases.len != 2 {
         return 0, 0, 0, 0, g.failCode(g.units[f.unit - 1], id, squid_check_diagnostic_code::Code.kernel_type, "@flat wire decode requires a Maybe result type");
     }
-    // `type Maybe a is data = $Some a | $Nothing`: tag 0 is $Some, tag 1 is $Nothing.
+    // `type Maybe a is data = $Just a | $Nothing`: tag 0 is $Just, tag 1 is $Nothing.
     var some_tag: u32 = 0;
     var nothing_tag: u32 = 1;
     var target_ty: Ty = squid_direct_types::unit;

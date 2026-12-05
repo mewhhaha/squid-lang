@@ -58,7 +58,7 @@ pub const Array.Hash: Hash #[a] where { Hash a } = { hash: hash_array }
 func hash_maybe (value: Maybe a): U64 where { Hash a } =>
   case value of
     $Nothing => mix64 0u64
-    $Some inner => combine 1u64 (Hash.hash inner)
+    $Just inner => combine 1u64 (Hash.hash inner)
 
 pub const Maybe.Hash: Hash (Maybe a) where { Hash a } = { hash: hash_maybe }
 

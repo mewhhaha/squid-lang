@@ -33,11 +33,11 @@ func generational_pool (): Unit ! { test.Test } =>
   use test.holds "new h4 alive" (pool.is_alive p h4)
 
   let old_lookup = case pool.get p h2 of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
   use test.holds_not "get(old h2) is Nothing" old_lookup
   let new_x = case pool.get p h4 of
-    $Some b => b.x
+    $Just b => b.x
     $Nothing => 0
   use test.eq "get(h4).x" 7 new_x
 

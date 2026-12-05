@@ -9,10 +9,10 @@ type Envelope a is data = $Envelope {box: Maybe (Box a), pair: Maybe (Pair [U32,
 const Box.item = func ($Box {value}) => return value
 const read = func (pool: Array (Envelope a)) => return pool.at 0
 const unbox = func fallback -> maybe => return case maybe of
-  $Some box => box.item
+  $Just box => box.item
   $Nothing => fallback
 const pair_or = func fallback -> maybe => return case maybe of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback
 const read_first = func (fallback: F32) -> (pool: Array (Envelope F32)): (F32, U32, F32) => return do:
   let first = read pool
@@ -20,11 +20,11 @@ const read_first = func (fallback: F32) -> (pool: Array (Envelope F32)): (F32, U
   let $Pair (id, amount) = pair_or ($Pair (0, 0.0)) first.pair
   return (box_val, id, amount)
 io const answer = func (input: F32) => return do:
-  let floats: Array (Envelope F32) = #[$Envelope {box: $Some ($Box {value: input}), pair: $Some ($Pair (7, input + 1.0))}]
-  let integers: Array (Envelope U32) = #[$Envelope {box: $Some ($Box {value: 13}), pair: $Nothing}]
+  let floats: Array (Envelope F32) = #[$Envelope {box: $Just ($Box {value: input}), pair: $Just ($Pair (7, input + 1.0))}]
+  let integers: Array (Envelope U32) = #[$Envelope {box: $Just ($Box {value: 13}), pair: $Nothing}]
   let (first_box, first_id, first_amount) = read_first (-1.0) floats
   let second = read integers
-  floats[0] := $Envelope {box: $Nothing, pair: $Some ($Pair (8, input + 10.0))}
+  floats[0] := $Envelope {box: $Nothing, pair: $Just ($Pair (8, input + 10.0))}
   let (third_box, third_id, third_amount) = read_first (-5.0) floats
   return #[first_box, U32.to_f32 (unbox 0 second.box), third_box,
     U32.to_f32 first_id, first_amount, U32.to_f32 third_id, third_amount]

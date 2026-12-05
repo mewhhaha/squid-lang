@@ -91,18 +91,18 @@ io const group = func (width: U32) => return #[code value | value <- rolling.gro
 io const forks = func (width: U32) => return do:
   let original = rolling.monoid add 0 width (@array.generate 32 (func index => return index))
   use first <- original.next
-  let $Some (a, rest) = first else:
+  let $Just (a, rest) = first else:
     break #[]
   let saved = rest
   use second <- rest.next
-  let $Some (b, next) = second else:
+  let $Just (b, next) = second else:
     break #[]
   let pressure = @array.fill 8192 99
   use repeated <- saved.next
-  let $Some (again, _) = repeated else:
+  let $Just (again, _) = repeated else:
     break #[]
   use third <- next.next
-  let $Some (c, _) = third else:
+  let $Just (c, _) = third else:
     break #[]
   break #[a, b, again, c]
 io const references = func (count: U32) => return do:
@@ -198,13 +198,13 @@ const Input.next = func (cursor: Input) => return do:
   use value <- cursor.pull cursor.index
   if @u32.eq cursor.index cursor.count:
     break $Nothing
-  break $Some (value, $Input {index: @u32.add cursor.index 1, count: cursor.count, pull: cursor.pull})
+  break $Just (value, $Input {index: @u32.add cursor.index 1, count: cursor.count, pull: cursor.pull})
 const take_collect = func (limit: U32) -> values => return do:
   use cursor <- values.iter
   let out: Array U32 = #[]
   for _ in 0..limit:
     use step <- cursor.next
-    let $Some (value, rest) = step else:
+    let $Just (value, rest) = step else:
       break
     out := @array.append self value
     cursor := rest
@@ -277,14 +277,14 @@ type Input is data = $Input {index: U32, pull: U32 -> U32 ! {Foreign}}
 const Input.iter = func (cursor: Input) => return cursor
 const Input.next = func (cursor: Input) => return do:
   use value <- cursor.pull cursor.index
-  break $Some (#[value], $Input {index: @u32.add cursor.index 1, pull: cursor.pull})
+  break $Just (#[value], $Input {index: @u32.add cursor.index 1, pull: cursor.pull})
 const combine = func (left: Array U32) => return func (right: Array U32) => return @array.concat left right
 io const run = func (host: U32 -> U32 ! {Foreign}) => return do:
   let cursor = rolling.monoid combine #[] 3 ($Input {index: 0, pull: host})
   let out: Array U32 = #[]
   for _ in 0..2:
     use step <- cursor.next
-    let $Some (window, rest) = step else:
+    let $Just (window, rest) = step else:
       break
     out := @array.append self (@u32.add (@u32.add (window.at 0) (window.at 1)) (window.at 2))
     cursor := rest

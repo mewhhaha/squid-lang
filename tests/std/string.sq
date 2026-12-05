@@ -31,8 +31,8 @@ func core_checks (): Unit ! { test.Test } =>
   use test.holds "to_bytes matches b-literal" (bytes.equal b"caf\xc3\xa9" accented.to_bytes)
 
   // Strict RFC 3629 UTF-8 validation
-  use test.eq "valid UTF-8 from_bytes" ($Some "é🚀") (string.from_bytes #[0xc3u8, 0xa9u8, 0xf0u8, 0x9fu8, 0x9au8, 0x80u8])
-  use test.eq "valid UTF-8 from_bytes_own" ($Some "ok") (string.from_bytes_own b"ok")
+  use test.eq "valid UTF-8 from_bytes" ($Just "é🚀") (string.from_bytes #[0xc3u8, 0xa9u8, 0xf0u8, 0x9fu8, 0x9au8, 0x80u8])
+  use test.eq "valid UTF-8 from_bytes_own" ($Just "ok") (string.from_bytes_own b"ok")
   use test.is_nothing "reject overlong 2B" (string.from_bytes #[0xc0u8, 0xafu8])
   use test.is_nothing "reject overlong 3B" (string.from_bytes #[0xe0u8, 0x80u8, 0xafu8])
   use test.is_nothing "reject surrogate" (string.from_bytes #[0xedu8, 0xa0u8, 0x80u8])
@@ -56,7 +56,7 @@ func core_checks (): Unit ! { test.Test } =>
   use test.eq "chars iterator scalars" #[97, 0xe9, 0x20ac, 0x1f680] cps
   let t: Text = string.to_text emoji
   use test.eq "Text scalar count" 4 t.length
-  let $Some last = text.rune_at 3 t else:
+  let $Just last = text.rune_at 3 t else:
     use test.fail "Text rune" "missing rune"
     return ()
   use test.eq "Text rune" 0x1f680 (U32.from last)
@@ -68,14 +68,14 @@ func core_checks (): Unit ! { test.Test } =>
   use test.eq "from_rune" "🚀" (string.from_rune '🚀')
   let ascii: #[Char] = "A\n"
   use test.eq "from_chars" "A\n" (string.from_chars (&ascii[..]))
-  use test.eq "to_chars" ($Some ascii) (string.to_chars "A\n")
+  use test.eq "to_chars" ($Just ascii) (string.to_chars "A\n")
   use test.is_nothing "to_chars rejects Unicode" (string.to_chars emoji)
   let runes: #[Rune] = "aé€🚀"
   use test.eq "from_runes" emoji (string.from_runes (&runes[..]))
   use test.eq "to_runes" runes (string.to_runes emoji)
 
   // Slicing at UTF-8 boundaries
-  use test.eq "slice valid boundary" ($Some "é€") (string.slice_bytes emoji 1 6)
+  use test.eq "slice valid boundary" ($Just "é€") (string.slice_bytes emoji 1 6)
   use test.is_nothing "slice mid-scalar start" (string.slice_bytes emoji 2 6)
   use test.is_nothing "slice mid-scalar end" (string.slice_bytes emoji 1 5)
   use test.is_nothing "slice inverted" (string.slice_bytes emoji 6 1)
@@ -86,17 +86,17 @@ func ops_checks (): Unit ! { test.Test } =>
   use test.holds_not "starts_with miss" (string.starts_with "tea" "café")
   use test.holds "ends_with" (string.ends_with "fé" "café")
   use test.holds_not "ends_with miss" (string.ends_with "fe" "café")
-  use test.eq "index_of hit" ($Some 1) (string.index_of "é€" "aé€🚀")
-  use test.eq "index_of SIMD hit" ($Some 20) (string.index_of "needle" "01234567890123456789needle!!")
+  use test.eq "index_of hit" ($Just 1) (string.index_of "é€" "aé€🚀")
+  use test.eq "index_of SIMD hit" ($Just 20) (string.index_of "needle" "01234567890123456789needle!!")
   use test.is_nothing "index_of miss" (string.index_of "xyz" "aé€🚀")
   use test.holds "contains" (string.contains "€" "aé€🚀")
   use test.eq "trim" "hi é" (string.trim " \t\n hi é \r\n ")
   use test.eq "split" #["a", "", "é", "b"] (string.split "," "a,,é,b")
-  let $Some (left, right) = string.split_once "→" "é→🚀→b" else:
+  let $Just (left, right) = string.split_once "→" "é→🚀→b" else:
     @panic "Expected a split"
   use test.eq "split once left" "é" left
   use test.eq "split once leaves later matches" "🚀→b" right
-  let $Some (empty_left, empty_right) = string.split_once "->" "->" else:
+  let $Just (empty_left, empty_right) = string.split_once "->" "->" else:
     @panic "Expected a split"
   use test.eq "split once preserves an empty prefix" "" empty_left
   use test.eq "split once preserves an empty suffix" "" empty_right
@@ -108,7 +108,7 @@ func ops_checks (): Unit ! { test.Test } =>
     (string.split_whitespace "hi　\t ")
   use test.eq "split whitespace on empty input" #[] (string.split_whitespace "")
   use test.eq "split whitespace on all separators" #[] (string.split_whitespace "　\t\n")
-  use test.eq "checked ASCII ownership transfer" ($Some "A->B")
+  use test.eq "checked ASCII ownership transfer" ($Just "A->B")
     (string.from_ascii_bytes_own b"A->B")
   use test.is_nothing "checked ASCII rejects valid non-ASCII UTF-8"
     (string.from_ascii_bytes_own #[0xc3u8, 0xa9u8])
@@ -126,10 +126,10 @@ func ops_checks (): Unit ! { test.Test } =>
   use test.eq "builder finish" "n=-42,u=99🚀" (string.finish b)
   use test.eq "from_u32" "4294967295" (string.from_u32 0xffff_ffff)
   use test.eq "from_i32" "-12345" (string.from_i32 (-12345i32))
-  use test.eq "parse_u32" ($Some 4294967295) (string.parse_u32 "4294967295")
-  use test.eq "parse_i32" ($Some (-77i32)) (string.parse_i32 "-77")
-  use test.eq "parse_u64" ($Some 5000000000u64) (string.parse_u64 "5000000000")
-  use test.eq "parse_i64" ($Some (-5000000000i64)) (string.parse_i64 "-5000000000")
+  use test.eq "parse_u32" ($Just 4294967295) (string.parse_u32 "4294967295")
+  use test.eq "parse_i32" ($Just (-77i32)) (string.parse_i32 "-77")
+  use test.eq "parse_u64" ($Just 5000000000u64) (string.parse_u64 "5000000000")
+  use test.eq "parse_i64" ($Just (-5000000000i64)) (string.parse_i64 "-5000000000")
   use test.is_nothing "parse_u32 invalid" (string.parse_u32 "abc")
   return ()
 
@@ -145,19 +145,19 @@ func trait_and_json_checks (): Unit ! { test.Test } =>
   // 10 UTF-8 bytes pack into 1 len word + 3 data words = 4 words!
   use test.eq "compact codec words" 4 encoded.length
   let decoded: Maybe String = Codec.decode encoded
-  use test.eq "codec round-trip" ($Some "héllo🚀") decoded
+  use test.eq "codec round-trip" ($Just "héllo🚀") decoded
   let bad_encoded: #[U32] = #[2, 0x0000_afc0]
   let bad_decoded: Maybe String = Codec.decode bad_encoded
   use test.is_nothing "codec rejects invalid UTF-8" bad_decoded
 
   // bytes & json String interop
-  use test.eq "bytes.to_string" ($Some "hi") (bytes.to_string (bytes.from_string "hi"))
+  use test.eq "bytes.to_string" ($Just "hi") (bytes.to_string (bytes.from_string "hi"))
   case json.parse_string "{\"name\":\"café\",\"n\":7}" of
     $Ok doc =>
       let r = json.root doc
       case json.object_get_string doc r "name" of
-        $Some node =>
-          use test.eq "json.as_string" ($Some "café") (json.as_string doc node)
+        $Just node =>
+          use test.eq "json.as_string" ($Just "café") (json.as_string doc node)
         $Nothing =>
           use test.fail "json key" "missing name"
       use test.eq "json.stringify_string" "{\"name\":\"café\",\"n\":7}" (json.stringify_string doc)

@@ -18,7 +18,7 @@ io check_handles (flag: U32): #[U32] =>
 io check_pack_u32 (v: U32): U32 =>
   let (lo, hi) = kernel.pack_u32 v
   return case kernel.unpack_u32 lo hi of
-    $Some out => out
+    $Just out => out
     $Nothing => 0
 
 io check_pack_hash (pair: #[U32]): #[U32] =>
@@ -27,7 +27,7 @@ io check_pack_hash (pair: #[U32]): #[U32] =>
   let h = $kernel.Hash64 { lo: pair[0], hi: pair[1] }
   let (w0, w1, w2, w3) = kernel.pack_hash h
   return case kernel.unpack_hash w0 w1 w2 w3 of
-    $Some out => #[out.lo, out.hi]
+    $Just out => #[out.lo, out.hi]
     $Nothing => #[0, 0]
 
 io check_fnv_f32 (xs: #[F32]): #[U32] =>

@@ -6289,7 +6289,7 @@ fn matchMaskedRangeU32Reduce(
         return out;
     }
 
-    // Shape B: `[let v = opt_expr;] if let $Some x = v: acc := acc (+|^) rhs(x)`
+    // Shape B: `[let v = opt_expr;] if let $Just x = v: acc := acc (+|^) rhs(x)`
     var opt_expr: u32 = 0;
     var match_node: u32 = 0;
     if bn.tag == squid_check_core::Tag.match_ {
@@ -6435,8 +6435,8 @@ fn matchMaskedRangeU32Reduce(
 // 16-wide (4x unrolled `i32x4`) branchless masked SIMD reduction for counted U32
 // range loops of the form:
 //   (A) `for i in start..end: if cond(i): acc := acc (+|^) val(i)`
-//   (B) `for i in start..end: [let v =] opt(i); if let $Some x = v: acc := acc (+|^) rhs(x)`
-// where `opt(i)` is an inline `if cond then $Some payload else $Nothing` (or swapped)
+//   (B) `for i in start..end: [let v =] opt(i); if let $Just x = v: acc := acc (+|^) rhs(x)`
+// where `opt(i)` is an inline `if cond then $Just payload else $Nothing` (or swapped)
 // or a direct call to a pure leaf function with that body.
 fn tryEmitMaskedRangeU32ReduceImpl(
     plan: SparkVecPlan&,
@@ -6699,7 +6699,7 @@ fn tryEmitRangeStreamOrMaskedReduce(
 
 // 7A: 4-wide branchless `v128` SIMD reduction for 16-byte `Maybe Vec3` read-only pool scans:
 //   for i in start .. end:
-//     if let $Some ($Pos { x, y, z }) = pos[i]:
+//     if let $Just ($Pos { x, y, z }) = pos[i]:
 //       sum := sum (+|^) F32.to_{u32,i32} (f_expr(x, y, z))
 // Loads 4 consecutive 16-byte elements in descending order (48,32,16,0 => 1 wtime bounds check),
 // performs a 4x4 SoA transpose via 8 `i8x16.shuffle`s into [vtag, vx, vy, vz], evaluates `f_expr`

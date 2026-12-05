@@ -11,7 +11,7 @@ const append_pool = func codec -> pool -> (destination: own Array U32): Array U3
   let read: U32 -> Maybe a = pool.at
   let encode: a -> Array U32 = codec.encode
   for id in 0 .. pool.length:
-    if let $Some value = read id:
+    if let $Just value = read id:
       let encoded = encode value
       for word in encoded:
         destination := @storage.push self word
@@ -25,8 +25,8 @@ const write = func access -> (destination: own Array U32): Array U32 => return d
   destination := write_component appearance_codec access.appearance self
   return write_stored access destination
 io const answer = func (offset: U32) => return do:
-  let stored: Array (Maybe Stored) = #[$Some ($Stored {start: 7, count: 3}), $Nothing]
-  let appearance: Array (Maybe Appearance) = #[$Nothing, $Some ($Appearance {mesh: 41, material: 19})]
+  let stored: Array (Maybe Stored) = #[$Just ($Stored {start: 7, count: 3}), $Nothing]
+  let appearance: Array (Maybe Appearance) = #[$Nothing, $Just ($Appearance {mesh: 41, material: 19})]
   let offsets: Array U32 = #[offset]
   let output: Array U32 = #[]
   return write {stored, appearance, offset: offsets} output

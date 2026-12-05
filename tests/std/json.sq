@@ -11,9 +11,9 @@ func json_checks (): Unit ! { test.Test } =>
       let r = json.root doc
       use test.eq "root object len" 5 (json.object_len doc r)
       case json.object_get doc r "name" of
-        $Some nid =>
+        $Just nid =>
           case json.as_text doc nid of
-            $Some s =>
+            $Just s =>
               use test.holds "unescaped string + surrogate pair" (text.equal s "Squid\nA🚀")
             $Nothing =>
               use test.holds "name as_text" false
@@ -21,34 +21,34 @@ func json_checks (): Unit ! { test.Test } =>
           use test.holds "name key exists" false
 
       case json.object_get doc r "ok" of
-        $Some bid =>
-          use test.eq "ok == true" ($Some true) (json.as_bool doc bid)
+        $Just bid =>
+          use test.eq "ok == true" ($Just true) (json.as_bool doc bid)
         $Nothing =>
           use test.holds "ok exists" false
 
       case json.object_get doc r "none" of
-        $Some nid =>
+        $Just nid =>
           use test.holds "none is null" (json.is_null doc nid)
         $Nothing =>
           use test.holds "none exists" false
 
       case json.object_get doc r "nums" of
-        $Some aid =>
+        $Just aid =>
           use test.eq "nums len" 3 (json.array_len doc aid)
           case json.array_get doc aid 0 of
-            $Some e0 =>
+            $Just e0 =>
               let ok_n0 =
                 case json.as_i64 doc e0 of
-                  $Some v => v == -42i64
+                  $Just v => v == -42i64
                   $Nothing => false
               use test.holds "nums[0] == -42" ok_n0
             $Nothing =>
               use test.holds "nums[0] exists" false
           case json.array_get doc aid 2 of
-            $Some e2 =>
+            $Just e2 =>
               let ok_n2 =
                 case json.as_f64 doc e2 of
-                  $Some v => F64.abs (v - 3.25f64) < 1e-12f64
+                  $Just v => F64.abs (v - 3.25f64) < 1e-12f64
                   $Nothing => false
               use test.holds "nums[2] == 3.25" ok_n2
             $Nothing =>

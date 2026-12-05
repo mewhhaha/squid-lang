@@ -23,7 +23,7 @@ func parse (source: Text): Grid => do:
   return { width, height, cells }
 
 func neighbor (map: Grid) -> (index: U32) -> (direction: Direction): Maybe U32 => return case direction of
-  $Left => if index % map.width > 0 then $Some (index - 1) else $Nothing
-  $Right => if index % map.width + 1 < map.width then $Some (index + 1) else $Nothing
-  $Up => if index >= map.width then $Some (index - map.width) else $Nothing
-  $Down => if index < map.cells.length - map.width then $Some (index + map.width) else $Nothing
+  $Left => if index % map.width > 0 then $Just (index - 1) else $Nothing
+  $Right => if index % map.width + 1 < map.width then $Just (index + 1) else $Nothing
+  $Up => if index >= map.width then $Just (index - map.width) else $Nothing
+  $Down => if index < map.cells.length - map.width then $Just (index + map.width) else $Nothing

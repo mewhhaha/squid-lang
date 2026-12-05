@@ -11,13 +11,13 @@ const run_known = func (callback: own {rows: Array U32} -> {rows: Array U32}) ->
 io const inspect = func (present: Bool) => return do:
   let calls: Array U32 = #[0]
   let rows: Array {label: U32, item: Maybe (U32, F32)} = #[
-    {label: 7, item: if present then $Some (40, 2.0) else $Nothing}
+    {label: 7, item: if present then $Just (40, 2.0) else $Nothing}
   ]
   let amount = case rows[0].item of
-    $Some (value, scale) if (do:
+    $Just (value, scale) if (do:
       calls[0] := self + 1
       break value > 0) => value + @f32.to_u32 scale
-    $Some _ => @panic "unchosen payload"
+    $Just _ => @panic "unchosen payload"
     $Nothing => 9
   return amount + calls[0]
 io const generic_update = func (chosen: Bool) => return do:
@@ -32,8 +32,8 @@ io const generic_update = func (chosen: Bool) => return do:
     false => ()
   return access.rows.at 0 + (if selected then 1 else 0)
 io const inferred_field = func () => return do:
-  let rows: Array (Maybe Span) = #[$Some ($Span {start: 7, count: 11})]
-  let $Some found = read_optional rows 0 else:
+  let rows: Array (Maybe Span) = #[$Just ($Span {start: 7, count: 11})]
+  let $Just found = read_optional rows 0 else:
     return 0
   return found.start + found.count
 

@@ -26,32 +26,32 @@ import * as bytes from "std/bytes"
 func next_step (x: U32): Maybe (U32, U32) =>
   if x == 0:
     return $Nothing
-  return $Some (x * 3, x - 1)
+  return $Just (x * 3, x - 1)
 
 @[cold]
 func boxed_pair (k: U32): Maybe (U32, U32) =>
   if k == 0:
     return $Nothing
-  return $Some (k + 100, k + 200)
+  return $Just (k + 100, k + 200)
 
 func mixed_next (mode: U32) -> (k: U32) -> (existing: Maybe (U32, U32)): Maybe (U32, U32) =>
   if mode == 0:
     return $Nothing
   if mode == 1:
-    return $Some (k, k * 2)
+    return $Just (k, k * 2)
   if mode == 2:
     return existing
   return boxed_pair k
 
 func nested_outer (x: U32): Maybe (U32, U32) =>
-  if let $Some (p, q) = next_step x:
-    return $Some (p + 1, q)
+  if let $Just (p, q) = next_step x:
+    return $Just (p + 1, q)
   return $Nothing
 
 io sum_lines (input: &[U8]): U32 =>
   let total: U32 = 0
   for line in bytes.lines input:
-    if let $Some n = bytes.parse_u32_view line:
+    if let $Just n = bytes.parse_u32_view line:
       total := self + n
   return total
 
@@ -59,21 +59,21 @@ io test_control (x: U32): U32 =>
   let acc: U32 = 0
   let cur: U32 = x
   for ever:
-    let $Some (v, rest) = next_step cur else:
+    let $Just (v, rest) = next_step cur else:
       break
     acc := self + v
     cur := rest
   let n_val: U32 = 999
-  if let $Some (a, b) = nested_outer x:
+  if let $Just (a, b) = nested_outer x:
     n_val := a + b
   return acc * 10000 + n_val
 
 io test_mixed (mode: U32): U32 =>
-  let saved: Maybe (U32, U32) = if mode == 9 then $Nothing else $Some (7, 11)
+  let saved: Maybe (U32, U32) = if mode == 9 then $Nothing else $Just (7, 11)
   let m = if mode == 9 then 2 else mode
   return case mixed_next m 5 saved of
     $Nothing => 0
-    $Some (a, b) => a * 1000 + b
+    $Just (a, b) => a * 1000 + b
 "###,
         false,
     );
@@ -548,7 +548,7 @@ func SwapIter.iter (self: SwapIter): SwapIter => self
 func SwapIter.next (self: SwapIter): Maybe (U32, SwapIter) =>
   if self.left == 0:
     return $Nothing
-  return $Some (self.a, $SwapIter { a: self.b, b: self.a + self.b, left: self.left - 1 })
+  return $Just (self.a, $SwapIter { a: self.b, b: self.a + self.b, left: self.left - 1 })
 
 type TagItem is data = $Zero | $Val U32
 
@@ -556,8 +556,8 @@ func next_tagged (k: U32): Maybe (TagItem, U32) =>
   if k == 0:
     return $Nothing
   if (k & 1) == 0:
-    return $Some ($Zero, k - 1)
-  return $Some ($Val (k * 10), k - 1)
+    return $Just ($Zero, k - 1)
+  return $Just ($Val (k * 10), k - 1)
 
 io fib_iter (n: U32): U32 =>
   let sum: U32 = 0
@@ -570,7 +570,7 @@ io manual_read_old (n: U32): U32 =>
   let cur = $SwapIter { a: 2, b: 5, left: n }
   let acc: U32 = 0
   for ever:
-    let $Some (v, rest) = cur.next else:
+    let $Just (v, rest) = cur.next else:
       break
     // Uses old cur.b AFTER rest is produced!
     acc := self + v * 10 + cur.b
@@ -583,19 +583,19 @@ io manual_outgoing (packed: U32): U32 =>
   let stop_at = packed % 1000
   let cur = $SwapIter { a: 1, b: 2, left: n }
   for ever:
-    let $Some (v, rest) = cur.next else:
+    let $Just (v, rest) = cur.next else:
       break
     cur := rest
     if v >= stop_at:
       break
   return cur.a * 10000 + cur.b * 100 + cur.left
 
-// Negative #3: refutable item pattern ($Val x) inside $Some with outgoing cursor read!
+// Negative #3: refutable item pattern ($Val x) inside $Just with outgoing cursor read!
 io refutable_item (start: U32): U32 =>
   let cur: U32 = start
   let acc: U32 = 0
   for ever:
-    let $Some ($Val v, rest) = next_tagged cur else:
+    let $Just ($Val v, rest) = next_tagged cur else:
       break
     acc := self + v
     cur := rest
@@ -746,7 +746,7 @@ func make_maybe (k: U32): Maybe U32 =>
     return $Nothing
   if (k & 1) == 0:
     return $Nothing
-  return $Some (k * 100 + 7)
+  return $Just (k * 100 + 7)
 
 func make_tri (k: U32): TriSum =>
   if k == 0:
@@ -763,7 +763,7 @@ io test_unit_deliver (n: U32): U32 =>
     let m = make_maybe k
     let dm = case m of
       $Nothing => 1
-      $Some v => v
+      $Just v => v
     acc := self + dm
     let t = make_tri (k % 4)
     let dt = case t of
@@ -776,12 +776,12 @@ io test_unit_deliver (n: U32): U32 =>
 io parse_view_code (input: &[U8]): U64 =>
   return case bytes.parse_u32_view input of
     $Nothing => 0xffffffffffffffffu64
-    $Some v => U32.to_u64 v
+    $Just v => U32.to_u64 v
 
 io parse_bytes_code (arr: #[U8]): U64 =>
   return case bytes.parse_u32 arr 0 arr.length of
     $Nothing => 0xffffffffffffffffu64
-    $Some v => U32.to_u64 v
+    $Just v => U32.to_u64 v
 "###,
         false,
     );
@@ -912,13 +912,13 @@ func inline_u32 (x: U32): Maybe U32 =>
     return $Nothing
   if x == 7:
     return $Nothing
-  return $Some (x * 10 + 1)
+  return $Just (x * 10 + 1)
 
 @[cold]
 func cold_u32 (x: U32): Maybe U32 =>
   if x == 0:
     return $Nothing
-  return $Some (x + 500)
+  return $Just (x + 500)
 
 func dynamic_u32 (mode: U32) -> (saved: Maybe U32): Maybe U32 =>
   if mode == 0:
@@ -938,31 +938,31 @@ func effect_u32 (x: U32): Maybe U32 =>
   )
   if x == 0:
     return $Nothing
-  return $Some (total + v)
+  return $Just (total + v)
 
 func effect_nested_u32 (x: U32): Maybe U32 ! {Trace} =>
   use v <- Trace x
   if x == 0:
     return $Nothing
-  return $Some v
+  return $Just v
 
 io test_branch_variant (x: U32): U32 =>
   // 1. if-let with scalar merge (no else)
   let s: U32 = 3
-  if let $Some v = inline_u32 x:
+  if let $Just v = inline_u32 x:
     s := self + v
   // 2. if-let with DirectArray merge (no else)
   let arr: #[U32] = #[0, 0, 0, 0, 0, 0, 0, 0]
-  if let $Some v = inline_u32 x:
+  if let $Just v = inline_u32 x:
     let slot = v & 7
     arr[slot] := self + 1
-  // 3. Swapped match arms ($Nothing first, $Some second)
+  // 3. Swapped match arms ($Nothing first, $Just second)
   let swapped: U32 = case inline_u32 x of
     $Nothing => 70
-    $Some v => v + 2
+    $Just v => v + 2
   // 4. Cold non-inlined fallback
   let cold_res: U32 = case cold_u32 x of
-    $Some v => v
+    $Just v => v
     $Nothing => 9
   // 5. Direct Tag.construct scrutinees
   let direct_none: U32 = case $None of
@@ -975,7 +975,7 @@ io test_branch_variant (x: U32): U32 =>
   let loop_sum: U32 = 0
   let k: U32 = if x > 4 then 4 else x
   for ever:
-    let $Some v = inline_u32 k else:
+    let $Just v = inline_u32 k else:
       break
     loop_sum := self + v
     k := self - 1
@@ -987,12 +987,12 @@ io test_branch_variant (x: U32): U32 =>
 io test_dynamic_and_effects (packed: U32): U32 =>
   let mode = packed / 100
   let flag = packed % 100
-  let saved: Maybe U32 = if flag == 0 then $Nothing else $Some 42
+  let saved: Maybe U32 = if flag == 0 then $Nothing else $Just 42
   let d: U32 = 0
-  if let $Some v = dynamic_u32 mode saved:
+  if let $Just v = dynamic_u32 mode saved:
     d := v
   let e1: U32 = case effect_u32 flag of
-    $Some v => v
+    $Just v => v
     $Nothing => 1000
   let acc: U32 = 5
   handler h_outer: Trace => delta =>
@@ -1001,7 +1001,7 @@ io test_dynamic_and_effects (packed: U32): U32 =>
   let e2: U32 = @handle h_outer (func () =>
     use r <- effect_nested_u32 flag
     return case r of
-      $Some v => v
+      $Just v => v
       $Nothing => 2000
   )
   return d * 10000 + e1 + e2 + acc
@@ -1202,7 +1202,7 @@ io lines_stats (buf: &[U8]): U32 =>
 
 io parse_edge (buf: &[U8]): U32 =>
   return case bytes.parse_u32_view buf of
-    $Some v => v
+    $Just v => v
     $Nothing => 123456
 "###,
         false,

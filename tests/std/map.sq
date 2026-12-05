@@ -12,27 +12,27 @@ func map_checks (): Unit ! { test.Test } =>
   m := map.insert "gamma" 30 self
   m := map.insert "beta" 25 self
   use test.eq "generic len" 3 (map.length m)
-  use test.eq "get alpha" ($Some 10) (map.get "alpha" m)
-  use test.eq "get overwritten beta" ($Some 25) (map.get "beta" m)
+  use test.eq "get alpha" ($Just 10) (map.get "alpha" m)
+  use test.eq "get overwritten beta" ($Just 25) (map.get "beta" m)
   use test.eq "get missing" $Nothing (map.get "delta" m)
   m := map.remove "beta" self
   use test.eq "len after remove" 2 (map.length m)
   use test.holds_not "beta removed" (map.contains "beta" m)
   m := map.insert "beta" 99 self
-  use test.eq "reinsert after tombstone" ($Some 99) (map.get "beta" m)
+  use test.eq "reinsert after tombstone" ($Just 99) (map.get "beta" m)
 
   // Flat U32Map stress test across multiple resizes
   let u32m = map.u32_with_capacity 4
   for i in 0..200:
     u32m := map.u32_insert (i * 7 + 3) (i * i) self
   use test.eq "u32map len 200" 200 (map.u32_length u32m)
-  use test.eq "u32map lookup 0" ($Some 0) (map.u32_get 3 u32m)
-  use test.eq "u32map lookup 199" ($Some (199 * 199)) (map.u32_get (199 * 7 + 3) u32m)
+  use test.eq "u32map lookup 0" ($Just 0) (map.u32_get 3 u32m)
+  use test.eq "u32map lookup 199" ($Just (199 * 199)) (map.u32_get (199 * 7 + 3) u32m)
   for i in 0..100:
     u32m := map.u32_remove (i * 7 + 3) self
   use test.eq "u32map len 100" 100 (map.u32_length u32m)
   use test.eq "u32map removed 50" $Nothing (map.u32_get (50 * 7 + 3) u32m)
-  use test.eq "u32map kept 150" ($Some (150 * 150)) (map.u32_get (150 * 7 + 3) u32m)
+  use test.eq "u32map kept 150" ($Just (150 * 150)) (map.u32_get (150 * 7 + 3) u32m)
 
   // Flat U64Map test
   let u64m = map.u64_with_capacity 8
@@ -40,7 +40,7 @@ func map_checks (): Unit ! { test.Test } =>
   let v1: U64 = 0xfedcba9876543210
   u64m := map.u64_insert k1 v1 self
   case map.u64_get k1 u64m of
-    $Some got =>
+    $Just got =>
       use test.holds "u64map get" (got == v1)
     $Nothing =>
       use test.holds "u64map get" false
@@ -63,7 +63,7 @@ func trait_checks (): Unit ! { test.Test } =>
   for group in 0..32:
     table := map.insert ($Key { group, label: 0 }) group self
   let equivalent = $Key { group: 7, label: 99 }
-  use test.eq "custom policy survives growth" ($Some 7) (map.get equivalent table)
+  use test.eq "custom policy survives growth" ($Just 7) (map.get equivalent table)
   table := map.remove equivalent self
   use test.holds_not "custom equality on remove" (map.contains equivalent table)
 
@@ -74,8 +74,8 @@ func trait_checks (): Unit ! { test.Test } =>
   floats := map.insert (-0.0f32) 2 self
   use test.holds "f32 NaNs agree across Eq and Ord" (eq nan32 other_nan32 and sort.compare nan32 other_nan32 == 0i32)
   use test.eq "f32 NaNs have the same hash" (map.hash nan32) (map.hash other_nan32)
-  use test.eq "f32 NaN lookup" ($Some 1) (map.get other_nan32 floats)
-  use test.eq "f32 zero lookup" ($Some 2) (map.get 0.0f32 floats)
+  use test.eq "f32 NaN lookup" ($Just 1) (map.get other_nan32 floats)
+  use test.eq "f32 zero lookup" ($Just 2) (map.get 0.0f32 floats)
 
   let nan64 = F64.from_bits 0x7ff8000000000000
   let other_nan64 = F64.from_bits 0xfff8000000000001
@@ -88,7 +88,7 @@ func trait_checks (): Unit ! { test.Test } =>
   custom := map.insert_by collide U32.eq 1 11 self
   custom := map.insert_by collide U32.eq 2 22 self
   custom := map.remove_by collide U32.eq 1 self
-  use test.eq "custom collision policy probes past a tombstone" ($Some 22) (map.get_by collide U32.eq 2 custom)
+  use test.eq "custom collision policy probes past a tombstone" ($Just 22) (map.get_by collide U32.eq 2 custom)
   use test.holds_not "custom policy removed the old key" (map.contains_by collide U32.eq 1 custom)
   return ()
 

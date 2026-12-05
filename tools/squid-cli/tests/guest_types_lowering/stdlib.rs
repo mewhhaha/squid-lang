@@ -16,7 +16,7 @@ import * as array from "std/array"
 io const scan = func (values: Array U32) => return array.prefix_sums values
 io const filter = func (values: Array U32) => return array.filter (func x => return x % 2 == 0) values
 io const filter_map = func (values: Array U32) => return
-  array.filter_map (func x => return if x % 2 == 0 then $Some (x + 1) else $Nothing) values
+  array.filter_map (func x => return if x % 2 == 0 then $Just (x + 1) else $Nothing) values
 io const indices = func (values: Array U32) => return array.indices (array.map (func x => return x % 2 == 0) values)
 io const concat = func (values: Array U32) => return array.concat values values
 io const flatten = func (values: Array U32) => return array.flatten
@@ -24,7 +24,7 @@ io const flatten = func (values: Array U32) => return array.flatten
     {start: 0, count: values.length}, {start: values.length, count: 0}] values
 io const push = func (values: Array U32) => return array.push 42 values
 io const staged = (array.prefix_sums (array.generate 1025 identity)).at 1024
-io const staged_filter = (array.filter_map (func x => return if x == 1 then $Nothing else $Some x) #[1, 42]).at 0
+io const staged_filter = (array.filter_map (func x => return if x == 1 then $Nothing else $Just x) #[1, 42]).at 0
 io const snapshots = func () => return do:
   let input = #[1, 2, 3]
   let scan = array.prefix_sums input
@@ -98,8 +98,8 @@ io const run = func (count: U32) => return do:
   let prior: Array U32 = #[]
   for i in 0..count:
     let before = values
-    let candidate = if i % 2 == 0 then $Some i else $Nothing
-    if let $Some value = candidate:
+    let candidate = if i % 2 == 0 then $Just i else $Nothing
+    if let $Just value = candidate:
       values := #[...self, value]
     else:
       values := #[i, ...self]
@@ -212,7 +212,7 @@ io const run = func (count: U32) => return lib.build (count + __OFFSET__)
 fn maybe_and_result_fallbacks_run_only_on_failure() {
     run(
         r##"
-io const some = Maybe.unwrap_or_else (func () => return @panic "unused fallback") ($Some 42)
+io const some = Maybe.unwrap_or_else (func () => return @panic "unused fallback") ($Just 42)
 io const ok = Result.unwrap_or_else (func () => return @panic "unused fallback") ($Ok 42)
 io const nothing = Maybe.unwrap_or_else (func () => return 42) $Nothing
 io const error = Result.unwrap_or_else (func () => return 42) ($Err false)

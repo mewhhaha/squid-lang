@@ -464,7 +464,7 @@ func sum_maybe_tags (xs: Array (Maybe Tag6)): U32 =>
   for x in xs:
     let delta: U32 = case x of
       $Nothing => 100
-      $Some v => v
+      $Just v => v
     total := total + delta
   return total
 
@@ -473,7 +473,7 @@ func sum_maybe_signs (xs: Array (Maybe Sign)): I32 =>
   for x in xs:
     let delta: I32 = case x of
       $Nothing => 100
-      $Some s => s
+      $Just s => s
     total := total + delta
   return total
 
@@ -482,7 +482,7 @@ func sum_maybe_methods (xs: Array (Maybe Method)): U32 =>
   for x in xs:
     let delta: U32 = case x of
       $Nothing => 1
-      $Some m =>
+      $Just m =>
         case m of
           "GET" => 10
           "POST" => 20
@@ -495,7 +495,7 @@ func sum_maybe_16 (xs: Array (Maybe Small16)): U32 =>
   for x in xs:
     let delta: U32 = case x of
       $Nothing => 1
-      $Some v => v
+      $Just v => v
     total := total + delta
   return total
 
@@ -504,8 +504,8 @@ func count_maybe_bool (xs: Array (Maybe Bool)): U32 =>
   for x in xs:
     let delta: U32 = case x of
       $Nothing => 100
-      $Some true => 10
-      $Some false => 1
+      $Just true => 10
+      $Just false => 1
     total := total + delta
   return total
 
@@ -553,17 +553,17 @@ func packed_dom_local (): U32 =>
   a[7] := v6
   return a[0] + a[2] + a[7]
 
-func some_tag (v: Tag6): Maybe Tag6 => $Some v
-func some_sign (v: Sign): Maybe Sign => $Some v
-func some_method (v: Method): Maybe Method => $Some v
-func some_16 (v: Small16): Maybe Small16 => $Some v
+func some_tag (v: Tag6): Maybe Tag6 => $Just v
+func some_sign (v: Sign): Maybe Sign => $Just v
+func some_method (v: Method): Maybe Method => $Just v
+func some_16 (v: Small16): Maybe Small16 => $Just v
 
 io test_all (x: U32): #[U32] =>
   let mt: Array (Maybe Tag6) = #[$Nothing, some_tag 0, some_tag 6, $Nothing, some_tag 3]
   let ms: Array (Maybe Sign) = #[$Nothing, some_sign (-1), some_sign 0, some_sign 1]
   let mm: Array (Maybe Method) = #[$Nothing, some_method "GET", some_method "POST", some_method "DELETE"]
   let m16: Array (Maybe Small16) = #[$Nothing, some_16 0, some_16 1000]
-  let mb: Array (Maybe Bool) = #[$Nothing, $Some false, $Some true]
+  let mb: Array (Maybe Bool) = #[$Nothing, $Just false, $Just true]
 
   // Packed array of scalar-niche Maybe Tag6
   let pmt: %[Maybe Tag6] = %[$Nothing, some_tag 2, some_tag 5]
@@ -571,7 +571,7 @@ io test_all (x: U32): #[U32] =>
   for e in pmt:
     let delta: U32 = case e of
       $Nothing => 50
-      $Some v => v
+      $Just v => v
     pmt_sum := pmt_sum + delta
 
   // Record with 0-byte singleton field + 1B/2B domain fields inside an Array
@@ -657,7 +657,7 @@ type Padded = #[ROWS + 1; U32]
 type HalfCols = #[COLS / 2; U32]
 type Reduced = #[COLS - 1; U32]
 
-// 1. Contextual propagation into $Some / collections / Array.create
+// 1. Contextual propagation into $Just / collections / Array.create
 func ctx_fill (): U32 =>
   let a: #[4; Tag6] = Array.create 4 5
   return a[0] + a[3]
@@ -721,9 +721,9 @@ func sum_nested_maybe (xs: Array (Maybe (Maybe Tag6))): U32 =>
   for e in xs:
     let v: U32 = case e of
       $Nothing => 1000
-      $Some inner => case inner of
+      $Just inner => case inner of
         $Nothing => 100
-        $Some t => t
+        $Just t => t
     acc := acc + v
   return acc
 
@@ -732,9 +732,9 @@ func sum_nested_bool (xs: Array (Maybe (Maybe Bool))): U32 =>
   for e in xs:
     let v: U32 = case e of
       $Nothing => 1000
-      $Some inner => case inner of
+      $Just inner => case inner of
         $Nothing => 100
-        $Some b => if b then 10 else 1
+        $Just b => if b then 10 else 1
     acc := acc + v
   return acc
 
@@ -743,7 +743,7 @@ func sum_entities (xs: Array (Maybe Entity)): U32 =>
   for e in xs:
     let v: U32 = case e of
       $Nothing => 500
-      $Some ent => ent.tag + ent.x.to_u32 + ent.y.to_u32
+      $Just ent => ent.tag + ent.x.to_u32 + ent.y.to_u32
     acc := acc + v
   return acc
 
@@ -793,12 +793,12 @@ func test_bitpacked (): U32 =>
   for v in nibs2:
     nib_sum := nib_sum + v
 
-  let mbp: %[Maybe Bool] = %[$Nothing, $Some false, $Some true, $Nothing, $Some true]
+  let mbp: %[Maybe Bool] = %[$Nothing, $Just false, $Just true, $Nothing, $Just true]
   let mb_sum = 0u32
   for e in mbp:
     let d: U32 = case e of
       $Nothing => 100
-      $Some b => if b then 10 else 1
+      $Just b => if b then 10 else 1
     mb_sum := mb_sum + d
 
   let pm: %[Method] = %["GET", "POST", "DELETE", "GET"]
@@ -809,16 +809,16 @@ func test_bitpacked (): U32 =>
   return true_cnt + (if popped_b then 1000 else 0) + tb_sum + nib_pop + nib_sum + mb_sum + pm_pat
 
 io test_extended (): #[U32] =>
-  // Contextual $Some in arrays
-  let mt: Array (Maybe Tag6) = #[$Nothing, $Some 0, $Some 6]
+  // Contextual $Just in arrays
+  let mt: Array (Maybe Tag6) = #[$Nothing, $Just 0, $Just 6]
   let mt_ok = case mt[1] of
-    $Some v => v + (case mt[2] of
-      $Some w => w
+    $Just v => v + (case mt[2] of
+      $Just w => w
       $Nothing => 0)
     $Nothing => 0
-  let mm: Array (Maybe Method) = #[$Nothing, $Some "GET", $Some "DELETE"]
+  let mm: Array (Maybe Method) = #[$Nothing, $Just "GET", $Just "DELETE"]
   let mm_ok = case mm[2] of
-    $Some m => narrow_method m
+    $Just m => narrow_method m
     $Nothing => 0
 
   // Length arithmetic
@@ -836,22 +836,22 @@ io test_extended (): #[U32] =>
 
   // @domain.check
   let c1: U32 = case parse_tag 5 of
-    $Some t => t
+    $Just t => t
     $Nothing => 99
   let c2: U32 = case parse_tag 99 of
-    $Some t => t
+    $Just t => t
     $Nothing => 88
   let c3: U32 = case parse_method "POST" of
-    $Some m => narrow_method m
+    $Just m => narrow_method m
     $Nothing => 99
   let c4: U32 = case parse_method "PATCH" of
-    $Some m => narrow_method m
+    $Just m => narrow_method m
     $Nothing => 77
 
   // Advanced niches
-  let nm: Array (Maybe (Maybe Tag6)) = #[$Nothing, $Some $Nothing, $Some ($Some 0), $Some ($Some 6)]
-  let nb: Array (Maybe (Maybe Bool)) = #[$Nothing, $Some $Nothing, $Some ($Some false), $Some ($Some true)]
-  let ents: Array (Maybe Entity) = #[$Nothing, $Some ({ tag: 3, x: 10.0, y: 20.0 }), $Some ({ tag: 6, x: 1.0, y: 2.0 })]
+  let nm: Array (Maybe (Maybe Tag6)) = #[$Nothing, $Just $Nothing, $Just ($Just 0), $Just ($Just 6)]
+  let nb: Array (Maybe (Maybe Bool)) = #[$Nothing, $Just $Nothing, $Just ($Just false), $Just ($Just true)]
+  let ents: Array (Maybe Entity) = #[$Nothing, $Just ({ tag: 3, x: 10.0, y: 20.0 }), $Just ({ tag: 6, x: 1.0, y: 2.0 })]
   let stats: Array Status = #[$Ok 100, $Err (-5), $Ok 0, $Err (-1)]
   let bands: Array Band = #[$Low 0, $Low 100, $High 101, $High 200]
 
@@ -999,7 +999,7 @@ io run_par (flag: Bool): U32 =>
   let n: dom.Small = if flag then 10 else 5
   let raw = bytes.from_text "42"
   let parsed = case bytes.parse_u32 raw 0 raw.length of
-    $Some v => v
+    $Just v => v
     $Nothing => 0
   return dom.score m n + sa.a (sb.b parsed)
 "####,

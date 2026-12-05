@@ -151,7 +151,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `->` | curried parameter separator | function type | |
 | `=>` | function / arm body | | arm body |
 | `<-` | comprehension generator; `use` bind | | |
-| `$` | constructor (`$Some`) | | constructor |
+| `$` | constructor (`$Just`) | | constructor |
 | `#[` | array literal / comprehension | array type (`#[T]`, `#[n; T]`) | |
 | `*` | multiplication | frozen / shared (`*T`, `*(A -> B)`) | |
 | `+` | addition | | |
@@ -166,7 +166,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 
 ### 3.6 Significant Adjacency
 
-- `$` touches its constructor name (`$Some`).
+- `$` touches its constructor name (`$Just`).
 - `#[`, `%[`, and `~[` have no internal space.
 - `#` touches `run`, `for`, `if`, `else`, `fields`, `variants`; `@` touches its
   name or `[`.

@@ -5,12 +5,12 @@ use squid_cli::test_harness::AbiValue::*;
 fn unused_polymorphic_aggregate_with_explicit_types() {
     run(
         r##"
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 const identity = func value => return value
 const empty = $Nothing
-const nested = $Some ($Some 42)
+const nested = $Just ($Just 42)
 const reference = identity
-const constructor = $Some
+const constructor = $Just
 const closure = (func captured => return func value => return @u32.add captured value) 2
 io const answer = func () => return closure 40
 io const probe = func () => return do:
@@ -28,12 +28,12 @@ io const probe = func () => return do:
 fn unused_tuple_of_polymorphic_constants_is_subject_to_value_restriction() {
     reject(
         r##"
-type Maybe a is data = $Some a | $Nothing
+type Maybe a is data = $Just a | $Nothing
 const identity = func value => return value
 const empty = $Nothing
-const nested = $Some ($Some 42)
+const nested = $Just ($Just 42)
 const reference = identity
-const constructor = $Some
+const constructor = $Just
 io const probe = func () => return do:
   let kept = (empty, nested, reference, constructor)
   break 0
@@ -146,7 +146,7 @@ io const answer = func (value: U32) => return do:
 #[test]
 fn unused_aggregate_retains_constant_operand_panic() {
     run(
-        r##"type Maybe a is data = $Some a | $Nothing
+        r##"type Maybe a is data = $Just a | $Nothing
 const identity = func value => return value
 const bad: U32 = @panic "constant operand"
 io const answer = func () : U32 => return do:

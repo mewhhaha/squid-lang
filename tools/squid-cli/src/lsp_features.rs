@@ -302,7 +302,7 @@ fn find_active_call_at(source: &str, off: usize) -> Option<(String, Option<Strin
             && i + 1 < toks.len()
             && toks[i].end == toks[i + 1].start
         {
-            // Prefix sigil attached to next atom (`#[...]`, `$Some`, `-1`, `&xs`) — skip prefix.
+            // Prefix sigil attached to next atom (`#[...]`, `$Just`, `-1`, `&xs`) — skip prefix.
             i += 1;
         } else {
             let mut end = toks[i].end;
@@ -1434,7 +1434,7 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
                 }
                 if matches!(
                     tok.text.as_str(),
-                    "|>" | "<|" | ":=" | "=>" | "->" | "<-" | ".." | "..=" | "==" | "!=" | "<="
+                    "|>" | "<|" | "<$>" | ":=" | "=>" | "->" | "<-" | ".." | "..=" | "==" | "!=" | "<="
                         | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^"
                 ) {
                     raw.push((tok.start, tok.end, 14, 0));

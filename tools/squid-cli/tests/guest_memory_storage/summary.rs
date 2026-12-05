@@ -137,7 +137,7 @@ const Input.next = func (cursor: Input) => return do:
   use value <- cursor.host cursor.index
   if @u32.eq cursor.index cursor.count:
     break $Nothing
-  break $Some (value, $Input {index: @u32.add cursor.index 1, count: cursor.count, host: cursor.host})
+  break $Just (value, $Input {index: @u32.add cursor.index 1, count: cursor.count, host: cursor.host})
 const add = func (left: U32) => return func (right: U32) => return @u32.add left right
 io const run = func (host: U32 -> U32 ! {Foreign}) => return do:
   use tree <- summary.build add 0 ($Input {index: 0, count: 7, host})
@@ -239,7 +239,7 @@ io const old = func () => return summary.query combine #[] 0 32 original
 io const updated = func (index: U32) => return summary.query combine #[] 0 32 (summary.set combine index #[99] original)
 io const first = func () => return do:
   use step <- cursor.next
-  let $Some (value, _) = step else:
+  let $Just (value, _) = step else:
     break 999
   break value
 io const pressure = func (count: U32) => return @array.fill count 88

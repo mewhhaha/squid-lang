@@ -23,7 +23,7 @@ pub func replace index -> value -> values =>
   return @array.set values index value
 
 pub func get index -> values => return
-  if index < values.length then $Some (values.at index) else $Nothing
+  if index < values.length then $Just (values.at index) else $Nothing
 pub func set index -> value -> values => Array.set values index value
 
 // Find the last occurrence in a nondecreasing array, or Nothing if absent.
@@ -41,7 +41,7 @@ pub func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
     base := if values.at mid <= needle then mid else self
     size := self - half
   if values.at base == needle:
-    return $Some base
+    return $Just base
   return $Nothing
 
 pub func map transform -> values => return
@@ -85,7 +85,7 @@ pub func filter_map (transform: a -> Maybe b) -> values =>
   for index in 0..values.length:
     let value = values.at index
     let candidate = transform value
-    if let $Some result = candidate:
+    if let $Just result = candidate:
       selected := @storage.push self result
   return selected
 
@@ -220,7 +220,7 @@ pub func find predicate -> values =>
     let value = values.at index
     use matched <- predicate value
     if matched:
-      return $Some value
+      return $Just value
   return $Nothing
 
 @[inline]
@@ -228,5 +228,5 @@ pub func position predicate -> values : Maybe U32 =>
   for index in 0..values.length:
     use matched <- predicate (values.at index)
     if matched:
-      return $Some index
+      return $Just index
   return $Nothing

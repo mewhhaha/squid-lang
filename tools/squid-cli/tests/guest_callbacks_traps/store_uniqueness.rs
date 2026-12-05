@@ -131,10 +131,10 @@ const ALIASED: &[(&str, &str)] = &[
         "placed in a constructor",
         r#"
   let rows = #[1, 2]
-  let held = $Some rows
+  let held = $Just rows
   rows[0] := n
   break case held of
-    $Some inner => inner[0]
+    $Just inner => inner[0]
     $Nothing => 0"#,
     ),
     (

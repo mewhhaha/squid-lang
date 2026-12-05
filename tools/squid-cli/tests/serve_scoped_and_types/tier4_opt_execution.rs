@@ -51,15 +51,15 @@ io maybe_vec3_deferred_nan (packed: U32): #[U32] =>
       let f = U32.to_f32 (i + 1)
       let x0 = if i == 2 then inf else f * 0.5
       let vx0 = if i == 2 then 0.0 - inf else 0.25
-      pos[i] := $Some ($Vec3 { x: x0, y: f, z: f * 0.25 })
-      vel[i] := $Some ($Vec3 { x: vx0, y: 0.5, z: 0.125 })
+      pos[i] := $Just ($Vec3 { x: x0, y: f, z: f * 0.25 })
+      vel[i] := $Just ($Vec3 { x: vx0, y: 0.5, z: 0.125 })
   for _ in 0 .. steps:
     if pos.length < n or vel.length < n:
       break
     for i in 0 .. n:
-      if let $Some ($Vec3 { x, y, z }) = pos[i]:
-        if let $Some ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
-          pos[i] := $Some ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
+      if let $Just ($Vec3 { x, y, z }) = pos[i]:
+        if let $Just ($Vec3 { x: vx, y: vy, z: vz }) = vel[i]:
+          pos[i] := $Just ($Vec3 { x: x + vx, y: y + vy, z: z + vz })
   let out = @array.fill (n * 4) 0
   if pos.length < n:
     return out
@@ -67,7 +67,7 @@ io maybe_vec3_deferred_nan (packed: U32): #[U32] =>
     let base = i * 4
     if base < out.length and 4 <= out.length - base:
       case pos[i] of
-        $Some ($Vec3 { x, y, z }) =>
+        $Just ($Vec3 { x, y, z }) =>
           out[base] := 1
           out[base + 1] := f32_bits x
           out[base + 2] := f32_bits y
@@ -155,11 +155,11 @@ io tag_skip_and_change (n: U32): #[U32] =>
     return #[]
   for i in 0 .. n:
     let f = U32.to_f32 (i + 1)
-    pool[i] := $Some ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
+    pool[i] := $Just ($Vec3 { x: f, y: f * 2.0, z: f * 3.0 })
   for i in 0 .. n:
-    if let $Some ($Vec3 { x, y, z }) = pool[i]:
+    if let $Just ($Vec3 { x, y, z }) = pool[i]:
       if (i % 2) == 0:
-        pool[i] := $Some ($Vec3 { x: x + 10.0, y: y + 20.0, z: z + 30.0 })
+        pool[i] := $Just ($Vec3 { x: x + 10.0, y: y + 20.0, z: z + 30.0 })
       else:
         pool[i] := $Nothing
   let out = @array.fill n 0
@@ -167,7 +167,7 @@ io tag_skip_and_change (n: U32): #[U32] =>
     return out
   for i in 0 .. n:
     case pool[i] of
-      $Some ($Vec3 { x, y, z }) =>
+      $Just ($Vec3 { x, y, z }) =>
         out[i] := F32.to_u32 (x + y + z)
       $Nothing =>
         out[i] := 999999

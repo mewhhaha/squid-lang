@@ -194,8 +194,8 @@ io test_packing (n: U32): #[U32] =>
   for i in 0 .. n:
     mbools := @storage.push self (case @u32.rem i 3 of
       0 => $Nothing
-      1 => $Some false
-      _ => $Some true)
+      1 => $Just false
+      _ => $Just true)
     recs := @storage.push self { flag1: (i & 1) == 0, id: i * 3, kind: kinds[i], flag2: @u32.rem i 3 == 0, byte: U32.to_u8 (i & 255), score: U32.to_f32 i * 0.5 }
     ssums := @storage.push self (case @u32.rem i 3 of
       0 => $Empty
@@ -213,8 +213,8 @@ io test_packing (n: U32): #[U32] =>
   for mb in mbools:
     mbsum := self + (case mb of
       $Nothing => 1
-      $Some false => 2
-      $Some true => 5)
+      $Just false => 2
+      $Just true => 5)
   let rsum: U32 = 0
   for r in recs:
     rsum := self + r.id + kind_val r.kind + U8.to_u32 r.byte + (if r.flag1 then 7 else 0) + (if r.flag2 then 11 else 0) + F32.to_u32 (r.score * 2.0)
@@ -345,7 +345,7 @@ const STATIC_SHAPE: ShapeKind = $Heightfield ($TerrainLike {
   heights: #[7.0, 9.0],
 })
 
-const STATIC_MAYBE: Maybe Collider = $Some ($Collider {
+const STATIC_MAYBE: Maybe Collider = $Just ($Collider {
   shape: STATIC_SHAPE,
   sx: 2.0, sy: 2.0, sz: 2.0,
   radius: 1.0, height: 1.0,
@@ -404,13 +404,13 @@ func mk_static_like (): ShapeKind =>
 func op_init (seed: U32): OutlineProcState =>
   let kinds: #[ShapeKind] = #[$Box, mk_static_like ()]
   let mixed: #[MixedProc] = #[$PSmall seed, $PBig (mk_big seed)]
-  let active: Maybe Collider = if seed == 0 then $Nothing else $Some (mk_terrain_col seed)
+  let active: Maybe Collider = if seed == 0 then $Nothing else $Just (mk_terrain_col seed)
   return $OutlineProcState { active, kinds, mixed }
 
 func col_score (mc: Maybe Collider): U32 =>
   case mc of
     $Nothing => 1
-    $Some c =>
+    $Just c =>
       c.layer + (if c.trigger then 10 else 0) + F32.to_u32 c.sx + (case c.shape of
         $Box => 2
         $Heightfield t => t.cols + F32.to_u32 (t.heights.at 1)
@@ -420,7 +420,7 @@ func op_step (st: own OutlineProcState) -> (cmd: U32): (OutlineProcState, #[U32]
   let spec = fork st:
     st.kinds := @storage.push self $Sphere
     return st.kinds.length
-  let next_active: Maybe Collider = if cmd == 0 then $Nothing else $Some (mk_terrain_col cmd)
+  let next_active: Maybe Collider = if cmd == 0 then $Nothing else $Just (mk_terrain_col cmd)
   st.active := next_active
   st.kinds := @storage.push self (if (cmd & 1) == 0 then $Box else mk_static_like ())
   st.mixed := @storage.push self ($PPacked ((cmd & 1) == 0, cmd > 2))
@@ -454,7 +454,7 @@ io test_static_and_outline (n: U32): #[U32] =>
       3 => $Brush
       _ => mk_static_like ()
     kinds := @storage.push self k
-    let mc: Maybe Collider = if @u32.rem i 4 == 0 then $Nothing else $Some (mk_box_col i)
+    let mc: Maybe Collider = if @u32.rem i 4 == 0 then $Nothing else $Just (mk_box_col i)
     sources := @storage.push self ($Source { id: i, px: U32.to_f32 i, py: 0.0, pz: 0.0, collider: mc })
   let ksum: U32 = 0
   for i in 0 .. kinds.length:

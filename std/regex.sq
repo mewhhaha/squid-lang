@@ -1105,7 +1105,7 @@ func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32)
         let cand = i + lane
         let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay cand else match_at_nfa re hay cand
         if end != NO_STATE:
-          return $Some (cand, end)
+          return $Just (cand, end)
     i := self + 16
 
   for ever:
@@ -1113,7 +1113,7 @@ func find_two_quads (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32)
       return $Nothing
     let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay i else match_at_nfa re hay i
     if end != NO_STATE:
-      return $Some (i, end)
+      return $Just (i, end)
     i := self + 1
 
 func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
@@ -1151,7 +1151,7 @@ func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) 
         let cand = i + lane
         let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay cand else match_at_nfa re hay cand
         if end != NO_STATE:
-          return $Some (cand, end)
+          return $Just (cand, end)
     i := self + 16
 
   for ever:
@@ -1159,7 +1159,7 @@ func find_byte_off (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) 
       return $Nothing
     let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay i else match_at_nfa re hay i
     if end != NO_STATE:
-      return $Some (i, end)
+      return $Just (i, end)
     i := self + 1
 
 // --- Public matching, counting, and replacement API ---
@@ -1179,12 +1179,12 @@ pub func find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) =>
       return $Nothing
     let end = if has_dfa then match_at_dfa dfa_trans dfa_accept hay i else match_at_nfa re hay i
     if end != NO_STATE:
-      return $Some (i, end)
+      return $Just (i, end)
     i := self + 1
 
 pub func is_match (re: Regex) -> (hay: #[U8]): Bool =>
   case find re hay 0 of
-    $Some _ => true
+    $Just _ => true
     $Nothing => false
 
 pub func is_match_text (re: Regex) -> (hay: Text): Bool => is_match re (bytes.from_text hay)
@@ -1199,7 +1199,7 @@ pub func find_all (re: Regex) -> (hay: #[U8]): #[(U32, U32)] =>
     case find re hay pos of
       $Nothing =>
         return out
-      $Some (s, e) =>
+      $Just (s, e) =>
         out := self.push (s, e)
         pos := if e > s then e else s + 1
 
@@ -1213,7 +1213,7 @@ pub func count (re: Regex) -> (hay: #[U8]): U32 =>
     case find re hay pos of
       $Nothing =>
         return total
-      $Some (s, e) =>
+      $Just (s, e) =>
         total := self + 1
         pos := if e > s then e else s + 1
 
@@ -1233,7 +1233,7 @@ pub func replace_all_into (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]) ->
     case find re hay pos of
       $Nothing =>
         ()
-      $Some (s, e) =>
+      $Just (s, e) =>
         ms := s
         me := e
         matched := true
@@ -1261,5 +1261,5 @@ pub func replace_all (re: Regex) -> (replacement: #[U8]) -> (hay: #[U8]): #[U8] 
 pub func replace_all_text (re: Regex) -> (replacement: Text) -> (hay: Text): Text =>
   let res = replace_all re (bytes.from_text replacement) (bytes.from_text hay)
   return case bytes.to_text res of
-    $Some t => t.copy
+    $Just t => t.copy
     $Nothing => ""

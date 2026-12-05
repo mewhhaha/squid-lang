@@ -566,26 +566,26 @@ const Vec2.LaneEncode: LaneEncode Vec2 = { to_lanes: func x => #[x.x, x.y] }
 func read_f32 (xs: #[F32]) -> (at: U32): Maybe (F32, U32) =>
   if at >= xs.length:
     return $Nothing
-  return $Some (xs[at], at + 1)
+  return $Just (xs[at], at + 1)
 
 func read_u32 (xs: #[F32]) -> (at: U32): Maybe (U32, U32) =>
-  let $Some (lane, next) = read_f32 xs at else:
+  let $Just (lane, next) = read_f32 xs at else:
     return $Nothing
-  return $Some (@f32.to_u32 lane, next)
+  return $Just (@f32.to_u32 lane, next)
 
 func read_bool (xs: #[F32]) -> (at: U32): Maybe (Bool, U32) =>
-  let $Some (lane, next) = read_f32 xs at else:
+  let $Just (lane, next) = read_f32 xs at else:
     return $Nothing
   if lane != 0.0 and lane != 1.0:
     return $Nothing
-  return $Some (lane == 1.0, next)
+  return $Just (lane == 1.0, next)
 
 func read_vec2 (xs: #[F32]) -> (at: U32): Maybe (Vec2, U32) =>
-  let $Some (x, next) = read_f32 xs at else:
+  let $Just (x, next) = read_f32 xs at else:
     return $Nothing
-  let $Some (y, end) = read_f32 xs next else:
+  let $Just (y, end) = read_f32 xs next else:
     return $Nothing
-  return $Some ($Vec2 { x, y }, end)
+  return $Just ($Vec2 { x, y }, end)
 
 const F32.LaneDecode: LaneDecode F32 = { from_lanes: read_f32 }
 const U32.LaneDecode: LaneDecode U32 = { from_lanes: read_u32 }
@@ -610,13 +610,13 @@ func decode (values: #[F32]): Maybe t =>
       #else:
         break Default.default ()
     #else:
-      let $Some (v, next) = LaneDecode.from_lanes values at else:
+      let $Just (v, next) = LaneDecode.from_lanes values at else:
         return $Nothing
       at := next
       break v
   if at != values.length:
     return $Nothing
-  return $Some built
+  return $Just built
 
 type WithFallback is data = $WithFallback { @[$Skip] cached: U32 }
 type Wrapped a is data = $Wrapped { item: a }
@@ -626,20 +626,20 @@ io main (): Bool =>
   let p = $Packet { ratio: 2.5, flag: true, id: 9, position: $Vec2 { x: 7.0, y: 8.0 }, revision: 1 }
   let lanes = encode p
   let result: Maybe Packet = decode lanes
-  let $Some restored = result else:
+  let $Just restored = result else:
     return false
   let raw: Row = { alpha: 12, beta: 4.0, flag: false }
   let decoded: Maybe Row = decode (encode raw)
-  let $Some structural = decoded else:
+  let $Just structural = decoded else:
     return false
   let short: Maybe Packet = decode #[2.5, 1.0, 9.0, 7.0]
   let invalid: Maybe Packet = decode #[2.5, 2.0, 9.0, 7.0, 8.0]
   let extra: Maybe Packet = decode #[2.5, 1.0, 9.0, 7.0, 8.0, 0.0]
   let generic: Maybe (Wrapped U32) = decode #[18.0]
-  let $Some wrapped = generic else:
+  let $Just wrapped = generic else:
     return false
   let fallback: Maybe WithFallback = decode #[]
-  let $Some cached = fallback else:
+  let $Just cached = fallback else:
     return false
   let $Nothing = short else:
     return false

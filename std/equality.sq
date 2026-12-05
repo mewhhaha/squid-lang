@@ -42,7 +42,7 @@ pub const Array.Eq: Eq #[a] where { Eq a } = {
 func equal_maybe (left: Maybe a) -> (right: Maybe a): Bool where { Eq a } =>
   case left, right of
     $Nothing, $Nothing => true
-    $Some a, $Some b => Eq.eq a b
+    $Just a, $Just b => Eq.eq a b
     _, _ => false
 
 pub const Maybe.Eq: Eq (Maybe a) where { Eq a } = { eq: equal_maybe }

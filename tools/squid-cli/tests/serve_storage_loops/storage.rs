@@ -513,14 +513,14 @@ const rows = func (pool: Array (Maybe a)): &[Maybe a] => return &pool[0..pool.le
 const NOMINAL: &str = r###"import * as shapes from "./shapes"
 const shifted = func access -> tag => return do:
   let poses = shapes.rows access.pool
-  let $Some pose = poses.at 0 else:
+  let $Just pose = poses.at 0 else:
     return (tag, shapes.vector 0.0)
   return (tag, pose.position + shapes.vector 1.0)
 const shifted_pool = func (pool: Array (Maybe shapes.Pose)) -> tag => return shifted {pool} tag
 io const answer = func (input: F32) => return do:
-  let pool: Array (Maybe shapes.Pose) = #[$Some $shapes.Pose {position: shapes.vector input}]
+  let pool: Array (Maybe shapes.Pose) = #[$Just $shapes.Pose {position: shapes.vector input}]
   let (integer, first) = shifted_pool pool 7
-  pool[0] := $Some $shapes.Pose {position: shapes.vector (input + 10.0)}
+  pool[0] := $Just $shapes.Pose {position: shapes.vector (input + 10.0)}
   let (floating, second) = shifted_pool pool input
   return #[U32.to_f32 integer, first.x, floating, second.x]
 type Payload a is data = $Payload {left: a, right: a}
@@ -528,7 +528,7 @@ const swap = func (value: Payload a): Payload a => return $Payload {right: value
 const roundtrip = func value => return swap (swap value)
 const sum = func (value: Payload a) => return value.left + value.right
 const selected = func (value: Maybe (Payload a)) -> (fallback: Payload a): Payload a => return case value of
-  $Some payload => roundtrip payload
+  $Just payload => roundtrip payload
   $Nothing => roundtrip fallback
 type Token a is data = $Token Unit
 const carry = func (token: Token a): Token a => return token
@@ -537,18 +537,18 @@ const integer_token = func (token: Token U32) -> (value: U32): U32 => return @u3
 const floating_token = func (token: Token F32) -> (value: U32): U32 => return @u32.add value 2
 io const integers = func (input: U32) => return do:
   let live: Array U32 = #[input]
-  let first = selected ($Some ($Payload {right: 3, left: live[0]})) ($Payload {left: 99, right: 99})
+  let first = selected ($Just ($Payload {right: 3, left: live[0]})) ($Payload {left: 99, right: 99})
   let second = selected $Nothing ($Payload {right: live[0], left: 7})
-  let third = selected ($Some ($Payload {left: @u32.add live[0] 11, right: 13})) first
+  let third = selected ($Just ($Payload {left: @u32.add live[0] 11, right: 13})) first
   let integer: Token U32 = $Token ()
   let floating: Token F32 = $Token ()
   return #[first.left, first.right, second.left, second.right, sum first, sum second,
     sum third, integer_token (carried integer) live[0], floating_token (carried floating) live[0]]
 io const floats = func (input: F32) => return do:
   let live: Array F32 = #[input]
-  let first = selected ($Some ($Payload {left: live[0], right: 2.5})) ($Payload {right: 99.0, left: 99.0})
+  let first = selected ($Just ($Payload {left: live[0], right: 2.5})) ($Payload {right: 99.0, left: 99.0})
   let second = selected $Nothing ($Payload {right: live[0], left: 7.25})
-  let third = selected ($Some ($Payload {right: 1.5, left: live[0]})) first
+  let third = selected ($Just ($Payload {right: 1.5, left: live[0]})) first
   return #[first.left, second.right, third.left, first.right, second.left, sum first, sum second, sum third]
 "###;
 

@@ -17,7 +17,7 @@ func Vec2.scaled value -> factor =>
 
 // Deferred work is an ordinary Unit callback. Booleans short-circuit directly.
 func unwrap_or_else candidate -> fallback => case candidate of
-  $Some value => value
+  $Just value => value
   $Nothing => fallback ()
 
 io short_circuit () =>
@@ -26,7 +26,7 @@ io short_circuit () =>
 
 io lazy_fallback () =>
   let empty: #[U32] = #[]
-  return unwrap_or_else ($Some 42) (func () => empty.at 0)
+  return unwrap_or_else ($Just 42) (func () => empty.at 0)
 
 io factorial (value: U32): U32 =>
   if value <= 1:
@@ -34,12 +34,12 @@ io factorial (value: U32): U32 =>
   return value * factorial (value - 1)
 
 func choose first -> enabled -> fallback => case first, enabled, fallback of
-  $Some value, true, _ => value
-  _, _, $Some value => value
+  $Just value, true, _ => value
+  _, _, $Just value => value
   _, _, _ => 0
 
 func double_or_zero candidate =>
-  let $Some value = candidate else:
+  let $Just value = candidate else:
     return 0
   return value * 2
 
@@ -51,7 +51,7 @@ func react event -> ticks => case event of
 
 io const operator_example = 1 + 2 * 3
 io recursive_example (value: U32) => factorial value
-io matching_example () => choose $Nothing false ($Some (double_or_zero ($Some 21)))
+io matching_example () => choose $Nothing false ($Just (double_or_zero ($Just 21)))
 io event_example () => react ($Tick 2) 40
 
 io vector_example () =>

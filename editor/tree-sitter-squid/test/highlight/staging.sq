@@ -1,4 +1,4 @@
-const selected = $Some 42
+const selected = $Just 42
 //               ^ punctuation.special
 //                ^^^^ constructor
 const answer = #run 21 + 21
