@@ -83,6 +83,13 @@ recursive fn withHandlerTargets(self_:Collector&,expr:u32,depth:i64)->Error {
  return squid_error::Error.none;
 }
 recursive fn comptimeScope(self_:Collector&,node:squid_parse_ast::Node,depth:i64)->Error {
+ let mode=self_.tree.extra.items[node.c+1];
+ if mode==4 {
+  let e1=self_.expressionTargets(node.b,depth+1);
+  if e1!=squid_error::Error.none {return e1;}
+  let e2=self_.expressionTargets(self_.tree.extra.items[node.c+2],depth+1);
+  if e2!=squid_error::Error.none {return e2;}
+ }
  let mark=self_.trail.items.len;
  var error=self_.shadow(node.a);
  if error==squid_error::Error.none {error=self_.suite(self_.tree.extra.items[node.c],depth+1);}

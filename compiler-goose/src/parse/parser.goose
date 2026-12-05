@@ -2203,6 +2203,14 @@ recursive fn trailing_comptime_else(p: Parser&,source: const u8[:],tokens: const
 recursive fn comptime_for(p: Parser&,source: const u8[:],tokens: const Token[:],builder: bool) -> Id {
  let start=advance(p,source,tokens).start; expect(p,source,tokens,t_kw_for);
  let name=lower_identifier(p,source,tokens); expect(p,source,tokens,t_kw_in);
+ if !builder && !(at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#") {
+  let range_start=expression(p,source,tokens);
+  expect(p,source,tokens,t_dot_dot);
+  let range_end=expression(p,source,tokens);
+  expect(p,source,tokens,t_colon);
+  let body=suite(p,source,tokens);
+  return add(p,source,tokens,a_comptime_for,name,range_start,extra(p,source,tokens,[body,4,range_end]),start);
+ }
  if !(at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#") { return fail(p,source,tokens,c_expected_token); }
  advance(p,source,tokens);
  var mode: u32=0;

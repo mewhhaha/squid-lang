@@ -1548,6 +1548,10 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         comptime_for => {
             let mode = m.extra[n.c + 2];
             if mode >= 2 { fnvByte(ctx.h, mode as u8); }
+            if mode == 4 {
+                hashNode(ctx, shared, units, m, m.extra[n.c + 3], depth + 1);
+                hashNode(ctx, shared, units, m, m.extra[n.c + 4], depth + 1);
+            }
             hashNode(ctx, shared, units, m, n.b, depth + 1);
         },
         comptime_meta => {

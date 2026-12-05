@@ -84,7 +84,13 @@ fn scanNode(self_: Capture&, id: u32) {
     match n.tag {
         fork_, trace => { self_.node(n.a); },
         with_handle => { self_.nodes(m.children(id)); self_.node(n.a); },
-        comptime_for => { self_.node(n.b); },
+        comptime_for => {
+            if self_.module.extra[n.c + 2] == 4 {
+                self_.node(self_.module.extra[n.c + 3]);
+                self_.node(self_.module.extra[n.c + 4]);
+            }
+            self_.node(n.b);
+        },
         comptime_if => { self_.node(n.c); self_.node(n.b); self_.node(n.a); },
         comptime_meta => { if n.c == 0 { self_.node(n.a); } else if n.c == 8 || n.c == 9 { self_.node(n.b); } },
         spark => { let metadata = m.sparkInfo(id); self_.node(metadata.body); self_.pattern(metadata.pattern); let edims = m.sparkExtraDimCount(id); for dim in 0..edims { self_.pattern(m.sparkExtraDimPattern(id, dim)); self_.node(m.sparkExtraDimEnd(id, dim)); self_.node(m.sparkExtraDimStart(id, dim)); } self_.node(metadata.combine); self_.node(metadata.init); self_.node(metadata.end); self_.node(metadata.source); },

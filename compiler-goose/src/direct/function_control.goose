@@ -2757,9 +2757,59 @@ recursive fn comptimeForNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if !present { return neverVal(), g.fail(m, id, "#for carry without an incoming value"); }
         g.s.vals[current.start + at] = value;
     }
+    if mode == 4 {
+        let start_node = m.extra[n.c + 3];
+        let end_node = m.extra[n.c + 4];
+        var s = Stage {..};
+        let sv = evaluateStage(g, f, s, m, start_node, 0, 0);
+        var failed = stageFailureText(s);
+        var ev = StageValue {};
+        if failed.len == 0 {
+            ev = evaluateStage(g, f, s, m, end_node, 0, 0);
+            failed = stageFailureText(s);
+        }
+        squid_support_pooled_buffer::deinit(s.functions, stage_function_runs);
+        squid_support_pooled_buffer::deinit(s.parts, part_runs);
+        squid_support_pooled_buffer::deinit(s.aggregates, aggregate_runs);
+        squid_support_pooled_buffer::deinit(s.bindings, binding_runs);
+        if failed.len != 0 { return neverVal(), g.fail(m, id, failed); }
+        if sv.ty != squid_check_types::u32_type || ev.ty != squid_check_types::u32_type {
+            return neverVal(), g.fail(m, id, "#for range bounds must evaluate to U32 constants");
+        }
+        var count: u32 = 0;
+        if ev.bits > sv.bits { count = ev.bits - sv.bits; }
+        if count > 256 {
+            return neverVal(), g.fail(m, id, "#for range exceeds compile-time unroll limit of 256");
+        }
+        f.loop_depth += 1;
+        for step in 0..(count as i64) {
+            let iv = sv.bits + (step as u32);
+            let iv_loc = constLocal(g, f, iv);
+            recordConstU32(f, iv_loc, iv);
+            bindPut(g, f, n.a, valOf1(g, squid_direct_types::u32_, iv_loc));
+            for carry, at in carries { bindPut(g, f, carry.iteration, g.s.vals[current.start + at]); }
+            if f.comptime_len >= 16 { f.loop_depth -= 1; return neverVal(), g.fail(m, id, "#for nesting limit exceeded"); }
+            f.comptime_frames[f.comptime_len] = ComptimeFrame {
+                binder: n.a, is_range: true, index: iv, serial: f.serial,
+            };
+            f.comptime_len += 1;
+            let iter_val, ierr = stmt(g, f, n.b);
+            f.comptime_len -= 1;
+            if ierr != squid_direct_types::Error.none { f.loop_depth -= 1; return iter_val, ierr; }
+            if iter_val.ty == squid_direct_types::never { f.loop_depth -= 1; return neverVal(), squid_direct_types::Error.none; }
+            for carry, at in carries {
+                let bv, ok, berr = readBindingVal(g, f, carry.backedge, id);
+                if berr != squid_direct_types::Error.none { f.loop_depth -= 1; return neverVal(), berr; }
+                if ok { g.s.vals[current.start + at] = bv; }
+            }
+        }
+        f.loop_depth -= 1;
+        for carry, at in carries { bindPut(g, f, carry.outgoing, g.s.vals[current.start + at]); }
+        return unitVal(), squid_direct_types::Error.none;
+    }
     var proj_vars: u32[64] = [0; 64];
     var proj_var_len: i64 = 0;
-    let builder = mode >= 2;
+    let builder = mode == 2 || mode == 3;
     let tuple_builder = mode == 3;
     if mode != 1 {
         if builder && !tuple_builder && m.types.node(m.typeOf(n.b)).tag == squid_check_types::Tag.variable {
@@ -6604,6 +6654,20 @@ recursive fn noStorageResizeKnown(
             return noStorageResizeKnown(g, f, m, linfo.first, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
                 noStorageResizeKnown(g, f, m, linfo.end, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
                 noStorageResizeKnown(g, f, m, linfo.body, left, kc_depth, cap_bs, cap_kcs, cap_len);
+        },
+        comptime_for => {
+            if m.extra[n.c + 2] == 4 {
+                if !noStorageResizeKnown(g, f, m, m.extra[n.c + 3], left, kc_depth, cap_bs, cap_kcs, cap_len) ||
+                    !noStorageResizeKnown(g, f, m, m.extra[n.c + 4], left, kc_depth, cap_bs, cap_kcs, cap_len) {
+                    return false;
+                }
+            }
+            return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len);
+        },
+        comptime_if => {
+            return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
+                noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
+                noStorageResizeKnown(g, f, m, n.c, left, kc_depth, cap_bs, cap_kcs, cap_len);
         },
         pattern_bind => {
             return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len) &&

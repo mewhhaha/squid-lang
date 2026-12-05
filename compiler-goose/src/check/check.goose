@@ -1635,7 +1635,7 @@ recursive fn collectAnnotationNames(self_:Engine&,id:u32,depth:i64)->squid_error
     squid_parse_ast::tag_block,squid_parse_ast::tag_region_expr=>{if !self_.annotationChildTrivial(node.c) {let err=self_.collectAnnotationNames(node.c,depth+1);if err!=squid_error::Error.none {return err;}}let syntax_source_5=id;let syntax_count_5=self_.tree.children(syntax_source_5).len;for syntax_index_5 in 0..syntax_count_5 {let child=self_.tree.children(syntax_source_5)[syntax_index_5];if !self_.annotationChildTrivial(child) {let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}}},
     squid_parse_ast::tag_fork_expr=>{let err=self_.collectAnnotationNames(node.c,depth+1);if err!=squid_error::Error.none {return err;}},
     squid_parse_ast::tag_handler_stmt=>{let err=self_.collectAnnotationNames(node.b,depth+1);if err!=squid_error::Error.none {return err;}return self_.collectAnnotationNames(node.c,depth+1);},
-    squid_parse_ast::tag_comptime_for=>{let err=self_.collectAnnotationNames(node.b,depth+1);if err!=squid_error::Error.none {return err;}return self_.collectAnnotationNames(self_.tree.extra.items[node.c],depth+1);},
+    squid_parse_ast::tag_comptime_for=>{let err=self_.collectAnnotationNames(node.b,depth+1);if err!=squid_error::Error.none {return err;}if self_.tree.extra.items[node.c+1]==4 {let e2=self_.collectAnnotationNames(self_.tree.extra.items[node.c+2],depth+1);if e2!=squid_error::Error.none {return e2;}}return self_.collectAnnotationNames(self_.tree.extra.items[node.c],depth+1);},
     squid_parse_ast::tag_comptime_if=>{for child in [node.a,node.b,node.c] {let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},
     squid_parse_ast::tag_comptime_project=>{return self_.collectAnnotationNames(node.a,depth+1);},
     squid_parse_ast::tag_infix_chain=>{let err=self_.collectAnnotationNames(node.a,depth+1);if err!=squid_error::Error.none {return err;}let syntax_source_6=squid_parse_ast::List{node.b,node.c, ..};let syntax_count_6=self_.tree.list(syntax_source_6).len;for syntax_index_6 in 0..syntax_count_6 {let child=self_.tree.list(syntax_source_6)[syntax_index_6];let err=self_.collectAnnotationNames(child,depth+1);if err!=squid_error::Error.none {return err;}}},
@@ -10205,6 +10205,7 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,squid_error::Error
  let node=self_.tree.node(id);
  let body=self_.tree.extra.items[node.c];
  let mode=self_.tree.extra.items[node.c+1];
+ let is_builder=mode==2 || mode==3;
  var field_var:u32=0;
  var input_var:u32=0;
  if mode==3 {
@@ -10213,7 +10214,7 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,squid_error::Error
   input_var=fresh;
   recordComptimeFieldVar(self_,input_var);
  }
- if mode>=2 {
+ if is_builder {
   if !self_.function_exit_allowed {
    let err=self_.diagnostic(Code.unsupported,id);
    return Flow{..},err;
@@ -10222,10 +10223,24 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,squid_error::Error
   if err!=squid_error::Error.none {return Flow{..},err;}
   field_var=fv;
  }
- let target_ty,terr=self_.annotation(node.b);
- if terr!=squid_error::Error.none { return Flow{..},terr; }
- let oerr=self_.checkOpaqueNominal(target_ty,node.b);
- if oerr!=squid_error::Error.none { return Flow{..},oerr; }
+ var target_ty:u32=squid_check_types::u32_type;
+ if mode==4 {
+  let range_end=self_.tree.extra.items[node.c+2];
+  let sty,serr=self_.expression(node.b);
+  if serr!=squid_error::Error.none { return Flow{..},serr; }
+  let scerr=self_.constrain(sty,squid_check_types::u32_type,node.b);
+  if scerr!=squid_error::Error.none { return Flow{..},scerr; }
+  let ety,eerr=self_.expression(range_end);
+  if eerr!=squid_error::Error.none { return Flow{..},eerr; }
+  let ecerr=self_.constrain(ety,squid_check_types::u32_type,range_end);
+  if ecerr!=squid_error::Error.none { return Flow{..},ecerr; }
+ } else {
+  let tty,terr=self_.annotation(node.b);
+  if terr!=squid_error::Error.none { return Flow{..},terr; }
+  let oerr=self_.checkOpaqueNominal(tty,node.b);
+  if oerr!=squid_error::Error.none { return Flow{..},oerr; }
+  target_ty=tty;
+ }
  let binder_b,berr=self_.addBinding(Binding{name:node.a,declaration:id,owner:self_.owner,kind:squid_reuse_principal_interface::Kind.local,ty:target_ty,scheme:squid_check_types::Scheme{root:target_ty, ..}, ..});
  if berr!=squid_error::Error.none { return Flow{..},berr; }
  self_.resolved[id]=binder_b;
@@ -10244,25 +10259,29 @@ recursive fn comptimeForStatement(self_:Engine&,id:u32)->Flow,squid_error::Error
  let saved_b=comptime_binder_len;
  let saved_owner=self_.owner;
  let saved_target=self_.return_target;
- var binder=ComptimeBinder{name:node.a,binding:binder_b,target_ty:target_ty,is_variants:mode==1, ..};
- if mode>=2 {
-  binder.builder=LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items, ..};
-  recordComptimeFieldVar(self_,field_var);
-  self_.owner=id;
-  self_.return_target=field_var;
- }
- if comptime_binder_len<32 {
-  comptime_binders[comptime_binder_len]=binder;
-  comptime_input_types[comptime_binder_len]=input_var;
-  comptime_binder_depth[comptime_binder_len]=comptime_lambda_depth;
-  comptime_binder_len+=1;
+ if mode==4 {
+  self_.env.push(Entry{node.a,binder_b, ..});
+ } else {
+  var binder=ComptimeBinder{name:node.a,binding:binder_b,target_ty:target_ty,is_variants:mode==1, ..};
+  if is_builder {
+   binder.builder=LoopFrame{node:id,carries:work.carries.items,iterations:work.iterations.items, ..};
+   recordComptimeFieldVar(self_,field_var);
+   self_.owner=id;
+   self_.return_target=field_var;
+  }
+  if comptime_binder_len<32 {
+   comptime_binders[comptime_binder_len]=binder;
+   comptime_input_types[comptime_binder_len]=input_var;
+   comptime_binder_depth[comptime_binder_len]=comptime_lambda_depth;
+   comptime_binder_len+=1;
+  }
  }
  let flow,ferr=self_.suite(body);
  comptime_binder_len=saved_b;
  self_.owner=saved_owner;
  self_.return_target=saved_target;
  if ferr!=squid_error::Error.none { self_.env.clear(); self_.env.append(work.base); work.deinit(); return Flow{..},ferr; }
- if mode>=2 {
+ if is_builder {
   if !flow.exits {
    let err=self_.constrain(field_var,squid_check_types::unit,id);
    if err!=squid_error::Error.none {self_.env.clear();self_.env.append(work.base);work.deinit();return Flow{..},err;}

@@ -1860,7 +1860,11 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     let tag = n.tag;
     if tag == squid_check_core::Tag.fork_ { out.push(n.a); return; }
     if tag == squid_check_core::Tag.with_handle { out.append(m.children(id)); out.push(n.a); return; }
-    if tag == squid_check_core::Tag.comptime_for { out.push(n.b); return; }
+    if tag == squid_check_core::Tag.comptime_for {
+        if m.extra[n.c + 2] == 4 { out.append([m.extra[n.c + 3], m.extra[n.c + 4]]); }
+        out.push(n.b);
+        return;
+    }
     if tag == squid_check_core::Tag.comptime_if { out.append([n.a, n.b, n.c]); return; }
     if tag == squid_check_core::Tag.comptime_meta { if n.c == 0 { out.push(n.a); } else if n.c == 8 || n.c == 9 { out.push(n.b); } return; }
     if tag == squid_check_core::Tag.staging || tag == squid_check_core::Tag.scalar || tag == squid_check_core::Tag.associated || tag == squid_check_core::Tag.logical || tag == squid_check_core::Tag.type_same || tag == squid_check_core::Tag.apply || tag == squid_check_core::Tag.effect_provider || tag == squid_check_core::Tag.handle { out.append([n.a, n.b]); return; }
@@ -4845,6 +4849,10 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 
 recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let n = m.node(id);
+    if m.extra[n.c + 2] == 4 {
+        let _ = visit(self_, m, m.extra[n.c + 3]);
+        let _ = visit(self_, m, m.extra[n.c + 4]);
+    }
     let cstart = m.extra[n.c];
     let clen = m.extra[n.c + 1];
     let carries = m.loop_carries[cstart..cstart + clen];

@@ -1,0 +1,67 @@
+import * as test from "std/test"
+
+const UNROLL_N = 6u32
+
+func pack_le8 (xs: &[U8]): U64 =>
+  if xs.length < 8:
+    return 0u64
+  let word = 0u64
+  #for i in 0..8:
+    word := self | (xs[i].to_u64 << (i * 8).to_u64)
+  return word
+
+func triangular_sum (): U32 =>
+  let acc = 0u32
+  #for i in 0..5:
+    #for j in 0..i:
+      acc := self + i * 10 + j
+  return acc
+
+func comptime_if_inside_for (): U32 =>
+  let total = 0u32
+  #for i in 0..UNROLL_N:
+    #if i == 0u32:
+      total := self + 100
+    #else:
+      #if (i & 1u32) == 0u32:
+        total := self + i * 10
+      #else:
+        total := self + i
+  return total
+
+func early_exit_in_for (needle: U32): U32 =>
+  #for i in 0..8:
+    if i == needle:
+      return i * 100 + 7
+  return 999
+
+func staged_mask (): U32 =>
+  let m = 0u32
+  #for i in 0..8:
+    #if (i & 1u32) == 0u32:
+      m := self | (1u32 << i)
+  return m
+
+const STAGED_EVEN_MASK: U32 = #run (staged_mask ())
+
+@[test.suite]
+test "comptime #for integer ranges unroll with carries, proofs, nesting, and #run":
+  let raw = #[0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xabu8, 0xcdu8, 0xefu8]
+  use test.eq "pack_le8 proven indexing" 0xefcd_ab89_6745_2301u64 (pack_le8 (&raw[0..8]))
+  // i=1:(10), i=2:(20+21=41), i=3:(30+31+32=93), i=4:(40+41+42+43=166) -> 310
+  use test.eq "nested triangular #for" 310u32 (triangular_sum ())
+  // i=0:100, i=1:1, i=2:20, i=3:3, i=4:40, i=5:5 -> 169
+  use test.eq "#if inside #for with const bound" 169u32 (comptime_if_inside_for ())
+  use test.eq "early return hit" 307u32 (early_exit_in_for 3)
+  use test.eq "early return miss" 999u32 (early_exit_in_for 12)
+
+  // Empty and inverted ranges preserve carries
+  let kept = 42u32
+  #for i in 5..5:
+    kept := self + i
+  #for i in 5..2:
+    kept := self + i
+  use test.eq "empty/inverted #for" 42u32 kept
+
+  // #for inside #run
+  use test.eq "#run with #for and #if" 0x55u32 STAGED_EVEN_MASK

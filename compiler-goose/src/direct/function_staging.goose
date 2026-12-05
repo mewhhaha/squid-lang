@@ -1063,6 +1063,10 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 if target.unit == m.unit {
                     let value, found = stageBinding(s, frame, target.binding);
                     if found { return value; }
+                    let fidx = findComptimeFrame(f, target.binding);
+                    if fidx >= 0 && f.comptime_frames[fidx].is_range {
+                        return StageValue { f.comptime_frames[fidx].index, squid_check_types::u32_type, 0 };
+                    }
                 }
                 return stopStage(s, "#run depends on a runtime binding");
             }
@@ -1646,7 +1650,55 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             squid_support_pooled_buffer::push(s.aggregates, StageAggregate {squid_check_core::Tag.array, parts_start, src_agg.len, 0, 0, 0}, aggregate_runs);
             return StageValue {index, stage_aggregate, 0};
         },
-        fork_, with_handle, comptime_for, flat_op => { return stopStage(s, "#run does not support this construct"); },
+        comptime_for => {
+            let mode = m.extra[n.c + 2];
+            if mode != 4 { return stopStage(s, "#run only supports integer-range #for"); }
+            let cstart = m.extra[n.c];
+            let clen = m.extra[n.c + 1];
+            let carries = m.loop_carries[cstart..cstart + clen];
+            let sv = evaluateStage(g, f, s, m, m.extra[n.c + 3], frame, depth + 1);
+            if s.failure.len != 0 || sv.returning_to != 0 { return sv; }
+            let ev = evaluateStage(g, f, s, m, m.extra[n.c + 4], frame, depth + 1);
+            if s.failure.len != 0 || ev.returning_to != 0 { return ev; }
+            if sv.ty != squid_check_types::u32_type || ev.ty != squid_check_types::u32_type {
+                return stopStage(s, "#for range bounds must evaluate to U32");
+            }
+            var count: u32 = 0;
+            if ev.bits > sv.bits { count = ev.bits - sv.bits; }
+            if count > 256 || (count as i64) > s.remaining {
+                return stopStage(s, "#for range exceeds evaluation limit");
+            }
+            s.remaining -= count as i64;
+            if carries.len > 16 { return stopStage(s, "#run #for carry limit exceeded"); }
+            var cur: StageValue[16] = [StageValue {}; 16];
+            for carry, ci in carries {
+                let cv, found = stageBinding(s, frame, carry.incoming);
+                if !found { return stopStage(s, "#run #for carry missing incoming value"); }
+                cur[ci] = cv;
+            }
+            for step in 0..(count as i64) {
+                let bmark = s.bindings.items.len;
+                squid_support_pooled_buffer::push(s.bindings, StageBinding { n.a, StageValue { sv.bits + (step as u32), squid_check_types::u32_type, 0 } }, binding_runs);
+                for carry, ci in carries {
+                    squid_support_pooled_buffer::push(s.bindings, StageBinding { carry.iteration, cur[ci] }, binding_runs);
+                }
+                let res = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
+                if s.failure.len != 0 || res.returning_to != 0 {
+                    squid_support_pooled_buffer::resize(s.bindings, bmark);
+                    return res;
+                }
+                for carry, ci in carries {
+                    let bv, found = stageBinding(s, frame, carry.backedge);
+                    if found { cur[ci] = bv; }
+                }
+                squid_support_pooled_buffer::resize(s.bindings, bmark);
+            }
+            for carry, ci in carries {
+                squid_support_pooled_buffer::push(s.bindings, StageBinding { carry.outgoing, cur[ci] }, binding_runs);
+            }
+            return StageValue { 0, squid_check_types::unit, 0 };
+        },
+        fork_, with_handle, flat_op => { return stopStage(s, "#run does not support this construct"); },
         _ => { return stopStage(s, "#run requires a supported closed expression"); },
     }
 }

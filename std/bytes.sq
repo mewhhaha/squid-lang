@@ -1690,6 +1690,8 @@ pub type AsciiLut is data = $AsciiLut {
   tbl_lo: simd.U8x16,
   base_hi: U8,
   tbl_hi: simd.U8x16,
+  extra_key: U8,
+  extra_val: U8,
   mode: U8,
   table: #[U8],
 }
@@ -1697,19 +1699,20 @@ pub type AsciiLut is data = $AsciiLut {
 func pack_u8x16_from (table: #[U8]) -> (base: U32): simd.U8x16 =>
   let lo = 0u64
   let hi = 0u64
-  for i in 0..8:
+  #for i in 0..8:
     let idx = base + i
     if idx < table.length:
       lo := self | (table[idx].to_u64 << (i << 3).to_u64)
-  for i in 0..8:
+  #for i in 0..8:
     let idx = base + 8 + i
     if idx < table.length:
       hi := self | (table[idx].to_u64 << (i << 3).to_u64)
   return (lo, hi)
 
 /// Build an `AsciiLut` from `(byte, value)` pairs and a `default` byte.
-/// When `default == 0u8` and non-default keys span <= 16 (or <= 32) bytes,
-/// `translate_u8x16` runs in 1 (or 2) hardware `i8x16.swizzle` instructions.
+/// When `default == 0u8` and non-default keys span <= 16 (or <= 32) bytes —
+/// optionally with one outlier byte outside the cluster (such as `'?'`) —
+/// `translate_u8x16` runs in 1–2 `i8x16.swizzle` instructions (plus 1 `u8_eq` if needed).
 pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
   let table: #[U8] = Array.with_capacity 256
   for _ in 0..256:
@@ -1733,6 +1736,8 @@ pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
       tbl_lo: pack_u8x16_from table min_k,
       base_hi: 0u8,
       tbl_hi: (0u64, 0u64),
+      extra_key: 0u8,
+      extra_val: 0u8,
       mode: 1u8,
       table,
     }
@@ -1743,14 +1748,83 @@ pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
       tbl_lo: pack_u8x16_from table min_k,
       base_hi: hi_base.to_u8,
       tbl_hi: pack_u8x16_from table hi_base,
+      extra_key: 0u8,
+      extra_val: 0u8,
       mode: 2u8,
       table,
     }
+  // Try dropping either the lowest or highest key as a single SIMD outlier.
+  if default == 0u8 and any_set:
+    let min2 = 255u32
+    let max2 = 0u32
+    let has_lo_drop = false
+    let min3 = 255u32
+    let max3 = 0u32
+    let has_hi_drop = false
+    for (k, v) in entries:
+      let ki = k.to_u32
+      if v != 0u8:
+        if ki != min_k:
+          if not has_lo_drop or ki < min2:
+            min2 := ki
+          if not has_lo_drop or ki > max2:
+            max2 := ki
+          has_lo_drop := true
+        if ki != max_k:
+          if not has_hi_drop or ki < min3:
+            min3 := ki
+          if not has_hi_drop or ki > max3:
+            max3 := ki
+          has_hi_drop := true
+    let drop_k = 0u32
+    let c_min = 0u32
+    let c_max = 0u32
+    let found_out = false
+    if has_lo_drop and max2 - min2 < 32:
+      drop_k := min_k
+      c_min := min2
+      c_max := max2
+      found_out := true
+    else:
+      if has_hi_drop and max3 - min3 < 32:
+        drop_k := max_k
+        c_min := min3
+        c_max := max3
+        found_out := true
+    if found_out:
+      let ex_val = table.at drop_k
+      let c_tbl = @copy table
+      if drop_k < c_tbl.length:
+        c_tbl[drop_k] := 0u8
+      if c_max - c_min < 16:
+        return $AsciiLut {
+          base_lo: c_min.to_u8,
+          tbl_lo: pack_u8x16_from c_tbl c_min,
+          base_hi: 0u8,
+          tbl_hi: (0u64, 0u64),
+          extra_key: drop_k.to_u8,
+          extra_val: ex_val,
+          mode: 3u8,
+          table,
+        }
+      let hi_base = c_min + 16
+      return $AsciiLut {
+        base_lo: c_min.to_u8,
+        tbl_lo: pack_u8x16_from c_tbl c_min,
+        base_hi: hi_base.to_u8,
+        tbl_hi: pack_u8x16_from c_tbl hi_base,
+        extra_key: drop_k.to_u8,
+        extra_val: ex_val,
+        mode: 4u8,
+        table,
+      }
   return $AsciiLut {
     base_lo: 0u8,
     tbl_lo: (0u64, 0u64),
     base_hi: 0u8,
     tbl_hi: (0u64, 0u64),
+    extra_key: 0u8,
+    extra_val: 0u8,
     mode: 0u8,
     table,
   }
@@ -1768,10 +1842,19 @@ pub func translate_u8x16 (lut: AsciiLut) -> (chunk: simd.U8x16): simd.U8x16 =>
     let a = simd.u8_swizzle lut.tbl_lo (simd.u8_sub chunk (simd.u8_splat lut.base_lo))
     let b = simd.u8_swizzle lut.tbl_hi (simd.u8_sub chunk (simd.u8_splat lut.base_hi))
     return simd.u64_or a b
+  if lut.mode == 3u8:
+    let a = simd.u8_swizzle lut.tbl_lo (simd.u8_sub chunk (simd.u8_splat lut.base_lo))
+    let ex = simd.u64_and (simd.u8_eq chunk (simd.u8_splat lut.extra_key)) (simd.u8_splat lut.extra_val)
+    return simd.u64_or a ex
+  if lut.mode == 4u8:
+    let a = simd.u8_swizzle lut.tbl_lo (simd.u8_sub chunk (simd.u8_splat lut.base_lo))
+    let b = simd.u8_swizzle lut.tbl_hi (simd.u8_sub chunk (simd.u8_splat lut.base_hi))
+    let ex = simd.u64_and (simd.u8_eq chunk (simd.u8_splat lut.extra_key)) (simd.u8_splat lut.extra_val)
+    return simd.u64_or (simd.u64_or a b) ex
   let (lo, hi) = chunk
   let out_lo = 0u64
   let out_hi = 0u64
-  for i in 0..8:
+  #for i in 0..8:
     let shift = (i << 3).to_u64
     let b0 = ((lo >> shift) & 0xffu64).to_u32
     let b1 = ((hi >> shift) & 0xffu64).to_u32
@@ -1955,3 +2038,42 @@ pub func popcnt_and3_view (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]): U32 =>
   for i in (blocks << 4)..n:
     total := self + (a[i] & b[i] & c[i]).count_ones
   return total
+
+/// Pack up to 8 bytes from `buf` starting at `offset` into a little-endian `U64`
+/// (zero-padded in unused high bytes). Uses `#for` unrolling when 8 bytes are available.
+@[inline]
+pub func pack_le8_view (offset: U32) -> (buf: &[U8]): U64 =>
+  if offset + 8 <= buf.length and offset <= buf.length:
+    let sub = &buf[offset..(offset + 8)]
+    let out = 0u64
+    #for i in 0..8:
+      out := self | (sub[i].to_u64 << (i << 3).to_u64)
+    return out
+  let out = 0u64
+  let rem = if offset < buf.length then min 8 (buf.length - offset) else 0u32
+  for i in 0..rem:
+    out := self | ((buf.at (offset + i)).to_u64 << (i << 3).to_u64)
+  return out
+
+/// Return the first index in `start..end` where `buf[i]` equals `a` or `b`, using 16-byte SIMD.
+pub func index_of_any2_view (a: U8) -> (b: U8) -> (start: U32) -> (end: U32) -> (buf: &[U8]): Maybe U32 =>
+  let limit = min end buf.length
+  if start >= limit:
+    return $Nothing
+  let va = simd.u8_splat a
+  let vb = simd.u8_splat b
+  let pos = start
+  let simd_limit = if limit >= 16 then limit - 16 else 0u32
+  for ever:
+    if pos > simd_limit or limit < 16:
+      break
+    let chunk = simd.load_u8x16 pos buf
+    let m = simd.u8_bitmask (simd.u64_or (simd.u8_eq chunk va) (simd.u8_eq chunk vb))
+    if m != 0:
+      return $Just (pos + m.trailing_zeros)
+    pos := self + 16
+  for i in pos..limit:
+    let ch = buf[i]
+    if ch == a or ch == b:
+      return $Just i
+  return $Nothing

@@ -3505,6 +3505,22 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                 }
             }
         }
+        if n.tag == squid_check_core::Tag.comptime_for && m.extra[n.c + 2] == 4 {
+            let cf_first = m.extra[n.c + 3];
+            let cf_end = m.extra[n.c + 4];
+            for limit in [cf_first, cf_end] {
+                let failed = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, limit), facts, depth + 1);
+                if failed.node != 0 { return failed; }
+            }
+            let receiver = lengthOwner(units, m, origin(m, definitions, cf_end));
+            let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, id, receiver) };
+            let end_b = local(m, cf_end);
+            let saved = facts.len;
+            facts.push(Fact {owner: owner, index: n.a, range_end: end_b, loop_first: cf_first, loop_end: cf_end, ..});
+            let res = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
+            facts.resize(saved, Fact {0, 0, ..});
+            return res;
+        }
         if n.tag == squid_check_core::Tag.loop_ {
             let loop_ = m.loopInfo(id);
             if loop_.kind == squid_check_core::LoopKind.range && loop_.pattern != 0 {

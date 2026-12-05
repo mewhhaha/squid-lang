@@ -334,6 +334,22 @@ func byte_view_checks (): Unit ! { test.Test } =>
     let d = if pure_v.at i > pure_v.at (i - 1) then 1u32 else 0u32
     inc_ref := self + d
   use test.eq "u8 vec adj raw gt" inc_ref inc_cnt
+
+  // Batch 7: AsciiLut with outlier ('?' + 'b'..'y'), pack_le8_view, index_of_any2_view
+  let wild_lut = #run (bytes.ascii_lut #[('b', 1u8), ('g', 2u8), ('o', 4u8), ('r', 8u8), ('v', 16u8), ('y', 32u8), ('?', 0xffu8)] 0u8)
+  use test.eq "ascii_lut outlier mode" 4u8 wild_lut.mode
+  let wild_src = b"b?g?o?r?v?y?b?g?o?"
+  let wild_out = bytes.translate_view wild_lut (&wild_src[0..wild_src.length])
+  use test.eq "wild_lut [0] b" 1u8 (wild_out.at 0)
+  use test.eq "wild_lut [1] ?" 0xffu8 (wild_out.at 1)
+  use test.eq "wild_lut [10] y" 32u8 (wild_out.at 10)
+  use test.eq "wild_lut [17] ?" 0xffu8 (wild_out.at 17)
+  let le8_buf = #[1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8]
+  use test.eq "pack_le8_view full" 0x0807_0605_0403_0201u64 (bytes.pack_le8_view 0 (&le8_buf[0..9]))
+  use test.eq "pack_le8_view tail" 0x0000_0000_0000_0908u64 (bytes.pack_le8_view 7 (&le8_buf[0..9]))
+  let any2_buf = b"0123456789abcdef012#45\n67"
+  use test.eq "index_of_any2_view #" ($Just 19u32) (bytes.index_of_any2_view '#' '\n' 0 any2_buf.length (&any2_buf[0..any2_buf.length]))
+  use test.eq "index_of_any2_view nl" ($Just 22u32) (bytes.index_of_any2_view '#' '\n' 20 any2_buf.length (&any2_buf[0..any2_buf.length]))
   return ()
 
 func color_rank_pos (c: U8): U32 => case c of

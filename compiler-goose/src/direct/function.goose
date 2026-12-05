@@ -120,6 +120,7 @@ struct CheckedRange {
 struct ComptimeFrame {
     binder: u32 = 0,
     is_variants: bool = false,
+    is_range: bool = false,
     target_ty: Ty = 0,
     nominal_unit: u32 = 0,
     nominal_decl: u32 = 0,

@@ -1652,7 +1652,19 @@ recursive fn comptimeFor(self_:Builder&,source:u32,syntax:squid_parse_ast::Node,
  let body_src=self_.source.tree.extra.items[syntax.c];
  let mode=self_.source.tree.extra.items[syntax.c+1];
  var body_node:u32=0;
- if mode>=2 {
+ var range_start:u32=0;
+ var range_end:u32=0;
+ if mode==4 {
+  let rs,rserr=self_.expression(syntax.b,depth+1);
+  if rserr!=squid_error::Error.none {return 0,rserr;}
+  let re,reerr=self_.expression(self_.source.tree.extra.items[syntax.c+2],depth+1);
+  if reerr!=squid_error::Error.none {return 0,reerr;}
+  range_start=rs;
+  range_end=re;
+  let body,error=self_.suite(body_src,depth+1);
+  if error!=squid_error::Error.none {return 0,error;}
+  body_node=body;
+ } else if mode==2 || mode==3 {
   let field_type,error=self_.typeOf(body_src);
   if error!=squid_error::Error.none {return 0,error;}
   let block_id,error=self_.reserve(body_src);
@@ -1669,8 +1681,16 @@ recursive fn comptimeFor(self_:Builder&,source:u32,syntax:squid_parse_ast::Node,
   if error!=squid_error::Error.none {return 0,error;}
   body_node=body;
  }
- let meta,error=self_.save([cstart,checked_carries.len as u32,mode]);
- if error!=squid_error::Error.none {return 0,error;}
+ var meta=squid_check_core::List{..};
+ if mode==4 {
+  let m4,error=self_.save([cstart,checked_carries.len as u32,4,range_start,range_end]);
+  if error!=squid_error::Error.none {return 0,error;}
+  meta=m4;
+ } else {
+  let m3,error=self_.save([cstart,checked_carries.len as u32,mode]);
+  if error!=squid_error::Error.none {return 0,error;}
+  meta=m3;
+ }
  let binder=self_.source.checked.resolved[source];
  return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.comptime_for,ty:ty,a:self_.mappedBinding(binder),b:body_node,c:meta.start, ..});
 }
