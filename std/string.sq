@@ -19,6 +19,7 @@ pub func to_bytes (value: String): #[U8] => value.to_bytes
 pub func from_bytes (raw: #[U8]): Maybe String => String.from_bytes raw
 pub func from_bytes_own (raw: own #[U8]): Maybe String => String.from_bytes_own raw
 pub func from_bytes_view (raw: &[U8]): Maybe String => String.from_bytes_view raw
+pub func from_ascii_bytes_own (raw: own #[U8]): Maybe String => String.from_ascii_bytes_own raw
 pub func from_text (value: Text): String =>
   return case String.from_bytes_own (bytes.from_text value) of
     $Some s => s.copy
@@ -218,6 +219,31 @@ pub func split (delim: String) -> (value: String): #[String] =>
     else:
       pos := hit + 1
 
+// Split at the first match. An empty or absent delimiter yields $Nothing.
+pub func split_once (delim: String) -> (value: String): Maybe (String, String) =>
+  if delim.length == 0:
+    return $Nothing
+  let $Some hit = index_of delim value else:
+    return $Nothing
+  return $Some (slice_or_empty value 0 hit, slice_or_empty value (hit + delim.length) value.length)
+
+// Split on Unicode whitespace, skipping leading, trailing, and repeated separators.
+pub func split_whitespace (value: String): #[String] =>
+  let out: #[String] = #[]
+  let cursor = chars value
+  let start: U32 = 0
+  for ever:
+    let end = cursor.index
+    let $Some (rune, next) = Chars.next cursor else:
+      if start < end:
+        out := @storage.push self (slice_or_empty value start end)
+      return out
+    if text.is_whitespace rune.to_u32:
+      if start < end:
+        out := @storage.push self (slice_or_empty value start end)
+      start := next.index
+    cursor := next
+
 pub func lines (value: String): #[String] =>
   let out: #[String] = #[]
   for line in bytes.lines value.as_bytes:
@@ -295,13 +321,7 @@ pub func from_chars (values: &[Char]): String =>
     out := push_char char self
   return finish out
 
-pub func to_chars (value: String): Maybe #[Char] =>
-  let out: #[Char] = Array.with_capacity value.length
-  for byte in value.as_bytes:
-    let $Some char = Char.try_from byte else:
-      return $Nothing
-    out := self.push char
-  return $Some out
+pub func to_chars (value: String): Maybe #[Char] => bytes.to_chars value.as_bytes
 
 pub func from_runes (values: &[Rune]): String =>
   let out = with_capacity values.length

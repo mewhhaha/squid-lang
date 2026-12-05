@@ -92,6 +92,26 @@ func ops_checks (): Unit ! { test.Test } =>
   use test.holds "contains" (string.contains "€" "aé€🚀")
   use test.eq "trim" "hi é" (string.trim " \t\n hi é \r\n ")
   use test.eq "split" #["a", "", "é", "b"] (string.split "," "a,,é,b")
+  let $Some (left, right) = string.split_once "→" "é→🚀→b" else:
+    @panic "Expected a split"
+  use test.eq "split once left" "é" left
+  use test.eq "split once leaves later matches" "🚀→b" right
+  let $Some (empty_left, empty_right) = string.split_once "->" "->" else:
+    @panic "Expected a split"
+  use test.eq "split once preserves an empty prefix" "" empty_left
+  use test.eq "split once preserves an empty suffix" "" empty_right
+  use test.is_nothing "split once without a match" (string.split_once "->" "é")
+  use test.is_nothing "split once with an empty delimiter" (string.split_once "" "é")
+  use test.eq "split whitespace skips separators" #["hi", "世界", "🚀"]
+    (string.split_whitespace " \thi　世界\r\n🚀")
+  use test.eq "split whitespace ignores trailing separators" #["hi"]
+    (string.split_whitespace "hi　\t ")
+  use test.eq "split whitespace on empty input" #[] (string.split_whitespace "")
+  use test.eq "split whitespace on all separators" #[] (string.split_whitespace "　\t\n")
+  use test.eq "checked ASCII ownership transfer" ($Some "A->B")
+    (string.from_ascii_bytes_own b"A->B")
+  use test.is_nothing "checked ASCII rejects valid non-ASCII UTF-8"
+    (string.from_ascii_bytes_own #[0xc3u8, 0xa9u8])
   use test.eq "lines" #["one", "", "三"] (string.lines "one\r\n\n三\n")
   use test.eq "join" "a /  / 世界🙂" (string.join " / " #["a", "", "世界🙂"])
   use test.eq "join empty" "" (string.join "," #[])

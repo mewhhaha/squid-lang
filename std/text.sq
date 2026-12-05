@@ -149,6 +149,41 @@ pub func is_whitespace (value: U32): Bool =>
     or value == 0x2028 or value == 0x2029 or value == 0x202F
     or value == 0x205F or value == 0x3000
 
+func find_delimiter (delim: Text) -> (source: Text) -> (start: U32): Maybe U32 =>
+  if delim.length == 0 or delim.length > source.length - start:
+    return $Nothing
+  for index in start..(source.length - delim.length + 1):
+    let matched = true
+    for offset in 0..delim.length:
+      let pos = index + offset
+      if pos >= source.length or source[pos] != delim[offset]:
+        matched := false
+        break
+    if matched:
+      return $Some index
+  return $Nothing
+
+func copy_segment (source: Text) -> (start: U32) -> (end: U32): Text =>
+  let segment = &source[start..end]
+  return @array.generate (View.length segment) (View.at segment)
+
+// Split on non-overlapping matches, preserving empty pieces. An empty
+// delimiter returns the whole source as one piece.
+pub func split (delim: Text) -> (source: Text): #[Text] =>
+  let pieces: #[Text] = #[]
+  let start: U32 = 0
+  for ever:
+    let $Some hit = find_delimiter delim source start else:
+      return @storage.push pieces (copy_segment source start source.length)
+    pieces := @storage.push self (copy_segment source start hit)
+    start := hit + delim.length
+
+// Split at the first match. An empty or absent delimiter yields $Nothing.
+pub func split_once (delim: Text) -> (source: Text): Maybe (Text, Text) =>
+  let $Some hit = find_delimiter delim source 0 else:
+    return $Nothing
+  return $Some (copy_segment source 0 hit, copy_segment source (hit + delim.length) source.length)
+
 // Borrowed, nonempty words separated by Unicode whitespace. The input owns
 // the scalars; taking a word or copying the cursor does not copy the text.
 pub type Words is data = $Words { source: &[U32], index: U32 }

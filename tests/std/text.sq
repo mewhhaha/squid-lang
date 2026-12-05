@@ -93,6 +93,16 @@ func copy_tokens tokens: #[Text] =>
   return result
 
 func collection_checks (): Unit ! { test.Test } =>
+  use test.eq "split preserves empty pieces" #["", "é", "", "🚀", ""]
+    (text.split "→" "→é→→🚀→")
+  use test.eq "split matches without overlap" #["", "ba"] (text.split "aba" "ababa")
+  use test.eq "empty delimiter leaves text whole" #["é🚀"] (text.split "" "é🚀")
+  let $Some (left, right) = text.split_once "->" "é->🚀->" else:
+    @panic "Expected a split"
+  use test.eq_text "split once left" "é" left
+  use test.eq_text "split once leaves later matches" "🚀->" right
+  use test.is_nothing "split once without a match" (text.split_once "->" "é")
+  use test.is_nothing "split once with an empty delimiter" (text.split_once "" "é")
   let words: Text = "  hi　世界🙂\tthere "
   use test.eq "Unicode whitespace splits words" #["hi", "世界🙂", "there"]
     (copy_tokens (text.split_whitespace words))

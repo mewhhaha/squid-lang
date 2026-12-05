@@ -999,6 +999,13 @@ pub func String.from_bytes_own (raw: own #[U8]): Maybe String =>
     return $Nothing
   return $Some ($String raw)
 
+// ASCII bytes are valid UTF-8. Transfer the buffer after validating it.
+pub func String.from_ascii_bytes_own (raw: own #[U8]): Maybe String =>
+  for byte in raw:
+    if byte > 0x7fu8:
+      return $Nothing
+  return $Some ($String raw)
+
 pub func String.slice_bytes (value: String) -> (start: U32) -> (end: U32): Maybe String =>
   let $String bytes = value
   if start > end or end > bytes.length:

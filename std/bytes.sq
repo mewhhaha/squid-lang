@@ -451,6 +451,15 @@ pub func append_f64_fixed (places: 0..=12) -> (value: F64) -> (out: own Builder)
 pub func is_whitespace (byte: U8): Bool => return
   byte == 32 or (byte >= 9 and byte <= 13)
 
+// Convert ASCII input to typed characters.
+pub func to_chars (source: &[U8]): Maybe #[Char] =>
+  let out: #[Char] = Array.with_capacity source.length
+  for byte in source:
+    let $Some char = Char.try_from byte else:
+      return $Nothing
+    out := self.push char
+  return $Some out
+
 // Split a borrowed byte view on LF, removing a CR immediately before it.
 // Interior empty lines remain, but an empty input or a final LF does not add a line.
 pub type Lines is data = $Lines { source: &[U8], index: U32 }

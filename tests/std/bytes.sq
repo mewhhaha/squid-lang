@@ -92,6 +92,13 @@ func bytes_checks (): Unit ! { test.Test } =>
 io test_bytes (): test.Report => test.run bytes_checks
 
 func byte_view_checks (): Unit ! { test.Test } =>
+  let ascii = #[0u8, 0x7fu8]
+  let $Some chars = bytes.to_chars (&ascii[..]) else:
+    @panic "Expected ASCII"
+  use test.eq "ASCII conversion preserves both boundary bytes" ascii
+    #[char.to_u8 | char <- chars]
+  let non_ascii = #[0x80u8]
+  use test.is_nothing "ASCII conversion rejects bytes above 0x7F" (bytes.to_chars (&non_ascii[..]))
   let buf = b"!A123456789abcdeBC123456789abcdeD!?"
   let short = &buf[1..4]
   use test.eq "short subview starts at zero" ($Some 0) (bytes.index_of_byte_view 'A' 0 3 short)
