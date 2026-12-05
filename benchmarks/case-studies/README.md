@@ -3854,6 +3854,36 @@ and **1,218** fixture and pipe comparisons matched their witnesses.
 
 [Paired timings, startup snapshots, and hook source](pack-startup-reclaim-results.json)
 
+### Comparing streaming inflate providers
+
+The streaming inflater accounted for **31–42%** of sampled cycles on
+the original packs. A 5–8% reduction within that stage could save roughly
+1.6–3.4% of whole-run CPU. The experiment linked zlib-ng 2.3.3 and
+zlib-rs 0.6.9 into the same runner, using the same pack reader and
+buffered libdeflate path for both providers.
+
+Across thirteen paired rounds on each original pack and core placement,
+switching to zlib-ng changed Squid CPU time by **−0.9% to +0.6%** and
+matched Rust by **−0.8% to +0.5%**. The Squid-history holdout ranged
+from **−1.8% to +0.2%** for Squid. Cycle sampling confirmed that both
+engines reached zlib-ng's vectorized inflater. The fastest Squid build
+still used **1.2–2.3%** more CPU than the fastest matched Rust on the
+original packs and **40.0–42.4%** less than stock Git. The default
+provider remains zlib-rs.
+
+The provider swap is a local host change. The larger architectural
+opportunity is for the compiler and runtime to prove exclusive access to
+the destination and replay a validated delta into its final owner.
+That would remove the copy-plan traversal that still costs time in
+Squid. It requires a checked destination ABI with a proof that preserves
+immutable Squid semantics.
+[Checked destination and ABI evidence](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache)
+
+All **2,450** timed indexes and **696** fixture and pipe comparisons
+matched their witnesses.
+
+[Provider source, timings, cycle samples, and witnesses](pack-stream-provider-results.json)
+
 ## Reproduce
 
 Build the compiler with `sh compiler-goose/build.sh`. The runner defaults
