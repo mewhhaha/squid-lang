@@ -11,7 +11,7 @@ SIMD Rust thumbnail controls on CPU, wall time, and peak RSS.
 
 | Workload | Stock reference | Remaining matched or stock losses |
 | --- | --- | --- |
-| Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both packs. In the inflater repeat they used 40.0–42.4% less CPU than stock Git. | By median, Squid used 1.2–2.3% more CPU, took 1.0–1.9% longer, and used 24–128 KiB more peak RSS than the strongest matched Rust. In the preceding startup-page repeat, Squid's lowest peak RSS led by 12 KiB on one small-pack placement. [Inflater repeat](#comparing-streaming-inflate-providers) · [Startup page repeat](#reclaiming-file-pages-faulted-during-startup) |
+| Git pack indexing | The best Squid builds lead Git and Gitoxide on CPU, wall time, and peak RSS on both original packs. In the hash-framing repeat they used 39.8–41.4% less CPU than the fastest stock runner. | By median, Squid used 0.9–2.8% more CPU, took 1.0–2.1% longer, and used 88–152 KiB more peak RSS than the strongest matched Rust. In the startup-page repeat, Squid's lowest peak RSS led by 12 KiB on one small-pack placement. [Hash-framing repeat](#framing-and-formatting-sha-1-object-input) · [Startup page repeat](#reclaiming-file-pages-faulted-during-startup) |
 | Recursive literal search | The best measured static musl builds lead both ripgrep modes on all three metrics in the six original plans. In the latest count sweep, the 192 KiB mapped reader used 16.9–21.1% less dense-log CPU than matched Rust. | The latest dense-source repeat put Squid 2.3–3.2% behind on CPU and 1.8–4.6% behind on wall time, with a tie at 256 KiB peak RSS. In the latest count sweep, sparse logs led on CPU and lost peak RSS on one placement and wall time on the other. The separate filename repeat left Squid 0.8–4.1% behind tuned Rust on paired CPU. [Count-runner repeat](../ripgrep/README.md#building-a-dedicated-runner-for-each-count-engine) · [Startup page repeat](../ripgrep/README.md#reclaiming-startup-pages-in-the-static-search-runner) · [Filename repeat](../ripgrep/README.md#bounding-filename-refill-memory) |
 | Immutable-asset HTTP | The latest repeat led stock CPU, throughput, peak RSS, and paired p99 in all six comparisons. | Squid used 0.5–5.5% more CPU than the strongest matched Rust by median. Its best throughput led in three comparisons and its lowest p99 led in four. Its lowest peak RSS tied in one comparison and was 8–16 KiB higher in the other five. Reclaiming startup pages reduced Squid's paired peak RSS by 32.3–38.5% in the preceding repeat. [Stack lookup repeat](../http-server/SNAPSHOT.md#moving-the-cold-stack-lookup-out-of-the-request-path) · [Startup page repeat](../http-server/SNAPSHOT.md#reclaiming-startup-pages-in-the-http-runner) |
 
@@ -3917,6 +3917,52 @@ Each candidate matched all **5,628** reconstructed deltas and passed
 **4,096** plans split across two replies.
 
 [Paired replays, range models, and boundary checks](pack-gather-bounds-results.json)
+
+### Framing and formatting SHA-1 object input
+
+Git object IDs hash a type and decimal size header followed by the
+object bytes. The paired SHA-1 path stages the first and last blocks
+when they cross the header or padding boundary. The replay tried a
+decimal formatter for that header, a compressor that keeps the two
+SHA-1 states live across the head and common body blocks, and fixed-width
+copies into the head and tail scratch buffers.
+
+The decimal formatter saved **0.25–0.79%** of replay CPU across both
+original object tapes in two repeats on two cores. Keeping the two
+states live changed CPU by **−1.88% to +0.81%**. Fixed-width staging
+with the decimal formatter changed CPU by **−1.46% to +1.00%**.
+Every timed replay matched its object-ID witness. The header formatter
+also matched all four object types across 4,101 sizes.
+
+| Squid candidate | Paired CPU change on the original packs | Paired CPU change on the Squid-history holdout |
+| --- | ---: | ---: |
+| Decimal header | −0.62% to +1.55% | −6.53% to +0.18% |
+| Decimal header and fixed-width staging | −0.40% to +5.23% | −2.56% to +0.23% |
+
+The table pairs each build with the previous runner under the same
+aligned link and startup policy. Even the lowest-RSS candidate added
+**104 KiB** by median on each original pack placement. The existing
+formatter and staging remain in use. The best Squid runs used
+**0.9–2.8%** more CPU, took **1.0–2.1%** longer, and used **88–152 KiB**
+more peak RSS than the strongest matched Rust on the original packs.
+The independent holdout also exposed a larger stock memory gap. Squid
+used about **51.7 MiB** at peak against **13.8–13.9 MiB** for the
+lowest-RSS stock runner.
+
+The decimal formatter is a small host change. Even at its best replay
+result, weighting the gain by hashing's roughly 30% share of sampled
+cycles suggests less than **0.3%** whole-pack CPU savings. Storing the
+Git header adjacent to each cached body could eliminate first-block
+staging. It would leave padding work at the tail and require changes to
+cache reservation, wrap handling, and eviction. The whole-pack data
+supports keeping the existing layout. Matching Rust still requires
+reducing work specific to Squid, including the second pass over the
+delta plan. [Checked destination and ABI evidence](#linking-a-pack-only-runner-and-replaying-directly-into-the-cache)
+
+All **2,030** timed indexes and **1,044** fixture and pipe comparisons
+matched their witnesses.
+
+[Paired timings, object replays, native patches, and artifact identities](pack-hash-framing-results.json)
 
 ## Reproduce
 
