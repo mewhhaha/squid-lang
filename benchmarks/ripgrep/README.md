@@ -243,6 +243,42 @@ All **10,354** timed counts, **424** startup and residency counts, and
 
 [Link identities, paired counts, source, and page observations](startup-residency-results.json)
 
+#### Building a dedicated runner for each count engine
+
+The Linux count-only visitor carried a filename queue that the statically
+linked runner could never use. The experiment removed that queue and
+built the same compact visitor with both engines or with a single engine
+selected at compile time. The dedicated Squid executables use the original
+profiled guest archives. The dedicated Rust executable links only the
+native matcher.
+
+Selecting Squid alone removed **14.1 KiB of machine code** and about
+**17.1 KiB of text and read-only sections** from the compact dual-engine
+builds. It saved **12–20 KiB of sampled PSS** on the original dense-source
+and log counts. The dedicated Rust runner still used **20–48 KiB less
+sampled PSS** on those workloads. The best timed dense-source peak RSS
+tied at **256 KiB**.
+
+Across thirteen paired rounds per width and placement, selecting Squid
+alone changed dense-source CPU by **−3.1% to +2.1%** against the compact
+dual-engine build with the same scanner. The fastest Squid build in the
+repeat used **2.3–3.2% more CPU** and took **1.8–4.6% longer** than the
+strongest matched Rust. On the separate five-plan count sweep, Squid led
+matched Rust on CPU for both sparse-source plans and both log plans on
+each placement. Sparse logs still had a peak RSS loss on the west
+placement and a wall-time loss on the east placement.
+
+Removing unreachable host modes is a local way to shrink the executable.
+The sampled and scored peaks show that a smaller file alone leaves a
+resident-memory gap. Further link work would need to separate code and
+data that the live count path touches from cold sections, then verify the
+actual pages touched as well as the original process peak.
+
+All **4,094** timed counts, **99** residency-sampled counts, and **78**
+edge and holdout checks agreed with ripgrep.
+
+[Build identities, paired counts, and sampled memory](dedicated-count-runner-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
