@@ -55,7 +55,7 @@ fn edge(self_: const Graph&,vertex: i64,slot: i64) -> squid_support::Option<i64>
             comptime_for => { if slot == 0 { return self_.to(Kind.node,v.b); } if m.extra[v.c+2] == 4 { if slot == 1 { return self_.to(Kind.node,m.extra[v.c+3]); } if slot == 2 { return self_.to(Kind.node,m.extra[v.c+4]); } } },
             comptime_meta => { if v.c == 0 && slot == 0 { return self_.to(Kind.node,v.a); } if (v.c == 8 || v.c == 9) && slot == 0 { return self_.to(Kind.node,v.b); } },
             spark => { if slot == 0 { return self_.to(Kind.spark,v.a); } if v.c != 0 && slot - 1 < v.c * 3 { let off = slot - 1; let kind = if off % 3 == 2 { Kind.pattern } else { Kind.node }; return self_.to(kind,m.extra[v.b + off]); } },
-            flat_op => { if v.c <= squid_check_core::flat_op_process_binding_hash && slot == 0 { return self_.to(Kind.node,v.a); } },
+            flat_op => { if squid_check_core::flatOpHasOperand(v.c) && slot == 0 { return self_.to(Kind.node,v.a); } },
             block_,suite,product,record,array,array_op,storage => { if slot < v.b { return self_.to(Kind.node,m.extra[v.a+slot]); } },
             call,contract_method,break_ => { if slot < v.c { return self_.to(Kind.node,m.extra[v.b+slot]); } },
             bind,construct => { if slot == 0 { return self_.to(Kind.node,v.b); } },

@@ -171,23 +171,53 @@ pub type Bucket [k, v] is data =
   | $Empty
   | $Occupied { key: k, value: v, hash: U32 }
 
+type Flat32 is data = $Flat32 { keys: #[U32], values: #[U32], zero: U32 }
+type Flat64 is data = $Flat64 { keys: #[U64], values: #[U64], zero: U64 }
+
+/// Maps use structural hashing by default. U32/U32 and U64/U64 maps use flat
+/// storage. A mutating custom-policy operation uses the bucket layout.
 pub type Map [k, v] is data = $Map {
-  buckets: #[Bucket [k, v]],
+  buckets: #[Bucket [k, v]], // Empty only when using flat storage.
   count: U32,
   mask: U32,
+  has_zero: Bool,
+  flat32: Flat32,
+  flat64: Flat64,
 }
 
-pub func with_capacity (min_entries: U32): Map [k, v] =>
+const word32 = func (value: U32) => return value
+const word64 = func (value: U64) => return value
+
+func bucket_with_capacity (min_entries: U32): Map [k, v] =>
   let cap = capacity_for min_entries
-  return $Map { buckets: @array.fill cap $Empty, count: 0, mask: cap - 1 }
+  return bucket_map (@array.fill cap $Empty) 0 (cap - 1)
+
+@[inline]
+func with_flat32 (table: own U32Map) -> (buckets: own #[Bucket [k, v]]) -> (flat64: own Flat64): Map [k, v] =>
+  let $U32Map { keys, values, zero, count, mask, has_zero } = table
+  return $Map { buckets, count, mask, has_zero, flat32: $Flat32 { keys, values, zero }, flat64 }
+
+@[inline]
+func with_flat64 (table: own U64Map) -> (buckets: own #[Bucket [k, v]]) -> (flat32: own Flat32): Map [k, v] =>
+  let $U64Map { keys, values, zero, count, mask, has_zero } = table
+  return $Map { buckets, count, mask, has_zero, flat32, flat64: $Flat64 { keys, values, zero } }
+
+pub func with_capacity (min_entries: U32): Map [k, v] =>
+  let key_type = :(func (value: k) => return value)
+  let value_type = :(func (value: v) => return value)
+  #if key_type == :word32 and value_type == :word32:
+    return with_flat32 (u32_with_capacity min_entries) #[] ($Flat64 { keys: #[], values: #[], zero: 0 })
+  #else:
+    #if key_type == :word64 and value_type == :word64:
+      return with_flat64 (u64_with_capacity min_entries) #[] ($Flat32 { keys: #[], values: #[], zero: 0 })
+    #else:
+      return bucket_with_capacity min_entries
 
 pub func empty (): Map [k, v] => with_capacity 0
 
-pub func length (map: Map [k, v]): U32 =>
-  let $Map { count } = map
-  return count
+pub func length (map: Map [k, v]): U32 => map.count
 
-pub func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
+func bucket_get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
   let $Map { buckets, mask } = map
   let h = hash_fn key
   let idx = h & mask
@@ -199,6 +229,33 @@ pub func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (m
         idx := (self + 1) & mask
       $Empty =>
         return $Nothing
+
+// Flat tables use the same hashes as the default policy. Explicit callbacks
+// still participate in probing when called on an already populated flat table.
+func flat_get_by (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool) -> (empty_key: w) -> (native_hash: w -> U32) -> (key: k) -> (h: U32) -> (eq_fn: k -> k -> Bool): Maybe v where { Eq w } =>
+  if has_zero and h == 0 and eq_fn (@flat.scalar empty_key) key:
+    return $Just (@flat.scalar zero)
+  let mask = keys.length - 1
+  let idx = h & mask
+  for ever:
+    let stored = keys[idx]
+    if eq stored empty_key:
+      return $Nothing
+    if native_hash stored == h and eq_fn (@flat.scalar stored) key:
+      return $Just (@flat.scalar values[idx])
+    idx := (self + 1) & mask
+
+pub func get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
+  let value_type = :(func (value: v) => return value)
+  #if :key == U32 and value_type == :word32:
+    if map.buckets.length == 0:
+      let $Map { flat32: $Flat32 { keys, values, zero }, has_zero } = map
+      return flat_get_by keys values zero has_zero 0u32 hash_u32 key (hash_fn key) eq_fn
+  #if :key == U64 and value_type == :word64:
+    if map.buckets.length == 0:
+      let $Map { flat64: $Flat64 { keys, values, zero }, has_zero } = map
+      return flat_get_by keys values zero has_zero 0u64 hash_u64 key (hash_fn key) eq_fn
+  return bucket_get_by hash_fn eq_fn key map
 
 pub func contains_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Bool =>
   case get_by hash_fn eq_fn key map of
@@ -223,9 +280,8 @@ func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket 
         ()
   return dst
 
-/// Insert the initial value on a miss or update the old value on a hit.
-pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, mask } = map
+func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
@@ -233,7 +289,7 @@ pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) ->
       $Occupied { key: ek, value: old, hash: eh } =>
         if eh == h and eq_fn ek key:
           buckets[idx] := $Occupied { key, value: update old, hash: h }
-          return $Map { buckets, count, mask }
+          return $Map { buckets, count, mask, has_zero, flat32, flat64 }
       $Empty =>
         buckets[idx] := $Occupied { key, value: initial, hash: h }
         count := self + 1
@@ -241,11 +297,8 @@ pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) ->
           let cap = (mask + 1) * 2
           buckets := rehash_buckets buckets cap
           mask := cap - 1
-        return $Map { buckets, count, mask }
+        return $Map { buckets, count, mask, has_zero, flat32, flat64 }
     idx := (self + 1) & mask
-
-pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
-  return upsert_by hash_fn eq_fn key value (always value) map
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
 func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
@@ -267,8 +320,8 @@ func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [k, v]]):
   buckets[hole] := $Empty
   return buckets
 
-pub func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, mask } = map
+func bucket_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
@@ -277,34 +330,134 @@ pub func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) ->
         if eh == h and eq_fn ek key:
           break
       $Empty =>
-        return $Map { buckets, count, mask }
+        return $Map { buckets, count, mask, has_zero, flat32, flat64 }
     idx := (self + 1) & mask
   buckets := close_gap idx mask buckets
-  return $Map { buckets, count: count - 1, mask }
+  return $Map { buckets, count: count - 1, mask, has_zero, flat32, flat64 }
 
-// The _by operations accept a custom policy. Use the same policy for
-// every operation on a map since occupied slots cache the hash.
+func flat_entries (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool) -> (empty_key: w) -> (count: U32): #[(k, v)] where { Eq w } =>
+  let out = Array.with_capacity count
+  if has_zero:
+    out := self.push (@flat.scalar empty_key, @flat.scalar zero)
+  for i in 0..keys.length:
+    let key = keys[i]
+    if not (eq key empty_key):
+      out := self.push (@flat.scalar key, @flat.scalar values[i])
+  return out
+
+/// Return occupied entries in unspecified order.
+pub func entries (map: Map [k, v]): #[(k, v)] =>
+  let key_type = :(func (value: k) => return value)
+  let value_type = :(func (value: v) => return value)
+  #if key_type == :word32 and value_type == :word32:
+    if map.buckets.length == 0:
+      let $Map { flat32: $Flat32 { keys, values, zero }, count, has_zero } = map
+      return flat_entries keys values zero has_zero 0u32 count
+  #if key_type == :word64 and value_type == :word64:
+    if map.buckets.length == 0:
+      let $Map { flat64: $Flat64 { keys, values, zero }, count, has_zero } = map
+      return flat_entries keys values zero has_zero 0u64 count
+  let out = Array.with_capacity map.count
+  for bucket in map.buckets:
+    if let $Occupied { key, value } = bucket:
+      out := self.push (key, value)
+  return out
+
+// Preserve cached default hashes when switching to the bucket layout.
+func as_buckets (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+  let key_type = :(func (value: k) => return value)
+  let value_type = :(func (value: v) => return value)
+  #if key_type == :word32 and value_type == :word32:
+    if buckets.length == 0:
+      let $Flat32 { keys, values, zero } = flat32
+      return map_flat (flat_entries keys values zero has_zero 0u32 count) identity (func key => hash_u32 (@flat.scalar key)) (func a -> b => @u32.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
+  #if key_type == :word64 and value_type == :word64:
+    if buckets.length == 0:
+      let $Flat64 { keys, values, zero } = flat64
+      return map_flat (flat_entries keys values zero has_zero 0u64 count) identity (func key => hash_u64 (@flat.scalar key)) (func a -> b => @u64.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
+  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+
+// Use the same hash and equality policy for every operation on a map.
+pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
+  return bucket_upsert_by hash_fn eq_fn key initial update (as_buckets map)
+
+pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
+  return upsert_by hash_fn eq_fn key value (always value) map
+
+pub func remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
+  return bucket_remove_by hash_fn eq_fn key (as_buckets map)
+
 pub func get (key: k) -> (map: Map [k, v]): Maybe v where { Hash k, Eq k } =>
-  return get_by hash eq key map
+  let value_type = :(func (value: v) => return value)
+  #if :key == U32 and value_type == :word32:
+    if map.buckets.length == 0:
+      let $Map { flat32: $Flat32 { keys, values, zero }, count, mask, has_zero } = map
+      let table = $U32Map { keys, values, zero, count, mask, has_zero }
+      let $Just value = u32_get (@flat.scalar key) table else:
+        return $Nothing
+      return $Just (@flat.scalar value)
+  #if :key == U64 and value_type == :word64:
+    if map.buckets.length == 0:
+      let $Map { flat64: $Flat64 { keys, values, zero }, count, mask, has_zero } = map
+      let table = $U64Map { keys, values, zero, count, mask, has_zero }
+      let $Just value = u64_get (@flat.scalar key) table else:
+        return $Nothing
+      return $Just (@flat.scalar value)
+  return bucket_get_by hash eq key map
 
 pub func contains (key: k) -> (map: Map [k, v]): Bool where { Hash k, Eq k } =>
   case get key map of
     $Just _ => true
     $Nothing => false
 
-pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  return insert_by hash eq key value map
+@[inline]
+func bucket_map (buckets: own #[Bucket [k, v]]) -> (count: U32) -> (mask: U32): Map [k, v] =>
+  return $Map { buckets, count, mask, has_zero: false, flat32: $Flat32 { keys: #[], values: #[], zero: 0 }, flat64: $Flat64 { keys: #[], values: #[], zero: 0 } }
 
+/// Insert the initial value on a miss or update the old value on a hit.
 pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  return upsert_by hash eq key initial update map
+  let value_type = :(func (value: v) => return value)
+  #if :key == U32 and value_type == :word32:
+    let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+    if buckets.length != 0:
+      return bucket_upsert_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+    let $Flat32 { keys, values, zero } = flat32
+    let table = $U32Map { keys, values, zero, count, mask, has_zero }
+    let change = func (old: U32): U32 => @flat.scalar (update (@flat.scalar old))
+    return with_flat32 (u32_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat64
+  #else:
+    #if :key == U64 and value_type == :word64:
+      let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+      if buckets.length != 0:
+        return bucket_upsert_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      let $Flat64 { keys, values, zero } = flat64
+      let table = $U64Map { keys, values, zero, count, mask, has_zero }
+      let change = func (old: U64): U64 => @flat.scalar (update (@flat.scalar old))
+      return with_flat64 (u64_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat32
+    #else:
+      return bucket_upsert_by hash eq key initial update map
 
-/// Return occupied entries in unspecified order.
-pub func entries (map: Map [k, v]): #[(k, v)] =>
-  let out = Array.with_capacity map.count
-  for bucket in map.buckets:
-    if let $Occupied { key, value } = bucket:
-      out := self.push (key, value)
-  return out
+@[inline]
+pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  let value_type = :(func (item: v) => return item)
+  #if :key == U32 and value_type == :word32:
+    let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+    if buckets.length != 0:
+      return bucket_upsert_by hash eq key value (always value) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+    let $Flat32 { keys, values, zero } = flat32
+    let table = $U32Map { keys, values, zero, count, mask, has_zero }
+    return with_flat32 (u32_insert (@flat.scalar key) (@flat.scalar value) table) buckets flat64
+  #else:
+    #if :key == U64 and value_type == :word64:
+      let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+      if buckets.length != 0:
+        return bucket_upsert_by hash eq key value (always value) ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      let $Flat64 { keys, values, zero } = flat64
+      let table = $U64Map { keys, values, zero, count, mask, has_zero }
+      return with_flat64 (u64_insert (@flat.scalar key) (@flat.scalar value) table) buckets flat32
+    #else:
+      return bucket_upsert_by hash eq key value (always value) map
 
 func map_bucket (transform: a -> b) -> (bucket: Bucket [k, a]): Bucket [k, b] =>
   case bucket of
@@ -312,16 +465,69 @@ func map_bucket (transform: a -> b) -> (bucket: Bucket [k, a]): Bucket [k, b] =>
     $Occupied { key, value, hash } =>
       $Occupied { key: @copy key, value: transform value, hash }
 
-/// Transform each value while retaining the keys, hashes, and bucket positions.
+func map_flat (pairs: #[(k, a)]) -> (transform: a -> b) -> (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (cap: U32): Map [k, b] =>
+  let table = bucket_map (@array.fill cap $Empty) 0 (cap - 1)
+  for (key, value) in pairs:
+    let next = transform value
+    table := bucket_upsert_by hash_fn eq_fn key next (always next) self
+  return table
+
+func flat_map_values (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool) -> (empty_key: w) -> (transform: w -> w): (#[w], w) where { Eq w } =>
+  let mapped = @array.generate keys.length (func index =>
+    return if eq keys[index] empty_key then empty_key else transform values[index])
+  let zero_value = if has_zero then transform zero else empty_key
+  return (mapped, zero_value)
+
+/// Transform each value while retaining the keys and their hashes.
 pub func map_values (transform: a -> b) -> (table: Map [k, a]): Map [k, b] =>
+  let key_type = :(func (value: k) => return value)
+  let value_type = :(func (value: a) => return value)
+  let output_type = :(func (value: b) => return value)
+  #if key_type == :word32 and value_type == :word32:
+    if table.buckets.length == 0:
+      let $Map { flat32: $Flat32 { keys, values, zero }, count, mask, has_zero } = table
+      #if output_type == :word32:
+        let change = func (value: U32): U32 => @flat.scalar (transform (@flat.scalar value))
+        let (mapped, zero_value) = flat_map_values keys values zero has_zero 0u32 change
+        let flat = $U32Map { keys: @copy keys, values: mapped, zero: zero_value, count, mask, has_zero }
+        return with_flat32 flat #[] ($Flat64 { keys: #[], values: #[], zero: 0 })
+      #else:
+        return map_flat (flat_entries keys values zero has_zero 0u32 count) transform (func key => hash_u32 (@flat.scalar key)) (func a -> b => @u32.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
+  #if key_type == :word64 and value_type == :word64:
+    if table.buckets.length == 0:
+      let $Map { flat64: $Flat64 { keys, values, zero }, count, mask, has_zero } = table
+      #if output_type == :word64:
+        let change = func (value: U64): U64 => @flat.scalar (transform (@flat.scalar value))
+        let (mapped, zero_value) = flat_map_values keys values zero has_zero 0u64 change
+        let flat = $U64Map { keys: @copy keys, values: mapped, zero: zero_value, count, mask, has_zero }
+        return with_flat64 flat #[] ($Flat32 { keys: #[], values: #[], zero: 0 })
+      #else:
+        return map_flat (flat_entries keys values zero has_zero 0u64 count) transform (func key => hash_u64 (@flat.scalar key)) (func a -> b => @u64.eq (@flat.scalar a) (@flat.scalar b)) (mask + 1)
   let $Map { buckets, count, mask } = table
   let mapped = @array.generate buckets.length (func index => map_bucket transform (buckets.at index))
-  return $Map { buckets: mapped, count, mask }
+  return bucket_map mapped count mask
 
 pub const Map.Functor: Functor [Map [k, a], a, b] { output: Map [k, b] } = { map: map_values }
 
 pub func remove (key: k) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
-  return remove_by hash eq key map
+  let value_type = :(func (value: v) => return value)
+  #if :key == U32 and value_type == :word32:
+    let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+    if buckets.length != 0:
+      return bucket_remove_by hash eq key ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+    let $Flat32 { keys, values, zero } = flat32
+    let table = $U32Map { keys, values, zero, count, mask, has_zero }
+    return with_flat32 (u32_remove (@flat.scalar key) table) buckets flat64
+  #else:
+    #if :key == U64 and value_type == :word64:
+      let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+      if buckets.length != 0:
+        return bucket_remove_by hash eq key ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      let $Flat64 { keys, values, zero } = flat64
+      let table = $U64Map { keys, values, zero, count, mask, has_zero }
+      return with_flat64 (u64_remove (@flat.scalar key) table) buckets flat32
+    #else:
+      return bucket_remove_by hash eq key map
 
 func collect_map (source: cursor) -> (next: cursor -> Maybe ((k, v), cursor)): Map [k, v] where { Hash k, Eq k } =>
   let out: Map [k, v] = empty ()
@@ -423,14 +629,7 @@ pub func u32_insert (key: U32) -> (value: U32) -> (map: own U32Map): U32Map =>
 
 /// Return occupied entries in unspecified order, including the zero key.
 pub func u32_entries (map: U32Map): #[(U32, U32)] =>
-  let out = Array.with_capacity map.count
-  if map.has_zero:
-    out := self.push (0u32, map.zero)
-  for i in 0..map.keys.length:
-    let key = map.keys[i]
-    if key != 0:
-      out := self.push (key, map.values.at i)
-  return out
+  return flat_entries map.keys map.values map.zero map.has_zero 0u32 map.count
 
 pub func u32_remove (key: U32) -> (map: own U32Map): U32Map =>
   let $U32Map { keys, values, zero, has_zero, count, mask } = map
@@ -508,11 +707,12 @@ pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   let idx = u64_slot keys mask key
   return if @u64.eq keys[idx] key then $Just values[idx] else $Nothing
 
-pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
+@[inline]
+func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
   if @u64.eq key 0:
     let total = if has_zero then count else count + 1
-    return $U64Map { keys, values, zero: value, has_zero: true, count: total, mask }
+    return $U64Map { keys, values, zero: (if has_zero then update zero else initial), has_zero: true, count: total, mask }
   let idx = u64_slot keys mask key
   if @u64.ne keys[idx] key:
     if count >= max_entries (mask + 1):
@@ -531,13 +731,16 @@ pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
       keys := dst_keys
       values := dst_values
       idx := u64_slot keys mask key
-    let (ks, vs) = u64_place idx mask key value keys values
+    let (ks, vs) = u64_place idx mask key initial keys values
     keys := ks
     values := vs
     count := self + 1
   else:
-    values[idx] := value
+    values[idx] := update values[idx]
   return $U64Map { keys, values, zero, has_zero, count, mask }
+
+pub func u64_insert (key: U64) -> (value: U64) -> (map: own U64Map): U64Map =>
+  return u64_upsert key value (always value) map
 
 pub func u64_remove (key: U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map

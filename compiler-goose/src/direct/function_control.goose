@@ -21711,6 +21711,16 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 recursive fn flatOpNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.c == squid_check_core::flat_op_scalar {
+        let val, arg_err = expr(g, f, n.a);
+        if arg_err != squid_direct_types::Error.none || val.ty == squid_direct_types::never { return val, arg_err; }
+        let dst, dst_err = typeOf(g, f, id);
+        if dst_err != squid_direct_types::Error.none { return neverVal(), dst_err; }
+        if val.ty != dst || (dst != squid_direct_types::u32_ && dst != squid_direct_types::u64_) {
+            return neverVal(), g.fail(m, id, "@flat.scalar requires the same unsigned scalar type on both sides");
+        }
+        return val, squid_direct_types::Error.none;
+    }
     if n.c == squid_check_core::flat_op_kernel_handle {
         let kidx = n.a;
         if (kidx as i64) >= g.s.kernels.len {

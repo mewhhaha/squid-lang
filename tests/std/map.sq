@@ -1,5 +1,6 @@
 import { Hash } from "std/map"
 import { Eq, eq } from "std/equality"
+import { (<$>) } from "std/functor"
 import * as map from "std/map"
 import * as sort from "std/sort"
 import * as test from "std/test"
@@ -121,3 +122,54 @@ func upsert_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_upsert (): test.Report => test.run upsert_checks
+
+func automatic_u32_checks (): Unit ! { test.Test } =>
+  let table: map.Map [U32, U32] = map.with_capacity 90
+  for i in 0..96:
+    table := map.insert (i * 3) i self
+  table := map.upsert 0 99 (func value => value + 1) self
+  table := map.remove 3 self
+  use test.holds "flat after growth" (table.buckets.length == 0)
+  use test.holds "count after removal" (map.length table == 95)
+  use test.holds "removed key absent" (map.get 3 table == $Nothing)
+  use test.holds "custom read of zero" (map.get_by map.hash_u32 U32.eq 0 table == $Just 1)
+  use test.holds "entry count" ((map.entries table).length == 95)
+
+  let mapped = (func (value: U32) => value + 4) <$> table
+  use test.holds "same-width mapping stays flat" (mapped.buckets.length == 0)
+  use test.holds "mapped zero" (map.get 0 mapped == $Just 5)
+  use test.holds "mapped nonzero key" (map.get 285 mapped == $Just 99)
+  table := map.insert_by map.hash_u32 U32.eq 285 200 self
+  use test.holds "capacity survives custom mutation" (table.buckets.length >= 128)
+  use test.holds "zero survives conversion" (map.get 0 table == $Just 1)
+  use test.holds "custom update visible to default lookup" (map.get 285 table == $Just 200)
+  table := map.insert 3 2 self
+  use test.holds "default insert after conversion" (map.get 3 table == $Just 2)
+  return ()
+
+io test_automatic_u32 (): test.Report => test.run automatic_u32_checks
+
+func automatic_u64_checks (): Unit ! { test.Test } =>
+  let table: map.Map [U64, U64] = map.empty ()
+  let step = 0x100000001u64
+  for i in 0..64:
+    let n = U32.to_u64 i
+    table := map.insert (n * step) (n + step) self
+  table := map.upsert (63 * step) 0 (func value => value + step) self
+  table := map.remove 0 self
+  use test.holds "flat U64 after growth" (table.buckets.length == 0)
+  use test.holds "U64 count after removal" (map.length table == 63)
+  use test.holds "zero removed" (map.get 0 table == $Nothing)
+  use test.holds "full-width updated value" (map.get (63 * step) table == $Just (63 + step * 2))
+  use test.holds "custom read of a wide key" (map.get_by map.hash_u64 U64.eq (17 * step) table == $Just (17 + step))
+  use test.holds "U64 entry count" ((map.entries table).length == 63)
+
+  let mapped = (func (value: U64) => value.to_u32) <$> table
+  use test.holds "different-width map values" (map.get (63 * step) mapped == $Just 65)
+  use test.holds "mapped U64 count" (map.length mapped == 63)
+  table := map.remove_by map.hash_u64 U64.eq (17 * step) self
+  use test.holds "custom removal visible to default lookup" (map.get (17 * step) table == $Nothing)
+  use test.holds "another wide key survives" (map.get (63 * step) table == $Just (63 + step * 2))
+  return ()
+
+io test_automatic_u64 (): test.Report => test.run automatic_u64_checks

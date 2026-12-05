@@ -48,6 +48,11 @@ let flat_op_process_id: u32 = 11;
 let flat_op_process_binding_hash: u32 = 12;
 let flat_op_kernel_handle: u32 = 13;
 let flat_op_process_handle: u32 = 14;
+let flat_op_scalar: u32 = 15;
+
+fn flatOpHasOperand(op: u32) -> bool {
+    return op <= flat_op_process_binding_hash || op == flat_op_scalar;
+}
 enum PrimitiveKind { scalar, array }
 struct Primitive {
     kind: PrimitiveKind,

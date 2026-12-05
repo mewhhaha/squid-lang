@@ -2262,7 +2262,7 @@ recursive fn usesTypeIn(g: Generator&, f: Fn&, id: u32, binding: u32, site: u32,
             return usesTypeIn(g, f, info.body, binding, site, chosen, has_chosen, saw_open, depth + 1);
         },
         flat_op => {
-            if n.c <= squid_check_core::flat_op_decode_batch {
+            if squid_check_core::flatOpHasOperand(n.c) {
                 return usesTypeIn(g, f, n.a, binding, site, chosen, has_chosen, saw_open, depth + 1);
             }
             return squid_direct_types::Error.none;

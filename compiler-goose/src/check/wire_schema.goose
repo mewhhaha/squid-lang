@@ -1581,7 +1581,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         },
         flat_op => {
             fnvU32Le(ctx.h, n.c);
-            if n.c <= squid_check_core::flat_op_process_binding_hash {
+            if squid_check_core::flatOpHasOperand(n.c) {
                 hashNode(ctx, shared, units, m, n.a, depth + 1);
             } else {
                 fnvU32Le(ctx.h, n.a);
