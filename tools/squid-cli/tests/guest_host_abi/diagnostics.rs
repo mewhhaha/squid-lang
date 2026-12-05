@@ -548,6 +548,77 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
     );
 }
 
+#[test]
+fn match_completion_edits_apply_and_type_check() {
+    let project = TempProject::new().unwrap();
+    project
+        .write("choices.sq", "pub type Choice is data = $On Bool | $Off | $Later\n")
+        .unwrap();
+    for (name, source, title, inserted) in [
+        (
+            "variants.sq",
+            "import * as choices from \"./choices\"\nfunc select (v: choices.Choice): U32 => case v of\n  $choices.On true => 1\n  $choices.Off => 0\n",
+            "Add missing match arms",
+            "\n  $choices.On _ => @todo\n  $choices.Later => @todo",
+        ),
+        (
+            "bool_guard.sq",
+            "func select (v: Bool): U32 => case v of\n  true if v => 1\n",
+            "Add missing match arms",
+            "\n  false => @todo\n  true => @todo",
+        ),
+        (
+            "string_domain.sq",
+            "func select (v: \"on\" | \"off\"): U32 => case v of\n  \"on\" => 1\n",
+            "Add missing match arms",
+            "\n  \"off\" => @todo",
+        ),
+        (
+            "int_domain.sq",
+            "func select (v: 1..=3): U32 => case v of\n  1..=2 => 1\n",
+            "Add missing match arms",
+            "\n  3 => @todo",
+        ),
+        (
+            "catch_all.sq",
+            "func select (v: U32): U32 =>\r\n  let value = case v of\r\n    0 => 1 // Keep this comment\r\n  return value\r\n",
+            "Add catch-all arm",
+            "\r\n    x => @todo",
+        ),
+        (
+            "multiple_columns.sq",
+            "func select (v: U32) -> (b: Bool): U32 => case v, b of\n  0, true => 1",
+            "Add catch-all arm",
+            "\n  x, _ => @todo",
+        ),
+    ] {
+        let path = project.write(name, source).unwrap();
+        let initial = invoke(&project, name, false, true);
+        assert_eq!(initial.code, Some(1), "{initial:?}");
+        let initial_records = records(&initial);
+        let diag = record(&initial_records, "diagnostic");
+        assert_eq!(string(diag, "code"), "non_exhaustive_match", "{diag:?}");
+        let actions = code_actions(&project, &path, source);
+        let action = actions
+            .iter()
+            .find(|action| string(action, "title") == title)
+            .unwrap_or_else(|| panic!("{name}: {actions:?}; diagnostic: {diag:?}"));
+        let edits = field(field(action, "edit"), "changes")
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(string(&edits[0], "newText"), inserted);
+        let patched = apply_edit(source, &edits[0]);
+        project.write(name, &patched).unwrap();
+        invoke(&project, name, false, true).assert_ok();
+    }
+}
+
 fn apply_edit(source: &str, edit: &JsonValue) -> String {
     let byte_offset = |position: &JsonValue| {
         let wanted_line = number(position, "line") as usize;

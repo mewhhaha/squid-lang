@@ -1429,7 +1429,9 @@ io next (count: U32): U32 =>
 `@trace` takes `Text`, writes one message followed by a newline to stderr,
 and returns `Unit`. It carries the `Foreign` effect. Use `use result <- call …`
 to bind the return value of a function that traces. `@panic` takes a literal
-message and stops execution.
+message and stops execution. Use bare `@todo` as a placeholder for code
+you still need to write. It traps if reached, and the linter warns until it
+is replaced. The language server can fill missing `case` arms with `@todo`.
 
 `text.parse_u32 value` accepts a nonempty sequence of ASCII decimal digits
 in a Text or borrowed text slice, returning `$Just number` (leading zeroes

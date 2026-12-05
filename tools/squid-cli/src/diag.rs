@@ -929,6 +929,63 @@ fn diagnostic_offset(record: &JsonValue, key: &str) -> Option<usize> {
     usize::try_from(record.get(key)?.as_u64()?).ok()
 }
 
+fn complete_case(
+    details: &JsonValue,
+    source: &str,
+    start: usize,
+    end: usize,
+) -> Option<DiagnosticEdit> {
+    let arm = diagnostic_offset(details, "last_arm")?;
+    let columns = diagnostic_offset(details, "columns")?;
+    if arm < start || arm >= end || columns == 0 || columns > end - arm {
+        return None;
+    }
+    let arm_line = source.get(..arm)?.rfind('\n').map_or(0, |i| i + 1);
+    let indent = source.get(arm_line..arm)?;
+    if indent.is_empty() || !indent.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+        return None;
+    }
+    let mut last = arm;
+    let mut cursor = arm;
+    for line in source.get(arm..end)?.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with("//") {
+            last = cursor + line.trim_end().len();
+        }
+        cursor += line.len();
+    }
+    let line_end = source
+        .get(last..)?
+        .find('\n')
+        .map_or(source.len(), |i| last + i);
+    let (offset, newline) = if line_end > 0 && source.as_bytes()[line_end - 1] == b'\r' {
+        (line_end - 1, "\r\n")
+    } else {
+        (line_end, "\n")
+    };
+
+    let patterns = details.get("patterns")?.as_str()?;
+    let (title, new_text) = if patterns.is_empty() {
+        let pattern = format!("x{}", ", _".repeat(columns - 1));
+        (
+            "Add catch-all arm",
+            format!("{newline}{indent}{pattern} => @todo"),
+        )
+    } else {
+        let new_text = patterns
+            .lines()
+            .map(|pattern| format!("{newline}{indent}{pattern} => @todo"))
+            .collect::<String>();
+        ("Add missing match arms", new_text)
+    };
+    Some(DiagnosticEdit {
+        title: title.into(),
+        start: offset,
+        end: offset,
+        new_text,
+    })
+}
+
 pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<DiagnosticEdit> {
     let code = canonical_code(record.get("code")?.as_str()?);
     let start = diagnostic_offset(record, "start")?;
@@ -973,6 +1030,7 @@ pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<Diagnostic
         })
     };
     match code.as_str() {
+        "NON_EXHAUSTIVE_MATCH" => complete_case(record.get("details")?, source, start, end),
         "SYNTAX_ERROR" if snippet == "fn" => {
             let (_, _, _, line_end) = byte_to_line_col(source, start);
             let (signature, _) = source.get(end..line_end)?.split_once("=>")?;

@@ -282,6 +282,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::CallableTa
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::CallableTarget,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::CalleeOutcome)->bool {return equalFields(left,right);}
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::CalleeOutcome,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::CaseCompletion)->bool {return equalFields(left,right);}
+fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::CaseCompletion,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::CatalogIndex)->bool {return equalFields(left,right);}
 fn squid_check_check::squidStructuralHash<StructuralSink>(value:squid_check_check::CatalogIndex,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_check::Checked)->bool {return equalFields(left,right);}

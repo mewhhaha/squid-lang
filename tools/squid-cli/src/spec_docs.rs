@@ -410,6 +410,11 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Intrinsic trap that aborts the current guest invocation with `msg`.",
             "Squid Spec §1 — Traps",
         )),
+        "@todo" => Some((
+            "@todo: Never",
+            "Placeholder that traps if reached. The linter warns until it is replaced.",
+            "Squid Spec §11 — Dynamic Traps",
+        )),
         "@copy" => Some((
             "@copy value",
             "Creates an independent owned copy. Copying a frozen value produces an owned value of its inner type.",
@@ -560,6 +565,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
 pub const INTRINSIC_DOCS: &[(&str, &str, &str)] = &[
     ("@hole", "@hole", "Explicit typed hole placeholder reporting expected type and visible bindings."),
     ("@panic", "@panic (msg: Text): Never", "Immediately traps the guest invocation with `msg`."),
+    ("@todo", "@todo: Never", "Placeholder that traps if reached and emits a lint warning."),
     ("@copy", "@copy value", "Creates an independent owned copy."),
     ("@spark", "@spark #[expr | i <- 0..n]", "Vectorizes a pure array comprehension."),
     ("@par_spark", "@par_spark #[expr | i <- 0..n]", "Runs a deterministic parallel array comprehension."),

@@ -1,0 +1,11 @@
+import * as test from "std/test"
+
+io choose (ready: Bool): U32 => case ready of
+  true => 42
+  false => @todo
+
+@[test.suite]
+test "completed arms still run":
+  use test.eq "result" 42 (choose true)
+
+test expect_trap "unfinished arms trap when reached" => choose false

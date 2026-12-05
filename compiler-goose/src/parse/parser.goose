@@ -1450,6 +1450,13 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if t.tag==t_byte_string { let res: Id = add(p,source,tokens,a_string,byte_string_symbol(p,source,tokens),1,0,start); p.depth--; return res; }
  if t.tag==t_intrinsic {
   advance(p,source,tokens);
+  if text(p,source,t)=="@todo" {
+   let panic_=add(p,source,tokens,a_intrinsic,intern(p,source,tokens,"@panic"),0,0,start);
+   let message=add(p,source,tokens,a_string,intern(p,source,tokens,"Reached @todo"),0,0,start);
+   let result=add(p,source,tokens,a_apply,panic_,message,0,start);
+   p.depth--;
+   return result;
+  }
   let staging,has_staging=squid_check_typed_staging::lookup(text(p,source,t)); if has_staging { p.tree.has_typed_staging=true; }
   let __cleanup_result_46_0: Id = add(p,source,tokens,a_intrinsic,intern(p,source,tokens,text(p,source,t)),0,0,start); { p.depth--; } return __cleanup_result_46_0;
  }

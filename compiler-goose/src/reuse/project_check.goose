@@ -47,6 +47,7 @@ struct Diagnostic {
  source_terminator:squid_parse_source_operators::Terminator=squid_parse_source_operators::terminator_none,
  numeric_literal:squid_support::Option<squid_parse_ast::NumericFault> =squid_support::none<squid_parse_ast::NumericFault>(),
  purity:squid_support::Option<squid_check_check::PurityWitness> =squid_support::none<squid_check_check::PurityWitness>(),detail:squid_support::Option<const u8[:]> =squid_support::none<const u8[:]>(),
+ case_completion:squid_support::Option<squid_check_check::CaseCompletion> =squid_support::none<squid_check_check::CaseCompletion>(),
  hole:squid_support::Option<squid_reuse_hole_diagnostics::Snapshot> =squid_support::none<squid_reuse_hole_diagnostics::Snapshot>(),explanation:squid_support::Option<squid_reuse_dispatch_explanation::Explanation> =squid_support::none<squid_reuse_dispatch_explanation::Explanation>(),
  contexts:squid_check_check::DiagnosticContext[2]=[squid_check_check::DiagnosticContext{squid_check_check::DiagnosticContextKind.callee,Span{0,0, ..}, ..},squid_check_check::DiagnosticContext{squid_check_check::DiagnosticContextKind.argument,Span{0,0, ..}, ..}],context_len:u8=0,
  source:squid_support::Option<squid_reuse_project::Diagnostic> =squid_support::none<squid_reuse_project::Diagnostic>(),

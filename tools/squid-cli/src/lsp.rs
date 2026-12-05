@@ -6101,7 +6101,9 @@ fn build_code_actions_json(
         }
 
         // 2f. Refutable `let $Just x = expr` -> add `else:` fallback
-        if matches!(code_upper.as_str(), "REFUTABLE_PATTERN" | "NON_EXHAUSTIVE_MATCH") {
+        if repair.is_none()
+            && matches!(code_upper.as_str(), "REFUTABLE_PATTERN" | "NON_EXHAUSTIVE_MATCH")
+        {
             let (ls, le) = line_bounds_at(&doc.text, diag.start);
             let line = &doc.text[ls..le];
             if line.trim_start().starts_with("let ") && !line.contains("else:") {

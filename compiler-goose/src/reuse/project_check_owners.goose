@@ -15,7 +15,11 @@ fn canonicalOwnedDiagnostic(value:Diagnostic)->Diagnostic {
  var hole=squid_support::none<squid_reuse_hole_diagnostics::Snapshot>();if value.hole.present {hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(value.hole.value)};}
  var explanation=squid_support::none<squid_reuse_dispatch_explanation::Explanation>();if value.explanation.present {explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(value.explanation.value)};}
  var source=squid_support::none<squid_reuse_project::Diagnostic>();if value.source.present {source=squid_support::Option<squid_reuse_project::Diagnostic>{true,squid_reuse_project::canonicalOwnedDiagnostic(value.source.value)};}
- return Diagnostic{unit:value.unit,span:value.span,code:value.code,semantic:value.semantic,type_application:value.type_application,symbol:value.symbol,implicit_type_witness:value.implicit_type_witness,source_terminator:value.source_terminator,numeric_literal:value.numeric_literal,purity:purity,detail:detail,hole:hole,explanation:explanation,contexts:value.contexts,context_len:value.context_len,source:source};
+ var completion=value.case_completion;
+ if completion.present && completion.value.patterns.len!=0 {
+  completion=squid_support::some(squid_check_check::caseCompletionWithPatterns(completion.value,canonicalDiagnosticText(completion.value.patterns)));
+ }
+ return Diagnostic{case_completion:completion,unit:value.unit,span:value.span,code:value.code,semantic:value.semantic,type_application:value.type_application,symbol:value.symbol,implicit_type_witness:value.implicit_type_witness,source_terminator:value.source_terminator,numeric_literal:value.numeric_literal,purity:purity,detail:detail,hole:hole,explanation:explanation,contexts:value.contexts,context_len:value.context_len,source:source};
 }
 reusable[] var owned_u32:u32[>..]=[];
 fn copyOwned(values:const u32[:])->u32[:] {if values.len==0 {return default<u32[:]>();}let run=owned_u32.alloc_slice(values.len);for value,index in values {run[index]=value;}return run;}
@@ -66,7 +70,7 @@ fn canonicalOwnedResult(value:CheckedProject)->CheckedProject {
 }
 fn allocateModules(self_:CheckedProject&,count:i64)->Error {assert(self_.owner.valid());self_.modules=owned_squid_support__Option_Module_.alloc_slice(count);for &value in self_.modules {value=squid_support::none<Module>();}return squid_error::Error.none;}
 fn deinit(self_:Module&) {self_.checked.deinit();releaseOwned(self_.exports);self_.exports=default<squid_reuse_project_check::Export[:]>();self_.valid=false;}
-fn deinit(self_:Diagnostic&) {if self_.purity.present && self_.purity.value.operation_name.present {releaseOwned(self_.purity.value.operation_name.value);}if self_.detail.present {releaseOwned(self_.detail.value);}if self_.hole.present {self_.hole.value.deinit();}if self_.explanation.present {self_.explanation.value.deinit();}self_.purity=squid_support::none<squid_check_check::PurityWitness>();self_.detail=squid_support::none<const u8[:]>();self_.hole=squid_support::none<squid_reuse_hole_diagnostics::Snapshot>();self_.explanation=squid_support::none<squid_reuse_dispatch_explanation::Explanation>();}
+fn deinit(self_:Diagnostic&) {if self_.purity.present && self_.purity.value.operation_name.present {releaseOwned(self_.purity.value.operation_name.value);}if self_.detail.present {releaseOwned(self_.detail.value);}if self_.case_completion.present {releaseOwned(self_.case_completion.value.patterns);}self_.case_completion=squid_support::none<squid_check_check::CaseCompletion>();if self_.hole.present {self_.hole.value.deinit();}if self_.explanation.present {self_.explanation.value.deinit();}self_.purity=squid_support::none<squid_check_check::PurityWitness>();self_.detail=squid_support::none<const u8[:]>();self_.hole=squid_support::none<squid_reuse_hole_diagnostics::Snapshot>();self_.explanation=squid_support::none<squid_reuse_dispatch_explanation::Explanation>();}
 fn deinit(self_:CheckedProject&) {
  if self_.owner.slot==0 {return;}assert(self_.owner.valid());
  for &item in self_.modules {if item.present {item.value.deinit();}}releaseOwned(self_.modules);

@@ -797,6 +797,12 @@ enum Engine_contract_states_state {  visiting, ready  }
 enum TypeApplication {missing_array,missing_nominal,extra}
 enum DiagnosticContextKind {callee,argument,left_operand,right_operand}
 struct DiagnosticContext {kind:DiagnosticContextKind,span:squid_parse_ast::Span}
+struct CaseCompletion {
+    last_arm:u32,
+    // One source pattern per line. An empty list requests a catch-all.
+    patterns:const u8[:],
+    columns:u32,
+}
 struct Diagnostic {
     origin_unit:u32=0,code:Code,span:squid_parse_ast::Span,node:u32,
     type_application:squid_support::Option<TypeApplication>   = squid_support::none<TypeApplication>(),symbol:u32=0,implicit_type_witness:bool=false,
@@ -804,10 +810,13 @@ struct Diagnostic {
     numeric_literal:squid_support::Option<squid_parse_ast::NumericFault>   = squid_support::none<squid_parse_ast::NumericFault>(),
     purity:squid_support::Option<PurityWitness>   = squid_support::none<PurityWitness>(),
     detail:squid_support::Option<const u8[:]>   = squid_support::none<const u8[:]>(),
+    case_completion:squid_support::Option<CaseCompletion> = squid_support::none<CaseCompletion>(),
     hole:squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>   = squid_support::none<squid_reuse_hole_diagnostics::Snapshot>(),
     explanation:squid_support::Option<squid_reuse_dispatch_explanation::Explanation>   = squid_support::none<squid_reuse_dispatch_explanation::Explanation>(),
     contexts:DiagnosticContext[2]=[DiagnosticContext{DiagnosticContextKind.callee,squid_parse_ast::Span{0,0, ..}, ..},DiagnosticContext{DiagnosticContextKind.argument,squid_parse_ast::Span{0,0, ..}, ..}],context_len:u8=0
 }
+fn copyCasePatterns(patterns:const u8[:])->const u8[:] {if patterns.len==0 {return default<const u8[:]>();}return ownDiagnosticText(patterns);}
+fn caseCompletionWithPatterns(value:CaseCompletion,patterns:const u8[:])->CaseCompletion {return CaseCompletion{last_arm:value.last_arm,patterns:patterns,columns:value.columns};}
 struct BudgetExhaustion {associated:bool=false,associated_limit:i64=0,exhausted:bool=false,name:u32=0,node:u32=0,span:squid_parse_ast::Span=squid_parse_ast::Span{0,0, ..}}
 struct SourceValidation {
     owner:CheckedOwner=CheckedOwner{..},
@@ -11157,7 +11166,22 @@ fn coverageScrutineeType(self_:Engine&,child:u32,resolved:u32)->u32,squid_error:
  }
  return resolved,squid_error::Error.none;
 }
-fn checkCoverageRows(self_:Engine&,id:u32,node:squid_parse_ast::Node,input:squid_parse_ast::List,types:IdBuffer&,scrutinees:IdBuffer&,rows:CoverageRows&)->squid_error::Error {let syntax_source_47=squid_parse_ast::List{self_.tree.list(input)[0],self_.tree.list(input)[1], ..};let syntax_count_47=self_.tree.list(syntax_source_47).len;for syntax_index_47 in 0..syntax_count_47 {let child=self_.tree.list(syntax_source_47)[syntax_index_47];let ty=self_.expr_types[child];let resolved,err=self_.types.resolve(ty,0);if err!=squid_error::Error.none {return err;}if resolved==squid_check_types::never {return squid_error::Error.none;}let cov_ty,cerr=self_.coverageScrutineeType(child,resolved);if cerr!=squid_error::Error.none {return cerr;}let err=types.append(cov_ty);if err!=squid_error::Error.none {return err;}let serr=scrutinees.append(unwrapGroupNode(self_.tree,child));if serr!=squid_error::Error.none {return serr;}}let syntax_source_48=squid_parse_ast::List{node.b,node.c, ..};let syntax_count_48=self_.tree.list(syntax_source_48).len;for syntax_index_48 in 0..syntax_count_48 {let arm_id=self_.tree.list(syntax_source_48)[syntax_index_48];let arm=self_.tree.node(arm_id);if self_.tree.extra.items[arm.c]!=0 {continue;}let syntax_source_49=squid_parse_ast::List{arm.a,arm.b, ..};let syntax_count_49=self_.tree.list(syntax_source_49).len;for syntax_index_49 in 0..syntax_count_49 {let row=self_.tree.list(syntax_source_49)[syntax_index_49];let tree=squid_parse_ast::canonical(self_.tree);let ast_children_source=row;let ast_children_count=tree.children(ast_children_source).len;let owned:const u32[:]=squid_parse_ast::tree_WordBuffer_runs.realloc_slice(tree.children(ast_children_source),ast_children_count);let err=rows.push(owned,coverage_rows);if err!=squid_error::Error.none {return err;}}}var budget:i64=100000;let covered,err=self_.covered(canonicalCoverageRows(rows.items),canonicalCoverageTypes(types.items),canonicalCoverageTypes(scrutinees.items),0,budget);if err!=squid_error::Error.none {return err;}if !covered {return self_.diagnostic(Code.non_exhaustive_match,id);}return squid_error::Error.none;}
+fn checkCoverageRows(self_:Engine&,id:u32,node:squid_parse_ast::Node,input:squid_parse_ast::List,types:IdBuffer&,scrutinees:IdBuffer&,rows:CoverageRows&)->squid_error::Error {let syntax_source_47=squid_parse_ast::List{self_.tree.list(input)[0],self_.tree.list(input)[1], ..};let syntax_count_47=self_.tree.list(syntax_source_47).len;for syntax_index_47 in 0..syntax_count_47 {let child=self_.tree.list(syntax_source_47)[syntax_index_47];let ty=self_.expr_types[child];let resolved,err=self_.types.resolve(ty,0);if err!=squid_error::Error.none {return err;}if resolved==squid_check_types::never {return squid_error::Error.none;}let cov_ty,cerr=self_.coverageScrutineeType(child,resolved);if cerr!=squid_error::Error.none {return cerr;}let err=types.append(cov_ty);if err!=squid_error::Error.none {return err;}let serr=scrutinees.append(unwrapGroupNode(self_.tree,child));if serr!=squid_error::Error.none {return serr;}}let syntax_source_48=squid_parse_ast::List{node.b,node.c, ..};let syntax_count_48=self_.tree.list(syntax_source_48).len;for syntax_index_48 in 0..syntax_count_48 {let arm_id=self_.tree.list(syntax_source_48)[syntax_index_48];let arm=self_.tree.node(arm_id);if self_.tree.extra.items[arm.c]!=0 {continue;}let syntax_source_49=squid_parse_ast::List{arm.a,arm.b, ..};let syntax_count_49=self_.tree.list(syntax_source_49).len;for syntax_index_49 in 0..syntax_count_49 {let row=self_.tree.list(syntax_source_49)[syntax_index_49];let tree=squid_parse_ast::canonical(self_.tree);let ast_children_source=row;let ast_children_count=tree.children(ast_children_source).len;let owned:const u32[:]=squid_parse_ast::tree_WordBuffer_runs.realloc_slice(tree.children(ast_children_source),ast_children_count);let err=rows.push(owned,coverage_rows);if err!=squid_error::Error.none {return err;}}}var budget:i64=100000;let covered,err=self_.covered(canonicalCoverageRows(rows.items),canonicalCoverageTypes(types.items),canonicalCoverageTypes(scrutinees.items),0,budget);if err!=squid_error::Error.none {return err;}if !covered {
+ let error=self_.diagnostic(Code.non_exhaustive_match,id);
+ if error!=squid_error::Error.none {return error;}
+ let arms=self_.tree.list(squid_parse_ast::List{node.b,node.c,..});
+ if arms.len!=0 && types.items.len!=0 && tagOrigin(self_.tag_origins,self_.tree.span(id))==0 {
+  var patterns:u8[>..<]=[];
+  if types.items.len==1 {
+   caseCompletionPatterns(self_,rows,types,scrutinees,patterns);
+  }
+  self_.diagnostics[self_.diagnostics.len-1].case_completion=squid_support::some(CaseCompletion{
+   last_arm:self_.tree.span(arms[arms.len-1]).start,
+   patterns:copyCasePatterns(patterns),
+   columns:types.items.len as u32,
+  });
+ }
+}return squid_error::Error.none;}
 recursive fn covered(self_:Engine&,rows:const(const u32[:])[:],types:const u32[:],scrutinees:const u32[:],depth:i64,budget:i64&)->bool,squid_error::Error {if budget==0 || depth>=1024 {return false,squid_error::Error.type_limit;}budget-=1;if rows.len==0 {return false,squid_error::Error.none;}if types.len==0 {return true,squid_error::Error.none;}for row in rows {var all=true;for pattern in row {all=all && self_.wildcard(pattern);}if all {return true,squid_error::Error.none;}}let ty,err=self_.types.resolve(types[0],0);if err!=squid_error::Error.none {return false,err;}let node=self_.types.node(ty);var work=CoverageWork{..};let result,error=coveredVariants(self_,rows,types,scrutinees,ty,node,depth,budget,work);work.deinit();return result,error;}
 recursive fn coveredCollectionExact(self_:Engine&,rows:const(const u32[:])[:],types:const u32[:],scrutinees:const u32[:],elem_ty:u32,length:i64,depth:i64,budget:i64&,work:CoverageWork&)->bool,squid_error::Error {
  work.children.clear();
@@ -11369,7 +11393,7 @@ recursive fn coveredCollection(self_:Engine&,rows:const(const u32[:])[:],types:c
  }
  return coveredCollectionTail(self_,rows,types,scrutinees,elem_ty,max_prefix,max_suffix,false,0,depth,budget,work);
 }
-recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:const u32[:],scrutinees:const u32[:],ty:u32,node:squid_check_types::Node,depth:i64,budget:i64&,work:CoverageWork&)->bool,squid_error::Error {
+recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:const u32[:],scrutinees:const u32[:],ty:u32,node:squid_check_types::Node,depth:i64,budget:i64&,work:CoverageWork&,only:squid_support::Option<u32> = squid_support::none<u32>(),integer:squid_support::Option<u64> = squid_support::none<u64>())->bool,squid_error::Error {
  let cur_scrut=if scrutinees.len!=0 {scrutinees[0]} else {0 as u32};
  let rest_scrut=if scrutinees.len>1 {scrutinees[1..]} else {default<const u32[:]>()};
  var col_root=ty;
@@ -11386,6 +11410,7 @@ recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:con
   let rec_id=squid_check_storage_types::strDomainRecord(self_.types,ty);
   let rec=self_.types.node(rec_id);
   for variant in 0..rec.b {
+   if only.present && only.value!=variant {continue;}
    let var_sym=self_.types.recordField(rec,variant).name;
    work.specialized.clear();
    for row_index in 0..rows.len {
@@ -11406,6 +11431,10 @@ recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:con
   let ok_d,carrier,init_n,signed=squid_check_storage_types::readIntDomain(self_.types,ty,pieces[..]);
   if !ok_d || init_n==0 {return false,squid_error::Error.none;}
   var pcount=init_n;
+  if integer.present {
+   pieces[0]=squid_check_storage_types::IntSeg{integer.value,integer.value};
+   pcount=1;
+  }
   // Refine pieces against every integer/range pattern in column 0 so each piece is uniform per row.
   for row_index in 0..rows.len {
    let pat=rows[row_index][0];
@@ -11489,6 +11518,7 @@ recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:con
  unit,record,product=>{let err=work.variants.append(0);if err!=squid_error::Error.none {return false,err;}},
  _=>{let row_count=rows.len;for row_index in 0..row_count {if self_.wildcard(rows[row_index][0]) {let err=work.specialized.push(rows[row_index][1..],coverage_rows);if err!=squid_error::Error.none {return false,err;}}}return self_.covered(canonicalCoverageRows(work.specialized.items),canonicalCoverageTypes(types[1..]),canonicalCoverageTypes(rest_scrut),depth+1,budget);},}
  let variant_count=work.variants.items.len;for variant_index in 0..variant_count {let variant=work.variants.items[variant_index];
+ if only.present && only.value!=variant {continue;}
  if node.tag==squid_check_types::Tag.nominal && cur_scrut!=0 {
   var only_c:u32=0;var excluded=false;
   for si in 0..self_.flow_scrutinee_len {
@@ -11513,14 +11543,124 @@ recursive fn coveredVariants(self_:Engine&,rows:const(const u32[:])[:],types:con
  let owned_words:const u32[:]=equation_type_ids.realloc_slice(work.words.items,work.words.items.len);let range_count=work.ranges.items.len;for range_index in 0..range_count {let range=work.ranges.items[range_index];let err=work.specialized.push(owned_words[range.start..range.start+range.len],coverage_rows);if err!=squid_error::Error.none {return false,err;}}let covered,err=self_.covered(canonicalCoverageRows(work.specialized.items),canonicalCoverageTypes(work.children.items),canonicalCoverageTypes(work.child_scrutinees.items),depth+1,budget);if err!=squid_error::Error.none || !covered {return covered,err;}}
  return true,squid_error::Error.none;
 }
+// Probe a bounded set of source-spellable alternatives using the same
+// specialization as exhaustiveness checking. Guarded rows were removed by
+// checkCoverageRows, so a guarded or partially handled variant still gets an arm.
+fn caseCompletionPatterns(self_:Engine&,rows:CoverageRows&,types:IdBuffer&,scrutinees:IdBuffer&,out:u8[>..<]&) {
+ let ty,err=self_.types.resolve(types.items[0],0);
+ if err!=squid_error::Error.none {return;}
+ let node=self_.types.node(ty);
+ if squid_check_storage_types::isIntDomain(self_.types,ty) {
+  caseCompletionIntegers(self_,rows,types,scrutinees,ty,node,out);
+  return;
+ }
+ var variants:u32[24]=[0;24];
+ var count:i64=0;
+ let string_domain=squid_check_storage_types::isStrDomain(self_.types,ty);
+ var string_record=squid_check_types::Node{..};
+ if string_domain {
+  string_record=self_.types.node(squid_check_storage_types::strDomainRecord(self_.types,ty));
+  if string_record.b>variants.len {return;}
+  count=string_record.b;
+  for index in 0..count {variants[index]=index as u32;}
+ } else if node.tag==squid_check_types::Tag.boolean {
+  variants[1]=1;
+  count=2;
+ } else if node.tag==squid_check_types::Tag.nominal {
+  let nominal=self_.nominalIndex(Identity{node.a,node.b,..});
+  if !nominal.present {return;}
+  let constructors=self_.types.list(self_.nominals[nominal.value].constructors);
+  if constructors.len>variants.len {return;}
+  count=constructors.len;
+  for ctor,index in constructors {variants[index]=ctor;}
+ }
+ var budget:i64=100000;
+ for variant in variants[..count] {
+  var work=CoverageWork{..};
+  let total,err=coveredVariants(self_,canonicalCoverageRows(rows.items),canonicalCoverageTypes(types.items),
+   canonicalCoverageTypes(scrutinees.items),ty,node,0,budget,work,squid_support::some(variant));
+  work.deinit();
+  if err!=squid_error::Error.none {out.clear();return;}
+  if total {continue;}
+  if out.len!=0 {out.push('\n');}
+  if string_domain {
+   let name=self_.types.recordField(string_record,variant).name;
+   if !appendCaseString(self_.pool.get(name),out) {out.clear();return;}
+  } else if node.tag==squid_check_types::Tag.boolean {
+   if variant==0 {out.append("false");}else {out.append("true");}
+  } else {
+   if !appendCaseConstructor(self_,variant,out) {out.clear();return;}
+  }
+ }
+}
+fn caseCompletionIntegers(self_:Engine&,rows:CoverageRows&,types:IdBuffer&,scrutinees:IdBuffer&,ty:u32,node:squid_check_types::Node,out:u8[>..<]&) {
+ var segments:squid_check_storage_types::IntSeg[64]=[squid_check_storage_types::IntSeg{0,0};64];
+ let valid,_,count,signed=squid_check_storage_types::readIntDomain(self_.types,ty,segments[..]);
+ if !valid {return;}
+ var values:u64[24]=[0;24];
+ var length:i64=0;
+ for segment in segments[..count] {
+  var value=segment.lo;
+  while true {
+   if length==values.len {return;}
+   values[length]=value;
+   length+=1;
+   if value==segment.hi {break;}
+   value=if value==0xffffffffffffffff {0} else {value+1};
+  }
+ }
+ var budget:i64=100000;
+ for value in values[..length] {
+  var work=CoverageWork{..};
+  let total,err=coveredVariants(self_,canonicalCoverageRows(rows.items),canonicalCoverageTypes(types.items),
+   canonicalCoverageTypes(scrutinees.items),ty,node,0,budget,work,squid_support::none<u32>(),squid_support::some(value));
+  work.deinit();
+  if err!=squid_error::Error.none {out.clear();return;}
+  if total {continue;}
+  if out.len!=0 {out.push('\n');}
+  if signed {out.append(str(value as! i64));}else {out.append(str(value));}
+ }
+}
+fn appendCaseConstructor(self_:const Engine&,variant:u32,out:u8[>..<]&)->bool {
+ let ctor=self_.constructors[variant];
+ var name=Qualified{0,ctor.name,..};
+ let original .= self_.catalogs.constructor_names.get(name);
+ if !original || original!=variant {
+  name=Qualified{0,0,..};
+  for slot in self_.catalogs.constructor_names.slots {
+   if slot.tag!=0 && slot.val==variant {name=slot.key;break;}
+  }
+  if name.member==0 {return false;}
+ }
+ out.push('$');
+ if name.namespace_!=0 {out.append(self_.pool.get(name.namespace_));out.push('.');}
+ out.append(self_.pool.get(name.member));
+ if ctor.payload!=0 {out.append(" _");}
+ return true;
+}
+fn appendCaseString(text:const u8[:],out:u8[>..<]&)->bool {
+ out.push('"');
+ for byte in text {
+  if byte<32 {return false;}
+  if byte=='"' || byte=='\\' {out.push('\\');}
+  out.push(byte);
+ }
+ out.push('"');
+ return true;
+}
 fn sourceImportDiagnostic(tree:const squid_parse_ast::Tree&)->squid_support::Option<Diagnostic> {if tree.diagnostics.len!=0 {return squid_support::none<Diagnostic>();}let ast_walk_31_count=tree.roots.items.len;for ast_walk_31_index in 0..ast_walk_31_count {let id=tree.roots.items[ast_walk_31_index];if tree.node(id).tag==squid_parse_ast::tag_import_decl {let origin=tree.span(id).start;return squid_support::some(Diagnostic{ code:Code.module_loader_required, span:squid_parse_ast::Span{origin,origin, ..}, node:id, .. });}}return squid_support::none<Diagnostic>();}
 fn hasNumericFailure(tree:const squid_parse_ast::Tree&)->bool {let ast_walk_32_count=tree.nodes.items.len;for ast_walk_32_index in 0..ast_walk_32_count {let node=tree.nodes.items[ast_walk_32_index];if node.tag==squid_parse_ast::tag_numeric_error {return true;}}return false;}
 fn canonicalDiagnosticText(text:const u8[:])->const u8[:]{for run in diagnostic_runs {if run.live&&squid_support::same_slice_identity(run.bytes,text) {return diagnostic_text.realloc_slice(run.bytes,run.bytes.len);}}abort("diagnostic text is outside its owner");}
 fn canonicalDiagnosticPurity(value:PurityWitness)->PurityWitness{var name=squid_support::none<const u8[:]>();if value.operation_name.present {name=squid_support::some<const u8[:]>(canonicalDiagnosticText(value.operation_name.value));}return PurityWitness{identity:value.identity,family:value.family,member:value.member,compound:value.compound,foreign:value.foreign,specialized:value.specialized,origin_unavailable:value.origin_unavailable,operation_name:name};}
-fn canonicalDiagnostic(value:Diagnostic)->Diagnostic{var result=Diagnostic{origin_unit:value.origin_unit,code:value.code,span:value.span,node:value.node,type_application:value.type_application,symbol:value.symbol,implicit_type_witness:value.implicit_type_witness,source_terminator:value.source_terminator,numeric_literal:value.numeric_literal,contexts:value.contexts,context_len:value.context_len,..};if value.purity.present {result.purity=squid_support::Option<PurityWitness>{true,canonicalDiagnosticPurity(value.purity.value)};}if value.detail.present {result.detail=squid_support::some<const u8[:]>(canonicalDiagnosticText(value.detail.value));}if value.hole.present {result.hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(value.hole.value)};}if value.explanation.present {result.explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(value.explanation.value)};}return result;}
+fn canonicalCaseCompletion(value:CaseCompletion)->CaseCompletion {
+ var patterns=default<const u8[:]>();
+ if value.patterns.len!=0 {patterns=canonicalDiagnosticText(value.patterns);}
+ return CaseCompletion{last_arm:value.last_arm,patterns:patterns,columns:value.columns};
+}
+fn canonicalDiagnostic(value:Diagnostic)->Diagnostic{var result=Diagnostic{origin_unit:value.origin_unit,code:value.code,span:value.span,node:value.node,type_application:value.type_application,symbol:value.symbol,implicit_type_witness:value.implicit_type_witness,source_terminator:value.source_terminator,numeric_literal:value.numeric_literal,contexts:value.contexts,context_len:value.context_len,..};if value.purity.present {result.purity=squid_support::Option<PurityWitness>{true,canonicalDiagnosticPurity(value.purity.value)};}if value.detail.present {result.detail=squid_support::some<const u8[:]>(canonicalDiagnosticText(value.detail.value));}if value.case_completion.present {result.case_completion=squid_support::some(canonicalCaseCompletion(value.case_completion.value));}if value.hole.present {result.hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(value.hole.value)};}if value.explanation.present {result.explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(value.explanation.value)};}return result;}
 
-fn deinitDiagnosticPayloads(diagnostics:const Diagnostic[:]) {for diagnostic in diagnostics {if diagnostic.purity.present && diagnostic.purity.value.operation_name.present {freeDiagnosticText(diagnostic.purity.value.operation_name.value);}if diagnostic.detail.present {freeDiagnosticText(diagnostic.detail.value);}if diagnostic.hole.present {var hole=diagnostic.hole.value;hole.deinit();}if diagnostic.explanation.present {var explanation=diagnostic.explanation.value;explanation.deinit();}}}
-fn cloneDiagnostics(owner:CheckedOwner,diagnostics:const Diagnostic[:])->Diagnostic[:],squid_error::Error {let result=ownChecked_diagnostics(owner,diagnostics);let diagnostic_count=diagnostics.len;for index in 0..diagnostic_count {let diagnostic=diagnostics[index];let target .= result[index];if diagnostic.purity.present {target.purity=squid_support::Option<PurityWitness>{true,cloneDiagnosticPurity(diagnostic.purity.value)};}if diagnostic.detail.present {target.detail=squid_support::some<const u8[:]>(ownDiagnosticText(diagnostic.detail.value));}if diagnostic.hole.present {let hole,error=diagnostic.hole.value.clone();if error!=squid_error::Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(hole)};}if diagnostic.explanation.present {let explanation,error=diagnostic.explanation.value.clone();if error!=squid_error::Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(explanation)};}}return result,squid_error::Error.none;}
+fn deinitDiagnosticPayloads(diagnostics:const Diagnostic[:]) {for diagnostic in diagnostics {if diagnostic.purity.present && diagnostic.purity.value.operation_name.present {freeDiagnosticText(diagnostic.purity.value.operation_name.value);}if diagnostic.detail.present {freeDiagnosticText(diagnostic.detail.value);}if diagnostic.case_completion.present {freeDiagnosticText(diagnostic.case_completion.value.patterns);}if diagnostic.hole.present {var hole=diagnostic.hole.value;hole.deinit();}if diagnostic.explanation.present {var explanation=diagnostic.explanation.value;explanation.deinit();}}}
+fn cloneDiagnostics(owner:CheckedOwner,diagnostics:const Diagnostic[:])->Diagnostic[:],squid_error::Error {let result=ownChecked_diagnostics(owner,diagnostics);let diagnostic_count=diagnostics.len;for index in 0..diagnostic_count {let diagnostic=diagnostics[index];let target .= result[index];if diagnostic.purity.present {target.purity=squid_support::Option<PurityWitness>{true,cloneDiagnosticPurity(diagnostic.purity.value)};}if diagnostic.detail.present {target.detail=squid_support::some<const u8[:]>(ownDiagnosticText(diagnostic.detail.value));}if diagnostic.case_completion.present {target.case_completion=squid_support::some(caseCompletionWithPatterns(diagnostic.case_completion.value,copyCasePatterns(diagnostic.case_completion.value.patterns)));}if diagnostic.hole.present {let hole,error=diagnostic.hole.value.clone();if error!=squid_error::Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(hole)};}if diagnostic.explanation.present {let explanation,error=diagnostic.explanation.value.clone();if error!=squid_error::Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(explanation)};}}return result,squid_error::Error.none;}
 fn rejectedSource(diagnostics:const Diagnostic[:])->Checked,squid_error::Error {let initial,error=squid_check_types::init();if error!=squid_error::Error.none {return default<Checked>(),error;}var types=initial;let owner,error=newCheckedOwner();if error!=squid_error::Error.none {types.deinit();return default<Checked>(),error;}let bindings=ownChecked_bindings(owner,[Binding{name:0,declaration:0,owner:0,kind:squid_reuse_principal_interface::Kind.local,ty:0, ..}]);let owned,error=cloneDiagnostics(owner,diagnostics);if error!=squid_error::Error.none {var release=owner;release.deinit();types.deinit();return default<Checked>(),error;}let patterns,error=squid_check_parameter_patterns::initPooled();if error!=squid_error::Error.none {var release=owner;release.deinit();types.deinit();return default<Checked>(),error;}return Checked{owner:owner,types:types,parameter_patterns:patterns,expr_types:default<squid_check_types::Id[:]>(),resolved:default<squid_check_check::BindingId[:]>(),bindings:bindings,merges:default<squid_check_check::Merge[:]>(),obligations:default<squid_check_types::Obligation[:]>(),diagnostics:owned,body_elaborations:0, ..},squid_error::Error.none;}
 fn rejectNumericSource(tree:const squid_parse_ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],catalogs:const ImportedCatalog[:],unit:u32,options:ModuleOptions)->Checked,squid_error::Error {var headers:SourceHeader[>..]=[];for imported in imports {headers.push(SourceHeader{ capability_parameters:imported.interface.capability_parameters, name:imported.name, namespace_:imported.namespace_, member:imported.member, target:imported.target, named_function:imported.interface.named_function, origin:imported.origin, expose:imported.expose, .. });}var source_catalogs:SourceCatalog[>..]=[];var declarations:SourceDeclaration[>..]=[];var spans:squid_check_types::List[>..]=[];for imported in catalogs {if declarations.len>0xffffffff || imported.bindingCount()>0xffffffff-declarations.len {return default<Checked>(),squid_error::Error.type_limit;}let start=declarations.len as u32;for index in 0..imported.bindingCount() {declarations.push(imported.declaration(index as u32));}spans.push(squid_check_types::List{start,imported.bindingCount() as u32, ..});}for imported,index in catalogs {let span=spans[index];source_catalogs.push(SourceCatalog{producer:imported.catalog(),declarations:declarations[span.start..span.start+span.len],namespace_:imported.namespace_,name:imported.name,kind:imported.kind,index:imported.index,origin:imported.origin, ..});}let value,error=validateModuleSource(tree,pool,headers,source_catalogs,unit,options);if error!=squid_error::Error.none {return default<Checked>(),error;}var validation=value;if validation.diagnostics.len==0 {validation.deinit();return default<Checked>(),squid_error::Error.numeric_validation_incomplete;}let result,error=rejectedSource(validation.diagnostics);validation.deinit();return result,error;}
 fn inferenceBudget(options:ModuleOptions)->i64 {

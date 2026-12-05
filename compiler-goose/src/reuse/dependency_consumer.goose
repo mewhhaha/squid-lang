@@ -243,3 +243,6 @@ fn detailWrite(writer:Writer&,value:squid_reuse_partial_dependency::HoleDetails)
 fn detailWrite(writer:Writer&,value:squid_reuse_partial_dependency::ExplanationDetails)->Error {return detailRecord(writer,value);}
 fn detailWrite(writer:Writer&,value:squid_reuse_partial_dependency::ContextDetails)->Error {return detailRecord(writer,value);}
 fn detailWrite(writer:Writer&,value:squid_reuse_partial_dependency::OriginDetails)->Error {return detailRecord(writer,value);}
+
+fn detailWrite(writer:Writer&,value:squid_check_check::CaseCompletion)->squid_error::Error {return detailRecord(writer,value);}
+fn forwardedDetails(details:squid_check_check::CaseCompletion)->bool {return true;}

@@ -928,11 +928,14 @@ The following conditions trap the current Wasm invocation (uncatchable):
 - Array index or slice range out of bounds (when not statically eliminated by
   `#[T]` or `#[n; T]`).
 - Integer division or remainder by zero, or `MIN / -1` on signed integers.
-- Explicit `@panic "message"`.
+- Explicit `@panic "message"` or a bare `@todo`.
 - Appending beyond planned/available linear memory, or stack exhaustion.
 - Invoking a host `Foreign` callback after its originating invocation ends.
 
 Integer `+`, `-`, `*` wrap deterministically at bit width; floats follow IEEE 754.
+
+`@todo` has type `Never`. It marks unfinished code and produces a warning in
+`squid lint` and the language server.
 
 ---
 

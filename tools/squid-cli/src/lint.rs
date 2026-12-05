@@ -5292,6 +5292,21 @@ pub fn lint_source_with_path(source: &str, path: Option<&Path>) -> Vec<LintDiagn
     let is_library = is_library_path(path);
     let mut out = Vec::new();
 
+    for pair in tokens.windows(2) {
+        let [sigil, name] = pair else { continue };
+        if sigil.text == "@" && name.text == "todo" && sigil.end == name.start {
+            out.push(LintDiagnostic {
+                code: "UNFINISHED_TODO",
+                severity: LintSeverity::Warning,
+                tag: None,
+                start: sigil.start,
+                end: name.end,
+                message: "Replace `@todo` with an implementation before this branch runs".into(),
+                fix: None,
+            });
+        }
+    }
+
     lint_imports(source, &tokens, &imports, &mut out);
     lint_function_bodies(&tokens, &decls, &mut out);
     lint_reachability(&tokens, &decls, &mut out);
@@ -5427,6 +5442,18 @@ pub fn cmd_lint(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfinished_todo_warns_on_the_intrinsic_token() {
+        let source = "func example (): U32 => @todo // @todo\nconst note = \"@todo\"\n";
+        let diagnostics = lint_source(source);
+        let mut todos = diagnostics.iter().filter(|d| d.code == "UNFINISHED_TODO");
+        let todo = todos.next().unwrap();
+        assert_eq!(todo.severity, LintSeverity::Warning);
+        assert_eq!(todo.start, source.find("@todo").unwrap());
+        assert_eq!(&source[todo.start..todo.end], "@todo");
+        assert!(todos.next().is_none());
+    }
 
     #[test]
     fn detects_unused_and_duplicate_imports() {

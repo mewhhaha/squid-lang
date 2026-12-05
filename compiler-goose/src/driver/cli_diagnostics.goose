@@ -68,6 +68,7 @@ fn checkDiagnostics(writer:squid_io::Writer,filename:const u8[:],source:const u8
  for item in items {let code=enumName(item.code);let publication=squid_parse_syntax_diagnostics::Publication{cause:squid_parse_syntax_diagnostics::native_detail,code:code,span:item.span,message:item.message(),..};var error=squid_error::Error.none;
   if item.hole.present {error=frontendDiagnostic(writer,filename,"check",source,publication,HoleDetail{item.hole.value});}
   else if item.explanation.present {error=frontendDiagnostic(writer,filename,"check",source,publication,ExplanationDetail{item.explanation.value});}
+  else if item.case_completion.present {error=frontendDiagnostic(writer,filename,"check",source,publication,item.case_completion.value);}
   else if item.purity.present {error=purityDiagnostic(writer,filename,"check",source,code,item.span,pool,"main",item.purity.value);}
   else if item.code==squid_check_check::Code.module_loader_required||item.numeric_literal.present {error=frontendOneDiagnostic(writer,filename,"check",source,publication,item);}
   else {var sym=item.symbol;if item.detail.present {sym=0;}error=namedDiagnostic(writer,filename,"check",code,item.span,item.message(),pool,sym);}if error!=squid_error::Error.none {return error;}
@@ -78,6 +79,7 @@ fn projectDiagnostics(writer:squid_io::Writer,filename:const u8[:],loaded:squid_
   if item.semantic.present&&item.semantic.value==squid_check_check::Code.module_loader_required {let unit .= loaded.unit(item.unit);let detail=squid_check_check::sourceImportDiagnostic(unit.tree);assert(detail.present);error=frontendOneDiagnostic(writer,path,"check-project",unit.source,publication,detail.value);}
   else if item.hole.present {error=frontendDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,publication,HoleDetail{item.hole.value});}
   else if item.explanation.present {error=frontendDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,publication,ExplanationContexts{item.explanation.value,contexts});}
+  else if item.case_completion.present {error=frontendDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,publication,item.case_completion.value);}
   else if contexts.len!=0 {error=frontendDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,publication,ContextDetails{contexts});}
   else if item.numeric_literal.present {var detail=publication;detail.has_actual_token=true;detail.actual_token=item.numeric_literal.value.actual_token;error=frontendOneDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,detail,item.numeric_literal.value);}
   else if item.purity.present {var module_name:u8[>..<]=[];error=purityModuleName(loaded,item.purity.value,module_name);if error==squid_error::Error.none {error=purityDiagnostic(writer,path,"check-project",loaded.unit(item.unit).source,item.codeName(),item.span,loaded.symbols,module_name[..],item.purity.value);}}

@@ -214,6 +214,11 @@ struct ContextDetails {contexts:const squid_check_check::DiagnosticContext[:]}
 struct OriginDetails {origin_kind:const u8[:],origin_start:u32,origin_end:u32,subject_start:u32,subject_end:u32,holder_start:u32,holder_end:u32}
 fn rejectChecked(source:Project&,entry_path:const u8[:],issue:squid_reuse_project_check::Diagnostic)->Preparation,Error {
  let unit .= source.unit(issue.unit);let contexts=issue.contexts[..issue.context_len];let publication=squid_parse_syntax_diagnostics::Publication{cause:squid_parse_syntax_diagnostics::native_detail,code:issue.codeName(),span:issue.span,message:issue.message()};
+ if issue.case_completion.present {
+  let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(issue.unit,"check-project",unit.source,publication,issue.case_completion.value);
+  if error!=squid_error::Error.none {return Preparation.inactive,error;}
+  return reject(source,entry_path,diagnostic);
+ }
  if issue.hole.present {let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(issue.unit,"check-project",unit.source,publication,HoleDetails{issue.hole.value});if error!=squid_error::Error.none {return Preparation.inactive,error;}return reject(source,entry_path,diagnostic);}
  if issue.explanation.present {let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(issue.unit,"check-project",unit.source,publication,ExplanationDetails{issue.explanation.value,contexts});if error!=squid_error::Error.none {return Preparation.inactive,error;}return reject(source,entry_path,diagnostic);}
  if contexts.len!=0 {let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(issue.unit,"check-project",unit.source,publication,ContextDetails{contexts});if error!=squid_error::Error.none {return Preparation.inactive,error;}return reject(source,entry_path,diagnostic);}

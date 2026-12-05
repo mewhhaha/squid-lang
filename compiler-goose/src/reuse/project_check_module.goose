@@ -19,6 +19,10 @@ fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const squid_check_check:
  for source in diagnostics {var origin=unit;if source.origin_unit!=0 {origin=source.origin_unit;}var item=Diagnostic{unit:origin,span:source.span,code:Code.semantic,semantic:squid_support::some(source.code),type_application:source.type_application,symbol:source.symbol,implicit_type_witness:source.implicit_type_witness,source_terminator:source.source_terminator,numeric_literal:source.numeric_literal,contexts:source.contexts,context_len:source.context_len, ..};
  if source.purity.present {var witness=source.purity.value;if witness.operation_name.present {witness.operation_name=squid_support::some<const u8[:]>(copyOwned(witness.operation_name.value));}item.purity=squid_support::Option<squid_check_check::PurityWitness>{true,witness};}
  if source.detail.present {item.detail=squid_support::some<const u8[:]>(copyOwned(source.detail.value));}
+ if source.case_completion.present {
+  let completion=source.case_completion.value;
+  item.case_completion=squid_support::some(squid_check_check::caseCompletionWithPatterns(completion,copyOwned(completion.patterns)));
+ }
  if source.hole.present {let hole,error=source.hole.value.clone();if error!=squid_error::Error.none {item.deinit();return error;}item.hole=squid_support::Option<squid_reuse_hole_diagnostics::Snapshot>{true,hole};}
  if source.explanation.present {let explanation,error=source.explanation.value.clone();if error!=squid_error::Error.none {item.deinit();return error;}item.explanation=squid_support::Option<squid_reuse_dispatch_explanation::Explanation>{true,explanation};}
  let error=self_.diagnostics.push(item);if error!=squid_error::Error.none {item.deinit();return error;}
