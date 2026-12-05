@@ -1870,6 +1870,69 @@ the **8 MiB** graceful drain also matched.
 
 [Paired timings, URI replays, host patches, and witnesses](origin-path-blocks-results.json)
 
+#### Selecting the immutable catalog at build time
+
+Each dedicated executable selects one catalog at build time and
+checks the supplied asset manifest against that catalog before
+serving indexed files. The Squid build calls the existing checked
+read-only entry directly. The Rust build calls the matched native
+trie. All three builds use the same request parser, immutable assets,
+and socket policy. Each build was profiled on independent traffic.
+
+The dedicated Squid link removed **37 KiB** of text and read-only
+data. Its only remaining Wtime entry symbol is the checked read-only
+call. The dedicated Rust link removed **93 KiB** of text and read-only
+data and has no Wtime entry symbols. The executable alignment and
+touched pages determine how much of those reductions reaches RSS.
+
+The dedicated Squid build used **0.5–5.0% less paired CPU** than the
+combined build across all six plan and placement combinations and both
+link layouts. Its paired peak RSS fell **4.4–5.4%** with the aligned
+link and **1.1–2.6%** with startup-page reclamation. Paired p99 changed
+by **−11.6% to +31.9%**. Each comparison used nine rounds. Median
+host CPU pressure at round start was **11.1%**.
+
+After the full request count in separate residency samples, the
+page-reclaimed dedicated Squid build changed total PSS by **−10 to
++32 KiB** and executable-text PSS by **−10 to +4 KiB**. The dedicated
+Rust build used **4–28 KiB** less executable-text PSS. These samples
+describe the resident pages at the end of each run.
+
+Each column compares the strongest tested Squid and matched Rust
+medians for that metric. Different builds can lead different columns.
+
+| Workload and placement | CPU | p99 | Throughput | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Small, 1 client, west | −0.6% | +7.3% | −1.4% | −36 KiB |
+| Small, 32 clients, west | −0.4% | −16.8% | +3.5% | −12 KiB |
+| Mixed, 32 clients, west | +2.0% | +5.1% | −2.7% | +4 KiB |
+| Small, 1 client, east | +1.4% | +1.4% | −2.9% | +12 KiB |
+| Small, 32 clients, east | +1.0% | −6.9% | +7.3% | +20 KiB |
+| Mixed, 32 clients, east | +2.4% | −5.8% | +0.8% | +20 KiB |
+
+Squid led the measured stock servers on median CPU, throughput, and
+peak RSS in all six comparisons. Squid led their paired p99 in five
+and was **5.5% higher** on west mixed traffic. The dedicated builds
+are reproducible for deployments that serve a compiled manifest.
+[Dedicated catalog patch](dedicated-catalog.patch)
+
+In separate profiles of the combined runner, kernel time accounted for
+**66–72%** of process CPU. The guest lookup and its checked entry
+accounted for about **6%** of sampled Squid userspace cycles. Even
+removing their full measured cost would save about **2%** of total
+request CPU. Selecting the backend once is a local implementation
+change. A broader CPU improvement would need to reduce the live
+transport work as well as the lookup overhead, while preserving
+readiness, partial writes, and the original response bytes.
+
+All **45,900,000** scored and **11,520,000** profiled statuses and body
+lengths matched. Both dedicated engines reproduced the full,
+conditional, ordered, and wire witnesses and drained the same **8 MiB**
+response during shutdown. A reordered manifest was rejected by both
+dedicated engines, and the original manifest served the expected bytes.
+
+[Paired timings, native artifacts, training, and witnesses](dedicated-catalog-results.json)
+
 ### Assigning connections to two local reactors
 
 Two current-thread Tokio reactors each kept their connections for the
