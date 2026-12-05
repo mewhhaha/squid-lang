@@ -279,6 +279,50 @@ edge and holdout checks agreed with ripgrep.
 
 [Build identities, paired counts, and sampled memory](dedicated-count-runner-results.json)
 
+#### Preparing literal anchors once per search
+
+Each count window can use the same pair of needle positions. The
+archived scanner accepts that pair as a checked hint and still confirms
+the entire literal. The prototype picks the same two positions from the
+static byte ranks before launching workers. Needles outside the hint's
+2–16-byte range use the existing selection path. The scanner executable
+and packet size are the same in both arms of each paired comparison.
+
+Preparing the pair saved **1.1–1.5% CPU** in the original dense-source
+packet replay. The other three tapes saved **0.1–1.4%**. Each replay
+compared the packet results with the existing path before timing and
+checked every timed count against ripgrep.
+
+Across the two dense-source command runs, preparing the pair changed
+paired CPU by **−2.03% to +0.66%** against reranking in the same binary.
+It changed CPU by **−2.52% to +1.87%** on the other original count plans
+and **−2.29% to +0.34%** on three source-needle holdouts. One holdout
+placement added **124 KiB** by median in the dedicated prepared arm.
+The prepared path remains experimental.
+
+In the first dense-source run, the fastest Squid build used **0.13–0.93%**
+less CPU than the fastest matched Rust tested there. The 17-round
+confirmation included more of the earlier matched builds. Squid used
+**3.1–3.2% more CPU** and took **2.6–10.3% longer**, with both engines
+scoring **256 KiB** at their lowest peak. In the other original count
+plans, Squid led dense-log CPU by **15.9–18.3%** and lost sparse-log wall
+time by **15.4–18.0%** against matched Rust. All five count plans led
+both stock ripgrep modes across the scored metrics in these runs.
+
+Moving the selection to the host is a small change that duplicates the
+byte ranks. Its effect in the replay is too small to cover a sustained
+3% whole-command gap. An immutable matcher prepared in Squid could
+retain the anchors and literal representation across windows without
+duplicating the ranking. To recover more CPU, the native path would also
+need to reuse the checked input extent through filtering, confirmation,
+and newline scanning. That requires the compiler and native backend to
+carry the range through the loop while preserving short-window checks.
+
+All **7,012** timed commands, **800** packet replays, and **156**
+additional count checks matched their witnesses.
+
+[Paired timings, packet replays, host patches, and witnesses](prepared-anchor-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
