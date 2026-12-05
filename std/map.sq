@@ -171,6 +171,13 @@ pub type Bucket [k, v] is data =
   | $Empty
   | $Occupied { key: k, value: v, hash: U32 }
 
+// The common bucket layout used by generic maps and sets.
+pub type BucketTable [k, v] is data = $BucketTable { buckets: #[Bucket [k, v]], count: U32, mask: U32 }
+
+pub func buckets_with_capacity (min_entries: U32): BucketTable [k, v] =>
+  let cap = capacity_for min_entries
+  return $BucketTable { buckets: @array.fill cap $Empty, count: 0, mask: cap - 1 }
+
 type Flat32 is data = $Flat32 { keys: #[U32], values: #[U32], zero: U32 }
 type Flat64 is data = $Flat64 { keys: #[U64], values: #[U64], zero: U64 }
 
@@ -189,8 +196,8 @@ const word32 = func (value: U32) => return value
 const word64 = func (value: U64) => return value
 
 func bucket_with_capacity (min_entries: U32): Map [k, v] =>
-  let cap = capacity_for min_entries
-  return bucket_map (@array.fill cap $Empty) 0 (cap - 1)
+  let $BucketTable { buckets, count, mask } = buckets_with_capacity min_entries
+  return bucket_map buckets count mask
 
 @[inline]
 func with_flat32 (table: own U32Map) -> (buckets: own #[Bucket [k, v]]) -> (flat64: own Flat64): Map [k, v] =>
@@ -217,8 +224,8 @@ pub func empty (): Map [k, v] => with_capacity 0
 
 pub func length (map: Map [k, v]): U32 => map.count
 
-func bucket_get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
-  let $Map { buckets, mask } = map
+pub func buckets_get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: BucketTable [k, v]): Maybe v =>
+  let $BucketTable { buckets, mask } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
@@ -229,6 +236,11 @@ func bucket_get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) ->
         idx := (self + 1) & mask
       $Empty =>
         return $Nothing
+
+@[inline]
+func bucket_get_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: Map [k, v]): Maybe v =>
+  let $Map { buckets, count, mask } = map
+  return buckets_get_by hash_fn eq_fn key ($BucketTable { buckets, count, mask })
 
 // Flat tables use the same hashes as the default policy. Explicit callbacks
 // still participate in probing when called on an already populated flat table.
@@ -280,8 +292,8 @@ func rehash_buckets (old_buckets: #[Bucket [k, v]]) -> (new_cap: U32): #[Bucket 
         ()
   return dst
 
-func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+pub func buckets_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own BucketTable [k, v]): BucketTable [k, v] =>
+  let $BucketTable { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
@@ -289,7 +301,7 @@ func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k)
       $Occupied { key: ek, value: old, hash: eh } =>
         if eh == h and eq_fn ek key:
           buckets[idx] := $Occupied { key, value: update old, hash: h }
-          return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+          return $BucketTable { buckets, count, mask }
       $Empty =>
         buckets[idx] := $Occupied { key, value: initial, hash: h }
         count := self + 1
@@ -297,8 +309,14 @@ func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k)
           let cap = (mask + 1) * 2
           buckets := rehash_buckets buckets cap
           mask := cap - 1
-        return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+        return $BucketTable { buckets, count, mask }
     idx := (self + 1) & mask
+
+@[inline]
+func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+  let $BucketTable { buckets, count, mask } = buckets_upsert_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
+  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
 func home_slot (entry: Bucket [k, v]) -> (mask: U32): U32 =>
@@ -320,8 +338,8 @@ func close_gap (idx: U32) -> (mask: U32) -> (buckets: own #[?n; Bucket [k, v]]):
   buckets[hole] := $Empty
   return buckets
 
-func bucket_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
-  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+pub func buckets_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own BucketTable [k, v]): BucketTable [k, v] =>
+  let $BucketTable { buckets, count, mask } = map
   let h = hash_fn key
   let idx = h & mask
   for ever:
@@ -330,10 +348,16 @@ func bucket_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k)
         if eh == h and eq_fn ek key:
           break
       $Empty =>
-        return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+        return $BucketTable { buckets, count, mask }
     idx := (self + 1) & mask
   buckets := close_gap idx mask buckets
-  return $Map { buckets, count: count - 1, mask, has_zero, flat32, flat64 }
+  return $BucketTable { buckets, count: count - 1, mask }
+
+@[inline]
+func bucket_remove_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+  let $BucketTable { buckets, count, mask } = buckets_remove_by hash_fn eq_fn key ($BucketTable { buckets, count, mask })
+  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
 
 func flat_entries (keys: #[w]) -> (values: #[w]) -> (zero: w) -> (has_zero: Bool) -> (empty_key: w) -> (count: U32): #[(k, v)] where { Eq w } =>
   let out = Array.with_capacity count
