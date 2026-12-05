@@ -211,6 +211,38 @@ oracle cases and five failure-and-recovery checks.
 
 [Two compiler builds, paired counts, and exact artifacts](compiler-register-recheck-results.json)
 
+#### Reclaiming startup pages in the static search runner
+
+The static runner already tested splitting executable mappings to limit
+file read-ahead. This repeat also reclaimed complete, file-backed,
+non-writable pages faulted during startup. The kernel paged the original
+bytes back in on demand. The regenerated controls matched the archived
+executables byte for byte.
+
+Immediately after the one-page hook, the executable's resident text and
+read-only pages went from **168–224 KiB to 36–44 KiB** in the stopped-process
+snapshots. At the sampled peak of the original dense-source count, Squid
+used **40–44 KiB less PSS** than the same build with the split alone. The
+two log counts saved **52–68 KiB**. A smaller hook that parsed only the
+supported page counts saved **48–76 KiB** of sampled dense-source PSS.
+
+The best scored dense-source peak RSS still tied matched Rust at
+**256 KiB**. In the thirteen-round dense-source repeat, discarding pages
+changed paired Squid CPU by **−2.0% to +2.2%** against the corresponding
+one- or two-page split. The fastest Squid build used **1.4–2.0% more CPU**
+than the fastest matched Rust. The hook remains experimental.
+
+Page reclamation is a local startup change. The sampled savings show what
+it can recover, while the timed high-water measure still captures the full
+process lifetime. A link-time alternative would remove unreachable runner
+code before it can fault in. That would require qualifying each narrower
+executable against the same traversal, counts, and failure behavior.
+
+All **10,354** timed counts, **424** startup and residency counts, and
+**208** additional edge and holdout checks matched their witnesses.
+
+[Link identities, paired counts, source, and page observations](startup-residency-results.json)
+
 ### Fusing SIMD confirmation masks in the native backend
 
 The dense-source sample concentrated in the scanner's two-anchor
