@@ -920,6 +920,20 @@ func derive_encode (own out: #[U8]) -> (val: t): #[U8] =>
   and `@[...]` tags at compile time.
 - Untyped `#quote` / `#(...)` AST splicing is not part of the language.
 
+### 10.3 Type values
+
+A scalar or an unapplied name for a closed type can appear in expression
+position, such as `U32` or `String`. It has type `Type U32` or
+`Type String` respectively. The prelude's `:value` form supplies a type
+witness for an expression. In a type comparison inside `#if`, the compiler
+can inspect the type of a local binding without reading the binding's value.
+
+`==` and `!=` on these values compare their witnessed types. Closed types
+preserve alias normalization and nominal identity. In generic code the
+comparison uses the specialized types seen by the Wasm backend. A refinement
+erased during specialization can compare equal to its underlying type.
+Both branches of `#if` are checked against the function's declared types.
+
 ---
 
 ## 11. Dynamic Traps

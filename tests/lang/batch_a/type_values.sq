@@ -1,0 +1,31 @@
+import * as test from "std/test"
+
+type Word = U32
+type First is data = $First U32
+type Second is data = $Second U32
+
+const word: Type U32 = U32
+
+func scalar_width (value: a): U32 =>
+  let t = :value
+  #if t == U32:
+    return 32
+  #else:
+    #if t == U64:
+      return 64
+    #else:
+      return 0
+
+@[test.suite]
+test "named type values compare with expression witnesses":
+  use test.holds "alias names its target type" (Word == word)
+  use test.holds "witness has the named type" (:5u32 == U32)
+  use test.holds "distinct types with the same payload" (First != Second)
+  use test.holds "data value witness" (:($First 7) == First)
+  use test.holds "closed compile-time comparison" (#run (U32 != U64))
+
+@[test.suite]
+test "compile-time type tests specialize per use":
+  use test.eq "U32 arm" 32u32 (scalar_width 1u32)
+  use test.eq "U64 arm" 64u32 (scalar_width 1u64)
+  use test.eq "fallback arm" 0u32 (scalar_width true)

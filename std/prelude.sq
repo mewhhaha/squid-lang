@@ -42,7 +42,7 @@ pub func ge left -> right => @type.call "ge" left right
 pub type Maybe a is data = $Just a | $Nothing
 pub type Result [value, error] is data = $Ok value | $Err error
 pub type Iteration [state, result] is data = $Continue state | $Done result
-pub type Type witness is data = $Type witness
+pub type Type witness is data = $Type witness | $NamedType
 // Composable effect handler layers and handled computations.
 pub type Layer [inner, outer] is data = $Layer { inner: inner, outer: outer }
 pub type Handled [body, handler] is data = $Handled { body: body, handler: handler }
@@ -117,8 +117,7 @@ pub func Bool.not value => if value then false else true
 pub func Bool.eq left -> right => if left then right else Bool.not right
 pub func Bool.ne left -> right => Bool.not (Bool.eq left right)
 
-pub func Type.eq left -> right => case left, right of
-  $Type a, $Type b => @type.same a b
+pub func Type.eq (left: Type a) -> (right: Type b): Bool => @type.same left right
 pub func Type.ne left -> right => Bool.not (Type.eq left right)
 
 pub const U32.add = @u32.add

@@ -716,16 +716,26 @@ inside the function by annotations, literals, primitives or other calls resolves
 once at the function itself, so the function compiles once instead of once per
 caller; only dispatch on types a caller supplies is specialized per use. Each
 field access through the same nominal type and field shares one accessor. For
-type identity, use the prelude's ordinary `Type` wrapper: `:head == :witness` or
-`:head != :witness`. When both bindings already contain wrapped witnesses,
-`head == witness` works directly. `Type.eq` uses
-`@type.same left_witness right_witness` to compare concrete types at compile
-time, including nominal module identity and generic arguments. A witness may be
-a value or an uncalled constructor/function describing its final result type;
-both witness expressions still evaluate once, left to right. Witnesses are value
-expressions, not type literals: `:0` represents U32. Ordinary value equality
-keeps using each value type's `eq` implementation. Exported functions need
-enough type information to resolve dispatch; annotate unconstrained parameters.
+type identity, a closed name such as `U32` or `String` can appear in an
+expression as a `Type` value. `:value` supplies the type of an expression.
+Compare two type values with `==` or `!=`. Aliases use their target type,
+and distinct nominal types keep their own identity even if their payloads
+have the same layout. Ordinary value equality still uses each value type's
+`eq` implementation.
+
+```squid
+func is_word (value: a): Bool =>
+  let t = :value
+  #if t == U32:
+    return true
+  #else:
+    return false
+```
+
+In a generic function, the Wasm backend evaluates the type comparison for
+each specialization. Both arms are checked against the function's declared
+types. Exported functions need enough type information to resolve dispatch,
+so annotate unconstrained parameters.
 `1 + 2` selects `U32.add`; `1.0 + 2.0` selects `F32.add`. Mixed operands fail
 unless an implementation explicitly accepts them. `/` supports F32 and U32; U32
 division truncates and a zero divisor fails/traps. Bool supports ordinary

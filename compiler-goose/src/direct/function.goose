@@ -2139,6 +2139,17 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     match n.tag {
         constant => { return constant(g, f, id, n.a, true, n.b); },
         staging => { return stagedConstant(g, f, id); },
+        type_same => {
+            let _, left_error = expr(g, f, n.a);
+            if left_error != Error.none { return Val {}, left_error; }
+            let _, right_error = expr(g, f, n.b);
+            if right_error != Error.none { return Val {}, right_error; }
+            let equal, error = compareTypes(g, f, m, id);
+            if error != squid_direct_types::Error.none {
+                return Val {}, g.fail(m, id, "type comparison requires concrete types");
+            }
+            return constant(g, f, id, if equal {1} else {0}, true);
+        },
         reference => { return reference(g, f, id); },
         scalar => { return scalar(g, f, id, elide_f32_nan); },
         logical => { return logical(g, f, id); },

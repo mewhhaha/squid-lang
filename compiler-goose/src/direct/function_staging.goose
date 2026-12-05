@@ -312,6 +312,23 @@ recursive fn evalComptimeMetaStage(g: Generator&, f: const Fn&, s: Stage&, m: co
             }
             continue;
         }
+        if n.c == 3 && raw_tag_node.tag == squid_check_types::Tag.nominal {
+            let tag_value = owner.node(tt.value);
+            if tag_value.tag == squid_check_core::Tag.construct {
+                let constructor = owner.constructor(tag_value.a);
+                let constructor_name = owner.fieldSpelling(constructor.name);
+                let nominal_name = owner.name(owner.nominal(constructor.nominal).diagnostic_name);
+                if constructor_name.present && constructor_name.value == "NamedType" &&
+                   nominal_name == "Type" {
+                    let arguments = owner.types.nominalArguments(raw_tag_node);
+                    if arguments.len == 1 {
+                        let tagged_ty, error = g.types.lower(owner, arguments[0], Env {});
+                        if error == squid_direct_types::Error.none && tagged_ty == want_ty { return stageBool(true); }
+                    }
+                    continue;
+                }
+            }
+        }
         let tag_ty, terr = g.types.lower(owner, tt.ty, Env {});
         if terr != squid_direct_types::Error.none { continue; }
         if n.c == 3 || n.c == 4 {
@@ -965,12 +982,31 @@ recursive fn evalStageAssociated(
     return stopStage(s, "#run does not support this associated operator");
 }
 
+fn compareTypes(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool, squid_direct_types::Error {
+    let node = m.node(id);
+    let left_type = m.typeOf(node.a);
+    let right_type = m.typeOf(node.b);
+    let left, left_error = g.types.lower(m, left_type, f.env);
+    if left_error != squid_direct_types::Error.none { return false, left_error; }
+    let right, right_error = g.types.lower(m, right_type, f.env);
+    if right_error != squid_direct_types::Error.none { return false, right_error; }
+    let closed = (left_type <= squid_check_types::never || g.types.isClosed(m.unit, left_type)) &&
+        (right_type <= squid_check_types::never || g.types.isClosed(m.unit, right_type));
+    let equal = if closed { squid_check_core::sameCoreType(m, left_type, m, right_type, 0) } else { left == right };
+    return equal != (node.op == squid_check_core::Op.not_equal), squid_direct_types::Error.none;
+}
+
 recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Module&, id: u32, frame: i64, depth: i64) -> StageValue {
     if s.failure.len != 0 || id == 0 { return StageValue {}; }
     if s.remaining == 0 || depth >= 256 { return stopStage(s, "#run exceeded its evaluation budget"); }
     s.remaining--;
     let n = m.node(id);
     match n.tag {
+        type_same => {
+            let equal, error = compareTypes(g, f, m, id);
+            if error != squid_direct_types::Error.none { return stopStage(s, "type comparison requires concrete types"); }
+            return stageBool(equal);
+        },
         staging => {
             if n.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.read_input) {
                 let key = evaluateStage(g, f, s, m, n.a, frame, depth + 1);
