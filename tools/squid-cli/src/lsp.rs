@@ -14,7 +14,9 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::SystemTime;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant, SystemTime};
 
 #[path = "lsp_features.rs"]
 mod lsp_features;
@@ -2479,7 +2481,13 @@ where
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("buffer");
-    let tmp = parent.join(format!(".squid-lsp-{}-{}.sq", stem, std::process::id()));
+    let seq = crate::TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    // Keep relative imports working without exposing the snapshot to source discovery.
+    let tmp = parent.join(format!(
+        ".squid-lsp-{}-{}-{seq}.sq-tmp",
+        stem,
+        std::process::id()
+    ));
     let use_tmp = fs::write(&tmp, &doc.text).is_ok();
     let target = if use_tmp {
         tmp.as_path()
@@ -2575,11 +2583,13 @@ fn format_lint_diagnostic(source: &str, ld: &LintDiagnostic) -> String {
 }
 
 fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
-    let compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
-    doc.last_compiler_diags = compiler_diags.clone();
+    doc.last_compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
+    diagnostic_items(doc)
+}
 
+fn diagnostic_items(doc: &OpenDoc) -> Vec<String> {
     let mut out = Vec::new();
-    for d in &compiler_diags {
+    for d in &doc.last_compiler_diags {
         let (eff_start, eff_end) = effective_diag_span(&doc.text, d);
         let range = format_utf16_range(&doc.text, eff_start, eff_end);
         let code_upper = d.code.to_ascii_uppercase();
@@ -2597,6 +2607,31 @@ fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec
     );
 
     out
+}
+
+fn publish_diagnostics<W: Write>(writer: &mut W, doc: &OpenDoc, items: &[String]) {
+    let notification = format!(
+        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"version\":{},\"diagnostics\":[{}]}}}}",
+        json_escape(&doc.uri),
+        doc.version,
+        items.join(",")
+    );
+    let _ = write_lsp_message(writer, &notification);
+}
+
+fn write_diagnostic_report<W: Write>(writer: &mut W, id: &str, items: &[String]) {
+    let response = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"kind\":\"full\",\"items\":[{}]}}}}",
+        items.join(",")
+    );
+    let _ = write_lsp_message(writer, &response);
+}
+
+fn write_cancelled_request<W: Write>(writer: &mut W, id: &str) {
+    let response = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32800,\"message\":\"Request cancelled\"}}}}"
+    );
+    let _ = write_lsp_message(writer, &response);
 }
 
 // ---------------------------------------------------------------------------
@@ -7391,18 +7426,171 @@ fn build_rename_json(
 // Main LSP JSON-RPC Loop
 // ---------------------------------------------------------------------------
 
-pub fn run_lsp_loop<R: BufRead, W: Write>(
+const DIAGNOSTIC_DEBOUNCE: Duration = Duration::from_millis(120);
+
+enum LspEvent {
+    Input(String),
+    InputClosed,
+    Checked(Vec<RawDiagnostic>),
+}
+
+struct RunningCheck {
+    uri: String,
+    obsolete: bool,
+}
+
+#[derive(Default)]
+struct DiagnosticQueue {
+    pending: BTreeMap<String, Instant>,
+    running: Option<RunningCheck>,
+    pulls: BTreeMap<String, Vec<String>>,
+}
+
+impl DiagnosticQueue {
+    fn cancel(&mut self, uri: &str) {
+        self.pending.remove(uri);
+        if let Some(check) = &mut self.running
+            && check.uri == uri
+        {
+            check.obsolete = true;
+        }
+    }
+
+    fn schedule(&mut self, uri: &str, delay: Duration) {
+        self.cancel(uri);
+        self.pending.insert(uri.to_string(), Instant::now() + delay);
+    }
+
+    fn checking(&self, uri: &str) -> bool {
+        self.pending.contains_key(uri)
+            || self
+                .running
+                .as_ref()
+                .is_some_and(|check| check.uri == uri && !check.obsolete)
+    }
+
+    fn reply_to_pulls<W: Write>(&mut self, writer: &mut W, uri: &str, items: &[String]) {
+        if let Some(ids) = self.pulls.remove(uri) {
+            for id in ids {
+                write_diagnostic_report(writer, &id, items);
+            }
+        }
+    }
+
+    fn cancel_pull(&mut self, id: &str) -> bool {
+        let mut removed = false;
+        self.pulls.retain(|_, ids| {
+            let before = ids.len();
+            ids.retain(|pending| pending != id);
+            removed |= ids.len() != before;
+            !ids.is_empty()
+        });
+        removed
+    }
+
+    fn shutdown<W: Write>(&mut self, writer: &mut W) {
+        self.pending.clear();
+        if let Some(check) = &mut self.running {
+            check.obsolete = true;
+        }
+        for id in std::mem::take(&mut self.pulls).into_values().flatten() {
+            write_cancelled_request(writer, &id);
+        }
+    }
+
+    fn next_event(
+        &mut self,
+        events: &Receiver<LspEvent>,
+        checks: &Sender<OpenDoc>,
+        docs: &BTreeMap<String, OpenDoc>,
+    ) -> Option<LspEvent> {
+        loop {
+            if self.running.is_some() {
+                return events.recv().ok();
+            }
+            let Some((uri, deadline)) = self.pending.iter().min_by_key(|(_, due)| *due) else {
+                return events.recv().ok();
+            };
+            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(event) => return Some(event),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {
+                    let uri = uri.clone();
+                    self.pending.remove(&uri);
+                    if let Some(doc) = docs.get(&uri) {
+                        checks.send(doc.clone()).ok()?;
+                        self.running = Some(RunningCheck {
+                            uri,
+                            obsolete: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn run_lsp_loop<R: BufRead + Send + 'static, W: Write>(
     tc: &Toolchain,
     extra_opts: &[String],
-    reader: &mut R,
+    mut reader: R,
+    writer: &mut W,
+) -> i32 {
+    let (events_tx, events) = mpsc::sync_channel(64);
+    let input = events_tx.clone();
+    std::thread::spawn(move || {
+        while let Ok(Some(message)) = read_lsp_message(&mut reader) {
+            if input.send(LspEvent::Input(message)).is_err() {
+                return;
+            }
+        }
+        let _ = input.send(LspEvent::InputClosed);
+    });
+
+    std::thread::scope(|scope| {
+        let (checks_tx, checks) = mpsc::channel::<OpenDoc>();
+        scope.spawn(move || {
+            while let Ok(doc) = checks.recv() {
+                let diagnostics = compiler_diagnostics_for(tc, &doc, extra_opts);
+                if events_tx.send(LspEvent::Checked(diagnostics)).is_err() {
+                    break;
+                }
+            }
+        });
+        run_lsp_events(tc, extra_opts, events, checks_tx, writer)
+    })
+}
+
+fn run_lsp_events<W: Write>(
+    tc: &Toolchain,
+    extra_opts: &[String],
+    events: Receiver<LspEvent>,
+    checks: Sender<OpenDoc>,
     writer: &mut W,
 ) -> i32 {
     let mut docs: BTreeMap<String, OpenDoc> = BTreeMap::new();
+    let mut diagnostics = DiagnosticQueue::default();
     let mut serve: Option<ServeSession> = None;
     let mut index = WorkspaceIndex::new();
     let mut shutdown = false;
 
-    while let Ok(Some(body)) = read_lsp_message(reader) {
+    while let Some(event) = diagnostics.next_event(&events, &checks, &docs) {
+        let body = match event {
+            LspEvent::Input(body) => body,
+            LspEvent::InputClosed => break,
+            LspEvent::Checked(items) => {
+                if let Some(check) = diagnostics.running.take()
+                    && !check.obsolete
+                    && let Some(doc) = docs.get_mut(&check.uri)
+                {
+                    doc.last_compiler_diags = items;
+                    let items = diagnostic_items(doc);
+                    publish_diagnostics(writer, doc, &items);
+                    diagnostics.reply_to_pulls(writer, &check.uri, &items);
+                }
+                continue;
+            }
+        };
         let Ok(msg) = parse_json(&body) else {
             continue;
         };
@@ -7424,9 +7612,18 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     return 1;
                 }
             }
-            "initialized" | "$/cancelRequest" => {}
+            "initialized" => {}
+            "$/cancelRequest" => {
+                if let Some(id) = params.and_then(|p| p.get("id")) {
+                    let id = format_id(Some(id));
+                    if diagnostics.cancel_pull(&id) {
+                        write_cancelled_request(writer, &id);
+                    }
+                }
+            }
             "shutdown" => {
                 shutdown = true;
+                diagnostics.shutdown(writer);
                 if let Some(old) = serve.take() {
                     old.close();
                 }
@@ -7455,14 +7652,10 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                         version,
                         last_compiler_diags: Vec::new(),
                     };
+                    diagnostics.cancel(uri);
                     let diags = diagnose_doc(tc, &mut doc, extra_opts);
-                    let notif = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"version\":{},\"diagnostics\":[{}]}}}}",
-                        json_escape(&doc.uri),
-                        doc.version,
-                        diags.join(",")
-                    );
-                    let _ = write_lsp_message(writer, &notif);
+                    publish_diagnostics(writer, &doc, &diags);
+                    diagnostics.reply_to_pulls(writer, uri, &diags);
                     docs.insert(uri.to_string(), doc);
                 }
             }
@@ -7480,14 +7673,9 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     if let Some(ver) = td.get("version").and_then(|v| v.as_u64()) {
                         doc.version = ver as i64;
                     }
-                    let diags = diagnose_doc(tc, doc, extra_opts);
-                    let notif = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"version\":{},\"diagnostics\":[{}]}}}}",
-                        json_escape(&doc.uri),
-                        doc.version,
-                        diags.join(",")
-                    );
-                    let _ = write_lsp_message(writer, &notif);
+                    doc.last_compiler_diags.clear();
+                    publish_diagnostics(writer, doc, &diagnostic_items(doc));
+                    diagnostics.schedule(uri, DIAGNOSTIC_DEBOUNCE);
                 }
             }
             "textDocument/didSave" => {
@@ -7495,16 +7683,9 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     .and_then(|p| p.get("textDocument"))
                     .and_then(|td| td.get("uri"))
                     .and_then(|v| v.as_str())
-                    && let Some(doc) = docs.get_mut(uri)
+                    && docs.contains_key(uri)
                 {
-                    let diags = diagnose_doc(tc, doc, extra_opts);
-                    let notif = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{},\"version\":{},\"diagnostics\":[{}]}}}}",
-                        json_escape(&doc.uri),
-                        doc.version,
-                        diags.join(",")
-                    );
-                    let _ = write_lsp_message(writer, &notif);
+                    diagnostics.schedule(uri, Duration::ZERO);
                 }
             }
             "textDocument/didClose" => {
@@ -7513,14 +7694,18 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                     .and_then(|td| td.get("uri"))
                     .and_then(|v| v.as_str())
                 {
-                    if let Some(closed) = docs.remove(uri)
-                        && let Some(sess) = serve.as_ref()
-                        && (sess.entry == closed.path
-                            || fs::canonicalize(&closed.path).ok().as_deref()
-                                == Some(sess.entry.as_path()))
-                        && let Some(old) = serve.take()
-                    {
-                        old.close();
+                    diagnostics.cancel(uri);
+                    diagnostics.reply_to_pulls(writer, uri, &[]);
+                    if let Some(closed) = docs.remove(uri) {
+                        publish_diagnostics(writer, &closed, &[]);
+                        if let Some(sess) = serve.as_ref()
+                            && (sess.entry == closed.path
+                                || fs::canonicalize(&closed.path).ok().as_deref()
+                                    == Some(sess.entry.as_path()))
+                            && let Some(old) = serve.take()
+                        {
+                            old.close();
+                        }
                     }
                 }
             }
@@ -7790,22 +7975,26 @@ pub fn run_lsp_loop<R: BufRead, W: Write>(
                 let _ = write_lsp_message(writer, &resp);
             }
             "textDocument/diagnostic" => {
+                let id = format_id(id);
                 let items = if let Some(uri) = params
                     .and_then(|p| p.get("textDocument"))
                     .and_then(|td| td.get("uri"))
                     .and_then(|v| v.as_str())
-                    && let Some(doc) = docs.get_mut(uri)
+                    && let Some(doc) = docs.get(uri)
                 {
-                    diagnose_doc(tc, doc, extra_opts)
+                    if diagnostics.checking(uri) {
+                        diagnostics
+                            .pulls
+                            .entry(uri.to_string())
+                            .or_default()
+                            .push(id);
+                        continue;
+                    }
+                    diagnostic_items(doc)
                 } else {
                     Vec::new()
                 };
-                let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"kind\":\"full\",\"items\":[{}]}}}}",
-                    format_id(id),
-                    items.join(",")
-                );
-                let _ = write_lsp_message(writer, &resp);
+                write_diagnostic_report(writer, &id, &items);
             }
             "textDocument/signatureHelp" => {
                 let result = if let Some(uri) = params
@@ -8009,9 +8198,9 @@ pub fn cmd_lsp(tc: &Toolchain, args: &[String]) -> i32 {
     }
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut reader = BufReader::new(stdin.lock());
+    let reader = BufReader::new(stdin);
     let mut writer = stdout.lock();
-    run_lsp_loop(tc, &extra_opts, &mut reader, &mut writer)
+    run_lsp_loop(tc, &extra_opts, reader, &mut writer)
 }
 
 #[cfg(test)]
@@ -8067,9 +8256,9 @@ mod tests {
             wtime_aot: None,
             std_root: PathBuf::from("std"),
         };
-        let mut reader = Cursor::new(input);
+        let reader = Cursor::new(input);
         let mut output = Vec::new();
-        let code = run_lsp_loop(&tc, &[], &mut reader, &mut output);
+        let code = run_lsp_loop(&tc, &[], reader, &mut output);
         assert_eq!(code, 0);
 
         let mut out_reader = Cursor::new(output);
@@ -8495,9 +8684,9 @@ func view_empty (view: &[U32]): Bool => view.length == 0
             write_lsp_message(&mut input, &r).unwrap();
         }
 
-        let mut reader = Cursor::new(input);
+        let reader = Cursor::new(input);
         let mut output = Vec::new();
-        let code = run_lsp_loop(&tc, &[], &mut reader, &mut output);
+        let code = run_lsp_loop(&tc, &[], reader, &mut output);
         assert_eq!(code, 0);
 
         let mut out_reader = Cursor::new(output);
@@ -9881,10 +10070,10 @@ func main (): U32 => flip true + parity false
             exit_msg.len(),
             exit_msg
         );
-        let mut reader = io::BufReader::new(input.as_bytes());
+        let reader = Cursor::new(input.into_bytes());
         let mut out = Vec::new();
         let tc = test_toolchain();
-        let code = run_lsp_loop(&tc, &[], &mut reader, &mut out);
+        let code = run_lsp_loop(&tc, &[], reader, &mut out);
         assert_eq!(code, 0);
         let resp_str = String::from_utf8(out).expect("utf8 lsp output");
         for cap in [
