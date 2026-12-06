@@ -2,28 +2,24 @@
 
 [prelude.sq](prelude.sq) is ordinary Squid source, implicitly available to
 source compiler sessions. It covers generic functions, `Maybe`, `Result`,
-`Iteration`, type witnesses, `Bool`, `U8`, `U32`, `I32`, `U64`, `I64`, `F32`,
-`F64`, `Array` (`#[T]`), `Packed` (`%[T]`), `Seq` (`~[T]`), and standard
-operators. Root declarations can shadow prelude names; the prelude keeps its
-own scope and nominal identities. Top-level bindings are public to other Squid
-modules. Import [text.sq](text.sq) for Unicode-scalar text operations,
-[bytes.sq](bytes.sq) for `#[U8]` byte buffers, [map.sq](map.sq) for
-open-addressed `Map [K, V]`, [set.sq](set.sq) for unordered `Set a`,
-[sort.sq](sort.sq) for in-place introsort and
-binary search, [regex.sq](regex.sq) for precompiled byte-DFA + SIMD regular
-expressions, [json.sq](json.sq) for flat-arena RFC 8259 JSON parsing and
-serialization, [bigint.sq](bigint.sq) for arbitrary-precision `BigUint` /
-`BigInt`, [simd.sq](simd.sq) for `v128` vector types
-(`F32x4`, `I32x4`, `F64x2` / `U64x2` including `f64_shuffle` and `u64_shuffle`, `U8x16` including `u8_swizzle` and
-unsigned comparisons, `I16x8`),
-[equality.sq](equality.sq) for structural equality contracts,
-[math.sq](math.sq) for integer GCD/LCM/modular/isqrt/digit arithmetic,
-[deque.sq](deque.sq) for circular-buffer `Deque a`,
-[heap.sq](heap.sq) for `MinHeap a`, `MaxHeap a`, and `PriorityQueue [p, v]`,
-[memo.sq](memo.sq) for effect-based `Memo [k, v]` memoization,
-[grid.sq](grid.sq) for 2D `Point`, `Dir`, and flat `Grid a`,
-[graph.sq](graph.sq) for BFS, Dijkstra, and Kahn topological sort, and
-[codec.sq](codec.sq) for explicit numeric-lane codecs; the
+`Iteration`, type witnesses, `Bool`, `Char`, `Rune`, `String`, signed and
+unsigned integers (`I8`, `U8`, `I16`, `U16`, `I32`, `U32`, `I64`, `U64`),
+floating-point scalars (`F32`, `F64`), `Array` (`#[T]`), `Packed` (`%[T]`),
+`Seq` (`~[T]`), `FromIterator`/`collect`, and standard operators. Root
+declarations can shadow prelude names; the prelude keeps its own scope and
+nominal identities. Top-level bindings are public to other Squid modules.
+
+Beyond the prelude, `std/` ships a complete batteries-included standard library
+spanning core traits (`equality`, `ord`, `hash`, `default`, `convert`, `ops`,
+`functor`, `codec`, `char`), numeric/SIMD/linear-algebra libraries (`math`,
+`vector`, `linalg`, `bigint`, `word`, `simd`), collections and data structures
+(`array`, `iter`, `fold`, `map`, `set`, `btree`, `dsu`, `deque`, `heap`,
+`ring`, `pool`, `bitset`, `rolling`, `summary`, `memo`), graph/grid/sorting
+algorithms (`sort`, `graph`, `grid`), text/binary/serialization tools (`bytes`,
+`string`, `text`, `fmt`, `json`, `regex`, `csv`, `encoding`, `compress`),
+utilities (`rand`, `crypto`, `datetime`, `path`, `args`, `test`), and
+capability-scoped host-IO/runtime effects (`sys_wire`, `io`, `fs`, `time`,
+`env`, `net`, `log`, `runtime`, `kernel`, `process`, `flat`). The
 [derivation guide](../docs/host/derive.md) shows compiler-generated structural
 traits for data declarations. Only the root module's
 `io`, `io const` and `io let` declarations become Wasm exports; they must fit
@@ -554,12 +550,15 @@ See [the executable array example](../examples/arrays.sq).
 
 ## Current boundary
 
-This prelude is a useful executable core, not the complete standard library. It
-does not yet provide collection patterns, F64, general type-valued programming,
-or resumable handlers. The generic core supports closed source-declared
-operations, scoped providers, and compile-time effect descriptors. Libraries
-provide application behavior through explicit entrypoint IO capabilities.
-Runtime `Text` values have no implicit IO or privileged asset/window operations.
+The prelude and `std/` cover core types (including `I8`..`I64`, `U8`..`U64`,
+`F32`, `F64`, `Char`, `Rune`, `String`, `Array`, `Packed`, and `Seq`), pure
+data structures and algorithms, and capability-scoped host-IO effects (`Stdio`,
+`Fs`, `Clock`, `Env`, `Net`, `Log`, `Entropy`, `Runtime`) over ABI 8 with zero
+ambient authority. General type-valued programming and resumable handlers
+remain outside the current language core. Libraries provide host interaction
+only through explicit entrypoint `Foreign` capabilities (or pure in-memory
+handlers in tests). Runtime `Text` and `String` values have no implicit IO or
+privileged operations.
 
 For a complete small program, see
 [examples/prelude.sq](../examples/prelude.sq).
@@ -597,11 +596,13 @@ Math helpers include generic `abs`, `min`, `max`, `clamp`, `lerp`, `square`; F32
 its angle reduction between sine and cosine. `smoothstep low high value` expects
 `low < high`; `saturate` clamps to 0..1.
 
-Import [vector.sq](vector.sq) for `Vec2` and `Vec3` records. Their owning
-members supply vector `+`/`-`, scalar `*`/`/` (vector on the left), `dot`,
-`length_squared`, `length`, and `normalized`; `Vec3` also supplies `cross`.
-Normalizing the zero vector returns zero. Vector `lerp` constructs its result
-directly from scalar interpolations, avoiding intermediate vectors.
+Import [vector.sq](vector.sq) for `Vec2`, `Vec3`, `Vec4`, `Quat`, and `Mat4`
+graphics math (`+`/`-`, scalar `*`/`/`, `dot`, `cross`, `length`, `normalized`,
+`lerp`, `slerp`, `reflect`, `refract`, `project`, `rotate_vec3`, perspective,
+orthographic, and `look_at`). Import [linalg.sq](linalg.sq) for `Mat2`, `Mat3`,
+`Mat4`, and general dense `F64` matrices (`Mat`) with transpose, multiply,
+determinant, inverse, LU with partial pivoting, Cholesky, QR, and linear-system
+solvers.
 
 Additional functions in `std/array`:
 
@@ -625,21 +626,109 @@ it directly. `prefix_sums` traverses the input in order, writing each inclusive
 sum into one independent destination. Evaluator operation and storage limits
 still apply.
 
-## Additional standard library modules
+## Standard library modules
+
+### Core traits and primitives
 
 | Module | Highlights |
 | --- | --- |
-| [map.sq](map.sq) | Hash maps with `Hash` and `Eq` key policies, explicit `*_by` operations, and unboxed numeric maps |
-| [set.sq](set.sq) | Hash sets with membership, set algebra, and iteration |
-| [default.sq](default.sq) | `Default` and result-directed `default ()` |
-| [convert.sq](convert.sq) | `TryFrom` and `FromStr` for checked conversion and parsing |
-| [iter.sq](iter.sq) | Compatibility re-export of prelude `FromIterator` and `collect` |
-| [sort.sq](sort.sq) | In-place introsort (`sort` through `Ord`, or `sort_by` with a comparator), `compare`, `reverse`, `is_sorted`, `is_sorted_by`, `lower_bound_u32`, `binary_search_u32`, `binary_search_by` |
-| [regex.sq](regex.sq) | Pure-Squid regex engine (`compile`, `compile_bytes`, `is_match`, `find`, `find_all`, `count`, `replace_all`, `replace_all_into`) with Thompson NFA, precompiled flat byte-DFA, and automatic `U8x16` SIMD prefiltering |
-| [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_text`), typed accessors (`kind`, `is_null`, `as_bool`, `as_f64`, `as_i64`, `as_text`, `array_*`, `object_*`), and serializer (`stringify`, `stringify_bytes`) |
-| [bitset.sq](bitset.sq) | Fixed-length sets of U32 indices with packed membership, strided insertion and cardinality |
-| [word.sq](word.sq) | Prepare a nonzero `U64` divisor once for repeated exact two-word `div_rem` operations. The high word must be smaller than the divisor. |
-| [bigint.sq](bigint.sq) | Base-2^64 arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul`, `square`, `mul_pair` with schoolbook, workspace Karatsuba, and exact 2-prime 60-bit Harvey/Shoup NTT + reusable `NttPlan`, `div_rem` via Knuth D & wraparound Newton reciprocal, `fixed_div`, `bit_slice`, `shl`, `shr`, `pow`, `gcd`, decimal `from_text` / `to_text`) |
+| [prelude.sq](prelude.sq) | Implicit core: `Maybe`, `Result`, `Iteration`, `Bool`, `Char`, `Rune`, `String`, `I8`/`U8`..`I64`/`U64`, `F32`, `F64`, `Array`, `Packed`, `Seq`, `FromIterator`/`collect`, `Layer`/`Handled`, operators, and checked/saturating/bit-op primitives |
+| [equality.sq](equality.sq) | Structural `Eq` trait, `eq`/`ne`, and instances for scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
+| [ord.sq](ord.sq) | Unified total-ordering `Ord` (`cmp -> Ordering`: `$Less`, `$Equal`, `$Greater`), `min`, `max`, `clamp`, `cmp_struct`, and instances for all primitives, `Char`, `Rune`, `String`, arrays, `Maybe`, `Result`, tuples |
+| [hash.sq](hash.sq) | `Hash` trait, `hash`, `combine`, `hash_struct`, and instances across scalars, `Char`, `Rune`, `String`, collections, `Maybe`, `Result`, tuples |
+| [default.sq](default.sq) | `Default` trait and result-directed `default ()` across scalars, `Char`, `Rune`, `String`, `Array`, `Packed`, `Seq`, `Maybe`, and standard collections |
+| [convert.sq](convert.sq) | `TryFrom`, `FromStr`, `FromString`, and checked boundary conversions across all integer/float/character types |
+| [ops.sq](ops.sq) | Algebraic `Zero` and `One` identity traits for generic reductions |
+| [functor.sq](functor.sq) | `Functor` and `(<$>)` mapping over `Maybe`, `Result`, `Array`, views, `Packed`, `Seq`, and `Map` |
+| [codec.sq](codec.sq) | Explicit numeric-lane codecs for scalars and structs |
+| [char.sq](char.sq) | ASCII `Char` and Unicode `Rune` classification, case folding, digit parsing, and UTF-8 byte-width helpers |
+| [index.sq](index.sq) | Checked indexing and slice-range helpers |
+
+### Numeric, math, SIMD, and linear algebra
+
+| Module | Highlights |
+| --- | --- |
+| [math.sq](math.sq) | Integer `gcd`/`lcm`/`ext_gcd`/`mod_pow`/`mod_inv`/`isqrt`/`pow`/digits, `F32`/`F64` constants (`PI`, `TAU`, `E`, `SQRT2`, `LN2`), `exp`/`expm1`/`ln`/`ln_1p`/`log2`/`log10`/`pow_f64`/`cbrt`/`hypot`, `asin`/`acos`/`atan`/`atan2`, `sinh`/`cosh`/`tanh`/`asinh`/`acosh`/`atanh`, `round`/`fract`/`signum`/`copysign`/`lerp`/`smoothstep`, checked & saturating integer arithmetic |
+| [vector.sq](vector.sq) | `Vec2`, `Vec3`, `Vec4`, `Quat`, and `Mat4` (F32 game/graphics math, quaternion `slerp`/rotation, `perspective`/`ortho`/`look_at`) |
+| [linalg.sq](linalg.sq) | `Mat2`, `Mat3`, `Mat4`, and general dense `F64` `Mat` (`mul`, `transpose`, `det`, `inv`, LU with partial pivoting, Cholesky, QR, linear `solve`) |
+| [bigint.sq](bigint.sq) | Arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul`, Karatsuba, 60-bit Harvey/Shoup NTT + `NttPlan`, Knuth D / Newton `div_rem`, `pow`, `gcd`, decimal & radix text/string conversions, `Eq`/`Ord`/`Hash`/`Default`/`Format`) |
+| [word.sq](word.sq) | Precomputed nonzero `U64` divisor for exact two-word `div_rem` and carry arithmetic |
+| [simd.sq](simd.sq) | `v128` SIMD types (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`), shuffles, swizzles, bitmasks, relaxed FMA, checked loads/stores, and reductions |
+
+### Collections, iteration, and data structures
+
+| Module | Highlights |
+| --- | --- |
+| [array.sq](array.sq) | Full array & view suite: `map`, `filter`, `filter_map`, `fold_left`, `fold_right`, `scan`, `first`, `last`, `contains`, `index_of`, `last_index_of`, `rfind`, `rposition`, `starts_with`, `ends_with`, `split_at`, `split_by`, `insert`, `remove`, `swap_remove`, `retain`, `rotate_left`, `rotate_right`, `intersperse`, `zip_with`, `min_by`/`max_by`, `transpose`, `binary_search` |
+| [iter.sq](iter.sq) | Push streams & cursor adapters: `empty`, `once`, `unfold`, `successors`, `from_iterable`, `from_view`, `range`, `chain`, `cycle`, `rev`, `dedup`, `flatten`, `flat_map`, `intersperse`, `inspect`, `step_by`, `take`, `skip`, `windows`, `chunks`, `zip_with`, `partition`, `position`, `nth`, `last`, `min_by`/`max_by`, `fold_until`, `try_fold`, `group_by`, `reduce`, and `collect` |
+| [fold.sq](fold.sq) | Composable reducers (`count`, `sum`, `product`, `min`, `max`, `both`) for single-pass stream reductions |
+| [map.sq](map.sq) | Open-addressed `Map [k, v]` (with flat `U32`/`U64` fast paths), `iter`, `clear`, `retain`, `filter`, `extend`, `merge`, `upsert`, `remove_entry`, `get_or_else`, `Eq`/`Default`/`FromIterator`, plus unboxed `U32Map` and `U64Map` |
+| [set.sq](set.sq) | Hash `Set a` with set algebra (`union`, `intersection`, `difference`, `symmetric_difference`, subset/disjoint), `clear`, `retain`, `filter`, `from_view`, `Eq`/`Default`, plus unboxed `U32Set` and `U64Set` |
+| [btree.sq](btree.sq) | Arena-backed balanced AVL `BTreeMap [k, v]` and `BTreeSet a` with O(log n) lookup/insert/remove, `min`/`max`, `floor`/`ceiling`, pruned `range`, sorted iterators, `Eq`/`Default`/`FromIterator` |
+| [dsu.sq](dsu.sq) | Disjoint Set Union (Union-Find) with path halving, union by size, `find`, `same`, `union`, `component_size`, `component_count`, `groups` |
+| [deque.sq](deque.sq) | Circular-buffer `Deque a` (`push_front`/`back`, `pop_front`/`back`, `get`/`at`/`set`, `clear`, `reserve`, `extend`, `rotate_left`/`right`, `Eq`/`Default`/`FromIterator`) |
+| [heap.sq](heap.sq) | `MinHeap a`, `MaxHeap a`, `PriorityQueue [p, v]`, and `MaxPriorityQueue [p, v]` (`push_pop`, `replace`, `merge`, `clear`, `pq_into_sorted_array`, iter cursors) |
+| [ring.sq](ring.sq) | Fixed-capacity power-of-two ring buffer (`push_front`/`back`, `pop_front`/`back`, `iter`, receiver methods) |
+| [pool.sq](pool.sq) | Generational arena `Pool a` with ABA-safe `Handle` (`Eq`/`Hash`/`Ord`/`Format`), `remove_value`, `clear`, `retain`, `iter`, `Default` |
+| [bitset.sq](bitset.sq) | Dense `BitSet` (O(popcount) `iter`/`ones`, set algebra, `toggle`, `invert`, `first_one`, `Eq`) and 2D `BitGrid` |
+| [rolling.sq](rolling.sq) | Sliding-window `fold`, persistent-monoid `monoid`, and invertible `group` reductions |
+| [summary.sq](summary.sq) | Persistent O(log n) monoid-annotated `Summary s` sequence tree (`build`, `query`, `set`, `concat`) |
+| [memo.sq](memo.sq) | Effect-based `Memo [k, v]` memoization backed by `Map` or dense arrays |
+
+### Algorithms
+
+| Module | Highlights |
+| --- | --- |
+| [sort.sq](sort.sq) | In-place introsort (`sort` via `std/ord.Ord`, `sort_by`, `sort_by_key`), `top_k`, `reverse`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `binary_search_by` |
+| [graph.sq](graph.sq) | `bfs`, `bfs_01`, `dfs_preorder`, `dfs_postorder`, `has_cycle`, `topo_sort` (Kahn), `dijkstra`, `astar`, `bellman_ford`, `floyd_warshall`, `scc` (Kosaraju), `connected_components`, `mst_kruskal`, `is_bipartite` |
+| [grid.sq](grid.sq) | 2D `Point`, `Dir` (4-way), `Dir8` (8-way), flat `Grid a` (`from_fn`, `row`/`col`, `flip_h`/`flip_v`, `subgrid`, `flood_fill`, `connected_region`, `iter`/`coords`, `Eq`/`Format`) |
+
+### Text, bytes, serialization, and parsing
+
+| Module | Highlights |
+| --- | --- |
+| [bytes.sq](bytes.sq) | `#[U8]` / `&[U8]` helpers: full LE/BE `U16`..`F64` readers (`read_*`, `try_read_*`) and writers (`append_*`), multi-byte search/split/replace, general decimal/scientific float formatting & parsing, radix 2..=36 integer formatting & parsing |
+| [string.sq](string.sq) | UTF-8 `String`, zero-copy `StringView`, `Builder`, `Chars`/`CharIndices`, ASCII case/checks, `trim*`/`strip*`/`split*`/`rsplit*`/`replace*`/`pad*`/`repeat`, full integer/float/radix parsing & formatting |
+| [text.sq](text.sq) | Unicode-scalar `Text` (`#[U32]`) operations, `Format` trait, number/collection formatting |
+| [fmt.sq](fmt.sq) | Template `format` (`{}`, `{0}`, `{{`, `}}`), `pad_left`/`pad_right`/`center`, `hex*`/`bin*`/`oct*`, `fixed_f64`, `sci_f64`, `decimal_f64`, `bytes_size` |
+| [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_view`, `parse_text`) with lossless 64-bit integer storage (`as_i64_exact`), programmatic `JsonBuilder`, compact & pretty `stringify*`, and `#for`-based `JsonEncode` / `to_json_struct` |
+| [regex.sq](regex.sq) | Linear-time regex engine combining precompiled flat byte-DFA + `U8x16` SIMD prefiltering and PikeVM capturing groups (`captures`, `captures_all`, `replace_all_captures` with `$0`..`$9`/`${n}`/`$$`), counted quantifiers `{m,n}`, `\b`/`\B`, inline/scoped flags `(?i)`/`(?m)`/`(?s)`, `split`, `replace_first`, `replace_with`, lazy `FindIter` |
+| [csv.sq](csv.sq) | RFC 4180 CSV/TSV parser, serializer, and header-keyed record maps |
+| [encoding.sq](encoding.sq) | Hex, RFC 4648 Base64 & Base64URL (padded/unpadded), Base32, percent-encoding, and query-string codec |
+| [compress.sq](compress.sq) | Pure-Squid RFC 1951 DEFLATE (stored/fixed/dynamic Huffman), RFC 1950 Zlib, and RFC 1952 Gzip |
+| [string_pattern.sq](string_pattern.sq) | Compile-time string pattern matching helpers |
+
+### Utilities, cryptography, and testing
+
+| Module | Highlights |
+| --- | --- |
+| [rand.sq](rand.sq) | SplitMix64 & Xoshiro256++ `Rng`, unbiased ranges, normal/Bernoulli variates, Fisher-Yates `shuffle`/`choose`/`sample`/`weighted_index`, and `Entropy` capability effect (`with_seed`, `with_sys`, `with_host`) |
+| [crypto.sq](crypto.sq) | `constant_time_eq`, CRC-32, Adler-32, FNV-1a 64-bit, SHA-256, HMAC-SHA256, and multi-chunk Merkle-tree BLAKE3 |
+| [datetime.sq](datetime.sq) | Signed nanosecond `Duration`, civil `Date` (Howard Hinnant O(1) calendar), UTC `DateTime`, and ISO-8601 / RFC 3339 parsing and formatting |
+| [path.sq](path.sq) | Pure POSIX path normalization, `join`, `parent`, `file_name`, `file_stem`, `extension`, `with_extension`, `components`, `relative_to` |
+| [args.sq](args.sq) | Declarative CLI `ArgsSpec` builder, long/short/clustered/inline/`--` argument parser, typed getters, and `--help` text rendering |
+| [test.sq](test.sq) | `Test` effect, `run`/`suite`/`group`, structural/ordering/float/string/bytes/Maybe/Result assertions, `skip`, `todo` |
+| [build.sq](build.sq) | Project build-script helpers |
+
+### Host-capability effects and runtime coordination
+
+All system capabilities are strictly opt-in through explicit effects and share
+the versioned `SSYS1` binary packet protocol over ABI 8 (`#[U32] -> #[U32] ! {Foreign}`),
+with zero ambient IO and pure in-memory handlers for deterministic tests.
+
+| Module | Highlights |
+| --- | --- |
+| [sys_wire.sq](sys_wire.sq) | Versioned `SSYS1` (`0x5353_5953` v1) packet framing, `Sys` effect, `provider`, `with_host`, and LE binary payload helpers (matched by Rust's default-deny `squid_cli::sys_host::SysHost`) |
+| [io.sq](io.sq) | `IoError`, `Reader`/`Writer` traits, seekable in-memory `Cursor`, `Stdio` effect (`read_stdin`, `write_stdout`, `write_stderr`, `flush_stdout`), `print`/`println`/`eprint`/`eprintln`/`read_all_stdin`, `with_memory_stdio`, `with_sys`/`with_host` |
+| [fs.sq](fs.sq) | `FsError`, `FileKind`, `Metadata`, `DirEntry`, `Fs` effect (`read_file`, `write_file`, `append_file`, `path_exists`, `is_file`, `is_dir`, `list_dir`, `mkdir`, `remove_file`, `remove_dir`, `metadata`, `rename`), pure `MemoryFs` + `with_memory_fs`, `with_sys`/`with_host` |
+| [time.sq](time.sq) | `Clock` effect (`now_unix_nanos`, `monotonic_nanos`, `sleep_nanos`), `now_utc`, `sleep`, `measure`, `with_fixed_clock`, `with_stepping_clock`, `datetime` helpers, `with_sys`/`with_host` |
+| [env.sq](env.sq) | `Env` effect (`args`, `get_var`, `set_var`, `remove_var`, `vars`, `current_dir`, `set_exit_code`), `get_var_or`, `with_env`, `with_sys`/`with_host` |
+| [net.sq](net.sq) | `NetError`, `SocketAddr`, `TcpHandle`, `HttpMethod`/`HttpRequest`/`HttpResponse`, `Net` effect (`tcp_connect`/`read`/`write`/`close`, `http_request`), `http_get`/`http_post`, `with_mock_net`, `with_sys`/`with_host` |
+| [log.sq](log.sq) | `Level` (`$Trace`..`$Error`), `LogEntry`, `Log` effect, `trace`/`debug`/`info`/`warn`/`error`, `with_collector`, `with_min_level`, `with_noop`, and `with_trace` (`@trace` bridge) |
+| [runtime.sq](runtime.sq) | `SRT1` (`0x5352_5431` v1) packet framing and `Runtime` effect for `#kernel` and `#process` orchestration |
+| [kernel.sq](kernel.sq) | Typed `#kernel` batch compute (`run`, `prepare`, `run_prepared`, `submit`, `poll`, `await_job`) over `Runtime` |
+| [process.sq](process.sq) | Typed `#process` isolated actor orchestration over `Runtime` |
+| [flat.sq](flat.sq) | Deterministic flat-word binary wire encoding/decoding for kernels and processes |
 
 ## Constructor spelling
 
@@ -663,10 +752,12 @@ source-defined witness `$Type value`.
 
 ### Natural ordering and sorting
 
-Import `std/sort` for `sort`, `compare`, and `is_sorted`. These use the
-element type's `Ord` instance. The module defines instances for the fixed-width
-integers and for `F32` and `F64`. Floating-point order puts NaNs last and
-treats the two signed zeros as equivalent.
+Import `std/ord` (or `std/sort`, which re-exports `Ord` and `Ordering`) for
+`cmp`, `sort`, `sort_by`, `sort_by_key`, `compare`, and `is_sorted`. These use
+the unified `Ord` trait (`cmp: a -> a -> Ordering` returning `$Less`, `$Equal`,
+or `$Greater`). Instances cover all fixed-width integers, `F32`, `F64`, `Bool`,
+`Char`, `Rune`, `String`, arrays, `Maybe`, `Result`, and tuples. Floating-point
+order puts NaNs last and treats the two signed zeros as equivalent.
 
 ```squid
 import { sort } from "std/sort"
@@ -674,10 +765,10 @@ import { sort } from "std/sort"
 let ascending = sort #[3u64, 1u64, 2u64]
 ```
 
-Define `Type.Ord` for a custom type with a strict `less` function. Two values
-are equivalent when neither is less than the other. Use `sort_by` to supply
-a three-way comparator for a particular call. Both functions take ownership of
-the array and sort it in place.
+Define `Type.Ord` for a custom type with a total `cmp` function returning
+`Ordering` (or compose fields with `std/ord.cmp_struct`). Use `sort_by` or
+`sort_by_key` to supply a custom comparator/key for a particular call. Sorting
+takes ownership of the array and sorts it in place.
 
 ### Hashable keys
 
