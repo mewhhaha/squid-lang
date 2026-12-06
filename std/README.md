@@ -193,27 +193,25 @@ io const inspect = func () => return case $Just ($Just 42) of
 
 Matches must be exhaustive. `if let` binds only in its successful branch;
 `let pattern = value else:` requires an exiting failure branch. The RHS is pure
-and evaluated once. Monadic blocks use the same source-defined `pure` and `bind`
-functions:
+and evaluated once. For propagating `$Nothing` / `$Err` across multiple steps,
+use the prelude `try` adapter with `do try:`:
 
 ```squid
-const try = monad Maybe
 const add_present = func left -> right => do try:
   use first <- left
   use second <- right
-  return first + second
+  return $Just (first + second)
 ```
 
-`$Nothing` skips the rest of the block. `monad Result` propagates `$Err` in the
-same way. `return value` lifts with `pure`; `return $ candidate` forwards an
-already wrapped result. `use candidate` binds and discards its successful
-payload, so it still short-circuits. Falling through lifts Unit. Ordinary `let`
-and expression statements do not unwrap values. Nested `do` blocks select their
-own rules, and unrelated effects still require providers.
-
-`monad` is an ordinary prelude function. Declared data-type constructors such as
-`Maybe` can be aliased, imported, and passed through functions; user-defined
-monads supply their own associated `pure` and `bind` functions.
+`do try:` applies `try` (`Maybe.try` / `Result.try`, or any user type's `.try`
+method using `return[do]`) to every `use` statement in the block. `$Nothing` or
+`$Err error` exits the enclosing `do` block immediately with that failure value;
+`return` returns the block's final wrapped value directly (e.g., `return $Just v`,
+`return $Ok v`, or forwarding an already-wrapped `return left.checked_add right`).
+`use candidate` binds and discards its successful payload while still
+short-circuiting on failure. Ordinary `let` and expression statements do not
+unwrap values. Nested `do` blocks have independent targets, and unrelated effects
+still require providers.
 
 Loops inside a monadic block also use its `iterate initial step` member. The
 callback receives a state and returns a wrapped `Iteration state result`:

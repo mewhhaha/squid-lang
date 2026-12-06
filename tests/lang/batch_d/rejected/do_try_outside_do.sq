@@ -1,0 +1,6 @@
+// rejects-message: return[do] requires an enclosing do block
+func bad (x: Maybe U32): Maybe U32 =>
+  let v = try x
+  return $Just v
+
+io main (): U32 => Maybe.unwrap_or 0u32 (bad ($Just 1u32))

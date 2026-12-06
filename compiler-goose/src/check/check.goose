@@ -10223,6 +10223,16 @@ recursive fn functionReturnStatement(self_:Engine&,id:u32)->Flow,squid_error::Er
   if self_.function_exit_target==0 && self_.function_result_expected!=0 {
    self_.function_exit_target=self_.function_result_expected;
   }
+  if self_.pool.get(syntax.b)=="do" {
+   if self_.return_target!=0 {
+    let value,err=self_.contextualLambda(operand,self_.return_target);
+    if err!=squid_error::Error.none {return flow,err;}
+    let cerr=self_.constrainValue(operand,value,self_.return_target,id);
+    return flow,cerr;
+   }
+   let ignored,err=self_.expression(operand);
+   return flow,err;
+  }
   let found .= self_.catalogs.globals.get(syntax.b);
   if !found {
    let err=self_.diagnostic(Code.function_target,id);

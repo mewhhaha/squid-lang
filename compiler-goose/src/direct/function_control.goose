@@ -2438,6 +2438,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     f.pending_dest_node = 0;
     let m .= g.units[f.unit - 1];
     let is_region = m.node(id).c == 1 && !squid_direct_writer::singleShotEnabled();
+    let is_do_block = m.node(id).c == 2;
     var reg_owner_mark: u32 = 0;
     var reg_stack_mark: u32 = 0;
     var reg_saved_esc: u32 = 0;
@@ -2458,7 +2459,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var use_flat = false;
     var saved_afs = FlatSumDest {};
     var saved_pfs_slot: u32 = 0xffffffff;
-    if flat_req && !is_region && (!f.pending_flat_sum.has_fail_branch || flatFailBarrierClear(g, f, f.pending_flat_sum.fail_depth)) {
+    if flat_req && !is_region && !is_do_block && (!f.pending_flat_sum.has_fail_branch || flatFailBarrierClear(g, f, f.pending_flat_sum.fail_depth)) {
         let bty, bok = lowerInEnv(g, m, m.typeOf(id), f.env);
         if bok && bty == f.pending_flat_sum.sum_ty {
             use_flat = true;
@@ -2479,7 +2480,12 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let depth = open(g, f, OP_block);
     let s .= g.s;
     let mark = s.labels.len;
-    s.labels.push(squid_direct_emit::Label { target: id, depth: depth, result: result, escape_barrier: is_region });
+    var do_ty: Ty = 0;
+    if is_do_block {
+        let bty, bok = lowerInEnv(g, m, m.typeOf(id), f.env);
+        if bok { do_ty = bty; }
+    }
+    s.labels.push(squid_direct_emit::Label { target: id, depth: depth, result: result, escape_barrier: is_region, named_result: do_ty, is_do_block: is_do_block });
     var last = unitVal();
     let children = m.children(id);
     let saved = f.scratch_cut;
@@ -3457,23 +3463,39 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = m.node(id);
     var at: i64 = -1;
     var releases = false;
+    var is_do_return = false;
     if n.c == 1 {
         let target = m.fieldSpelling(n.b);
         if !target.present {return neverVal(), g.fail(m, id, "named return has no target name");}
+        is_do_return = target.value == "do";
         var crosses_cleanup = false;
         var index = g.s.labels.len;
         while index > f.physical_labels_base {
             index -= 1;
             let label = g.s.labels[index];
-            crosses_cleanup = crosses_cleanup || label.escape_barrier;
-            if label.named_unit == f.unit && m.name(label.named_declaration) == target.value {
-                at = index;
-                break;
+            if is_do_return {
+                if label.kind == squid_direct_emit::LabelKind.loop_ {
+                    releases = releases || label.has_release;
+                }
+                if label.is_do_block {
+                    at = index;
+                    break;
+                }
+                crosses_cleanup = crosses_cleanup || label.escape_barrier;
+            } else {
+                crosses_cleanup = crosses_cleanup || label.escape_barrier;
+                if label.named_unit == f.unit && m.name(label.named_declaration) == target.value {
+                    at = index;
+                    break;
+                }
             }
         }
         if at < 0 {
             let frame = g.s.instances[f.instance_id].key;
             if frame.kind == squid_direct_emit::InstanceKind.named {
+                if is_do_return {
+                    return neverVal(), g.fail(m, id, "return[do] requires an enclosing do block");
+                }
                 return neverVal(), g.fail(m, id, "named return requires an active inlined target");
             }
             // Table entries for specialized downward closures have no
@@ -3481,12 +3503,18 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             op(g, OP_unreachable_);
             return neverVal(), squid_direct_types::Error.none;
         }
-        let result_type, type_error = typeOf(g, f, n.a);
-        if type_error != squid_direct_types::Error.none { return neverVal(), type_error; }
-        let owns_memory, memory_error = g.holdsMemory(result_type);
-        if memory_error != squid_direct_types::Error.none { return neverVal(), memory_error; }
-        if owns_memory || f.handles_len != 0 || crosses_cleanup {
-            return neverVal(), g.fail(m, id, "experimental named return requires a non-owning result and a plain synchronous scope");
+        if is_do_return {
+            if crosses_cleanup {
+                return neverVal(), g.fail(m, id, "return[do] cannot cross a region boundary");
+            }
+        } else {
+            let result_type, type_error = typeOf(g, f, n.a);
+            if type_error != squid_direct_types::Error.none { return neverVal(), type_error; }
+            let owns_memory, memory_error = g.holdsMemory(result_type);
+            if memory_error != squid_direct_types::Error.none { return neverVal(), memory_error; }
+            if owns_memory || f.handles_len != 0 || crosses_cleanup {
+                return neverVal(), g.fail(m, id, "experimental named return requires a non-owning result and a plain synchronous scope");
+            }
         }
     } else {
         let local_target, local_releases = returnTarget(g, f, n.b);
@@ -3554,7 +3582,23 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         f.pending_dest_node = value_node;
         f.pending_dest_used = false;
     }
+    let saved_env = f.env;
+    var restored_env = false;
+    if is_do_return && at >= 0 && g.s.labels[at].named_result != 0 {
+        let target_ty = g.s.labels[at].named_result;
+        var bound_env = f.env;
+        g.types.match_(m, m.typeOf(value_node), target_ty, bound_env);
+        let lowered, ok = lowerInEnv(g, m, m.typeOf(value_node), bound_env);
+        if !ok || lowered != target_ty {
+            g.failOpenCode(m, id, squid_check_diagnostic_code::Code.type_mismatch);
+            g.put("return[do] payload does not match the enclosing do block's result type");
+            return neverVal(), g.failClose();
+        }
+        f.env = bound_env;
+        restored_env = true;
+    }
     let value, error = stmt(g, f, value_node);
+    if restored_env { f.env = saved_env; }
     if return_to_inplace_dest {
         f.pending_dest_val = saved_rdv;
         f.pending_dest_node = saved_rdn;
@@ -3625,8 +3669,13 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if at >= 0 {
         let label = g.s.labels[at];
         if n.c==1 && label.named_result!=0 && value.ty!=label.named_result {
-            g.failOpen(m, id);
-            g.put("named return payload ");
+            if is_do_return {
+                g.failOpenCode(m, id, squid_check_diagnostic_code::Code.type_mismatch);
+                g.put("return[do] payload ");
+            } else {
+                g.failOpen(m, id);
+                g.put("named return payload ");
+            }
             g.put(squid_direct_types::tagName(tagOf(g, value.ty)));
             g.put(" does not match ");
             g.put(squid_direct_types::tagName(tagOf(g, label.named_result)));

@@ -335,6 +335,10 @@ pub func Maybe.or_else (candidate: Maybe a) -> (fallback: Unit -> Maybe a): Mayb
 pub func Maybe.map_or (candidate: Maybe a) -> (fallback: b) -> (transform: a -> b): b => case candidate of
   $Just value => transform value
   $Nothing => fallback
+@[inline]
+pub func Maybe.try (candidate: Maybe a): a =>
+  let $Just value = candidate else: return[do] $Nothing
+  return value
 
 pub func Result.pure value => $Ok value
 pub func Result.map transform -> candidate => case candidate of
@@ -381,6 +385,17 @@ pub func Result.map_err (candidate: Result [a, e]) -> (transform: e -> f): Resul
 pub func Result.or_else (candidate: Result [a, e]) -> (fallback: e -> Result [a, f]): Result [a, f] => case candidate of
   $Ok value => $Ok value
   $Err error => fallback error
+@[inline]
+pub func Result.try (candidate: Result [a, e]): a =>
+  case candidate of
+    $Ok value => value
+    $Err error =>
+      return[do] ($Err error)
+
+/// Unwrap a fallible value (`Maybe`, `Result`, or any type implementing `.try`) inside a `do try:` block,
+/// exiting the enclosing `do` block early on failure (`$Nothing` / `$Err`).
+@[inline]
+pub func try value => value.try
 
 pub func Array.length (values: #[a]): U32 => @array.length values
 pub func View.length (values: &[a]): U32 => @storage.length values

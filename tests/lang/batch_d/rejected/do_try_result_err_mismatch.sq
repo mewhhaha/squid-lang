@@ -1,0 +1,6 @@
+// rejects: type_mismatch
+func bad (x: Result [U32, Bool]): Result [U64, U32] => do try:
+  use v <- x
+  return $Ok v.to_u64
+
+io main (): U64 => Result.unwrap_or 0u64 (bad ($Ok 1u32))

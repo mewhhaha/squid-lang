@@ -1130,7 +1130,7 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
  } else {
   let token=current(p,source,tokens);
   let returned=eat(p,source,tokens,t_kw_return);
-  let target=if returned {return_target(p,source,tokens,token.end)} else {0 as Symbol};
+  let target=if returned {return_target(p,source,tokens,token.end,true)} else {0 as Symbol};
   if returned && (target!=0 || at(p,source,tokens,t_kw_use)) {
    let start=if target==0 && p.index+1<tokens.len {tokens[p.index+1].start} else {token.start};
    let binding,ret=return_parts(p,source,tokens,start,target);
@@ -2002,10 +2002,10 @@ recursive fn record(p: Parser&,source: const u8[:],tokens: const Token[:],name: 
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_brace) { let point=current(p,source,tokens).start; let key=lower_identifier(p,source,tokens); var value: Id=0; if eat(p,source,tokens,t_colon) { value=expression(p,source,tokens); } fields.push(add(p,source,tokens,a_field,key,value,0,point)); if !eat(p,source,tokens,t_comma) { break; } }
  expect(p,source,tokens,t_r_brace); let range=list(p,source,tokens,fields.items); let __cleanup_result_66_0: Id = add(p,source,tokens,a_record,name,range.start,range.len,start); fields.deinit(); return __cleanup_result_66_0;
  fields.deinit(); }
-fn return_target(p: Parser&, source: const u8[:], tokens: const Token[:], after_return: u32) -> Symbol {
+fn return_target(p: Parser&, source: const u8[:], tokens: const Token[:], after_return: u32, allow_do: bool = false) -> Symbol {
  if !at(p,source,tokens,t_l_bracket) || current(p,source,tokens).start!=after_return {return 0;}
  advance(p,source,tokens);
- let name=qualified(p,source,tokens);
+ let name=if allow_do && eat(p,source,tokens,t_kw_do) {intern(p,source,tokens,"do")} else {qualified(p,source,tokens)};
  expect(p,source,tokens,t_r_bracket);
  return name;
 }
@@ -2037,7 +2037,7 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
  while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_dedent)&&!at(p,source,tokens,t_eof) {
   if at(p,source,tokens,t_kw_return) {
    let token=advance(p,source,tokens);
-   let target=return_target(p,source,tokens,token.end);
+   let target=return_target(p,source,tokens,token.end,true);
    let binding,ret=return_parts(p,source,tokens,token.start,target);
    if binding!=0 {statements.push(binding);}
    statements.push(ret);
@@ -2080,7 +2080,7 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  }
  if at(p,source,tokens,t_kw_return) {
   let token=advance(p,source,tokens);
-  let target=return_target(p,source,tokens,token.end);
+  let target=return_target(p,source,tokens,token.end,true);
   let binding,ret=return_parts(p,source,tokens,start,target);
   if binding!=0 {return list_node(p,source,tokens,a_block,[binding,ret],start);}
   return ret;

@@ -1,0 +1,130 @@
+import * as bytes from "std/bytes"
+import * as test from "std/test"
+
+type Outcome a is data = $Good a | $Fail U32
+
+@[inline]
+func Outcome.try (candidate: Outcome a): a =>
+  case candidate of
+    $Good value => value
+    $Fail code =>
+      return[do] ($Fail code)
+
+func parse_sum_u64 (a: &[U8]) -> (b: &[U8]): Maybe U64 => do try:
+  use x <- bytes.parse_u32_view a
+  use y <- bytes.parse_u32_view b
+  use sum <- x.checked_add y
+  return $Just sum.to_u64
+
+func parse_direct_return (a: &[U8]) -> (b: &[U8]): Maybe U32 => do try:
+  use x <- bytes.parse_u32_view a
+  use y <- bytes.parse_u32_view b
+  return x.checked_add y
+
+func slice_step (xs: &[U8]) -> (off: U32) -> (step: U32) -> (len: U32): Maybe &[U8] => do try:
+  use next <- off.checked_add step
+  return xs.try_slice next len
+
+func short_circuit_maybe (flag: Bool): Maybe U32 => do try:
+  use x <- (if flag then $Just 10u32 else $Nothing)
+  if not flag: @panic "must not run after $Nothing"
+  return $Just (x + 5)
+
+func parse_result (a: &[U8]) -> (b: &[U8]): Result [U64, U32] => do try:
+  use x <- (bytes.parse_u32_view a).ok_or 1u32
+  use y <- (bytes.parse_u32_view b).ok_or 2u32
+  use sum <- (x.checked_add y).ok_or 3u32
+  return $Ok sum.to_u64
+
+func parse_result_string (a: &[U8]) -> (b: &[U8]): Result [U32, String] => do try:
+  use x <- (bytes.parse_u32_view a).ok_or "bad first"
+  use y <- (bytes.parse_u32_view b).ok_or "bad second"
+  return $Ok (x + y)
+
+func nested_do_try (a: Maybe U32) -> (b: Maybe U32): Maybe U32 => do try:
+  let inner_opt = do try:
+    use x <- a
+    return $Just (x * 2)
+  let inner = Maybe.unwrap_or 100 inner_opt
+  use y <- b
+  return $Just (inner + y)
+
+func discard_use (a: Maybe U32) -> (b: Maybe U32): Maybe U32 => do try:
+  use a
+  use y <- b
+  return $Just (y + 1)
+
+func custom_outcome (a: Outcome U32) -> (b: Outcome U32): Outcome U64 => do try:
+  use x <- a
+  use y <- b
+  return $Good (x.to_u64 + y.to_u64)
+
+func direct_return_do (x: U32): Maybe U32 =>
+  return do:
+    if x == 0: return[do] $Nothing
+    return $Just (x + 1)
+
+func loop_and_if_let_do_try (xs: &[U8]): U32 =>
+  let hits = 0u32
+  for i in 0..xs.length:
+    let slice = do try:
+      use next <- i.checked_add 2
+      return xs.try_slice next 3
+    if let $Just s = slice:
+      hits := self + s.length
+  return hits
+
+@[test.suite]
+test "do try with Maybe":
+  let no_u64: Maybe U64 = $Nothing
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "parse_sum_u64 ok" ($Just 30u64) (parse_sum_u64 b"12" b"18")
+  use test.eq "parse_sum_u64 bad first" no_u64 (parse_sum_u64 b"xx" b"18")
+  use test.eq "parse_sum_u64 bad second" no_u64 (parse_sum_u64 b"12" b"yy")
+  use test.eq "parse_sum_u64 overflow" no_u64 (parse_sum_u64 b"4294967295" b"1")
+  use test.eq "parse_direct_return ok" ($Just 7u32) (parse_direct_return b"3" b"4")
+  use test.eq "parse_direct_return overflow" no_u32 (parse_direct_return b"4294967295" b"5")
+  use test.eq "short_circuit ok" ($Just 15u32) (short_circuit_maybe true)
+  use test.eq "short_circuit nothing" no_u32 (short_circuit_maybe false)
+  let sl_ok = slice_step b"abcdefgh" 1 2 4
+  use test.eq "slice_step ok len" 4u32 (sl_ok.map_or 0u32 (func v => v.length))
+  let sl_wrap = slice_step b"abcdefgh" 0xffff_ffffu32 2 4
+  use test.is_nothing "slice_step overflow" sl_wrap
+  use test.eq "discard_use ok" ($Just 6u32) (discard_use ($Just 1) ($Just 5))
+  use test.eq "discard_use nothing" no_u32 (discard_use $Nothing ($Just 5))
+
+@[test.suite]
+test "do try with Result, nesting, custom types, loops, and effects":
+  use test.eq "parse_result ok" ($Ok 50u64) (parse_result b"20" b"30")
+  use test.eq "parse_result err 1" ($Err 1u32) (parse_result b"bad" b"30")
+  use test.eq "parse_result err 2" ($Err 2u32) (parse_result b"20" b"bad")
+  use test.eq "parse_result err 3" ($Err 3u32) (parse_result b"4294967295" b"1")
+  let ok_str: Result [U32, String] = parse_result_string b"10" b"5"
+  use test.eq "parse_result_string ok" 15u32 (Result.unwrap_or 0u32 ok_str)
+  let err_str: Result [U32, String] = parse_result_string b"10" b"nope"
+  use test.holds "parse_result_string is_err" (err_str.is_err)
+
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "nested inner ok" ($Just 17u32) (nested_do_try ($Just 6) ($Just 5))
+  use test.eq "nested inner fallback" ($Just 105u32) (nested_do_try $Nothing ($Just 5))
+  use test.eq "nested outer nothing" no_u32 (nested_do_try ($Just 6) $Nothing)
+
+  let c_ok: Outcome U64 = custom_outcome ($Good 4) ($Good 9)
+  let c_err: Outcome U64 = custom_outcome ($Good 4) ($Fail 77)
+  use test.eq "custom_outcome ok" 13u64 (case c_ok of
+    $Good v => v
+    $Fail _ => 0u64)
+  use test.eq "custom_outcome fail" 77u32 (case c_err of
+    $Good _ => 0u32
+    $Fail code => code)
+
+  use test.eq "direct return[do] some" ($Just 42u32) (direct_return_do 41)
+  use test.eq "direct return[do] nothing" no_u32 (direct_return_do 0)
+  use test.eq "loop + if let do try" 12u32 (loop_and_if_let_do_try b"abcdefgh")
+
+  // Direct `do try:` inside an effectful test body (`! { test.Test }`)
+  let in_effect: Maybe U32 = do try:
+    use a <- (3u32).checked_add 4u32
+    use b <- a.checked_mul 6u32
+    return $Just b
+  use test.eq "do try inside test effect" ($Just 42u32) in_effect

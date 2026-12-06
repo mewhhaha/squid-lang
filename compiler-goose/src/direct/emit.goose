@@ -155,6 +155,7 @@ struct Label {
     named_unit: u32 = 0,
     named_declaration: squid_check_core::Name = squid_check_core::Name {..},
     named_result: squid_direct_types::Ty = 0,
+    is_do_block: bool = false,
     // Loops: the backedge target depth, current iteration and exit values.
     top: u32 = 0,
     iteration: Vals = Vals {},

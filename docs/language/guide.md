@@ -2164,24 +2164,23 @@ Compile-time initializers cannot read top-level `let` values or functions.
 Runtime initializers must handle their effects with providers; module startup
 does not supply implicit handlers.
 
-Monadic blocks use an ordinary prelude adapter:
+Early-return propagation uses the prelude `try` adapter in a `do try:` block:
 
 ```squid
-const try = monad Maybe
 func sequence candidate => do try:
   use value <- candidate
-  return value + 1
+  return $Just (value + 1)
 io answer () => return Maybe.unwrap_or 0 (sequence ($Just 41))
 ```
 
-`use` calls the selected type's `bind` with the remaining block as a function.
-`return value` calls `pure`; `return $ expression` forwards an existing wrapped
-result. A failed `Maybe` or `Result` bind skips subsequent effects and loop
-iterations. The resolver expression runs once, nested `do` blocks have
-independent rules, and unrelated effects remain visible. The same adapter
-accepts imported types and user-defined data types with `pure` and `bind`
-members. Type-constructor values can be aliased or passed through ordinary
-functions.
+Inside `do try:`, every `use` calls the prelude `try` adapter (`Maybe.try`,
+`Result.try`, or any user type's `@[inline]` `.try` method using `return[do]`).
+A `$Nothing` or `$Err error` exits the nearest enclosing `do` block immediately
+with that failure value, skipping subsequent statements and loop iterations.
+`return` delivers the block's final wrapped result directly (such as
+`return $Just value`, `return $Ok value`, or an already-wrapped expression).
+Nested `do` blocks have independent exit targets, and unrelated effects remain
+visible.
 
 Monadic loops use the selected type's `iterate initial step` member. Each step
 returns a wrapped `$Continue state` or `$Done result` using the prelude's
