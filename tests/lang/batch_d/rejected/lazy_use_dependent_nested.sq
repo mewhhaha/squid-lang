@@ -1,0 +1,7 @@
+// rejects: dependent_lazy_use
+func bad (x: U32): U32 =>
+  use a <~ x + 1u32
+  use b <~ (if x > 0u32 then a else 0u32)
+  return a + b
+
+io main (): U32 => bad 5u32

@@ -56,6 +56,28 @@ provide their own `pure` and `bind` (or `.try`). It preserves unrelated effect
 requirements. Nested plain `do:` blocks retain direct sequencing and
 block-result rules.
 
+## Deferred independent `use` batches (`<~`)
+
+Use `use x <~ expr` (or `use <~ expr`) when consecutive steps are independent
+and can be resolved together at the first demand barrier (first read of a
+pending `<~` binding, a strict `use <-`, a rebind `:=`, or a control-flow
+boundary):
+
+- Sibling `<~` bindings are statically checked for independence
+  (`DEPENDENT_LAZY_USE`), and intervening independent pure `let` statements stay
+  ahead of the batch.
+- Pure, non-allocating `<~` batches of `>= 2` items with plain-word results and
+  shareable captures (`*T`, `&[T]`, scalars) dispatch concurrently across CPU
+  threads via `"squid:par"."dispatch"`.
+- Host-backed `Sys` batches (`Sys.call`, `sys_wire.call`, `with_sys`-handled
+  `Fs`/`Net`/`Clock`/`Env`/`Stdio`/`Entropy`/`Crypto` operations, and thin
+  monomorphic 1-effect wrappers like `fs.read_string` or `net.http_get`,
+  including inside `do try:`) fuse into one concurrent `SSYS1` `OP_BATCH`
+  (`0x0001`) round-trip executed across scoped threads on `SysHost`. Non-sys
+  handlers (e.g. `with_memory_fs`) and custom `Sys` handlers that return
+  `err_unsupported` for `OP_BATCH` fall back transparently.
+- Local and stateful handlers fall back to deterministic source order.
+
 Monadic loops call the selected type's `iterate initial step` member. Steps
 return wrapped `$Continue state` or `$Done result` values of the prelude's
 `Iteration state result` type. `Maybe` and `Result` implement this with ordinary

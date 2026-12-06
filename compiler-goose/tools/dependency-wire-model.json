@@ -1634,6 +1634,11 @@
           "trace",
           47,
           "trace"
+        ],
+        [
+          "use_batch",
+          48,
+          "use_batch"
         ]
       ]
     },

@@ -158,7 +158,8 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `:=` | shadowing evolution | | |
 | `->` | curried parameter separator | function type | |
 | `=>` | function / arm body | | arm body |
-| `<-` | comprehension generator; `use` bind | | |
+| `<-` | comprehension generator; strict `use` bind | | |
+| `<~` | deferred independent `use` batch bind | | |
 | `$` | constructor (`$Just`) | | constructor |
 | `#[` | array literal / comprehension | array type (`#[T]`, `#[n; T]`) | |
 | `*` | multiplication | frozen / shared (`*T`, `*(A -> B)`) | |
@@ -903,23 +904,50 @@ let value = run_game.handle log
     handler cannot escape its defining frame or be installed twice. When `.run`
     / `@handle` finishes, the outer local unlocks with its updated final value.
 
-### 9.7 Effects: `use`
+### 9.7 Effects: `use` and Deferred Independent Batches (`<~`)
 
 ```
-UseStmt = "use" (Pattern (":" Type)? "<-")? Expression
+UseStmt     = "use" (Pattern (":" Type)? "<-")? Expression
+LazyUseStmt = "use" (LowerName (":" Type)?)? "<~" Expression
 ```
 
 - Every call whose target has a non-empty effect set must appear in `use pat <- call`,
-  `use call` (discarding the result), or `return use call`.
-- `use` on a pure expression is an error.
-- `use` statements execute strictly in source order; pure code between them may
+  `use x <~ call`, `use call` / `use <~ call` (discarding the result), or `return use call`.
+- Strict `use <-` statements execute strictly in source order; pure code between them may
   be reordered, shared, or eliminated while preserving traps.
+- Deferred independent `use <~` statements (`use x <~ expr`, `use x: T <~ expr`, `use <~ expr`)
+  accept both effectful and pure expressions and declare that sibling `<~` items in the same
+  batch are independent:
+  - **Static independence:** Referencing any still-unresolved `<~` binding inside a sibling `<~`
+    RHS (including inside nested blocks, branches, or closures) is rejected with `DEPENDENT_LAZY_USE`.
+    Ownership/uniqueness rules apply across the batch (e.g., two sibling `<~` items cannot both
+    move the same `own` value).
+  - **Demand-driven barrier:** Consecutive `<~` statements accumulate into a single Core
+    `Tag.use_batch` and resolve together immediately before the first demand barrier: any
+    statement reading a pending `<~` binding, a strict `use <-`, a rebind (`:=`), an intervening
+    `let` that touches a pending read/binding or complex block, or a branch, loop, handler,
+    return, or block exit. Independent pure `let` statements stay ahead of the batch so later
+    `<~` statements can join the same batch and read them.
+  - **Execution strategies:**
+    1. Pure, non-allocating batches of `>= 2` items with plain-word results and shareable
+       captures (`*T`, `&[T]`, scalars) dispatch concurrently across threads via `"squid:par"."dispatch"`
+       (with sequential `"squid:par_run"` fallback on single-threaded hosts).
+    2. Batches of `>= 2` host-backed `Sys` operations (`Sys.call`, `sys_wire.call`, `with_sys`-handled
+       capability operations in `std/fs`, `std/net`, `std/time`, `std/env`, `std/io`, `std/rand`,
+       `std/crypto`, and monomorphic thin 1-effect wrappers like `fs.read_string` / `net.http_get`)
+       fuse into a single concurrent `SSYS1` `OP_BATCH` (`0x0001`) round-trip dispatched via
+       scoped host threads on `SysHost`, automatically falling back at runtime for non-sys handlers
+       (e.g., `MemoryFs`) or custom `Sys` handlers that do not support `OP_BATCH`.
+    3. All other batches (including local or stateful handlers) fall back to deterministic source order.
 
-A callable header in `do adapt:` applies `adapt` to each `use` operand
-in that block, including discarded results and `return use`. The header
-is selected before the suite runs. Nested `do` blocks and functions set
-their own rules for `use`. Ordinary bindings and returns retain their usual
-meaning. Effect providers still install their existing handlers.
+A callable header in `do adapt:` (including `do try:`) applies `adapt` to each `use` and
+`use <~` operand in that block, including discarded results and `return use`. For `use <~`
+batches inside `do adapt:` / `do try:`, the raw operands resolve together in the batch first
+(preserving parallel / `OP_BATCH` concurrency) and the adapter then runs on the resolved values
+in deterministic source order so early failure (`$Nothing` / `$Err`) always reports the earliest
+failing binding. The header is selected before the suite runs. Nested `do` blocks and functions
+set their own rules for `use`. Ordinary bindings and returns retain their usual meaning. Effect
+providers still install their existing handlers.
 
 ---
 

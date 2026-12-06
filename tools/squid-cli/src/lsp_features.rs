@@ -199,6 +199,7 @@ fn find_active_call_at(source: &str, off: usize) -> Option<(String, Option<Strin
                         | "=>"
                         | "->"
                         | "<-"
+                        | "<~"
                         | ","
                         | ";"
                         | ":"
@@ -1503,8 +1504,8 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
                 }
                 if matches!(
                     tok.text.as_str(),
-                    "|>" | "<|" | "<$>" | ":=" | "=>" | "->" | "<-" | ".." | "..=" | "..<" | "=="
-                        | "!=" | "<=" | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" | "&"
+                    "|>" | "<|" | "<$>" | ":=" | "=>" | "->" | "<-" | "<~" | ".." | "..=" | "..<"
+                        | "==" | "!=" | "<=" | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" | "&"
                         | "|" | "^"
                 ) {
                     raw.push((tok.start, tok.end, 14, 0));

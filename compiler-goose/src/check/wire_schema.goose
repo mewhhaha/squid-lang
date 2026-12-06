@@ -1433,7 +1433,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
             hashNode(ctx, shared, units, m, n.b, depth + 1);
             hashNode(ctx, shared, units, m, n.c, depth + 1);
         },
-        block_, suite, product, array, array_op, storage => {
+        block_, suite, use_batch, product, array, array_op, storage => {
             fnvU32Le(ctx.h, n.c);
             let kids = m.children(id);
             fnvUleb(ctx.h, kids.len as u64);

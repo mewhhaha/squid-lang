@@ -554,6 +554,7 @@ pub const DIAGNOSTIC_CATALOG: &[(&str, &[&str])] = &[
     ("OWN_ARGUMENT", &["own_argument"]),
     ("RESULT_NOT_OWNED", &["result_not_owned"]),
     ("PARALLEL_MUTABLE_CAPTURE", &["parallel_mutable_capture"]),
+    ("DEPENDENT_LAZY_USE", &["dependent_lazy_use"]),
     ("ENTRY_TYPE", &["entry_type"]),
     (
         "EFFECT_MISMATCH",
@@ -805,6 +806,7 @@ pub fn canonical_code(raw: &str) -> String {
         "own_argument" => "OWN_ARGUMENT".to_string(),
         "result_not_owned" => "RESULT_NOT_OWNED".to_string(),
         "parallel_mutable_capture" => "PARALLEL_MUTABLE_CAPTURE".to_string(),
+        "dependent_lazy_use" => "DEPENDENT_LAZY_USE".to_string(),
         "type_mismatch" => "TYPE_MISMATCH".to_string(),
         "unknown_name" | "unknown_value" | "unbound_identifier" => "UNKNOWN_VALUE".to_string(),
         "missing_member" | "unknown_member" => "MISSING_MEMBER".to_string(),
@@ -1407,6 +1409,7 @@ fn diagnostic_advice(
         }
         "KERNEL_EFFECTFUL" => Some("Keep `#kernel` and `#process` pure. Handle effects outside the kernel or process.".into()),
         "ENTRY_TYPE" => Some("Use an ABI-8 scalar or packet such as `#[U32]` at a raw `io` boundary. Use `#kernel` or `#process` for supported structured types.".into()),
+        "DEPENDENT_LAZY_USE" => Some("Use strict `use x <- ...` for dependent steps, or read the earlier `<~` binding in a separate statement before starting the next `<~` batch.".into()),
         "ALIASED_UPDATE" if record.get("origin_kind").and_then(JsonValue::as_str) == Some("aliased")
             || record.get("message").and_then(JsonValue::as_str).is_some_and(|s| s.contains("handler")) => {
             Some("Avoid sharing or capturing the updated value in a `handler`. Copy it before entering or thread the state explicitly.".into())

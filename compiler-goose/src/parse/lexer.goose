@@ -1303,7 +1303,7 @@ fn next_token(source:const u8[:], cursor:i64, line:i64&, result:Result&) -> Toke
    at++;
    while at<slen&&!((source[at]=='%'||source[at]=='~')&&at+1<slen&&source[at+1]=='[')&&(symbolic(source[at])||(source[at]=='/'&&!(at+1<slen&&source[at+1]=='/'))) { at++; }
    let spelling=source[start..at]; var kind=squid_parse_token::symbol;
-   if spelling=="->" { kind=squid_parse_token::arrow; } else if spelling=="=>" { kind=squid_parse_token::fat_arrow; } else if spelling=="<-" { kind=squid_parse_token::left_arrow; }
+   if spelling=="->" { kind=squid_parse_token::arrow; } else if spelling=="=>" { kind=squid_parse_token::fat_arrow; } else if spelling=="<-" { kind=squid_parse_token::left_arrow; } else if spelling=="<~" { kind=squid_parse_token::left_tilde; }
    else if spelling.len==1 {
     match c {
      '$' => { kind=squid_parse_token::dollar; },
@@ -1439,7 +1439,7 @@ fn annotation_colon(source: const u8[:],tokens: const Token[:],index: i64) -> bo
   if nested!=0 { continue; }
   if tag==squid_parse_token::kw_let||tag==squid_parse_token::kw_const||tag==squid_parse_token::kw_func { return true; }
   if tag==squid_parse_token::identifier&&squid_parse_token::text(tokens[cursor],source)=="impl" { return true; }
-  if tag==squid_parse_token::newline||tag==squid_parse_token::equal||tag==squid_parse_token::fat_arrow||tag==squid_parse_token::left_arrow||tag==squid_parse_token::comma { return false; }
+  if tag==squid_parse_token::newline||tag==squid_parse_token::equal||tag==squid_parse_token::fat_arrow||tag==squid_parse_token::left_arrow||tag==squid_parse_token::left_tilde||tag==squid_parse_token::comma { return false; }
  }
  return false;
 }
@@ -1476,7 +1476,7 @@ fn contextual(source: const u8[:],result: Result&) {
   if tag==squid_parse_token::l_brace { braces++; } else if tag==squid_parse_token::r_brace { braces--; }
   if has_annotation&&braces<annotation { has_annotation=false; }
   if tag==squid_parse_token::colon&&annotation_colon(source,result.tokens,index) { annotation=braces; has_annotation=true; }
-  else if has_annotation&&annotation==braces&&(tag==squid_parse_token::newline||tag==squid_parse_token::equal||tag==squid_parse_token::fat_arrow||tag==squid_parse_token::left_arrow||tag==squid_parse_token::colon_equal) { has_annotation=false; }
+  else if has_annotation&&annotation==braces&&(tag==squid_parse_token::newline||tag==squid_parse_token::equal||tag==squid_parse_token::fat_arrow||tag==squid_parse_token::left_arrow||tag==squid_parse_token::left_tilde||tag==squid_parse_token::colon_equal) { has_annotation=false; }
   else if has_annotation&&annotation==braces&&index+1<count&&result.tokens[index+1].tag==squid_parse_token::l_brace {
    if tag==squid_parse_token::private_where { diagnose(result,reserved_clause_marker,current.start,current.end); } else if tag==squid_parse_token::identifier&&squid_parse_token::text(current,source)=="where" { result.tokens[index].tag=squid_parse_token::kw_where; }
   }

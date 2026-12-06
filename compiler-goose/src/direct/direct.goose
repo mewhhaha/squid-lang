@@ -203,11 +203,16 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     var inits: u32[>..<] = [];
     var count: u32 = 0;
     // Host callback imports precede every defined function. Also detect
-    // read-only host view exports and parallel dispatch imports before emission begins.
+    // read-only host view exports, parallel dispatch imports, and std/sys_wire
+    // batching hooks before emission begins.
+    squid_direct_function::discoverSysWire(g);
     var has_parallel_spark = false;
     for unit in g.units {
         for sp in unit.sparks {
             if sp.is_parallel { has_parallel_spark = true; break; }
+        }
+        if !has_parallel_spark && squid_direct_function::unitMayParallelBatch(g, unit) {
+            has_parallel_spark = true;
         }
         if has_parallel_spark { break; }
     }

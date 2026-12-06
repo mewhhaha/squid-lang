@@ -32,7 +32,7 @@ struct FieldName {
     symbol: u32,
     spelling: Name
 }
-enum Tag { invalid, constant, reference, scalar, logical, call, if_value, block_, suite, bind, return_, if_stmt, product, record, construct, project, match_, pattern_bind, update, array, array_op, closure, apply, constructor_function, associated, primitive_function, panic, loop_, break_, type_same, result_associated, type_constructor, operation_value, effect_provider, state_provider, handle, effect_reflection, contract_method, staging, storage, fork_, with_handle, comptime_for, comptime_if, comptime_meta, spark, flat_op, trace }
+enum Tag { invalid, constant, reference, scalar, logical, call, if_value, block_, suite, bind, return_, if_stmt, product, record, construct, project, match_, pattern_bind, update, array, array_op, closure, apply, constructor_function, associated, primitive_function, panic, loop_, break_, type_same, result_associated, type_constructor, operation_value, effect_provider, state_provider, handle, effect_reflection, contract_method, staging, storage, fork_, with_handle, comptime_for, comptime_if, comptime_meta, spark, flat_op, trace, use_batch }
 let flat_op_encode: u32 = 0;
 let flat_op_decode: u32 = 1;
 let flat_op_encode_wire: u32 = 2;
@@ -612,7 +612,7 @@ fn dispatchSignature(self_: const Module&, id: Id) -> squid_check_types::Id {
 fn children(self_: const Module&, id: Id) -> const Id[:] {
     let value = self_.node(id);
     match value.tag {
-        block_, suite, product, record, array, array_op, storage => { return self_.extra[value.a..value.a + value.b]; },
+        block_, suite, use_batch, product, record, array, array_op, storage => { return self_.extra[value.a..value.a + value.b]; },
         call, contract_method, break_, with_handle => { return self_.extra[value.b..value.b + value.c]; },
         _ => { return self_.extra[..0]; },
     }
@@ -727,6 +727,7 @@ fn tagCode(value: Tag) -> u32 {
         spark => { return 45; },
         flat_op => { return 46; },
         trace => { return 47; },
+        use_batch => { return 48; },
     }
 }
 fn tagFromCode(code: u32) -> Tag, squid_error::Error {
@@ -779,6 +780,7 @@ fn tagFromCode(code: u32) -> Tag, squid_error::Error {
         45 => { return Tag.spark, squid_error::Error.none; },
         46 => { return Tag.flat_op, squid_error::Error.none; },
         47 => { return Tag.trace, squid_error::Error.none; },
+        48 => { return Tag.use_batch, squid_error::Error.none; },
         _ => { return Tag.invalid, squid_error::Error.core_limit; },
     }
 }

@@ -869,7 +869,7 @@ recursive fn nodeCaptureEdges(self_:Builder&,value:squid_check_core::Node,epoch:
  comptime_for=>{let cstart=self_.tables.extra[value.c];let clen=self_.tables.extra[value.c+1];let carries=self_.tables.loop_carries[cstart..cstart+clen];for carry in carries {let error=self_.noteCapture(carry.incoming,epoch,captures);if error!=squid_error::Error.none {return error;}self_.scratch.definition_epochs[carry.iteration]=epoch;self_.scratch.definition_epochs[carry.outgoing]=epoch;}self_.scratch.definition_epochs[value.a]=epoch;let error=self_.nodeCaptures(value.b,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}for carry in carries {let error=self_.noteCapture(carry.backedge,epoch,captures);if error!=squid_error::Error.none {return error;}}},
  comptime_if=>{let error=self_.nodeCaptures(value.a,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}let error=self_.nodeCaptures(value.b,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}return self_.nodeCaptures(value.c,epoch,captures,depth+1);},
  comptime_meta=>{if value.c==0 {return self_.nodeCaptures(value.a,epoch,captures,depth+1);}if value.c==8 || value.c==9 {return self_.nodeCaptures(value.b,epoch,captures,depth+1);}},
- block_,suite,product,record,array,array_op,storage=>{for child in self_.tables.extra[value.a..value.a+value.b] {let error=self_.nodeCaptures(child,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}}},
+ block_,suite,use_batch,product,record,array,array_op,storage=>{for child in self_.tables.extra[value.a..value.a+value.b] {let error=self_.nodeCaptures(child,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}}},
  call,break_=>{for child in self_.tables.extra[value.b..value.b+value.c] {let error=self_.nodeCaptures(child,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}}},
  loop_=>{let info=self_.tables.loops[value.a];let error=self_.nodeCaptures(info.first,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}let error=self_.nodeCaptures(info.end,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}let carries=self_.tables.loop_carries[info.carries.start..info.carries.start+info.carries.len];for carry in carries {let error=self_.noteCapture(carry.incoming,epoch,captures);if error!=squid_error::Error.none {return error;}self_.scratch.definition_epochs[carry.iteration]=epoch;self_.scratch.definition_epochs[carry.outgoing]=epoch;}let error=self_.patternCaptures(info.pattern,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}let error=self_.nodeCaptures(info.body,epoch,captures,depth+1);if error!=squid_error::Error.none {return error;}for carry in carries {let error=self_.noteCapture(carry.backedge,epoch,captures);if error!=squid_error::Error.none {return error;}}},
  construct=>{return self_.nodeCaptures(value.b,epoch,captures,depth+1);},
@@ -1367,20 +1367,96 @@ recursive fn applicationSpecial(self_:Builder&,source:u32,callee:u32,syntax:squi
 }
 
 fn sequenceValue(self_:Builder&,source:u32,prefix:const u32[:],value:u32)->u32,Error {if prefix.len==0 {return value,squid_error::Error.none;}let id,error=self_.reserve(source);if error!=squid_error::Error.none {return 0,error;}var children=WordBuffer{..};let error=squid_check_core_builder::appendSlice(children,prefix);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,error;}let returned,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.return_,ty:squid_check_types::never,a:value,b:id, ..});if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,error;}let error=squid_check_core_builder::append(children,returned);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return 0,error;}let range,error=self_.save(children.items);squid_check_core_builder::deinit(children);if error!=squid_error::Error.none {return 0,error;}self_.tables.nodes[id]=squid_check_core::Node{tag:squid_check_core::Tag.block_,ty:self_.tables.nodes[value].ty,a:range.start,b:range.len, ..};return id,squid_error::Error.none;}
+recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],depth:i64)->u32,Error {
+ var items=WordBuffer{..};
+ for child in pending {
+  let lowered,err=self_.statement(child,depth+1);
+  if err!=squid_error::Error.none {squid_check_core_builder::deinit(items);return 0,err;}
+  let aerr=squid_check_core_builder::append(items,lowered);
+  if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(items);return 0,aerr;}
+ }
+ let range,rerr=self_.save(items.items);
+ squid_check_core_builder::deinit(items);
+ if rerr!=squid_error::Error.none {return 0,rerr;}
+ return self_.make(pending[0],squid_check_core::Node{tag:squid_check_core::Tag.use_batch,ty:squid_check_types::unit,a:range.start,b:range.len, ..});
+}
 recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool=false)->List,Error {
  let syntax_children=if include_adapter {self_.source.tree.blockChildren(source,true)} else {self_.source.tree.children(source)};
  let ast_walk_14_count=syntax_children.len;
- if ast_walk_14_count<=16 {
-  var small_kids:u32[16]=[0;16];
-  for idx in 0..ast_walk_14_count {
-   let child=syntax_children[idx];
-   let value,error=self_.statement(child,depth+1);if error!=squid_error::Error.none {return List{..},error;}
-   small_kids[idx]=value;
+ var has_lazy=false;
+ for idx in 0..ast_walk_14_count {
+  if self_.source.tree.node(syntax_children[idx]).tag==squid_parse_ast::tag_lazy_use_stmt { has_lazy=true; break; }
+ }
+ if !has_lazy {
+  if ast_walk_14_count<=16 {
+   var small_kids:u32[16]=[0;16];
+   for idx in 0..ast_walk_14_count {
+    let child=syntax_children[idx];
+    let value,error=self_.statement(child,depth+1);if error!=squid_error::Error.none {return List{..},error;}
+    small_kids[idx]=value;
+   }
+   return self_.save(small_kids[..ast_walk_14_count]);
   }
-  return self_.save(small_kids[..ast_walk_14_count]);
+  var children=WordBuffer{..};
+  for ast_walk_14_index in 0..ast_walk_14_count {let child=syntax_children[ast_walk_14_index];let value,error=self_.statement(child,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},error;}let error=squid_check_core_builder::append(children,value);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},error;}}
+  let result,error=self_.save(children.items);squid_check_core_builder::deinit(children);return result,error;
  }
  var children=WordBuffer{..};
- for ast_walk_14_index in 0..ast_walk_14_count {let child=syntax_children[ast_walk_14_index];let value,error=self_.statement(child,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},error;}let error=squid_check_core_builder::append(children,value);if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},error;}}
+ var pending_ast:u32[64]=[0;64];
+ var pending_len:i64=0;
+ var pending_names:u32[64]=[0;64];
+ var pending_names_len:i64=0;
+ var pending_reads:u32[64]=[0;64];
+ var pending_reads_len:i64=0;
+ var reads_overflow=false;
+ for idx in 0..ast_walk_14_count {
+  let child=syntax_children[idx];
+  let cnode=self_.source.tree.node(child);
+  if cnode.tag==squid_parse_ast::tag_lazy_use_stmt {
+   if pending_len>=64 {
+    let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
+    if berr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},berr;}
+    let aerr=squid_check_core_builder::append(children,batch);
+    if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},aerr;}
+    pending_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;
+   }
+   pending_ast[pending_len]=child;
+   pending_len+=1;
+   if cnode.a!=0 {
+    var name_ov=false;
+    squid_parse_ast::lazySymPush(cnode.a,pending_names,pending_names_len,name_ov);
+    if name_ov {reads_overflow=true;}
+   }
+   squid_parse_ast::lazyCollectExprSyms(self_.source.tree,cnode.b,pending_reads,pending_reads_len,reads_overflow,0);
+   continue;
+  }
+  if pending_len>0 {
+   var must_flush=true;
+   if cnode.tag==squid_parse_ast::tag_let_stmt {
+    let is_handle_comp=child<self_.source.checked.projections.len && self_.source.checked.projections[child]==squid_check_check::handle_composite_let_tag;
+    if !is_handle_comp {
+     must_flush=squid_parse_ast::lazyLetBlocksBatch(self_.source.tree,child,pending_names[..pending_names_len],pending_reads[..pending_reads_len],reads_overflow);
+    }
+   }
+   if must_flush {
+    let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
+    if berr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},berr;}
+    let aerr=squid_check_core_builder::append(children,batch);
+    if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},aerr;}
+    pending_len=0;pending_names_len=0;pending_reads_len=0;reads_overflow=false;
+   }
+  }
+  let value,error=self_.statement(child,depth+1);
+  if error!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},error;}
+  let aerr=squid_check_core_builder::append(children,value);
+  if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},aerr;}
+ }
+ if pending_len>0 {
+  let batch,berr=self_.flushLazyUseBatch(pending_ast[..pending_len],depth);
+  if berr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},berr;}
+  let aerr=squid_check_core_builder::append(children,batch);
+  if aerr!=squid_error::Error.none {squid_check_core_builder::deinit(children);return List{..},aerr;}
+ }
  let result,error=self_.save(children.items);squid_check_core_builder::deinit(children);return result,error;
 }
 recursive fn suite(self_:Builder&,source:u32,depth:i64)->u32,Error {if source==0 {return 0,squid_error::Error.none;}if depth>=1024 {let error=self_.diagnostic(squid_check_core::Code.complexity,source);return 0,error;}let children,error=self_.statements(source,depth+1);if error!=squid_error::Error.none {return 0,error;}let id,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.suite,ty:squid_check_types::unit,a:children.start,b:children.len, ..});if error!=squid_error::Error.none {return 0,error;}self_.scratch.ast_map[source]=id;return id,squid_error::Error.none;}
@@ -1391,7 +1467,7 @@ recursive fn statement(self_:Builder&,source:u32,depth:i64)->u32,Error {if depth
  squid_parse_ast::tag_for_stmt,squid_parse_ast::tag_range_stmt,squid_parse_ast::tag_forever_stmt,squid_parse_ast::tag_while_stmt=>{let range=self_.source.checked.loop_ranges[source];return self_.loopStatement(source,self_.source.checked.loop_carries[range.start..range.start+range.len],depth+1);},
  squid_parse_ast::tag_break_stmt,squid_parse_ast::tag_continue_stmt=>{var index:u32=0;if self_.scratch.loop_exit_indices.len!=0 {index=self_.scratch.loop_exit_indices[source];}if index==0 {let error=self_.diagnostic(squid_check_core::Code.unresolved_binding,source);return 0,error;}let exit=self_.source.checked.loop_exits[index-1];return self_.breakStatement(source,exit.loop_,self_.source.checked.types.list(exit.bindings));},
  squid_parse_ast::tag_let_stmt=>{if source<self_.source.checked.projections.len && self_.source.checked.projections[source]==squid_check_check::handle_composite_let_tag {return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::unit, ..});}let value=self_.source.tree.binding(source);let binding=self_.source.checked.resolved[source];if self_.source.tree.node(value.pattern).tag!=squid_parse_ast::tag_pattern_name || value.fallback!=0 || binding==0 {let pattern,error=self_.patternNode(value.pattern,depth+1);if error!=squid_error::Error.none {return 0,error;}let expression,error=self_.expression(value.value,depth+1);if error!=squid_error::Error.none {return 0,error;}let fallback,error=self_.suite(value.fallback,depth+1);if error!=squid_error::Error.none {return 0,error;}return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.pattern_bind,ty:squid_check_types::unit,a:pattern,b:expression,c:fallback, ..});}let expression,error=self_.expression(value.value,depth+1);if error!=squid_error::Error.none {return 0,error;}return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.bind,ty:squid_check_types::unit,a:self_.mappedBinding(binding),b:expression, ..});},
- squid_parse_ast::tag_use_stmt,squid_parse_ast::tag_iterator_bind=>{
+ squid_parse_ast::tag_use_stmt,squid_parse_ast::tag_lazy_use_stmt,squid_parse_ast::tag_iterator_bind=>{
  let adapter=self_.source.tree.node(syntax.b);
  var operand=syntax.b;
  if adapter.tag==squid_parse_ast::tag_adapted_use {

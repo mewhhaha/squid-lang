@@ -338,7 +338,7 @@ fn nodes(self_: Bounds) -> Error {
             contract_method => { { let propagated_error = index(m.member_templates.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(squid_check_core::List{value.b,value.c, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             call => { { let propagated_error = index(m.calls.len,value.a); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(squid_check_core::List{value.b,value.c, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             if_value,if_stmt => { { let propagated_error = self_.node(value.a,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = self_.node(value.c,value.tag == squid_check_core::Tag.if_stmt); if propagated_error != squid_error::Error.none { return propagated_error; } } },
-            block_,suite,product => { { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
+            block_,suite,use_batch,product => { { let propagated_error = self_.listNodes(squid_check_core::List{value.a,value.b, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } } },
             array => {
                 let error = self_.listNodes(squid_check_core::List{value.a,value.b, ..});
                 if error != squid_error::Error.none { return error; }

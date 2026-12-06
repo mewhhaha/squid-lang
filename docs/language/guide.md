@@ -1679,7 +1679,12 @@ They are not cost or representation guarantees for the owned-storage profile.
 `type Name a is effect = Input -> Output` declares a family of closed
 operations, granting no IO. `@effect.provider Name implementation` creates a
 provider; `do provider:` handles it in that scope. `use value <- call` sequences
-an effectful result; `use call` discards it. `let` and `:=` require purity.
+an effectful result; `use call` discards it. `use value <~ expr` (or `use <~ expr`)
+registers a deferred independent batch item whose siblings cannot reference each
+other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier
+(parallel multi-core dispatch for pure non-allocating batches, one concurrent
+`SSYS1` `OP_BATCH` round-trip for host `Sys`-backed effects, or deterministic
+source-order fallback for local/stateful handlers). `let` and `:=` require purity.
 Providers are synchronous function implementations, not resumable continuations.
 
 Host callbacks are explicit values with the sealed `Foreign` effect; source
@@ -2296,8 +2301,11 @@ func sequence candidate => do try:
 io answer () => return Maybe.unwrap_or 0 (sequence ($Just 41))
 ```
 
-Inside `do try:`, every `use` calls the prelude `try` adapter (`Maybe.try`,
+Inside `do try:`, every `use` (both sequential `<-` and deferred batch `<~`) calls the prelude `try` adapter (`Maybe.try`,
 `Result.try`, or any user type's `@[inline]` `.try` method using `return[do]`).
+For `<~` batches inside `do try:`, all raw operands resolve together in the batch
+and `try` then unwraps them in deterministic source order so the earliest `$Nothing`
+or `$Err error` wins.
 A `$Nothing` or `$Err error` exits the nearest enclosing `do` block immediately
 with that failure value, skipping subsequent statements and loop iterations.
 `return` delivers the block's final wrapped result directly (such as

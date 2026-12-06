@@ -45,6 +45,7 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::arrow { return "'->'"; }
  if tag==squid_parse_token::fat_arrow { return "'=>'"; }
  if tag==squid_parse_token::left_arrow { return "'<-'"; }
+ if tag==squid_parse_token::left_tilde { return "'<~'"; }
  if tag==squid_parse_token::hash { return "'#'"; }
  if tag==squid_parse_token::at { return "'@'"; }
  if tag==squid_parse_token::ellipsis { return "'...'"; }

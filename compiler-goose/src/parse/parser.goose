@@ -348,6 +348,7 @@ let t_colon_equal=squid_parse_token::colon_equal;
 let t_arrow=squid_parse_token::arrow;
 let t_fat_arrow=squid_parse_token::fat_arrow;
 let t_left_arrow=squid_parse_token::left_arrow;
+let t_left_tilde=squid_parse_token::left_tilde;
 let t_hash=squid_parse_token::hash;
 let t_at=squid_parse_token::at;
 let t_ellipsis=squid_parse_token::ellipsis;
@@ -454,6 +455,7 @@ let a_index_access=squid_parse_ast::tag_index_access;
 let a_let_stmt=squid_parse_ast::tag_let_stmt;
 let a_rebind_stmt=squid_parse_ast::tag_rebind_stmt;
 let a_use_stmt=squid_parse_ast::tag_use_stmt;
+let a_lazy_use_stmt=squid_parse_ast::tag_lazy_use_stmt;
 let a_adapted_use=squid_parse_ast::tag_adapted_use;
 let a_iterator_bind=squid_parse_ast::tag_iterator_bind;
 let a_function_return_stmt=squid_parse_ast::tag_function_return_stmt;
@@ -2199,8 +2201,22 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   if peek(p,tokens,1)==t_kw_if { return comptime_if_statement(p,source,tokens); }
  }
  if eat(p,source,tokens,t_kw_use) {
-  if (at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false))&&has_use_binding(p,tokens) { return identifier_syntax(p,source,tokens); }
-  if at(p,source,tokens,t_identifier)&&has_use_binding(p,tokens) { let name=lower_identifier(p,source,tokens); var annotation: Id=0; if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); } expect(p,source,tokens,t_left_arrow); let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,name,adapted_use(p,source,tokens,value,start),annotation,start); }
+  let use_kind=use_binding_kind(p,tokens);
+  if (at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false))&&use_kind!=0 { return identifier_syntax(p,source,tokens); }
+  if at(p,source,tokens,t_identifier)&&use_kind!=0 {
+   let name=lower_identifier(p,source,tokens);
+   var annotation: Id=0;
+   if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
+   let is_lazy=use_kind==2;
+   expect(p,source,tokens,if is_lazy {t_left_tilde} else {t_left_arrow});
+   let value=expression(p,source,tokens);
+   let tag=if is_lazy {a_lazy_use_stmt} else {a_use_stmt};
+   return add(p,source,tokens,tag,name,adapted_use(p,source,tokens,value,start),annotation,start);
+  }
+  if eat(p,source,tokens,t_left_tilde) {
+   let value=expression(p,source,tokens);
+   return add(p,source,tokens,a_lazy_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start);
+  }
   let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start);
  }
  let assignment=assignment_operator(p,tokens);
@@ -2220,14 +2236,22 @@ fn named_function_ahead(p:Parser&,source:const u8[:],tokens:const Token[:])->boo
  if peek(p,tokens,1)!=t_identifier {return false;}
  return peek(p,tokens,2)==t_identifier||peek(p,tokens,2)==t_l_paren;
 }
-fn has_use_binding(p: Parser&,tokens: const Token[:]) -> bool {
- if peek(p,tokens,1)==t_left_arrow { return true; } if peek(p,tokens,1)!=t_colon { return false; }
+fn use_binding_kind(p: Parser&,tokens: const Token[:]) -> u8 {
+ let next=peek(p,tokens,1);
+ if next==t_left_arrow { return 1; }
+ if next==t_left_tilde { return 2; }
+ if next!=t_colon { return 0; }
  var nesting=0; var i=p.index+2;
  while i<tokens.len {
-  let tag=tokens[i].tag; if nesting==0 { if tag==t_left_arrow { return true; } if tag==t_newline||tag==t_dedent||tag==t_eof { return false; } }
+  let tag=tokens[i].tag;
+  if nesting==0 {
+   if tag==t_left_arrow { return 1; }
+   if tag==t_left_tilde { return 2; }
+   if tag==t_newline||tag==t_dedent||tag==t_eof { return 0; }
+  }
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;
  }
- return false;
+ return 0;
 }
 // The target of `:=`: a name followed by field and index steps.
 recursive fn place(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32) -> Id {
@@ -3143,7 +3167,7 @@ fn type_atom_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i6
  return false;
 }
 fn is_statement_tag(tag: squid_parse_ast::Tag) -> bool {
- return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_while_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
+ return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_lazy_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_while_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
 }
 fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag==t_char_literal||tag==t_string||tag==t_template_string||tag==t_hash||tag==t_caret||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_kw_true||tag==t_kw_false; }
 fn parser_context(pool: squid_parse_symbols::Pool&,tree: Tree&) -> Parser {

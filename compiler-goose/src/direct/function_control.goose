@@ -22280,6 +22280,7 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
     let info = m.sparkInfo(task.node_id);
     var f = newFn(g, task.unit, 0);
     f.env = task.env;
+    f.in_par_worker = true;
     let chunk_idx = local32(g, f);
     let start_loc = local32(g, f);
     let end_loc = local32(g, f);

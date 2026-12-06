@@ -3509,12 +3509,12 @@ recursive fn collectInlineAccessReqs(
             local_len = saved_ll;
             return ok_e;
         },
-        suite, block_, product, record, array => {
+        suite, use_batch, block_, product, record, array => {
             let saved_ll = local_len;
             for ch in m.children(id) {
                 if !collectInlineAccessReqs(units, m, params, ch, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
             }
-            if n.tag != squid_check_core::Tag.suite { local_len = saved_ll; }
+            if n.tag != squid_check_core::Tag.suite && n.tag != squid_check_core::Tag.use_batch { local_len = saved_ll; }
             return true;
         },
         array_op => {
@@ -4699,7 +4699,7 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
     if item.kind == squid_check_frozen_core_validation::Kind.node {
         let id = item.id as u32;
         let n = m.node(id);
-        if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.block_ {
+        if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.use_batch || n.tag == squid_check_core::Tag.block_ {
             return visitSuite(units, graph, definitions, m.children(id), facts, depth);
         }
         if n.tag == squid_check_core::Tag.array_op {

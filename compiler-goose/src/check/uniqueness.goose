@@ -490,7 +490,7 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
         if n.ty > squid_check_types::never { return false; }
         if n.tag == squid_check_core::Tag.block_ && n.c != 0 { return false; }
         match n.tag {
-            constant, reference, call, scalar, logical, if_value, if_stmt, block_, suite, bind, return_, match_, loop_, break_, pattern_bind, panic, invalid, comptime_if => {},
+            constant, reference, call, scalar, logical, if_value, if_stmt, block_, suite, use_batch, bind, return_, match_, loop_, break_, pattern_bind, panic, invalid, comptime_if => {},
             _ => { return false; },
         }
     }
@@ -1869,7 +1869,7 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     if tag == squid_check_core::Tag.comptime_meta { if n.c == 0 { out.push(n.a); } else if n.c == 8 || n.c == 9 { out.push(n.b); } return; }
     if tag == squid_check_core::Tag.staging || tag == squid_check_core::Tag.scalar || tag == squid_check_core::Tag.associated || tag == squid_check_core::Tag.logical || tag == squid_check_core::Tag.type_same || tag == squid_check_core::Tag.apply || tag == squid_check_core::Tag.effect_provider || tag == squid_check_core::Tag.handle { out.append([n.a, n.b]); return; }
     if tag == squid_check_core::Tag.if_value || tag == squid_check_core::Tag.if_stmt || tag == squid_check_core::Tag.state_provider { out.append([n.a, n.b, n.c]); return; }
-    if tag == squid_check_core::Tag.block_ || tag == squid_check_core::Tag.suite || tag == squid_check_core::Tag.product || tag == squid_check_core::Tag.record || tag == squid_check_core::Tag.array || tag == squid_check_core::Tag.array_op || tag == squid_check_core::Tag.storage || tag == squid_check_core::Tag.call || tag == squid_check_core::Tag.contract_method { out.append(m.children(id)); return; }
+    if tag == squid_check_core::Tag.block_ || tag == squid_check_core::Tag.suite || tag == squid_check_core::Tag.use_batch || tag == squid_check_core::Tag.product || tag == squid_check_core::Tag.record || tag == squid_check_core::Tag.array || tag == squid_check_core::Tag.array_op || tag == squid_check_core::Tag.storage || tag == squid_check_core::Tag.call || tag == squid_check_core::Tag.contract_method { out.append(m.children(id)); return; }
     if tag == squid_check_core::Tag.bind || tag == squid_check_core::Tag.construct { out.push(n.b); return; }
     if tag == squid_check_core::Tag.return_ || tag == squid_check_core::Tag.project || tag == squid_check_core::Tag.result_associated || tag == squid_check_core::Tag.trace { out.push(n.a); return; }
     if tag == squid_check_core::Tag.pattern_bind { out.append([n.b, n.c]); return; }
@@ -1959,7 +1959,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if !based && !self_.dry && partSpent(self_, self_.facts[target.binding]) { rejectSubject(self_, m, id, squid_check_core::Code.spent_value, target.binding); return Value { .. }; }
         return Value { origin: target.binding, .. };
     },
-    suite => {
+    suite, use_batch => {
         let exits = statements(self_, m, id);
         return Value { exits: exits, .. };
     },
@@ -2916,7 +2916,7 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
     if n.tag == squid_check_core::Tag.reference {
         return !isExactParamRef(m, id, param_binding);
     }
-    if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.block_ {
+    if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.use_batch || n.tag == squid_check_core::Tag.block_ {
         for child in m.children(id) {
             if !paramNonEscaping(self_, m, child, param_binding, depth + 1, true) { return false; }
         }

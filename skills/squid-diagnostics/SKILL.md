@@ -692,6 +692,29 @@ func inc (x: U32): U32 => return x + 1
 
 ---
 
+## DEPENDENT_LAZY_USE
+
+**Cause:** A deferred independent `use` statement (`use b <~ ...`) referenced another unresolved `<~` binding from the same batch. Sibling `<~` bindings must be independent so the compiler can resolve the batch together at the demand barrier.
+
+- Replace `<~` with strict sequential `use x <- ...` when the second step depends on the first, or read the first batch's bindings before starting a second `<~` batch.
+
+```squid
+// Before
+func bad (x: U32): U32 =>
+  use a <~ x + 1
+  use b <~ a + 2
+  return a + b
+
+// After
+func ok (x: U32): U32 =>
+  use a <~ x + 1
+  use c <~ x + 2
+  let b = a + 2
+  return b + c
+```
+
+---
+
 ## UNSUPPORTED
 
 **Cause:** Unsupported backend form, invalid custom operator/proof declaration, or retired language task/request construct.

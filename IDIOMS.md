@@ -202,6 +202,7 @@ io main (): U32 => transform #[10, 20, 30]
 
 - **Keep effect interfaces small and capability-scoped.** Functions infer their effect row automatically (or annotate `!{ Clock, Log }`).
 - **Invoke operations with `use r <- Eff.op arg`** (never `let`).
+- **Batch independent work with `use r <~ expr`.** Sibling `<~` items cannot reference each other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier: pure non-allocating batches run concurrently across CPU threads (`squid:par`), host `Sys`-backed capability calls (`fs.read_string`, `net.http_get`, `time.Clock.*`, `sys_wire.call`, including inside `do try:`) execute in one concurrent `SSYS1` `OP_BATCH` round-trip, and local/stateful handlers (like `MemoryFs`) transparently fall back to deterministic source order.
 - **Compose handlers with `layer` and bind them locally** via `.handle env .run arg` (or `@handle`). Because handlers are ordinary values, swapping production I/O for a deterministic replay handler requires zero global state or mocks.
 
 ```squid
@@ -293,6 +294,7 @@ io main (): U32 =>
 | `@freeze table` (`*#[T]`) for shared read tables | Passing copies of static tables | O(1) immutable handle shared across scopes and `@par_spark` workers |
 | `region:` around loop-local temporary scratch | Letting per-iteration scratch accumulate | O(1) deterministic rewind with compile-time escape checking |
 | `@par_spark` / `@par_reduce` over `*T` / `&[T]` | Manual thread partitioning | Deterministic fixed-chunk parallel scaling with zero data races |
+| `use x <~ expr` for independent I/O or pure fan-out | Sequential `use x <- ...` chains with no data dependency | Statically verifies independence (`DEPENDENT_LAZY_USE`), batches host `Sys` effects into one concurrent `OP_BATCH`, and parallelizes pure non-allocating work across threads |
 | `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |
 | ``x `F32.min` y`` or `|>` chains | Deeply nested right-leaning parens | Clear left-to-right data flow |
 | Small `handler`s composed with `layer` | Monolithic effect records | Easier deterministic testing and local reuse |

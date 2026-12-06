@@ -456,7 +456,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    { context.source_binding_end(scope); }
   },
   squid_parse_ast::tag_adapted_use => { walk(self_,tree,pool,context,locals,n.a,depth+1); },
-  squid_parse_ast::tag_use_stmt, squid_parse_ast::tag_iterator_bind => {
+  squid_parse_ast::tag_use_stmt, squid_parse_ast::tag_lazy_use_stmt, squid_parse_ast::tag_iterator_bind => {
    self_.failure=context.source_expression_annotations(id); walk(self_,tree,pool,context,locals,n.b,depth+1); bind(self_,tree,pool,context,locals,n.a);
   },
   squid_parse_ast::tag_rebind_stmt => {

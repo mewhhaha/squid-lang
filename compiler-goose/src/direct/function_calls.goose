@@ -513,7 +513,7 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
             }
             return false;
         },
-        suite, block_, product, record, array, array_op, storage, contract_method, flat_op => {
+        suite, use_batch, block_, product, record, array, array_op, storage, contract_method, flat_op => {
             for child in m.children(id) {
                 if bindingCapturedInBody(m, child, binding, left) { return true; }
             }
@@ -2411,7 +2411,7 @@ recursive fn usesTypeIn(g: Generator&, f: Fn&, id: u32, binding: u32, site: u32,
             if e2 != squid_direct_types::Error.none { return e2; }
             return usesTypeIn(g, f, n.c, binding, site, chosen, has_chosen, saw_open, depth + 1);
         },
-        suite, block_, product, record, array, array_op, storage => {
+        suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 let err = usesTypeIn(g, f, child, binding, site, chosen, has_chosen, saw_open, depth + 1);
                 if err != squid_direct_types::Error.none { return err; }
@@ -2594,7 +2594,7 @@ recursive fn nodeReadsBinding(m: const Module&, id: u32, binding: u32, depth: i6
     match n.tag {
         constant, panic => { return false; },
         reference => { return localRef(m, id) == binding; },
-        suite, block_, product, record, array, array_op, storage, break_ => {
+        suite, use_batch, block_, product, record, array, array_op, storage, break_ => {
             for child in m.children(id) {
                 if nodeReadsBinding(m, child, binding, depth + 1) { return true; }
             }
@@ -2823,7 +2823,7 @@ recursive fn bodyContainsCall(m: const Module&, id: u32, left: i64&) -> bool {
     let n = m.node(id);
     match n.tag {
         call, apply, contract_method => { return true; },
-        suite, block_, product, record, array, array_op, storage => {
+        suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 if bodyContainsCall(m, child, left) { return true; }
             }
@@ -2871,7 +2871,7 @@ recursive fn exprMentionsBinding(m: const Module&, id: u32, binding: u32, left: 
             }
             return false;
         },
-        suite, block_, product, record, array, array_op, storage => {
+        suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 if exprMentionsBinding(m, child, binding, left) { return true; }
             }
@@ -2908,7 +2908,7 @@ recursive fn bodyUsesComptimeU32(m: const Module&, id: u32, left: i64&, target_b
             let info = m.loopInfo(id);
             return bodyUsesComptimeU32(m, info.body, left, target_b);
         },
-        suite, block_, product, record, array, array_op, storage => {
+        suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 if bodyUsesComptimeU32(m, child, left, target_b) { return true; }
             }
@@ -2948,7 +2948,7 @@ recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&, range_end: 
             return (info.is_range && localRef(m, info.end) == range_end) ||
                 bodyContainsLoop(m, info.body, left, range_end);
         },
-        suite, block_, product, record, array, array_op, storage => {
+        suite, use_batch, block_, product, record, array, array_op, storage => {
             for child in m.children(id) {
                 if bodyContainsLoop(m, child, left, range_end) { return true; }
             }

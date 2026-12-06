@@ -13,6 +13,9 @@ import * as bytes from "./bytes"
 pub const magic: U32 = 0x5353_5953
 pub const version: U32 = 1
 
+// Batch dispatch opcode (0x00xx)
+pub const op_batch: U32 = 0x0001
+
 // Stdio opcodes (0x01xx)
 pub const op_stdio_read_stdin: U32 = 0x0101
 pub const op_stdio_write_stdout: U32 = 0x0102
@@ -175,11 +178,89 @@ pub func unpack_response (resp: &[U32]): Result [#[U8], (U32, String)] =>
     $Nothing => "host error"
   return $Err (status, msg)
 
+/// Decode an `SSYS1` response packet (`#[U32]`) directly.
+pub func unpack_response_pkt (resp: #[U32]): Result [#[U8], (U32, String)] =>
+  return unpack_response (&resp[..])
+
 /// Send one `SSYS1` request over [`Sys`] and decode its response.
 pub func call (op: U32) -> (payload: &[U8]): Result [#[U8], (U32, String)] ! { Sys } =>
   let req = pack_request op payload
   use resp <- Sys.call req
   return unpack_response (&resp[..])
+
+/// Pack an array of individual `SSYS1` request packets into a single `OP_BATCH`
+/// request packet `[magic, version, op_batch, byte_len, words...]`.
+pub func pack_batch_packets (packets: #[#[U32]]): #[U32] =>
+  let buf: #[U8] = put_u32 packets.length #[]
+  for i in 0..packets.length:
+    let pkt = packets[i]
+    if pkt.length >= 4 and pkt[0] == magic and pkt[1] == version:
+      let sub_op = pkt[2]
+      let sub_len = pkt[3]
+      buf := put_u32 sub_op self
+      case unpack_bytes (&pkt[..]) 4 sub_len of
+        $Just raw =>
+          buf := put_bytes (&raw[..]) self
+        $Nothing =>
+          buf := put_u32 0u32 self
+    else:
+      buf := put_u32 0u32 self
+      buf := put_u32 0u32 self
+  return pack_request op_batch (&buf[..])
+
+/// Unpack an `OP_BATCH` response packet into individual standard `SSYS1`
+/// response packets `[magic, status, byte_len, words...]`. Returns `#[]` if
+/// the outer envelope failed or is unsupported.
+pub func unpack_batch_packets (resp: #[U32]): #[#[U32]] =>
+  let $Ok body = unpack_response (&resp[..]) else:
+    return #[]
+  let view = &body[..]
+  let $Just (count, pos0) = get_u32 view 0 else:
+    return #[]
+  let pos = pos0
+  let out: #[#[U32]] = Array.with_capacity count
+  for _ in 0..count:
+    let $Just (sub_status, p1) = get_u32 view pos else:
+      return #[]
+    let $Just (sub_body, p2) = get_bytes view p1 else:
+      return #[]
+    pos := p2
+    out := @storage.push self (pack_response_raw sub_status (&sub_body[..]))
+  return out
+
+/// Send multiple `(op, payload)` `SSYS1` requests in one concurrent `OP_BATCH`
+/// round-trip over [`Sys`].
+pub func call_batch (items: #[(U32, #[U8])]): Result [#[Result [#[U8], (U32, String)]], (U32, String)] ! { Sys } =>
+  let buf: #[U8] = put_u32 items.length #[]
+  for i in 0..items.length:
+    let (op, raw) = items[i]
+    buf := put_u32 op self
+    buf := put_bytes (&raw[..]) self
+  let req = pack_request op_batch (&buf[..])
+  use resp <- Sys.call req
+  let $Ok body = unpack_response (&resp[..]) else:
+    return case unpack_response (&resp[..]) of
+      $Err (c, m) => $Err (c, m.copy)
+      $Ok _ => $Err (err_other, "batch failed")
+  let view = &body[..]
+  let $Just (count, pos0) = get_u32 view 0 else:
+    return $Err (err_other, "malformed SSYS1 batch response")
+  let pos = pos0
+  let out: #[Result [#[U8], (U32, String)]] = Array.with_capacity count
+  for _ in 0..count:
+    let $Just (sub_status, p1) = get_u32 view pos else:
+      return $Err (err_other, "truncated SSYS1 batch status")
+    let $Just (sub_body, p2) = get_bytes view p1 else:
+      return $Err (err_other, "truncated SSYS1 batch item")
+    pos := p2
+    if sub_status == status_ok:
+      out := @storage.push self ($Ok (@copy sub_body))
+    else:
+      let msg = case String.from_bytes sub_body of
+        $Just s => s.copy
+        $Nothing => "host error"
+      out := @storage.push self ($Err (sub_status, msg.copy))
+  return $Ok out
 
 // ---------------------------------------------------------------------------
 // Length-prefixed little-endian binary payload helpers

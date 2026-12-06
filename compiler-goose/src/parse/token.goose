@@ -85,6 +85,7 @@ let kw_par_spark: Tag = 79;
 let kw_par_reduce: Tag = 80;
 let template_string: Tag = 81;
 let kw_while: Tag = 82;
+let left_tilde: Tag = 83;
 
 struct Token { tag: Tag, start: u32, end: u32 }
 fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.start..value.end]; }

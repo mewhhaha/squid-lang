@@ -162,8 +162,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9.5 — Loops",
         )),
         "use" => Some((
-            "use x <- Effect.op arg  |  use Effect.op arg",
-            "Performs an algebraic effect operation in sequence. Effectful calls are only allowed in `use` statements, keeping all code between `use` lines pure.",
+            "use x <- Effect.op arg  |  use x <~ expr  |  use Effect.op arg",
+            "Performs an algebraic effect operation in sequence (`<-`) or registers an independent deferred `use` batch item (`<~`). Independent `<~` items are checked statically for independence and resolved together at the first demand barrier (parallel multi-core dispatch for pure non-allocating batches, concurrent `SSYS1` `OP_BATCH` for host `Sys` effects, or deterministic source-order fallback).",
             "Squid Spec §1, §10 — Effects",
         )),
         "handler" => Some((
@@ -459,8 +459,13 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "<-" => Some((
             "use x <- Effect.op arg  |  #[expr | x <- xs]",
-            "Binds the result of an effectful operation in a `use` statement, or introduces a generator in an array/packed/seq comprehension.",
+            "Binds the result of an effectful operation sequentially in a `use` statement, or introduces a generator in an array/packed/seq comprehension.",
             "Squid Spec §3.5 — Punctuation",
+        )),
+        "<~" => Some((
+            "use x <~ expr  |  use <~ expr",
+            "Registers a deferred independent `use` binding in the current batch. Sibling `<~` items may not reference each other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier (first read of a pending binding, strict `use <-`, rebind, or control-flow boundary): pure non-allocating batches dispatch across CPU threads via `squid:par`, `Sys`-backed effects batch into one concurrent `SSYS1` `OP_BATCH` round-trip, and local/stateful handlers fall back to deterministic source order.",
+            "Squid Spec §3.5, §10 — Deferred Independent Use Batches",
         )),
         "|>" => Some((
             "x |> f  ≡  f x",
@@ -620,4 +625,18 @@ pub fn lookup_intrinsic_doc(name: &str) -> Option<(&'static str, &'static str, &
 
 pub fn format_spec_hover(sig: &str, desc: &str, section: &str) -> String {
     format!("```squid\n{sig}\n```\n\n{desc}\n\n*{section}*")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lookup_spec_doc;
+
+    #[test]
+    fn lazy_use_hover_doc_present() {
+        let (sig, desc, _) = lookup_spec_doc("<~").expect("expected hover doc for `<~`");
+        assert!(sig.contains("<~"));
+        assert!(desc.contains("DEPENDENT_LAZY_USE") && desc.contains("OP_BATCH"));
+        let (use_sig, _, _) = lookup_spec_doc("use").expect("expected hover doc for `use`");
+        assert!(use_sig.contains("<~"));
+    }
 }

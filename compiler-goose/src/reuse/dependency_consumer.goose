@@ -79,6 +79,7 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::arrow {return "arrow";}
  if tag==squid_parse_token::fat_arrow {return "fat_arrow";}
  if tag==squid_parse_token::left_arrow {return "left_arrow";}
+ if tag==squid_parse_token::left_tilde {return "left_tilde";}
  if tag==squid_parse_token::hash {return "hash";}
  if tag==squid_parse_token::at {return "at";}
  if tag==squid_parse_token::ellipsis {return "ellipsis";}

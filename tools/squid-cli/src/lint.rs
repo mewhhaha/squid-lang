@@ -461,6 +461,7 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
                     | b"=>"
                     | b"->"
                     | b"<-"
+                    | b"<~"
                     | b".."
                     | b"=="
                     | b"!="
@@ -1878,7 +1879,9 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     continue;
                 }
             } else if first.kind == TokKind::Ident && first.text == "use" {
-                if let Some(la_idx) = find_top_level_token(line, 1, TokKind::Symbol, "<-") {
+                if let Some(la_idx) = find_top_level_token(line, 1, TokKind::Symbol, "<-")
+                    .or_else(|| find_top_level_token(line, 1, TokKind::Symbol, "<~"))
+                {
                     mark_references_in_slice(&line[la_idx + 1..], &mut bindings, false);
                     mark_pinned_pattern_refs(&line[1..la_idx], &mut bindings);
                     let new_pats = extract_pattern_bindings(&line[1..la_idx]);
@@ -2047,7 +2050,7 @@ fn slice_reads_ident(toks: &[Tok], name: &str) -> bool {
     } else if n >= 2 && toks[0].kind == TokKind::Ident && toks[0].text == "use" {
         if let Some(la) = toks
             .iter()
-            .position(|t| t.kind == TokKind::Symbol && t.text == "<-")
+            .position(|t| t.kind == TokKind::Symbol && matches!(t.text.as_str(), "<-" | "<~"))
         {
             (la + 1, Some((1usize, la)))
         } else {
@@ -2142,7 +2145,7 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
     if first.kind == TokKind::Ident && first.text == "use" {
         let la = line
             .iter()
-            .position(|t| t.kind == TokKind::Symbol && t.text == "<-")?;
+            .position(|t| t.kind == TokKind::Symbol && matches!(t.text.as_str(), "<-" | "<~"))?;
         let names = extract_pattern_bindings(&line[1..la])
             .into_iter()
             .map(|(n, _, _)| n)
@@ -5228,7 +5231,7 @@ fn lint_optimizations(
                     if matches!(bl[0].text.as_str(), "let" | "use") && bl.len() >= 2 {
                         for t in &bl[1..] {
                             if t.kind == TokKind::Symbol
-                                && matches!(t.text.as_str(), "=" | "<-" | ":")
+                                && matches!(t.text.as_str(), "=" | "<-" | "<~" | ":")
                             {
                                 break;
                             }
@@ -5947,7 +5950,7 @@ fn lint_prefer_prelude(
                 && matches!(dline[0].text.as_str(), "let" | "use")
                 && dline[1].kind == TokKind::Ident
                 && dline[2].kind == TokKind::Symbol
-                && matches!(dline[2].text.as_str(), "=" | "<-")
+                && matches!(dline[2].text.as_str(), "=" | "<-" | "<~")
             {
                 let v = dline[1].text.as_str();
                 let rhs = &dline[3..];

@@ -1451,7 +1451,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             squid_support_pooled_buffer::push(s.bindings, StageBinding {n.a, value}, binding_runs);
             return StageValue {};
         },
-        block_, suite => {
+        block_, suite, use_batch => {
             for child in m.children(id) {
                 var value = evaluateStage(g, f, s, m, child, frame, depth + 1);
                 if s.failure.len != 0 || value.returning_to != 0 {

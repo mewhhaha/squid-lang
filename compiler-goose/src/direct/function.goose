@@ -38,6 +38,7 @@ import .function_spark;
 import .function_persist;
 import .function_kernels;
 import .function_lambda_sets;
+import .function_batch;
 
 type Ty = u32;
 type Error = squid_direct_types::Error;
@@ -518,6 +519,8 @@ struct Fn {
     tag_peel_elem_ty: Ty = 0,
     tag_peel_elem_step: u32 = 0,
     tag_peel_payload_off: u32 = 0,
+    // Set while emitting a `par_spark` / `use_batch` parallel worker (no nested par dispatch).
+    in_par_worker: bool = false,
 }
 
 fn recordSkipFillNode(f: Fn&, id: u32) {
@@ -2397,6 +2400,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             if last.ty == squid_direct_types::never { return last, squid_direct_types::Error.none; }
             return unitVal(), squid_direct_types::Error.none;
         },
+        use_batch => { return useBatchNode(g, f, id); },
         bind => { return bind(g, f, id); },
         return_ => { return returnNode(g, f, id); },
         product, record => { return product(g, f, id); },
@@ -2679,7 +2683,7 @@ fn rhsBoxedPreexisting(g: const Generator&, f: const Fn&, m: const Module&, id: 
             }
             return f.reuse_preexisting;
         },
-        suite, block_, if_value => { return f.reuse_preexisting; },
+        suite, use_batch, block_, if_value => { return f.reuse_preexisting; },
         _ => { return false; },
     }
 }
@@ -2826,7 +2830,7 @@ recursive fn scanOwnedUses(
                 if b != 0 { incOwnedMap(g, f.owned_uses, b); }
             }
         },
-        suite, block_, product, record, array => {
+        suite, use_batch, block_, product, record, array => {
             for child in m.children(id) { scanOwnedUses(g, f, m, child, false, overflow, left); }
         },
         bind => {
@@ -3097,7 +3101,7 @@ recursive fn bodyOnlyCanonicalFloatOps(g: const Generator&, m: const Module&, id
     match n.tag {
         constant => { return true; },
         reference => { return safe_ref; },
-        suite, block_ => {
+        suite, use_batch, block_ => {
             for child in m.children(id) {
                 if !bodyOnlyCanonicalFloatOps(g, m, child, false, left) { return false; }
             }
@@ -3187,7 +3191,7 @@ recursive fn scanNanUses(
                 }
             }
         },
-        suite, block_ => {
+        suite, use_batch, block_ => {
             for child in m.children(id) {
                 scanNanUses(g, f, m, child, false, edge_src, edge_dst, edge_len, overflow, left);
             }
@@ -3359,7 +3363,7 @@ recursive fn nodeReturnsBinding(m: const Module&, id: u32, binding: u32, depth: 
     let n = m.node(id);
     match n.tag {
         reference => { return localRef(m, id) == binding; },
-        suite => {
+        suite, use_batch => {
             let items = m.children(id);
             if items.len == 0 { return false; }
             return nodeReturnsBinding(m, items[items.len - 1], binding, depth + 1);
@@ -3403,7 +3407,7 @@ fn isFreshBoxedRhs(g: Generator&, f: const Fn&, m: const Module&, id: u32, ty: T
             let local_id = localRef(m, id);
             return local_id != 0 && isUniqueBoxed(g, f, local_id) && uses(g, f, local_id) == 1 && !bindingCaptured(g, f, local_id);
         },
-        suite, block_ => { return isFreshBoxedNode(m, id, 0); },
+        suite, use_batch, block_ => { return isFreshBoxedNode(m, id, 0); },
         if_value => {
             return isFreshBoxedNode(m, n.b, 0) && isFreshBoxedNode(m, n.c, 0);
         },
@@ -3422,7 +3426,7 @@ recursive fn isFreshBoxedNode(m: const Module&, id: u32, depth: i64) -> bool {
     match n.tag {
         construct, record => { return true; },
         update => { return !updateCanNoopAlias(m, id, 0); },
-        suite => {
+        suite, use_batch => {
             let items = m.children(id);
             if items.len == 0 { return false; }
             return isFreshBoxedNode(m, items[items.len - 1], depth + 1);
@@ -3470,7 +3474,7 @@ recursive fn collectTailConstructs(
             out_len += 1;
             return true;
         },
-        suite => {
+        suite, use_batch => {
             let items = m.children(id);
             if items.len == 0 { return true; }
             return collectTailConstructs(m, items[items.len - 1], allow_bind, out, out_len, depth + 1);

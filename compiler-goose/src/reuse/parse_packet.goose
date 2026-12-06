@@ -20,9 +20,9 @@ let ok = squid_error::Error.none;
 // Compact fixed header: prefix (4) + count (4) + flags (1) + 11 table byte lengths (44) = 53 bytes.
 let header_bytes: i64 = 53;
 
-// Per-AST-tag relocation kind for tags 0..=111 (tag_while_stmt):
+// Per-AST-tag relocation kind for tags 0..=112 (tag_lazy_use_stmt):
 // 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b, 5 = node.a + extra[node.c + 1].
-let reloc_kind: u8[112] = [
+let reloc_kind: u8[113] = [
     0, 5, 5, 5, 4, 1, 1, 1, 1, 1,
     1, 1, 1, 0, 0, 4, 0, 0, 0, 1,
     1, 1, 0, 0, 1, 0, 0, 0, 1, 0,
@@ -34,7 +34,7 @@ let reloc_kind: u8[112] = [
     0, 1, 0, 0, 1, 3, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 0, 1, 0, 2,
     0, 1, 1, 0, 0, 0, 1, 0, 1, 0,
-    0, 3,
+    0, 3, 1,
 ];
 
 fn append_raw<T>(items: const T[:], packet: u8[>..<]&) {

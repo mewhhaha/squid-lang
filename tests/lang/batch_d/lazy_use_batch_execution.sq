@@ -1,0 +1,281 @@
+import * as fs from "std/fs"
+import * as sys_wire from "std/sys_wire"
+import * as test from "std/test"
+import * as time from "std/time"
+
+type Pair is data = $Pair { a: U32, b: U32 }
+
+type Outcome a is data = $Good a | $Fail U32
+
+@[inline]
+func Outcome.try (candidate: Outcome a): a =>
+  case candidate of
+    $Good value => value
+    $Fail code =>
+      return[do] ($Fail code)
+
+type Counter is effect = {
+  next: U32 -> U32,
+}
+
+func fib (n: U32): U32 =>
+  if n <= 1u32:
+    return n
+  return fib (n - 1u32) + fib (n - 2u32)
+
+func sum_slice (xs: &[U32]) -> (scale: U32): U32 =>
+  let acc: U32 = 0
+  for i in 0..xs.length:
+    acc := self + xs[i] * scale
+  return acc
+
+func pure_batch_basic (x: U32): U32 =>
+  use a <~ fib x
+  use b: U32 <~ fib (x + 1u32)
+  use <~ fib (x + 2u32)
+  use _ <~ fib 4u32
+  return a + b
+
+func pure_batch_records_and_views (xs: own #[U32]): U32 =>
+  let shared: *#[U32] = @freeze xs
+  if shared.length == 0u32:
+    return 0u32
+  let view = &shared[..]
+  use p <~ $Pair { a: sum_slice view 2u32, b: view.length }
+  use q <~ (sum_slice view 3u32, shared[0])
+  let (q0, q1) = q
+  return p.a + p.b + q0 + q1
+
+func demand_barrier_pure_let_between (base: U32): U32 =>
+  // Independent pure `let` between `<~` stays ahead of the batch.
+  use a <~ fib base
+  let k = base + 2u32
+  use b <~ fib k
+  return a + b
+
+func demand_barrier_flush_on_rebind (base: U32): (U32, U32) =>
+  let v = base
+  use before <~ v * 10u32
+  // Rebinding `v` must flush `before` first so `before` sees old `v`.
+  v := self + 3u32
+  use after <~ v * 10u32
+  return (before, after)
+
+func demand_barrier_consecutive_batches (x: U32): U32 =>
+  use a <~ x + 1u32
+  use b <~ x + 2u32
+  // Reading `a` flushes batch 1 before batch 2 starts.
+  let mid = a * b
+  use c <~ mid + 10u32
+  use d <~ mid + 20u32
+  return c + d
+
+func do_try_maybe_lazy (a: Maybe U32) -> (b: Maybe U32): Maybe U32 => do try:
+  use x <~ a
+  use y <~ b
+  return $Just (x + y)
+
+func do_try_result_earliest_err (x: U32) -> (y: U32): Result [U32, U32] => do try:
+  use a <~ (if x == 0u32 then $Err 10u32 else $Ok (fib x))
+  use b <~ (if y == 0u32 then $Err 20u32 else $Ok (fib y))
+  return $Ok (a + b)
+
+func do_try_custom_outcome (a: Outcome U32) -> (b: Outcome U32): Outcome U32 => do try:
+  use x <~ a
+  use y <~ b
+  return $Good (x * 10u32 + y)
+
+func custom_adapter (x: U32): U32 => x + 100u32
+
+func do_adapt_lazy (x: U32): U32 => do custom_adapter:
+  use a <~ fib x
+  use b <~ fib (x + 1u32)
+  return a + b
+
+func stateful_handler_order (): (U32, U32, U32) =>
+  let n: U32 = 0
+  handler h_cnt: Counter =>
+    next delta =>
+      n := self + delta
+      return n
+  return ((func () =>
+    use a <~ Counter.next 1u32
+    use b <~ Counter.next 10u32
+    use c <~ Counter.next 100u32
+    return (a, b, c)
+  ).handle h_cnt).run ()
+
+func memory_fs_fallback (): Result [String, fs.FsError] =>
+  let mem = fs.memory_fs_empty ()
+  mem := fs.memory_fs_with_file "/a.txt" "hello".to_bytes self
+  mem := fs.memory_fs_with_file "/b.txt" "world".to_bytes self
+  let (res, _) = fs.with_memory_fs mem (func () => do try:
+    use a <~ fs.read_string "/a.txt"
+    use b <~ fs.read_string "/b.txt"
+    return $Ok $"{a}-{b}"
+  )
+  return res
+
+// Mock single-request SSYS1 handler for Fs.read_file and Clock.now_unix_nanos.
+func mock_handle_single (op: U32) -> (payload: &[U8]): #[U32] =>
+  if op == sys_wire.op_fs_read_file:
+    case sys_wire.get_string payload 0 of
+      $Just (p, _) =>
+        if p == "/a.txt":
+          return sys_wire.pack_response_raw sys_wire.status_ok (&(sys_wire.put_string "ALPHA" #[])[..])
+        if p == "/b.txt":
+          return sys_wire.pack_response_raw sys_wire.status_ok (&(sys_wire.put_string "BETA" #[])[..])
+        return sys_wire.pack_response_raw sys_wire.err_not_found b"missing"
+      $Nothing =>
+        return sys_wire.pack_response_raw sys_wire.err_invalid_input b"bad"
+  if op == sys_wire.op_clock_now_unix_nanos:
+    return sys_wire.pack_response_raw sys_wire.status_ok (&(sys_wire.put_i64 4242i64 #[])[..])
+  return sys_wire.pack_response_raw sys_wire.err_unsupported b"unsupported"
+
+// Handles an OP_BATCH packet in pure Squid, returning an OP_BATCH response.
+func mock_handle_batch (payload: &[U8]): #[U32] =>
+  let $Just (count, pos0) = sys_wire.get_u32 payload 0 else:
+    return sys_wire.pack_response_raw sys_wire.err_invalid_input b"bad batch"
+  let pos = pos0
+  let out: #[U8] = sys_wire.put_u32 count #[]
+  for _ in 0..count:
+    let $Just (sub_op, p1) = sys_wire.get_u32 payload pos else:
+      return sys_wire.pack_response_raw sys_wire.err_invalid_input b"bad sub op"
+    let $Just (sub_payload, p2) = sys_wire.get_bytes payload p1 else:
+      return sys_wire.pack_response_raw sys_wire.err_invalid_input b"bad sub payload"
+    pos := p2
+    let sub_resp = mock_handle_single sub_op (&sub_payload[..])
+    let sub_status = if sub_resp.length >= 2 then sub_resp[1] else sys_wire.err_other
+    let sub_len = if sub_resp.length >= 3 then sub_resp[2] else 0u32
+    out := sys_wire.put_u32 sub_status self
+    case sys_wire.unpack_bytes (&sub_resp[..]) 3 sub_len of
+      $Just sub_body =>
+        out := sys_wire.put_bytes (&sub_body[..]) self
+      $Nothing =>
+        out := sys_wire.put_u32 0u32 self
+  return sys_wire.pack_response_raw sys_wire.status_ok (&out[..])
+
+// Runs a heterogeneous `<~` batch across `fs.read_string`, `Clock.now_unix_nanos`,
+// and `sys_wire.call`, counting how many `Sys.call` invocations occurred.
+func run_mock_sys_batch (support_batch: Bool): (U32, String, I64, Bool) =>
+  let sys_calls: U32 = 0
+  handler h_sys: sys_wire.Sys =>
+    call pkt =>
+      sys_calls := self + 1u32
+      let op = if pkt.length >= 3 then pkt[2] else 0u32
+      let blen = if pkt.length >= 4 then pkt[3] else 0u32
+      let $Just raw = sys_wire.unpack_bytes (&pkt[..]) 4 blen else:
+        return sys_wire.pack_response_raw sys_wire.err_invalid_input b"truncated"
+      if op == sys_wire.op_batch:
+        if support_batch:
+          return mock_handle_batch (&raw[..])
+        return sys_wire.pack_response_raw sys_wire.err_unsupported b"no batch"
+      return mock_handle_single op (&raw[..])
+  let (r_txt, r_now, r_ok) = ((func () =>
+    return use fs.with_sys (func () =>
+      return use time.with_sys (func () =>
+        let req_b = sys_wire.put_string "/b.txt" #[]
+        use a_res <~ fs.read_string "/a.txt"
+        use now <~ time.Clock.now_unix_nanos ()
+        use raw_b <~ sys_wire.call sys_wire.op_fs_read_file (&req_b[..])
+        let a_txt = Result.unwrap_or "ERR" a_res
+        let b_ok = case raw_b of
+          $Ok buf =>
+            case sys_wire.get_string (&buf[..]) 0 of
+              $Just (s, _) => s == "BETA"
+              $Nothing => false
+          $Err _ => false
+        return (a_txt.copy, now, b_ok)
+      )
+    )
+  ).handle h_sys).run ()
+  return (sys_calls, r_txt, r_now, r_ok)
+
+func run_mock_sys_do_try (path_a: String) -> (path_b: String): (U32, Result [String, fs.FsError]) =>
+  let sys_calls: U32 = 0
+  handler h_sys: sys_wire.Sys =>
+    call pkt =>
+      sys_calls := self + 1u32
+      let op = if pkt.length >= 3 then pkt[2] else 0u32
+      let blen = if pkt.length >= 4 then pkt[3] else 0u32
+      let $Just raw = sys_wire.unpack_bytes (&pkt[..]) 4 blen else:
+        return sys_wire.pack_response_raw sys_wire.err_invalid_input b"truncated"
+      if op == sys_wire.op_batch:
+        return mock_handle_batch (&raw[..])
+      return mock_handle_single op (&raw[..])
+  let res = ((func () =>
+    return use fs.with_sys (func () => do try:
+      use a <~ fs.read_string path_a.copy
+      use b <~ fs.read_string path_b.copy
+      return $Ok $"{a}+{b}"
+    )
+  ).handle h_sys).run ()
+  return (sys_calls, res)
+
+@[test.suite]
+test "pure lazy use batches and demand barriers":
+  // fib 7 = 13, fib 8 = 21 => 34
+  use test.eq "pure_batch_basic" 34u32 (pure_batch_basic 7u32)
+  // xs = #[2, 3, 5] => sum*2 = 20, len = 3, sum*3 = 30, xs[0] = 2 => 55
+  use test.eq "pure_batch_records_and_views" 55u32 (pure_batch_records_and_views #[2u32, 3u32, 5u32])
+  // fib 6 = 8, fib 8 = 21 => 29
+  use test.eq "demand_barrier_pure_let_between" 29u32 (demand_barrier_pure_let_between 6u32)
+  let (rb0, rb1) = demand_barrier_flush_on_rebind 4u32
+  use test.eq "rebind barrier before" 40u32 rb0
+  use test.eq "rebind barrier after" 70u32 rb1
+  // x=3 => a=4, b=5, mid=20 => c=30, d=40 => 70
+  use test.eq "consecutive batches" 70u32 (demand_barrier_consecutive_batches 3u32)
+
+@[test.suite]
+test "do try and do adapt with lazy use batches":
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "do_try_maybe ok" ($Just 17u32) (do_try_maybe_lazy ($Just 7u32) ($Just 10u32))
+  use test.eq "do_try_maybe first nothing" no_u32 (do_try_maybe_lazy $Nothing ($Just 10u32))
+  use test.eq "do_try_maybe second nothing" no_u32 (do_try_maybe_lazy ($Just 7u32) $Nothing)
+  use test.eq "do_try_result ok" ($Ok 21u32) (do_try_result_earliest_err 6u32 7u32)
+  use test.eq "do_try_result earliest err" ($Err 10u32) (do_try_result_earliest_err 0u32 0u32)
+  use test.eq "do_try_result second err" ($Err 20u32) (do_try_result_earliest_err 5u32 0u32)
+  let co_ok = do_try_custom_outcome ($Good 4u32) ($Good 7u32)
+  let co_fail = do_try_custom_outcome ($Fail 1u32) ($Fail 2u32)
+  use test.eq "custom_outcome ok" 47u32 (case co_ok of
+    $Good v => v
+    $Fail _ => 0u32)
+  use test.eq "custom_outcome earliest fail" 1u32 (case co_fail of
+    $Good _ => 0u32
+    $Fail c => c)
+  // fib 5 = 5 (+100 = 105), fib 6 = 8 (+100 = 108) => 213
+  use test.eq "do_adapt_lazy" 213u32 (do_adapt_lazy 5u32)
+
+@[test.suite]
+test "effectful lazy use batches, MemoryFs fallback, and OP_BATCH":
+  let (c0, c1, c2) = stateful_handler_order ()
+  use test.eq "stateful order 0" 1u32 c0
+  use test.eq "stateful order 1" 11u32 c1
+  use test.eq "stateful order 2" 111u32 c2
+
+  let mfs = memory_fs_fallback ()
+  use test.eq "memory_fs fallback" "hello-world" (Result.unwrap_or "ERR" mfs)
+
+  // With OP_BATCH supported: all 3 heterogeneous effects execute in ONE Sys.call!
+  let (b_calls, b_txt, b_now, b_ok) = run_mock_sys_batch true
+  use test.eq "batched sys_calls == 1" 1u32 b_calls
+  use test.eq "batched fs.read_string" "ALPHA" b_txt
+  use test.eq "batched Clock.now_unix_nanos" 4242i64 b_now
+  use test.holds "batched sys_wire.call" b_ok
+
+  // Without OP_BATCH support: 1 OP_BATCH probe (err_unsupported) + 3 individual fallbacks = 4 calls, identical results!
+  let (f_calls, f_txt, f_now, f_ok) = run_mock_sys_batch false
+  use test.eq "fallback sys_calls == 4" 4u32 f_calls
+  use test.eq "fallback fs.read_string" "ALPHA" f_txt
+  use test.eq "fallback Clock.now_unix_nanos" 4242i64 f_now
+  use test.holds "fallback sys_wire.call" f_ok
+
+  // `do try:` over `fs.read_string` runs in ONE OP_BATCH and short-circuits deterministically!
+  let (dt_ok_calls, dt_ok_res) = run_mock_sys_do_try "/a.txt" "/b.txt"
+  use test.eq "do_try OP_BATCH calls == 1" 1u32 dt_ok_calls
+  use test.eq "do_try OP_BATCH ok" "ALPHA+BETA" (Result.unwrap_or "ERR" dt_ok_res)
+  let (dt_err_calls, dt_err_res) = run_mock_sys_do_try "/missing.txt" "/b.txt"
+  use test.eq "do_try OP_BATCH err calls == 1" 1u32 dt_err_calls
+  use test.holds "do_try OP_BATCH err is $NotFound" (case dt_err_res of
+    $Err $fs.NotFound => true
+    _ => false)

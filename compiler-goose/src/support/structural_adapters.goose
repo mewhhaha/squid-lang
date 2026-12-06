@@ -42,6 +42,7 @@ import compile;
 import direct.direct;
 import direct.emit;
 import direct.function;
+import direct.function_batch;
 import direct.function_control;
 import direct.function_kernels;
 import direct.function_packed;
@@ -992,6 +993,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Label)->bo
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Label,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParAuxEntry)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParAuxEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParBatchTask)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParBatchTask,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParPatch)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParPatch,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParPolyEntry)->bool {return equalFields(left,right);}
@@ -1010,6 +1013,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::SharedSnap
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::SharedSnapshot,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Slot)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Slot,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::SysSplitTask)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::SysSplitTask,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Text)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Text,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::TrapEntry)->bool {return equalFields(left,right);}
@@ -1068,6 +1073,10 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::DeferL
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::DeferLoopContext,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::DirectArray)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::DirectArray,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::DirectRecEntry)->bool {return equalFields(left,right);}
+fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::DirectRecEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::DirectRecSet)->bool {return equalFields(left,right);}
+fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::DirectRecSet,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::ExtU32U64)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::ExtU32U64,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::FastPushPlan)->bool {return equalFields(left,right);}
@@ -1132,6 +1141,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::StageP
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::StagePart,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::StageValue)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::StageValue,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::SysBatchItem)->bool {return equalFields(left,right);}
+fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::SysBatchItem,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::U8CaseLut)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::U8CaseLut,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::U8CaseLutLocals)->bool {return equalFields(left,right);}
@@ -1208,16 +1219,26 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ArgumentR
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ArgumentRange,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ArgumentRanges)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ArgumentRanges,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ExtraGuards)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ExtraGuards,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Fact)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Fact,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Failure)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Failure,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::GuardRange)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::GuardRange,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::InlineAccessReq)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::InlineAccessReq,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::Interval)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::Interval,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::OwnerPath)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::OwnerPath,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::ReturnLenSummary)->bool {return equalFields(left,right);}
 fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::ReturnLenSummary,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::U32x4ArgRange)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::U32x4ArgRange,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_index_proofs::U32x4ArgRanges)->bool {return equalFields(left,right);}
+fn squid_index_proofs::squidStructuralHash<StructuralSink>(value:squid_index_proofs::U32x4ArgRanges,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_io::Reader)->bool {return equalFields(left,right);}
 fn squid_io::squidStructuralHash<StructuralSink>(value:squid_io::Reader,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_io::Writer)->bool {return equalFields(left,right);}

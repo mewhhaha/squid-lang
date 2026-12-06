@@ -173,7 +173,15 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 return neverVal(), pmerr;
             }
-            pushFrame(g, f, g.operationId(shape.a), w(g, prov, 0), w(g, prov, 1), prev_frame);
+            var enc_slot: u32 = 0;
+            var dec_slot: u32 = 0;
+            if cell_count == 0 && g.s.has_use_batch && g.s.sys_wire_unit != 0 {
+                let es, ds, serr = tryEmitSysHandlerSplit(g, f, cn.b, prov, shape.a);
+                if serr != squid_direct_types::Error.none { return neverVal(), serr; }
+                enc_slot = es;
+                dec_slot = ds;
+            }
+            pushFrameWithBatch(g, f, g.operationId(shape.a), w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot);
             let next_frame = local32(g, f);
             opIndex(g, OP_global_get, effect_context);
             opIndex(g, OP_local_set, next_frame);
@@ -292,19 +300,33 @@ fn memoryOp(g: Generator&, code: u8, offset: u32) {
     uleb(g, 2);
     uleb(g, offset);
 }
-// Pushes a frame {operation, slot, environment, previous} and makes it the
-// effect context. `slot` and `environment` are locals.
-fn pushFrame(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32) {
+// Pushes a frame {operation, slot, environment, previous[, enc_slot, dec_slot]}
+// and makes it the effect context. `slot` and `environment` are locals.
+// Uses 24 bytes only when `std/sys_wire` is loaded (preserving 16-byte layout
+// for all non-sys programs).
+fn pushFrameWithBatch(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32) {
     let effect_context = g.runtime_().effect_context;
-    let frame = allocate(g, f, 16);
+    let has_batch = g.s.has_use_batch && g.s.sys_wire_unit != 0;
+    let frame = allocate(g, f, if has_batch { 24 } else { 16 });
     let sources: u32[4] = [0, slot, environment, previous];
     for index in 0..4 {
         opIndex(g, OP_local_get, frame);
         if index == 0 { i32Const(g, operation_id); } else { opIndex(g, OP_local_get, sources[index]); }
         memoryOp(g, OP_i32_store, (index * 4) as u32);
     }
+    if has_batch {
+        opIndex(g, OP_local_get, frame);
+        i32Const(g, enc_slot);
+        memoryOp(g, OP_i32_store, 16);
+        opIndex(g, OP_local_get, frame);
+        i32Const(g, dec_slot);
+        memoryOp(g, OP_i32_store, 20);
+    }
     opIndex(g, OP_local_get, frame);
     opIndex(g, OP_global_set, effect_context);
+}
+fn pushFrame(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32) {
+    pushFrameWithBatch(g, f, operation_id, slot, environment, previous, 0, 0);
 }
 // A local holding the table slot of a state cell accessor closure.
 fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, Error {

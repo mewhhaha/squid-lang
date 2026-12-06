@@ -110,7 +110,7 @@ fn scanNode(self_: Capture&, id: u32) {
             if n.tag == squid_check_core::Tag.scalar && n.c != 0 { let op = operator(n.op); if op.present { self_.member(0, op.value); } }
         },
         call => { self_.reference(m.call(id).target, id); self_.nodes(m.children(id)); },
-        block_, suite, product, record,
+        block_, suite, use_batch, product, record,
         array, array_op, storage => { self_.nodes(m.children(id)); },
         if_value, if_stmt, state_provider => { self_.node(n.c); self_.node(n.b); self_.node(n.a); },
         bind => { self_.scheme(m.binding(n.a).scheme); self_.node(n.b); },

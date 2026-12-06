@@ -117,9 +117,25 @@ func saxpy (a: F32) -> (xs: #[F32]) -> (ys: #[F32]): #[F32] =>
 // Deterministic multi-core parallel map & reduction (immutable captures only: *T, &[T], scalars)
 func sum_squares_par (xs: &[U32]): U32 =>
   return @par_reduce 0u32 (+) #[xs[i] * xs[i] | i <- 0u32 .. xs.length]
+
+// Deferred independent `use <~` batch: sibling bindings cannot depend on each other
+// and resolve together at the first demand barrier (multi-core for pure non-allocating
+// batches, concurrent `SSYS1` `OP_BATCH` for host `Sys` effects, deterministic fallback otherwise)
+func fib (n: U32): U32 =>
+  if n <= 1u32:
+    return n
+  return fib (n - 1u32) + fib (n - 2u32)
+
+func parallel_pair (x: U32): U32 =>
+  use a <~ fib x
+  use b <~ fib (x + 1u32)
+  return a + b
 ```
 
-## 6. Algebraic Effects
+## 6. Algebraic Effects & Deferred Independent Batches (`<~`)
+
+- Use `use x <- Effect.op arg` for sequential effectful steps.
+- Use `use x <~ expr` (or `use <~ expr`) to declare **independent** batch items that resolve together at the first demand barrier (first read of a pending `<~` binding, strict `use <-`, rebind, or control-flow boundary). Referencing a sibling `<~` binding in the same batch is rejected statically with `[DEPENDENT_LAZY_USE]`. Pure non-allocating batches dispatch across threads via `squid:par`; `Sys`-backed stdlib effects (`fs`, `net`, `time`, `env`, `io`, `rand`, `crypto`, `sys_wire`) fuse into one concurrent `SSYS1` `OP_BATCH` round-trip (including inside `do try:`); local/stateful handlers fall back to deterministic source order.
 
 ```squid
 type Clock is effect = { delta: Unit -> F32 }

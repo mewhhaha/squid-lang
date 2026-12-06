@@ -784,7 +784,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             if !want { return 0; }
             return nodeVertex(a, unit, id);
         },
-        suite => {
+        suite, use_batch => {
             for statement in m.children(id) { visit(a, g, unit, statement); }
             return 0;
         },
@@ -1439,7 +1439,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32) {
             comptime_if, if_value, if_stmt, state_provider => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
             comptime_meta => { if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); } },
             staging, scalar, associated, logical, type_same, apply, effect_provider, handle => { a.work.push(n.a); a.work.push(n.b); },
-            block_, suite, product, record, array, array_op, storage, contract_method => { for item in m.children(id) { a.work.push(item); } },
+            block_, suite, use_batch, product, record, array, array_op, storage, contract_method => { for item in m.children(id) { a.work.push(item); } },
             bind, construct => { a.work.push(n.b); },
             return_, result_associated, trace => { a.work.push(n.a); },
             pattern_bind => { a.work.push(n.b); a.work.push(n.c); collectPatternEdges(a, m, n.a); },

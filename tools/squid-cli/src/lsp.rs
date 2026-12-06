@@ -2133,9 +2133,9 @@ fn find_local_binding_info(
             continue;
         }
 
-        // `use <pat> <- <expr>`
+        // `use <pat> <- <expr>` or `use <pat> <~ <expr>`
         if let Some(rest) = trimmed.strip_prefix("use ")
-            && let Some(la_idx) = rest.find("<-")
+            && let Some(la_idx) = rest.find("<-").or_else(|| rest.find("<~"))
         {
             let lhs = &rest[..la_idx];
             let rhs = rest[la_idx + 2..].trim();

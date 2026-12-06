@@ -1,0 +1,8 @@
+// rejects: spent_value
+func consume (xs: own #[U32]): U32 => xs.length
+
+io main (): U32 =>
+  let buf = #[1u32, 2u32, 3u32]
+  use a <~ consume buf
+  use b <~ consume buf
+  return a + b

@@ -262,8 +262,8 @@ fn lex_line(line: &str) -> Vec<Token> {
         // Multi-char symbols (longest match first)
         let rem = &line[i..];
         let multi = [
-            "...", "..=", "..<", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=",
-            "<=", ">=", "<<", ">>", "**", "..",
+            "...", "..=", "..<", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "<~", "|>", "<|",
+            "==", "!=", "<=", ">=", "<<", ">>", "**", "..",
         ]
         .iter()
         .copied()
@@ -318,6 +318,7 @@ fn is_unary_context(prev: Option<&Token>) -> bool {
                 | "=>"
                 | "->"
                 | "<-"
+                | "<~"
                 | "|>"
                 | "<|"
                 | "<$>"
@@ -421,6 +422,7 @@ fn is_left_expr_boundary(tok: Option<&Token>, in_braces: bool) -> bool {
                 t.text.as_str(),
                 "=" | ":="
                     | "<-"
+                    | "<~"
                     | "=>"
                     | "return"
                     | "if"
@@ -763,7 +765,7 @@ fn find_expr_start(tokens: &[Token]) -> Option<usize> {
     }
 
     if matches!(first, "let" | "const" | "var" | "use") {
-        let eq = find_top(head + 1, &["=", ":=", "<-"])?;
+        let eq = find_top(head + 1, &["=", ":=", "<-", "<~"])?;
         return Some(eq + 1);
     }
 
@@ -964,6 +966,7 @@ fn remove_redundant_parens_pass(
                         ":" | "=>"
                             | "->"
                             | "<-"
+                            | "<~"
                             | "="
                             | ":="
                             | "where"
@@ -1016,7 +1019,7 @@ fn remove_redundant_parens_pass(
             let safe_left = prev.is_some_and(|p| {
                 matches!(
                     p.text.as_str(),
-                    "=" | ":=" | "<-" | "=>" | "return" | "[" | "," | ";"
+                    "=" | ":=" | "<-" | "<~" | "=>" | "return" | "[" | "," | ";"
                 )
             });
             let safe_right = is_right_expr_boundary(next, next_line_continues);
@@ -1118,6 +1121,7 @@ fn is_flat_boundary(tok: &Token, min_prec: u8, prev: Option<&Token>) -> bool {
         tok.text.as_str(),
         "=" | ":="
             | "<-"
+            | "<~"
             | "=>"
             | "->"
             | ":"
@@ -1527,6 +1531,7 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                             | "=>"
                             | "->"
                             | "<-"
+                            | "<~"
                             | ","
                             | "{"
                             | "func"

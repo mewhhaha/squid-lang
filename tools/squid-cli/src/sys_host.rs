@@ -21,6 +21,10 @@ use crate::wasm_abi::GuestError;
 pub const MAGIC: u32 = 0x5353_5953;
 pub const VERSION: u32 = 1;
 
+// Batch dispatch opcode
+pub const OP_BATCH: u32 = 0x0001;
+const MAX_BATCH_ITEMS: usize = 256;
+
 // Stdio opcodes
 pub const OP_STDIO_READ_STDIN: u32 = 0x0101;
 pub const OP_STDIO_WRITE_STDOUT: u32 = 0x0102;
@@ -131,7 +135,7 @@ struct EnvState {
 struct NetState {
     allowed_hosts: Vec<String>,
     next_handle: u32,
-    conns: BTreeMap<u32, TcpStream>,
+    conns: BTreeMap<u32, Arc<Mutex<TcpStream>>>,
 }
 
 struct SysState {
@@ -328,6 +332,63 @@ impl SysHost {
     }
 
     fn dispatch(&self, op: u32, payload: &[u8]) -> Result<Vec<u8>, (u32, String)> {
+        if op == OP_BATCH {
+            let mut r = WireReader::new(payload);
+            let count = r.read_u32()? as usize;
+            if count > MAX_BATCH_ITEMS {
+                return Err((
+                    ERR_INVALID_INPUT,
+                    format!("SSYS1 batch count {count} exceeds limit {MAX_BATCH_ITEMS}"),
+                ));
+            }
+            let mut items: Vec<(u32, Vec<u8>)> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let sub_op = r.read_u32()?;
+                if sub_op == OP_BATCH {
+                    return Err((ERR_INVALID_INPUT, "nested SSYS1 OP_BATCH is not allowed".into()));
+                }
+                let sub_payload = r.read_bytes()?.to_vec();
+                items.push((sub_op, sub_payload));
+            }
+            let results: Vec<Result<Vec<u8>, (u32, String)>> = if count <= 1 {
+                items
+                    .iter()
+                    .map(|(sub_op, sub_payload)| self.dispatch(*sub_op, sub_payload))
+                    .collect()
+            } else {
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = items
+                        .iter()
+                        .map(|(sub_op, sub_payload)| {
+                            let sub_op = *sub_op;
+                            scope.spawn(move || self.dispatch(sub_op, sub_payload))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| {
+                            h.join()
+                                .unwrap_or_else(|_| Err((ERR_OTHER, "batch worker panicked".into())))
+                        })
+                        .collect()
+                })
+            };
+            let mut out = Vec::new();
+            put_u32(&mut out, results.len() as u32);
+            for res in results {
+                match res {
+                    Ok(body) => {
+                        put_u32(&mut out, STATUS_OK);
+                        put_bytes(&mut out, &body);
+                    }
+                    Err((code, msg)) => {
+                        put_u32(&mut out, code);
+                        put_bytes(&mut out, msg.as_bytes());
+                    }
+                }
+            }
+            return Ok(out);
+        }
         let mut st = self.state.lock().unwrap();
         let mut r = WireReader::new(payload);
         match op {
@@ -375,6 +436,7 @@ impl SysHost {
             // --- Fs (strictly confined to fs_root) ---
             OP_FS_READ_FILE => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 if full.is_dir() {
@@ -387,6 +449,7 @@ impl SysHost {
             }
             OP_FS_WRITE_FILE => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let data = r.read_bytes()?;
                 let full = resolve_sandboxed(&root, &rel)?;
@@ -398,6 +461,7 @@ impl SysHost {
             }
             OP_FS_APPEND_FILE => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let data = r.read_bytes()?;
                 let full = resolve_sandboxed(&root, &rel)?;
@@ -414,6 +478,7 @@ impl SysHost {
             }
             OP_FS_EXISTS => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let exists = resolve_sandboxed(&root, &rel)
                     .map(|p| p.exists())
@@ -424,6 +489,7 @@ impl SysHost {
             }
             OP_FS_IS_FILE => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let is_f = resolve_sandboxed(&root, &rel)
                     .map(|p| p.is_file())
@@ -434,6 +500,7 @@ impl SysHost {
             }
             OP_FS_IS_DIR => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let is_d = resolve_sandboxed(&root, &rel)
                     .map(|p| p.is_dir())
@@ -444,6 +511,7 @@ impl SysHost {
             }
             OP_FS_LIST_DIR => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 if full.is_file() {
@@ -479,6 +547,7 @@ impl SysHost {
             }
             OP_FS_MKDIR => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 fs::create_dir(&full).map_err(map_io_err)?;
@@ -486,6 +555,7 @@ impl SysHost {
             }
             OP_FS_REMOVE_FILE => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 if full.is_dir() {
@@ -496,6 +566,7 @@ impl SysHost {
             }
             OP_FS_REMOVE_DIR => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 if full == root {
@@ -509,6 +580,7 @@ impl SysHost {
             }
             OP_FS_METADATA => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let rel = r.read_string()?;
                 let full = resolve_sandboxed(&root, &rel)?;
                 let meta = fs::metadata(&full).map_err(map_io_err)?;
@@ -528,6 +600,7 @@ impl SysHost {
             }
             OP_FS_RENAME => {
                 let root = require_fs_root(&st)?;
+                drop(st);
                 let src = r.read_string()?;
                 let dst = r.read_string()?;
                 let full_src = resolve_sandboxed(&root, &src)?;
@@ -641,7 +714,7 @@ impl SysHost {
 
             // --- Net ---
             OP_NET_TCP_CONNECT => {
-                let Some(net) = st.net.as_mut() else {
+                let Some(net) = st.net.as_ref() else {
                     return Err((ERR_PERMISSION_DENIED, "net capability not granted".into()));
                 };
                 let host = r.read_string()?;
@@ -652,43 +725,50 @@ impl SysHost {
                         format!("host `{host}` not in TCP allowlist"),
                     ));
                 }
+                drop(st);
                 let addr = format!("{host}:{port}");
                 let stream = TcpStream::connect(&addr).map_err(map_net_err)?;
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                let mut st = self.state.lock().unwrap();
+                let Some(net) = st.net.as_mut() else {
+                    return Err((ERR_PERMISSION_DENIED, "net capability not granted".into()));
+                };
                 let hid = net.next_handle;
                 net.next_handle = net.next_handle.wrapping_add(1).max(1);
-                net.conns.insert(hid, stream);
+                net.conns.insert(hid, Arc::new(Mutex::new(stream)));
                 let mut out = Vec::new();
                 put_u32(&mut out, hid);
                 Ok(out)
             }
             OP_NET_TCP_READ => {
-                let Some(net) = st.net.as_mut() else {
+                let Some(net) = st.net.as_ref() else {
                     return Err((ERR_PERMISSION_DENIED, "net capability not granted".into()));
                 };
                 let hid = r.read_u32()?;
                 let max_bytes = (r.read_u32()? as usize).min(1024 * 1024);
-                let Some(stream) = net.conns.get_mut(&hid) else {
+                let Some(stream) = net.conns.get(&hid).cloned() else {
                     return Err((ERR_CLOSED, "unknown or closed TCP handle".into()));
                 };
+                drop(st);
                 let mut buf = vec![0u8; max_bytes];
-                let n = stream.read(&mut buf).map_err(map_net_err)?;
+                let n = stream.lock().unwrap().read(&mut buf).map_err(map_net_err)?;
                 buf.truncate(n);
                 let mut out = Vec::new();
                 put_bytes(&mut out, &buf);
                 Ok(out)
             }
             OP_NET_TCP_WRITE => {
-                let Some(net) = st.net.as_mut() else {
+                let Some(net) = st.net.as_ref() else {
                     return Err((ERR_PERMISSION_DENIED, "net capability not granted".into()));
                 };
                 let hid = r.read_u32()?;
-                let data = r.read_bytes()?;
-                let Some(stream) = net.conns.get_mut(&hid) else {
+                let data = r.read_bytes()?.to_vec();
+                let Some(stream) = net.conns.get(&hid).cloned() else {
                     return Err((ERR_CLOSED, "unknown or closed TCP handle".into()));
                 };
-                let n = stream.write(data).map_err(map_net_err)?;
+                drop(st);
+                let n = stream.lock().unwrap().write(&data).map_err(map_net_err)?;
                 let mut out = Vec::new();
                 put_u32(&mut out, n as u32);
                 Ok(out)
@@ -743,6 +823,7 @@ impl SysHost {
                         "entropy capability not granted".into(),
                     ));
                 }
+                drop(st);
                 let mut buf = [0u8; 8];
                 fill_os_random(&mut buf)?;
                 let mut out = Vec::new();
@@ -756,6 +837,7 @@ impl SysHost {
                         "entropy capability not granted".into(),
                     ));
                 }
+                drop(st);
                 let count = (r.read_u32()? as usize).min(1024 * 1024);
                 let mut buf = vec![0u8; count];
                 fill_os_random(&mut buf)?;
@@ -769,6 +851,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let input = r.read_bytes()?;
                 let digest = host_sha256(input);
                 let mut out = Vec::new();
@@ -779,6 +862,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let key = r.read_bytes()?;
                 let msg = r.read_bytes()?;
                 let tag = host_hmac_sha256(key, msg);
@@ -790,6 +874,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let input = r.read_bytes()?;
                 let digest = host_blake3(input);
                 let mut out = Vec::new();
@@ -800,6 +885,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let salt = r.read_bytes()?;
                 let ikm = r.read_bytes()?;
                 let info = r.read_bytes()?;
@@ -815,6 +901,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let a = r.read_bytes()?;
                 let b = r.read_bytes()?;
                 let eq = host_ct_eq(a, b);
@@ -826,6 +913,7 @@ impl SysHost {
                 if !st.crypto {
                     return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
                 }
+                drop(st);
                 let count = (r.read_u32()? as usize).min(1024 * 1024);
                 let mut buf = vec![0u8; count];
                 fill_os_random(&mut buf)?;

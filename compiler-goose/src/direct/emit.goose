@@ -283,6 +283,43 @@ struct ParWorkerTask {
     cap_bindings_len: i64 = 0,
 }
 
+// Outlined heterogeneous pure worker queued for a `<~` `Tag.use_batch`.
+struct ParBatchTask {
+    unit: u32 = 0,
+    node_id: u32 = 0,
+    function: u32 = 0,
+    slot: u32 = 0,
+    env: Env = Env {},
+    items_start: i64 = 0,
+    items_len: i64 = 0,
+    host_ro_cap_mask: u32 = 0,
+    guest_view_cap_mask: u32 = 0,
+    captures: Tys = Tys {},
+    cap_bindings_start: i64 = 0,
+    cap_bindings_len: i64 = 0,
+    res_tys: Tys = Tys {},
+    res_offs_start: i64 = 0,
+}
+
+// Outlined split encoder/decoder for a `with_sys`-style effect handler arm
+// (`prefix -> sys_wire.call / Sys.call -> suffix`) enabling concurrent `OP_BATCH`.
+struct SysSplitTask {
+    unit: u32 = 0,
+    closure_node: u32 = 0,
+    block_node: u32 = 0,
+    call_index: u32 = 0,
+    is_sys_wire_call: bool = false,
+    is_encoder: bool = false,
+    function: u32 = 0,
+    slot: u32 = 0,
+    env: Env = Env {},
+    param_ty: Ty = 0,
+    result_ty: Ty = 0,
+    resp_binding: u32 = 0,
+    resp_ty: Ty = 0,
+    captures: Tys = Tys {},
+}
+
 root struct State {
     instances: Instance[>..] = [],
     // Hash of a key to its newest index node (id + 1).
@@ -325,6 +362,21 @@ root struct State {
     exported_par_table: bool = false,
     par_workers: ParWorkerTask[>..] = [],
     par_cap_bindings: u32[>..] = [],
+    par_batch_workers: ParBatchTask[>..] = [],
+    par_batch_nodes: u32[>..] = [],
+    par_batch_res_offs: u32[>..] = [],
+    sys_split_workers: SysSplitTask[>..] = [],
+    // Discovered `std/sys_wire` bindings for automatic `SSYS1` `OP_BATCH` dispatch.
+    has_use_batch: bool = false,
+    sys_wire_unit: u32 = 0,
+    sys_call_decl: u32 = 0,
+    sys_call_op_id: u32 = 0xffffffff,
+    sys_wire_call_binding: u32 = 0,
+    sys_wire_pack_request: u32 = 0,
+    sys_wire_unpack_response_pkt: u32 = 0,
+    sys_wire_pack_batch_packets: u32 = 0,
+    sys_wire_unpack_batch_packets: u32 = 0,
+    sys_split_cache: U64Map = U64Map {},
     // Pool instance globals: (slot, generation, state) stored in `pool_words`
     // at Instance.pool_offset; `pool_order` lists instances for direct.goose.
     pool_words: u32[>..] = [],
@@ -518,6 +570,7 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     if idx < s.proj_field_base.len { s.proj_field_base[idx] = 0xffffffff; }
     s.dispatch_cache.clear();
     s.ls_ready = false;
+    s.sys_split_cache.clear();
 }
 
 fn resetAllCaches(s: State&) {
@@ -529,6 +582,7 @@ fn resetAllCaches(s: State&) {
     for i in 0..s.proj_field_base.len { s.proj_field_base[i] = 0xffffffff; }
     s.dispatch_cache.clear();
     s.ls_ready = false;
+    s.sys_split_cache.clear();
 }
 
 // `units` is the caller's slice. Emitter code reads modules as
@@ -2463,6 +2517,8 @@ struct SharedSnapshot {
     worker_specs_len: i64 = 0,
     call_specs_len: i64 = 0,
     par_workers_len: i64 = 0,
+    par_batch_workers_len: i64 = 0,
+    sys_split_workers_len: i64 = 0,
 }
 
 fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
@@ -2491,6 +2547,8 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         worker_specs_len: g.s.worker_specs.len,
         call_specs_len: g.s.call_specs.len,
         par_workers_len: g.s.par_workers.len,
+        par_batch_workers_len: g.s.par_batch_workers.len,
+        sys_split_workers_len: g.s.sys_split_workers.len,
     };
 }
 
@@ -2518,7 +2576,9 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.reloc_staged == b.reloc_staged &&
         a.worker_specs_len == b.worker_specs_len &&
         a.call_specs_len == b.call_specs_len &&
-        a.par_workers_len == b.par_workers_len;
+        a.par_workers_len == b.par_workers_len &&
+        a.par_batch_workers_len == b.par_batch_workers_len &&
+        a.sys_split_workers_len == b.sys_split_workers_len;
 }
 
 fn allKindFromCode(code: u8) -> InstanceKind, bool {
@@ -3524,11 +3584,27 @@ fn emitAll(g: Generator&) -> Error {
     var failed_waves: i64 = 0;
     var result_err = squid_direct_types::Error.none;
     var next_par: i64 = 0;
-    while next < g.s.queue.len || next_par < g.s.par_workers.len {
+    var next_par_batch: i64 = 0;
+    var next_sys_split: i64 = 0;
+    while next < g.s.queue.len || next_par < g.s.par_workers.len || next_par_batch < g.s.par_batch_workers.len || next_sys_split < g.s.sys_split_workers.len {
         if next >= g.s.queue.len {
-            let pid = next_par;
-            next_par += 1;
-            let error = squid_direct_function::emitParWorker(g, pid);
+            if next_par < g.s.par_workers.len {
+                let pid = next_par;
+                next_par += 1;
+                let error = squid_direct_function::emitParWorker(g, pid);
+                if error != squid_direct_types::Error.none { result_err = error; break; }
+                continue;
+            }
+            if next_par_batch < g.s.par_batch_workers.len {
+                let bid = next_par_batch;
+                next_par_batch += 1;
+                let error = squid_direct_function::emitParBatchWorker(g, bid);
+                if error != squid_direct_types::Error.none { result_err = error; break; }
+                continue;
+            }
+            let sid = next_sys_split;
+            next_sys_split += 1;
+            let error = squid_direct_function::emitSysSplitWorker(g, sid);
             if error != squid_direct_types::Error.none { result_err = error; break; }
             continue;
         }
