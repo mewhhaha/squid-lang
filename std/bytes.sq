@@ -2027,37 +2027,30 @@ pub func fold_u32_lines (input: &[U8])
     if n == 0:
       return $Just state
     let offset = 0u32
-    if n >= 32 and input[3] == 10u8:
+    if n >= 16 and input[3] == 10u8:
       let sub_mask = (0x0a30_3030_0a30_3030u64, 0x0a30_3030_0a30_3030u64)
       let upper = (0x0009_0909_0009_0909u64, 0x0009_0909_0009_0909u64)
       let shuf_d01 = (0xff0c_ff08_ff04_ff00u64, 0xff0d_ff09_ff05_ff01u64)
       let shuf_d2 = (0xff0e_ff0a_ff06_ff02u64, 0xffff_ffff_ffff_ffffu64)
       let weights = (0x0064_0064_0064_0064u64, 0x000a_000a_000a_000au64)
-      let pair_count = n >> 5
+      let block_count = n >> 4
       let failed_fast = false
-      for pair in 0..pair_count:
-        let off = pair << 5
+      for block in 0..block_count:
+        let off = block << 4
         let d0 = simd.u8_sub (simd.load_u8x16 off input) sub_mask
-        let d1 = simd.u8_sub (simd.load_u8x16 (off + 16) input) sub_mask
-        if simd.u64_any_true (simd.u64_or (simd.u8_gt d0 upper) (simd.u8_gt d1 upper)):
+        if simd.u64_any_true (simd.u8_gt d0 upper):
           offset := off
           failed_fast := true
           break
         let s0 = simd.i16_add (simd.i16_mul (simd.u8_swizzle d0 shuf_d01) weights) (simd.u8_swizzle d0 shuf_d2)
         let (p0, _) = simd.i16_add s0 (simd.u64_shuffle (1, 0) s0 s0)
-        let s1 = simd.i16_add (simd.i16_mul (simd.u8_swizzle d1 shuf_d01) weights) (simd.u8_swizzle d1 shuf_d2)
-        let (p1, _) = simd.i16_add s1 (simd.u64_shuffle (1, 0) s1 s1)
-        use n0 <- step state (p0.to_u32 & 0xffff)
-        use n1 <- step n0 ((p0 >> 16u64).to_u32 & 0xffff)
-        use n2 <- step n1 ((p0 >> 32u64).to_u32 & 0xffff)
-        use n3 <- step n2 ((p0 >> 48u64).to_u32 & 0xffff)
-        use n4 <- step n3 (p1.to_u32 & 0xffff)
-        use n5 <- step n4 ((p1 >> 16u64).to_u32 & 0xffff)
-        use n6 <- step n5 ((p1 >> 32u64).to_u32 & 0xffff)
-        use n7 <- step n6 ((p1 >> 48u64).to_u32 & 0xffff)
-        state := n7
+        let packed = p0
+        for _ in 0..4:
+          use next <- step state (packed.to_u32 & 0xffff)
+          state := next
+          packed := self >> 16u64
       if not failed_fast:
-        offset := pair_count << 5
+        offset := block_count << 4
     for line in lines (input.slice_clamped offset n):
       let $Just v = parse_u32_view line else:
         return $Nothing

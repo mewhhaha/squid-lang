@@ -805,6 +805,21 @@ pub func u32_get (key: U32) -> (map: U32Map): Maybe U32 =>
     if @u32.eq found 0:
       return $Nothing
 
+@[cold]
+func u32_grow (keys: #[U32]) -> (values: #[U32]) -> (mask: U32): (#[U32], #[U32], U32) =>
+  let cap = (mask + 1) * 2
+  let z: U32 = 0
+  let dst_keys = @array.fill cap z
+  let dst_values = @array.fill cap z
+  let next_mask = cap - 1
+  for i in 0..keys.length:
+    let k = keys[i]
+    if k != 0:
+      let slot = u32_slot dst_keys next_mask k
+      dst_keys[slot] := k
+      dst_values[slot] := values[i]
+  return (dst_keys, dst_values, next_mask)
+
 /// The flat U32 equivalent of `upsert`, including the zero key.
 @[inline]
 pub func u32_upsert (key: U32) -> (initial: U32) -> (update: U32 -> U32) -> (map: own U32Map): U32Map =>
@@ -817,19 +832,10 @@ pub func u32_upsert (key: U32) -> (initial: U32) -> (update: U32 -> U32) -> (map
   let present = keys[idx] != 0
   if not present:
     if count >= max_entries (mask + 1):
-      let cap = (mask + 1) * 2
-      let z: U32 = 0
-      let dst_keys = @array.fill cap z
-      let dst_values = @array.fill cap z
-      mask := cap - 1
-      for i in 0..keys.length:
-        let k = keys[i]
-        if k != 0:
-          let slot = u32_slot dst_keys mask k
-          dst_keys[slot] := k
-          dst_values[slot] := values[i]
+      let (dst_keys, dst_values, next_mask) = u32_grow keys values mask
       keys := dst_keys
       values := dst_values
+      mask := next_mask
       idx := u32_slot keys mask key
     keys[idx] := key
     count := self + 1
@@ -851,19 +857,10 @@ pub func u32_insert_new (key: U32) -> (value: U32) -> (map: own U32Map): (U32Map
   if keys[idx] != 0:
     return ($U32Map { keys, values, zero, has_zero, count, mask }, false)
   if count >= max_entries (mask + 1):
-    let cap = (mask + 1) * 2
-    let z: U32 = 0
-    let dst_keys = @array.fill cap z
-    let dst_values = @array.fill cap z
-    mask := cap - 1
-    for i in 0..keys.length:
-      let k = keys[i]
-      if k != 0:
-        let slot = u32_slot dst_keys mask k
-        dst_keys[slot] := k
-        dst_values[slot] := values[i]
+    let (dst_keys, dst_values, next_mask) = u32_grow keys values mask
     keys := dst_keys
     values := dst_values
+    mask := next_mask
     idx := u32_slot keys mask key
   keys[idx] := key
   values[idx] := value
@@ -1009,6 +1006,22 @@ pub func u64_get (key: U64) -> (map: U64Map): Maybe U64 =>
   let idx = u64_slot keys mask key
   return if @u64.eq keys[idx] key then $Just values[idx] else $Nothing
 
+@[cold]
+func u64_grow (keys: #[U64]) -> (values: #[U64]) -> (mask: U32): (#[U64], #[U64], U32) =>
+  let cap = (mask + 1) * 2
+  let z: U64 = 0
+  let dst_keys = @array.fill cap z
+  let dst_values = @array.fill cap z
+  let next_mask = cap - 1
+  for i in 0..keys.length:
+    let k = keys[i]
+    if k != 0:
+      let slot = u64_slot dst_keys next_mask k
+      let (dk, dv) = u64_place slot next_mask k values[i] dst_keys dst_values
+      dst_keys := dk
+      dst_values := dv
+  return (dst_keys, dst_values, next_mask)
+
 @[inline]
 pub func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map: own U64Map): U64Map =>
   let $U64Map { keys, values, zero, has_zero, count, mask } = map
@@ -1018,20 +1031,10 @@ pub func u64_upsert (key: U64) -> (initial: U64) -> (update: U64 -> U64) -> (map
   let idx = u64_slot keys mask key
   if @u64.ne keys[idx] key:
     if count >= max_entries (mask + 1):
-      let cap = (mask + 1) * 2
-      let z: U64 = 0
-      let dst_keys = @array.fill cap z
-      let dst_values = @array.fill cap z
-      mask := cap - 1
-      for i in 0..keys.length:
-        let k = keys[i]
-        if k != 0:
-          let slot = u64_slot dst_keys mask k
-          let (dk, dv) = u64_place slot mask k values[i] dst_keys dst_values
-          dst_keys := dk
-          dst_values := dv
+      let (dst_keys, dst_values, next_mask) = u64_grow keys values mask
       keys := dst_keys
       values := dst_values
+      mask := next_mask
       idx := u64_slot keys mask key
     let (ks, vs) = u64_place idx mask key initial keys values
     keys := ks
@@ -1056,20 +1059,10 @@ pub func u64_insert_new (key: U64) -> (value: U64) -> (map: own U64Map): (U64Map
   if @u64.eq keys[idx] key:
     return ($U64Map { keys, values, zero, has_zero, count, mask }, false)
   if count >= max_entries (mask + 1):
-    let cap = (mask + 1) * 2
-    let z: U64 = 0
-    let dst_keys = @array.fill cap z
-    let dst_values = @array.fill cap z
-    mask := cap - 1
-    for i in 0..keys.length:
-      let k = keys[i]
-      if k != 0:
-        let slot = u64_slot dst_keys mask k
-        let (dk, dv) = u64_place slot mask k values[i] dst_keys dst_values
-        dst_keys := dk
-        dst_values := dv
+    let (dst_keys, dst_values, next_mask) = u64_grow keys values mask
     keys := dst_keys
     values := dst_values
+    mask := next_mask
     idx := u64_slot keys mask key
   let (ks, vs) = u64_place idx mask key value keys values
   return ($U64Map { keys: ks, values: vs, zero, has_zero, count: count + 1, mask }, true)

@@ -2972,6 +2972,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let inline_hint = tm.binding(target.binding).capability_parameters.inline_hint;
         let is_force_inline = inline_hint == squid_parse_ast::compiler_hint_inline;
         let is_cold = inline_hint == squid_parse_ast::compiler_hint_cold;
+        var caller_is_cold = false;
+        let caller_key = g.s.instances[f.instance_id].key;
+        if caller_key.kind == squid_direct_emit::InstanceKind.named && g.hasUnit(caller_key.unit) {
+            caller_is_cold = g.units[caller_key.unit - 1].binding(caller_key.id).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold;
+        }
         if !is_cold && !self_tco_target && !is_scc_peer && f.forward_depth < 8 && evidence_context == 0 {
             f.forward_depth += 1;
             let forwarded, was_forwarded, error = forward(g, f, tm, body, direct, callee, after, id, elide_nan);
@@ -2981,11 +2986,12 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             value = forwarded;
             has_value = was_forwarded;
         }
-        let max_inline_depth: u32 = if is_force_inline { 20 } else { 3 };
+        let effective_force_inline = is_force_inline && !caller_is_cold;
+        let max_inline_depth: u32 = if effective_force_inline { 20 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, is_force_inline, evidence_context);
+            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, effective_force_inline, evidence_context);
             f.pending_flat_sum_node = 0;
             f.pending_dest_node = 0;
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
