@@ -2056,6 +2056,11 @@
           "v128_bitcast",
           82,
           "v128_bitcast"
+        ],
+        [
+          "crypto_barrier",
+          83,
+          "crypto_barrier"
         ]
       ]
     },

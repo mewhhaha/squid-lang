@@ -4783,6 +4783,55 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             }
             return Value { fact: none, exits: value.exits, .. };
         }
+        if operation == squid_check_storage_ops::Op.zeroize {
+            // `@crypto.zeroize x`: linearly consumes a uniquely owned array, wipes its
+            // allocated buffer with an optimization barrier, and marks `x` spent.
+            let child = children[0];
+            let input_ty = unwrapUsage(m, m.typeOf(child));
+            var named: u32 = 0;
+            if m.node(child).tag == squid_check_core::Tag.reference {
+                let target = m.reference(child);
+                if (target.unit == 0 || target.unit == m.unit) && local(self_, target.binding) { named = target.binding; }
+            }
+            var part = Place { .. };
+            if named == 0 {
+                let target, found = place(self_, m, child);
+                if found && target.len != 0 && local(self_, target.binding) { part = target; }
+            }
+            var was_spent = named != 0 && self_.facts[named] == spent;
+            if part.len != 0 && partFact(self_, self_.facts[part.binding], part.fields[..part.len]) == spent { was_spent = true; }
+            let value = visit(self_, m, child);
+            if was_spent { return Value { fact: none, exits: value.exits, .. }; }
+            var accepted = false;
+            var loop_id: u32 = 0;
+            if self_.loops.len != 0 { loop_id = self_.loops[self_.loops.len - 1].id; }
+            if !squid_check_storage_types::isShared(m.types, input_ty) && !lends(self_, m, input_ty) {
+                if value.origin == 0 {
+                    accepted = ownedAs(self_, m, value.fact, input_ty, 0);
+                } else if named != 0 {
+                    accepted = self_.born[named] == loop_id && ownedAs(self_, m, self_.facts[named], input_ty, 0);
+                } else if part.len != 0 && value.origin == part.binding {
+                    let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
+                    accepted = self_.born[part.binding] == loop_id && fact != spent && ownedAs(self_, m, fact, input_ty, 0);
+                }
+            }
+            if !accepted && !self_.dry {
+                var subject: u32 = value.origin;
+                if named != 0 { subject = named; } else if part.len != 0 { subject = part.binding; }
+                rejectSubject(self_, m, child, squid_check_core::Code.own_argument, subject);
+            }
+            if accepted && named != 0 {
+                set(self_, named, spent);
+                if self_.collect_origins { self_.killer[named] = id; }
+            } else if accepted && part.len != 0 && value.origin == part.binding {
+                let given = replace(self_, self_.facts[part.binding], part.fields[..part.len], spent);
+                set(self_, part.binding, given);
+                if self_.collect_origins { self_.killer[part.binding] = child; }
+            } else {
+                escape(self_, value);
+            }
+            return Value { fact: none, exits: value.exits, .. };
+        }
     }
     // References, views and links alias the storage they name.
     let exits = visitChildren(self_, m, id);

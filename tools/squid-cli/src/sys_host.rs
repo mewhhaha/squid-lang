@@ -66,6 +66,14 @@ pub const OP_NET_HTTP_REQUEST: u32 = 0x0505;
 pub const OP_ENTROPY_U64: u32 = 0x0601;
 pub const OP_ENTROPY_BYTES: u32 = 0x0602;
 
+// Crypto opcodes
+pub const OP_CRYPTO_SHA256: u32 = 0x0701;
+pub const OP_CRYPTO_HMAC_SHA256: u32 = 0x0702;
+pub const OP_CRYPTO_BLAKE3: u32 = 0x0703;
+pub const OP_CRYPTO_HKDF_SHA256: u32 = 0x0704;
+pub const OP_CRYPTO_CT_EQ: u32 = 0x0705;
+pub const OP_CRYPTO_RANDOM_BYTES: u32 = 0x0706;
+
 // Status codes
 pub const STATUS_OK: u32 = 0;
 pub const ERR_NOT_FOUND: u32 = 1;
@@ -132,6 +140,7 @@ struct SysState {
     clock_start: Option<Instant>,
     env: Option<EnvState>,
     os_entropy: bool,
+    crypto: bool,
     net: Option<NetState>,
     http_handler: Option<HttpCallback>,
 }
@@ -151,6 +160,7 @@ impl SysHost {
                 clock_start: None,
                 env: None,
                 os_entropy: false,
+                crypto: false,
                 net: None,
                 http_handler: None,
             }),
@@ -200,6 +210,13 @@ impl SysHost {
     /// Enable OS cryptographic entropy capability (`/dev/urandom` on Unix).
     pub fn with_os_entropy(self) -> Self {
         self.state.lock().unwrap().os_entropy = true;
+        self
+    }
+
+    /// Enable host-delegated cryptographic capability (SHA-256, HMAC-SHA256,
+    /// BLAKE3, HKDF-SHA256, black-box constant-time equality, and OS CSPRNG).
+    pub fn with_crypto(self) -> Self {
+        self.state.lock().unwrap().crypto = true;
         self
     }
 
@@ -747,6 +764,77 @@ impl SysHost {
                 Ok(out)
             }
 
+            // --- Crypto ---
+            OP_CRYPTO_SHA256 => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let input = r.read_bytes()?;
+                let digest = host_sha256(input);
+                let mut out = Vec::new();
+                put_bytes(&mut out, &digest);
+                Ok(out)
+            }
+            OP_CRYPTO_HMAC_SHA256 => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let key = r.read_bytes()?;
+                let msg = r.read_bytes()?;
+                let tag = host_hmac_sha256(key, msg);
+                let mut out = Vec::new();
+                put_bytes(&mut out, &tag);
+                Ok(out)
+            }
+            OP_CRYPTO_BLAKE3 => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let input = r.read_bytes()?;
+                let digest = host_blake3(input);
+                let mut out = Vec::new();
+                put_bytes(&mut out, &digest);
+                Ok(out)
+            }
+            OP_CRYPTO_HKDF_SHA256 => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let salt = r.read_bytes()?;
+                let ikm = r.read_bytes()?;
+                let info = r.read_bytes()?;
+                let len = r.read_u32()? as usize;
+                let Some(okm) = host_hkdf_sha256(salt, ikm, info, len) else {
+                    return Err((ERR_INVALID_INPUT, "hkdf output length exceeds 8160".into()));
+                };
+                let mut out = Vec::new();
+                put_bytes(&mut out, &okm);
+                Ok(out)
+            }
+            OP_CRYPTO_CT_EQ => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let a = r.read_bytes()?;
+                let b = r.read_bytes()?;
+                let eq = host_ct_eq(a, b);
+                let mut out = Vec::new();
+                put_u32(&mut out, u32::from(eq));
+                Ok(out)
+            }
+            OP_CRYPTO_RANDOM_BYTES => {
+                if !st.crypto {
+                    return Err((ERR_PERMISSION_DENIED, "crypto capability not granted".into()));
+                }
+                let count = (r.read_u32()? as usize).min(1024 * 1024);
+                let mut buf = vec![0u8; count];
+                fill_os_random(&mut buf)?;
+                let mut out = Vec::new();
+                put_bytes(&mut out, &buf);
+                zeroize_bytes(&mut buf);
+                Ok(out)
+            }
+
             _ => Err((ERR_UNSUPPORTED, format!("unknown SSYS1 opcode 0x{op:04x}"))),
         }
     }
@@ -954,4 +1042,300 @@ impl<'a> WireReader<'a> {
         String::from_utf8(raw.to_vec())
             .map_err(|_| (ERR_INVALID_INPUT, "invalid UTF-8 string".into()))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Native host cryptographic primitives (#![forbid(unsafe_code)], zero deps)
+// ---------------------------------------------------------------------------
+
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        *b = std::hint::black_box(0u8);
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    std::hint::black_box(buf);
+}
+
+fn zeroize_u32s(buf: &mut [u32]) {
+    for w in buf.iter_mut() {
+        *w = std::hint::black_box(0u32);
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    std::hint::black_box(buf);
+}
+
+fn host_ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff = std::hint::black_box(diff | (std::hint::black_box(x) ^ std::hint::black_box(y)));
+    }
+    std::hint::black_box(diff) == 0
+}
+
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+fn sha256_compress(h: &mut [u32; 8], block: &[u8]) {
+    let mut w = [0u32; 64];
+    for i in 0..16 {
+        let o = i * 4;
+        w[i] = u32::from_be_bytes([block[o], block[o + 1], block[o + 2], block[o + 3]]);
+    }
+    for i in 16..64 {
+        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let t1 = hh
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(SHA256_K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = s0.wrapping_add(maj);
+        hh = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+    }
+    zeroize_u32s(&mut w);
+    h[0] = h[0].wrapping_add(a);
+    h[1] = h[1].wrapping_add(b);
+    h[2] = h[2].wrapping_add(c);
+    h[3] = h[3].wrapping_add(d);
+    h[4] = h[4].wrapping_add(e);
+    h[5] = h[5].wrapping_add(f);
+    h[6] = h[6].wrapping_add(g);
+    h[7] = h[7].wrapping_add(hh);
+}
+
+fn host_sha256(input: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let full = input.len() / 64;
+    for blk in 0..full {
+        sha256_compress(&mut h, &input[blk * 64..(blk + 1) * 64]);
+    }
+    let rem = &input[full * 64..];
+    let mut tail = [0u8; 128];
+    tail[..rem.len()].copy_from_slice(rem);
+    tail[rem.len()] = 0x80;
+    let total_tail = if rem.len() < 56 { 64 } else { 128 };
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    tail[total_tail - 8..total_tail].copy_from_slice(&bit_len.to_be_bytes());
+    sha256_compress(&mut h, &tail[..64]);
+    if total_tail == 128 {
+        sha256_compress(&mut h, &tail[64..128]);
+    }
+    zeroize_bytes(&mut tail);
+    let mut out = [0u8; 32];
+    for (i, &w) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_be_bytes());
+    }
+    zeroize_u32s(&mut h);
+    out
+}
+
+fn host_hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let mut hashed = host_sha256(key);
+        k_block[..32].copy_from_slice(&hashed);
+        zeroize_bytes(&mut hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Vec::with_capacity(64 + msg.len());
+    for &b in &k_block {
+        inner.push(b ^ 0x36);
+    }
+    inner.extend_from_slice(msg);
+    let mut inner_hash = host_sha256(&inner);
+    zeroize_bytes(&mut inner);
+    let mut outer = [0u8; 96];
+    for i in 0..64 {
+        outer[i] = k_block[i] ^ 0x5c;
+    }
+    zeroize_bytes(&mut k_block);
+    outer[64..96].copy_from_slice(&inner_hash);
+    zeroize_bytes(&mut inner_hash);
+    let tag = host_sha256(&outer);
+    zeroize_bytes(&mut outer);
+    tag
+}
+
+fn host_hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>> {
+    if len > 255 * 32 {
+        return None;
+    }
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let mut prk = if salt.is_empty() {
+        host_hmac_sha256(&[0u8; 32], ikm)
+    } else {
+        host_hmac_sha256(salt, ikm)
+    };
+    let n_blocks = len.div_ceil(32);
+    let mut okm = Vec::with_capacity(len);
+    let mut prev: Vec<u8> = Vec::new();
+    for counter in 1..=n_blocks {
+        let mut msg = Vec::with_capacity(prev.len() + info.len() + 1);
+        msg.extend_from_slice(&prev);
+        msg.extend_from_slice(info);
+        msg.push(counter as u8);
+        let t = host_hmac_sha256(&prk, &msg);
+        zeroize_bytes(&mut msg);
+        let take = (len - okm.len()).min(32);
+        okm.extend_from_slice(&t[..take]);
+        zeroize_bytes(&mut prev);
+        prev = t.to_vec();
+    }
+    zeroize_bytes(&mut prev);
+    zeroize_bytes(&mut prk);
+    Some(okm)
+}
+
+const B3_IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+const B3_PERM: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+
+fn b3_g(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32) {
+    s[a] = s[a].wrapping_add(s[b]).wrapping_add(mx);
+    s[d] = (s[d] ^ s[a]).rotate_right(16);
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] = (s[b] ^ s[c]).rotate_right(12);
+    s[a] = s[a].wrapping_add(s[b]).wrapping_add(my);
+    s[d] = (s[d] ^ s[a]).rotate_right(8);
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] = (s[b] ^ s[c]).rotate_right(7);
+}
+
+fn b3_compress(cv: &[u32; 8], m_in: &[u32; 16], counter: u64, block_len: u32, flags: u32) -> [u32; 8] {
+    let mut s = [
+        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7], B3_IV[0], B3_IV[1], B3_IV[2],
+        B3_IV[3], counter as u32, (counter >> 32) as u32, block_len, flags,
+    ];
+    let mut m = *m_in;
+    for r in 0..7 {
+        b3_g(&mut s, 0, 4, 8, 12, m[0], m[1]);
+        b3_g(&mut s, 1, 5, 9, 13, m[2], m[3]);
+        b3_g(&mut s, 2, 6, 10, 14, m[4], m[5]);
+        b3_g(&mut s, 3, 7, 11, 15, m[6], m[7]);
+        b3_g(&mut s, 0, 5, 10, 15, m[8], m[9]);
+        b3_g(&mut s, 1, 6, 11, 12, m[10], m[11]);
+        b3_g(&mut s, 2, 7, 8, 13, m[12], m[13]);
+        b3_g(&mut s, 3, 4, 9, 14, m[14], m[15]);
+        if r < 6 {
+            let mut next = [0u32; 16];
+            for i in 0..16 {
+                next[i] = m[B3_PERM[i]];
+            }
+            m = next;
+        }
+    }
+    zeroize_u32s(&mut m);
+    let mut out = [0u32; 8];
+    for i in 0..8 {
+        out[i] = s[i] ^ s[i + 8];
+    }
+    zeroize_u32s(&mut s);
+    out
+}
+
+fn b3_chunk_cv(chunk: &[u8], chunk_idx: u64, is_root: bool) -> [u32; 8] {
+    let mut cv = B3_IV;
+    if chunk.is_empty() {
+        let flags = 1 | 2 | if is_root { 8 } else { 0 };
+        return b3_compress(&cv, &[0u32; 16], chunk_idx, 0, flags);
+    }
+    let blocks = chunk.len().div_ceil(64);
+    for b in 0..blocks {
+        let start = b * 64;
+        let slice = &chunk[start..(start + 64).min(chunk.len())];
+        let mut buf = [0u8; 64];
+        buf[..slice.len()].copy_from_slice(slice);
+        let mut m = [0u32; 16];
+        for i in 0..16 {
+            m[i] = u32::from_le_bytes(buf[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        zeroize_bytes(&mut buf);
+        let flags = (if b == 0 { 1 } else { 0 })
+            | (if b + 1 == blocks { 2 } else { 0 })
+            | (if is_root && b + 1 == blocks { 8 } else { 0 });
+        cv = b3_compress(&cv, &m, chunk_idx, slice.len() as u32, flags);
+        zeroize_u32s(&mut m);
+    }
+    cv
+}
+
+fn host_blake3(input: &[u8]) -> [u8; 32] {
+    let mut root_cv = if input.len() <= 1024 {
+        b3_chunk_cv(input, 0, true)
+    } else {
+        let mut stack: Vec<[u32; 8]> = Vec::new();
+        let total_chunks = input.len().div_ceil(1024);
+        let mut final_cv = [0u32; 8];
+        for c in 0..total_chunks {
+            let start = c * 1024;
+            let chunk = &input[start..(start + 1024).min(input.len())];
+            let mut cur = b3_chunk_cv(chunk, c as u64, false);
+            if c + 1 < total_chunks {
+                let mut total = c + 1;
+                while (total & 1) == 0 && !stack.is_empty() {
+                    let left = stack.pop().unwrap();
+                    let mut m = [0u32; 16];
+                    m[..8].copy_from_slice(&left);
+                    m[8..16].copy_from_slice(&cur);
+                    cur = b3_compress(&B3_IV, &m, 0, 64, 4);
+                    zeroize_u32s(&mut m);
+                    total >>= 1;
+                }
+                stack.push(cur);
+            } else {
+                while let Some(left) = stack.pop() {
+                    let mut m = [0u32; 16];
+                    m[..8].copy_from_slice(&left);
+                    m[8..16].copy_from_slice(&cur);
+                    let flags = 4 | if stack.is_empty() { 8 } else { 0 };
+                    cur = b3_compress(&B3_IV, &m, 0, 64, flags);
+                    zeroize_u32s(&mut m);
+                }
+                final_cv = cur;
+            }
+        }
+        final_cv
+    };
+    let mut out = [0u8; 32];
+    for (i, &w) in root_cv.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    zeroize_u32s(&mut root_cv);
+    out
 }

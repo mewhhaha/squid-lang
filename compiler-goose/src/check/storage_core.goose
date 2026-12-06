@@ -341,6 +341,10 @@ fn contract(m: const squid_check_core::Module&, id: squid_check_core::Id) -> Con
                 same(result, input, out.value.element);
             }
         },
+        zeroize => {
+            if m.types.node(input).tag != squid_check_types::Tag.array { return Contract {..}, squid_error::Error.invalid_artifact; }
+            same(result, squid_check_types::unit, n.ty);
+        },
         copy => {
             if kind.present && squid_check_storage_types::isView(kind.value.kind) { return Contract {..}, squid_error::Error.invalid_artifact; }
             let expected = squid_check_storage_types::unwrapShared(m.types, input);

@@ -1,22 +1,180 @@
-//! Pure-Squid checksums and cryptographic primitives:
-//! CRC-32 (IEEE), Adler-32, FNV-1a 64-bit, SHA-256 (FIPS 180-4),
-//! HMAC-SHA256 (RFC 2104), BLAKE3, and constant-time equality.
+//! Cryptographic primitives, hardened constant-time operations, non-eliminable
+//! secret zeroization, and the capability-scoped `Crypto` host effect.
+//!
+//! ## Included algorithms
+//! - Constant-time primitives backed by `@crypto.barrier_{u8,u32,u64}`:
+//!   `ct_barrier_*`, `ct_is_zero_u32`, `ct_mask_u32`, `ct_eq_*`, `ct_lt_u32`,
+//!   `ct_select_*`, `constant_time_eq`, `hmac_sha256_verify`.
+//! - Guaranteed secret-buffer wiping backed by `@crypto.zeroize` (`zeroize_bytes`,
+//!   `zeroize_u32`, `zeroize_u64`, and the opaque linear `SecretBytes` wrapper).
+//! - Cryptographic hashes & KDFs: SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104),
+//!   HKDF-SHA256 (RFC 5869), and BLAKE3 (unkeyed, keyed, and `derive_key`).
+//! - Non-cryptographic checksums: CRC-32 (IEEE), Adler-32 (RFC 1950), FNV-1a 64-bit.
+//! - Host-delegated `Crypto` effect (`with_pure`, `with_sys`, `with_host`) over `SSYS1`.
+//!
+//! ## Security & threat-model notes
+//! 1. **Optimization barriers & zeroization**: `@crypto.barrier_{u8,u32,u64}` XORs
+//!    against an opaque zero slot in exported linear memory (Page-0 `[776..784)`) so
+//!    neither `compiler-goose`, Binaryen `wasm-opt -O2`, nor C/AOT `clang -O2` can
+//!    constant-fold accumulators or lift bitwise masks into secret-dependent branches.
+//!    `@crypto.zeroize` wipes the full allocated owner capacity via Wasm `memory.fill`
+//!    with that opaque zero byte plus an observable read-back sink at Page-0 `[784..792)`
+//!    to defeat dead-store elimination, and linearly spends the owner at compile time.
+//! 2. **Algorithmic properties**: SHA-256, HMAC-SHA256, HKDF-SHA256, and BLAKE3 are
+//!    ARX-only constructions with `U32.rotate_right` (`i32.rotr`) and no secret-dependent
+//!    table lookups. All sensitive internal scratch buffers are zeroized before returning.
+//!    Note: `constant_time_eq` returns immediately when lengths differ (contents are
+//!    compared in constant time), and `hmac_sha256` branches on `key.length > 64` per
+//!    RFC 2104.
+//! 3. **WebAssembly ISA caveat**: Standard WebAssembly does not provide an architectural
+//!    constant-time ISA contract or `mlock`; downstream JITs/CPUs may still spill
+//!    registers or exhibit microarchitectural timing variance. For high-assurance native
+//!    deployments holding long-term secret keys (or needing hardware SHA-NI/AES-NI),
+//!    delegate cryptographic operations to the host through the [`Crypto`] effect.
 
+import { Eq } from "./equality"
 import * as bytes from "./bytes"
+import * as rand from "./rand"
+import * as sys_wire from "./sys_wire"
 
 // ---------------------------------------------------------------------------
-// Constant-time byte comparison
+// Low-level constant-time primitives & non-eliminable zeroization
 // ---------------------------------------------------------------------------
 
-/// Compare two byte slices in constant time (with respect to contents; returns
-/// `false` immediately only when lengths differ).
+/// Opaque optimization barrier preserving the exact value of `x`.
+@[inline]
+pub func ct_barrier_u8 (x: U8): U8 => @crypto.barrier_u8 x
+
+/// Opaque optimization barrier preserving the exact value of `x`.
+@[inline]
+pub func ct_barrier_u32 (x: U32): U32 => @crypto.barrier_u32 x
+
+/// Opaque optimization barrier preserving the exact value of `x`.
+@[inline]
+pub func ct_barrier_u64 (x: U64): U64 => @crypto.barrier_u64 x
+
+/// Constant-time zero test: returns `1u32` if `x == 0`, else `0u32`.
+@[inline]
+pub func ct_is_zero_u32 (x: U32): U32 =>
+  let v = @crypto.barrier_u32 x
+  let nz = (v | (0u32 - v)) >> 31
+  return @crypto.barrier_u32 (1u32 ^ nz)
+
+/// Expand a `0u32`/`1u32` choice bit into an all-zero (`0`) or all-ones (`0xffff_ffff`) mask.
+@[inline]
+pub func ct_mask_u32 (choice: U32): U32 =>
+  let bit = @crypto.barrier_u32 (choice & 1u32)
+  return @crypto.barrier_u32 (0u32 - bit)
+
+/// Expand a `0u32`/`1u32` choice bit into a 64-bit all-zero or all-ones mask.
+@[inline]
+pub func ct_mask_u64 (choice: U32): U64 =>
+  let bit = (@crypto.barrier_u32 (choice & 1u32)).to_u64
+  return @crypto.barrier_u64 (0u64 - bit)
+
+/// Constant-time equality returning `1u32` if `a == b`, else `0u32`.
+@[inline]
+pub func ct_eq_u32 (a: U32) -> (b: U32): U32 =>
+  ct_is_zero_u32 (@crypto.barrier_u32 a ^ @crypto.barrier_u32 b)
+
+/// Constant-time equality returning `1u32` if `a == b`, else `0u32`.
+@[inline]
+pub func ct_eq_u8 (a: U8) -> (b: U8): U32 =>
+  ct_is_zero_u32 ((@crypto.barrier_u8 a).to_u32 ^ (@crypto.barrier_u8 b).to_u32)
+
+/// Constant-time unsigned less-than returning `1u32` if `a < b`, else `0u32`.
+@[inline]
+pub func ct_lt_u32 (a: U32) -> (b: U32): U32 =>
+  let diff = (@crypto.barrier_u32 a).to_u64 - (@crypto.barrier_u32 b).to_u64
+  return @crypto.barrier_u32 (diff >> 63u64).to_u32
+
+/// Constant-time select: returns `if_one` when `choice == 1`, `if_zero` when `choice == 0`.
+@[inline]
+pub func ct_select_u32 (choice: U32) -> (if_one: U32) -> (if_zero: U32): U32 =>
+  let mask = ct_mask_u32 choice
+  let a = @crypto.barrier_u32 if_one
+  let b = @crypto.barrier_u32 if_zero
+  return @crypto.barrier_u32 ((a & mask) | (b & (~mask)))
+
+/// Constant-time byte select: returns `if_one` when `choice == 1`, `if_zero` when `choice == 0`.
+@[inline]
+pub func ct_select_u8 (choice: U32) -> (if_one: U8) -> (if_zero: U8): U8 =>
+  let mask = ct_mask_u32 choice
+  let a = (@crypto.barrier_u8 if_one).to_u32
+  let b = (@crypto.barrier_u8 if_zero).to_u32
+  return @crypto.barrier_u8 (((a & mask) | (b & (~mask))) & 0xffu32).to_u8
+
+/// Constant-time 64-bit select: returns `if_one` when `choice == 1`, `if_zero` when `choice == 0`.
+@[inline]
+pub func ct_select_u64 (choice: U32) -> (if_one: U64) -> (if_zero: U64): U64 =>
+  let mask = ct_mask_u64 choice
+  let a = @crypto.barrier_u64 if_one
+  let b = @crypto.barrier_u64 if_zero
+  return @crypto.barrier_u64 ((a & mask) | (b & (~mask)))
+
+/// Constant-time byte-slice select (returns `$Nothing` only if lengths differ).
+pub func ct_select_bytes (choice: U32) -> (if_one: &[U8]) -> (if_zero: &[U8]): Maybe #[U8] =>
+  if if_one.length != if_zero.length:
+    return $Nothing
+  let out: #[U8] = Array.with_capacity if_one.length
+  for i in 0..if_one.length:
+    out := @storage.push self (ct_select_u8 choice if_one[i] if_zero[i])
+  return $Just out
+
+/// Compare two byte slices in constant time with respect to contents (returns
+/// `false` immediately only when lengths differ). Guarded by `@crypto.barrier_*`.
 pub func constant_time_eq (a: &[U8]) -> (b: &[U8]): Bool =>
   if a.length != b.length:
     return false
   let diff: U32 = 0
   for i in 0..a.length:
-    diff := self | (a[i].to_u32 ^ b[i].to_u32)
-  return diff == 0u32
+    let x = @crypto.barrier_u8 a[i]
+    let y = @crypto.barrier_u8 b[i]
+    diff := @crypto.barrier_u32 (self | (x.to_u32 ^ y.to_u32))
+  return ct_is_zero_u32 diff == 1u32
+
+/// Non-eliminably wipe the entire allocated capacity of `buf` and consume it linearly.
+pub func zeroize_bytes (buf: own #[U8]): Unit => @crypto.zeroize buf
+
+/// Non-eliminably wipe the entire allocated capacity of `buf` and consume it linearly.
+pub func zeroize_u32 (buf: own #[U32]): Unit => @crypto.zeroize buf
+
+/// Non-eliminably wipe the entire allocated capacity of `buf` and consume it linearly.
+pub func zeroize_u64 (buf: own #[U64]): Unit => @crypto.zeroize buf
+
+// ---------------------------------------------------------------------------
+// Opaque linear SecretBytes container
+// ---------------------------------------------------------------------------
+
+/// Opaque wrapper for sensitive byte material. Prevents accidental printing or
+/// direct indexing, enforces constant-time equality, and wipes memory via
+/// [`SecretBytes.zeroize`].
+pub type SecretBytes is opaque = { raw: #[U8] }
+
+/// Wrap an owned secret byte buffer in [`SecretBytes`].
+pub func secret_from_bytes (raw: own #[U8]): SecretBytes => $SecretBytes { raw }
+
+/// Number of secret bytes held.
+pub func SecretBytes.length (s: SecretBytes): U32 => s.raw.length
+
+/// Constant-time equality comparison between two secrets.
+pub func SecretBytes.eq (a: SecretBytes) -> (b: SecretBytes): Bool =>
+  constant_time_eq (&a.raw[..]) (&b.raw[..])
+
+pub func SecretBytes.ne (a: SecretBytes) -> (b: SecretBytes): Bool =>
+  not (SecretBytes.eq a b)
+
+pub const SecretBytes.Eq: Eq SecretBytes = { eq: SecretBytes.eq }
+
+/// Borrow the underlying secret slice for a scoped computation without copying it out.
+pub func SecretBytes.expose (s: SecretBytes) -> (body: &[U8] -> a ! {| e}): a ! {| e} =>
+  return use body (&s.raw[..])
+
+/// Consume and non-eliminably wipe the underlying secret buffer.
+pub func SecretBytes.zeroize (s: own SecretBytes): Unit =>
+  let $SecretBytes { raw } = s
+  @crypto.zeroize raw
+  return ()
 
 // ---------------------------------------------------------------------------
 // Checksums: CRC-32 (IEEE 802.3), Adler-32 (RFC 1950), FNV-1a 64-bit
@@ -55,7 +213,7 @@ pub func fnv1a_64 (input: &[U8]): U64 =>
   return h
 
 // ---------------------------------------------------------------------------
-// SHA-256 (FIPS 180-4) & HMAC-SHA256 (RFC 2104)
+// SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104), and HKDF-SHA256 (RFC 5869)
 // ---------------------------------------------------------------------------
 
 const SHA256_K: #[U32] = #[
@@ -78,7 +236,7 @@ const SHA256_K: #[U32] = #[
 ]
 
 @[inline]
-func rotr32 (x: U32) -> (k: U32): U32 => (x >> k) | (x << (32 - k))
+func rotr32 (x: U32) -> (k: U32): U32 => U32.rotate_right x k
 
 func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] =>
   let w: #[U32] = @array.fill 64 0u32
@@ -117,6 +275,7 @@ func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] 
     c := b
     b := a
     a := temp1 + temp2
+  @crypto.zeroize w
   h[0] := h[0] + a
   h[1] := h[1] + b
   h[2] := h[2] + c
@@ -127,7 +286,7 @@ func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] 
   h[7] := h[7] + hh
   return h
 
-/// Compute the 32-byte SHA-256 digest of `input`.
+/// Compute the 32-byte SHA-256 digest of `input`. Wipes internal state buffers.
 pub func sha256 (input: &[U8]): #[U8] =>
   let h: #[U32] = #[
     0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
@@ -150,18 +309,22 @@ pub func sha256 (input: &[U8]): #[U8] =>
   h := sha256_compress self (&tail[..]) 0
   if total_tail == 128:
     h := sha256_compress self (&tail[..]) 64
+  @crypto.zeroize tail
   let out: #[U8] = Array.with_capacity 32
   for i in 0..8:
     out := bytes.append_u32_be h[i] self
+  @crypto.zeroize h
   return out
 
 /// Compute the 32-byte HMAC-SHA256 authentication tag for `message` under `key`.
+/// Wipes key-derived ipad/opad/inner buffers via `@crypto.zeroize`.
 pub func hmac_sha256 (key: &[U8]) -> (message: &[U8]): #[U8] =>
   let k_block: #[U8] = @array.fill 64 0u8
   if key.length > 64:
     let hashed = sha256 key
     for i in 0..32:
       k_block[i] := hashed[i]
+    @crypto.zeroize hashed
   else:
     for i in 0..key.length:
       k_block[i] := key[i]
@@ -170,14 +333,71 @@ pub func hmac_sha256 (key: &[U8]) -> (message: &[U8]): #[U8] =>
     inner := self.push (k_block[i] ^ 0x36u8)
   inner := Array.extend_view self message
   let inner_hash = sha256 (&inner[..])
+  @crypto.zeroize inner
   let outer: #[U8] = Array.with_capacity 96
   for i in 0..64:
     outer := self.push (k_block[i] ^ 0x5cu8)
+  @crypto.zeroize k_block
   outer := Array.extend_view self (&inner_hash[..])
-  return sha256 (&outer[..])
+  @crypto.zeroize inner_hash
+  let tag = sha256 (&outer[..])
+  @crypto.zeroize outer
+  return tag
+
+/// Verify an HMAC-SHA256 tag in constant time and wipe the computed tag.
+pub func hmac_sha256_verify (key: &[U8]) -> (message: &[U8]) -> (expected_tag: &[U8]): Bool =>
+  let actual = hmac_sha256 key message
+  let ok = constant_time_eq (&actual[..]) expected_tag
+  @crypto.zeroize actual
+  return ok
+
+/// RFC 5869 HKDF-Extract with SHA-256. Empty `salt` defaults to 32 zero bytes.
+pub func hkdf_extract_sha256 (salt: &[U8]) -> (ikm: &[U8]): #[U8] =>
+  if salt.length == 0:
+    let zero_salt: #[U8] = @array.fill 32 0u8
+    let prk = hmac_sha256 (&zero_salt[..]) ikm
+    @crypto.zeroize zero_salt
+    return prk
+  return hmac_sha256 salt ikm
+
+/// RFC 5869 HKDF-Expand with SHA-256. Returns `$Nothing` if `length > 8160` (`255 * 32`).
+pub func hkdf_expand_sha256 (prk: &[U8]) -> (info: &[U8]) -> (length: U32): Maybe #[U8] =>
+  if length > 8160:
+    return $Nothing
+  if length == 0:
+    return $Just #[]
+  let n_blocks = (length + 31) >> 5
+  let okm: #[U8] = Array.with_capacity length
+  let prev: #[U8] = @array.fill 32 0u8
+  let prev_len: U32 = 0
+  for counter in 1..(n_blocks + 1):
+    let msg: #[U8] = Array.with_capacity (prev_len + info.length + 1)
+    if prev_len > 0:
+      msg := Array.extend_view self (&prev[0..prev_len])
+    msg := Array.extend_view self info
+    msg := @storage.push self counter.to_u8
+    let t = hmac_sha256 prk (&msg[..])
+    @crypto.zeroize msg
+    let rem = length - okm.length
+    let take = min 32u32 rem
+    for j in 0..take:
+      okm := @storage.push self t[j]
+    for j in 0..32:
+      prev[j] := t[j]
+    prev_len := 32
+    @crypto.zeroize t
+  @crypto.zeroize prev
+  return $Just okm
+
+/// One-shot RFC 5869 HKDF-SHA256 (Extract + Expand), wiping the intermediate PRK.
+pub func hkdf_sha256 (salt: &[U8]) -> (ikm: &[U8]) -> (info: &[U8]) -> (length: U32): Maybe #[U8] =>
+  let prk = hkdf_extract_sha256 salt ikm
+  let out = hkdf_expand_sha256 (&prk[..]) info length
+  @crypto.zeroize prk
+  return out
 
 // ---------------------------------------------------------------------------
-// BLAKE3 (32-byte output, full Merkle tree for arbitrary-length inputs)
+// BLAKE3 (unkeyed, keyed, and derive_key; full Merkle tree for arbitrary input)
 // ---------------------------------------------------------------------------
 
 const B3_IV: #[U32] = #[
@@ -191,6 +411,9 @@ const B3_CHUNK_START: U32 = 1
 const B3_CHUNK_END: U32 = 2
 const B3_PARENT: U32 = 4
 const B3_ROOT: U32 = 8
+const B3_KEYED_HASH: U32 = 16
+const B3_DERIVE_KEY_CONTEXT: U32 = 32
+const B3_DERIVE_KEY_MATERIAL: U32 = 64
 
 func b3_g (st: own #[U32]) -> (a: U32) -> (b: U32) -> (c: U32) -> (d: U32) -> (mx: U32) -> (my: U32): #[U32] =>
   let va = st[a] + st[b] + mx
@@ -234,6 +457,7 @@ func b3_compress (cv: &[U32]) -> (m_in: &[U32]) -> (counter: U64) -> (block_len:
       for i in 0..16:
         next_m := self.push m[B3_PERM[i]]
       m := next_m
+  @crypto.zeroize m
   for i in 0..8:
     st[i] := st[i] ^ st[i + 8]
     st[i + 8] := st[i + 8] ^ cv[i]
@@ -247,47 +471,58 @@ func b3_words_from_slice (input: &[U8]) -> (start: U32) -> (len: U32): #[U32] =>
   let bv = &block[..]
   for i in 0..16:
     words := self.push (bytes.read_u32_le_view (i << 2) bv)
+  @crypto.zeroize block
   return words
 
-func b3_first8 (st: &[U32]): #[U32] =>
-  #[st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]]
+func b3_first8 (st: own #[U32]): #[U32] =>
+  let out: #[U32] = #[st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]]
+  @crypto.zeroize st
+  return out
 
-func b3_parent_cv (left: &[U32]) -> (right: &[U32]) -> (is_root: Bool): #[U32] =>
+func b3_parent_cv (key_words: &[U32]) -> (left: &[U32]) -> (right: &[U32]) -> (base_flags: U32) -> (is_root: Bool): #[U32] =>
   let m: #[U32] = Array.with_capacity 16
   for i in 0..8:
     m := self.push left[i]
   for i in 0..8:
     m := self.push right[i]
-  let flags = if is_root then B3_PARENT | B3_ROOT else B3_PARENT
-  let st = b3_compress (&B3_IV[..]) (&m[..]) 0u64 64u32 flags
-  return b3_first8 (&st[..])
+  let flags = base_flags | B3_PARENT | (if is_root then B3_ROOT else 0u32)
+  let st = b3_compress key_words (&m[..]) 0u64 64u32 flags
+  @crypto.zeroize m
+  return b3_first8 st
 
-func b3_chunk_cv (input: &[U8]) -> (start: U32) -> (chunk_len: U32) -> (chunk_idx: U64) -> (is_root: Bool): #[U32] =>
-  let cv: #[U32] = #[B3_IV[0], B3_IV[1], B3_IV[2], B3_IV[3], B3_IV[4], B3_IV[5], B3_IV[6], B3_IV[7]]
+func b3_chunk_cv (key_words: &[U32]) -> (base_flags: U32) -> (input: &[U8]) -> (start: U32) -> (chunk_len: U32) -> (chunk_idx: U64) -> (is_root: Bool): #[U32] =>
+  let cv: #[U32] = #[
+    key_words[0], key_words[1], key_words[2], key_words[3],
+    key_words[4], key_words[5], key_words[6], key_words[7],
+  ]
   if chunk_len == 0:
     let zero_m: #[U32] = @array.fill 16 0u32
-    let flags = B3_CHUNK_START | B3_CHUNK_END | (if is_root then B3_ROOT else 0u32)
+    let flags = base_flags | B3_CHUNK_START | B3_CHUNK_END | (if is_root then B3_ROOT else 0u32)
     let st = b3_compress (&cv[..]) (&zero_m[..]) chunk_idx 0u32 flags
-    return b3_first8 (&st[..])
+    @crypto.zeroize cv
+    return b3_first8 st
   let offset: U32 = 0
   let blocks = (chunk_len + 63) >> 6
   for b in 0..blocks:
     let blen = min 64u32 (chunk_len - offset)
     let m = b3_words_from_slice input (start + offset) blen
-    let flags = (if b == 0 then B3_CHUNK_START else 0u32)
+    let flags = base_flags
+      | (if b == 0 then B3_CHUNK_START else 0u32)
       | (if b + 1 == blocks then B3_CHUNK_END else 0u32)
       | (if is_root and b + 1 == blocks then B3_ROOT else 0u32)
     let st = b3_compress (&cv[..]) (&m[..]) chunk_idx blen flags
-    cv := b3_first8 (&st[..])
+    @crypto.zeroize m
+    for k in 0..8:
+      cv[k] := st[k]
+    @crypto.zeroize st
     offset := self + blen
   return cv
 
-/// Compute the 32-byte BLAKE3 cryptographic digest of `input`.
-pub func blake3 (input: &[U8]): #[U8] =>
+func blake3_with_key_words (key_words: &[U32]) -> (base_flags: U32) -> (input: &[U8]): #[U8] =>
   let n = input.length
   let root_cv: #[U32] = #[]
   if n <= 1024:
-    root_cv := b3_chunk_cv input 0 n 0u64 true
+    root_cv := b3_chunk_cv key_words base_flags input 0 n 0u64 true
   else:
     // Flat stack of up to 64 chaining values (8 U32 words each)
     let stack: #[U32] = @array.fill 512 0u32
@@ -296,33 +531,170 @@ pub func blake3 (input: &[U8]): #[U8] =>
     for c in 0..total_chunks:
       let start = c << 10
       let clen = min 1024u32 (n - start)
-      let cv = b3_chunk_cv input start clen c.to_u64 false
+      let cv = b3_chunk_cv key_words base_flags input start clen c.to_u64 false
       if c + 1 < total_chunks:
         let total = c + 1
-        let cur = cv
         for ever:
           if (total & 1u32) != 0u32 or depth == 0:
             break
           depth := self - 1
           let off = depth << 3
-          cur := b3_parent_cv (&stack[off..off + 8]) (&cur[..]) false
+          let next = b3_parent_cv key_words (&stack[off..off + 8]) (&cv[..]) base_flags false
+          for k in 0..8:
+            cv[k] := next[k]
+          @crypto.zeroize next
           total := self >> 1
         let dst = depth << 3
         for k in 0..8:
-          stack[dst + k] := cur[k]
+          stack[dst + k] := cv[k]
+        @crypto.zeroize cv
         depth := self + 1
       else:
         // Final chunk: fold remaining stack entries into root
-        let cur = cv
         for ever:
           if depth == 0:
-            root_cv := cur
             break
           depth := self - 1
           let off = depth << 3
           let is_root = depth == 0
-          cur := b3_parent_cv (&stack[off..off + 8]) (&cur[..]) is_root
+          let next = b3_parent_cv key_words (&stack[off..off + 8]) (&cv[..]) base_flags is_root
+          for k in 0..8:
+            cv[k] := next[k]
+          @crypto.zeroize next
+        for k in 0..8:
+          root_cv := self.push cv[k]
+        @crypto.zeroize cv
+    @crypto.zeroize stack
   let out: #[U8] = Array.with_capacity 32
   for i in 0..8:
     out := bytes.append_u32_le root_cv[i] self
+  @crypto.zeroize root_cv
   return out
+
+/// Compute the 32-byte BLAKE3 cryptographic digest of `input`.
+pub func blake3 (input: &[U8]): #[U8] =>
+  blake3_with_key_words (&B3_IV[..]) 0u32 input
+
+/// Compute the 32-byte BLAKE3 keyed MAC for `input` under a 32-byte `key`.
+/// Returns `$Nothing` if `key.length != 32`.
+pub func blake3_keyed (key: &[U8]) -> (input: &[U8]): Maybe #[U8] =>
+  if key.length != 32:
+    return $Nothing
+  let key_words: #[U32] = Array.with_capacity 8
+  for i in 0..8:
+    key_words := self.push (bytes.read_u32_le_view (i << 2) key)
+  let out = blake3_with_key_words (&key_words[..]) B3_KEYED_HASH input
+  @crypto.zeroize key_words
+  return $Just out
+
+/// Official BLAKE3 key derivation (`derive_key(context, key_material) -> 32-byte key`).
+pub func blake3_derive_key (context: String) -> (material: &[U8]): #[U8] =>
+  let ctx_key = blake3_with_key_words (&B3_IV[..]) B3_DERIVE_KEY_CONTEXT context.as_bytes
+  let key_words: #[U32] = Array.with_capacity 8
+  let kv = &ctx_key[..]
+  for i in 0..8:
+    key_words := self.push (bytes.read_u32_le_view (i << 2) kv)
+  @crypto.zeroize ctx_key
+  let derived = blake3_with_key_words (&key_words[..]) B3_DERIVE_KEY_MATERIAL material
+  @crypto.zeroize key_words
+  return derived
+
+// ---------------------------------------------------------------------------
+// Host-delegated Crypto capability effect (SSYS1)
+// ---------------------------------------------------------------------------
+
+/// Capability effect for delegating cryptographic operations and CSPRNG bytes
+/// to a native host implementation (e.g. `SysHost::with_crypto`) or a pure
+/// deterministic handler in unit tests.
+pub type Crypto is effect = {
+  sha256: #[U8] -> #[U8],
+  hmac_sha256: (#[U8], #[U8]) -> #[U8],
+  blake3: #[U8] -> #[U8],
+  hkdf_sha256: (#[U8], #[U8], #[U8], U32) -> Maybe #[U8],
+  ct_eq: (#[U8], #[U8]) -> Bool,
+  random_bytes: U32 -> #[U8],
+}
+
+/// Pure deterministic `Crypto` handler backed by hardened pure-Squid crypto
+/// and a seeded `std/rand` generator for zero-host unit tests.
+pub func with_pure (seed: U64) -> (body: Unit -> a ! { Crypto | e }): a ! { | e } =>
+  let rng_state = rand.from_seed seed
+  handler h_crypto_pure: Crypto =>
+    sha256 input => return sha256 (&input[..])
+    hmac_sha256 (key, msg) => return hmac_sha256 (&key[..]) (&msg[..])
+    blake3 input => return blake3 (&input[..])
+    hkdf_sha256 (salt, ikm, info, len) => return hkdf_sha256 (&salt[..]) (&ikm[..]) (&info[..]) len
+    ct_eq (a, b) => return constant_time_eq (&a[..]) (&b[..])
+    random_bytes count =>
+      let (next, buf) = rand.fill_bytes count rng_state
+      rng_state := next
+      return buf
+  return (body.handle h_crypto_pure).run ()
+
+/// Handle `Crypto` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
+pub func with_sys (body: Unit -> a ! { Crypto, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
+  handler h_crypto_sys: Crypto =>
+    sha256 input =>
+      let req = sys_wire.put_bytes (&input[..]) #[]
+      use resp <- sys_wire.call sys_wire.op_crypto_sha256 (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => @copy buf
+            $Nothing => #[]
+        $Err _ => #[]
+    hmac_sha256 (key, msg) =>
+      let req = sys_wire.put_bytes (&key[..]) #[]
+      req := sys_wire.put_bytes (&msg[..]) self
+      use resp <- sys_wire.call sys_wire.op_crypto_hmac_sha256 (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => @copy buf
+            $Nothing => #[]
+        $Err _ => #[]
+    blake3 input =>
+      let req = sys_wire.put_bytes (&input[..]) #[]
+      use resp <- sys_wire.call sys_wire.op_crypto_blake3 (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => @copy buf
+            $Nothing => #[]
+        $Err _ => #[]
+    hkdf_sha256 (salt, ikm, info, len) =>
+      let req = sys_wire.put_bytes (&salt[..]) #[]
+      req := sys_wire.put_bytes (&ikm[..]) self
+      req := sys_wire.put_bytes (&info[..]) self
+      req := sys_wire.put_u32 len self
+      use resp <- sys_wire.call sys_wire.op_crypto_hkdf_sha256 (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => $Just (@copy buf)
+            $Nothing => $Nothing
+        $Err _ => $Nothing
+    ct_eq (a, b) =>
+      let req = sys_wire.put_bytes (&a[..]) #[]
+      req := sys_wire.put_bytes (&b[..]) self
+      use resp <- sys_wire.call sys_wire.op_crypto_ct_eq (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_u32 (&raw[..]) 0 of
+            $Just (v, _) => v != 0u32
+            $Nothing => false
+        $Err _ => false
+    random_bytes count =>
+      let req = sys_wire.put_u32 count #[]
+      use resp <- sys_wire.call sys_wire.op_crypto_random_bytes (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => @copy buf
+            $Nothing => #[]
+        $Err _ => #[]
+  return use @handle h_crypto_sys body
+
+/// Handle `Crypto` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Crypto, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>
+  return use sys_wire.with_host host (func () => return use with_sys body)

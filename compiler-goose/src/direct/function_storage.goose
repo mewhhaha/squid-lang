@@ -4592,6 +4592,55 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != squid_direct_types::Error.none { return value, error; }
             return Val { ty, value.start, value.len }, squid_direct_types::Error.none;
         },
+        zeroize => {
+            let is_direct = localRef(m, children[0]) != 0;
+            let container, error = expr(g, f, children[0]);
+            if error != squid_direct_types::Error.none { return container, error; }
+            let rt = g.runtime_();
+            let entry = local32(g, f);
+            let cap = local32(g, f);
+            let base = local32(g, f);
+            let wipe_bytes = local32(g, f);
+            lget(g, w(g, container, 0));
+            let has_slot = open(g, f, OP_if_);
+            lget(g, w(g, container, 0));
+            lget(g, w(g, container, 1));
+            callf(g, rt.check);
+            ltee(g, entry);
+            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            ltee(g, cap);
+            i32Const(g, squid_direct_runtime::mutable_flag);
+            op(g, OP_i32_and);
+            let is_mut = open(g, f, OP_if_);
+            lget(g, cap);
+            i32Const(g, squid_direct_runtime::capacity_mask);
+            op(g, OP_i32_and);
+            ltee(g, wipe_bytes);
+            let has_bytes = open(g, f, OP_if_);
+            lget(g, entry);
+            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            ltee(g, base);
+            i32Const(g, 0);
+            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 776);
+            lget(g, wipe_bytes);
+            memoryFillOp(g);
+            i32Const(g, 0);
+            lget(g, base);
+            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+            op(g, OP_i32_store8); uleb(g, 0); uleb(g, 784);
+            close(g, f);
+            lget(g, entry);
+            i32Const(g, 0);
+            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            close(g, f);
+            close(g, f);
+            if is_direct && tagOf(g, container.ty) == squid_direct_types::Tag.array {
+                invalidateCheckedOwner(g, f, container);
+            } else {
+                invalidateCheckedContainers(f);
+            }
+            return unitVal(), squid_direct_types::Error.none;
+        },
         copy => {
             let value, error = expr(g, f, children[0]);
             if error != squid_direct_types::Error.none { return value, error; }

@@ -3,10 +3,65 @@ import * as enc from "std/encoding"
 import * as test from "std/test"
 
 func crypto_checks (): Unit ! { test.Test } =>
+  // Constant-time scalar primitives & barriers
+  use test.eq "ct_barrier_u8" 0xa5u8 (crypto.ct_barrier_u8 0xa5u8)
+  use test.eq "ct_barrier_u32" 0xdead_beefu32 (crypto.ct_barrier_u32 0xdead_beefu32)
+  use test.eq "ct_barrier_u64" 0x0123_4567_89ab_cdefu64 (crypto.ct_barrier_u64 0x0123_4567_89ab_cdefu64)
+
+  use test.eq "ct_is_zero 0" 1u32 (crypto.ct_is_zero_u32 0u32)
+  use test.eq "ct_is_zero 1" 0u32 (crypto.ct_is_zero_u32 1u32)
+  use test.eq "ct_is_zero msb" 0u32 (crypto.ct_is_zero_u32 0x8000_0000u32)
+  use test.eq "ct_is_zero max" 0u32 (crypto.ct_is_zero_u32 0xffff_ffffu32)
+
+  use test.eq "ct_eq_u8 same" 1u32 (crypto.ct_eq_u8 42u8 42u8)
+  use test.eq "ct_eq_u8 diff" 0u32 (crypto.ct_eq_u8 42u8 43u8)
+  use test.eq "ct_eq_u32 same" 1u32 (crypto.ct_eq_u32 99u32 99u32)
+  use test.eq "ct_eq_u32 diff" 0u32 (crypto.ct_eq_u32 99u32 100u32)
+
+  use test.eq "ct_lt_u32 0 < 1" 1u32 (crypto.ct_lt_u32 0u32 1u32)
+  use test.eq "ct_lt_u32 1 < 1" 0u32 (crypto.ct_lt_u32 1u32 1u32)
+  use test.eq "ct_lt_u32 0 < max" 1u32 (crypto.ct_lt_u32 0u32 0xffff_ffffu32)
+  use test.eq "ct_lt_u32 max < 0" 0u32 (crypto.ct_lt_u32 0xffff_ffffu32 0u32)
+  use test.eq "ct_lt_u32 max-1 < max" 1u32 (crypto.ct_lt_u32 0xffff_fffeu32 0xffff_ffffu32)
+
+  use test.eq "ct_select_u8 1" 0x11u8 (crypto.ct_select_u8 1u32 0x11u8 0x22u8)
+  use test.eq "ct_select_u8 0" 0x22u8 (crypto.ct_select_u8 0u32 0x11u8 0x22u8)
+  use test.eq "ct_select_u32 1" 10u32 (crypto.ct_select_u32 1u32 10u32 20u32)
+  use test.eq "ct_select_u32 0" 20u32 (crypto.ct_select_u32 0u32 10u32 20u32)
+  use test.eq "ct_select_u64 1" 100u64 (crypto.ct_select_u64 1u32 100u64 200u64)
+  use test.eq "ct_select_u64 0" 200u64 (crypto.ct_select_u64 0u32 100u64 200u64)
+  let sel_ok = crypto.ct_select_bytes 1u32 b"alpha" b"omega"
+  use test.eq "ct_select_bytes 1" ($Just (@copy b"alpha")) sel_ok
+  let sel_z = crypto.ct_select_bytes 0u32 b"alpha" b"omega"
+  use test.eq "ct_select_bytes 0" ($Just (@copy b"omega")) sel_z
+  use test.is_nothing "ct_select_bytes mismatch len" (crypto.ct_select_bytes 1u32 b"a" b"bb")
+
   // Constant-time equality
   use test.holds "ct_eq equal" (crypto.constant_time_eq b"secret" b"secret")
   use test.holds_not "ct_eq diff" (crypto.constant_time_eq b"secret" b"secrex")
   use test.holds_not "ct_eq len" (crypto.constant_time_eq b"secret" b"sec")
+
+  // Zeroize & opaque linear SecretBytes
+  let scratch_b: #[U8] = @copy b"top-secret-key"
+  crypto.zeroize_bytes scratch_b
+  let empty_b: #[U8] = #[]
+  crypto.zeroize_bytes empty_b
+  let scratch_w: #[U32] = #[1u32, 2, 3, 4]
+  crypto.zeroize_u32 scratch_w
+  let scratch_q: #[U64] = #[9u64, 10]
+  crypto.zeroize_u64 scratch_q
+
+  let s1 = crypto.secret_from_bytes (@copy b"my-secret")
+  let s2 = crypto.secret_from_bytes (@copy b"my-secret")
+  let s3 = crypto.secret_from_bytes (@copy b"other-key")
+  use test.eq "SecretBytes len" 9u32 s1.length
+  use test.holds "SecretBytes eq" (s1 == s2)
+  use test.holds "SecretBytes ne" (s1 != s3)
+  let exposed_len = s1.expose (func view => view.length)
+  use test.eq "SecretBytes expose" 9u32 exposed_len
+  s1.zeroize
+  s2.zeroize
+  s3.zeroize
 
   // CRC-32 (IEEE 802.3 official vector)
   use test.eq "crc32 123456789" 0xcbf4_3926u32 (crypto.crc32 b"123456789")
@@ -31,19 +86,42 @@ func crypto_checks (): Unit ! { test.Test } =>
     "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
     (enc.hex_encode (crypto.sha256 b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
 
-  // HMAC-SHA256 (RFC 4231 Test Case 2)
+  // HMAC-SHA256 (RFC 4231 Test Case 2) & constant-time verify
+  let tag = crypto.hmac_sha256 b"Jefe" b"what do ya want for nothing?"
   use test.eq_string "hmac_sha256 RFC4231 TC2"
     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-    (enc.hex_encode (crypto.hmac_sha256 b"Jefe" b"what do ya want for nothing?"))
+    (enc.hex_encode (&tag[..]))
+  use test.holds "hmac_sha256_verify valid"
+    (crypto.hmac_sha256_verify b"Jefe" b"what do ya want for nothing?" (&tag[..]))
+  let bad_tag = @copy tag
+  if bad_tag.length > 0:
+    bad_tag[0] := bad_tag[0] ^ 1u8
+  use test.holds_not "hmac_sha256_verify tampered"
+    (crypto.hmac_sha256_verify b"Jefe" b"what do ya want for nothing?" (&bad_tag[..]))
 
-  // BLAKE3 official test vectors (empty, "abc", and 2049-byte multi-chunk Merkle tree!)
+  // HKDF-SHA256 (RFC 5869 Test Case 1)
+  let ikm: #[U8] = @array.fill 22 0x0bu8
+  let salt: #[U8] = @array.generate 13 (func i => i.to_u8)
+  let info: #[U8] = @array.generate 10 (func i => (0xf0u32 + i).to_u8)
+  let prk = crypto.hkdf_extract_sha256 (&salt[..]) (&ikm[..])
+  use test.eq_string "hkdf TC1 PRK"
+    "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+    (enc.hex_encode (&prk[..]))
+  let $Just okm = crypto.hkdf_sha256 (&salt[..]) (&ikm[..]) (&info[..]) 42 else:
+    use test.holds "hkdf TC1 Some" false
+    return ()
+  use test.eq_string "hkdf TC1 OKM"
+    "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    (enc.hex_encode (&okm[..]))
+  use test.is_nothing "hkdf max length rejected" (crypto.hkdf_sha256 b"" b"ikm" b"" 8161)
+
+  // BLAKE3 official test vectors (unkeyed, multi-chunk, keyed, derive_key)
   use test.eq_string "blake3 empty"
     "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     (enc.hex_encode (crypto.blake3 b""))
   use test.eq_string "blake3 abc"
     "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
     (enc.hex_encode (crypto.blake3 b"abc"))
-  // BLAKE3 multi-chunk Merkle tree vectors (`[i % 251 for i in 0..N]`)
   let b3_2048: #[U8] = @array.generate 2048 (func i => (i % 251).to_u8)
   use test.eq_string "blake3 2048 bytes (2 chunks)"
     "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
@@ -56,6 +134,28 @@ func crypto_checks (): Unit ! { test.Test } =>
   use test.eq_string "blake3 3073 bytes (4 chunks)"
     "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"
     (enc.hex_encode (crypto.blake3 (&b3_3073[..])))
+  let $Just b3_k = crypto.blake3_keyed b"whats the Elvish word for friend" b"abc" else:
+    use test.holds "blake3_keyed Some" false
+    return ()
+  use test.eq_string "blake3_keyed abc"
+    "157f8b4b104070014ab0b3b7aff364f794e010e92b1c976318e892f380b53406"
+    (enc.hex_encode (&b3_k[..]))
+  use test.is_nothing "blake3_keyed wrong key len" (crypto.blake3_keyed b"short" b"abc")
+  use test.eq_string "blake3_derive_key"
+    "a99b00972b79debaf2ca4812690ebcf033ce8483464693723cda89a558427abd"
+    (enc.hex_encode (crypto.blake3_derive_key "squid-test-ctx" b"secret-seed"))
+
+  // Crypto effect with deterministic with_pure handler
+  let (eff_sha, eff_eq, eff_rand_len) = crypto.with_pure 999u64 (func () =>
+    use d <- crypto.Crypto.sha256 (@copy b"abc")
+    use eq_ok <- crypto.Crypto.ct_eq (@copy b"xyz", @copy b"xyz")
+    use rnd <- crypto.Crypto.random_bytes 16
+    return (enc.hex_encode (&d[..]), eq_ok, rnd.length))
+  use test.eq_string "Crypto.with_pure sha256"
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    eff_sha
+  use test.holds "Crypto.with_pure ct_eq" eff_eq
+  use test.eq "Crypto.with_pure random_bytes len" 16u32 eff_rand_len
   return ()
 
 io test_crypto (): test.Report => test.run crypto_checks

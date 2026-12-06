@@ -703,12 +703,23 @@ still apply.
 | Module | Highlights |
 | --- | --- |
 | [rand.sq](rand.sq) | SplitMix64 & Xoshiro256++ `Rng`, unbiased ranges, normal/Bernoulli variates, Fisher-Yates `shuffle`/`choose`/`sample`/`weighted_index`, and `Entropy` capability effect (`with_seed`, `with_sys`, `with_host`) |
-| [crypto.sq](crypto.sq) | `constant_time_eq`, CRC-32, Adler-32, FNV-1a 64-bit, SHA-256, HMAC-SHA256, and multi-chunk Merkle-tree BLAKE3 |
+| [crypto.sq](crypto.sq) | Constant-time primitives (`ct_barrier_*`, `ct_mask_*`, `ct_eq_*`, `ct_lt_u32`, `ct_select_*`, `constant_time_eq`), linear `SecretBytes` & `@crypto.zeroize` (`zeroize_bytes`/`zeroize_u32`/`zeroize_u64`), CRC-32, Adler-32, FNV-1a 64-bit, SHA-256, HMAC-SHA256 + `hmac_sha256_verify`, RFC 5869 HKDF-SHA256, unkeyed/keyed/`derive_key` BLAKE3, and host-delegated `Crypto` capability effect (`with_pure`, `with_sys`, `with_host`) |
 | [datetime.sq](datetime.sq) | Signed nanosecond `Duration`, civil `Date` (Howard Hinnant O(1) calendar), UTC `DateTime`, and ISO-8601 / RFC 3339 parsing and formatting |
 | [path.sq](path.sq) | Pure POSIX path normalization, `join`, `parent`, `file_name`, `file_stem`, `extension`, `with_extension`, `components`, `relative_to` |
 | [args.sq](args.sq) | Declarative CLI `ArgsSpec` builder, long/short/clustered/inline/`--` argument parser, typed getters, and `--help` text rendering |
 | [test.sq](test.sq) | `Test` effect, `run`/`suite`/`group`, structural/ordering/float/string/bytes/Maybe/Result assertions, `skip`, `todo` |
 | [build.sq](build.sq) | Project build-script helpers |
+
+`std/crypto` builds on two compiler intrinsics: `@crypto.barrier_{u8,u32,u64}`
+(opaque Wasm linear-memory XOR barrier against constant-folding and branch
+re-introduction) and `@crypto.zeroize` (linearly consuming an owned array,
+zero-filling its full allocated capacity with Wasm `memory.fill`, and committing
+an observable sink store so dead-store elimination cannot remove the wipe).
+Because WebAssembly VMs and AOT backends (`wtime-aot` / `clang`) do not provide
+CPU-level microarchitectural timing guarantees, use the `Crypto` capability
+effect (`crypto.with_host` / `SysHost::with_crypto()`) to delegate sensitive
+key operations to a native host or audited native crypto backend when
+microarchitectural side-channel resistance is required.
 
 ### Host-capability effects and runtime coordination
 

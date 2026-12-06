@@ -832,6 +832,9 @@ fn stageScalar(s: Stage&, op: squid_check_core::Op, left: StageValue, right: Sta
         }
         return stopStage(s, "popcnt requires U32 or U64");
     }
+    if op == squid_check_core::Op.crypto_barrier {
+        return left;
+    }
     if left.ty == squid_check_types::f64_type { return stageFloating64(s, op, left, right); }
     if left.ty >= squid_check_types::u8_type && left.ty < squid_check_types::never && left.ty != squid_check_types::f64_type {
         return stageInteger(s, op, left, right);
@@ -1319,6 +1322,11 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 }
                 if st == squid_check_storage_ops::Op.copy {
                     return evaluateStage(g, f, s, m, m.children(id)[0], frame, depth + 1);
+                }
+                if st == squid_check_storage_ops::Op.zeroize {
+                    let v = evaluateStage(g, f, s, m, m.children(id)[0], frame, depth + 1);
+                    if s.failure.len != 0 || v.returning_to != 0 { return v; }
+                    return StageValue { 0, squid_check_types::unit, 0 };
                 }
                 if st == squid_check_storage_ops::Op.length { operation = squid_backend_collection_ops::Op.length; }
                 else if st == squid_check_storage_ops::Op.push { operation = squid_backend_collection_ops::Op.append; }

@@ -58,6 +58,14 @@ pub const op_net_http_request: U32 = 0x0505
 pub const op_entropy_u64: U32 = 0x0601
 pub const op_entropy_bytes: U32 = 0x0602
 
+// Crypto opcodes (0x07xx)
+pub const op_crypto_sha256: U32 = 0x0701
+pub const op_crypto_hmac_sha256: U32 = 0x0702
+pub const op_crypto_blake3: U32 = 0x0703
+pub const op_crypto_hkdf_sha256: U32 = 0x0704
+pub const op_crypto_ct_eq: U32 = 0x0705
+pub const op_crypto_random_bytes: U32 = 0x0706
+
 // Response status codes.
 pub const status_ok: U32 = 0
 pub const err_not_found: U32 = 1
