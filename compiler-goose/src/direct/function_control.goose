@@ -3368,21 +3368,8 @@ fn deliver(g: Generator&, f: const Fn&, value: Val, slot: u32, id: u32) -> Error
         sl.mask_valid = false;
         sl.bound_valid = false;
     }
-    if g.module.has_host_ro {
-        mergeViewMemsIntoArray(g, f, value, sl.view_mems, first_delivery);
-        if tagOf(g, value.ty) == squid_direct_types::Tag.view {
-            sl.view_mem = sl.view_mems[0];
-        }
-    }
-    let in_place = sl.in_place;
-    let dst = g.s.slots[slot].value;
-    if in_place {
-        return copyParallel(g, f, value, dst, id);
-    }
-    // Delivering a statically known unit variant of a pure-scalar flat nominal sum
-    // only needs its tag word; payload words are never read on unit-variant matches.
-    if value.len > 1 && dst.len == value.len && !isShadowVal(g, dst) &&
-        tagOf(g, value.ty) == squid_direct_types::Tag.nominal {
+    var is_unit_flat_nominal = false;
+    if value.len > 1 && tagOf(g, value.ty) == squid_direct_types::Tag.nominal {
         let is_fn, _, _, _, _, _, fn_err = g.types.fieldNiche(value.ty);
         let tag_val, has_tag = findConstTag(f, w(g, value, 0));
         if fn_err == squid_direct_types::Error.none && !is_fn && has_tag {
@@ -3399,19 +3386,35 @@ fn deliver(g: Generator&, f: const Fn&, value: Val, slot: u32, id: u32) -> Error
                     let declared = g.types.variant_payloads[cases.payloads + pos];
                     let dw, dwerr = layoutLen(g, f, declared, id);
                     if dwerr == squid_direct_types::Error.none && dw == 0 {
-                        let holds_mem, hmerr = g.contentsHoldMemory(value.ty);
-                        if hmerr == squid_direct_types::Error.none && !holds_mem {
-                            let src0 = w(g, value, 0);
-                            let dst0 = w(g, dst, 0);
-                            if src0 != dst0 {
-                                lget(g, src0);
-                                lset(g, dst0);
-                            }
-                            return squid_direct_types::Error.none;
-                        }
+                        is_unit_flat_nominal = true;
                     }
                 }
             }
+        }
+    }
+    if g.module.has_host_ro && !is_unit_flat_nominal {
+        mergeViewMemsIntoArray(g, f, value, sl.view_mems, first_delivery);
+        if tagOf(g, value.ty) == squid_direct_types::Tag.view {
+            sl.view_mem = sl.view_mems[0];
+        }
+    }
+    let in_place = sl.in_place;
+    let dst = g.s.slots[slot].value;
+    if in_place {
+        return copyParallel(g, f, value, dst, id);
+    }
+    // Delivering a statically known unit variant of a pure-scalar flat nominal sum
+    // only needs its tag word; payload words are never read on unit-variant matches.
+    if is_unit_flat_nominal && dst.len == value.len && !isShadowVal(g, dst) {
+        let holds_mem, hmerr = g.contentsHoldMemory(value.ty);
+        if hmerr == squid_direct_types::Error.none && !holds_mem {
+            let src0 = w(g, value, 0);
+            let dst0 = w(g, dst, 0);
+            if src0 != dst0 {
+                lget(g, src0);
+                lset(g, dst0);
+            }
+            return squid_direct_types::Error.none;
         }
     }
     return copy(g, f, value, dst, id);

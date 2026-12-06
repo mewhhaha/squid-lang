@@ -1178,13 +1178,39 @@ recursive fn collectViewWordOffsets(g: Generator&, ty: Ty, base_off: u32, out: u
         }
         return;
     }
-    // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`).
+    // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`)
+    // or unboxed 2-constructor flat nominal with one unit variant (e.g. `Maybe &[U8]`).
     let is_niche, nerr = g.types.anyNiche(ty);
     if nerr != squid_direct_types::Error.none || is_niche { return; }
     let cases, cerr = g.types.variants(ty);
-    if cerr != squid_direct_types::Error.none || cases.len != 1 { return; }
-    let pty = g.types.variant_payloads[cases.payloads];
-    collectViewWordOffsets(g, pty, base_off, out, len, overflow, depth + 1);
+    if cerr != squid_direct_types::Error.none { return; }
+    if cases.len == 1 {
+        let pty = g.types.variant_payloads[cases.payloads];
+        collectViewWordOffsets(g, pty, base_off, out, len, overflow, depth + 1);
+        return;
+    }
+    if cases.len == 2 {
+        let p0 = g.types.variant_payloads[cases.payloads];
+        let p1 = g.types.variant_payloads[cases.payloads + 1];
+        let w0, e0 = g.types.layout(p0);
+        let w1, e1 = g.types.layout(p1);
+        if e0 != squid_direct_types::Error.none || e1 != squid_direct_types::Error.none { return; }
+        var ppos: i64 = -1;
+        var pty: Ty = 0;
+        if w0.len == 0 && w1.len > 0 { ppos = 1; pty = p1; }
+        else if w1.len == 0 && w0.len > 0 { ppos = 0; pty = p0; }
+        if ppos < 0 { return; }
+        let is_out, oerr = g.types.variantOutlined(ty, ppos);
+        if oerr != squid_direct_types::Error.none || is_out { return; }
+        let slots, serr = g.types.layout(ty);
+        let pwords, perr = g.types.layout(pty);
+        if serr != squid_direct_types::Error.none || perr != squid_direct_types::Error.none { return; }
+        if (pwords.len as i64) + 1 > (slots.len as i64) { return; }
+        for idx in 0..(pwords.len as i64) {
+            if pwords[idx] != slots[idx + 1] { return; }
+        }
+        collectViewWordOffsets(g, pty, base_off + 1, out, len, overflow, depth + 1);
+    }
 }
 fn mergeViewMemsIntoArray(g: Generator&, f: const Fn&, val: Val, dst: u8[8]&, first: bool) {
     if !g.module.has_host_ro || val.len == 0 { return; }

@@ -1846,6 +1846,20 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         }
         lset(g, w(g, result, index + 1));
     }
+    if g.module.has_host_ro && payload.len > 0 {
+        var offs: u32[8] = [0; 8];
+        var olen: i64 = 0;
+        var ovf = false;
+        collectViewWordOffsets(g, declared, 0, offs, olen, ovf, 0);
+        if !ovf {
+            for k in 0..olen {
+                let oi = offs[k] as i64;
+                if oi < (payload.len as i64) && words[oi] == slots[oi + 1] {
+                    recordViewMem(f, w(g, result, oi + 1), viewMemKindAt(f, w(g, payload, oi)));
+                }
+            }
+        }
+    }
     return result, squid_direct_types::Error.none;
 }
 // The payload of `value` read as constructor `tag` (no tag check).
