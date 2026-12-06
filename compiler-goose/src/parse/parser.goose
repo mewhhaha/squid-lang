@@ -1372,7 +1372,10 @@ recursive fn application(p: Parser&,source: const u8[:],tokens: const Token[:],a
    }
   }
   if (!atom_tag(currentTag(p,tokens))&&!collection_bracket_at(p,source,tokens,0))||(!allow_witness&&at(p,source,tokens,t_colon)) { break; }
-  if at(p,source,tokens,t_colon)&&peek(p,tokens,1)==t_newline { break; }
+  if at(p,source,tokens,t_colon) {
+   let colon=current(p,source,tokens);
+   if p.index+1>=tokens.len || colon.end!=tokens[p.index+1].start || !atom_tag(peek(p,tokens,1)) { break; }
+  }
   // `f (own x)` or `f own x`: the argument is given away. A group node
   // with b = 1 carries it; every other group has b = 0.
   if at(p,source,tokens,t_identifier)&&text(p,source,current(p,source,tokens))=="own"&&(atom_tag(peek(p,tokens,1))||collection_bracket_at(p,source,tokens,1)) {
@@ -2050,12 +2053,30 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
  let block_id: Id = list_node(p,source,tokens,a_block,statements.items,start); { p.depth--; } statements.deinit(); return block_id,true;
 }
 recursive fn suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let node,ignored=suite_body(p,source,tokens,false,false); return node; }
+fn has_trailing_colon_on_line(p: const Parser&,tokens: const Token[:]) -> bool {
+ var i=p.index+1; var nesting=0;
+ while i<tokens.len {
+  let t=tokens[i].tag;
+  if nesting==0&&(t==t_newline||t==t_dedent||t==t_eof) { return false; }
+  if nesting==0&&t==t_colon { return true; }
+  if t==t_l_paren||t==t_l_bracket||t==t_l_brace { nesting++; }
+  if (t==t_r_paren||t==t_r_bracket||t==t_r_brace)&&nesting!=0 { nesting--; }
+  i++;
+ }
+ return false;
+}
+recursive fn inline_or_suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ if at(p,source,tokens,t_newline) { return suite(p,source,tokens); }
+ let start=current(p,source,tokens).start;
+ let single=statement(p,source,tokens);
+ return list_node(p,source,tokens,a_block,[single],start);
+}
 recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if p.failure!=squid_error::Error.none { return 0; } let start=current(p,source,tokens).start;
  if named_function_ahead(p,source,tokens) {return local_function_declaration(p,source,tokens);}
  if eat(p,source,tokens,t_kw_let) {
   let pat=pattern(p,source,tokens); var annotation: Id=0; if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); } let constraints=where_clause(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens); var fallback: Id=0;
-  if eat(p,source,tokens,t_kw_else) { expect(p,source,tokens,t_colon); fallback=suite(p,source,tokens); } return add(p,source,tokens,a_let_stmt,pat,value,extra(p,source,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
+  if eat(p,source,tokens,t_kw_else) { expect(p,source,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,source,tokens,a_let_stmt,pat,value,extra(p,source,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
  }
  if at(p,source,tokens,t_kw_return) {
   let token=advance(p,source,tokens);
@@ -2271,30 +2292,35 @@ recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]
  let saved=p.index; newlines(p,source,tokens);
  if !eat(p,source,tokens,t_kw_else) { p.index=saved; return 0; }
  let else_start=tokens[p.index-1].start;
- if at(p,source,tokens,t_colon)&&(peek(p,tokens,1)==t_newline||peek(p,tokens,1)==t_eof||peek(p,tokens,1)==t_dedent) { advance(p,source,tokens); return suite(p,source,tokens); }
+ if at(p,source,tokens,t_colon) {
+  let colon=current(p,source,tokens);
+  if colon.start==tokens[p.index-1].end || p.index+1>=tokens.len || colon.end!=tokens[p.index+1].start || !has_trailing_colon_on_line(p,tokens) {
+   advance(p,source,tokens); return inline_or_suite(p,source,tokens);
+  }
+ }
  if at(p,source,tokens,t_kw_if) {
   let nested=if_statement(p,source,tokens);
   return list_node(p,source,tokens,a_block,[nested],else_start);
  }
  if eat(p,source,tokens,t_kw_let) {
   let pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens);
-  expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
+  expect(p,source,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
   let nested=add(p,source,tokens,a_if_let_stmt,pat,value,extra(p,source,tokens,[body,fallback]),else_start);
   return list_node(p,source,tokens,a_block,[nested],else_start);
  }
  let condition=expression(p,source,tokens);
  expect(p,source,tokens,t_colon);
- let body=suite(p,source,tokens);
+ let body=inline_or_suite(p,source,tokens);
  let fallback=trailing_else(p,source,tokens);
  let nested=add(p,source,tokens,a_if_stmt,condition,body,fallback,else_start);
  return list_node(p,source,tokens,a_block,[nested],else_start);
 }
 recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=expect(p,source,tokens,t_kw_if).start;
- if eat(p,source,tokens,t_kw_let) { let pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens); expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_let_stmt,pat,value,extra(p,source,tokens,[body,fallback]),start); }
+ if eat(p,source,tokens,t_kw_let) { let pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens); expect(p,source,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_let_stmt,pat,value,extra(p,source,tokens,[body,fallback]),start); }
  let condition=expression(p,source,tokens);
  if eat(p,source,tokens,t_kw_then) { let consequence=expression(p,source,tokens); expect(p,source,tokens,t_kw_else); let fallback=expression(p,source,tokens); return add(p,source,tokens,a_if_expr,condition,consequence,fallback,start); }
- expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_stmt,condition,body,fallback,start);
+ expect(p,source,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_stmt,condition,body,fallback,start);
 }
 recursive fn for_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let for_tok=expect(p,source,tokens,t_kw_for);

@@ -158,6 +158,12 @@ pub func U32.count_ones (value: U32): U32 => @u32.popcnt value
 pub func U32.rotate_left (value: U32) -> (count: U32): U32 => @u32.rotl value count
 @[inline]
 pub func U32.rotate_right (value: U32) -> (count: U32): U32 => @u32.rotr value count
+@[inline]
+pub func U32.checked_add (a: U32) -> (b: U32): Maybe U32 =>
+  if @u32.le b (@u32.sub 0xffff_ffffu32 a) then $Just (@u32.add a b) else $Nothing
+@[inline]
+pub func U32.checked_mul (a: U32) -> (b: U32): Maybe U32 =>
+  if @u32.eq a 0u32 then $Just 0u32 else if @u32.le b (@u32.div 0xffff_ffffu32 a) then $Just (@u32.mul a b) else $Nothing
 pub func U32.abs value => value
 pub const U32.eq = @u32.eq
 pub const U32.ne = @u32.ne
@@ -306,21 +312,26 @@ pub func Maybe.filter predicate -> candidate => case candidate of
 pub func Maybe.flatten candidate => case candidate of
   $Just inner => inner
   $Nothing => $Nothing
+@[inline]
 pub func Maybe.unwrap_or_else fallback -> candidate => case candidate of
   $Just value => value
   $Nothing => fallback ()
 pub func Maybe.to_result error -> candidate => case candidate of
   $Just value => $Ok value
   $Nothing => $Err error
+@[inline]
 pub func Maybe.and_then (candidate: Maybe a) -> (next: a -> Maybe b): Maybe b => case candidate of
   $Just value => next value
   $Nothing => $Nothing
+@[inline]
 pub func Maybe.ok_or (candidate: Maybe a) -> (error: e): Result [a, e] => case candidate of
   $Just value => $Ok value
   $Nothing => $Err error
+@[inline]
 pub func Maybe.or_else (candidate: Maybe a) -> (fallback: Unit -> Maybe a): Maybe a => case candidate of
   $Just _ => candidate
   $Nothing => fallback ()
+@[inline]
 pub func Maybe.map_or (candidate: Maybe a) -> (fallback: b) -> (transform: a -> b): b => case candidate of
   $Just value => transform value
   $Nothing => fallback
@@ -514,6 +525,12 @@ pub func View.try_slice (values: &[a]) -> (start: U32) -> (len: U32): Maybe &[a]
   if start <= values.length and len <= values.length - start:
     return $Just (@storage.view values start (start + len))
   return $Nothing
+@[inline]
+pub func Array.has_slice (values: #[a]) -> (start: U32) -> (len: U32): Bool =>
+  start <= values.length and len <= values.length - start
+@[inline]
+pub func View.has_slice (values: &[a]) -> (start: U32) -> (len: U32): Bool =>
+  start <= values.length and len <= values.length - start
 pub func Array.slice_clamped (values: #[a]) -> (start: U32) -> (end: U32): &[a] =>
   let n = values.length
   let e = if end < n then end else n
@@ -850,6 +867,12 @@ pub func U64.count_ones (value: U64): U32 => @u64.popcnt value
 pub func U64.rotate_left (value: U64) -> (count: U64): U64 => @u64.rotl value count
 @[inline]
 pub func U64.rotate_right (value: U64) -> (count: U64): U64 => @u64.rotr value count
+@[inline]
+pub func U64.checked_add (a: U64) -> (b: U64): Maybe U64 =>
+  if @u64.le b (@u64.sub 0xffff_ffff_ffff_ffffu64 a) then $Just (@u64.add a b) else $Nothing
+@[inline]
+pub func U64.checked_mul (a: U64) -> (b: U64): Maybe U64 =>
+  if @u64.eq a 0u64 then $Just 0u64 else if @u64.le b (@u64.div 0xffff_ffff_ffff_ffffu64 a) then $Just (@u64.mul a b) else $Nothing
 pub const U64.abs = @u64.abs
 pub const U64.to_u8 = @u64.to_u8
 pub const U64.to_i8 = @u64.to_i8

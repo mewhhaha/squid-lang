@@ -8382,6 +8382,18 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
   let err=self_.constrain(actual_info.value.element,wanted,id);
   if err!=squid_error::Error.none {return 0,err;}
   return wanted,squid_error::Error.none;
+ } else if actual_node.tag==squid_check_types::Tag.function {
+  var target_fn=wrapper;
+  if target_fn.tag==squid_check_types::Tag.usage {
+   target_fn=self_.types.node(self_.types.head(target_fn.a,0));
+  }
+  if target_fn.tag==squid_check_types::Tag.function {
+   let resolved_arg,rerr=self_.types.resolve(actual,0);
+   if rerr!=squid_error::Error.none {return 0,rerr;}
+   let opened_arg,oerr=self_.types.openCovariant(resolved_arg);
+   if oerr!=squid_error::Error.none {return 0,oerr;}
+   return opened_arg,squid_error::Error.none;
+  }
  }
  return argument,squid_error::Error.none;
 }

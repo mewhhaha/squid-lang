@@ -60,38 +60,27 @@ fn ink_sources(root: &Path) -> SourceFiles {
             1,
         );
     let app = read("app.sq")
-        .replacen("control[1] != 0", "control.at 1 != 0", 1)
-        .replacen(
+        .replace("control[1] != 0", "control.at 1 != 0")
+        .replace(
             "control[1] := if on then 1 else 0",
             "control := self.replace 1 (if on then 1 else 0)",
-            1,
         )
-        .replacen("control[2] := 1", "control := self.replace 2 1", 1)
-        .replacen("control[0] := 1", "control := self.replace 0 1", 1)
-        .replacen("control[3] := 1", "control := self.replace 3 1", 1)
-        .replacen("control[3] != 0", "control.at 3 != 0", 1)
-        .replacen("control[3] := 0", "control := self.replace 3 0", 1)
-        .replacen("control[0] != 0", "control.at 0 != 0", 1)
-        .replacen("control[2] != 0", "control.at 2 != 0", 1)
-        .replacen(
-            "access.control[0] := 0",
-            "access.control := self.replace 0 0",
-            1,
+        .replace("control[2] := 1", "control := self.replace 2 1")
+        .replace("control[0] := 1", "control := self.replace 0 1")
+        .replace("control[0] := 0", "control := self.replace 0 0")
+        .replace("control[2] := 0", "control := self.replace 2 0")
+        .replace("control[3] := 1", "control := self.replace 3 1")
+        .replace("control[3] != 0", "control.at 3 != 0")
+        .replace("control[3] := 0", "control := self.replace 3 0")
+        .replace("control[0] != 0", "control.at 0 != 0")
+        .replace("control[2] != 0", "control.at 2 != 0")
+        .replace(
+            "access.wall[0u32] := $Wall {seconds: min policy.max_elapsed elapsed}",
+            "access.wall := self.replace 0 ($Wall {seconds: min policy.max_elapsed elapsed})",
         )
-        .replacen(
-            "access.control[0] := 1",
-            "access.control := self.replace 0 1",
-            1,
-        )
-        .replacen(
-            "access.control[2] := 0",
-            "access.control := self.replace 2 0",
-            1,
-        )
-        .replacen(
+        .replace(
             "access.wall[0] := $Wall {seconds: min policy.max_elapsed elapsed}",
             "access.wall := self.replace 0 ($Wall {seconds: min policy.max_elapsed elapsed})",
-            1,
         );
     let clock = read("clock.sq")
         .replacen(
@@ -214,7 +203,7 @@ fn codec_index_reads(source: &str) -> String {
 }
 
 const CALLERS: u32 = 4;
-const PACKING: &str = r#"const pack = func (vectors: #[math.Vec4]) -> (draws: #[render.Draw]) -> (prefix: &[math.Vec4]): #[F32] => return do:
+const PACKING: &str = r#"const pack = func (vectors: #[vector.Vec4]) -> (draws: #[render.Draw]) -> (prefix: &[vector.Vec4]): #[F32] => return do:
   let output: #[F32] = #[]
   output := @storage.push self (U32.to_f32 vectors.length)
   for value in vectors:
@@ -253,6 +242,7 @@ const PACKING: &str = r#"const pack = func (vectors: #[math.Vec4]) -> (draws: #[
 "#;
 const STREAM: &str = r#"import * as render from "ink/render"
 import * as math from "ink/math"
+import * as vector from "std/vector"
 @PACKING@
 io const stream = func (input: U32) => return do:
   let access = render.empty_frame ()
@@ -262,7 +252,7 @@ io const stream = func (input: U32) => return do:
 const OTHER_EXPORTS: &str = r#"  let prefix = access.vectors.view 0 2
   return pack access.vectors access.draws prefix
 io const overlap = func (input: U32) => return do:
-  let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0, math.vec4 7.0 8.0 9.0 10.0]
+  let seed: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0, math.vec4 7.0 8.0 9.0 10.0]
   let access = render.empty_frame ()
   let (_, access) = render.store_vectors (&seed[0..3]) access
   access := render.push_extra ($render.Draw {mesh: 1, material: 2, matrix: math.Mat4.identity, parameters: $Just (math.vec4 (-0.0) 0.0 2.0 3.0), extra: render.no_span}) (&seed[0..2]) self
@@ -270,7 +260,7 @@ io const overlap = func (input: U32) => return do:
   let prefix = access.vectors.view 0 3
   return pack access.vectors access.draws prefix
 io const self_rows = func (input: U32) => return do:
-  let seed: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
+  let seed: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) 1.0 2.0 (-0.0), math.vec4 3.0 4.0 5.0 6.0]
   let access = render.empty_frame ()
   access := render.push_extra ($render.Draw {mesh: 5, material: 6, matrix: math.Mat4.identity, parameters: $Nothing, extra: render.no_span}) (&seed[0..2]) self
   let snap1 = @copy access.draws
@@ -304,7 +294,7 @@ fn source(owned: bool) -> String {
         } else {
             "$Nothing".to_owned()
         };
-        writeln!(source, "  let extra_{at}: #[math.Vec4] = #[math.vec4 (U32.to_f32 input) {a}.0 2.0 (-0.0), math.vec4 {b}.0 4.0 5.0 6.0]").unwrap();
+        writeln!(source, "  let extra_{at}: #[vector.Vec4] = #[math.vec4 (U32.to_f32 input) {a}.0 2.0 (-0.0), math.vec4 {b}.0 4.0 5.0 6.0]").unwrap();
         if owned {
             writeln!(source, "  access := render.push_extra ($render.Draw {{mesh: {mesh}, material: {material}, matrix: math.Mat4.identity, parameters: {parameters}, extra: render.no_span}}) (&extra_{at}[0..2]) self").unwrap();
         } else {
@@ -404,7 +394,10 @@ fn expected_stream(entry: &str, input: u32) -> Vec<f32> {
 }
 
 fn check(owned: bool) {
-    let root = repo_root().join("../ink/lib").canonicalize().unwrap();
+    let root = repo_root()
+        .join("tools/squid-cli/tests/fixtures/ink")
+        .canonicalize()
+        .unwrap();
     let project = TempProject::new().unwrap();
     let source = source(owned);
     let entry = project.write("main.sq", &source).unwrap();

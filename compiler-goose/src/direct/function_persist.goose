@@ -645,6 +645,8 @@ fn emitStageRoot(
     lset(g, root_buf);
     op(g, OP_drop);
     op(g, OP_drop);
+    let merr = materializeVal(g, f, next_val);
+    if merr != squid_direct_types::Error.none { return merr; }
     storeAt(g, f, root_buf, 0, next_val);
 
     // Open all heap-backed scratch tables & hash maps (automatically freed by releaseEntry on trap!).

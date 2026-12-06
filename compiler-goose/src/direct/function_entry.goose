@@ -3484,6 +3484,10 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     close(g, f);
     var result = neverVal();
     if g.s.slots[slot].present { result = g.s.slots[slot].value; }
+    if result.ty != squid_direct_types::never {
+        let rmerr = materializeVal(g, f, result);
+        if rmerr != squid_direct_types::Error.none { return rmerr; }
+    }
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
@@ -3990,6 +3994,10 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     // An inferred result is the type of the first value the body delivers.
     var result = neverVal();
     if g.s.slots[slot].present { result = g.s.slots[slot].value; }
+    if result.ty != squid_direct_types::never {
+        let rmerr = materializeVal(g, f, result);
+        if rmerr != squid_direct_types::Error.none { return rmerr; }
+    }
     if g.s.instances[id].inferring { g.s.instances[id].result = result.ty; }
     // Stored memory-holding values may now be reachable from older storage.
     var release = false;

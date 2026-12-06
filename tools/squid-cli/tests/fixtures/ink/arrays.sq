@@ -1,0 +1,147 @@
+//! Copies are independent owners. Ordinary descriptors and borrowed views alias.
+//! Lightweight array helpers keep core Ink modules free of transitive hash/set
+//! stdlib imports so consumer builds stay fast and within default type budgets.
+//!
+//! Key items: [`copy`], [`copy_u32`], [`copy_using`].
+
+pub func copy (values: #[a]) : #[a] => @copy values
+pub func copy_u32 (values: #[U32]) : #[U32] => @copy values
+// The known callback owns the policy for any nested payloads.
+pub func copy_using copy_value -> (values: #[a]) => return
+  @array.generate values.length (func i => copy_value (values.at i))
+
+pub func generate (count: U32) -> generator => @array.generate count generator
+pub func fill (count: U32) -> value => @array.fill count value
+pub func at (index: U32) -> values => values.at index
+
+pub func map transform -> values => return
+  @array.generate values.length (func index => transform (values.at index))
+
+pub func slice (start: U32) -> (count: U32) -> values =>
+  let total: U32 = values.length
+  if start > total or count > total - start:
+    @panic "array slice out of bounds"
+  return @array.generate count (func index => values.at (start + index))
+
+pub func filter (predicate: a -> Bool) -> values =>
+  let selected: #[a] = #[]
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    if predicate value:
+      selected := @storage.push self value
+  return selected
+
+pub func concat left -> right : #[a] =>
+  let left_count: U32 = left.length
+  let right_count: U32 = right.length
+  let count: U32 = left_count + right_count
+  if count < left_count:
+    @panic "array concatenation length overflow"
+  let out: #[a] = @storage.with_capacity count
+  for i in 0u32..left_count:
+    out := @storage.push self (left.at i)
+  for i in 0u32..right_count:
+    out := @storage.push self (right.at i)
+  return out
+
+pub func push (value: a) -> values : #[a] =>
+  let count: U32 = values.length
+  if count == 0xFFFFFFFFu32:
+    @panic "array append length overflow"
+  let out: #[a] = @storage.with_capacity (count + 1)
+  for i in 0u32..count:
+    out := @storage.push self (values.at i)
+  out := @storage.push self value
+  return out
+
+pub func any predicate -> values =>
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    use found <- predicate value
+    if found:
+      return true
+  return false
+
+pub func all predicate -> values =>
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    use accepted <- predicate value
+    if not accepted:
+      return false
+  return true
+
+// Overwrite a caller-owned array in place, preserving its allocation when it
+// already has enough capacity.
+pub func replace_into (destination: own #[a]) -> (source: &[a]) : #[a] =>
+  destination := @storage.truncate self 0
+  destination := @storage.extend self source
+  return destination
+
+const zero_f32_256: #[F32] = #run (@array.fill 256 0.0)
+const zero_f32_16: #[F32] = #run (@array.fill 16 0.0)
+const zero_f32_4: #[F32] = #run (@array.fill 4 0.0)
+const zero_u32_256: #[U32] = #run (@array.fill 256 0u32)
+const zero_u32_16: #[U32] = #run (@array.fill 16 0u32)
+const zero_u32_8: #[U32] = #run (@array.fill 8 0u32)
+const zero_u64_256: #[U64] = #run (@array.fill 256 0u64)
+const zero_u64_16: #[U64] = #run (@array.fill 16 0u64)
+
+// Append `count` zeroes directly from .rodata slabs without heap allocation.
+pub func extend_zero_f32 (count: U32) -> (dst: own #[F32]) : #[F32] =>
+  for 0 .. (count >> 8):
+    dst := @storage.extend self zero_f32_256
+  let rem = count & 255
+  for 0 .. (rem >> 4):
+    dst := @storage.extend self zero_f32_16
+  rem := self & 15
+  for 0 .. (rem >> 2):
+    dst := @storage.extend self zero_f32_4
+  for 0 .. (rem & 3):
+    dst := @storage.push self 0.0
+  return dst
+
+pub func extend_zero_u32 (count: U32) -> (dst: own #[U32]) : #[U32] =>
+  for 0 .. (count >> 8):
+    dst := @storage.extend self zero_u32_256
+  let rem = count & 255
+  for 0 .. (rem >> 4):
+    dst := @storage.extend self zero_u32_16
+  rem := self & 15
+  if (rem & 8) != 0:
+    dst := @storage.extend self zero_u32_8
+  for 0 .. (rem & 7):
+    dst := @storage.push self 0u32
+  return dst
+
+pub func extend_zero_u64 (count: U32) -> (dst: own #[U64]) : #[U64] =>
+  for 0 .. (count >> 8):
+    dst := @storage.extend self zero_u64_256
+  let rem = count & 255
+  for 0 .. (rem >> 4):
+    dst := @storage.extend self zero_u64_16
+  for 0 .. (rem & 15):
+    dst := @storage.push self 0u64
+  return dst
+
+pub func resize_zero_f32 (target: U32) -> (dst: own #[F32]) : #[F32] =>
+  let cur = dst.length
+  if cur < target:
+    let extra = target - cur
+    dst := @storage.reserve self extra
+    dst := extend_zero_f32 extra self
+  if cur > target:
+    dst := @storage.truncate self target
+  return dst
+
+pub func resize_zero_u32 (target: U32) -> (dst: own #[U32]) : #[U32] =>
+  let cur = dst.length
+  if cur < target:
+    let extra = target - cur
+    dst := @storage.reserve self extra
+    dst := extend_zero_u32 extra self
+  if cur > target:
+    dst := @storage.truncate self target
+  return dst

@@ -35,6 +35,12 @@ struct Fact {
     exact_len_owner: u32 = 0,
     exact_len_node: u32 = 0,
     exact_len_start: u32 = 0,
+    span_owner: u32 = 0,
+    span_start: u32 = 0,
+    span_len: u32 = 0,
+    checked_sum_binding: u32 = 0,
+    checked_sum_a: u32 = 0,
+    checked_sum_b: u32 = 0,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -766,6 +772,19 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         }
         return;
     }
+    if yes {
+        var cargs: u32[8] = [0; 8];
+        var cargc: i64 = 0;
+        let pname, pok = preludeDeclName(units, m, id, cargs[..], cargc);
+        if pok && cargc == 3 && (pname == "Array.has_slice" || pname == "View.has_slice") {
+            let so = local(m, cargs[0]);
+            if so != 0 && count < out.len {
+                out[count] = Fact { owner: 0, index: 0, span_owner: so, span_start: cargs[1], span_len: cargs[2], .. };
+                count++;
+                return;
+            }
+        }
+    }
     let fact = guardFact(units, m, definitions, id, yes);
     if fact.comparison != squid_check_core::Op.none && count < out.len {
         out[count] = fact;
@@ -788,6 +807,11 @@ fn factProvesLe(units: const Module[:], m: const Module&, definitions: const u32
     if fact.loop_end != 0 && fact.index != 0 {
         if local(m, a) == fact.index && sameTerm(units, m, definitions, fact.loop_end, b) { return true; }
         if local(m, b) == fact.index && fact.loop_first != 0 && sameTerm(units, m, definitions, fact.loop_first, a) { return true; }
+    }
+    if fact.checked_sum_binding != 0 && local(m, b) == fact.checked_sum_binding {
+        if sameTerm(units, m, definitions, a, fact.checked_sum_a) || sameTerm(units, m, definitions, a, fact.checked_sum_b) {
+            return true;
+        }
     }
     return false;
 }
@@ -1543,6 +1567,11 @@ fn hasSpanForOffset(
     while fi > 0 {
         fi--;
         let current = facts[fi];
+        if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) &&
+            sameTerm(units, m, definitions, current.span_start, base_node) &&
+            offsetWithinLimit(units, m, definitions, offset_node, extra_c, current.span_len, facts) {
+            return true;
+        }
         if current.comparison != squid_check_core::Op.none {
             let op = current.comparison;
             var lo_side: u32 = 0;
@@ -2744,6 +2773,27 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
         }
     }
 
+    if (!end_ok || !start_le_end) && owner_binding != 0 {
+        let en = m.node(origin(m, definitions, end));
+        if (en.tag == squid_check_core::Tag.scalar || en.tag == squid_check_core::Tag.associated) &&
+            scalarOperator(units, m, en) == squid_check_core::Op.add {
+            var addend: u32 = 0;
+            if sameTerm(units, m, definitions, start, en.a) { addend = en.b; }
+            else if sameTerm(units, m, definitions, start, en.b) { addend = en.a; }
+            if addend != 0 {
+                for f in active {
+                    if f.span_owner != 0 && keepsLength(m, definitions, owner_binding, f.span_owner) &&
+                        sameTerm(units, m, definitions, f.span_start, start) &&
+                        (sameTerm(units, m, definitions, addend, f.span_len) || hasLeFact(units, m, definitions, addend, f.span_len, active)) {
+                        end_ok = true;
+                        start_le_end = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     if start_le_end && end_ok {
         return Failure {..};
     }
@@ -3334,6 +3384,11 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
                 count++;
                 return;
             }
+        }
+        if pok && cargc == 2 && pname == "U32.checked_add" {
+            out[count] = Fact { owner: 0, index: 0, checked_sum_binding: inner.a, checked_sum_a: cargs[0], checked_sum_b: cargs[1], .. };
+            count++;
+            return;
         }
     }
 }

@@ -1,0 +1,191 @@
+//! A codec stores a value as F32 lanes, its type's section of a saved state
+//! (see persist.sq). `key` names that section from build to build: give each
+//! saved type its own and never change it. `version` names the layout of the
+//! lanes: change it whenever `encode` changes them. A state saved with another
+//! version restores through `migrate`, which, given that version, returns how
+//! to bring lanes saved with it to the current layout, or Nothing to start the
+//! type from its initial value. `decode` receives exactly the lanes that
+//! `encode` produced (or a migration made) and traps on anything else,
+//! rejecting the whole state.
+//!
+//! Key items: [`Codec`], [`require`], [`no_migration`], [`insert`], [`finite`].
+
+import * as array from "./arrays"
+import { Vec3 } from "std/vector"
+import * as math from "./math"
+
+pub type Codec value is data = $Codec { key: U32, version: U32, encode: value -> #[F32], decode: #[F32] -> value, migrate: U32 -> #[F32] -> Maybe (#[F32]) }
+
+// Largest integer an F32 lane holds exactly.
+pub const max_integer = 16777215
+
+pub func require condition =>
+  if not condition:
+    return @panic "invalid Ink numeric lanes"
+  return ()
+
+// The `migrate` of a codec with no older layout to read: a state saved with
+// another version starts the type from its initial value.
+pub func no_migration (version: U32) -> (values: #[F32]) : Maybe (#[F32]) => $Nothing
+
+// `values` with `added` put in at lane `index`, as a migration for a field
+// added there does.
+pub func insert (index: U32) => func (added: #[F32]) => func (values: #[F32]) =>
+  use require (index <= values.length)
+  return array.concat (array.concat (array.slice 0 index values) added) (array.slice index (values.length - index) values)
+
+// Validate numeric lanes before restoring saved values.
+pub func finite (values: #[F32]) =>
+  for value in values:
+    if not (is_finite value):
+      return @panic "invalid Ink numeric lanes"
+  return ()
+
+// A lane holding a whole number up to `maximum`. Monomorphic on purpose:
+// every codec's decoder is inferred again wherever the application is used
+// (see docs/squid.md), and the generic `from` conversions cost
+// thousands of inference steps at each of those uses.
+pub func integer (value: F32) => func (maximum: U32) =>
+  use require (is_finite value and value >= 0.0 and value < 4294967296.0)
+  let number = F32.to_u32 value
+  use require (value == U32.to_f32 number)
+  use require (number <= maximum)
+  return number
+
+pub func flag value => case integer value 1 of
+  0 => false
+  _ => true
+
+pub func bit value =>
+  if value:
+    return 1.0
+  return 0.0
+
+// A whole number that may outgrow one lane (a clock's tick) as two exact
+// 16-bit halves, low then high; `whole` reads them back from `start`.
+pub func halves (value: U32): #[F32] => #[U32.to_f32 (value & 0xFFFF), U32.to_f32 (value >> 16)]
+
+pub func whole (values: #[F32]) => func start =>
+  use bounds values start 2
+  return integer values[start] 65535 + integer values[start + 1] 65535 * 65536
+
+// A list as lanes: its count, then each item's lanes.
+pub func listed items -> encode -> (destination: own #[F32]) : #[F32] =>
+  require (items.length <= max_integer)
+  destination := @storage.push self (U32.to_f32 items.length)
+  for item in items:
+    let values = encode item
+    for value in values:
+      destination := @storage.push self value
+  return destination
+
+// Subtraction avoids wrapping start + count before the bounds check.
+pub func bounds (values: #[F32]) => func (start: U32) => func (count: U32) =>
+  use require (start <= values.length)
+  return require (count <= values.length - start)
+
+// Products used by framed counts must fit one exact numeric lane.
+pub func product (count: U32) => func (width: U32) =>
+  use require (width <= max_integer)
+  if width == 0:
+    return 0
+  use require (count <= max_integer / width)
+  return count * width
+
+// The `count` lanes from `start`, checked to lie within `values`.
+pub func within (values: #[F32]) => func start => func count =>
+  use bounds values start count
+  return record values start count
+
+// Reads a list `listed` wrote at `start`: its count (at most `most`), then
+// each item by `read`, which takes the lanes and where the item starts and
+// returns it and where the next one starts. Returns the items and where the
+// list ends.
+pub func read_list (most: U32) => func read => func (values: #[F32]) => func (start: U32) =>
+  use bounds values start 1
+  let count = integer values[start] most
+  if count == 0:
+    return (#[], start + 1)
+  use require (count <= values.length - (start + 1))
+  // The first item fills an array of the final length; the rest replace it.
+  let (first, after) = read values (start + 1)
+  use require (after > start + 1 and after <= values.length)
+  let items = array.fill count first
+  let at = after
+  for index in 1 .. count:
+    let (item, next) = read values at
+    use require (next > at and next <= values.length)
+    items[index] := item
+    at := next
+  return (items, at)
+
+pub func exact (values: #[F32]) => func count => require (values.length == count)
+
+pub func zeros values => func start => func count =>
+  use bounds values start count
+  for index in start .. start + count:
+    use require (values[index] == 0.0)
+  return ()
+
+// The `count` lanes from `start`, like std's array.slice. Decoders copy one
+// record per saved component this way: writing a filled local array measures
+// about a fifth less time and allocation over a 10,000-robot state than
+// array.slice's generator.
+pub func record (values: #[F32]) => func start => func count =>
+  use bounds values start count
+  let copied = @array.fill count 0.0
+  for index in 0 .. count:
+    copied[index] := values[start + index]
+  return copied
+
+pub func vec3 values => func start =>
+  let values = within values start 3
+  use finite values
+  return $Vec3 {
+    x: values[0],
+    y: values[1],
+    z: values[2],
+  }
+
+pub func positive_vec3 values => func start =>
+  let vector = vec3 values start
+  use require (vector.x > 0.0)
+  use require (vector.y > 0.0)
+  use require (vector.z > 0.0)
+  return vector
+
+pub func quaternion values => func start =>
+  let values = within values start 4
+  use finite values
+  let rotation = $math.Quat {
+    x: values[0],
+    y: values[1],
+    z: values[2],
+    w: values[3],
+  }
+  let norm = rotation.dot rotation
+  use require (norm > 0.99)
+  use require (norm < 1.01)
+  return rotation
+
+pub func join (low: F32) => func (high: F32) => integer low 65535 + integer high 65535 * 65536
+
+// Word representation of a lane codec. Preserve IEEE bits rather than numeric
+// casts, so existing plugins can use a word-native application store.
+pub func words_of (values: #[F32]) => array.map (func (value: F32) =>
+  use require (is_finite value)
+  return F32.to_bits value) values
+pub func from_words (values: #[U32]) => array.map (func (word: U32) =>
+  let value = F32.from_bits word
+  use require (is_finite value)
+  return value) values
+pub func Codec.words (c: Codec a) =>
+  let migrate = func (version: U32) -> (values: #[U32]) => case c.migrate version (from_words values) of
+    $Nothing => $Nothing
+    $Just converted => $Just (words_of converted)
+  return {
+    key: c.key, version: c.version,
+    encode: func (value: a) => words_of (c.encode value),
+    decode: func (values: #[U32]) => $Just (c.decode (from_words values)),
+    migrate,
+  }

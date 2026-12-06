@@ -1214,6 +1214,7 @@ struct DiscoveredModule {
     path: PathBuf,
     kind: TestModuleKind,
     directives: TestDirectives,
+    explicit: bool,
 }
 
 const IGNORED_DIRS: &[&str] = &[
@@ -1414,6 +1415,12 @@ fn discover_tests(
             TestModuleKind::Checks
         };
         if !explicit && kind != TestModuleKind::Rejected && !has_test_declaration(&source) {
+            if source.contains("test.Report") && source.contains("io ") {
+                let rel = path.strip_prefix(&cwd).unwrap_or(&path).display();
+                eprintln!(
+                    "warn {rel}: mentions `test.Report` with an `io` entry, but declares no `test \"...\"` or `io test_*` test (skipped)"
+                );
+            }
             continue;
         }
         if let Some(f) = filter {
@@ -1426,6 +1433,7 @@ fn discover_tests(
             path,
             kind,
             directives,
+            explicit,
         });
     }
     Ok(modules)
@@ -1897,6 +1905,20 @@ fn run_test_module(
             .push(format!("FAIL {display_path}: missing squid:abi section"));
         return out;
     };
+
+    if module.explicit && test_cases.is_empty() && filter.is_none() {
+        let non_test: Vec<&str> = abi.functions.iter().map(|f| f.name.as_str()).collect();
+        if non_test.is_empty() {
+            eprintln!(
+                "warn {display_path}: 0 tests discovered (use `test \"...\":` or `io test_* (): test.Report`)"
+            );
+        } else {
+            eprintln!(
+                "warn {display_path}: 0 tests discovered (found non-test exports: {}; use `test \"...\":` or `io test_* (): test.Report`)",
+                non_test.join(", ")
+            );
+        }
+    }
 
     let selected: Vec<&wasm_abi::TestMetadata> = test_cases
         .iter()

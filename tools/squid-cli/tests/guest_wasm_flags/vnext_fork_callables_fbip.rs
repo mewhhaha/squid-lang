@@ -341,6 +341,7 @@ io main (): U32 =>
     );
     let unlinked = build(
         r###"
+@[cold]
 func dot (a: #[U32]) -> (b: #[U32]): U32 =>
   let acc = 0
   for i in 0..a.length:
@@ -349,8 +350,7 @@ func dot (a: #[U32]) -> (b: #[U32]): U32 =>
 io main (): U32 =>
   let a = #[1, 2, 3, 4]
   let b = #[10, 20, 30, 40]
-  let f = dot
-  return f a b
+  return dot a b
 "###,
     );
     for result in [&linked, &unlinked] {

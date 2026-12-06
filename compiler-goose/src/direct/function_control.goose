@@ -3311,7 +3311,7 @@ fn deliverComptimeCarry(g: Generator&, f: Fn&, binding: u32, slot: i64, id: u32)
 }
 
 // Copies `value` into a lazily allocated result slot.
-fn deliver(g: Generator&, f: const Fn&, value: Val, slot: u32, id: u32) -> Error {
+fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
     if !g.s.slots[slot].present {
         if isShadowVal(g, value) {
@@ -3600,6 +3600,8 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     if clean && f.direct_returns && !f.allocates && value.ty == g.s.instances[f.instance_id].result &&
         (f.self_tco_loop == 0xffffffff || f.assoc_tco_local != 0xffffffff) {
+        let merr = materializeVal(g, f, value);
+        if merr != squid_direct_types::Error.none { return neverVal(), merr; }
         if f.assoc_tco_local != 0xffffffff {
             lget(g, f.assoc_tco_local);
             push(g, value);

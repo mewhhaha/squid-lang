@@ -244,6 +244,13 @@ pub func from_array (values: #[a])
         break
     return state
 
+/// Short alias for `from_view`: push every element of a view (or auto-borrowed array) in order.
+@[inline]
+pub func items (values: &[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    return from_view values step init
+
 /// Push every element of a borrowed view `&[a]` in order (bounds-check-free).
 @[inline]
 pub func from_view (values: &[a])

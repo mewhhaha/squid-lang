@@ -60,6 +60,8 @@ recursive fn effectProvider(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let implementation, error = expr(g, f, n.b);
     if error != squid_direct_types::Error.none { return implementation, error; }
     if implementation.ty == squid_direct_types::never { return implementation, squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, implementation);
+    if merr != squid_direct_types::Error.none { return neverVal(), merr; }
     return Val { ty, implementation.start, implementation.len }, squid_direct_types::Error.none;
 }
 // `@effect.state Read Write initial`: the initial state.
@@ -70,6 +72,8 @@ recursive fn stateProvider(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let initial, error = expr(g, f, n.c);
     if error != squid_direct_types::Error.none { return initial, error; }
     if initial.ty == squid_direct_types::never { return initial, squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, initial);
+    if merr != squid_direct_types::Error.none { return neverVal(), merr; }
     return Val { ty, initial.start, initial.len }, squid_direct_types::Error.none;
 }
 fn pushHandleCells(g: Generator&, f: Fn&, saved: u32, depth: u32, cells_start: u32, cells_len: u32) {
@@ -161,6 +165,14 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 return neverVal(), g.fail(g.units[f.unit - 1], child, "with handler provider has non-provider type");
             }
+            let pmerr = materializeVal(g, f, prov);
+            if pmerr != squid_direct_types::Error.none {
+                for ci in 0..cell_count {
+                    bindPut(g, f, outer_bs[ci], prev_vals[ci]);
+                    squid_support_intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
+                }
+                return neverVal(), pmerr;
+            }
             pushFrame(g, f, g.operationId(shape.a), w(g, prov, 0), w(g, prov, 1), prev_frame);
             let next_frame = local32(g, f);
             opIndex(g, OP_global_get, effect_context);
@@ -222,7 +234,11 @@ recursive fn handleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var cell: u32 = 0;
     var state: Ty = squid_direct_types::unit;
     match shape.tag {
-        provider => { pushFrame(g, f, g.operationId(shape.a), w(g, provider, 0), w(g, provider, 1), saved); },
+        provider => {
+            let pmerr = materializeVal(g, f, provider);
+            if pmerr != squid_direct_types::Error.none { return neverVal(), pmerr; }
+            pushFrame(g, f, g.operationId(shape.a), w(g, provider, 0), w(g, provider, 1), saved);
+        },
         state_provider => {
             let get_operation = g.types.words[shape.a];
             let set_operation = g.types.words[shape.a + 1];

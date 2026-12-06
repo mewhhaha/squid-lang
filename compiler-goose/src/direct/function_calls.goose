@@ -177,6 +177,10 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
         g.put(" words");
         return neverVal(), g.failClose();
     }
+    let mcerr = materializeVal(g, f, callee);
+    if mcerr != squid_direct_types::Error.none { return neverVal(), mcerr; }
+    let maerr = materializeVal(g, f, argument);
+    if maerr != squid_direct_types::Error.none { return neverVal(), maerr; }
     lget(g, w(g, callee, 1));
     push(g, argument);
     lget(g, w(g, callee, 0));
@@ -3157,6 +3161,10 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     g.put(" words");
                     return neverVal(), g.failClose();
                 }
+            }
+            for at in 0..(direct.len as i64) {
+                let merr = materializeVal(g, f, g.s.vals[direct.start + at]);
+                if merr != squid_direct_types::Error.none { return neverVal(), merr; }
             }
             var tco_ok = is_tail && f.self_tco_loop != 0xffffffff && instance == f.instance_id && direct.len == f.self_tco_inputs.len;
             if tco_ok {

@@ -1,0 +1,913 @@
+//! Ink's small geometry and math vocabulary. Vec2, Vec3 and Vec4 come from
+//! std/vector with their operators; Quat, Color, Ray and Mat4 are Ink's.
+//! Quaternions are [x, y, z, w] with w the scalar part.
+//!
+//! Key items: [`Quat`], [`Color`], [`Ray`], [`Mat4`], [`exp`], [`ln`].
+//!
+//! ```squid
+//! import * as math from "ink/math"
+//! let q = math.axis_angle math.up (pi * 0.5)
+//! let p = math.Quat.rotate q math.forward
+//! p.x // => -1.0
+//! ```
+
+import { Vec2, Vec3, Vec4 } from "std/vector"
+import * as vector from "std/vector"
+
+pub type Quat is data = $Quat { x: F32, y: F32, z: F32, w: F32 }
+pub type Color is data = $Color { r: F32, g: F32, b: F32, a: F32 }
+pub type Ray is data = $Ray { origin: Vec3, direction: Vec3 }
+
+pub func vec2 (x: F32) => func (y: F32) => $Vec2 { x, y }
+pub func vec3 (x: F32) => func (y: F32) => func (z: F32) => $Vec3 { x, y, z }
+pub func vec4 (x: F32) => func (y: F32) => func (z: F32) => func (w: F32) => $Vec4 { x, y, z, w }
+pub func rgba (r: F32) => func (g: F32) => func (b: F32) => func (a: F32) => $Color { r, g, b, a }
+pub func rgb (r: F32) => func (g: F32) => func (b: F32) => $Color { r, g, b, a: 1.0 }
+
+pub const zero2 = $Vec2 { x: 0.0, y: 0.0 }
+pub const zero3 = $Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const one3 = $Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+pub const right = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+pub const up = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+// Forward is -Z in a right-handed coordinate system.
+pub const forward = $Vec3 { x: 0.0, y: 0.0, z: (-1.0) }
+pub const identity_quat = $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+pub const log2e: F32 = 1.4426950408889634
+pub const ln2: F32 = 0.6931471805599453
+
+// Positive real powers without hidden platform intrinsics. Range reduction
+// extracts the IEEE-754 exponent/mantissa directly; `logarithm` is the checked
+// positive-input boundary.
+pub func log2 (value: F32) : F32 =>
+  if not (is_finite value):
+    return 0.0
+  let clamped = max 1.17549435e-38 value
+  let bits = F32.to_bits clamped
+  let exponent = U32.to_f32 (bits >> 23) - 127.0
+  let x = F32.from_bits ((bits & 0x007fffff) | 0x3f800000)
+  let y = (x - 1.0) / (x + 1.0)
+  let y2 = y * y
+  let series = 1.0 + y2 * (0.3333333333 + y2 * (0.2 + y2 * (0.1428571429 + y2 * (0.1111111111 + y2 * 0.0909090909))))
+  return exponent + 2.8853900818 * y * series
+
+pub func logarithm (value: F32) : Maybe F32 =>
+  if not (is_finite value) or value <= 0.0:
+    return $Nothing
+  return $Just (log2 value)
+
+pub func exp2 (value: F32) : F32 =>
+  if value != value:
+    return 0.0
+  let x = clamp (-126.0) 126.0 value
+  let exponent = floor x
+  let y = (x - exponent) * 0.69314718056
+  let result = 1.0 + y * (1.0 + y * (0.5 + y * (0.1666666667 + y * (0.0416666667 + y * (0.0083333333 + y * (0.0013888889 + y * 0.0001984127))))))
+  let scale = F32.from_bits (F32.to_u32 (exponent + 127.0) << 23)
+  return result * scale
+
+// e^x. Whole powers of two are taken out first (the reduced argument stays
+// within +-ln2/2), so the series' remainder is far below F32's precision.
+pub func exp (x: F32) : F32 =>
+  if not (is_finite x):
+    return if x > 0.0 then exp2 126.0 else 0.0
+  let t = clamp (-126.0) 126.0 (x * log2e)
+  let n = floor (t + 0.5)
+  let y = (t - n) * ln2
+  let series = 1.0 + y * (1.0 + y * (0.5 + y * (0.16666666666666666 + y * (0.041666666666666664 + y * (0.008333333333333333 + y * (0.001388888888888889 + y * (0.0001984126984126984 + y * 0.0000248015873015873)))))))
+  let scale = F32.from_bits (F32.to_u32 (n + 127.0) << 23)
+  return series * scale
+
+pub func ln (x: F32) : F32 => log2 x * ln2
+
+pub func pow (value: F32) -> (exponent: F32) : F32 =>
+  if not (is_finite value and is_finite exponent) or value <= 0.0:
+    return 0.0
+  return exp2 (log2 value * exponent)
+
+pub func Color.mul (value: Color) -> (scale: F32): Color => return
+  $Color { r: value.r * scale, g: value.g * scale, b: value.b * scale, a: value.a }
+pub func Color.lerp (a: Color) -> (b: Color) -> (t: F32): Color => $Color {
+  r: F32.lerp a.r b.r t,
+  g: F32.lerp a.g b.g t,
+  b: F32.lerp a.b b.b t,
+  a: F32.lerp a.a b.a t,
+}
+
+// Hamilton product: `a * b` rotates by b, then by a.
+//
+// Keep the arithmetic order of these scalar kernels stable; numerical
+// witnesses compare their results with the corresponding vector formulas.
+func hamilton (ax: F32) => func (ay: F32) => func (az: F32) => func (aw: F32) => func (bx: F32) => func (by: F32) => func (bz: F32) => func (bw: F32) => $Quat {
+  x: aw * bx + ax * bw + ay * bz - az * by,
+  y: aw * by - ax * bz + ay * bw + az * bx,
+  z: aw * bz + ax * by - ay * bx + az * bw,
+  w: aw * bw - ax * bx - ay * by - az * bz,
+}
+pub func Quat.mul (a: Quat) -> (b: Quat): Quat => hamilton a.x a.y a.z a.w b.x b.y b.z b.w
+pub func Quat.dot (a: Quat) -> (b: Quat): F32 => return
+  a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+pub func Quat.conjugate (q: Quat) => $Quat { x: F32.neg q.x, y: F32.neg q.y, z: F32.neg q.z, w: q.w }
+pub func finite3 (v: Vec3) => is_finite v.x and is_finite v.y and is_finite v.z
+pub func finite_quat (q: Quat) => is_finite q.x and is_finite q.y and is_finite q.z and is_finite q.w
+func unit_quat_scaled (x: F32) => func (y: F32) => func (z: F32) => func (w: F32) =>
+  let scale = max (max (abs x) (abs y)) (max (abs z) (abs w))
+  if scale == 0.0:
+    return $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+  let sx = x / scale
+  let sy = y / scale
+  let sz = z / scale
+  let sw = w / scale
+  let length = sqrt (sx * sx + sy * sy + sz * sz + sw * sw)
+  return $Quat { x: sx / length, y: sy / length, z: sz / length, w: sw / length }
+// Finite-only normalization of quaternion parts. Zero is the identity;
+// scaling avoids overflow. The common case is small enough to inline.
+pub func unit_quat (x: F32) => func (y: F32) => func (z: F32) => func (w: F32) =>
+  let squared = x * x + y * y + z * z + w * w
+  if squared == 1.0:
+    return $Quat { x, y, z, w }
+  // A subnormal squared magnitude has too few significant bits for a unit
+  // result. Scale it first, just as for underflow and overflow.
+  if squared >= 1.17549435e-38:
+    if is_finite squared:
+      let ordinary = sqrt squared
+      return $Quat { x: x / ordinary, y: y / ordinary, z: z / ordinary, w: w / ordinary }
+  // Rebuilt so that both paths give a fresh record.
+  let $Quat { x: a, y: b, z: c, w: d } = unit_quat_scaled x y z w
+  return $Quat { x: a, y: b, z: c, w: d }
+pub func Quat.normalized (q: Quat) => unit_quat q.x q.y q.z q.w
+// The largest coordinate magnitude of a finite vector, the divisor that keeps
+// its normalization from overflowing; zero for zero or nonfinite vectors.
+func unit_scale (x: F32) => func (y: F32) => func (z: F32) =>
+  if not (is_finite x and is_finite y and is_finite z):
+    return 0.0
+  return max (max (abs x) (abs y)) (abs z)
+// A finite nonzero vector's unit parts and true, scaled first so that the
+// squares cannot overflow; false for zero or nonfinite vectors.
+func unit_parts (x: F32) => func (y: F32) => func (z: F32) =>
+  let squared = x * x + y * y + z * z
+  if squared >= 1.17549435e-38 and is_finite squared:
+    let inv = 1.0 / sqrt squared
+    return (x * inv, y * inv, z * inv, true)
+  let scale = unit_scale x y z
+  if scale == 0.0:
+    return (0.0, 0.0, 0.0, false)
+  let sx = x / scale
+  let sy = y / scale
+  let sz = z / scale
+  let length = sqrt (sx * sx + sy * sy + sz * sz)
+  return (sx / length, sy / length, sz / length, true)
+// Checked vector normalization rejects zero and nonfinite inputs.
+pub func normalize3 (v: Vec3) : Maybe Vec3 =>
+  let (x, y, z, unit) = unit_parts v.x v.y v.z
+  if not unit:
+    return $Nothing
+  return $Just ($Vec3 { x, y, z })
+
+// Normalize `v` or return `fallback` when zero or nonfinite.
+pub func unit_or (v: Vec3) -> (fallback: Vec3) : Vec3 =>
+  return case normalize3 v of
+    $Just u => u
+    $Nothing => fallback
+
+// A unit vector perpendicular to `u`.
+pub func perpendicular (u: Vec3) : Vec3 =>
+  let axis = if abs u.x >= 0.9 then up else right
+  return unit_or (vector.Vec3.cross u axis) up
+
+// Clamp unit direction `dir` within `max_angle` radians of unit direction `axis`.
+pub func clamp_cone (dir: Vec3) -> (axis: Vec3) -> (max_angle: F32) : Vec3 =>
+  if not (max_angle >= 0.0) or max_angle >= 3.1415926:
+    return dir
+  let c = clamp (-1.0) 1.0 (vector.Vec3.dot axis dir)
+  let limit_cos = cos max_angle
+  if c >= limit_cos:
+    return dir
+  let perp = dir - axis * c
+  let side = unit_or perp (perpendicular axis)
+  return vector.Vec3.normalized (axis * limit_cos + side * sin max_angle)
+pub func normalize_quat (q: Quat) : Maybe Quat =>
+  if not (finite_quat q) or q.x == 0.0 and q.y == 0.0 and q.z == 0.0 and q.w == 0.0:
+    return $Nothing
+  return $Just (Quat.normalized q)
+
+// Rotate a vector: q v q*, as v + t w + u × t with u = q.xyz and t = 2 (u × v).
+// rotate_parts is one body: never inlined, it allocates only its tuple result
+// (a Vec3 result would cost two allocations), so loop-free kernels use it.
+// turn splits off the cross products so that loops inline it whole, but
+// outside loops each of its helpers allocates; the Quat members use it. Both
+// give the same bits.
+pub func rotate_parts (qx: F32) => func (qy: F32) => func (qz: F32) => func (qw: F32) => func (vx: F32) => func (vy: F32) => func (vz: F32) =>
+  let tx = (qy * vz - qz * vy) * 2.0
+  let ty = (qz * vx - qx * vz) * 2.0
+  let tz = (qx * vy - qy * vx) * 2.0
+  return (vx + tx * qw + (qy * tz - qz * ty), vy + ty * qw + (qz * tx - qx * tz), vz + tz * qw + (qx * ty - qy * tx))
+func cross_parts (ux: F32) => func (uy: F32) => func (uz: F32) => func (vx: F32) => func (vy: F32) => func (vz: F32) => return
+  (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+func turn (qx: F32) => func (qy: F32) => func (qz: F32) => func (qw: F32) => func (vx: F32) => func (vy: F32) => func (vz: F32) =>
+  let (cx, cy, cz) = cross_parts qx qy qz vx vy vz
+  let tx = cx * 2.0
+  let ty = cy * 2.0
+  let tz = cz * 2.0
+  let (ex, ey, ez) = cross_parts qx qy qz tx ty tz
+  return $Vec3 { x: vx + tx * qw + ex, y: vy + ty * qw + ey, z: vz + tz * qw + ez }
+pub func Quat.rotate (q: Quat) => func (v: Vec3) => turn q.x q.y q.z q.w v.x v.y v.z
+
+// Normalized linear interpolation along the shorter arc, of quaternion parts.
+pub func nlerp_parts (ax: F32) => func (ay: F32) => func (az: F32) => func (aw: F32) => func (bx: F32) => func (by: F32) => func (bz: F32) => func (bw: F32) => func (t: F32) =>
+  let sign = 1.0
+  if ax * bx + ay * by + az * bz + aw * bw < 0.0:
+    sign := (-1.0)
+  return unit_quat (F32.lerp ax (bx * sign) t) (F32.lerp ay (by * sign) t) (F32.lerp az (bz * sign) t) (F32.lerp aw (bw * sign) t)
+pub func Quat.nlerp (a: Quat) => func (b: Quat) => func (t: F32) => nlerp_parts a.x a.y a.z a.w b.x b.y b.z b.w t
+
+// Constant angular speed along the shorter arc. Nearly equal rotations, where
+// the arc's sine loses precision, fall back to nlerp.
+pub func Quat.slerp (a: Quat) => func (b: Quat) => func (t: F32) =>
+  if not (finite_quat a and finite_quat b and is_finite t):
+    return $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+  let d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+  if not (is_finite d):
+    return Quat.nlerp a b t
+  let sign = 1.0
+  if d < 0.0:
+    sign := (-1.0)
+    d := 0.0 - d
+  if d > 0.9995:
+    return Quat.nlerp a b t
+  let angle = atan2 (sqrt (max 0.0 (1.0 - d * d))) d
+  let s = sin angle
+  if not (is_finite s) or abs s < 0.000001:
+    return Quat.nlerp a b t
+  let raw_a = (1.0 - t) * angle
+  let raw_b = t * angle
+  let ang_a = if abs raw_a > 4096.0 then (if abs raw_a > 1.0e7 then 0.0 else wrap tau raw_a) else raw_a
+  let ang_b = if abs raw_b > 4096.0 then (if abs raw_b > 1.0e7 then 0.0 else wrap tau raw_b) else raw_b
+  let wa = sin ang_a / s
+  let wb = sin ang_b / s * sign
+  return unit_quat (a.x * wa + b.x * wb) (a.y * wa + b.y * wb) (a.z * wa + b.z * wb) (a.w * wa + b.w * wb)
+
+// Rotations tween by slerp; see tween.sq.
+pub func Quat.lerp (a: Quat) => func (b: Quat) => func (t: F32) => Quat.slerp a b t
+
+// Normalizes the axis exactly as normalize3 does.
+pub func axis_angle (axis: Vec3) => func (angle: F32) =>
+  if not (is_finite angle):
+    return $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+  let (x, y, z, unit) = unit_parts axis.x axis.y axis.z
+  if not unit:
+    return $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+  let raw_half = angle * 0.5
+  let half = if abs raw_half > 4096.0 then (if abs raw_half > 1.0e7 then 0.0 else wrap tau raw_half) else raw_half
+  let (s, c) = sin_cos half
+  return $Quat { x: x * s, y: y * s, z: z * s, w: c }
+
+// Yaw about +Y, then pitch about the yawed +X: a first-person look. This is
+// axis_angle up yaw * axis_angle right pitch with the unit axes written in.
+pub func yaw_pitch (yaw: F32) => func (pitch: F32) =>
+  if not (is_finite yaw and is_finite pitch):
+    return $Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+  let raw_yh = yaw * 0.5
+  let raw_ph = pitch * 0.5
+  let yh = if abs raw_yh > 4096.0 then (if abs raw_yh > 1.0e7 then 0.0 else wrap tau raw_yh) else raw_yh
+  let ph = if abs raw_ph > 4096.0 then (if abs raw_ph > 1.0e7 then 0.0 else wrap tau raw_ph) else raw_ph
+  let (ys, yc) = sin_cos yh
+  let (ps, pc) = sin_cos ph
+  return $Quat { x: yc * ps, y: ys * pc, z: F32.neg (ys * ps), w: yc * pc }
+
+pub func Quat.forward (q: Quat) => turn q.x q.y q.z q.w 0.0 0.0 (-1.0)
+pub func Quat.right (q: Quat) => turn q.x q.y q.z q.w 1.0 0.0 0.0
+pub func Quat.up (q: Quat) => turn q.x q.y q.z q.w 0.0 1.0 0.0
+
+// The point a ray reaches after `distance`.
+pub func Ray.at (ray: Ray) => func (distance: F32) =>
+  let $Ray { origin: o, direction: d } = ray
+  return $Vec3 { x: o.x + d.x * distance, y: o.y + d.y * distance, z: o.z + d.z * distance }
+
+func facing_usable (facing: F32) => abs facing >= 0.000001 and is_finite facing
+func ahead (distance: F32) => distance >= 0.0 and is_finite distance
+// Distance along the ray to the plane with `normal` through `point`, if the
+// ray hits its front within reach.
+//
+// A nonfinite coordinate needs no check of its own: times a zero it is NaN,
+// otherwise infinite, so it makes `facing` or the distance nonfinite, and
+// both are refused. With its checks in scalar helpers, the body stays small
+// enough to inline into loops.
+pub func Ray.plane (ray: Ray) => func (normal: Vec3) => func (point: Vec3) =>
+  let $Ray { origin: o, direction: d } = ray
+  let $Vec3 { x: nx, y: ny, z: nz } = normal
+  let facing = nx * d.x + ny * d.y + nz * d.z
+  if facing_usable facing:
+    let distance = (nx * (point.x - o.x) + ny * (point.y - o.y) + nz * (point.z - o.z)) / facing
+    if ahead distance:
+      return $Just distance
+  return $Nothing
+
+pub func approach (target: F32) => func (rate: F32) => func (value: F32) =>
+  if value < target:
+    return min target (value + rate)
+  return max target (value - rate)
+
+// The rotation of something at `eye` looking along `forward` (cameras look
+// down their local -Z), keeping `up` up. From the rotation matrix whose
+// columns are right, up and back, by Shepperd's method. Both directions are
+// normalized as normalize3 does; a rejected hint counts as zero.
+pub func look_rotation (forward: Vec3) => func (up_hint: Vec3) =>
+  let fscale = unit_scale forward.x forward.y forward.z
+  if fscale == 0.0:
+    return identity_quat
+  let fx = forward.x / fscale
+  let fy = forward.y / fscale
+  let fz = forward.z / fscale
+  let flength = sqrt (fx * fx + fy * fy + fz * fz)
+  fx := self / flength
+  fy := self / flength
+  fz := self / flength
+  let hx = 0.0
+  let hy = 0.0
+  let hz = 0.0
+  let hscale = unit_scale up_hint.x up_hint.y up_hint.z
+  if hscale != 0.0:
+    let sx = up_hint.x / hscale
+    let sy = up_hint.y / hscale
+    let sz = up_hint.z / hscale
+    let hlength = sqrt (sx * sx + sy * sy + sz * sz)
+    hx := sx / hlength
+    hy := sy / hlength
+    hz := sz / hlength
+  // r0 = f × hint
+  let rx = fy * hz - fz * hy
+  let ry = fz * hx - fx * hz
+  let rz = fx * hy - fy * hx
+  if rx * rx + ry * ry + rz * rz < 0.000001:
+    hx := 0.0
+    hy := 1.0
+    hz := 0.0
+    if abs fy > 0.9:
+      hx := 1.0
+      hy := 0.0
+    rx := fy * hz - fz * hy
+    ry := fz * hx - fx * hz
+    rz := fx * hy - fy * hx
+  // r = r0.normalized, which keeps a zero vector
+  let rlength = sqrt (rx * rx + ry * ry + rz * rz)
+  if rlength != 0.0:
+    rx := self / rlength
+    ry := self / rlength
+    rz := self / rlength
+  // u = r × f, b = -f
+  let ux = ry * fz - rz * fy
+  let uy = rz * fx - rx * fz
+  let uz = rx * fy - ry * fx
+  let bx = fx * (-1.0)
+  let by = fy * (-1.0)
+  let bz = fz * (-1.0)
+  let trace = rx + uy + bz
+  if trace > 0.0:
+    let s = sqrt (trace + 1.0) * 2.0
+    return $Quat { x: (uz - by) / s, y: (bx - rz) / s, z: (ry - ux) / s, w: 0.25 * s }
+  if rx > uy and rx > bz:
+    let s = sqrt (1.0 + rx - uy - bz) * 2.0
+    return $Quat { x: 0.25 * s, y: (ux + ry) / s, z: (bx + rz) / s, w: (uz - by) / s }
+  if uy > bz:
+    let s = sqrt (1.0 + uy - rx - bz) * 2.0
+    return $Quat { x: (ux + ry) / s, y: 0.25 * s, z: (by + uz) / s, w: (bx - rz) / s }
+  let s = sqrt (1.0 + bz - rx - uy) * 2.0
+  return $Quat { x: (bx + rz) / s, y: (by + uz) / s, z: 0.25 * s, w: (ry - ux) / s }
+
+// A rotation about +Y that turns -Z toward `direction` on the ground plane.
+pub func facing (direction: Vec3) => look_rotation ($Vec3 { x: direction.x, y: 0.0, z: direction.z }) up
+
+// Keep only the horizontal part of a vector.
+pub func flat (v: Vec3) => $Vec3 { x: v.x, y: 0.0, z: v.z }
+
+// Column-major matrices, axes and ray geometry.
+pub type Basis is data = $Basis { x: Vec3, y: Vec3, z: Vec3 }
+// Column-major logical matrices. Scalar fields name column then lane;
+// column accessors construct vector views. Wire order comes from `lanes`.
+pub type Mat4 is data = $Mat4 { xx: F32, xy: F32, xz: F32, xw: F32, yx: F32, yy: F32, yz: F32, yw: F32, zx: F32, zy: F32, zz: F32, zw: F32, wx: F32, wy: F32, wz: F32, ww: F32 }
+pub type Axis is data = $X | $Y | $Z
+
+pub const back = vec3 0.0 0.0 1.0
+pub const half_pi = pi * 0.5
+pub const Quat.identity = identity_quat
+pub const Quat.from_axis_angle = axis_angle
+
+pub func unlerp (low: F32) => func (high: F32) => func (value: F32) => (value - low) / (high - low)
+
+pub func Axis.unit (axis: Axis) => case axis of
+  $X => right
+  $Y => up
+  $Z => back
+
+// The coordinate of `vector` along `axis`.
+pub func Axis.coordinate (axis: Axis) => func (vector: Vec3) => case axis of
+  $X => vector.x
+  $Y => vector.y
+  $Z => vector.z
+
+// `vector` with its coordinate along `axis` replaced by `value`.
+pub func Axis.set (axis: Axis) => func (vector: Vec3) => func (value: F32) => case axis of
+  $X => vec3 value vector.y vector.z
+  $Y => vec3 vector.x value vector.z
+  $Z => vec3 vector.x vector.y value
+
+// The axis `vector` points along most.
+pub func Axis.dominant (vector: Vec3) =>
+  let ax = abs vector.x
+  let ay = abs vector.y
+  let az = abs vector.z
+  if ax >= ay:
+    if ax >= az:
+      return $X
+    return $Z
+  if ay >= az:
+    return $Y
+  return $Z
+
+pub func Axis.index (axis: Axis) => case axis of
+  $X => 0
+  $Y => 1
+  $Z => 2
+
+pub func Axis.from_index (index: U32) => case index of
+  0 => $X
+  1 => $Y
+  _ => $Z
+
+// Shortest rotation taking unit vector `source` onto unit vector `target`.
+pub func Quat.from_to (source: Vec3) => func (target: Vec3) =>
+  let $Vec3 { x: sx, y: sy, z: sz } = source
+  let $Vec3 { x: tx, y: ty, z: tz } = target
+  let d = sx * tx + sy * ty + sz * tz
+  if d < -0.999999:
+    // (source × fallback).normalized, falling back on up or right.
+    let fx = 0.0
+    let fy = 1.0
+    let fz = 0.0
+    if abs sx < 0.9:
+      fx := 1.0
+      fy := 0.0
+    let cx = sy * fz - sz * fy
+    let cy = sz * fx - sx * fz
+    let cz = sx * fy - sy * fx
+    let length = sqrt (cx * cx + cy * cy + cz * cz)
+    if length == 0.0:
+      return $Quat { x: cx, y: cy, z: cz, w: 0.0 }
+    return $Quat { x: cx / length, y: cy / length, z: cz / length, w: 0.0 }
+  return unit_quat (sy * tz - sz * ty) (sz * tx - sx * tz) (sx * ty - sy * tx) (1.0 + d)
+
+// Rotation about unit `axis` taking unit `source` onto unit `target`, both
+// perpendicular to it; opposite vectors turn half a revolution about `axis`.
+pub func Quat.about (axis: Vec3) => func (source: Vec3) => func (target: Vec3) =>
+  let $Vec3 { x: sx, y: sy, z: sz } = source
+  let $Vec3 { x: tx, y: ty, z: tz } = target
+  let cosine = sx * tx + sy * ty + sz * tz
+  if cosine < -0.999999:
+    let $Vec3 { x, y, z } = axis
+    return $Quat { x, y, z, w: 0.0 }
+  return unit_quat (sy * tz - sz * ty) (sz * tx - sx * tz) (sx * ty - sy * tx) (1.0 + cosine)
+
+// A turn of `angle` about the vertical. A quarter turn takes +x to -z, and
+// so a model's +z front to +x.
+pub func Quat.yaw (angle: F32) => axis_angle up angle
+
+// The turn about the vertical that faces -z the way `rotation` faces, level:
+// what is left of it with its pitch and roll taken off.
+pub func Quat.heading (rotation: Quat) =>
+  let (fx, _, fz) = rotate_parts rotation.x rotation.y rotation.z rotation.w 0.0 0.0 (-1.0)
+  return atan2 (-fx) (-fz)
+
+pub func Quat.basis (rotation: Quat) =>
+  let $Quat { x, y, z, w } = Quat.normalized rotation
+  let x2 = x + x
+  let y2 = y + y
+  let z2 = z + z
+  let xx = x * x2
+  let xy = x * y2
+  let xz = x * z2
+  let yy = y * y2
+  let yz = y * z2
+  let zz = z * z2
+  let wx = w * x2
+  let wy = w * y2
+  let wz = w * z2
+  return $Basis {
+    x: $Vec3 { x: 1.0 - yy - zz, y: xy + wz, z: xz - wy },
+    y: $Vec3 { x: xy - wz, y: 1.0 - xx - zz, z: yz + wx },
+    z: $Vec3 { x: xz + wy, y: yz - wx, z: 1.0 - xx - yy },
+  }
+
+pub func Mat4.x (m: Mat4) => vec4 m.xx m.xy m.xz m.xw
+pub func Mat4.y (m: Mat4) => vec4 m.yx m.yy m.yz m.yw
+pub func Mat4.z (m: Mat4) => vec4 m.zx m.zy m.zz m.zw
+pub func Mat4.w (m: Mat4) => vec4 m.wx m.wy m.wz m.ww
+
+pub func Mat4.from_columns (x: Vec4) => func (y: Vec4) => func (z: Vec4) => func (w: Vec4) => $Mat4 {
+  xx: x.x, xy: x.y, xz: x.z, xw: x.w,
+  yx: y.x, yy: y.y, yz: y.z, yw: y.w,
+  zx: z.x, zy: z.y, zz: z.z, zw: z.w,
+  wx: w.x, wy: w.y, wz: w.z, ww: w.w,
+}
+
+pub const Mat4.identity = $Mat4 {
+  xx: 1.0, xy: 0.0, xz: 0.0, xw: 0.0,
+  yx: 0.0, yy: 1.0, yz: 0.0, yw: 0.0,
+  zx: 0.0, zy: 0.0, zz: 1.0, zw: 0.0,
+  wx: 0.0, wy: 0.0, wz: 0.0, ww: 1.0,
+}
+
+// Model matrix: scale, then rotation, then translation. Composed directly,
+// since it runs per rendered entity, from scalar parts so that callers never
+// box their pose, with Quat.normalized's common case written in so that only
+// the matrix is allocated.
+func compose_parts (px: F32) => func (py: F32) => func (pz: F32) => func (x: F32) => func (y: F32) => func (z: F32) => func (w: F32) => func (sx: F32) => func (sy: F32) => func (sz: F32) =>
+  let squared = x * x + y * y + z * z + w * w
+  if squared != 1.0:
+    if squared >= 1.17549435e-38 and is_finite squared:
+      let ordinary = sqrt squared
+      x := self / ordinary
+      y := self / ordinary
+      z := self / ordinary
+      w := self / ordinary
+    else:
+      let $Quat { x: a, y: b, z: c, w: d } = unit_quat_scaled x y z w
+      x := a
+      y := b
+      z := c
+      w := d
+  let x2 = x + x
+  let y2 = y + y
+  let z2 = z + z
+  let xx = x * x2
+  let xy = x * y2
+  let xz = x * z2
+  let yy = y * y2
+  let yz = y * z2
+  let zz = z * z2
+  let wx = w * x2
+  let wy = w * y2
+  let wz = w * z2
+  return $Mat4 {
+    xx: (1.0 - yy - zz) * sx, xy: (xy + wz) * sx, xz: (xz - wy) * sx, xw: 0.0,
+    yx: (xy - wz) * sy, yy: (1.0 - xx - zz) * sy, yz: (yz + wx) * sy, yw: 0.0,
+    zx: (xz + wy) * sz, zy: (yz - wx) * sz, zz: (1.0 - xx - yy) * sz, zw: 0.0,
+    wx: px, wy: py, wz: pz, ww: 1.0,
+  }
+pub func Mat4.compose (position: Vec3) -> (rotation: Quat) -> (scale: Vec3) : Mat4 =>
+  let $Quat {x, y, z, w} = rotation
+  let $Vec3 {x: px, y: py, z: pz} = position
+  let $Vec3 {x: sx, y: sy, z: sz} = scale
+  // Signed zero in a quaternion changes some off-diagonal signs. Only the
+  // canonical bit pattern can use this diagonal form for all scales.
+  let bits = @simd.f32x4.bits (x, y, z, w)
+  if @simd.u32x4.all_true (@simd.u32x4.eq bits (0, 0, 0, 0x3f800000)):
+    let zx = 0.0 * sx
+    let zy = 0.0 * sy
+    let zz = 0.0 * sz
+    return $Mat4 {
+      xx: 1.0 * sx, xy: zx, xz: zx, xw: 0.0,
+      yx: zy, yy: 1.0 * sy, yz: zy, yw: 0.0,
+      zx: zz, zy: zz, zz: 1.0 * sz, zw: 0.0,
+      wx: px, wy: py, wz: pz, ww: 1.0,
+    }
+  return compose_parts px py pz x y z w sx sy sz
+
+// The view matrix of a camera at `position` turned by `rotation`.
+pub func Mat4.view (position: Vec3) => func (rotation: Quat) =>
+  let $Basis { x: right, y: up, z: back } = rotation.basis
+  return $Mat4 {
+    xx: right.x, xy: up.x, xz: back.x, xw: 0.0,
+    yx: right.y, yy: up.y, yz: back.y, yw: 0.0,
+    zx: right.z, zy: up.z, zz: back.z, zw: 0.0,
+    wx: -(right.x * position.x + right.y * position.y + right.z * position.z), wy: -(up.x * position.x + up.y * position.y + up.z * position.z), wz: -(back.x * position.x + back.y * position.y + back.z * position.z), ww: 1.0,
+  }
+
+// A perspective projection seeing `focal` (1 over the tangent of half the
+// vertical field of view) and `aspect` (width over height), from `near` to
+// `far`, into WebGPU's depth of 0 to 1.
+pub func Mat4.perspective (focal: F32) => func (aspect: F32) => func (near: F32) => func (far: F32) => $Mat4 {
+  xx: focal / aspect, xy: 0.0, xz: 0.0, xw: 0.0,
+  yx: 0.0, yy: focal, yz: 0.0, yw: 0.0,
+  zx: 0.0, zy: 0.0, zz: -far / (far - near), zw: -1.0,
+  wx: 0.0, wy: 0.0, wz: -(near * far) / (far - near), ww: 0.0,
+}
+
+// The sixteen lanes, column by column.
+pub func Mat4.lanes (m: Mat4) => return
+  #[m.xx, m.xy, m.xz, m.xw, m.yx, m.yy, m.yz, m.yw, m.zx, m.zy, m.zz, m.zw, m.wx, m.wy, m.wz, m.ww]
+
+pub func finite_mat4 (m: Mat4) : Bool => return
+  is_finite m.xx and is_finite m.xy and is_finite m.xz and is_finite m.xw and
+  is_finite m.yx and is_finite m.yy and is_finite m.yz and is_finite m.yw and
+  is_finite m.zx and is_finite m.zy and is_finite m.zz and is_finite m.zw and
+  is_finite m.wx and is_finite m.wy and is_finite m.wz and is_finite m.ww
+
+pub func Mat4.mul (a: Mat4) -> (b: Mat4) : Mat4 => $Mat4 {
+  xx: a.xx * b.xx + a.yx * b.xy + a.zx * b.xz + a.wx * b.xw,
+  xy: a.xy * b.xx + a.yy * b.xy + a.zy * b.xz + a.wy * b.xw,
+  xz: a.xz * b.xx + a.yz * b.xy + a.zz * b.xz + a.wz * b.xw,
+  xw: a.xw * b.xx + a.yw * b.xy + a.zw * b.xz + a.ww * b.xw,
+  yx: a.xx * b.yx + a.yx * b.yy + a.zx * b.yz + a.wx * b.yw,
+  yy: a.xy * b.yx + a.yy * b.yy + a.zy * b.yz + a.wy * b.yw,
+  yz: a.xz * b.yx + a.yz * b.yy + a.zz * b.yz + a.wz * b.yw,
+  yw: a.xw * b.yx + a.yw * b.yy + a.zw * b.yz + a.ww * b.yw,
+  zx: a.xx * b.zx + a.yx * b.zy + a.zx * b.zz + a.wx * b.zw,
+  zy: a.xy * b.zx + a.yy * b.zy + a.zy * b.zz + a.wy * b.zw,
+  zz: a.xz * b.zx + a.yz * b.zy + a.zz * b.zz + a.wz * b.zw,
+  zw: a.xw * b.zx + a.yw * b.zy + a.zw * b.zz + a.ww * b.zw,
+  wx: a.xx * b.wx + a.yx * b.wy + a.zx * b.wz + a.wx * b.ww,
+  wy: a.xy * b.wx + a.yy * b.wy + a.zy * b.wz + a.wy * b.ww,
+  wz: a.xz * b.wx + a.yz * b.wy + a.zz * b.wz + a.wz * b.ww,
+  ww: a.xw * b.wx + a.yw * b.wy + a.zw * b.wz + a.ww * b.ww,
+}
+
+// Analytical 4x4 cofactor inverse; returns Nothing for singular or non-finite matrices.
+pub func Mat4.inverse (m: Mat4) : Maybe Mat4 =>
+  if not (finite_mat4 m):
+    return $Nothing
+  let m00 = m.xx
+  let m01 = m.yx
+  let m02 = m.zx
+  let m03 = m.wx
+  let m10 = m.xy
+  let m11 = m.yy
+  let m12 = m.zy
+  let m13 = m.wy
+  let m20 = m.xz
+  let m21 = m.yz
+  let m22 = m.zz
+  let m23 = m.wz
+  let m30 = m.xw
+  let m31 = m.yw
+  let m32 = m.zw
+  let m33 = m.ww
+  let s0 = m00 * m11 - m10 * m01
+  let s1 = m00 * m12 - m10 * m02
+  let s2 = m00 * m13 - m10 * m03
+  let s3 = m01 * m12 - m11 * m02
+  let s4 = m01 * m13 - m11 * m03
+  let s5 = m02 * m13 - m12 * m03
+  let c5 = m22 * m33 - m32 * m23
+  let c4 = m21 * m33 - m31 * m23
+  let c3 = m21 * m32 - m31 * m22
+  let c2 = m20 * m33 - m30 * m23
+  let c1 = m20 * m32 - m30 * m22
+  let c0 = m20 * m31 - m30 * m21
+  let det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0
+  if not (is_finite det) or abs det <= 1.0e-12:
+    return $Nothing
+  let inv = 1.0 / det
+  let out = $Mat4 {
+    xx: (m11 * c5 - m12 * c4 + m13 * c3) * inv,
+    xy: ((0.0 - m10) * c5 + m12 * c2 - m13 * c1) * inv,
+    xz: (m10 * c4 - m11 * c2 + m13 * c0) * inv,
+    xw: ((0.0 - m10) * c3 + m11 * c1 - m12 * c0) * inv,
+    yx: ((0.0 - m01) * c5 + m02 * c4 - m03 * c3) * inv,
+    yy: (m00 * c5 - m02 * c2 + m03 * c1) * inv,
+    yz: ((0.0 - m00) * c4 + m01 * c2 - m03 * c0) * inv,
+    yw: (m00 * c3 - m01 * c1 + m02 * c0) * inv,
+    zx: (m31 * s5 - m32 * s4 + m33 * s3) * inv,
+    zy: ((0.0 - m30) * s5 + m32 * s2 - m33 * s1) * inv,
+    zz: (m30 * s4 - m31 * s2 + m33 * s0) * inv,
+    zw: ((0.0 - m30) * s3 + m31 * s1 - m32 * s0) * inv,
+    wx: ((0.0 - m21) * s5 + m22 * s4 - m23 * s3) * inv,
+    wy: (m20 * s5 - m22 * s2 + m23 * s1) * inv,
+    wz: ((0.0 - m20) * s4 + m21 * s2 - m23 * s0) * inv,
+    ww: (m20 * s3 - m21 * s1 + m22 * s0) * inv,
+  }
+  if not (finite_mat4 out):
+    return $Nothing
+  return $Just out
+
+// Distance along the ray from `origin` along unit `direction` to the sphere,
+// or to where it leaves when it starts inside.
+pub func ray_sphere (origin: Vec3) => func (direction: Vec3) => func (center: Vec3) => func (radius: F32) =>
+  if not (finite3 origin and finite3 direction and finite3 center and is_finite radius) or radius < 0.0:
+    return $Nothing
+  let ox = center.x - origin.x
+  let oy = center.y - origin.y
+  let oz = center.z - origin.z
+  let distance = ox * direction.x + oy * direction.y + oz * direction.z
+  if not (is_finite ox and is_finite oy and is_finite oz and is_finite distance):
+    return $Nothing
+  let px = ox - direction.x * distance
+  let py = oy - direction.y * distance
+  let pz = oz - direction.z * distance
+  let perp_sq = px * px + py * py + pz * pz
+  let half_squared = radius * radius - perp_sq
+  if not (is_finite half_squared):
+    let scale = max radius (max (max (abs px) (abs py)) (abs pz))
+    if scale == 0.0 or not (is_finite scale):
+      return $Nothing
+    let sr = radius / scale
+    let spx = px / scale
+    let spy = py / scale
+    let spz = pz / scale
+    let sh2 = sr * sr - (spx * spx + spy * spy + spz * spz)
+    if sh2 < 0.0:
+      return $Nothing
+    let half = scale * sqrt sh2
+    let near = distance - half
+    if near >= 0.0 and is_finite near:
+      return $Just near
+    let far = distance + half
+    if far >= 0.0 and is_finite far:
+      return $Just far
+    return $Nothing
+  if half_squared < 0.0:
+    return $Nothing
+  let half = sqrt half_squared
+  let near = distance - half
+  if near >= 0.0 and is_finite near:
+    return $Just near
+  let far = distance + half
+  if far >= 0.0 and is_finite far:
+    return $Just far
+  return $Nothing
+
+// Where the ray from `origin` along `direction` meets the plane y = `height`;
+// Nothing when it runs parallel to it.
+pub func ray_plane_y (origin: Vec3) => func (direction: Vec3) => func (height: F32) =>
+  if not (finite3 origin and finite3 direction and is_finite height) or abs direction.y < 0.000001:
+    return $Nothing
+  let t = (height - origin.y) / direction.y
+  let hit = $Vec3 { x: origin.x + direction.x * t, y: origin.y + direction.y * t, z: origin.z + direction.z * t }
+  if not (is_finite t and finite3 hit):
+    return $Nothing
+  return $Just hit
+
+// Parameters `(along_ray, along_line)` of the closest approach between a ray and
+// the line through `point` along unit `axis`; Nothing when they are parallel.
+pub func ray_line (ray: Ray) => func (point: Vec3) => func (axis: Vec3) =>
+  let $Ray { origin: o, direction: r } = ray
+  if not (finite3 o and finite3 r and finite3 point and finite3 axis):
+    return $Nothing
+  let ox = o.x - point.x
+  let oy = o.y - point.y
+  let oz = o.z - point.z
+  let cosine = r.x * axis.x + r.y * axis.y + r.z * axis.z
+  let d = r.x * ox + r.y * oy + r.z * oz
+  let e = axis.x * ox + axis.y * oy + axis.z * oz
+  let denominator = 1.0 - cosine * cosine
+  if not (is_finite denominator) or denominator < 0.000001:
+    return $Nothing
+  let along_ray = (cosine * e - d) / denominator
+  let along_line = (e - cosine * d) / denominator
+  if not (is_finite along_ray and is_finite along_line):
+    return $Nothing
+  return $Just (along_ray, along_line)
+
+// Where a ray meets the plane through `point` with unit `normal`, if ahead of it.
+pub func ray_plane (ray: Ray) => func (point: Vec3) => func (normal: Vec3) =>
+  let $Just distance = Ray.plane ray normal point else:
+    return $Nothing
+  let hit = Ray.at ray distance
+  if not (finite3 hit):
+    return $Nothing
+  return $Just hit
+
+// Entry and exit distances of one ray coordinate through [-extent, extent],
+// computed in one pass with a single reciprocal (bit-identical to ray_aabb_prepared).
+func slab_extent (origin: F32) -> (direction: F32) -> (extent: F32): (F32, F32) =>
+  let inv = 1.0 / direction
+  if abs direction < 0.0000001 * extent or not (is_finite inv):
+    return if abs origin <= extent then (-1e30, 1e30) else (1e30, -1e30)
+  let a = (-extent - origin) * inv
+  let b = (extent - origin) * inv
+  if a != a or b != b:
+    return (1e30, -1e30)
+  return (min a b, max a b)
+
+// Prepared ray with hoisted inverse direction for repeated axis-aligned box tests.
+pub type PreparedRay is data = $PreparedRay {
+  ox: F32, oy: F32, oz: F32,
+  dx: F32, dy: F32, dz: F32,
+  inv_x: F32, inv_y: F32, inv_z: F32,
+  valid: Bool,
+}
+
+pub func prepare_ray (ray: Ray): PreparedRay =>
+  let $Ray { origin: o, direction: d } = ray
+  let valid = finite3 o and finite3 d
+  let inv_x = if abs d.x < 0.0000001 then 0.0 else 1.0 / d.x
+  let inv_y = if abs d.y < 0.0000001 then 0.0 else 1.0 / d.y
+  let inv_z = if abs d.z < 0.0000001 then 0.0 else 1.0 / d.z
+  return $PreparedRay { ox: o.x, oy: o.y, oz: o.z, dx: d.x, dy: d.y, dz: d.z, inv_x, inv_y, inv_z, valid }
+
+// Distance along a prepared ray to the axis-aligned box centred at (cx, cy, cz)
+// with half-extents (hx, hy, hz). Tests XZ before Y for early rejection.
+pub func ray_aabb_prepared (ray: PreparedRay) -> (cx: F32) -> (cy: F32) -> (cz: F32) -> (hx: F32) -> (hy: F32) -> (hz: F32): Maybe F32 =>
+  if not (ray.valid and is_finite cx and is_finite cy and is_finite cz and is_finite hx and is_finite hy and is_finite hz):
+    return $Nothing
+  let ax = abs hx
+  let ay = abs hy
+  let az = abs hz
+  if ax == 0.0 or ay == 0.0 or az == 0.0:
+    return $Nothing
+  let ox = ray.ox - cx
+  let oz = ray.oz - cz
+  if not (is_finite ox and is_finite oz):
+    return $Nothing
+  let near = -1e30
+  let far = 1e30
+  let inv_x = if ray.inv_x != 0.0 then ray.inv_x else 1.0 / ray.dx
+  if abs ray.dx < 0.0000001 * ax or not (is_finite inv_x):
+    if abs ox > ax:
+      return $Nothing
+  else:
+    let t0 = (-ax - ox) * inv_x
+    let t1 = (ax - ox) * inv_x
+    if t0 != t0 or t1 != t1:
+      return $Nothing
+    near := max self (min t0 t1)
+    far := min self (max t0 t1)
+  let inv_z = if ray.inv_z != 0.0 then ray.inv_z else 1.0 / ray.dz
+  if abs ray.dz < 0.0000001 * az or not (is_finite inv_z):
+    if abs oz > az:
+      return $Nothing
+  else:
+    let t0 = (-az - oz) * inv_z
+    let t1 = (az - oz) * inv_z
+    if t0 != t0 or t1 != t1:
+      return $Nothing
+    near := max self (min t0 t1)
+    far := min self (max t0 t1)
+  if far < near or far < 0.0:
+    return $Nothing
+  let oy = ray.oy - cy
+  if not (is_finite oy):
+    return $Nothing
+  let inv_y = if ray.inv_y != 0.0 then ray.inv_y else 1.0 / ray.dy
+  if abs ray.dy < 0.0000001 * ay or not (is_finite inv_y):
+    if abs oy > ay:
+      return $Nothing
+  else:
+    let t0 = (-ay - oy) * inv_y
+    let t1 = (ay - oy) * inv_y
+    if t0 != t0 or t1 != t1:
+      return $Nothing
+    near := max self (min t0 t1)
+    far := min self (max t0 t1)
+  if far < near or far < 0.0:
+    return $Nothing
+  if near >= 0.0:
+    return if is_finite near then $Just near else $Nothing
+  return if is_finite far then $Just far else $Nothing
+
+pub func ray_aabb (ray: Ray) -> (position: Vec3) -> (scale: Vec3): Maybe F32 => return
+  ray_aabb_prepared (prepare_ray ray) position.x position.y position.z scale.x scale.y scale.z
+
+// Distance along `ray` to the box spanning -1..1 in the frame of `position`,
+// unit `rotation` and `scale`. A ray that starts inside the box reports where
+// it leaves.
+pub func ray_box (ray: Ray) => func (position: Vec3) => func (rotation: Quat) => func (scale: Vec3) =>
+  if not (finite3 position and finite3 scale and finite3 ray.origin and finite3 ray.direction and finite_quat rotation):
+    return $Nothing
+  let $Vec3 { x: sx, y: sy, z: sz } = scale
+  if sx == 0.0 or sy == 0.0 or sz == 0.0:
+    return $Nothing
+  // Into the box's frame by the conjugate rotation.
+  let $Quat { x: qx, y: qy, z: qz, w: qw } = rotation
+  let $Ray { origin: o, direction: d } = ray
+  let (lox, loy, loz) = if qx == 0.0 and qy == 0.0 and qz == 0.0 and (qw == 1.0 or qw == -1.0)
+    then (o.x - position.x, o.y - position.y, o.z - position.z)
+    else rotate_parts (F32.neg qx) (F32.neg qy) (F32.neg qz) qw (o.x - position.x) (o.y - position.y) (o.z - position.z)
+  let (ldx, ldy, ldz) = if qx == 0.0 and qy == 0.0 and qz == 0.0 and (qw == 1.0 or qw == -1.0)
+    then (d.x, d.y, d.z)
+    else rotate_parts (F32.neg qx) (F32.neg qy) (F32.neg qz) qw d.x d.y d.z
+  if not (is_finite lox and is_finite loy and is_finite loz and is_finite ldx and is_finite ldy and is_finite ldz):
+    return $Nothing
+  let (nx, fx) = slab_extent lox ldx (abs sx)
+  let (ny, fy) = slab_extent loy ldy (abs sy)
+  let (nz, fz) = slab_extent loz ldz (abs sz)
+  let near = max nx (max ny nz)
+  let far = min fx (min fy fz)
+  if far < near or far < 0.0:
+    return $Nothing
+  if near >= 0.0:
+    return if is_finite near then $Just near else $Nothing
+  return if is_finite far then $Just far else $Nothing
+
+// atan(value) for |value| <= 1, within 1e-5.
+pub func atan_unit (value: F32) =>
+  let square = value * value
+  return value * (0.99997726 + square * (-0.33262347 + square * (0.19354346 + square * (-0.11643287 + square * (0.05265332 + square * -0.0117212)))))
+
+// The angle of (x, y) from the +x axis, in -pi..pi.
+pub func atan2 (y: F32) => func (x: F32) =>
+  if x != x or y != y:
+    return 0.0 / 0.0
+  let ax = abs x
+  let ay = abs y
+  let high = max ax ay
+  if high < 0.0000001:
+    return 0.0
+  let ratio = if is_finite high then min ax ay / high else if ax == ay then 1.0 else 0.0
+  let angle = atan_unit ratio
+  if ay > ax:
+    angle := half_pi - self
+  if x < 0.0:
+    angle := pi - self
+  if y < 0.0:
+    angle := -self
+  return angle

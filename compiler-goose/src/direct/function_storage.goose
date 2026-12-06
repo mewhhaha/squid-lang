@@ -55,8 +55,10 @@ fn memoryCopy(g: Generator&, to: u32, to_offset: u32, from: u32, bytes: u32) {
     memoryCopyOp(g);
 }
 // Writes `value` in flat form at `base + offset`.
-fn writeFlat(g: Generator&, f: const Fn&, base: u32, offset: u32, value: Val, id: u32) -> Error {
+fn writeFlat(g: Generator&, f: Fn&, base: u32, offset: u32, value: Val, id: u32) -> Error {
     if value.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, value);
+    if merr != squid_direct_types::Error.none { return merr; }
     let copied, error = copiedBox(g, f, value.ty, id);
     if error != squid_direct_types::Error.none { return error; }
     if copied {
@@ -175,7 +177,7 @@ fn readOutlinedPayload(g: Generator&, f: const Fn&, ptr_local: u32, payload_ty: 
     return loadAt(g, f, ptr_local, 0, payload_ty, id);
 }
 // Writes an element `value` into a container at `base + offset`.
-fn writeElement(g: Generator&, f: const Fn&, base: u32, offset: u32, value: Val, id: u32) -> Error {
+fn writeElement(g: Generator&, f: Fn&, base: u32, offset: u32, value: Val, id: u32) -> Error {
     return writeFlat(g, f, base, offset, value, id);
 }
 // Reads a value of `ty` at `base + offset` of an immutable block: a boxed
@@ -510,6 +512,8 @@ fn storeAtPack(g: Generator&, f: Fn&, address: u32, offset: u32, value: Val) {
 }
 fn writeFlatPack(g: Generator&, f: Fn&, base: u32, offset: u32, value: Val, id: u32) -> Error {
     if value.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, value);
+    if merr != squid_direct_types::Error.none { return merr; }
     let copied, error = copiedBox(g, f, value.ty, id);
     if error != squid_direct_types::Error.none { return error; }
     if copied {
@@ -4094,7 +4098,7 @@ fn copyContainer(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32) -> Val, Err
     return handle, squid_direct_types::Error.none;
 }
 // The two handle words of `container` copied into the first two of `result`.
-fn copyHandle(g: Generator&, f: const Fn&, container: Val, result: Val, id: u32) -> Error {
+fn copyHandle(g: Generator&, f: Fn&, container: Val, result: Val, id: u32) -> Error {
     let u32_ty = squid_direct_types::u32_;
     let copied = copy(g, f, Val { u32_ty, container.start, 1 }, Val { u32_ty, result.start, 1 }, id);
     if copied != squid_direct_types::Error.none { return copied; }

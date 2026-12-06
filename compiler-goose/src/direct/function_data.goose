@@ -1831,6 +1831,8 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
     }
     let words, error = g.types.layout(declared);
     if error != squid_direct_types::Error.none { return neverVal(), g.typeFailure(m, id); }
+    let merr = materializeVal(g, f, payload);
+    if merr != squid_direct_types::Error.none { return neverVal(), merr; }
     for index in 0..(payload.len as i64) {
         lget(g, w(g, payload, index));
         let src = words[index];

@@ -1,0 +1,259 @@
+//! Poses are convenient inputs/interpolation values. Affine basis columns keep
+//! composition exact when rotated nonuniform scales introduce shear.
+//!
+//! Key items: [`Pose2`], [`Pose3`], [`Affine2`], [`Affine3`], [`affine2`].
+//!
+//! ```squid
+//! import * as math from "ink/math"
+//! let a = $Pose3 { position: math.zero3, rotation: math.identity_quat, scale: math.one3 }
+//! let b = $Pose3 { position: math.vec3 10.0 0.0 0.0, rotation: math.identity_quat, scale: math.one3 }
+//! (lerp3 a b 0.25).position.x // => 2.5
+//! ```
+
+import { Vec2, Vec3 } from "std/vector"
+import * as vector from "std/vector"
+import * as math from "./math"
+import * as codec_lib from "./codec"
+import * as lanes from "./lanes"
+
+pub type Pose2 is data = $Pose2 { position: Vec2, angle: F32, scale: Vec2 }
+pub type Pose3 is data = $Pose3 { position: Vec3, rotation: math.Quat, scale: Vec3 }
+pub type Affine2 is data = $Affine2 { position: Vec2, x: Vec2, y: Vec2 }
+pub type Affine3 is data = $Affine3 { position: Vec3, x: Vec3, y: Vec3, z: Vec3 }
+
+pub const identity2 = $Affine2 { position: math.zero2, x: math.vec2 1.0 0.0, y: math.vec2 0.0 1.0 }
+pub const identity3 = $Affine3 { position: math.zero3, x: math.right, y: math.up, z: math.vec3 0.0 0.0 1.0 }
+
+// Angles are radians; 3D uses Ink's right-handed quaternion convention.
+//
+// The kernels below destructure their records first: each field then costs
+// one node of the compiler's 64-node inlining budget, so they inline into
+// callers' loops and their intermediate records become locals. Sums keep the
+// order of the vector expressions they replace, such as
+// `value.x * v.x + value.y * v.y + value.z * v.z`.
+pub func affine2 (pose: Pose2) =>
+  let $Pose2 { position, angle, scale } = pose
+  let $Vec2 { x: sx, y: sy } = scale
+  let a = if not (is_finite angle) then 0.0 else if abs angle > 4096.0 then (if abs angle > 1.0e7 then 0.0 else wrap tau angle) else angle
+  let (s, c) = sin_cos a
+  return $Affine2 { position, x: $Vec2 { x: c * sx, y: s * sx }, y: $Vec2 { x: (F32.neg s) * sy, y: c * sy } }
+
+// One basis column: unit axis (vx, vy, vz) turned by q, then scaled. Not
+// math.rotate_parts: through it, affine3 in a loop ran 1.8 times slower.
+pub func column3 (qx: F32) => func (qy: F32) => func (qz: F32) => func (qw: F32) => func (vx: F32) => func (vy: F32) => func (vz: F32) => func (scale: F32) =>
+  let tx = (qy * vz - qz * vy) * 2.0
+  let ty = (qz * vx - qx * vz) * 2.0
+  let tz = (qx * vy - qy * vx) * 2.0
+  return $Vec3 {
+    x: (vx + tx * qw + (qy * tz - qz * ty)) * scale,
+    y: (vy + ty * qw + (qz * tx - qx * tz)) * scale,
+    z: (vz + tz * qw + (qx * ty - qy * tx)) * scale,
+  }
+
+pub func affine3 (pose: Pose3) =>
+  let $Pose3 { position, rotation, scale } = pose
+  let $math.Quat { x, y, z, w } = math.Quat.normalized rotation
+  let $Vec3 { x: sx, y: sy, z: sz } = scale
+  return $Affine3 {
+    position,
+    x: column3 x y z w 1.0 0.0 0.0 sx,
+    y: column3 x y z w 0.0 1.0 0.0 sy,
+    z: column3 x y z w 0.0 0.0 1.0 sz,
+  }
+
+pub func vector2 (value: Affine2) => func (v: Vec2) =>
+  let $Affine2 { x: a, y: b } = value
+  let $Vec2 { x: ax, y: ay } = a
+  let $Vec2 { x: bx, y: by } = b
+  let $Vec2 { x, y } = v
+  return $Vec2 { x: ax * x + bx * y, y: ay * x + by * y }
+pub func vector3 (value: Affine3) => func (v: Vec3) =>
+  let $Affine3 { x: a, y: b, z: c } = value
+  let $Vec3 { x: ax, y: ay, z: az } = a
+  let $Vec3 { x: bx, y: by, z: bz } = b
+  let $Vec3 { x: cx, y: cy, z: cz } = c
+  let $Vec3 { x, y, z } = v
+  return $Vec3 { x: ax * x + bx * y + cx * z, y: ay * x + by * y + cy * z, z: az * x + bz * y + cz * z }
+pub func point2 (value: Affine2) => func (p: Vec2) =>
+  let $Vec2 { x: ox, y: oy } = value.position
+  let $Vec2 { x, y } = vector2 value p
+  return $Vec2 { x: ox + x, y: oy + y }
+pub func point3 (value: Affine3) => func (p: Vec3) =>
+  let $Vec3 { x: ox, y: oy, z: oz } = value.position
+  let $Vec3 { x, y, z } = vector3 value p
+  return $Vec3 { x: ox + x, y: oy + y, z: oz + z }
+
+// Parent after child: point (compose parent child) p == point parent (point child p).
+pub func compose2 (parent: Affine2) => func (child: Affine2) => $Affine2 {
+  position: point2 parent child.position,
+  x: vector2 parent child.x,
+  y: vector2 parent child.y,
+}
+pub func compose3 (parent: Affine3) => func (child: Affine3) => $Affine3 {
+  position: point3 parent child.position,
+  x: vector3 parent child.x,
+  y: vector3 parent child.y,
+  z: vector3 parent child.z,
+}
+
+func finite_parts (x: F32) => func (y: F32) => func (z: F32) => is_finite x and is_finite y and is_finite z
+
+// Singular or non-finite inverses return Nothing. Tiny invertible bases are
+// accepted when their inverse remains representable in F32. The kernels take
+// position and basis parts, so callers never box a basis they hold in locals.
+func invert2 (px: F32) => func (py: F32) => func (ax: F32) => func (ay: F32) => func (bx: F32) => func (by: F32) : Maybe Affine2 =>
+  let det = ax * by - bx * ay
+  if det == 0.0 or not (is_finite det):
+    return $Nothing
+  let xx = by / det
+  let xy = (F32.neg ay) / det
+  let yx = (F32.neg bx) / det
+  let yy = ax / det
+  let nx = px * (-1.0)
+  let ny = py * (-1.0)
+  let ox = xx * nx + yx * ny
+  let oy = xy * nx + yy * ny
+  if not (finite_parts ox oy xx and finite_parts xy yx yy):
+    return $Nothing
+  return $Just ($Affine2 { position: $Vec2 { x: ox, y: oy }, x: $Vec2 { x: xx, y: xy }, y: $Vec2 { x: yx, y: yy } })
+pub func inverse2 (value: Affine2) : Maybe Affine2 =>
+  let $Affine2 { position: p, x: a, y: b } = value
+  return invert2 p.x p.y a.x a.y b.x b.y
+
+// The inverse basis has rows y × z, z × x and x × y over the determinant.
+func invert3 (px: F32) => func (py: F32) => func (pz: F32) => func (ax: F32) => func (ay: F32) => func (az: F32) => func (bx: F32) => func (by: F32) => func (bz: F32) => func (cx: F32) => func (cy: F32) => func (cz: F32) : Maybe Affine3 =>
+  let rxx = by * cz - bz * cy
+  let rxy = bz * cx - bx * cz
+  let rxz = bx * cy - by * cx
+  let det = ax * rxx + ay * rxy + az * rxz
+  if det == 0.0 or not (is_finite det):
+    return $Nothing
+  let xx = rxx / det
+  let xy = (cy * az - cz * ay) / det
+  let xz = (ay * bz - az * by) / det
+  let yx = rxy / det
+  let yy = (cz * ax - cx * az) / det
+  let yz = (az * bx - ax * bz) / det
+  let zx = rxz / det
+  let zy = (cx * ay - cy * ax) / det
+  let zz = (ax * by - ay * bx) / det
+  let nx = px * (-1.0)
+  let ny = py * (-1.0)
+  let nz = pz * (-1.0)
+  let ox = xx * nx + yx * ny + zx * nz
+  let oy = xy * nx + yy * ny + zy * nz
+  let oz = xz * nx + yz * ny + zz * nz
+  if not (finite_parts ox oy oz and finite_parts xx xy xz and finite_parts yx yy yz and finite_parts zx zy zz):
+    return $Nothing
+  return $Just ($Affine3 { position: $Vec3 { x: ox, y: oy, z: oz }, x: $Vec3 { x: xx, y: xy, z: xz }, y: $Vec3 { x: yx, y: yy, z: yz }, z: $Vec3 { x: zx, y: zy, z: zz } })
+pub func inverse3 (value: Affine3) : Maybe Affine3 =>
+  let $Affine3 { position: p, x: a, y: b, z: c } = value
+  return invert3 p.x p.y p.z a.x a.y a.z b.x b.y b.z c.x c.y c.z
+
+// Interpolate poses before constructing a basis. Angles/quaternions take the
+// shorter arc; position and scale are linear. Weight is not clamped.
+pub func lerp2 (a: Pose2) => func (b: Pose2) => func (weight: F32) => $Pose2 {
+  position: vector.Vec2.lerp a.position b.position weight,
+  angle: F32.lerp_angle a.angle b.angle weight,
+  scale: vector.Vec2.lerp a.scale b.scale weight,
+}
+pub func lerp3 (a: Pose3) => func (b: Pose3) => func (weight: F32) =>
+  let ar = a.rotation
+  let br = b.rotation
+  let ax = ar.x
+  let ay = ar.y
+  let az = ar.z
+  let aw = ar.w
+  let matching = @simd.u32x4.all_true (@simd.f32x4.eq (ax, ay, az, aw) (br.x, br.y, br.z, br.w))
+  let rot = if is_finite weight and matching then (
+    if ax == 0.0 and ay == 0.0 and az == 0.0 and aw == 1.0 then $math.Quat {x: ax, y: ay, z: az, w: aw} else math.unit_quat ax ay az aw
+  ) else do:
+    let $math.Quat { x: nx, y: ny, z: nz, w: nw } = math.unit_quat ax ay az aw
+    let $math.Quat { x: bx, y: by, z: bz, w: bw } = math.Quat.normalized br
+    break math.nlerp_parts nx ny nz nw bx by bz bw weight
+  let from_p = (a.position.x, a.position.y, a.position.z, a.scale.x)
+  let to_p = (b.position.x, b.position.y, b.position.z, b.scale.x)
+  let t = (weight, weight, weight, weight)
+  let (px, py, pz, sx) = @simd.f32x4.add from_p (@simd.f32x4.mul (@simd.f32x4.sub to_p from_p) t)
+  return $Pose3 {
+    position: $Vec3 {x: px, y: py, z: pz},
+    rotation: rot,
+    scale: $Vec3 {x: sx, y: F32.lerp a.scale.y b.scale.y weight, z: F32.lerp a.scale.z b.scale.z weight},
+  }
+
+pub const identity = $Pose3 { position: math.zero3, rotation: math.Quat.identity, scale: math.one3 }
+
+pub func from_position position => $Pose3 { position, rotation: math.Quat.identity, scale: math.one3 }
+pub func from_xyz x => func y => func z => from_position (math.vec3 x y z)
+
+pub func with_scale scale => func (pose: Pose3) =>
+  pose.scale := scale
+  return pose
+
+pub func with_rotation rotation => func (pose: Pose3) =>
+  pose.rotation := rotation
+  return pose
+
+pub func translate offset => func (pose: Pose3) =>
+  pose.position := self + offset
+  return pose
+
+// Applies `rotation` in local space after the current rotation.
+pub func rotate rotation => func (pose: Pose3) =>
+  pose.rotation := (self * rotation).normalized
+  return pose
+
+pub func rotate_y angle => rotate (math.Quat.from_axis_angle math.up angle)
+
+pub func scale_by factor => func (pose: Pose3) =>
+  pose.scale := self * factor
+  return pose
+
+// Model matrix: scale, then rotation, then translation.
+pub func matrix (pose: Pose3) => math.Mat4.compose pose.position pose.rotation pose.scale
+
+// Interpolate translation and scale directly when both rotations are canonical identity.
+pub func interpolated_matrix (a: Pose3) -> (b: Pose3) -> (weight: F32) : math.Mat4 =>
+  let ar = a.rotation
+  let br = b.rotation
+  let identity = (0, 0, 0, 0x3f800000)
+  let first = @simd.u32x4.eq (@simd.f32x4.bits (ar.x, ar.y, ar.z, ar.w)) identity
+  let second = @simd.u32x4.eq (@simd.f32x4.bits (br.x, br.y, br.z, br.w)) identity
+  if is_finite weight and @simd.u32x4.all_true (@simd.u32x4.bit_and first second):
+    let p = vector.Vec3.lerp a.position b.position weight
+    let scale = vector.Vec3.lerp a.scale b.scale weight
+    let zx = 0.0 * scale.x
+    let zy = 0.0 * scale.y
+    let zz = 0.0 * scale.z
+    return $math.Mat4 {
+      xx: 1.0 * scale.x, xy: zx, xz: zx, xw: 0.0,
+      yx: zy, yy: 1.0 * scale.y, yz: zy, yw: 0.0,
+      zx: zz, zy: zz, zz: 1.0 * scale.z, zw: 0.0,
+      wx: p.x, wy: p.y, wz: p.z, ww: 1.0,
+    }
+  return matrix (lerp3 a b weight)
+
+// Interpolates position, rotation and scale.
+pub const interpolate = lerp3
+
+// Lanes: position3, rotation4, scale3. Scale must be positive.
+pub func encode (pose: Pose3) => codec_lib.encode_lanes pose
+
+pub func decode (values: #[F32]): Pose3 =>
+  let pose: Pose3 = codec_lib.require_lanes values
+  let norm = pose.rotation.dot pose.rotation
+  use lanes.require (norm > 0.99 and norm < 1.01)
+  use lanes.require (pose.scale.x > 0.0 and pose.scale.y > 0.0 and pose.scale.z > 0.0)
+  return pose
+
+pub const codec = $lanes.Codec { key: 4, version: 1, encode, decode, migrate: lanes.no_migration }
+
+// Copy current poses into separately owned previous-state storage immediately
+// before a fixed step. Scalar pose fields copy by value; descriptors may not
+// alias, otherwise this would not be an interpolation checkpoint.
+pub func checkpoint (current: #[Maybe Pose3]) -> (previous: own #[Maybe Pose3]) : #[Maybe Pose3] =>
+  if current.length != previous.length:
+    return @panic "transform checkpoint length mismatch"
+  for i in 0 .. current.length:
+    previous[i] := current[i]
+  return previous

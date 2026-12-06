@@ -267,6 +267,12 @@ struct KnownClosure {
     lambda_env: Env = Env {},
     depth: u32 = 0,
     evidence_context: u32 = 0,
+    deferred: bool = false,
+    materialized: bool = false,
+    site_id: u32 = 0,
+    site_unit: u32 = 0,
+    parent_instance: u32 = 0,
+    closure_ty: Ty = 0,
 }
 // Flat local destination for an immediately-matched 2-variant sum (nullable-niche
 // or flat nominal with a unit variant), avoiding arena allocation, stores, reloads,
@@ -447,8 +453,9 @@ struct Fn {
     inlined_body_binding: u32 = 0,
     // Non-zero while emitting an inlined lambda/const body root in `f.unit`.
     inlined_body_root: u32 = 0,
-    known_closures: KnownClosure[32] = [KnownClosure {}; 32],
+    known_closures: KnownClosure[64] = [KnownClosure {}; 64],
     known_closures_len: i64 = 0,
+    has_deferred_closures: bool = false,
     // Active targets currently being inlined by `inlineSmall` (cycle guard for `@[inline]`).
     inlining_targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
     inlining_targets_len: i64 = 0,
@@ -1022,7 +1029,7 @@ fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
     return -1;
 }
 fn recordKnownClosure(f: Fn&, kc: KnownClosure) {
-    if f.known_closures_len >= 32 { return; }
+    if f.known_closures_len >= 64 { return; }
     f.known_closures[f.known_closures_len] = kc;
     f.known_closures_len += 1;
 }
@@ -1041,6 +1048,8 @@ fn propagateKnownClosures(g: const Generator&, f: Fn&, src: Val, dst: Val, out_d
                 copied.fn_local = w(g, dst, off);
                 copied.env_local = w(g, dst, off + 1);
                 copied.depth = out_depth;
+                copied.deferred = false;
+                copied.materialized = true;
                 moved[moved_len] = copied;
                 moved_len += 1;
             }
@@ -2027,8 +2036,10 @@ fn freshV128Shadow(g: Generator&, f: const Fn&, ty: Ty, depth: u32 = 0xffffffff)
     let vloc = local(g, f, VT_v128);
     return shadowV128(g, f, ty, vloc, depth);
 }
-fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
+fn copy(g: Generator&, f: Fn&, from: Val, to: Val, id: u32) -> Error {
     if from.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, from);
+    if merr != squid_direct_types::Error.none { return merr; }
     if from.len != to.len {
         g.failOpen(g.units[f.unit - 1], id);
         g.put("value layout mismatch (");
@@ -2065,8 +2076,10 @@ fn copy(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
 // Parallel-safe word copy when `from` and `to` may share Wasm locals (e.g.
 // in-place tuple rotation `(item, a, b) -> (a, b, c)`). Emits zero moves for
 // unchanged words and uses a temporary local only to break true cycles.
-fn copyParallel(g: Generator&, f: const Fn&, from: Val, to: Val, id: u32) -> Error {
+fn copyParallel(g: Generator&, f: Fn&, from: Val, to: Val, id: u32) -> Error {
     if from.ty == squid_direct_types::never { return squid_direct_types::Error.none; }
+    let merr = materializeVal(g, f, from);
+    if merr != squid_direct_types::Error.none { return merr; }
     if from.len != to.len || isShadowVal(g, to) || from.len <= 1 || from.len > 16 {
         return copy(g, f, from, to, id);
     }
@@ -3730,8 +3743,92 @@ fn loadOp(g: const Generator&, f: const Fn&, local_id: u32) -> u8 {
     if kind == VT_f64 { return OP_f64_load; }
     return OP_i32_load;
 }
-// A closure over `captures`, invoking instance `instance` with them.
-fn makeClosure(g: Generator&, f: Fn&, instance: u32, ty: Ty, captures: Vals, id: u32) -> Val, Error {
+// Materializes any deferred KnownClosure values embedded in `val` into their Wasm locals.
+recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
+    let kc = f.known_closures[idx];
+    if !kc.deferred || kc.materialized { return squid_direct_types::Error.none; }
+    let cap_n = kc.cap_count as i64;
+    for ci in 0..cap_n {
+        let merr = materializeVal(g, f, kc.caps[ci]);
+        if merr != squid_direct_types::Error.none { return merr; }
+    }
+    var instance = kc.instance_id;
+    if instance == 0 {
+        if kc.kind == 1 || kc.kind == 3 {
+            let ikind = if kc.kind == 1 { squid_direct_emit::InstanceKind.partial } else { squid_direct_emit::InstanceKind.primitive };
+            let saved_ev = f.evidence_context;
+            let saved_unit = f.unit;
+            f.evidence_context = kc.evidence_context;
+            f.unit = kc.site_unit;
+            let made, aerr = adapter(g, f, ikind, BindingRef { kc.unit, kc.id }, kc.full_ty, cap_n, kc.site_id);
+            f.evidence_context = saved_ev;
+            f.unit = saved_unit;
+            if aerr != squid_direct_types::Error.none { return aerr; }
+            instance = made;
+        } else {
+            let m .= g.units[kc.unit - 1];
+            let arrow = g.types.node(kc.closure_ty);
+            let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, kc.unit, kc.id, kc.closure_ty, kc.parent_instance, kc.evidence_context };
+            var found, present = g.find(key);
+            if !present {
+                let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
+                for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
+                let parameters = g.saveTys([arrow.a]);
+                let made, err = g.addInstanceWith(key, kc.lambda_env, parameters, arrow.b, true, capture_types, m, kc.site_id);
+                if err != squid_direct_types::Error.none { return err; }
+                found = made;
+            }
+            instance = found;
+        }
+        f.known_closures[idx].instance_id = instance;
+    }
+    let caps = g.reserveVals(cap_n);
+    for ci in 0..cap_n { g.s.vals[caps.start + ci] = kc.caps[ci]; }
+    let cerr = makeClosureInto(g, f, instance, caps, kc.fn_local, kc.env_local);
+    if cerr != squid_direct_types::Error.none { return cerr; }
+    if f.depth == kc.depth {
+        f.known_closures[idx].materialized = true;
+    }
+    return squid_direct_types::Error.none;
+}
+recursive fn materializeVal(g: Generator&, f: Fn&, val: Val) -> Error {
+    if !f.has_deferred_closures || val.len < 2 || val.ty == squid_direct_types::never {
+        return squid_direct_types::Error.none;
+    }
+    let tg = tagOf(g, val.ty);
+    if tg == squid_direct_types::Tag.unit || tg == squid_direct_types::Tag.boolean ||
+        tg == squid_direct_types::Tag.u8_ || tg == squid_direct_types::Tag.i8_ ||
+        tg == squid_direct_types::Tag.u16_ || tg == squid_direct_types::Tag.i16_ ||
+        tg == squid_direct_types::Tag.u32_ || tg == squid_direct_types::Tag.i32_ ||
+        tg == squid_direct_types::Tag.u64_ || tg == squid_direct_types::Tag.i64_ ||
+        tg == squid_direct_types::Tag.f32_ || tg == squid_direct_types::Tag.f64_ ||
+        tg == squid_direct_types::Tag.domain || tg == squid_direct_types::Tag.cell {
+        return squid_direct_types::Error.none;
+    }
+    if isShadowVal(g, val) { return squid_direct_types::Error.none; }
+    var off: i64 = 0;
+    while off + 1 < (val.len as i64) {
+        let w0 = g.s.words[val.start + off];
+        let w1 = g.s.words[val.start + off + 1];
+        let idx = findKnownClosure(f, w0, w1);
+        if idx >= 0 {
+            if f.known_closures[idx].deferred && !f.known_closures[idx].materialized {
+                let err = materializeKnownClosure(g, f, idx);
+                if err != squid_direct_types::Error.none { return err; }
+            }
+            off += 2;
+        } else {
+            off += 1;
+        }
+    }
+    return squid_direct_types::Error.none;
+}
+// Emits a closure over `captures` into existing locals `(fn_local, env_local)`.
+fn makeClosureInto(g: Generator&, f: Fn&, instance: u32, captures: Vals, fn_local: u32, env_local: u32) -> Error {
+    for at in 0..(captures.len as i64) {
+        let merr = materializeVal(g, f, g.s.vals[captures.start + at]);
+        if merr != squid_direct_types::Error.none { return merr; }
+    }
     let slot = g.s.instances[instance].slot;
     var bytes: u32 = 0;
     for at in 0..(captures.len as i64) {
@@ -3740,17 +3837,15 @@ fn makeClosure(g: Generator&, f: Fn&, instance: u32, ty: Ty, captures: Vals, id:
             bytes += squid_direct_writer::wordBytes(localType(g, f, w(g, capture, index)));
         }
     }
-    let result, error = fresh(g, f, ty, id);
-    if error != squid_direct_types::Error.none { return result, error; }
     if g.s.parallel_readonly && squid_direct_emit::tryPatchSlot(g, slot) {
     } else {
         i32Const(g, slot);
     }
-    opIndex(g, OP_local_set, w(g, result, 0));
+    opIndex(g, OP_local_set, fn_local);
     if bytes == 0 {
         i32Const(g, 0);
-        opIndex(g, OP_local_set, w(g, result, 1));
-        return result, squid_direct_types::Error.none;
+        opIndex(g, OP_local_set, env_local);
+        return squid_direct_types::Error.none;
     }
     let address = allocate(g, f, bytes);
     var offset: u32 = 0;
@@ -3767,7 +3862,15 @@ fn makeClosure(g: Generator&, f: Fn&, instance: u32, ty: Ty, captures: Vals, id:
         }
     }
     opIndex(g, OP_local_get, address);
-    opIndex(g, OP_local_set, w(g, result, 1));
+    opIndex(g, OP_local_set, env_local);
+    return squid_direct_types::Error.none;
+}
+// A closure over `captures`, invoking instance `instance` with them.
+fn makeClosure(g: Generator&, f: Fn&, instance: u32, ty: Ty, captures: Vals, id: u32) -> Val, Error {
+    let result, error = fresh(g, f, ty, id);
+    if error != squid_direct_types::Error.none { return result, error; }
+    let cerr = makeClosureInto(g, f, instance, captures, w(g, result, 0), w(g, result, 1));
+    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
     return result, squid_direct_types::Error.none;
 }
 // Loads a closure's captures from its environment parameter (local 0).
@@ -3796,6 +3899,43 @@ fn loadCaptures(g: Generator&, f: Fn&, captures: Tys, id: u32) -> Vals, Error {
 fn partial(g: Generator&, f: Fn&, kind: InstanceKind, target: BindingRef, ty: Ty, arguments: Vals, id: u32) -> Val, Error {
     let full, error = curried(g, arguments, ty);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
+    if (kind == squid_direct_emit::InstanceKind.partial || kind == squid_direct_emit::InstanceKind.primitive) &&
+        arguments.len <= 4 && f.evidence_context == 0 &&
+        !g.s.parallel_readonly && !g.s.replaying && f.known_closures_len < 64 &&
+        g.types.concrete(full, 0) {
+        var defer_ok = true;
+        for at in 0..(arguments.len as i64) {
+            if tagOf(g, g.s.vals[arguments.start + at].ty) == squid_direct_types::Tag.cell {
+                defer_ok = false;
+                break;
+            }
+        }
+        if defer_ok {
+            let res, ferr = fresh(g, f, ty, id);
+            if ferr != squid_direct_types::Error.none { return res, ferr; }
+            var kc = KnownClosure {
+                fn_local: w(g, res, 0),
+                env_local: w(g, res, 1),
+                kind: if kind == squid_direct_emit::InstanceKind.partial { 1 } else { 3 },
+                unit: target.unit,
+                id: target.binding,
+                instance_id: 0,
+                full_ty: full,
+                cap_count: arguments.len as u8,
+                depth: f.depth,
+                evidence_context: f.evidence_context,
+                deferred: true,
+                materialized: false,
+                site_id: id,
+                site_unit: f.unit,
+                closure_ty: ty,
+            };
+            for at in 0..(arguments.len as i64) { kc.caps[at] = g.s.vals[arguments.start + at]; }
+            recordKnownClosure(f, kc);
+            f.has_deferred_closures = true;
+            return res, squid_direct_types::Error.none;
+        }
+    }
     let instance, error = adapter(g, f, kind, target, full, arguments.len, id);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     let res, merr = makeClosure(g, f, instance, ty, arguments, id);
@@ -3941,6 +4081,48 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let value, error = captureValue(g, f, binding, id);
         if error != squid_direct_types::Error.none { return neverVal(), error; }
         g.s.vals[captures.start + at] = value;
+    }
+    if capture_ids.len <= 4 && !g.s.parallel_readonly && !g.s.replaying &&
+        f.known_closures_len < 64 && g.types.concrete(ty, 0) {
+        var defer_ok = true;
+        for binding, at in capture_ids {
+            let _, bound_here = bindGet(g, f, binding);
+            let cv = g.s.vals[captures.start + at];
+            if !bound_here || tagOf(g, cv.ty) == squid_direct_types::Tag.cell {
+                defer_ok = false;
+                break;
+            }
+        }
+        if defer_ok {
+            let res, ferr = fresh(g, f, ty, id);
+            if ferr != squid_direct_types::Error.none { return res, ferr; }
+            var kc = KnownClosure {
+                fn_local: w(g, res, 0),
+                env_local: w(g, res, 1),
+                kind: 2,
+                unit: m.unit,
+                id: id,
+                instance_id: 0,
+                full_ty: ty,
+                cap_count: capture_ids.len as u8,
+                lambda_env: f.env,
+                depth: f.depth,
+                evidence_context: f.evidence_context,
+                deferred: true,
+                materialized: false,
+                site_id: id,
+                site_unit: m.unit,
+                parent_instance: f.instance_id,
+                closure_ty: ty,
+            };
+            for binding, at in capture_ids {
+                kc.caps[at] = g.s.vals[captures.start + at];
+                kc.cap_bindings[at] = binding;
+            }
+            recordKnownClosure(f, kc);
+            f.has_deferred_closures = true;
+            return res, squid_direct_types::Error.none;
+        }
     }
     let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, m.unit, id, ty, f.instance_id, f.evidence_context };
     var instance: u32 = 0;

@@ -396,6 +396,22 @@ pub func bottom3_nonzero_indices (counts: &[U32]): (U32, U32, U32) =>
           id3 := id
   return (id1, id2, id3)
 
+/// Return `$Just (i1, i2, i3)` for the 3 largest nonzero `U32` counts
+/// (breaking ties toward smaller indices), or `$Nothing` when fewer than 3 counts are nonzero.
+pub func try_top3_indices (counts: &[U32]): Maybe (U32, U32, U32) =>
+  if counts.length < 3: return $Nothing
+  let (id1, id2, id3) = top3_indices counts
+  if id3 < counts.length and counts[id3] != 0: return $Just (id1, id2, id3)
+  return $Nothing
+
+/// Return `$Just (i1, i2, i3)` for the 3 smallest nonzero `U32` counts
+/// (breaking ties toward smaller indices), or `$Nothing` when fewer than 3 counts are nonzero.
+pub func try_bottom3_nonzero_indices (counts: &[U32]): Maybe (U32, U32, U32) =>
+  if counts.length < 3: return $Nothing
+  let (id1, id2, id3) = bottom3_nonzero_indices counts
+  if id1 != id3 and id3 < counts.length and counts[id3] != 0: return $Just (id1, id2, id3)
+  return $Nothing
+
 /// Return the indices of the `k` largest `U32` counts (breaking ties toward smaller indices)
 /// using an 8-wide SIMD threshold skip filter.
 pub func top_k_indices (k: U32) -> (counts: &[U32]): #[U32] =>
