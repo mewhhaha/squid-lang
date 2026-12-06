@@ -285,7 +285,12 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
                     bindPut(g, f, info.self_binding, old);
                 }
+                let saved_narrow = f.elide_narrow_mask_node;
+                let can_elide_narrow = da.elem_ty == squid_direct_types::u8_ || da.elem_ty == squid_direct_types::i8_ ||
+                    da.elem_ty == squid_direct_types::u16_ || da.elem_ty == squid_direct_types::i16_;
+                if can_elide_narrow { f.elide_narrow_mask_node = info.value; }
                 let replacement, rerr = stmt(g, f, info.value);
+                f.elide_narrow_mask_node = saved_narrow;
                 if rerr != squid_direct_types::Error.none { return replacement, rerr; }
                 if replacement.ty == squid_direct_types::never { return replacement, squid_direct_types::Error.none; }
                 let werr = writeElement(g, f, addr, off, replacement, id);
@@ -302,7 +307,7 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let prev_reuse_block = f.reuse_block;
     let prev_reuse_ty = f.reuse_ty;
     let prev_reuse_preexisting = f.reuse_preexisting;
-    if !g.runtime_().has_fork {
+    if !(g.s.has_rt && g.s.rt.has_fork) {
         let root_binding = localRef(m, info.root);
         if canReuseBoxedRoot(g, f, m, info.root, root_binding) {
             let boxed, berr = isBoxed(g, f, root.ty, id);
@@ -386,6 +391,42 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     if at == 0 { container_core_ty = m.typeOf(info.root); }
     let index_length = squid_check_storage_types::indexLength(m.types, m.typeOf(selectors[at].index));
     let proven = index_length.present && sameSizedLength(m, coreSizedLength(m, container_core_ty), index_length.value);
+    if at + 1 == selectors.len && tagOf(g, container.ty) == squid_direct_types::Tag.array && container.len >= 2 {
+        let da_i = findDirectArrayBySlot(f, w(g, container, 0));
+        if da_i >= 0 {
+            let da = f.direct_arrays[da_i];
+            if da.scalar_packed {
+                if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
+                    let old, lerr = emitDirectArrayRead(g, f, da, index, id, proven);
+                    if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                    bindPut(g, f, info.self_binding, old);
+                }
+                let replacement, rerr = stmt(g, f, info.value);
+                if rerr != squid_direct_types::Error.none { return replacement, rerr; }
+                if replacement.ty == squid_direct_types::never { return replacement, squid_direct_types::Error.none; }
+                let werr = emitDirectArrayWrite(g, f, da, index, replacement, id);
+                if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+            } else {
+                let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
+                if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
+                    let old, lerr = loadElement(g, f, addr, off, da.elem_ty, id);
+                    if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+                    bindPut(g, f, info.self_binding, old);
+                }
+                let saved_narrow = f.elide_narrow_mask_node;
+                let can_elide_narrow = da.elem_ty == squid_direct_types::u8_ || da.elem_ty == squid_direct_types::i8_ ||
+                    da.elem_ty == squid_direct_types::u16_ || da.elem_ty == squid_direct_types::i16_;
+                if can_elide_narrow { f.elide_narrow_mask_node = info.value; }
+                let replacement, rerr = stmt(g, f, info.value);
+                f.elide_narrow_mask_node = saved_narrow;
+                if rerr != squid_direct_types::Error.none { return replacement, rerr; }
+                if replacement.ty == squid_direct_types::never { return replacement, squid_direct_types::Error.none; }
+                let werr = writeElement(g, f, addr, off, replacement, id);
+                if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+            }
+            return container, squid_direct_types::Error.none;
+        }
+    }
     let address, error = elementAddress(g, f, container, index, id, container_core_ty, true, proven);
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     checkMutableOwner(g, f, container);
@@ -496,7 +537,13 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         bindPut(g, f, info.self_binding, old);
         if whole_element && old.len > 1 { previous = old; }
     }
+    let saved_narrow_u = f.elide_narrow_mask_node;
+    if !whole_element && (ty == squid_direct_types::u8_ || ty == squid_direct_types::i8_ ||
+        ty == squid_direct_types::u16_ || ty == squid_direct_types::i16_) {
+        f.elide_narrow_mask_node = info.value;
+    }
     let replacement, error = stmt(g, f, info.value);
+    f.elide_narrow_mask_node = saved_narrow_u;
     if error != squid_direct_types::Error.none { return replacement, error; }
     if replacement.ty == squid_direct_types::never { return replacement, squid_direct_types::Error.none; }
     if replacement.ty != ty && reflectiveUpdate(selectors) {
@@ -765,7 +812,15 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
     let steps = max(selectors.len, path.len);
     if at == steps {
         bindPut(g, f, info.self_binding, value);
-        if at == 0 && info.self_binding != 0 && !g.runtime_().has_fork && !bindingCaptured(g, f, info.self_binding) {
+        let da_self_mark = f.direct_arrays_len;
+        if info.self_binding != 0 && tagOf(g, value.ty) == squid_direct_types::Tag.array && value.len >= 2 {
+            let da_si = findDirectArrayBySlot(f, w(g, value, 0));
+            if da_si >= 0 {
+                let da = f.direct_arrays[da_si];
+                recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+            }
+        }
+        if at == 0 && info.self_binding != 0 && !(g.s.has_rt && g.s.rt.has_fork) && !bindingCaptured(g, f, info.self_binding) {
             if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
                 let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
                 f.reuse_block = 0;
@@ -778,6 +833,7 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
             }
         }
         let replacement, error = stmt(g, f, info.value);
+        if f.direct_arrays_len > da_self_mark { f.direct_arrays_len = da_self_mark; }
         if error != squid_direct_types::Error.none || replacement.ty == squid_direct_types::never { return replacement, error; }
         if replacement.ty != value.ty && reflectiveUpdate(selectors) {
             return neverVal(), g.fail(m, id, "comptime update changes the selected field's type");
@@ -2622,7 +2678,7 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     f.unit = saved_unit;
     return val, true, verr;
 }
-recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false) -> Val, Error {
     let flat_sum_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
     let dest_here = f.pending_dest_node == id;
@@ -2665,7 +2721,7 @@ recursive fn project(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if error != squid_direct_types::Error.none { return neverVal(), error; }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
-    let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id);
+    let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id, false, elide_narrow);
     f.pending_flat_sum_node = 0;
     f.pending_dest_node = 0;
     return res_v, res_err;

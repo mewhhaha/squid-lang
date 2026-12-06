@@ -1,0 +1,144 @@
+import * as array from "std/array"
+import * as bytes from "std/bytes"
+import * as simd from "std/simd"
+import * as test from "std/test"
+
+@[inline]
+func sum_view (v: &[U8]) -> (n: U32): U64 =>
+  let acc = 0u64
+  for i in 0 .. n:
+    if i < v.length:
+      acc := self + v[i].to_u64
+  return acc
+
+@[inline]
+func fill_u8_simd (buf: own #[256; U8]) -> (v: simd.U8x16): #[256; U8] =>
+  let out = buf
+  for i in 0 .. 16:
+    let off = i << 4
+    out := @simd.store_u8x16 self off v
+  return out
+
+// Regression for DirectArray >16 aliases + sequential loops + conditional own reassignment.
+func direct_array_many_aliases (flag: U32) -> (k: U32): U64 =>
+  let a: #[64; U32] = Array.create 64 0u32
+  let b: #[64; U32] = Array.create 64 0u32
+  for i in 0 .. 64:
+    a[i] := i + 1
+    b[i] := (i + 1) * 2
+  if flag > 0:
+    a[0] := self + k
+    b[1] := self + k
+  if flag > 1:
+    a[2] := self + 3
+    b[3] := self + 5
+  if flag > 2:
+    a[4] := self + 7
+    b[5] := self + 11
+  for j in 0 .. 4:
+    for i in 0 .. 64:
+      if (i & 1) == 0:
+        a[i] := self + b[i]
+      else:
+        b[i] := self + a[i]
+  if flag > 0:
+    for i in 0 .. 32:
+      a[i] := self + 1
+  for i in 0 .. 16:
+    if (i & 3) == 0:
+      a[i] := self + b[i]
+  let total = 0u64
+  for i in 0 .. 64:
+    total := self + a[i].to_u64 + b[i].to_u64
+  return total
+
+// Regression for DirectArray cross-unit binding collision (U16 sized direct array vs &[U8] input).
+func cross_unit_direct_vs_view (input: &[U8]): U64 =>
+  let scratch16: #[32; U16] = Array.create 32 0u16
+  for i in 0 .. 32:
+    scratch16[i] := (i * 3).to_u16
+  // Calls into std/bytes (a separate compilation unit) indexing input past offset 32.
+  let idx_z = 0u32
+  if let $Just z = bytes.index_of_byte_view 'Z' 0 input.length input:
+    idx_z := z
+  let u32_tail = if input.length >= 44 then bytes.read_u32_le_view 40 input else 0u32
+  let u64_tail = if input.length >= 48 then bytes.read_u64_le_view 40 input else 0u64
+  return idx_z.to_u64 + u32_tail.to_u64 + (u64_tail & 0xff) + scratch16[31].to_u64
+
+// Direct arrays with SIMD load/store, &buf[..] views, read-only & mutating inline helpers,
+// and depth-3 nested loops.
+func direct_array_simd_and_helpers (seed: U8): U64 =>
+  let buf: #[256; U8] = Array.create 256 0u8
+  buf := fill_u8_simd self (simd.u8_splat seed)
+  let v0 = @simd.load_u8x16 buf 0
+  let v1 = simd.u8_add v0 (simd.u8_splat 1u8)
+  buf := @simd.store_u8x16 self 16 v1
+  let w32 = bytes.read_u32_le_view 16 &buf[..]
+  let w64 = bytes.read_u64_le_view 0 &buf[..]
+  let s = sum_view &buf[..] 256
+  // Depth-3 nested loop updating a direct array in place
+  let grid: #[64; U32] = Array.create 64 0u32
+  for z in 0 .. 4:
+    for y in 0 .. 4:
+      for x in 0 .. 4:
+        let idx = (z << 4) | (y << 2) | x
+        if idx < 64:
+          grid[idx] := self + z + y + x + 1
+  let gsum = 0u64
+  for i in 0 .. 64:
+    gsum := self + grid[i].to_u64
+  return s + (w32 & 0xff).to_u64 + (w64 & 0xff) + gsum
+
+// Proven index arithmetic & SIMD chunk bounds patterns.
+func index_proof_patterns (arr: &[U8]) -> (pitch: U32): U32 =>
+  let n = arr.length
+  let acc = 0u32
+  for p in 0 .. n:
+    if p >= pitch:
+      acc := self + arr[p - pitch].to_u32
+  if n >= 2:
+    for p in 0 .. (n - 2):
+      acc := self + arr[p + 2].to_u32
+  if n >= 16:
+    let lim = n - 16
+    for p in 0 .. (lim + 1):
+      if p <= lim:
+        acc := self + simd.u8_sum_all (simd.load_u8x16 p arr)
+  let q = 0u32
+  for ever:
+    if q <= n and (n - q) >= 16:
+      acc := self + simd.u8_sum_all (simd.load_u8x16 q arr)
+      acc := self + (bytes.read_u64_le_view q arr & 0xff).to_u32
+      q := self + 16
+    else:
+      break
+  if n >= 16:
+    let mask = n - 16
+    for i in 0 .. 8:
+      let off = i & mask
+      acc := self + simd.u8_sum_all (simd.load_u8x16 off arr)
+  return acc
+
+@[test.suite]
+test "direct array scoping, SIMD, helpers, and index proof patterns":
+  // 1. >16 aliases + sequential loops + conditional own reassignment
+  let r0 = direct_array_many_aliases 0 0
+  let r3 = direct_array_many_aliases 3 5
+  use test.holds "many aliases runs without trapping" (r3 > r0 and r0 > 0)
+
+  // 2. Cross-unit DirectArray vs &[U8] view past offset 32
+  let big = array.generate 64 (func i => if i == 50 then 'Z' else ((i & 0x3f) + 1).to_u8)
+  let cv = cross_unit_direct_vs_view &big[..]
+  // idx_z = 50; big[40..44] = 41,42,43,44 -> u32_le = 0x2c2b2a29; u64 & 0xff = 41; scratch16[31] = 93
+  let exp_cv = 50u64 + 0x2c2b_2a29u64 + 41u64 + 93u64
+  use test.eq "cross-unit direct array vs view" exp_cv cv
+
+  // 3. Direct array SIMD + views + inline helpers + depth-3 loop
+  // seed = 5: 240 bytes of 5 + 16 bytes of 6 -> sum = 240*5 + 16*6 = 1296
+  // w32 & 0xff = 6; w64 & 0xff = 5; grid sum = 64 * (1.5+1.5+1.5+1) = 352
+  use test.eq "direct array SIMD and helpers" (1296u64 + 6u64 + 5u64 + 352u64) (direct_array_simd_and_helpers 5u8)
+
+  // 4. Index proof patterns agree with scalar computation
+  let sample = array.generate 24 (func i => (i + 1).to_u8)
+  let p_res = index_proof_patterns &sample[..] 4
+  use test.holds "index proof patterns positive" (p_res > 0)

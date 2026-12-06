@@ -17,16 +17,16 @@ hooks would not satisfy this boundary.
 ```squid
 type Reader a is effect = { ask: Unit -> a }
 
-const read_twice = func () => return do:
+func read_twice (): U32 ! { Reader U32 } =>
   use left <- Reader.ask U32 ()
   use right <- Reader.ask U32 ()
-  break left + right
+  return left + right
 
-const reader = @effect.provider (Reader.ask U32) (func () => return 21)
+const reader = @effect.provider (Reader.ask U32) (func () => 21)
 
-const answer = func () => return do reader:
+func answer (): U32 => do reader:
   use value <- read_twice ()
-  break value
+  return value
 
 const accesses = @effect.of read_twice
 const reads_reader = @effect.has accesses (Reader.ask U32)
@@ -46,13 +46,15 @@ provider runs its implementation in the outer scope, so forwarding to an older
 provider does not recurse into itself. Escaping functions retain their effects
 and do not capture the provider chain.
 
-Monadic resolvers are also supported: `do (monad Maybe):` uses `Maybe.bind` for
-`use`, `Maybe.pure` for `break value`, and forwards an existing wrapper with
-`break $`. A failed bind skips the remaining block, including later effects and
-loop iterations. The adapter is an ordinary prelude function backed by a generic
-resolver protocol; user-defined data types can provide their own `pure` and
-`bind`. It preserves unrelated effect requirements. Nested plain `do:` blocks
-retain direct sequencing and block-result rules.
+Monadic resolvers are also supported: `do try:` (and `do (monad Maybe):`)
+applies `Maybe.try` / `Result.try` (using `return[do]` on failure) or
+`Maybe.bind` for `use` and `return value` for the block's result (forwarding an
+existing wrapper with `return $`). A failed bind skips the remaining block,
+including later effects and loop iterations. The adapter is an ordinary prelude
+function backed by a generic resolver protocol; user-defined data types can
+provide their own `pure` and `bind` (or `.try`). It preserves unrelated effect
+requirements. Nested plain `do:` blocks retain direct sequencing and
+block-result rules.
 
 Monadic loops call the selected type's `iterate initial step` member. Steps
 return wrapped `$Continue state` or `$Done result` values of the prelude's
@@ -65,26 +67,26 @@ and `bind` remain sufficient for blocks without loops.
 
 Capture a Unit thunk with `@computation`, then handle its operations with a
 request loop. Capturing does not run the thunk. Each operation clause can reply
-with `yield`, finish the handler's enclosing `do` with `break value`, or exit
-the function with `return value`:
+with `yield`, finish the handler's enclosing `do` or function with
+`return value` (or targeted `return[name] value`), or cancel and exit the
+request loop with bare `break` / `break[label]`:
 
 ```squid
 type Validate is effect = { check: U32 -> U32 }
 
-const checked = func computation => return do:
+func checked computation =>
   for request in @requests computation:
     case request of
       effect Validate.check value =>
-        if value == 0:
-          break 0
+        if value == 0: return 0
         yield value
       complete value =>
-        break value
+        return value
 
-io const answer = func () => return checked (@computation (func () => return do:
+io answer (): U32 => checked (@computation (func () =>
   use left <- Validate.check 40
   use right <- Validate.check 2
-  break left + right
+  return left + right
 ))
 ```
 
@@ -95,11 +97,11 @@ closed instance, for example `effect (Reader.ask U32) () =>`.
 
 `yield value` supplies the pending operation's result and ends that clause. The
 computation proceeds to its next operation or completion without keeping a
-recursive chain of handler callbacks. `break value` cancels the computation and
-exits the nearest enclosing `do`; it skips the loop's suffix. Bare `break`
-cancels the computation and runs the suffix after the request loop. The
-`complete` clause receives the computation's final value and must exit; it
-cannot yield. Clauses cannot fall through.
+recursive chain of handler callbacks. `return value` cancels the computation and
+exits the nearest enclosing result scope; it skips the loop's suffix. Bare
+`break` (or `break[label]`) cancels the computation and runs the suffix after
+the target request loop. The `complete` clause receives the computation's final
+value and must exit; it cannot yield. Clauses cannot fall through.
 
 Rebinding an outer local with `:=` carries handler state to subsequent requests
 and to the suffix after `break`, following ordinary loop rebinding rules.
@@ -126,12 +128,12 @@ type State a is effect = {
   set: a -> Unit
 }
 
-const advance = func initial => return do:
+func advance initial =>
   let (next, previous) = do (@effect.state (State.get U32) (State.set U32) initial):
     use value <- State.get U32 ()
     use State.set U32 (value + 1)
-    break value
-  break (next, previous)
+    return value
+  return (next, previous)
 ```
 
 `State U32` names the concrete family instance; type application uses spaces
@@ -157,17 +159,17 @@ type State a is effect = {
   set: a -> Unit
 }
 type Counter is data = $Counter U32
-const get = func (witness: p -> a) : a => return State.get ()
-const set = func value => return State.set value
+const get = func (witness: p -> a) : a => State.get ()
+const set = func value => State.set value
 
-const advance = func () => return do:
+func advance () =>
   use counter <- get $Counter
   let $Counter value = counter
-  break set ($Counter (value + 1))
+  return set ($Counter (value + 1))
 
-const answer = func () => return do:
+func answer () =>
   let ($Counter next, _) = @effect.run State.get State.set ($Counter 41) advance
-  break next
+  return next
 ```
 
 `State.get ()` and `State.set value` are ordinary effect calls. The compiler
@@ -232,9 +234,9 @@ module's only exports. The boundary accepts one scalar or numeric-array callback
 and returns a scalar or numeric array. For example:
 
 ```squid
-io const main = func (advance: U32 -> U32 ! {Foreign}) => return do:
+io main (advance: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
   use next <- advance 41
-  break next
+  return next
 ```
 
 Run `just demo-host`; [the executable example](../../examples/host_io.sq) also

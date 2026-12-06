@@ -18,7 +18,7 @@ const SPECS: Array<[name: string, value: string]> = [
   ["Compiles to", "WebAssembly, or a native x64 or ARM64 binary"],
   ["Memory", "One owner per value, updated in place. No garbage collector."],
   ["Effects", "Typed and algebraic, with handlers you can swap"],
-  ["Parallelism", "SIMD with spark, every core with par_spark and par_reduce"],
+  ["Parallelism", "SIMD with @spark, every core with @par_spark and @par_reduce"],
   ["Compile time", "#for, #if and #fields in ordinary Squid. No macros."],
   ["Tools", "Formatter, language server, test runner, package manager, docs"],
   ["Runs on", "Linux, macOS and Windows"],
@@ -163,7 +163,7 @@ function Home() {
           <div className="feature-text">
             <h2>Four pixels at a time.</h2>
             <p>
-              <code>spark</code> turns a comprehension into WebAssembly SIMD. The empty sky behind
+              <code>@spark</code> turns a comprehension into WebAssembly SIMD. The empty sky behind
               the planets is worked out four pixels at once.
             </p>
             <p className="small">

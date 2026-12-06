@@ -1,0 +1,148 @@
+import * as simd from "std/simd"
+import * as test from "std/test"
+
+type State is data = $State {
+  seen: #[256; U64],
+  cur: #[256; U64],
+  nxt: #[256; U64],
+}
+
+type PairState = {
+  a: #[64; U64],
+  b: #[64; U64],
+}
+
+@[inline]
+func step_tuple (a: own #[256; U64]) -> (b: own #[256; U64]) -> (lim: 0..250): (#[256; U64], #[256; U64], U32) =>
+  let x = a
+  let y = b
+  let acc = 0u32
+  for i in 0..lim:
+    let v = x[i]
+    y[i] := v ^ 1u64
+    acc := self + (v & 1u64).to_u32
+  return (x, y, acc)
+
+@[inline]
+func step_nominal_state (st: own State) -> (lim: 0..250): State =>
+  let s = st
+  for i in 0..lim:
+    s.nxt[i] := s.cur[i] | s.seen[i]
+  s.seen := simd.store_u64x2 0 (1u64, 2u64) self
+  return s
+
+@[inline]
+func step_struct_record (st: own PairState) -> (lim: 0..60): PairState =>
+  let s = st
+  for i in 0..lim:
+    s.b[i] := s.a[i] + 10u64
+  return s
+
+@[inline]
+func load_mask32 (off: U32) -> (input: &[U8]): U32 =>
+  let m0 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 off input) (simd.u8_splat '#'))
+  let m1 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (off + 16) input) (simd.u8_splat '#'))
+  return m0 | (m1 << 16)
+
+io while_simd_find (input: &[U8]): U32 =>
+  let n = input.length
+  let v = simd.u8_splat 10u8
+  let i = 0u32
+  while n - i >= 16:
+    let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 i input) v)
+    if m != 0: return i + m.trailing_zeros
+    i := self + 16
+  for p in i..n:
+    if input[p] == 10u8: return p
+  return n
+
+io while_labels_and_continue (n: U32): U32 =>
+  let outer = 0u32
+  let sum = 0u32
+  while[outer_loop] outer < n:
+    let j = 0u32
+    while j < 5:
+      j := self + 1
+      if j == 2: continue
+      if outer == 2 and j == 4: break[outer_loop]
+      sum := self + 1
+    outer := self + 1
+  // Single-line while & 0-trip while
+  let k = 0u32
+  while k < 3: k := self + 1
+  while k < 0: k := self + 100
+  return sum + k
+
+io inductive_carry_bound (k: U32): U64 =>
+  let arr: #[256; U64] = Array.create 256 0u64
+  arr[0] := 7u64
+  let max_w = 0u32
+  let step = 0u32
+  while step < k:
+    let lim = if max_w + 1 <= 157 then max_w + 1 else 157u32
+    for w in 0..(lim + 1):
+      arr[w] := self + 1u64
+    max_w := lim
+    step := self + 1
+  return arr[max_w]
+
+io direct_tuple_and_records (lim: 0..250): U64 =>
+  let a: #[256; U64] = Array.create 256 3u64
+  let b: #[256; U64] = Array.create 256 0u64
+  let (a2, b2, c) = step_tuple a b lim
+  let st = $State {
+    seen: Array.create 256 0u64,
+    cur: Array.create 256 5u64,
+    nxt: Array.create 256 0u64,
+  }
+  st.cur[0] := a2[0] + b2[0]
+  let i = 0u32
+  while i < 3:
+    st := step_nominal_state self lim
+    i := self + 1
+  let pr: PairState = {
+    a: Array.create 64 2u64,
+    b: Array.create 64 0u64,
+  }
+  pr := step_struct_record self 4
+  return st.nxt[0] + st.seen[1] + pr.b[3] + c.to_u64
+
+io domain_direct_indexing (n: 0..255): U64 =>
+  let cur: #[256; 0..4096] = Array.create 256 0
+  let adj: #[4096; U64] = Array.create 4096 0u64
+  adj[123] := 99u64
+  adj[4095] := 11u64
+  cur[0] := 123
+  cur[1] := 4095
+  let sum = 0u64
+  for i in 0..n:
+    let node = cur[i]
+    sum := self + adj[node]
+  return sum
+
+io inline_caller_proven_simd (input: &[U8]): U32 =>
+  let n = input.length
+  let pos = 0u32
+  let count = 0u32
+  while n - pos >= 32:
+    count := self + (load_mask32 pos input).count_ones
+    pos := self + 32
+  return count
+
+@[test.suite]
+test "while loops, inductive bounds, direct records/tuples, domains, and inline proofs":
+  use test.eq "while_simd_find" 16u32 (while_simd_find b"0123456789abcdef\nxyz")
+  use test.eq "while_simd_find no nl" 5u32 (while_simd_find b"abcde")
+  // outer=0: j=1,3,4,5 (4); outer=1: j=1,3,4,5 (4); outer=2: j=1,3 (2), break at j=4 => sum=10, k=3 => 13
+  use test.eq "while_labels_and_continue" 13u32 (while_labels_and_continue 10)
+  use test.eq "inductive_carry_bound" 1u64 (inductive_carry_bound 5)
+  // a2[0]=3, b2[0]=2, st.cur[0]=5, st.seen[0]=1, st.nxt[0]=5|1=5, st.seen[1]=2, pr.b[3]=12, c=4 => 5+2+12+4 = 23
+  use test.eq "direct_tuple_and_records" 23u64 (direct_tuple_and_records 4)
+  use test.eq "domain_direct_indexing" 110u64 (domain_direct_indexing 4)
+  use test.eq "inline_caller_proven_simd" 4u32 (inline_caller_proven_simd b"#.#.............#.#.............")
+  // Effectful while loop using Test effect directly
+  let eff_i = 0u32
+  while eff_i < 3:
+    use test.holds "effectful while" (eff_i < 3)
+    eff_i := self + 1
+  use test.eq "effectful while exit" 3u32 eff_i

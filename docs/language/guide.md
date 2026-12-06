@@ -27,9 +27,16 @@ qualification.
   - `*T` (shared immutable handle via `@freeze`),
   - `*(A -> B)` (frozen closure value).
   - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, and `for`.
-- **UTF-8 `String` & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
+- **UTF-8 `String`, `$"..."` Templates & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `$"..."` template strings support symmetric interpolation and pattern matching across `String`, `StringView`, `Text`, and `&[U8]`; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
 - **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
-- **Operators & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`); custom operators use parenthesized names (`func (++) a -> b => ...`), and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
+- **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
+- **Control flow, `do try:`, loops & targeted jumps:**
+  - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`) work anywhere an indented suite does.
+  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for ever:`, and `while cond:`. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
+- **Zero-runtime fixed arrays, bounds proofs & explicit SIMD (`std/simd`):**
+  - Fixed-length arrays `#[N; T]` stay allocation-free (stack / static `.bss`) across `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)` and inside flat structural records (`{ a: #[N; U64], b: #[N; U64] }`) and single-constructor data structs (`$State { ... }`), and direct `U8`/`I8`/`U16`/`I16` element/field stores elide redundant narrow masks.
+  - Domain-typed element arrays (`#[256; 0..4096]`), unified inductive carry bounds across `for`/`while`/nested loops, branch-guarded merge intervals, offset SIMD chunk proofs (`i + k`), generic `min`/`max` & `U32x4` lane-range propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
+  - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`u16_*` bitwise/comparison/predicate/extract/`u8_slide_right_1`/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), and in-place sized-array stores (`simd.store_u8x16`, `simd.store_u16x8`, `simd.store_u64x2`, `simd.store_f64x2`).
 - **Composable effect handlers:** `handler name: Effect => ...` declares a local
   handler (which may capture or linearly shadow outer locals) and installs it
   with `.handle ... .run`, `@handle`, or `layer` without separate
@@ -281,19 +288,29 @@ restored after the RHS. Rebinding requires purity, like `let`; record and array
 paths such as `world.camera.position := self + offset` are supported. A path
 through storage needs a unique root (see [Owned updates and copies](#owned-updates-and-copies)).
 
-`return value` finishes the nearest result scope in the current call. A
-`do:` expression opens a result scope. Conditions and loops inside it share
-that scope. A callback has its own function body and result scope. Bare
-`break` exits the nearest loop. Falling through a `do:` produces Unit and
-its last expression statement is discarded.
+`return value` finishes the nearest result scope in the current call (a
+block-bodied function, `do:`, `fork`, or `region:`). Conditions and loops inside
+it share that scope. A callback has its own function body and result scope.
+Falling through a `do:` produces `Unit` and discards its last expression
+statement.
+
+Conditional statements chain with `if cond:`, `if let pat = expr:`,
+`else cond:` (conditional else without repeating `if`), `else if cond:`,
+`else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`,
+`else cond:`, `else let`, `else:`, `let pat = expr else:`, and `while`) accepts
+either an indented suite or a single statement on the same line after `:` (such
+as `if x == 0: return 0`, `else x < 10: return 1`, or `else: break`).
 
 ```squid
-func answer (flag: Bool): U32 => do:
+func classify (x: U32): U32 =>
+  if x == 0: return 0
+  else x < 10: return x * 2
+  else: return x + 10
+
+func answer (flag: Bool): U32 =>
   let value = do:
-    if flag:
-      return 40
-    else:
-      return 10
+    if flag: return 40
+    else: return 10
   return value + 2
 ```
 
@@ -301,7 +318,9 @@ Here `answer true` produces `42`. The two inner returns supply `value`.
 `return use call` sequences the call before yielding its result.
 
 Use `return[find] item` to leave the active named function `find` from an
-inlineable callback or helper in the same module. It supplies the function's
+inlineable callback or helper in the same module, or `return[do] value` to exit
+the enclosing `do` block (used by custom `.try` adapters in `do try:`). The
+brackets attach directly to `return` with no space; it supplies the target's
 result and skips the rest of the traversal.
 
 Branch-local bindings stay in their branch. Rebinding an existing outer name
@@ -359,68 +378,102 @@ Existing initialized arrays may be read and updated; allocation, resizing,
 freezing, global-owner access, indirect calls and mutual recursion inside the
 recursive component remain unsupported. Allocate work arrays in the caller.
 
-Prefer `for` for iteration; reserve recursion for recursive structures and
-algorithms. `for index in start..end:` uses U32 bounds and excludes `end`.
-Reversed/equal bounds run zero iterations. `for pattern in values:` runs the
-body only for elements that match the pattern. Matches bind names in the body.
-Bounds or the iteration source evaluate once.
-`for let value in values:` spells the binding explicitly. `for start..end:`
-discards the range index. `for ever:` repeats without a bound; the body must
-eventually suspend through a host callback, finish its enclosing `do` with
-`break value`, or continue running.
+Prefer `for` and `while` for iteration; reserve recursion for recursive
+structures and algorithms.
 
-An outer local rebound directly in the loop with `:=` carries its new value to
-the next iteration and after the loop. Its type must stay the same across
-iterations. New locals and the index remain inside the loop. Nested loops carry
-successors through their enclosing loop. Rebindings inside `if`/`if let`
-branches and statement `case` arms also carry outward. Any other nested `do:`,
-such as a statement-level `do:` or an arm of a `case` whose value is used, keeps
-its own scope: a `:=` of an outer local there that is never read inside that
-block is rejected with `dead_rebinding`. Rebind with `if`/`else` or a statement
-`case`, or assign the value of a `case` expression. `return value` exits the
-enclosing `do`; a loop creates no new `do` boundary. Bare `break` exits the
-nearest loop and carries its latest local values into the statements after it.
-In a request loop it also cancels the captured computation. `continue` skips the
-rest of the nearest loop's current iteration and carries the values visible at
-that point into the next one. Range and collection loops still advance one
-element; effects already performed stay performed, and temporary values from the
-skipped path are cleaned up. A `continue` in a monadic loop produces its
-resolver's `Continue` state. A request handler can use `continue` in a loop
-inside that handler, but it cannot continue the enclosing request loop across
-the handler callback boundary.
+- `for index in start..end:` uses `U32` bounds and excludes `end`. Reversed or
+  equal bounds run zero iterations.
+- `for pattern in values:` runs the body only for elements that match the
+  pattern; matches bind names in the body. Bounds or the iteration source
+  evaluate once. `for let value in values:` spells the binding explicitly.
+  `for start..end:` discards the range index.
+- `while cond:` evaluates the pure boolean condition `cond` before each
+  iteration and exits immediately when it is `false` (running zero iterations if
+  initially `false`). Semantically it is pure rebinding-carried iteration
+  equivalent to `for ever: if not cond: break; ...`. Both indented suites and
+  single-line clauses (`while i < n: i := self + 1`) are supported.
+- `for ever:` repeats without a bound until exited by `break`, `return`, or
+  suspension through a host callback.
+- **Labeled loops and targeted jumps:** attach `[label]` directly after `for` or
+  `while` with no space (`for[outer] y in 0..h:`, `for[scan] ever:`,
+  `while[outer] i < n:`). Bare `break` and `continue` target the nearest
+  enclosing loop; `break[label]` and `continue[label]` jump directly to the
+  enclosing loop with that label, carrying the latest rebound outer locals.
+
+An outer local rebound directly in any `for` or `while` loop with `:=` carries
+its new value to the next iteration and after the loop. Its type must stay the
+same across iterations. New locals and loop indices remain inside the loop.
+Nested loops carry successors through their enclosing loop. Rebindings inside
+`if`/`else cond:`/`if let` branches and statement `case` arms also carry
+outward. Any other nested `do:`, such as a statement-level `do:` or an arm of a
+`case` whose value is used, keeps its own scope: a `:=` of an outer local there
+that is never read inside that block is rejected with `dead_rebinding`. Rebind
+with `if`/`else` or a statement `case`, or assign the value of a `case`
+expression.
+
+`return value` exits the enclosing result scope (function body, `do:`, `fork`,
+or `region:`); a loop creates no new result scope. `break` / `break[label]`
+exits the target loop and carries its latest local values into the statements
+after it (in a request loop it also cancels the captured computation).
+`continue` / `continue[label]` skips the rest of the current iteration and
+carries the values visible at that point into the next one. Range and collection
+loops still advance one element; `while` loops re-evaluate their condition;
+effects already performed stay performed, and temporary values from the skipped
+path are cleaned up. A `continue` in a monadic loop produces its resolver's
+`Continue` state. A request handler can use `continue` in a loop inside that
+handler, but it cannot continue the enclosing request loop across the handler
+callback boundary.
+
+The bounds prover understands `while` loop guards (such as `while n - i >= 16:`
+or `while pos <= lim:`) and inductive constant upper bounds on carried `U32`
+locals (such as `max_w` clamped by `<= 157`), eliminating bounds checks inside
+`while` loops just as in `for i in 0..n:` loops.
 
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 
 ```squid
 type Candidate is data = $Keep U32 | $Skip
-io kept_total () => return do:
-  let total = 0
+
+io kept_total (): U32 =>
+  let total = 0u32
   for $Keep value in #[$Skip, $Keep 2, $Keep 5]:
-    if value > 3:
-      continue
+    if value > 3: continue
     total := self + value
-  break total
+  return total
+
+io find_pair_sum (limit: U32): U32 =>
+  let found = 0u32
+  let i = 0u32
+  while[outer] i < limit:
+    let j = 0u32
+    while j < limit:
+      if i + j == 7:
+        found := i * 10 + j
+        break[outer]
+      j := self + 1
+    i := self + 1
+  return found
 ```
 
 ```squid
-io sum_to (end: U32) => return do:
-  let total = 0
+io sum_to (end: U32): U32 =>
+  let total = 0u32
   for index in 0..end:
     total := self + index
-  break total
+  return total
 
-io weighted () => return do:
-  let total = 0
-  for (value, weight) in #[(2, 3), (4, 5)]:
+io weighted (): U32 =>
+  let total = 0u32
+  for (value, weight) in #[(2u32, 3u32), (4u32, 5u32)]:
     total := self + value * weight
-  break total
+  return total
 
-io first_five () => return do:
-  let count = 0
+io first_five (): U32 =>
+  let count = 0u32
   for 0..5:
     count := self + 1
-  break count
+  return count
 ```
 
 Use `zip (first, second, ...)` to walk borrowed views in lockstep. Pass a
@@ -1512,14 +1565,32 @@ with zero copy. `text.join` uses this path.
 
 ## SIMD
 
-`std/simd` exposes `U32x4` and `F32x4` as ordinary four-element product aliases.
-Construct or destructure lanes with tuples and use ordinary partial application
-on the source functions:
+`std/simd` exposes fixed-width 128-bit vector aliases across all lane sizes:
+`U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`,
+and `I8x16`. Construct or destructure 4-lane/2-lane vectors with tuples, or
+construct constant 16-byte / 8-short tables with `simd.u8x16 #[...]`,
+`simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat` calls (all of
+which fold directly to single Wasm `v128.const` instructions and remain
+zero-spill across `@[inline]` helper returns):
 
 ```squid
 import * as simd from "std/simd"
-func translated lanes => return simd.u32_add lanes (1, 2, 3, 4)
-func scaled lanes => return simd.f32_mul lanes (2.0, 2.0, 2.0, 2.0)
+
+func translated (lanes: simd.U32x4): simd.U32x4 => simd.u32_add lanes (1, 2, 3, 4)
+func scaled (lanes: simd.F32x4): simd.F32x4 => simd.f32_mul lanes (2.0, 2.0, 2.0, 2.0)
+
+func count_hashes (input: &[U8]): U32 =>
+  let n = input.length
+  let target = simd.u8_splat '#'
+  let i = 0u32
+  let count = 0u32
+  while n - i >= 16:
+    let mask = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 i input) target)
+    count := self + mask.count_ones
+    i := self + 16
+  for p in i..n:
+    if input[p] == '#': count := self + 1
+  return count
 ```
 
 Every operation with a scalar counterpart gives the bits of that scalar kernel
@@ -1527,48 +1598,68 @@ in each lane, including canonical positive quiet NaN (`0x7fc00000`) on F32
 arithmetic/rounding producers, signed zero and wrapping. Collection arguments
 and lane operands come last, so `lanes |> simd.u32_shl 13` pipelines.
 
-- Arithmetic: U32 add/subtract/multiply and bitwise and/or/xor; F32 arithmetic,
-  abs/negate, sqrt and rounding; saturating F32-to-U32 and U32-to-F32
-  conversion.
-- Shifts: `u32_shl count lanes`, `u32_shr count lanes` (logical) and
-  `u32_sar count lanes` (arithmetic) take a scalar U32 count that wraps modulo
-  32, like `<<` and `>>`.
+- Arithmetic & bitwise: `u8_*`, `i8_*`, `u16_*`, `i16_*`, `u32_*`, `i32_*`,
+  `u64_*`, `i64_*`, `f32_*`, `f64_*` add/subtract/multiply, bitwise
+  `and`/`or`/`xor`/`andnot`/`not`, `u8_bitmask` / `u16_bitmask` / `i16_bitmask` /
+  `u32_bitmask` / `i32_bitmask`, F32/F64 abs/negate/sqrt/rounding, and
+  saturating F32/U32 conversions.
+- Shifts: `u32_shl`, `u32_shr`, `u32_sar`, `u64_shl`, `u64_shr`, `u16_shl`,
+  `u16_shr`, `i16_shl`, etc. take a scalar `U32` shift count first (`simd.u64_shl k v`).
 - Min/max: `f32_min a b` is the prelude's `min a b`, `if a < b then a else b`,
   in each lane, so NaN and equal zeros choose `b`; `f32_max a b` is
-  `if a > b then a else b`. They lower to `f32x4.pmin b a` and `f32x4.pmax b a`,
-  whose definitions are exactly those selections. `u32_min`/`u32_max` compare
-  unsigned.
-- Comparisons: `f32_eq`/`ne`/`lt`/`le`/`gt`/`ge` and the unsigned `u32_*`
-  versions return a `U32x4` mask, all ones where the comparison holds and zero
-  elsewhere. `f32_select mask yes no` and `u32_select mask yes no` select
-  bitwise: a mask bit of one takes `yes`. `u32_not`, `u32_andnot a b`
-  (`a & ~b`), `any_true` and `all_true` (every lane nonzero) complete the mask
-  helpers.
-- Lane movement: `f32_shuffle (i0, i1, i2, i3) a b` takes lanes 0–3 from `a` and
-  4–7 from `b`; `f32_swizzle (i0, i1, i2, i3) a` and `f32_broadcast i a` select
-  from `a`. U32 versions exist for all three. Lane selectors must be in-range
-  U32 literals at a direct, fully applied call; anything else is the
-  `simd_lane_literal` compile error.
+  `if a > b then a else b`. They lower to `f32x4.pmin b a` and `f32x4.pmax b a`.
+  `u32_min`/`u32_max`, `u16_min`/`u16_max`, and `u8_min`/`u8_max` compare unsigned.
+- Comparisons, predicates, selection & extraction: `f32_eq`/`ne`/`lt`/`le`/`gt`/`ge`,
+  `u32_*`, `u16_*`, `i16_*`, `u8_*`, `u64_*` return lane masks (all ones where
+  true, zero elsewhere). `f32_select` / `u32_select` / `u16_select` / `u8_select`
+  select bitwise; `any_true` / `all_true`, `u8_any_true` / `u8_all_true` /
+  `u8_any_eq..u8_any_ge`, and `u16_any_true` / `u16_all_true` / `u16_any_eq..u16_any_ge`
+  test lane conditions directly; `u8_extract lane v` and `u16_extract lane v`
+  read a literal lane (with known scalar output ranges `0..=255` / `0..=65535`).
+- Lane movement, widening & slicing: `f32_shuffle` / `u32_shuffle` / `u8_shuffle`,
+  `f32_swizzle` / `u32_swizzle` / `u8_swizzle` (dynamic 16-byte LUT lookup via
+  `i8x16.swizzle`), `u8_slide_right_1` (byte-shift right with zero fill via
+  `i8x16.shuffle`), and `f32_broadcast` / `u32_broadcast`. Pairwise widening and
+  dot products (`u16_extadd_pairwise`, `u32_extadd_pairwise_u16`, `i32_dot_i16`)
+  and horizontal reductions (`u8_min_all`/`max_all`/`sum_all`,
+  `u16_min_all`/`max_all`/`sum_all`) lower directly to Wasm SIMD 1.0 ops.
+  Constant-table builders `simd.u8x16 #[b0, ..., b15]`,
+  `simd.u16x8 #[w0, ..., w7]`, and `simd.i16x8 #[w0, ..., w7]` fold to
+  `v128.const`. `simd.u8x16_slice_u64 byte_off lanes` and
+  `simd.u8x16_slice_u32 byte_off lanes` extract overlapping little-endian
+  64-bit / 32-bit windows at a literal byte offset (data-last). Lane selectors
+  must be in-range `U32` literals; anything else is `simd_lane_literal`.
 - Horizontal: `f32_sum` adds left to right; `f32_sum_pairwise` explicitly
   chooses `(a + b) + (c + d)`. `f32_dot a b` and `f32_dot3 a b` (lanes 0–2)
-  multiply lanes and add them left to right, the grouping of `std/vector`'s
-  `Vec3.dot`, so they match the scalar dot bit for bit.
+  multiply lanes and add left to right, matching `std/vector`'s `Vec3.dot` bit
+  for bit.
 - Reinterpretation: `f32_bits lanes` gives the U32 bits of each lane and
   `f32_from_bits lanes` rebuilds F32 lanes, payloads included.
-- `f32_relaxed_madd a b c` computes `a * b + c` fused or separately rounded, as
-  the host chooses, so its results can differ between machines and from
-  compile-time evaluation, which fuses. It uses the relaxed-SIMD instruction set
-  and is never chosen implicitly.
-- `load index values` reads four consecutive U32, F32 or Bool elements from
-  an owned `#[T]` (`Array T`) or read-only slice (`&[T]`). Indices start at the
-  beginning of the supplied collection. All four lanes must fit inside that
-  collection, including when a slice ends before its underlying array.
-- `store index lanes values` replaces four elements of an owned array. The
-  range check precedes index arithmetic for both operations.
+- `f32_relaxed_madd a b c` computes `a * b + c` fused or separately rounded
+  using relaxed-SIMD and is never chosen implicitly.
+- Loads & stores (data-last): `load`, `load_u8x16`, `load_u16x8`, `load_u64x2`,
+  `load_f64x2` read a full 128-bit vector from `#[T]`, `#[N; T]`, or `&[T]`.
+  `store`, `store_u8x16`, `store_u16x8`, `store_u64x2`, `store_f64x2` write a
+  full vector in place into an owned `#[T]` or fixed-length `#[N; T]` array.
+  When a `while` guard, range loop, offset chunk proof (`i + k + lanes <= len`),
+  inductive loop-carry or branch-guarded merge interval, masked index, `min`/`max`
+  clamp, `U32x4` lane range, or caller guard (propagated across `@[inline]`
+  helpers) proves all lanes fit, bounds checks are elided. Direct narrow
+  `U8`/`I8`/`U16`/`I16` array updates and narrow record field stores also elide
+  redundant low-bit masking.
 
-Explicit compiler operations use `@simd.u32x4.*` and `@simd.f32x4.*`
-with their full argument lists. `@simd.load values index` and
-`@simd.store values index lanes` take the collection first.
+Explicit compiler operations use `@simd.u32x4.*` / `@simd.u8x16.*` / etc.
+with their full argument lists. `@simd.load* values index` and
+`@simd.store* values index lanes` take the collection first.
+
+Fixed-length `#[N; T]` arrays also stay zero-runtime (static `.bss` in
+single-shot WASI builds, or stack scratch otherwise) when returned from
+`@[inline]` helpers (directly or in a tuple `(#[N; T], U32)`) and when stored
+as fields of flat structural records (`{ seen: #[256; U64], cur: #[256; U64] }`)
+or single-constructor data structs (`$State { seen: #[256; U64], ... }`).
+Domain-typed direct arrays (`#[256; 0..4096]`) carry their element range proofs
+into downstream indexing (`adj[cur[i]]`), eliminating redundant `& mask` bounds
+checks.
 
 The owned backend lowers supported closed four-lane values and operations
 without changing lane order, bit reinterpretation or rounding contracts. Exact

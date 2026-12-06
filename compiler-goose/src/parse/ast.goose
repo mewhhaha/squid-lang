@@ -110,6 +110,7 @@ let tag_type_union: Tag = 107;
 let tag_pattern_string: Tag = 108;
 let tag_pattern_range: Tag = 109;
 let tag_adapted_use: Tag = 110;
+let tag_while_stmt: Tag = 111;
 type BinderSort = u32;
 let bindersort_type_: BinderSort = 0;
 let bindersort_row: BinderSort = 1;

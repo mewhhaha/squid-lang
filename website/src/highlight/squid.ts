@@ -9,7 +9,7 @@ const words = (list: string) => new Set(list.split(" "));
 const KEYWORDS = words(
   "and as break case complete const continue contract copy data do effect else ever export " +
     "for from func handler if impl import in io is layer let not of opaque or panic private " +
-    "rec return test then trait type use where yield",
+    "rec return test then trait type use where while yield",
 );
 
 // The words Squid adds to say who owns a value and how wide it runs. With `:=`
@@ -25,13 +25,13 @@ const BINDERS = words("const for let");
 const DECLARERS = words("func io");
 
 // A word after one of these may be a function being applied.
-const BEFORE_A_CALL = words("and break case do else if in not of or return then");
+const BEFORE_A_CALL = words("and break case do else if in not of or return then while");
 
 // One alternative per kind of token. Order matters: earlier ones win.
 const TOKEN = new RegExp(
   [
     /(?<comment>\/\/[^\n]*)/,
-    /(?<stringPattern>s"(?:\\.|[^"\\\n])*"?)/,
+    /(?<stringPattern>[s$]"(?:\\.|[^"\\\n])*"?)/,
     /(?<string>b?"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])+')/,
     /(?<directive>#(?:for|if|else|fields|variants|kernel|process|run)\b)/,
     /(?<attribute>@\[)/,
@@ -130,7 +130,7 @@ function startsArgument(token: Token | undefined): boolean {
 function startsExpression(token: Token | undefined): boolean {
   if (!token) return true;
   if (token.kind === "lower") return BEFORE_A_CALL.has(token.text);
-  if (token.kind === "punct") return token.text === ",";
+  if (token.kind === "punct") return token.text === "," || token.text === ":";
   return ["newline", "open", "sigil", "operator", "update"].includes(token.kind);
 }
 
@@ -176,12 +176,25 @@ export const squid = defineLanguage({
         return declaring ? "function" : "property";
       }
       if (brackets.at(-1) === "meta" && !KEYWORDS.has(word.text)) return "meta";
+      // Attached loop labels `for[outer]`, `while[scan]`, `break[outer]`, `continue[scan]`
+      // and targeted returns `return[name]` / `return[do]`.
+      const targetKw = tokens[index - 2];
+      if (
+        before?.text === "[" &&
+        after?.text === "]" &&
+        targetKw?.kind === "lower" &&
+        targetKw.end === before.start
+      ) {
+        if (["for", "while", "break", "continue"].includes(targetKw.text)) return "attr";
+        if (targetKw.text === "return") return word.text === "do" ? "keyword" : "function";
+      }
       if (OWNERSHIP.has(word.text)) return "variable";
       if (LITERALS.has(word.text)) return "literal";
-      // `name: Type` and `field: value`, but not the colon that opens a block.
-      LABEL.lastIndex = word.end;
-      if (LABEL.test(code)) return "attr";
       if (KEYWORDS.has(word.text)) return "keyword";
+      // `name: Type` and `field: value` inside delimiters or binders,
+      // but not single-line clauses like `if ready: break` or `else ok: continue`.
+      LABEL.lastIndex = word.end;
+      if ((brackets.length > 0 || isOneOf(before, BINDERS)) && LABEL.test(code)) return "attr";
       if (isOneOf(before, DECLARERS)) {
         // `func x => ...` is a function without a name, and `x` is its argument.
         return after?.text === "=>" || after?.text === "->" ? "attr" : "function";

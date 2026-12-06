@@ -1,0 +1,149 @@
+import * as array from "std/array"
+import * as simd from "std/simd"
+import * as test from "std/test"
+
+// 1. Offset SIMD chunk proof: `while pos <= n - 32` proves BOTH `load_u8x16 pos` and `load_u8x16 (pos + 16)`.
+func offset_simd_sum (src: &[U8]): U32 =>
+  let n = src.length
+  let total = 0u32
+  let pos = 0u32
+  if n >= 32:
+    let lim = n - 32
+    while pos <= lim:
+      let a = simd.load_u8x16 pos src
+      let b = simd.load_u8x16 (pos + 16) src
+      total := self + simd.u8_sum_all a + simd.u8_sum_all b
+      pos := self + 32
+  return total
+
+// 2. U32x4 lane range propagation through an inline SIMD helper (`i32_dot_i16` + `u32_and` mask).
+@[inline]
+func parse_4x3digits (d: simd.U8x16): simd.U32x4 =>
+  let mask_lo = simd.u16_splat 0x00ff
+  let w100_1 = simd.u16x8 #[100u16, 1u16, 100u16, 1u16, 100u16, 1u16, 100u16, 1u16]
+  let w10 = simd.u16x8 #[10u16, 0u16, 10u16, 0u16, 10u16, 0u16, 10u16, 0u16]
+  let ho = simd.i32_dot_i16 (simd.u16_and d mask_lo) w100_1
+  let t10 = simd.u16x8_as_u32x4 (simd.u16_mul (simd.u16_shr 8 d) w10)
+  return simd.u32_and (simd.u32_add ho t10) (simd.u32_splat 1023)
+
+func simd_histogram (src: &[U8]): U32 =>
+  let counts: #[1024; U16] = Array.create 1024 0u16
+  let n = src.length
+  if n >= 16:
+    let d = simd.u8_sub (simd.load_u8x16 0 src) (simd.u8_splat 48u8)
+    let (k0, k1, k2, k3) = parse_4x3digits d
+    counts[k0] := self + 1u16
+    counts[k1] := self + 1u16
+    counts[k2] := self + 1u16
+    counts[k3] := self + 1u16
+  let best = 0u32
+  let thresh = simd.u16_splat 0
+  for bi in 0 .. 64:
+    let base = bi << 4
+    let hi = simd.u16_max (simd.load_u16x8 base counts) (simd.load_u16x8 (base + 8) counts)
+    if simd.u16_any_gt hi thresh:
+      for j in 0 .. 16:
+        let idx = base + j
+        if counts[idx] > 0u16:
+          best := self + idx
+  return best
+
+// 3. Range-loop argmax carry proof (`for w in 0..n` -> `best_w < n` & `best_w < 64`).
+func range_argmax_proof (vals: #[64; U32]): U32 =>
+  let best_w = 0u32
+  let best_v = 0u32
+  for w in 0 .. 64:
+    if vals[w] > best_v:
+      best_v := vals[w]
+      best_w := w
+  return vals[best_w]
+
+// 4. Nested-loop guarded counter carry proof (`nb <= 32` across 3 loops).
+func nested_guarded_counter (limit: U32): U32 =>
+  let table: #[32; U32] = Array.create 32 0u32
+  let nb = 0u32
+  for y in 0 .. 4:
+    for x in 0 .. 12:
+      if x < limit and nb < 32:
+        table[nb] := y * 100 + x
+        nb := self + 1
+  let sum = 0u32
+  for i in 0 .. nb:
+    sum := self + table[i]
+  return sum
+
+// 5. BFS-style `while head < tail` with inner loop pushing up to 16.
+func bfs_queue_proof (n: U32): U32 =>
+  let q: #[16; U32] = Array.create 16 0u32
+  q[0] := 1
+  let head = 0u32
+  let tail = 1u32
+  let total = 0u32
+  while head < tail:
+    let v = q[head]
+    head := self + 1
+    total := self + v
+    for step in 0 .. 2:
+      let nxt = v + step + 1
+      if nxt <= n and tail < 16:
+        q[tail] := nxt
+        tail := self + 1
+  return total
+
+// 6. Merge interval join + SIMD bitmask scalar range + domain `.to_u32` + generic `min`/`max` bounds.
+func merge_and_bitmask_proof (v: simd.U16x8) -> (d: 0 .. 16) -> (n: U32): U32 =>
+  let lut: #[256; U32] = Array.create 256 7u32
+  let m = simd.u16_bitmask v
+  let idx = 0u32
+  if m < 128:
+    idx := m
+  else:
+    idx := d.to_u32
+  let best_w = 0u32
+  for w in 0 .. (min n 8):
+    if lut[w] > 0:
+      best_w := w
+  return lut[m] + lut[idx] + lut[best_w]
+
+@[test.suite]
+test "SIMD offset chunks, U32x4 lane ranges, and inductive carry proofs":
+  let buf = array.generate 64 (func i => (i + 1).to_u8)
+  use test.eq "offset SIMD sum" 2080 (offset_simd_sum &buf[..])
+
+  // "123 456 789 012 "
+  let digits = b"123 456 789 012 "
+  use test.eq "SIMD 3-digit histogram" (123 + 456 + 789 + 12) (simd_histogram digits)
+
+  let vals: #[64; U32] = Array.create 64 0u32
+  vals[17] := 999
+  use test.eq "range argmax carry" 999 (range_argmax_proof vals)
+
+  use test.eq "nested guarded counter" 4912 (nested_guarded_counter 8)
+  use test.holds "bfs queue proof runs" (bfs_queue_proof 5 > 0)
+
+  let v = simd.u16x8 #[0x8000u16, 0u16, 0x8000u16, 0u16, 0u16, 0u16, 0u16, 0u16]
+  use test.eq "merge and bitmask proof" 21 (merge_and_bitmask_proof v 5 100)
+
+  // 7. Narrow-mask elision on direct U8/U16 array stores preserves wrapping semantics
+  let b16: #[4; U16] = Array.create 4 65535u16
+  b16[1] := self + 1u16
+  b16[2] := self + 2u16
+  b16[3] := 0x1_0042u32.to_u16
+  use test.eq "u16 store wrap 65535+1" 0u16 b16[1]
+  use test.eq "u16 store wrap 65535+2" 1u16 b16[2]
+  use test.eq "u16 store trunc to_u16" 0x0042u16 b16[3]
+  let b8: #[4; U8] = Array.create 4 255u8
+  b8[1] := self + 1u8
+  b8[2] := 0x1234u32.to_u8
+  use test.eq "u8 store wrap 255+1" 0u8 b8[1]
+  use test.eq "u8 store trunc to_u8" 0x34u8 b8[2]
+
+  // 8. Constant u8_splat folds into i8x16.shuffle & inline V128Shadow returns stay live
+  let s_a = simd.u8x16 #[1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 99u8]
+  let s_b = simd.u8x16 #[10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8, 110u8, 120u8, 130u8, 140u8, 150u8, 160u8]
+  let slid = simd.u8_slide_right_1 s_a s_b
+  use test.eq "slide_right_1 lane 0" 99u8 (simd.u8_extract 0 slid)
+  use test.eq "slide_right_1 lane 1" 10u8 (simd.u8_extract 1 slid)
+  let bcast = simd.u8_shuffle (simd.u8_splat 15u8) s_a s_b
+  use test.eq "splat shuffle lane 0" 99u8 (simd.u8_extract 0 bcast)
+  use test.eq "splat shuffle lane 15" 99u8 (simd.u8_extract 15 bcast)

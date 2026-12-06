@@ -281,6 +281,104 @@ func simd_checks (): Unit ! { test.Test } =>
     chunk_total := self + chunk_src[i].to_u32
   // sum(1..40) = 40 * 41 / 2 = 820
   use test.eq "proven simd chunk + alias tail sum" 820 chunk_total
+
+  // U8x16 / I8x16 lane shifts (i8x16.shl, i8x16.shr_u, i8x16.shr_s)
+  let sh_src = #[
+    0u8, 1u8, 2u8, 0x55u8, 0x80u8, 0x81u8, 0xfeu8, 0xffu8,
+    0x0fu8, 0xf0u8, 0x3cu8, 0xc3u8, 0x10u8, 0x7fu8, 0x90u8, 0x42u8,
+  ]
+  let sh_v = simd.load_u8x16 0 sh_src
+  for amt in #[0u32, 1u32, 3u32, 7u32, 8u32, 9u32]:
+    let s_mod = amt & 7
+    let out_shl = simd.store_u8x16 0 (simd.u8_shl amt sh_v) (array.fill 16 0u8)
+    let out_shr = simd.store_u8x16 0 (simd.u8_shr amt sh_v) (array.fill 16 0u8)
+    let out_srs = simd.store_u8x16 0 (simd.i8_shr_s amt sh_v) (array.fill 16 0u8)
+    for lane in 0 .. 16:
+      let b = sh_src[lane].to_u32
+      let exp_l = (b << s_mod) & 0xff
+      let exp_r = b >> s_mod
+      let signed_b = if b >= 128 then b | 0xffff_ff00 else b
+      let exp_rs = if s_mod == 0 then b else (((signed_b >> s_mod) | (if b >= 128 then (0xff00 >> s_mod) else 0)) & 0xff)
+      use test.eq "u8_shl lane" exp_l out_shl[lane].to_u32
+      use test.eq "u8_shr lane" exp_r out_shr[lane].to_u32
+      use test.eq "i8_shr_s lane" exp_rs out_srs[lane].to_u32
+
+  // Compile-time v128.const constructors + u8x16 byte-offset slices + sized-array stores
+  let lit8 = simd.u8x16 #[0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8]
+  let (l8_lo, l8_hi) = lit8
+  use test.holds "u8x16 literal" (l8_lo == 0x0706_0504_0302_0100u64 and l8_hi == 0x0f0e_0d0c_0b0a_0908u64)
+  let lit16 = simd.i16x8 #[1u16, 10u16, 100u16, 1000u16, 2u16, 20u16, 200u16, 2000u16]
+  let (l16_lo, l16_hi) = lit16
+  use test.holds "i16x8 literal" (l16_lo == 0x03e8_0064_000a_0001u64 and l16_hi == 0x07d0_00c8_0014_0002u64)
+
+  use test.holds "u8x16_slice_u64 off 0" (simd.u8x16_slice_u64 0 lit8 == 0x0706_0504_0302_0100u64)
+  use test.holds "u8x16_slice_u64 off 3" (simd.u8x16_slice_u64 3 lit8 == 0x0a09_0807_0605_0403u64)
+  use test.holds "u8x16_slice_u64 off 8" (simd.u8x16_slice_u64 8 lit8 == 0x0f0e_0d0c_0b0a_0908u64)
+  use test.eq "u8x16_slice_u32 off 4" 0x0706_0504u32 (simd.u8x16_slice_u32 4 lit8)
+  use test.eq "u8x16_slice_u32 off 12" 0x0f0e_0d0cu32 (simd.u8x16_slice_u32 12 lit8)
+
+  let sized_u8: #[32; U8] = Array.create 32 0u8
+  sized_u8 := simd.store_u8x16 8 lit8 self
+  use test.eq "sized store_u8x16 lane 0" 0u8 sized_u8[8]
+  use test.eq "sized store_u8x16 lane 15" 15u8 sized_u8[23]
+
+  let sized_u16: #[16; U16] = Array.create 16 0u16
+  sized_u16 := simd.store_u16x8 4 lit16 self
+  use test.eq "sized store_u16x8 lane 0" 1u16 sized_u16[4]
+  use test.eq "sized store_u16x8 lane 7" 2000u16 sized_u16[11]
+
+  let sized_u64: #[4; U64] = Array.create 4 0u64
+  sized_u64 := simd.store_u64x2 1 (0x1234u64, 0x5678u64) self
+  use test.holds "sized store_u64x2" (sized_u64[1] == 0x1234u64 and sized_u64[2] == 0x5678u64)
+
+  // U16x8 comparisons, bitmask, all_true, extract, reductions, dot_i16, extadd_pairwise_u32, u8_extract, u8_slide_right_1
+  let a16 = simd.u16x8 #[0u16, 10u16, 500u16, 32767u16, 32768u16, 65535u16, 42u16, 100u16]
+  let b16 = simd.u16x8 #[0u16, 20u16, 400u16, 32768u16, 32767u16, 65534u16, 42u16, 200u16]
+  use test.eq "u16_eq bitmask" 0x41u32 (simd.u16_bitmask (simd.u16_eq a16 b16))
+  use test.eq "u16_ne bitmask" 0xbeu32 (simd.u16_bitmask (simd.u16_ne a16 b16))
+  use test.eq "u16_lt bitmask" 0x8au32 (simd.u16_bitmask (simd.u16_lt a16 b16))
+  use test.eq "u16_gt bitmask" 0x34u32 (simd.u16_bitmask (simd.u16_gt a16 b16))
+  use test.eq "u16_le bitmask" 0xcbu32 (simd.u16_bitmask (simd.u16_le a16 b16))
+  use test.eq "u16_ge bitmask" 0x75u32 (simd.u16_bitmask (simd.u16_ge a16 b16))
+  use test.holds "u16_any_gt true" (simd.u16_any_gt a16 (simd.u16_splat 65534u32))
+  use test.holds "u16_any_gt false" (not (simd.u16_any_gt a16 (simd.u16_splat 65535u32)))
+  use test.holds "u16_any_lt true" (simd.u16_any_lt a16 (simd.u16_splat 1u32))
+  use test.holds "u16_all_true false" (not (simd.u16_all_true a16))
+  use test.holds "u16_all_true true" (simd.u16_all_true (simd.u16_or a16 (simd.u16_splat 1u32)))
+  use test.eq "u16_extract 0" 0u16 (simd.u16_extract 0 a16)
+  use test.eq "u16_extract 5" 65535u16 (simd.u16_extract 5 a16)
+  use test.eq "u16_extract 7" 100u16 (simd.u16_extract 7 a16)
+  let dyn_lane = if sized_u64[1] == 0x1234u64 then 3u32 else 0u32
+  use test.eq "u16_extract dynamic" 32767u16 (simd.u16_extract dyn_lane a16)
+  use test.eq "u16_min_all" 0u16 (simd.u16_min_all a16)
+  use test.eq "u16_max_all" 65535u16 (simd.u16_max_all a16)
+  use test.eq "u16_sum_all" 131722u32 (simd.u16_sum_all a16)
+
+  let (p0, p1, p2, p3) = simd.u32_extadd_pairwise_u16 a16
+  use test.eq "extadd_pairwise_u32 0" 10u32 p0
+  use test.eq "extadd_pairwise_u32 1" 33267u32 p1
+  use test.eq "extadd_pairwise_u32 2" 98303u32 p2
+  use test.eq "extadd_pairwise_u32 3" 142u32 p3
+
+  let digits = simd.u16x8 #[3u16, 7u16, 1u16, 9u16, 9u16, 9u16, 0u16, 5u16]
+  let weights = simd.u16x8 #[100u16, 1u16, 100u16, 1u16, 100u16, 1u16, 100u16, 1u16]
+  let (d0, d1, d2, d3) = simd.i32_dot_i16 digits weights
+  use test.eq "dot_i16 0" 307u32 d0
+  use test.eq "dot_i16 1" 109u32 d1
+  use test.eq "dot_i16 2" 909u32 d2
+  use test.eq "dot_i16 3" 5u32 d3
+
+  use test.eq "u8_extract 0" 0u8 (simd.u8_extract 0 lit8)
+  use test.eq "u8_extract 15" 15u8 (simd.u8_extract 15 lit8)
+  use test.eq "u8_extract dynamic" 3u8 (simd.u8_extract dyn_lane lit8)
+  use test.holds "u8_all_true false" (not (simd.u8_all_true lit8))
+  use test.holds "u8_all_true true" (simd.u8_all_true (simd.u8_add lit8 (simd.u8_splat 1u8)))
+  let prev8 = simd.u8_splat 99u8
+  let slid = simd.u8_slide_right_1 prev8 lit8
+  use test.eq "u8_slide_right_1 lane 0" 99u8 (simd.u8_extract 0 slid)
+  use test.eq "u8_slide_right_1 lane 1" 0u8 (simd.u8_extract 1 slid)
+  use test.eq "u8_slide_right_1 lane 15" 14u8 (simd.u8_extract 15 slid)
+  use test.eq "u32_bitmask" 0xau32 (simd.u32_bitmask (0u32, 0x8000_0000u32, 7u32, 0xffff_ffffu32))
   return ()
 
 io test_simd (): test.Report => test.run simd_checks

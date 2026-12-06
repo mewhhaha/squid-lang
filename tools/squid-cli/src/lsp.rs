@@ -23,7 +23,7 @@ mod lsp_features;
 
 const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
-    "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "in",
+    "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "while", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
     "where", "implement", "do", "fork", "region", "layer", "test",
 ];
@@ -32,6 +32,9 @@ const BUILTIN_TYPES: &[&str] = &[
     "Unit",
     "Bool",
     "U8",
+    "I8",
+    "U16",
+    "I16",
     "U32",
     "I32",
     "U64",
@@ -642,6 +645,9 @@ fn format_hole_type(nodes: &[JsonValue], edges: &[JsonValue], id: usize, depth: 
         "unit" => "Unit".to_string(),
         "boolean" => "Bool".to_string(),
         "u8" | "unsigned8" => "U8".to_string(),
+        "i8" | "signed8" => "I8".to_string(),
+        "u16" | "unsigned16" => "U16".to_string(),
+        "i16" | "signed16" => "I16".to_string(),
         "u32" | "unsigned32" => "U32".to_string(),
         "i32" | "signed32" => "I32".to_string(),
         "u64" | "unsigned64" => "U64".to_string(),
@@ -1115,13 +1121,18 @@ fn expression_hole_span_at(source: &str, off: usize) -> Option<(usize, usize, bo
         || before.contains(":=")
         || before.contains(" in ");
     if !has_rhs_sep_before {
-        if (trimmed_before.starts_with("let ") || trimmed_before.starts_with("const "))
+        if (trimmed_before.starts_with("let ")
+            || trimmed_before.starts_with("const ")
+            || trimmed_before.starts_with("if let ")
+            || trimmed_before.starts_with("else let ")
+            || trimmed_before.starts_with("else if let "))
             && after.contains('=')
             && !after.contains("==")
         {
             return None;
         }
-        if trimmed_before.starts_with("for ") && (after.contains(" in ") || after.ends_with(" in"))
+        if (trimmed_before.starts_with("for ") || trimmed_before.starts_with("for["))
+            && (after.contains(" in ") || after.ends_with(" in"))
         {
             return None;
         }
@@ -1920,8 +1931,12 @@ fn split_case_arm_line(trimmed: &str) -> Option<(&str, &str)> {
         || trimmed.starts_with("if ")
         || trimmed.starts_with("else")
         || trimmed.starts_with("for ")
+        || trimmed.starts_with("for[")
+        || trimmed.starts_with("while ")
+        || trimmed.starts_with("while[")
         || trimmed.starts_with("use ")
         || trimmed.starts_with("return ")
+        || trimmed.starts_with("return[")
         || trimmed.starts_with("break")
         || trimmed.starts_with("continue")
         || trimmed.starts_with("handler ")
@@ -2149,14 +2164,33 @@ fn find_local_binding_info(
             continue;
         }
 
-        // `for <pat> in <expr>:`
-        if let Some(rest) = trimmed.strip_prefix("for ")
+        // `for <pat> in <expr>:` or `for[label] <pat> in <expr>:`
+        let for_pat_rest = if let Some(rest) = trimmed.strip_prefix("for ") {
+            Some((rest, 4usize))
+        } else if let Some(after_bracket) = trimmed.strip_prefix("for[")
+            && let Some(close_idx) = after_bracket.find(']')
+            && after_bracket[..close_idx]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && after_bracket[close_idx + 1..].starts_with(' ')
+        {
+            let prefix_len = 4 + close_idx + 2;
+            Some((&trimmed[prefix_len..], prefix_len))
+        } else {
+            None
+        };
+        if let Some((rest, prefix_len)) = for_pat_rest
             && let Some(in_idx) = rest.find(" in ")
         {
             let lhs = &rest[..in_idx];
-            let rhs = rest[in_idx + 4..].trim().trim_end_matches(':').trim();
+            let after_in = rest[in_idx + 4..].trim();
+            let rhs = after_in
+                .split(':')
+                .next()
+                .unwrap_or(after_in)
+                .trim();
             if let Some((ns, ne, explicit_type)) =
-                find_binding_in_lhs(lhs, name, abs_line_start + indent + 4)
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + prefix_len)
             {
                 bindings_stack.push((
                     indent + 1,
@@ -2180,20 +2214,34 @@ fn find_local_binding_info(
             continue;
         }
 
-        // `if let <pat> = <expr>:`
-        if let Some(rest) = trimmed.strip_prefix("if let ")
+        // `if let <pat> = <expr>:`, `else let <pat> = <expr>:`, `else if let <pat> = <expr>:`
+        let cond_let = if let Some(rest) = trimmed.strip_prefix("if let ") {
+            Some((rest, 7usize, "if let"))
+        } else if let Some(rest) = trimmed.strip_prefix("else let ") {
+            Some((rest, 9usize, "else let"))
+        } else if let Some(rest) = trimmed.strip_prefix("else if let ") {
+            Some((rest, 12usize, "else if let"))
+        } else {
+            None
+        };
+        if let Some((rest, prefix_len, kind_label)) = cond_let
             && let Some(eq_idx) = rest.find('=')
             && !rest[eq_idx..].starts_with("==")
         {
             let lhs = &rest[..eq_idx];
-            let rhs = rest[eq_idx + 1..].trim().trim_end_matches(':').trim();
+            let after_eq = rest[eq_idx + 1..].trim();
+            let rhs = after_eq
+                .split(':')
+                .next()
+                .unwrap_or(after_eq)
+                .trim();
             if let Some((ns, ne, explicit_type)) =
-                find_binding_in_lhs(lhs, name, abs_line_start + indent + 7)
+                find_binding_in_lhs(lhs, name, abs_line_start + indent + prefix_len)
             {
                 bindings_stack.push((
                     indent + 1,
                     LocalBindingInfo {
-                        kind: "if let",
+                        kind: kind_label,
                         name: name.to_string(),
                         name_start: ns,
                         name_end: ne,
@@ -3103,6 +3151,83 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
     }
 }
 
+#[derive(Clone, Debug)]
+struct LoopLabelDecl {
+    name: String,
+    name_start: usize,
+    name_end: usize,
+    loop_kind: &'static str,
+    header: String,
+}
+
+fn is_loop_label_token(tokens: &[crate::lint::Tok], idx: usize) -> bool {
+    idx >= 2
+        && crate::lint::attached_loop_label_at(tokens, idx - 2)
+            .is_some_and(|(lbl_idx, _)| lbl_idx == idx)
+}
+
+/// If `off` is on the label identifier inside `for[label]`, `while[label]`,
+/// `break[label]`, or `continue[label]`, returns `(name, start, end, is_decl)`.
+fn loop_label_at_offset(
+    tokens: &[crate::lint::Tok],
+    off: usize,
+) -> Option<(String, usize, usize, bool)> {
+    for (kw_idx, kw) in tokens.iter().enumerate() {
+        if let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(tokens, kw_idx) {
+            let lbl = &tokens[lbl_idx];
+            if off >= lbl.start && off <= lbl.end {
+                let is_decl = matches!(kw.text.as_str(), "for" | "while");
+                return Some((lbl.text.clone(), lbl.start, lbl.end, is_decl));
+            }
+        }
+    }
+    None
+}
+
+/// Collect enclosing labeled `for[label]` / `while[label]` loops visible at `cursor_off`
+/// inside `enclosing`, ordered outermost-first.
+fn find_enclosing_loop_labels(
+    source: &str,
+    tokens: &[crate::lint::Tok],
+    enclosing: &ParsedDecl,
+    cursor_off: usize,
+) -> Vec<LoopLabelDecl> {
+    let mut stack: Vec<(usize, LoopLabelDecl)> = Vec::new();
+    for line in crate::lint::split_token_lines(tokens) {
+        let first = &line[0];
+        if first.start < enclosing.decl_start {
+            continue;
+        }
+        if first.start > enclosing.decl_end || first.start > cursor_off {
+            break;
+        }
+        let indent = first.indent;
+        while stack.last().is_some_and(|(loop_ind, _)| indent <= *loop_ind) {
+            stack.pop();
+        }
+        if first.kind == TokKind::Ident
+            && matches!(first.text.as_str(), "for" | "while")
+            && let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(line, 0)
+        {
+            let lbl = &line[lbl_idx];
+            let (ls, le) = line_bounds_at(source, first.start);
+            let header = source[ls..le].trim().to_string();
+            let loop_kind = if first.text == "while" { "while" } else { "for" };
+            stack.push((
+                indent,
+                LoopLabelDecl {
+                    name: lbl.text.clone(),
+                    name_start: lbl.start,
+                    name_end: lbl.end,
+                    loop_kind,
+                    header,
+                },
+            ));
+        }
+    }
+    stack.into_iter().map(|(_, d)| d).collect()
+}
+
 fn build_hover_json(
     tc: &Toolchain,
     doc: &OpenDoc,
@@ -3222,6 +3347,33 @@ fn build_hover_json(
     }
 
     let is_ctor = word_start > 0 && doc.text.as_bytes()[word_start - 1] == b'$';
+
+    // 2b. Loop label hover (`for[label]`, `while[label]`, `break[label]`, `continue[label]`)
+    if qual.is_none()
+        && !is_ctor
+        && let Some((lbl_name, _, _, is_decl)) = loop_label_at_offset(&tokens, off)
+    {
+        let enclosing = local_decls
+            .iter()
+            .find(|d| off >= d.decl_start && off <= d.decl_end);
+        let matched_loop = enclosing.and_then(|decl| {
+            find_enclosing_loop_labels(&doc.text, &tokens, decl, off)
+                .into_iter()
+                .rev()
+                .find(|l| l.name == lbl_name)
+        });
+        let md = if let Some(l) = matched_loop {
+            let role = if is_decl {
+                format!("Loop label declared on this `{}` loop.", l.loop_kind)
+            } else {
+                format!("Loop label targeting enclosing `{}[{}]` loop.", l.loop_kind, l.name)
+            };
+            format!("```squid\nlabel {}  // {}\n```\n\n{role}", l.name, l.header)
+        } else {
+            format!("```squid\nlabel {lbl_name}\n```\n\nLoop label.")
+        };
+        return hover_markdown_response(&md);
+    }
 
     // 3. Language keywords & built-in types from the Squid spec (when unqualified, not `$Ctor`,
     //    and actually in a keyword position — so contextual words like `from` in `let x: U64 = from n`,
@@ -3561,6 +3713,20 @@ fn build_definition_json(
 
     let decls = parse_declarations(&doc.text, &tokens);
 
+    // 1b. Loop label go-to-definition (`break[label]` / `continue[label]` -> `for[label]` / `while[label]`)
+    if let Some((lbl_name, _, _, _)) = loop_label_at_offset(&tokens, off)
+        && let Some(enclosing) = decls
+            .iter()
+            .find(|d| off >= d.decl_start && off <= d.decl_end)
+        && let Some(target) = find_enclosing_loop_labels(&doc.text, &tokens, enclosing, off)
+            .into_iter()
+            .rev()
+            .find(|l| l.name == lbl_name)
+    {
+        let range = format_utf16_range(&doc.text, target.name_start, target.name_end);
+        return format!("{{\"uri\":{},\"range\":{range}}}", json_escape(&doc.uri));
+    }
+
     // 2. Local variable / parameter definition inside enclosing function
     if let Some(binding) = find_local_binding_info(&doc.text, &decls, &word, off) {
         let range = format_utf16_range(&doc.text, binding.name_start, binding.name_end);
@@ -3859,10 +4025,15 @@ fn is_type_position(source: &str, prefix_start: usize) -> bool {
     }
     if let Some(stripped) = before.strip_suffix(':') {
         let head = stripped.trim_start();
-        // Exclude statement suite openers `if cond:`, `else:`, `for ...:`, `do:`, `region:`, `fork ...:`
+        // Exclude statement suite openers `if cond:`, `else:`, `else cond:`, `else let ...:`,
+        // `for ...:`, `for[lbl] ...:`, `while ...:`, `while[lbl] ...:`, `do:`, `region:`, `fork ...:`
         if head.starts_with("if ")
             || head == "else"
+            || head.starts_with("else ")
             || head.starts_with("for ")
+            || head.starts_with("for[")
+            || head.starts_with("while ")
+            || head.starts_with("while[")
             || head == "do"
             || head == "region"
             || head.starts_with("fork ")
@@ -4104,6 +4275,70 @@ fn build_completion_json(
             ));
         }
         return format!("{{\"isIncomplete\":false,\"items\":[{}]}}", items.join(","));
+    }
+
+    // 2b. Attached control-flow target completions: `break[<label>]`, `continue[<label>]`, `return[<target>]`
+    if qualifier.is_none()
+        && prefix_start >= 2
+        && bytes[prefix_start - 1] == b'['
+    {
+        let mut kw_start = prefix_start - 1;
+        while kw_start > 0
+            && (bytes[kw_start - 1].is_ascii_alphanumeric() || bytes[kw_start - 1] == b'_')
+        {
+            kw_start -= 1;
+        }
+        let kw = &doc.text[kw_start..prefix_start - 1];
+        if matches!(kw, "break" | "continue" | "return") {
+            let local_decls = parse_declarations(&doc.text, &tokens);
+            let enclosing = local_decls
+                .iter()
+                .find(|d| off >= d.decl_start && off <= d.decl_end);
+            let mut target_items = Vec::new();
+            let mut seen_targets = BTreeSet::new();
+            if matches!(kw, "break" | "continue") {
+                if let Some(decl) = enclosing {
+                    let labels = find_enclosing_loop_labels(&doc.text, &tokens, decl, off);
+                    for (idx, lbl) in labels.into_iter().rev().enumerate() {
+                        if (prefix.is_empty() || lbl.name.starts_with(prefix.as_str()))
+                            && seen_targets.insert(lbl.name.clone())
+                        {
+                            let sort = format!("{idx:03}");
+                            target_items.push(format!(
+                                "{{\"label\":{},\"kind\":21,\"detail\":{},\"sortText\":{}}}",
+                                json_escape(&lbl.name),
+                                json_escape(&lbl.header),
+                                json_escape(&sort)
+                            ));
+                        }
+                    }
+                }
+            } else {
+                if (prefix.is_empty() || "do".starts_with(prefix.as_str()))
+                    && seen_targets.insert("do".to_string())
+                {
+                    target_items.push(
+                        "{\"label\":\"do\",\"kind\":14,\"detail\":\"Exit enclosing do: block\",\"sortText\":\"000\"}"
+                            .to_string(),
+                    );
+                }
+                if let Some(decl) = enclosing
+                    && matches!(decl.kind.as_str(), "func" | "io")
+                    && (prefix.is_empty() || decl.name.starts_with(prefix.as_str()))
+                    && seen_targets.insert(decl.name.clone())
+                {
+                    target_items.push(format!(
+                        "{{\"label\":{},\"kind\":3,\"detail\":{},\"sortText\":\"001\"}}",
+                        json_escape(&decl.name),
+                        json_escape(&decl.signature)
+                    ));
+                }
+            }
+            return format!(
+                "{{\"isIncomplete\":false,\"items\":[{}]}}",
+                target_items.join(",")
+            );
+        }
     }
 
     let is_ctor_trigger =
@@ -5470,7 +5705,7 @@ fn build_convert_if_form_action(doc: &OpenDoc, cursor_off: usize) -> Option<Stri
             } else if let Some(lhs) = prefix.strip_prefix("let ").and_then(|s| s.strip_suffix('=')) {
                 let var = lhs.trim();
                 format!(
-                    "{pad}let {var} = do:\n{inner_pad}if {cond}:\n{}break {then_b}\n{inner_pad}else:\n{}break {else_b}",
+                    "{pad}let {var} = do:\n{inner_pad}if {cond}:\n{}return {then_b}\n{inner_pad}else:\n{}return {else_b}",
                     " ".repeat(ind + 4),
                     " ".repeat(ind + 4)
                 )
@@ -5537,7 +5772,22 @@ fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<Str
     let ind = indent_of_line(line);
     let trimmed = line.trim_start();
     let pad = " ".repeat(ind);
-    let rest = trimmed.strip_prefix("for ")?.strip_suffix(':')?;
+    let (for_prefix, rest) = if let Some(r) = trimmed.strip_prefix("for ") {
+        ("for", r.strip_suffix(':')?)
+    } else if let Some(after_b) = trimmed.strip_prefix("for[")
+        && let Some(close_idx) = after_b.find(']')
+        && after_b[..close_idx]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && after_b[close_idx + 1..].starts_with(' ')
+    {
+        (
+            &trimmed[..4 + close_idx + 1],
+            after_b[close_idx + 2..].strip_suffix(':')?,
+        )
+    } else {
+        return None;
+    };
     let (var, src) = rest.split_once(" in ")?;
     let var = var.trim();
     let src = src.trim();
@@ -5546,7 +5796,7 @@ fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<Str
     }
 
     // Direction A: `for i in 0..xs.length:` -> `for item in xs:` (when `i` is only used as `xs[i]` and not mutated)
-    if let Some(after_zero) = src.strip_prefix("0..")
+    if let Some(after_zero) = src.strip_prefix("0..<").or_else(|| src.strip_prefix("0.."))
         && let Some(coll) = after_zero.trim().strip_suffix(".length")
         && coll.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
@@ -5576,11 +5826,11 @@ fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<Str
                 let tokens = lex_source(&replaced_body);
                 let still_uses_var = tokens.iter().any(|t| t.kind == TokKind::Ident && t.text == var);
                 if !still_uses_var {
-                    let new_text = format!("{pad}for item in {coll}:\n{replaced_body}");
+                    let new_text = format!("{pad}{for_prefix} item in {coll}:\n{replaced_body}");
                     let r = format_utf16_range(&doc.text, ls, block_end);
                     let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
                     return Some(format_code_action(
-                        &format!("Convert to `for item in {coll}:`"),
+                        &format!("Convert to `{for_prefix} item in {coll}:`"),
                         "refactor.rewrite",
                         false,
                         &doc.uri,
@@ -5595,11 +5845,13 @@ fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<Str
     if !src.contains("..") && src.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         let inner_pad = " ".repeat(ind + 2);
         let idx_var = if var == "i" { "idx" } else { "i" };
-        let new_text = format!("{pad}for {idx_var} in 0..{src}.length:\n{inner_pad}let {var} = {src}[{idx_var}]");
+        let new_text = format!(
+            "{pad}{for_prefix} {idx_var} in 0..{src}.length:\n{inner_pad}let {var} = {src}[{idx_var}]"
+        );
         let r = format_utf16_range(&doc.text, ls, le);
         let edit = format!("{{\"range\":{r},\"newText\":{}}}", json_escape(&new_text));
         return Some(format_code_action(
-            &format!("Convert to indexed loop `for {idx_var} in 0..{src}.length:`"),
+            &format!("Convert to indexed loop `{for_prefix} {idx_var} in 0..{src}.length:`"),
             "refactor.rewrite",
             false,
             &doc.uri,
@@ -7104,6 +7356,7 @@ fn is_valid_squid_ident(name: &str) -> bool {
             | "ever"
             | "effect"
             | "for"
+            | "while"
             | "func"
             | "false"
             | "in"
@@ -7210,6 +7463,10 @@ fn collect_ident_occurrences_in_range(
         if is_token_record_field_label(tokens, i) {
             continue;
         }
+        // Skip attached loop labels `for[word]` / `while[word]` / `break[word]` / `continue[word]`
+        if is_loop_label_token(tokens, i) {
+            continue;
+        }
         // Skip keyword positions (`from` in `import ... from`, `self` in `x := self`, etc.)
         if is_spec_keyword_at_position(tokens, tok.start, word) && lookup_spec_doc(word).is_some()
         {
@@ -7275,6 +7532,34 @@ fn collect_symbol_references(
     let enclosing = local_decls
         .iter()
         .find(|d| off >= d.decl_start && off <= d.decl_end);
+
+    // Case 0: Loop label scoped inside enclosing function (`for[lbl]`, `while[lbl]`, `break[lbl]`, `continue[lbl]`)
+    if qual.is_none()
+        && let Some((lbl_name, _, _, _)) = loop_label_at_offset(&tokens, off)
+        && let Some(decl) = enclosing
+    {
+        let mut refs = Vec::new();
+        for (kw_idx, kw) in tokens.iter().enumerate() {
+            if kw.start < decl.decl_start || kw.end > decl.decl_end {
+                continue;
+            }
+            if let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(&tokens, kw_idx) {
+                let lbl = &tokens[lbl_idx];
+                if lbl.text == lbl_name {
+                    let is_decl = matches!(kw.text.as_str(), "for" | "while");
+                    if include_declaration || !is_decl {
+                        refs.push(RefOccurrence {
+                            uri: doc.uri.clone(),
+                            start: lbl.start,
+                            end: lbl.end,
+                            is_record_shorthand: false,
+                        });
+                    }
+                }
+            }
+        }
+        return Some((lbl_name, refs));
+    }
 
     // Case 1: Local binding / parameter scoped inside enclosing function
     if qual.is_none()
@@ -10308,6 +10593,180 @@ func main (): U32 => flip true + parity false
                 resp_str.contains(cap),
                 "expected initialize response to advertise {cap}, got: {resp_str}"
             );
+        }
+    }
+
+    #[test]
+    fn lsp_loop_labels_while_else_cond_and_return_do() {
+        let src = "\
+func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32): U32 =>
+  let outer = 0
+  let res = do:
+    for[outer] i in 0..<n:
+      while[scan] outer < n:
+        if xs[outer] == 0: continue[scan]
+        else xs[outer] == 1: break[outer]
+        else let $Just v = opt: return[do] v
+        else: return[demo] i
+    return[do] outer
+  return res
+";
+        let path = PathBuf::from("/tmp/squid_lsp_loop_labels_test.sq");
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut open = BTreeMap::new();
+        open.insert(doc.uri.clone(), doc.clone());
+        let tc = test_toolchain();
+        let mut serve = None;
+        let mut index = WorkspaceIndex::new();
+
+        // 1. Go-to-definition from `break[outer]` (line 6, col 36) jumps to `for[outer]` (line 3, col 8..13)
+        let def_outer = build_definition_json(&tc, &doc, 6, 36, &[], &mut index);
+        assert!(
+            def_outer.contains("\"line\":3,\"character\":8"),
+            "expected break[outer] definition at for[outer] (line 3 col 8), got: {def_outer}"
+        );
+        // Go-to-definition from `continue[scan]` (line 5, col 37) jumps to `while[scan]` (line 4, col 12..16)
+        let def_scan = build_definition_json(&tc, &doc, 5, 37, &[], &mut index);
+        assert!(
+            def_scan.contains("\"line\":4,\"character\":12"),
+            "expected continue[scan] definition at while[scan] (line 4 col 12), got: {def_scan}"
+        );
+        // Go-to-definition from `i` on line 8 jumps to `for[outer] i` on line 3 (not confused by `[outer]`)
+        let def_i = build_definition_json(&tc, &doc, 8, 27, &[], &mut index);
+        assert!(
+            def_i.contains("\"line\":3,\"character\":15"),
+            "expected `i` definition at `for[outer] i` (line 3 col 15), got: {def_i}"
+        );
+        // Go-to-definition from `v` on line 7 (`else let $Just v = opt: return[do] v`)
+        let def_v = build_definition_json(&tc, &doc, 7, 43, &[], &mut index);
+        assert!(
+            def_v.contains("\"line\":7,\"character\":23"),
+            "expected `v` definition in `else let $Just v`, got: {def_v}"
+        );
+
+        // 2. Hover on `break[outer]` shows loop label + header
+        let hov_lbl = build_hover_json(&tc, &doc, &open, 6, 36, &[], &mut serve, &mut index);
+        assert!(
+            hov_lbl.contains("label outer") && hov_lbl.contains("for[outer]"),
+            "expected loop label hover on break[outer], got: {hov_lbl}"
+        );
+
+        // 3. Document highlights on `break[outer]` highlight ONLY loop labels (lines 3 & 6), NOT `let outer` (line 1)
+        let hl_lbl = lsp_features::build_document_highlights_json(&doc, 6, 36);
+        assert!(
+            hl_lbl.contains("\"line\":3") && hl_lbl.contains("\"line\":6") && !hl_lbl.contains("\"line\":1"),
+            "loop label highlights should match lines 3 & 6 only (not variable on line 1): {hl_lbl}"
+        );
+        // Document highlights on variable `outer` (line 1, col 6) must NOT highlight loop labels on lines 3 & 6
+        let hl_var = lsp_features::build_document_highlights_json(&doc, 1, 6);
+        assert!(
+            hl_var.contains("\"line\":1") && hl_var.contains("\"line\":4") && !hl_var.contains("\"line\":3"),
+            "variable `outer` highlights must exclude loop label on line 3: {hl_var}"
+        );
+
+        // 4. Rename on loop label `outer` (line 6, col 36) renames ONLY lines 3 & 6, never local variable `outer`
+        let ren_lbl = build_rename_json(&tc, &doc, &open, 6, 36, "main_loop", &[], &mut index)
+            .expect("rename loop label");
+        assert!(
+            ren_lbl.contains("\"line\":3") && ren_lbl.contains("\"line\":6") && !ren_lbl.contains("\"line\":1"),
+            "renaming loop label must only touch lines 3 & 6: {ren_lbl}"
+        );
+
+        // 5. Semantic tokens emit `label` (16) for loop labels, `keyword` (9) for `return[do]`,
+        //    `function` (7) for `return[demo]`, and do NOT mark single-line clause body after `:` as `typeParameter` (2)
+        let sem_raw = lsp_features::build_semantic_tokens_full_json(&doc);
+        let parsed = parse_json(&sem_raw).expect("valid semantic tokens");
+        let nums: Vec<usize> = parsed
+            .get("data")
+            .and_then(|v| v.as_array())
+            .expect("data")
+            .iter()
+            .map(|n| n.as_u64().unwrap() as usize)
+            .collect();
+        let mut decoded = Vec::new();
+        let mut line = 0usize;
+        let mut col = 0usize;
+        for chunk in nums.chunks_exact(5) {
+            line += chunk[0];
+            col = if chunk[0] == 0 { col + chunk[1] } else { chunk[1] };
+            decoded.push((line, col, chunk[2], chunk[3], chunk[4]));
+        }
+        // `outer` in `for[outer]` (line 3 col 8, len 5) -> type 16 (label), mod 1 (declaration)
+        assert!(
+            decoded.contains(&(3, 8, 5, 16, 1)),
+            "expected label declaration semantic token for for[outer]: {decoded:?}"
+        );
+        // `scan` in `while[scan]` (line 4 col 12, len 4) -> type 16 (label), mod 1
+        assert!(
+            decoded.contains(&(4, 12, 4, 16, 1)),
+            "expected label declaration semantic token for while[scan]: {decoded:?}"
+        );
+        // `scan` in `continue[scan]` (line 5 col 36, len 4) -> type 16 (label), mod 0
+        assert!(
+            decoded.contains(&(5, 36, 4, 16, 0)),
+            "expected label semantic token for continue[scan]: {decoded:?}"
+        );
+        // `do` in `return[do]` (line 7 col 39, len 2) -> type 9 (keyword)
+        assert!(
+            decoded.contains(&(7, 39, 2, 9, 0)),
+            "expected keyword semantic token for return[do]: {decoded:?}"
+        );
+        // `demo` in `return[demo]` (line 8 col 21, len 4) -> type 7 (function)
+        assert!(
+            decoded.contains(&(8, 21, 4, 7, 0)),
+            "expected function semantic token for return[demo]: {decoded:?}"
+        );
+        // `..<` on line 3 (col 21, len 3) -> type 14 (operator)
+        assert!(
+            decoded.contains(&(3, 21, 3, 14, 0)),
+            "expected operator semantic token for `..<`: {decoded:?}"
+        );
+        // None of the single-line `if`/`else`/`while` clause bodies should be misclassified as typeParameter (2)
+        assert!(
+            !decoded.iter().any(|&(l, _, _, t, _)| (5..=8).contains(&l) && t == 2),
+            "single-line clause bodies after `:` must not be classified as typeParameter: {decoded:?}"
+        );
+
+        // 6. Completions inside `break[` offer enclosing loop labels (`scan`, `outer`)
+        let comp_src = "\
+func scan_fn (n: U32): U32 =>
+  let i = 0
+  for[outer] k in 0..n:
+    while[scan] i < k:
+      break[
+    return[
+  return i
+";
+        let comp_path = PathBuf::from("/tmp/squid_lsp_label_comp_test.sq");
+        let comp_doc = OpenDoc {
+            uri: path_to_uri(&comp_path),
+            path: comp_path,
+            text: comp_src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let mut comp_open = BTreeMap::new();
+        comp_open.insert(comp_doc.uri.clone(), comp_doc.clone());
+        let break_comp =
+            build_completion_json(&tc, &comp_doc, &comp_open, 4, 12, &[], &mut serve, &mut index);
+        assert!(
+            break_comp.contains("\"label\":\"scan\"") && break_comp.contains("\"label\":\"outer\""),
+            "expected loop label completions inside break[, got: {break_comp}"
+        );
+        let ret_comp =
+            build_completion_json(&tc, &comp_doc, &comp_open, 5, 11, &[], &mut serve, &mut index);
+        assert!(
+            ret_comp.contains("\"label\":\"do\"") && ret_comp.contains("\"label\":\"scan_fn\""),
+            "expected `do` and `scan_fn` completions inside return[, got: {ret_comp}"
+        );
+        if let Some(s) = serve.take() {
+            s.close();
         }
     }
 }

@@ -104,7 +104,7 @@ Reserved everywhere:
 ```
 and  as  break  case  const  continue  data  effect  else  ever  false  for
 fork  func  if  import  in  is  let  not  of  or  return  spark  then  true
-type  use
+type  use  while
 ```
 
 Contextual keywords (ordinary names elsewhere): `opaque`, `trait` (after `is`);
@@ -180,6 +180,9 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
   name or `[`.
 - `*` in type position touches its operand (`*#[U32]`, `*(U32 -> U32)`).
 - `[` touching the preceding expression is indexing (`rows[i]`).
+- `[label]` or `[target]` touching `for`, `while`, `break`, `continue`, or
+  `return` with no space attaches a loop label or targeted return (`for[outer]`,
+  `while[scan]`, `break[outer]`, `continue[outer]`, `return[find]`, `return[do]`).
 - `-` preceded by whitespace and followed immediately by an operand starts a
   negated argument (`f -1.0` parses as `f (-1.0)`); `a - b` and `a-b` remain
   subtraction.
@@ -434,7 +437,7 @@ unique ownership (`own`) rather than separate grow/resize types:
 | Symbol | Mode | Length / Bounds & Layout Guarantee |
 | --- | --- | --- |
 | `#[T]` | Dynamic (`Array T`) | Contiguous indexable array; supports in-place element writes and `push` / `pop` / `truncate` / `reserve` / `extend` whenever uniquely owned (`own`), and read-only indexing/iteration when borrowed or frozen (`*#[T]`) |
-| `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, and forbids length changes |
+| `#[n; T]` | Fixed / length-linked | Statically fixed length with literal or symbolic linear length arithmetic (`n`, `n + 1`, `a + b`, `n - 1`); shares length across fields or parameters, proves equal length at zero runtime cost, accepts `0..<n` indices without bounds checks, stays zero-runtime (stack / static `.bss`) across `@[inline]` tuple returns and flat records / single-constructor structs, propagates element domains (`#[N; 0..M]`) to downstream indexing, and forbids length changes |
 | `#[k..; T]` | Minimum-length / non-empty | Contiguous array statically guaranteed to hold at least `k` elements (e.g. `#[1..; T]` non-empty array created via `Array.non_empty` or literals, permitting total `head` / `last` / `reduce` without `Maybe`) |
 | `%[T]` | Packed sequential (`Packed T`) | Non-indexable sequential array optimized for dense storage and streaming `for` loops. Lowers to split-stream storage for sum types (dense `U8` tag stream + per-variant contiguous payload streams, with fused `for`+`case` dispatch), Structure-of-Arrays (SoA) columns for multi-field records and tuples (loading only touched columns), and contiguous flat cursors for scalars. Supports `push` / `pop` / `reserve` / `extend` / `length` / `@copy` / `@freeze` (`*%[T]`) / `to_array`, while rejecting indexing (`p[i]`), slicing (`&p[a..b]`), and element links (`^p[i]`). |
 | `~[T]` | Sequence (`Seq T`) | Reversible generative SIMD-RRB sequence (16-way `v128` prefix-routed tree with readable inline focus gap and tagged leaves: flat, split-stream packed sums, inline SoA packed records, zero-copy frozen `*#[T]` spans, `O(1)` `repeat`, and `O(1)` `ramp`). Supports `s[i]`, `s[i] := v`, `push`/`pop`/`push_front`/`pop_front`/`insert`/`remove`, `O(1)` `reverse`/`@freeze` (`*~[T]`)/`@copy` CoW, `O(log_16 m)` `split`/`concat`/`slice`/`reverse_range`, leaf-streaming `for` loops, and `O(1)` `fork` rollback, while rejecting contiguous views (`&s[a..b]`), refs (`&s[i]`), links (`^s[i]`), and `truncate`. |
@@ -725,13 +728,15 @@ RegionExpr = "region" ":" Suite
 ## 9. Statements, Shadowing, Ownership & Effects
 
 ```
-Statement = LetStmt | UseStmt | Rebind | IfStmt | CaseExpr | ForStmt
-          | HandlerStmt | ComptimeFor | ComptimeIf
-          | "return" ReturnTarget? "use"? Expression
-          | "break"
-          | "continue"
-          | Expression
-ReturnTarget = "[" QualifiedName "]"  // immediately after "return"
+Statement    = LetStmt | UseStmt | Rebind | IfStmt | CaseExpr | ForStmt
+             | WhileStmt | HandlerStmt | ComptimeFor | ComptimeIf
+             | "return" ReturnTarget? "use"? Expression
+             | "break" LoopLabel?
+             | "continue" LoopLabel?
+             | Expression
+ReturnTarget = "[" (QualifiedName | "do") "]"  // adjacent to "return"
+LoopLabel    = "[" LowerName "]"               // adjacent to "for" / "while" / "break" / "continue"
+InlineOrSuite = Statement | Suite
 ```
 
 ### 9.1 `let` (Always New Names)
@@ -766,9 +771,9 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
   reconstructing a matching data variant on a linear local reuses storage in
   place with zero allocation. If the compiler cannot prove linearity at an array
   update, it rejects the statement with an error suggesting `@copy` or `own`.
-- Rebinding an outer local inside `if`, `if let`, statement `case`, `handler`, or
-  `for` carries out to the statements that follow (types must match at joins and
-  loop backedges).
+- Rebinding an outer local inside `if`, `else cond:`, `if let`, statement `case`,
+  `handler`, `for`, or `while` carries out to the statements that follow (types
+  must match at joins and loop backedges).
 
 ### 9.3 Ownership, Borrowing, `own`, `@freeze`, and `@copy`
 
@@ -824,20 +829,39 @@ let score = fork world:
 
 ### 9.5 Conditionals, Loops, Leaving & Statements
 
-- `if cond:` / `if let pat = expr:` / `else if` / `else:`.
-- `for ever:`, `for start..end:`, `for pat in range_or_collection:`. The
-  pattern binds names for matching elements. A nonmatching element is skipped.
-- A function evaluates its body expression to produce its result. An indented
-  function-body suite, `do:`, `fork`, or `region:` provides a result scope.
-  `return expr` supplies the nearest result scope in the current call.
-  `return use call` sequences the call and supplies its result. Falling through
-  an explicit `do:` produces Unit. `break` leaves the innermost loop and
-  `continue` starts its next iteration.
-- `return[find] value` returns from the active function `find` in the same
-  module. The brackets attach to `return` and name the function. The payload
-  must match that function's result. `return[find] use call` sequences the
-  payload call first. The current backend supports non-owning results across
-  calls it can inline into the target.
+- **Conditionals & single-line clauses:**
+  - `if cond:` / `if let pat = expr:` chain with `else cond:` (conditional else
+    without repeating `if`), `else if cond:`, `else let pat = expr:`, and
+    `else:`.
+  - Every conditional clause (`if`, `if let`, `else cond:`, `else let`, `else:`,
+    `let pat = expr else:`) and `while` accepts either an indented `Suite` or a
+    single `Statement` on the same line after `:` (e.g., `if n == 0: return 0`,
+    `else n < 4: break`, `while i < n: i := self + 1`).
+- **Loops & loop labels:**
+  - `for[label]? ever:`, `for[label]? start..end:`,
+    `for[label]? pat in range_or_collection:`. The pattern binds names for
+    matching elements; nonmatching elements are skipped.
+  - `while[label]? cond:` evaluates the pure boolean condition `cond` before
+    each iteration and exits when `false` (running zero times if initially
+    `false`). Semantically it is pure rebinding-carried iteration equivalent to
+    `for[label]? ever: if not cond: break; ...`. Outer locals rebound via `:=`
+    carry across iterations and out of the loop with invariant types.
+  - Optional `[label]` must immediately follow `for` or `while` with no space
+    (`for[outer]`, `while[scan]`).
+- **Leaving & targeted jumps (`return`, `break`, `continue`):**
+  - A function evaluates its body expression to produce its result. An indented
+    function-body suite, `do:`, `fork`, or `region:` provides a result scope.
+    `return expr` supplies the nearest result scope in the current call;
+    `return use call` sequences the call and supplies its result. Falling
+    through an explicit `do:` produces `Unit`.
+  - `return[name] value` (or `return[name] use call`) returns from the active
+    enclosing function `name` in the same module through an inlineable call
+    path; `return[do] value` exits the enclosing `do` block (used by `.try`
+    adapters). The brackets must attach directly to `return` with no space.
+  - `break` leaves the innermost loop and `continue` starts its next iteration;
+    `break[label]` and `continue[label]` (no space before `[`) target the
+    enclosing loop labeled `label`, carrying the latest rebound locals visible
+    at the jump site.
 - An expression used as a statement must have type `Unit`; discard non-`Unit`
   values explicitly with `let _ = expr`.
 

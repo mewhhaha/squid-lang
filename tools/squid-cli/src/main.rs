@@ -35,7 +35,7 @@ Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
   squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
-  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt | --wasi [--export NAME]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
+  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt | --wasi [--export NAME] [--wasi-buffered-stdin]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
@@ -62,6 +62,7 @@ Project options:
   --heap-mb 1..1024         Wasm heap memory budget in MiB (default: 128)
   --transport-mb 1..1024    Wasm transport budget in MiB (default: 2)
   --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
+  --wasi-buffered-stdin     Treat short WASI fd_read as EOF (avoids trailing EOF read on files/pipes)
   --wasm-opt                Optimize guest Wasm for speed with Binaryen's wasm-opt -O2 (build)
   --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
@@ -450,9 +451,14 @@ impl StagedWasm {
         }
     }
 
-    fn finish_wasi(&self, dest: &str, export: Option<&str>) -> Result<wasi::WasiWrapResult, String> {
+    fn finish_wasi(
+        &self,
+        dest: &str,
+        export: Option<&str>,
+        options: wasi::WasiOptions,
+    ) -> Result<wasi::WasiWrapResult, String> {
         let raw = fs::read(&self.0).map_err(|e| format!("reading compiler output: {e}"))?;
-        let wrapped = wasi::wrap_module_as_wasi(&raw, export)?;
+        let wrapped = wasi::wrap_module_as_wasi_with_options(&raw, export, options)?;
         fs::write(dest, &wrapped.bytes).map_err(|e| format!("writing {dest}: {e}"))?;
         Ok(wrapped)
     }
@@ -505,6 +511,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     let mut options: Vec<String> = Vec::new();
     let mut json = false;
     let mut wasi = false;
+    let mut wasi_buffered_stdin = false;
     let mut wasm_opt = false;
     let mut wasi_export: Option<String> = None;
     let mut aot = false;
@@ -520,6 +527,9 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             i += 1;
         } else if command == "build" && arg == "--wasi" {
             wasi = true;
+            i += 1;
+        } else if command == "build" && arg == "--wasi-buffered-stdin" {
+            wasi_buffered_stdin = true;
             i += 1;
         } else if command == "build" && arg == "--wasm-opt" {
             wasm_opt = true;
@@ -652,6 +662,10 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
     if wasi_export.is_some() && !wasi {
         eprintln!("--export requires --wasi");
+        return 2;
+    }
+    if wasi_buffered_stdin && !wasi {
+        eprintln!("--wasi-buffered-stdin requires --wasi");
         return 2;
     }
 
@@ -790,7 +804,10 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
 
     if let Some(dest) = &destination {
         if wasi && let Some(file) = staged_file {
-            let wrapped = match file.finish_wasi(dest, wasi_export.as_deref()) {
+            let wasi_opts = wasi::WasiOptions {
+                short_read_eof: wasi_buffered_stdin,
+            };
+            let wrapped = match file.finish_wasi(dest, wasi_export.as_deref(), wasi_opts) {
                 Ok(wrapped) => wrapped,
                 Err(error) => {
                     eprintln!("Failed to emit WASI module: {error}");

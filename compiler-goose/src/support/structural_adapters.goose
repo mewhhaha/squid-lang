@@ -1318,6 +1318,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_parse_parser::ScratchOp
 fn squid_parse_parser::squidStructuralHash<StructuralSink>(value:squid_parse_parser::ScratchOperatorBuffer,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_parse_parser::ScratchQualifierBuffer)->bool {return equalFields(left,right);}
 fn squid_parse_parser::squidStructuralHash<StructuralSink>(value:squid_parse_parser::ScratchQualifierBuffer,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_parse_parser::ScratchTokenBuffer)->bool {return equalFields(left,right);}
+fn squid_parse_parser::squidStructuralHash<StructuralSink>(value:squid_parse_parser::ScratchTokenBuffer,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_parse_parser::Scratchu8Buffer)->bool {return equalFields(left,right);}
 fn squid_parse_parser::squidStructuralHash<StructuralSink>(value:squid_parse_parser::Scratchu8Buffer,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_parse_parser::Where)->bool {return equalFields(left,right);}

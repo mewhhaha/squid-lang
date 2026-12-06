@@ -32,6 +32,15 @@ enum WasiInputKind {
     ArrayU32,
     ViewU8,
     ViewU32,
+    StreamViewU8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WasiOptions {
+    /// Treat a short `fd_read` (`nread < requested`) as EOF instead of issuing a
+    /// trailing zero-byte EOF read. Ideal for regular files and buffered pipes
+    /// (such as Wasmtime's `MemoryInputPipe`), avoiding an extra WASI syscall.
+    pub short_read_eof: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +115,7 @@ struct RemapCtx<'a> {
     type_remap: Vec<Option<u32>>,
     new_types: Vec<Vec<u8>>,
     type_intern: HashMap<Vec<u8>, u32>,
+    devirt_call_indirect: Option<(u32, u32)>,
 }
 
 impl<'a> RemapCtx<'a> {
@@ -113,6 +123,7 @@ impl<'a> RemapCtx<'a> {
         func_remap: &'a [Option<u32>],
         global_remap: &'a [Option<u32>],
         orig_types: &'a [&'a [u8]],
+        devirt_call_indirect: Option<(u32, u32)>,
     ) -> Self {
         Self {
             func_remap,
@@ -121,6 +132,7 @@ impl<'a> RemapCtx<'a> {
             type_remap: vec![None; orig_types.len()],
             new_types: Vec::new(),
             type_intern: HashMap::new(),
+            devirt_call_indirect,
         }
     }
 
@@ -171,13 +183,22 @@ pub fn wrap_module_as_wasi(
     wasm: &[u8],
     requested_export: Option<&str>,
 ) -> Result<WasiWrapResult, String> {
-    wrap_module_as_wasi_inner(wasm, requested_export, Command::new("wasm-opt"))
+    wrap_module_as_wasi_with_options(wasm, requested_export, WasiOptions::default())
+}
+
+pub fn wrap_module_as_wasi_with_options(
+    wasm: &[u8],
+    requested_export: Option<&str>,
+    options: WasiOptions,
+) -> Result<WasiWrapResult, String> {
+    wrap_module_as_wasi_inner(wasm, requested_export, Command::new("wasm-opt"), options)
 }
 
 fn wrap_module_as_wasi_inner(
     wasm: &[u8],
     requested_export: Option<&str>,
     optimizer: Command,
+    options: WasiOptions,
 ) -> Result<WasiWrapResult, String> {
     if wasm.len() < 8 || wasm[..8] != WASM_MAGIC {
         return Err("input is not a valid WebAssembly binary".to_string());
@@ -199,9 +220,13 @@ fn wrap_module_as_wasi_inner(
         ParamType::Value(ValueType::View(ArrayType::U32)) if single_shot_rodata_end.is_some() => {
             WasiInputKind::ViewU32
         }
+        ParamType::Callback {
+            parameter: ValueType::Scalar(ScalarType::U32),
+            result: ValueType::View(ArrayType::U8),
+        } if single_shot_rodata_end.is_some() => WasiInputKind::StreamViewU8,
         other => {
             return Err(format!(
-                "WASI export `{}` has unsupported parameter type `{other}` (expected `Unit`, `Text` (`#[U32]`), `#[U8]`, `&[U8]`, or `&[U32]`)",
+                "WASI export `{}` has unsupported parameter type `{other}` (expected `Unit`, `Text` (`#[U32]`), `#[U8]`, `&[U8]`, `&[U32]`, or `U32 -> &[U8]`)",
                 target.name
             ));
         }
@@ -225,10 +250,12 @@ fn wrap_module_as_wasi_inner(
         }
     };
 
-    let orig_imports = match sections.iter().find(|s| s.id == SEC_IMPORT) {
-        Some(sec) => parse_non_function_imports(sec.payload)?,
-        None => Vec::new(),
-    };
+    let allow_stream_host = input_kind == WasiInputKind::StreamViewU8;
+    let (orig_imports, stream_host_import_idx, orig_imported_func_count) =
+        match sections.iter().find(|s| s.id == SEC_IMPORT) {
+            Some(sec) => parse_imports(sec.payload, allow_stream_host)?,
+            None => (Vec::new(), None, 0),
+        };
     let memory = sections.iter().find(|s| s.id == SEC_MEMORY);
     let private_memory = memory
         .map(|s| check_defined_wasi_memories(s.payload))
@@ -262,7 +289,7 @@ fn wrap_module_as_wasi_inner(
         .find(|e| e.kind == 0x00 && e.name == "squid:alloc_raw")
         .map(|e| e.index);
 
-    let need_stdin = !matches!(input_kind, WasiInputKind::Unit);
+    let need_stdin = !matches!(input_kind, WasiInputKind::Unit | WasiInputKind::StreamViewU8);
     let is_view_input = matches!(input_kind, WasiInputKind::ViewU8 | WasiInputKind::ViewU32);
     if need_stdin && !is_view_input {
         if single_shot_rodata_end.is_some() && alloc_raw_fn_orig.is_none() {
@@ -298,6 +325,7 @@ fn wrap_module_as_wasi_inner(
         ));
     }
     let orig_func_count = orig_func_types.len();
+    let total_orig_funcs = orig_imported_func_count as usize + orig_func_count;
 
     let orig_globals = match sections.iter().find(|s| s.id == SEC_GLOBAL) {
         Some(sec) => parse_globals(sec.payload)?,
@@ -313,8 +341,71 @@ fn wrap_module_as_wasi_inner(
     let orig_elem_payload = sections.iter().find(|s| s.id == SEC_ELEMENT).map(|s| s.payload);
     let orig_data_payload = sections.iter().find(|s| s.id == SEC_DATA).map(|s| s.payload);
 
+    // For single-shot streaming stdin (`U32 -> &[U8]`), unwrap the exported `externref`
+    // adapter to call the inner Squid function directly and replace the sole host callback
+    // adapter (`squid:host/1.call_u32_view_u8`) with a Page-0 WASI `fd_read` chunk reader.
+    let (entry_fn_orig, stream_adapter_orig, devirt_orig) =
+        if input_kind == WasiInputKind::StreamViewU8 {
+            let host_imp = stream_host_import_idx.ok_or_else(|| {
+                "streaming WASI export is missing `squid:host/1.call_u32_view_u8` import".to_string()
+            })?;
+            let wrapper_def = target_fn_orig
+                .checked_sub(orig_imported_func_count)
+                .ok_or_else(|| "streaming WASI export cannot be an imported function".to_string())?
+                as usize;
+            let mut wrap_refs = ExprRefs::default();
+            scan_function_body(orig_func_bodies[wrapper_def], &mut wrap_refs, None)?;
+            let inner_fn = wrap_refs
+                .funcs
+                .iter()
+                .rev()
+                .copied()
+                .find(|&f| f >= orig_imported_func_count)
+                .ok_or_else(|| {
+                    "streaming WASI export wrapper does not call an inner function".to_string()
+                })?;
+            let inner_sig = orig_types
+                .get(orig_func_types[(inner_fn - orig_imported_func_count) as usize] as usize)
+                .copied()
+                .ok_or_else(|| "invalid inner streaming function type".to_string())?;
+            if inner_sig.len() < 4 || inner_sig[0..4] != [0x60, 2, VAL_I32, VAL_I32] {
+                return Err(
+                    "streaming WASI inner function must accept `(i32, i32)` closure arguments"
+                        .to_string(),
+                );
+            }
+
+            let expected_adapter_sig = [0x60, 2, VAL_I32, VAL_I32, 4, VAL_I32, VAL_I32, VAL_I32, VAL_I32];
+            let mut adapter_matches = Vec::new();
+            for (def_i, body) in orig_func_bodies.iter().enumerate() {
+                let mut refs = ExprRefs::default();
+                scan_function_body(body, &mut refs, None)?;
+                if refs.funcs.contains(&host_imp) {
+                    adapter_matches.push(orig_imported_func_count + def_i as u32);
+                }
+            }
+            if adapter_matches.len() != 1 {
+                return Err(format!(
+                    "expected 1 streaming host callback adapter, found {}",
+                    adapter_matches.len()
+                ));
+            }
+            let adapter_fn = adapter_matches[0];
+            let adapter_type_idx = orig_func_types[(adapter_fn - orig_imported_func_count) as usize];
+            if orig_types.get(adapter_type_idx as usize).copied() != Some(&expected_adapter_sig) {
+                return Err("unexpected streaming host callback adapter signature".to_string());
+            }
+            let devirt = orig_elem_payload
+                .and_then(sole_active_elem_func)
+                .filter(|&sole| sole == adapter_fn)
+                .map(|_| (adapter_type_idx, adapter_fn));
+            (inner_fn, Some(adapter_fn), devirt)
+        } else {
+            (target_fn_orig, None, None)
+        };
+
     // 1. Reachability analysis from WASI entry roots (prunes unused Squid runtime helpers & globals).
-    let mut live_funcs = vec![false; orig_func_count];
+    let mut live_funcs = vec![false; total_orig_funcs];
     let mut live_globals = vec![false; imported_global_count + orig_globals.len()];
     for g in live_globals.iter_mut().take(imported_global_count) {
         *g = true;
@@ -326,6 +417,11 @@ fn wrap_module_as_wasi_inner(
     let mut features = WasmFeaturesUsed::default();
 
     let enqueue_func = |idx: u32, live: &mut [bool], q: &mut VecDeque<u32>| -> Result<(), String> {
+        if idx < orig_imported_func_count {
+            return Err(format!(
+                "reachable reference to pruned host import function {idx}"
+            ));
+        }
         let slot = live
             .get_mut(idx as usize)
             .ok_or_else(|| format!("out-of-range function index {idx}"))?;
@@ -346,7 +442,7 @@ fn wrap_module_as_wasi_inner(
         Ok(())
     };
 
-    enqueue_func(target_fn_orig, &mut live_funcs, &mut func_queue)?;
+    enqueue_func(entry_fn_orig, &mut live_funcs, &mut func_queue)?;
     if let Some(start_idx) = orig_start_fn {
         enqueue_func(start_idx, &mut live_funcs, &mut func_queue)?;
     }
@@ -382,8 +478,12 @@ fn wrap_module_as_wasi_inner(
      -> Result<(), String> {
         while !func_queue.is_empty() || !global_queue.is_empty() {
             while let Some(fi) = func_queue.pop_front() {
+                if Some(fi) == stream_adapter_orig {
+                    continue;
+                }
+                let def_i = (fi - orig_imported_func_count) as usize;
                 let mut refs = ExprRefs::default();
-                scan_function_body(orig_func_bodies[fi as usize], &mut refs)?;
+                scan_function_body(orig_func_bodies[def_i], &mut refs, devirt_orig)?;
                 features.tail_calls |= refs.uses_tail_calls;
                 features.relaxed_simd |= refs.uses_relaxed_simd;
                 for f in refs.funcs {
@@ -412,7 +512,7 @@ fn wrap_module_as_wasi_inner(
                     let mut refs = ExprRefs::default();
                     let mut r =
                         ByteReader::new(orig_globals[gi as usize - imported_global_count].init_expr);
-                    scan_expr(&mut r, &mut refs)?;
+                    scan_expr(&mut r, &mut refs, None)?;
                     for f in refs.funcs {
                         enqueue_func(f, live_funcs, func_queue)?;
                     }
@@ -499,7 +599,7 @@ fn wrap_module_as_wasi_inner(
         None
     };
 
-    let mut func_remap = vec![None; orig_func_count];
+    let mut func_remap = vec![None; total_orig_funcs];
     let mut next_func_idx = wasi_import_count;
     let mut live_func_list = Vec::new();
     for (orig_i, &is_live) in live_funcs.iter().enumerate() {
@@ -525,7 +625,13 @@ fn wrap_module_as_wasi_inner(
         }
     }
 
-    let mut ctx = RemapCtx::new(&func_remap, &global_remap, &orig_types);
+    let devirt_remapped = match devirt_orig {
+        Some((orig_type_idx, orig_adapter_fn)) => {
+            func_remap[orig_adapter_fn as usize].map(|new_fn| (orig_type_idx, new_fn))
+        }
+        None => None,
+    };
+    let mut ctx = RemapCtx::new(&func_remap, &global_remap, &orig_types, devirt_remapped);
 
     // 3. Build rewritten sections while interning only referenced types.
     let new_import_sec = if wasi_import_count > 0 || !orig_imports.is_empty() {
@@ -566,7 +672,8 @@ fn wrap_module_as_wasi_inner(
 
     let mut func_body = Vec::new();
     for &orig_i in &live_func_list {
-        let ti = ctx.remap_type(orig_func_types[orig_i])?;
+        let def_i = orig_i - orig_imported_func_count as usize;
+        let ti = ctx.remap_type(orig_func_types[def_i])?;
         encode_u32_leb(&mut func_body, ti);
     }
     let start_type_idx = ctx.intern_type(&[0x60, 0, 0]);
@@ -576,18 +683,22 @@ fn wrap_module_as_wasi_inner(
     // When a single-shot module uses no runtime globals or allocators and keeps
     // static data/.bss/stdin at or above byte 256, page-0 [0..224) is unused;
     // placing scratch at 0 keeps iov/count/decimal addresses in 1-byte SLEB128.
-    let low_scratch = single_shot_rodata_end.is_some_and(|b| b >= 256)
+    // Streaming single-shot modules also keep page-0 [0..224) free (arena/rodata start >= 2048).
+    let runtime_free_low = single_shot_rodata_end.is_some_and(|b| b >= 256)
         && !matches!(
             stdin_alloc_orig,
             StdinAllocMode::AllocRaw(_) | StdinAllocMode::TransportAlloc(_)
         )
         && live_globals.iter().all(|&g| !g);
+    let low_scratch = runtime_free_low
+        || (input_kind == WasiInputKind::StreamViewU8
+            && single_shot_rodata_end.is_some_and(|b| b >= 256));
 
     let new_mem_sec = match memory {
         Some(sec) => {
             let mut r = ByteReader::new(sec.payload);
             let stripped = match (r.u32_leb(), r.byte(), r.u32_leb()) {
-                (Ok(1), Ok(0x01), Ok(min)) if low_scratch => {
+                (Ok(1), Ok(0x01), Ok(min)) if runtime_free_low => {
                     // Runtime-free single-shot modules do not depend on Squid's ABI-8
                     // page cap; omitting the max limit saves 2 bytes.
                     let mut m = Vec::new();
@@ -663,12 +774,12 @@ fn wrap_module_as_wasi_inner(
         None => None,
     };
 
-    let target_fn_new = ctx.remap_func(target_fn_orig)?;
+    let target_fn_new = ctx.remap_func(entry_fn_orig)?;
     // When a runtime-free single-shot module has no static `.bss`/`.rodata`
     // (rodata_end == 2048 and no data section) and returns a scalar (so stdin is
     // dead before output formatting writes `[16..64)`), start DirectMemory stdin
     // right after `[0..12)` iov/count at byte 16 (1-byte SLEB128 `41 10`).
-    let low_stdin_base = low_scratch
+    let low_stdin_base = runtime_free_low
         && single_shot_rodata_end == Some(2048)
         && orig_data_payload.is_none()
         && !matches!(
@@ -692,14 +803,48 @@ fn wrap_module_as_wasi_inner(
         input_kind,
         output_kind,
         scratch_base,
+        short_read_eof: options.short_read_eof,
     });
+
+    // Choose Page-0 chunk buffer geometry for streaming callbacks:
+    // - [0..16): WASI iov, nread, eof_flag
+    // - [16..2032) (2016 B = 63*32) when owner_table [1024..2048) and trap sites are unused
+    // - [16..1008) (992 B = 31*32) when owner_table is live but trap sites are stripped
+    // - [16..624)  (608 B = 19*32) otherwise (stays below ARENA_OOM_OFFSET = 640)
+    let stream_chunk_base = scratch_base + 16;
+    let stream_chunk_cap = if low_scratch {
+        let owner_table_free = strip_trap_sites
+            && single_shot_rodata_end.is_some_and(|b| b >= 2048)
+            && !live_globals.first().copied().unwrap_or(false);
+        if owner_table_free {
+            2016
+        } else if strip_trap_sites {
+            992
+        } else {
+            608
+        }
+    } else {
+        192
+    };
 
     let mut new_code_sec = Vec::new();
     encode_u32_leb(&mut new_code_sec, (live_func_list.len() + 1) as u32);
     for &orig_i in &live_func_list {
-        let signature = orig_types[orig_func_types[orig_i] as usize]; // checked by remap_type above
-        let params = ByteReader::new(&signature[1..]).u32_leb()?;
-        let rewritten = rewrite_function_body(orig_func_bodies[orig_i], params, strip_trap_sites, &mut ctx)?;
+        let rewritten = if Some(orig_i as u32) == stream_adapter_orig {
+            let fd_read = fd_read_fn.expect("StreamViewU8 requires fd_read");
+            build_stream_adapter_body(
+                fd_read,
+                stream_chunk_base,
+                stream_chunk_cap,
+                scratch_base,
+                options.short_read_eof,
+            )
+        } else {
+            let def_i = orig_i - orig_imported_func_count as usize;
+            let signature = orig_types[orig_func_types[def_i] as usize]; // checked by remap_type above
+            let params = ByteReader::new(&signature[1..]).u32_leb()?;
+            rewrite_function_body(orig_func_bodies[def_i], params, strip_trap_sites, &mut ctx)?
+        };
         encode_u32_leb(&mut new_code_sec, rewritten.len() as u32);
         new_code_sec.extend_from_slice(&rewritten);
     }
@@ -953,10 +1098,15 @@ fn parse_sections(wasm: &[u8]) -> Result<Vec<Section<'_>>, String> {
     Ok(sections)
 }
 
-fn parse_non_function_imports(payload: &[u8]) -> Result<Vec<OrigImport<'_>>, String> {
+fn parse_imports<'a>(
+    payload: &'a [u8],
+    allow_stream_host: bool,
+) -> Result<(Vec<OrigImport<'a>>, Option<u32>, u32), String> {
     let mut r = ByteReader::new(payload);
     let count = r.u32_leb()? as usize;
     let mut out = Vec::with_capacity(count);
+    let mut stream_host_import_idx = None;
+    let mut imported_func_count = 0u32;
     for _ in 0..count {
         let entry_start = r.offset;
         let module = r.name()?;
@@ -966,9 +1116,18 @@ fn parse_non_function_imports(payload: &[u8]) -> Result<Vec<OrigImport<'_>>, Str
         match kind {
             0x00 => {
                 let _ = r.u32_leb()?;
-                return Err(format!(
-                    "cannot build standalone WASI module: module imports host function `{module}.{field}`"
-                ));
+                if allow_stream_host
+                    && module == "squid:host/1"
+                    && field == "call_u32_view_u8"
+                    && stream_host_import_idx.is_none()
+                {
+                    stream_host_import_idx = Some(imported_func_count);
+                    imported_func_count += 1;
+                } else {
+                    return Err(format!(
+                        "cannot build standalone WASI module: module imports host function `{module}.{field}`"
+                    ));
+                }
             }
             0x01 => {
                 let _ = r.byte()?;
@@ -1016,7 +1175,7 @@ fn parse_non_function_imports(payload: &[u8]) -> Result<Vec<OrigImport<'_>>, Str
             _ => return Err(format!("unknown import kind 0x{kind:02x}")),
         }
     }
-    Ok(out)
+    Ok((out, stream_host_import_idx, imported_func_count))
 }
 
 #[derive(Clone, Debug)]
@@ -1096,7 +1255,7 @@ fn parse_globals(payload: &[u8]) -> Result<Vec<OrigGlobal<'_>>, String> {
         let mutability = r.byte()?;
         let expr_start = r.offset;
         let mut scratch = ExprRefs::default();
-        scan_expr(&mut r, &mut scratch)?;
+        scan_expr(&mut r, &mut scratch, None)?;
         out.push(OrigGlobal {
             valtype,
             mutability,
@@ -1124,6 +1283,25 @@ fn check_defined_wasi_memories(payload: &[u8]) -> Result<bool, String> {
     Ok(first_is_private)
 }
 
+fn sole_active_elem_func(payload: &[u8]) -> Option<u32> {
+    let mut r = ByteReader::new(payload);
+    if r.u32_leb().ok()? != 1 {
+        return None;
+    }
+    if r.u32_leb().ok()? != 0 {
+        return None;
+    }
+    // Expect constant offset `i32.const 0; end` (`0x41 0x00 0x0B`).
+    if r.take(3).ok()? != [0x41, 0x00, 0x0B] {
+        return None;
+    }
+    if r.u32_leb().ok()? != 1 {
+        return None;
+    }
+    let idx = r.u32_leb().ok()?;
+    (r.remaining() == 0).then_some(idx)
+}
+
 fn scan_element_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
     let mut r = ByteReader::new(payload);
     let count = r.u32_leb()?;
@@ -1131,7 +1309,7 @@ fn scan_element_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), Strin
         let flags = r.u32_leb()?;
         match flags {
             0 => {
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 scan_func_index_vec(&mut r, refs)?;
             }
             1 | 3 => {
@@ -1140,31 +1318,31 @@ fn scan_element_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), Strin
             }
             2 => {
                 let _ = r.u32_leb()?;
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 let _ = r.byte()?;
                 scan_func_index_vec(&mut r, refs)?;
             }
             4 => {
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 let expr_count = r.u32_leb()?;
                 for _ in 0..expr_count {
-                    scan_expr(&mut r, refs)?;
+                    scan_expr(&mut r, refs, None)?;
                 }
             }
             5 | 7 => {
                 let _ = r.byte()?;
                 let expr_count = r.u32_leb()?;
                 for _ in 0..expr_count {
-                    scan_expr(&mut r, refs)?;
+                    scan_expr(&mut r, refs, None)?;
                 }
             }
             6 => {
                 let _ = r.u32_leb()?;
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 let _ = r.byte()?;
                 let expr_count = r.u32_leb()?;
                 for _ in 0..expr_count {
-                    scan_expr(&mut r, refs)?;
+                    scan_expr(&mut r, refs, None)?;
                 }
             }
             other => return Err(format!("unsupported element segment flags {other}")),
@@ -1188,7 +1366,7 @@ fn scan_data_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> 
         let flags = r.u32_leb()?;
         match flags {
             0 => {
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 let len = r.u32_leb()? as usize;
                 let _ = r.take(len)?;
             }
@@ -1198,7 +1376,7 @@ fn scan_data_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> 
             }
             2 => {
                 let _ = r.u32_leb()?;
-                scan_expr(&mut r, refs)?;
+                scan_expr(&mut r, refs, None)?;
                 let len = r.u32_leb()? as usize;
                 let _ = r.take(len)?;
             }
@@ -1208,14 +1386,18 @@ fn scan_data_section(payload: &[u8], refs: &mut ExprRefs) -> Result<(), String> 
     Ok(())
 }
 
-fn scan_function_body(body: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
+fn scan_function_body(
+    body: &[u8],
+    refs: &mut ExprRefs,
+    devirt: Option<(u32, u32)>,
+) -> Result<(), String> {
     let mut r = ByteReader::new(body);
     let local_groups = r.u32_leb()?;
     for _ in 0..local_groups {
         let _ = r.u32_leb()?;
         let _ = r.byte()?;
     }
-    scan_expr(&mut r, refs)?;
+    scan_expr(&mut r, refs, devirt)?;
     if r.remaining() != 0 {
         return Err(format!(
             "unexpected {} trailing bytes in Wasm function body",
@@ -1225,7 +1407,11 @@ fn scan_function_body(body: &[u8], refs: &mut ExprRefs) -> Result<(), String> {
     Ok(())
 }
 
-fn scan_expr(r: &mut ByteReader<'_>, refs: &mut ExprRefs) -> Result<(), String> {
+fn scan_expr(
+    r: &mut ByteReader<'_>,
+    refs: &mut ExprRefs,
+    devirt: Option<(u32, u32)>,
+) -> Result<(), String> {
     let mut depth: u32 = 1;
     while depth > 0 {
         let op = r.byte()?;
@@ -1283,9 +1469,16 @@ fn scan_expr(r: &mut ByteReader<'_>, refs: &mut ExprRefs) -> Result<(), String> 
                 if op == 0x13 {
                     refs.uses_tail_calls = true;
                 }
-                refs.uses_tables = true;
-                let _ = r.u32_leb()?;
-                let _ = r.u32_leb()?;
+                let type_idx = r.u32_leb()?;
+                let table_idx = r.u32_leb()?;
+                if let Some((devirt_type, devirt_fn)) = devirt
+                    && type_idx == devirt_type
+                    && table_idx == 0
+                {
+                    refs.funcs.push(devirt_fn);
+                } else {
+                    refs.uses_tables = true;
+                }
             }
             0x1C => {
                 let n = r.u32_leb()? as usize;
@@ -1645,10 +1838,24 @@ fn rewrite_instructions(
                 encode_u32_leb(out, ctx.remap_func(idx)?);
             }
             0x11 | 0x13 => {
-                // call_indirect, return_call_indirect -> remap type index, keep table index
+                // call_indirect, return_call_indirect -> devirtualize sole streaming callback,
+                // or remap type index and keep table index.
                 let type_idx = r.u32_leb()?;
+                let table_idx = r.u32_leb()?;
+                if let Some((devirt_type, target_fn)) = ctx.devirt_call_indirect
+                    && type_idx == devirt_type
+                    && table_idx == 0
+                {
+                    out[start] = 0x1A; // drop table index
+                    visit(start, None)?;
+                    let call_start = out.len();
+                    out.push(if op == 0x11 { 0x10 } else { 0x12 }); // call / return_call
+                    encode_u32_leb(out, target_fn);
+                    visit(call_start, None)?;
+                    continue;
+                }
                 encode_u32_leb(out, ctx.remap_type(type_idx)?);
-                copy_u32_leb(r, out)?;
+                encode_u32_leb(out, table_idx);
             }
             0x1C => {
                 // typed select
@@ -1832,6 +2039,7 @@ struct StartBuildParams {
     input_kind: WasiInputKind,
     output_kind: WasiOutputKind,
     scratch_base: i32,
+    short_read_eof: bool,
 }
 
 // Local indices in generated `_start()`:
@@ -1873,10 +2081,17 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
 
     // 2. Read stdin and prepare the target function's argument(s).
     match p.input_kind {
-        WasiInputKind::Unit => {}
+        WasiInputKind::Unit | WasiInputKind::StreamViewU8 => {}
         WasiInputKind::ArrayU8 => {
             let fd_read_fn = p.fd_read_fn.expect("ArrayU8 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, true, p.scratch_base);
+            emit_read_stdin(
+                &mut code,
+                p.stdin_alloc,
+                fd_read_fn,
+                true,
+                p.scratch_base,
+                p.short_read_eof,
+            );
             // Store length header at L_RAW + 0; L_RAW is already the packet!
             emit_local_get(&mut code, L_RAW);
             emit_local_get(&mut code, L_LEN);
@@ -1886,16 +2101,37 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
         }
         WasiInputKind::ArrayU32 => {
             let fd_read_fn = p.fd_read_fn.expect("ArrayU32 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
+            emit_read_stdin(
+                &mut code,
+                p.stdin_alloc,
+                fd_read_fn,
+                false,
+                p.scratch_base,
+                p.short_read_eof,
+            );
             emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, true);
         }
         WasiInputKind::ViewU8 => {
             let fd_read_fn = p.fd_read_fn.expect("ViewU8 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
+            emit_read_stdin(
+                &mut code,
+                p.stdin_alloc,
+                fd_read_fn,
+                false,
+                p.scratch_base,
+                p.short_read_eof,
+            );
         }
         WasiInputKind::ViewU32 => {
             let fd_read_fn = p.fd_read_fn.expect("ViewU32 requires fd_read");
-            emit_read_stdin(&mut code, p.stdin_alloc, fd_read_fn, false, p.scratch_base);
+            emit_read_stdin(
+                &mut code,
+                p.stdin_alloc,
+                fd_read_fn,
+                false,
+                p.scratch_base,
+                p.short_read_eof,
+            );
             emit_utf8_to_u32_buf(&mut code, p.stdin_alloc, false);
         }
     }
@@ -1903,6 +2139,11 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     // 3. Call the target Squid export.
     match p.input_kind {
         WasiInputKind::Unit => emit_i32_const(&mut code, 0),
+        WasiInputKind::StreamViewU8 => {
+            // Inner closure-taking entry expects `(table_idx = 0, env_ptr = 0)`.
+            emit_i32_const(&mut code, 0);
+            emit_i32_const(&mut code, 0);
+        }
         WasiInputKind::ArrayU8 | WasiInputKind::ArrayU32 => emit_local_get(&mut code, L_PKT),
         WasiInputKind::ViewU8 => {
             emit_local_get(&mut code, L_RAW);
@@ -1957,6 +2198,80 @@ fn build_wasi_start_body(p: StartBuildParams) -> Vec<u8> {
     code
 }
 
+/// Synthesizes the WASI `fd_read` chunk reader body replacing `squid:host/1.call_u32_view_u8`
+/// for single-shot streaming exports (`io solve (read: U32 -> &[U8]): ...`).
+/// Signature: `(param $env i32) (param $arg i32) (result i32 i32 i32 i32)` returning
+/// `(slot = -255, gen = 1, start = chunk_base, len = nread)` in linear memory 0.
+fn build_stream_adapter_body(
+    fd_read_fn: u32,
+    chunk_base: i32,
+    chunk_cap: i32,
+    scratch_base: i32,
+    short_read_eof: bool,
+) -> Vec<u8> {
+    let io_count = scratch_base + 8;
+    let eof_flag = scratch_base + 12;
+    let l_nread = 2u32;
+    let mut code = Vec::new();
+    code.extend_from_slice(&[1, 1, VAL_I32]); // 1 local ($nread = 0)
+
+    if short_read_eof {
+        // If a previous short read already signaled EOF, return empty slice without another syscall.
+        emit_i32_const(&mut code, eof_flag);
+        emit_i32_load8_u(&mut code, 0);
+        code.push(0x45); // i32.eqz
+        code.extend_from_slice(&[0x04, 0x40]); // if !eof
+    }
+
+    // iov.buf = chunk_base, iov.len = chunk_cap
+    emit_i32_const(&mut code, scratch_base);
+    emit_i32_const(&mut code, chunk_base);
+    emit_i32_store(&mut code, 0);
+    emit_i32_const(&mut code, scratch_base + 4);
+    emit_i32_const(&mut code, chunk_cap);
+    emit_i32_store(&mut code, 0);
+
+    // fd_read(0, scratch_base, 1, io_count)
+    emit_i32_const(&mut code, 0);
+    emit_i32_const(&mut code, scratch_base);
+    emit_i32_const(&mut code, 1);
+    emit_i32_const(&mut code, io_count);
+    emit_call(&mut code, fd_read_fn);
+    code.push(0x45); // i32.eqz (errno == 0)
+    code.extend_from_slice(&[0x04, 0x40]); // if ok
+    emit_i32_const(&mut code, io_count);
+    emit_i32_load(&mut code, 0);
+    if short_read_eof {
+        emit_local_tee(&mut code, l_nread);
+        emit_i32_const(&mut code, chunk_cap);
+        code.push(0x49); // i32.lt_u
+        code.extend_from_slice(&[0x04, 0x40]); // if nread < chunk_cap
+        emit_i32_const(&mut code, eof_flag);
+        emit_i32_const(&mut code, 1);
+        emit_i32_store8(&mut code, 0);
+        code.push(0x0B); // end if short read
+        code.push(0x05); // else (fd_read error)
+        emit_i32_const(&mut code, eof_flag);
+        emit_i32_const(&mut code, 1);
+        emit_i32_store8(&mut code, 0);
+    } else {
+        emit_local_set(&mut code, l_nread);
+    }
+    code.push(0x0B); // end if ok
+
+    if short_read_eof {
+        code.push(0x0B); // end if !eof
+    }
+
+    // Return single-shot byte view tuple: (-255, 1, chunk_base, nread).
+    emit_i32_const(&mut code, -255);
+    emit_i32_const(&mut code, 1);
+    emit_i32_const(&mut code, chunk_base);
+    emit_local_get(&mut code, l_nread);
+    code.push(0x0B); // end function
+    code
+}
+
 /// Dispatches stdin reading according to the chosen allocation mode.
 fn emit_read_stdin(
     code: &mut Vec<u8>,
@@ -1964,18 +2279,33 @@ fn emit_read_stdin(
     fd_read_fn: u32,
     with_header: bool,
     scratch_base: i32,
+    short_read_eof: bool,
 ) {
     match mode {
         StdinAllocMode::None => {}
         StdinAllocMode::DirectMemory { base } => {
             debug_assert!(!with_header);
-            emit_read_stdin_direct(code, base, fd_read_fn, scratch_base);
+            emit_read_stdin_direct(code, base, fd_read_fn, scratch_base, short_read_eof);
         }
         StdinAllocMode::AllocRaw(alloc_raw_fn) => {
-            emit_read_stdin_alloc_raw(code, alloc_raw_fn, fd_read_fn, with_header, scratch_base);
+            emit_read_stdin_alloc_raw(
+                code,
+                alloc_raw_fn,
+                fd_read_fn,
+                with_header,
+                scratch_base,
+                short_read_eof,
+            );
         }
         StdinAllocMode::TransportAlloc(alloc_fn) => {
-            emit_read_stdin_bytes(code, alloc_fn, fd_read_fn, with_header, scratch_base);
+            emit_read_stdin_bytes(
+                code,
+                alloc_fn,
+                fd_read_fn,
+                with_header,
+                scratch_base,
+                short_read_eof,
+            );
         }
     }
 }
@@ -1983,7 +2313,13 @@ fn emit_read_stdin(
 /// Zero-runtime stdin reader: writes contiguously into memory 0 starting at `base`
 /// (past page-0 metadata, static `.bss`, and `.rodata`), tracking the write cursor
 /// directly and growing with `memory.grow(memory.size)`.
-fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32, scratch_base: i32) {
+fn emit_read_stdin_direct(
+    code: &mut Vec<u8>,
+    base: u32,
+    fd_read_fn: u32,
+    scratch_base: i32,
+    short_read_eof: bool,
+) {
     let io_count = scratch_base + 8;
     emit_i32_const(code, base as i32);
     emit_local_set(code, L_LEN); // write cursor `ptr`, starting at `base`
@@ -2027,19 +2363,31 @@ fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32, scratc
     emit_call(code, fd_read_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
 
-    // nread = i32.load(io_count)
-    emit_i32_const(code, io_count);
-    emit_i32_load(code, 0);
-    emit_local_tee(code, L_TMP);
-    code.push(0x45); // i32.eqz
-    code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
+    if short_read_eof {
+        // Advance cursor and loop only if the buffer completely filled (ptr == L_CAP).
+        emit_local_get(code, L_LEN);
+        emit_i32_const(code, io_count);
+        emit_i32_load(code, 0);
+        code.push(0x6A);
+        emit_local_tee(code, L_LEN);
+        emit_local_get(code, L_CAP);
+        code.push(0x46); // i32.eq
+        code.extend_from_slice(&[0x0D, 0]); // br_if $read
+    } else {
+        // nread = i32.load(io_count)
+        emit_i32_const(code, io_count);
+        emit_i32_load(code, 0);
+        emit_local_tee(code, L_TMP);
+        code.push(0x45); // i32.eqz
+        code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
 
-    emit_local_get(code, L_LEN);
-    emit_local_get(code, L_TMP);
-    code.push(0x6A);
-    emit_local_set(code, L_LEN);
+        emit_local_get(code, L_LEN);
+        emit_local_get(code, L_TMP);
+        code.push(0x6A);
+        emit_local_set(code, L_LEN);
 
-    code.extend_from_slice(&[0x0C, 0]); // br $read
+        code.extend_from_slice(&[0x0C, 0]); // br $read
+    }
     code.push(0x0B); // end loop
     code.push(0x0B); // end block
 
@@ -2051,57 +2399,89 @@ fn emit_read_stdin_direct(code: &mut Vec<u8>, base: u32, fd_read_fn: u32, scratc
     emit_local_set(code, L_LEN);
 }
 
-/// Single-shot stdin reader using `squid:alloc_raw` (stable addresses, no transport relocation).
+/// Single-shot stdin reader using `squid:alloc_raw`: streams contiguously in-place from
+/// `L_RAW = alloc_raw(0)` up to `(memory.size << 16)` with zero `memory.copy` and zero
+/// upfront `memory.grow`, growing via `alloc_raw` only when stdin fills linear memory,
+/// and committing the exact `hdr + L_LEN` bytes to `arena_top` at EOF.
 fn emit_read_stdin_alloc_raw(
     code: &mut Vec<u8>,
     alloc_raw_fn: u32,
     fd_read_fn: u32,
     with_header: bool,
     scratch_base: i32,
+    short_read_eof: bool,
 ) {
     let hdr = if with_header { 4 } else { 0 };
-    emit_i32_const(code, 65536);
-    emit_local_set(code, L_CAP);
-    emit_i32_const(code, 65536 + hdr);
+    // L_RAW = alloc_raw(0) (16-byte aligned start of free arena; no page growth).
+    emit_i32_const(code, 0);
     emit_call(code, alloc_raw_fn);
     emit_local_set(code, L_RAW);
+    emit_i32_const(code, 0);
+    emit_local_set(code, L_USED);
+    // L_NEW = L_RAW + hdr (constant payload start address).
+    emit_local_get(code, L_RAW);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A); // i32.add
+    }
+    emit_local_set(code, L_NEW);
 
     code.extend_from_slice(&[0x02, 0x40]); // block $done
     code.extend_from_slice(&[0x03, 0x40]); // loop $read
 
-    // Grow buffer if L_LEN == L_CAP
+    // cur_end = memory.size << 16 (stored in L_TMP).
+    code.extend_from_slice(&[0x3F, 0x00]); // memory.size 0
+    emit_i32_const(code, 16);
+    code.push(0x74); // i32.shl
+    emit_local_set(code, L_TMP);
+
+    // Grow 1 page via alloc_raw if (L_NEW + L_LEN) >= cur_end so r.page_top stays synced.
+    emit_local_get(code, L_NEW);
     emit_local_get(code, L_LEN);
-    emit_local_get(code, L_CAP);
-    code.push(0x46); // i32.eq
+    code.push(0x6A); // i32.add
+    emit_local_get(code, L_TMP);
+    code.push(0x4F); // i32.ge_u
     code.extend_from_slice(&[0x04, 0x40]); // if
-    emit_local_get(code, L_CAP);
-    emit_i32_const(code, 2);
-    code.push(0x6C); // i32.mul
-    emit_local_tee(code, L_CAP);
-    if hdr != 0 {
-        emit_i32_const(code, hdr);
-        code.push(0x6A);
-    }
-    emit_call(code, alloc_raw_fn);
-    emit_local_set(code, L_NEW);
-    // memory.copy(L_NEW + hdr, L_RAW + hdr, L_LEN)
-    emit_local_get(code, L_NEW);
-    if hdr != 0 {
-        emit_i32_const(code, hdr);
-        code.push(0x6A);
-    }
+    // target_used = (cur_end - L_RAW) + 16 (always a multiple of 16, strictly > L_USED).
+    emit_local_get(code, L_TMP);
     emit_local_get(code, L_RAW);
-    if hdr != 0 {
-        emit_i32_const(code, hdr);
-        code.push(0x6A);
-    }
-    emit_local_get(code, L_LEN);
-    code.extend_from_slice(&[0xFC, 10, 0x00, 0x00]); // memory.copy 0 0
-    emit_local_get(code, L_NEW);
-    emit_local_set(code, L_RAW);
+    code.push(0x6B); // i32.sub
+    emit_i32_const(code, 16);
+    code.push(0x6A); // i32.add
+    emit_local_tee(code, L_TMP);
+    emit_local_get(code, L_USED);
+    code.push(0x6B); // i32.sub -> delta
+    emit_call(code, alloc_raw_fn);
+    code.push(0x1A); // drop
+    emit_local_get(code, L_TMP);
+    emit_local_set(code, L_USED);
+    code.extend_from_slice(&[0x0C, 1]); // br $read (recompute cur_end = memory.size << 16)
     code.push(0x0B); // end if
 
-    emit_read_iteration(code, fd_read_fn, hdr, scratch_base);
+    // L_CAP = cur_end - L_NEW (available payload capacity from L_NEW up to cur_end).
+    emit_local_get(code, L_TMP);
+    emit_local_get(code, L_NEW);
+    code.push(0x6B); // i32.sub
+    emit_local_set(code, L_CAP);
+
+    emit_read_iteration(code, fd_read_fn, hdr, scratch_base, short_read_eof);
+
+    // Commit exact stdin bytes to arena_top: if (L_LEN + hdr) > L_USED, reserve the remainder.
+    emit_local_get(code, L_LEN);
+    if hdr != 0 {
+        emit_i32_const(code, hdr);
+        code.push(0x6A); // i32.add
+    }
+    emit_local_tee(code, L_TMP);
+    emit_local_get(code, L_USED);
+    code.push(0x4B); // i32.gt_u
+    code.extend_from_slice(&[0x04, 0x40]); // if
+    emit_local_get(code, L_TMP);
+    emit_local_get(code, L_USED);
+    code.push(0x6B); // i32.sub
+    emit_call(code, alloc_raw_fn);
+    code.push(0x1A); // drop
+    code.push(0x0B); // end if
 }
 
 /// Legacy transport-bank stdin reader (when wrapping a non-single-shot ABI 8 module).
@@ -2113,6 +2493,7 @@ fn emit_read_stdin_bytes(
     fd_read_fn: u32,
     with_header: bool,
     scratch_base: i32,
+    short_read_eof: bool,
 ) {
     let hdr = if with_header { 4 } else { 0 };
     emit_i32_const(code, 65536);
@@ -2173,11 +2554,17 @@ fn emit_read_stdin_bytes(
     emit_local_set(code, L_RAW);
     code.push(0x0B); // end if
 
-    emit_read_iteration(code, fd_read_fn, hdr, scratch_base);
+    emit_read_iteration(code, fd_read_fn, hdr, scratch_base, short_read_eof);
 }
 
 /// Finish one stdin iteration inside the reader's outer block and loop.
-fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32, scratch_base: i32) {
+fn emit_read_iteration(
+    code: &mut Vec<u8>,
+    fd_read_fn: u32,
+    hdr: i32,
+    scratch_base: i32,
+    short_read_eof: bool,
+) {
     let io_count = scratch_base + 8;
     // iov.buf = L_RAW + hdr + L_LEN
     emit_i32_const(code, scratch_base);
@@ -2205,19 +2592,31 @@ fn emit_read_iteration(code: &mut Vec<u8>, fd_read_fn: u32, hdr: i32, scratch_ba
     emit_call(code, fd_read_fn);
     code.extend_from_slice(&[0x0D, 1]); // br_if $done (if errno != 0)
 
-    // nread = i32.load(io_count)
-    emit_i32_const(code, io_count);
-    emit_i32_load(code, 0);
-    emit_local_tee(code, L_TMP);
-    code.push(0x45); // i32.eqz
-    code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
+    if short_read_eof {
+        // Advance L_LEN and loop only if the buffer completely filled (L_LEN == L_CAP).
+        emit_local_get(code, L_LEN);
+        emit_i32_const(code, io_count);
+        emit_i32_load(code, 0);
+        code.push(0x6A);
+        emit_local_tee(code, L_LEN);
+        emit_local_get(code, L_CAP);
+        code.push(0x46); // i32.eq
+        code.extend_from_slice(&[0x0D, 0]); // br_if $read
+    } else {
+        // nread = i32.load(io_count)
+        emit_i32_const(code, io_count);
+        emit_i32_load(code, 0);
+        emit_local_tee(code, L_TMP);
+        code.push(0x45); // i32.eqz
+        code.extend_from_slice(&[0x0D, 1]); // br_if $done (EOF)
 
-    emit_local_get(code, L_LEN);
-    emit_local_get(code, L_TMP);
-    code.push(0x6A);
-    emit_local_set(code, L_LEN);
+        emit_local_get(code, L_LEN);
+        emit_local_get(code, L_TMP);
+        code.push(0x6A);
+        emit_local_set(code, L_LEN);
 
-    code.extend_from_slice(&[0x0C, 0]); // br $read
+        code.extend_from_slice(&[0x0C, 0]); // br $read
+    }
     code.push(0x0B); // end loop
     code.push(0x0B); // end block
 }
@@ -3345,9 +3744,13 @@ mod tests {
         write_section(&mut wasm, SEC_CUSTOM, &name_sec);
 
         // Check pure-Rust pruning invariants directly.
-        let pruned =
-            wrap_module_as_wasi_inner(&wasm, None, Command::new("squid-test-absent-wasm-opt"))
-                .expect("prune");
+        let pruned = wrap_module_as_wasi_inner(
+            &wasm,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
+        )
+        .expect("prune");
         let sections = parse_sections(&pruned.bytes).expect("parse pruned");
         assert!(!sections.iter().any(|s| s.id == SEC_TABLE));
         assert!(!sections.iter().any(|s| s.id == SEC_ELEMENT));
@@ -3438,9 +3841,13 @@ mod tests {
         abi.extend_from_slice(&[0, 16, 0]);
         write_section(&mut wasm, SEC_CUSTOM, &abi);
 
-        let pruned =
-            wrap_module_as_wasi_inner(&wasm, None, Command::new("squid-test-absent-wasm-opt"))
-                .expect("prune");
+        let pruned = wrap_module_as_wasi_inner(
+            &wasm,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
+        )
+        .expect("prune");
         let sections = parse_sections(&pruned.bytes).expect("parse");
         assert!(sections.iter().any(|s| s.id == SEC_TABLE));
         assert!(sections.iter().any(|s| s.id == SEC_ELEMENT));
@@ -3568,6 +3975,7 @@ mod tests {
             &wasm,
             None,
             Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
         )
         .expect("wrap unopt");
         assert_eq!(run_wasi_module(&unopt.bytes, &multi_grow), b"700000\n");
@@ -3662,6 +4070,7 @@ mod tests {
             &wasm,
             None,
             Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
         )
         .expect("wrap");
         assert_eq!(run_wasi_module(&wrapped.bytes, b"hello"), b"12\n");
@@ -3683,7 +4092,13 @@ mod tests {
         ] {
             let raw = scalar_fixture("solve", tag, bits);
             for opt in ["squid-test-absent-wasm-opt", "wasm-opt"] {
-                let wrapped = wrap_module_as_wasi_inner(&raw, None, Command::new(opt)).unwrap();
+                let wrapped = wrap_module_as_wasi_inner(
+                    &raw,
+                    None,
+                    Command::new(opt),
+                    WasiOptions::default(),
+                )
+                .unwrap();
                 assert_eq!(
                     run_wasi_module(&wrapped.bytes, b""),
                     format!("{expected}\n").as_bytes()
@@ -3765,6 +4180,7 @@ mod tests {
                     &raw,
                     None,
                     Command::new("squid-test-absent-wasm-opt"),
+                    WasiOptions::default(),
                 )
                 .unwrap();
                 // Exercise packet headers, growth/copy, UTF-8 chunk flushing, and empty writes.
@@ -3852,7 +4268,7 @@ mod tests {
     #[test]
     fn peepholes_respect_instruction_boundaries_and_all_local_accesses() {
         fn rewrite(code: &[u8]) -> Vec<u8> {
-            let mut ctx = RemapCtx::new(&[], &[], &[]);
+            let mut ctx = RemapCtx::new(&[], &[], &[], None);
             let mut body = vec![1, 127, VAL_I32]; // parameter 0 and locals 1..127
             body.extend_from_slice(code);
             body.push(0x0b);
@@ -3965,5 +4381,523 @@ mod tests {
         let raw = build_scalar_squid_module("solve", 42);
         let err = wrap_module_as_wasi(&raw, Some("missing")).err().expect("should fail");
         assert!(err.contains("missing"));
+    }
+
+    #[test]
+    fn alloc_raw_stdin_streams_in_place_single_page_and_multipage() {
+        // Build a single-shot module exporting `solve(ptr: i32, len: i32) -> i64` (ViewU8 -> U64)
+        // and a realistic `squid:alloc_raw(bytes: i32) -> i32` that aligns to 16 bytes and grows
+        // linear memory on demand via `memory.grow`, starting at arena_top = 6144, page_top = 65536.
+        // `solve` allocates 14000 bytes of scratch via `alloc_raw`, fills scratch with 0xAA,
+        // sums all input bytes, and returns `(memory.size << 32) | sum`.
+        let mut raw = WASM_MAGIC.to_vec();
+        // Type 0: (i32, i32) -> i64  (solve)
+        // Type 1: (i32) -> i32       (alloc_raw)
+        write_section(
+            &mut raw,
+            SEC_TYPE,
+            &[
+                2,
+                0x60, 2, VAL_I32, VAL_I32, 1, VAL_I64,
+                0x60, 1, VAL_I32, 1, VAL_I32,
+            ],
+        );
+        write_section(&mut raw, SEC_FUNCTION, &[2, 0, 1]);
+        // Initial 1 page, max 32 pages.
+        write_section(&mut raw, SEC_MEMORY, &[1, 1, 1, 32]);
+        // Global 0: mutable i32 arena_top = 6144 (0x1800)
+        // Global 1: mutable i32 page_top  = 65536 (0x10000)
+        let mut globals = Vec::new();
+        encode_u32_leb(&mut globals, 2);
+        globals.extend_from_slice(&[VAL_I32, 1]);
+        emit_i32_const(&mut globals, 6144);
+        globals.push(0x0B);
+        globals.extend_from_slice(&[VAL_I32, 1]);
+        emit_i32_const(&mut globals, 65536);
+        globals.push(0x0B);
+        write_section(&mut raw, SEC_GLOBAL, &globals);
+        write_section(
+            &mut raw,
+            SEC_EXPORT,
+            &encode_exports(&[
+                ExportEntry {
+                    name: "solve".into(),
+                    kind: 0,
+                    index: 0,
+                },
+                ExportEntry {
+                    name: "squid:alloc_raw".into(),
+                    kind: 0,
+                    index: 1,
+                },
+            ]),
+        );
+
+        // Func 0: solve(ptr=0, len=1) -> i64
+        // locals: 2: i32 (scratch), 3: i32 (i), 4: i64 (sum)
+        let mut f0 = Vec::new();
+        f0.extend_from_slice(&[2, 2, VAL_I32, 1, VAL_I64]);
+        // scratch = alloc_raw(14000)
+        emit_i32_const(&mut f0, 14000);
+        emit_call(&mut f0, 1);
+        emit_local_set(&mut f0, 2);
+        // memory.fill(scratch, 0xAA, 14000) to detect any overlap with stdin!
+        emit_local_get(&mut f0, 2);
+        emit_i32_const(&mut f0, 0xAA);
+        emit_i32_const(&mut f0, 14000);
+        f0.extend_from_slice(&[0xFC, 11, 0x00]); // memory.fill 0
+        // sum = sum(mem[ptr + i] for i in 0..len)
+        f0.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]); // block, loop
+        emit_local_get(&mut f0, 3);
+        emit_local_get(&mut f0, 1);
+        f0.push(0x4E); // i32.ge_u
+        f0.extend_from_slice(&[0x0D, 1]); // br_if block
+        emit_local_get(&mut f0, 4);
+        emit_local_get(&mut f0, 0);
+        emit_local_get(&mut f0, 3);
+        f0.push(0x6A); // i32.add
+        f0.extend_from_slice(&[0x2D, 0, 0]); // i32.load8_u
+        f0.push(0xAD); // i64.extend_i32_u
+        f0.push(0x7C); // i64.add
+        emit_local_set(&mut f0, 4);
+        emit_local_get(&mut f0, 3);
+        emit_i32_const(&mut f0, 1);
+        f0.push(0x6A);
+        emit_local_set(&mut f0, 3);
+        f0.extend_from_slice(&[0x0C, 0, 0x0B, 0x0B]); // br loop, end loop, end block
+        // return (i64(memory.size) << 32) | sum
+        f0.extend_from_slice(&[0x3F, 0x00, 0xAD]); // memory.size 0; i64.extend_i32_u
+        f0.extend_from_slice(&[0x42, 32, 0x86]); // i64.const 32; i64.shl
+        emit_local_get(&mut f0, 4);
+        f0.push(0x84); // i64.or
+        f0.push(0x0B);
+
+        // Func 1: alloc_raw(bytes=0) -> i32
+        // locals: 1: i32 (addr), 2: i32 (next), 3: i32 (need_pages), 4: i32 (old_pages)
+        let mut f1 = Vec::new();
+        f1.extend_from_slice(&[1, 4, VAL_I32]);
+        // addr = (arena_top + 15) & -16
+        f1.extend_from_slice(&[0x23, 0]);
+        emit_i32_const(&mut f1, 15);
+        f1.push(0x6A);
+        emit_i32_const(&mut f1, -16);
+        f1.push(0x71); // i32.and
+        emit_local_tee(&mut f1, 1);
+        emit_local_get(&mut f1, 0);
+        f1.push(0x6A);
+        emit_local_tee(&mut f1, 2);
+        f1.extend_from_slice(&[0x23, 1]); // global.get page_top
+        f1.push(0x4B); // i32.gt_u
+        f1.extend_from_slice(&[0x04, 0x40]); // if
+        emit_local_get(&mut f1, 2);
+        f1.extend_from_slice(&[0x23, 1]);
+        f1.push(0x6B);
+        emit_i32_const(&mut f1, 65535);
+        f1.push(0x6A);
+        emit_i32_const(&mut f1, 16);
+        f1.push(0x76); // i32.shr_u
+        emit_local_tee(&mut f1, 3);
+        f1.extend_from_slice(&[0x40, 0x00]); // memory.grow 0
+        emit_local_set(&mut f1, 4);
+        emit_local_get(&mut f1, 4);
+        emit_local_get(&mut f1, 3);
+        f1.push(0x6A);
+        emit_i32_const(&mut f1, 16);
+        f1.push(0x74); // i32.shl
+        f1.extend_from_slice(&[0x24, 1]); // global.set page_top
+        f1.push(0x0B);
+        emit_local_get(&mut f1, 2);
+        f1.extend_from_slice(&[0x24, 0]); // global.set arena_top
+        emit_local_get(&mut f1, 1);
+        f1.push(0x0B);
+
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 2);
+        for body in [&f0, &f1] {
+            encode_u32_leb(&mut code, body.len() as u32);
+            code.extend_from_slice(body);
+        }
+        write_section(&mut raw, SEC_CODE, &code);
+
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        // ViewU8 (tag 26) -> U64 (tag 16)
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 26, 16, 0]);
+        write_section(&mut raw, SEC_CUSTOM, &abi);
+
+        let mut marker = Vec::new();
+        encode_name(&mut marker, "squid:single_shot");
+        marker.extend_from_slice(&[1, 0, 0x18, 0, 0]); // rodata_end = 6144
+        write_section(&mut raw, SEC_CUSTOM, &marker);
+
+        let wrapped = wrap_module_as_wasi_inner(
+            &raw,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
+        )
+        .unwrap();
+
+        // 0 B, 20 KiB (must stay on 1 page even with 14 KiB scratch!), exact Page-0 fill (59392 B),
+        // and multi-page 150 KiB (3 pages) must all produce exact checksums with zero overlap.
+        for (len, expect_one_page) in [
+            (0usize, true),
+            (20_000, true),
+            (59_392, false),
+            (150_000, false),
+        ] {
+            let input: Vec<u8> = (0..len).map(|i| ((i * 31 + 7) % 97) as u8).collect();
+            let expected_sum: u64 = input.iter().map(|&b| b as u64).sum();
+            let out = String::from_utf8(run_wasi_module(&wrapped.bytes, &input)).unwrap();
+            let val: u64 = out.trim().parse().unwrap();
+            let pages = val >> 32;
+            let got_sum = val & 0xffff_ffff;
+            assert_eq!(got_sum, expected_sum, "checksum mismatch for len={len}");
+            if expect_one_page {
+                assert_eq!(pages, 1, "expected 1 memory page for len={len}, got {pages}");
+            }
+        }
+    }
+
+    fn run_wasi_module_counting_reads(
+        wasm: &[u8],
+        stdin_bytes: &[u8],
+        max_read_chunk: usize,
+    ) -> (Vec<u8>, usize) {
+        let engine = Engine::new(Config::default()).expect("wtime engine");
+        let module = engine.compile(wasm).expect("compile wasi module");
+        let mut store = Store::new(&engine);
+        let mut linker = Linker::new(&engine);
+
+        let mem_cell: Arc<Mutex<Option<Memory>>> = Arc::new(Mutex::new(None));
+        let stdin_buf = Arc::new(stdin_bytes.to_vec());
+        let stdin_pos = Arc::new(Mutex::new(0usize));
+        let read_calls = Arc::new(Mutex::new(0usize));
+        let stdout_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+
+        for (m, name, _, fty) in module.function_imports() {
+            if m == "wasi_snapshot_preview1" && name == "fd_read" {
+                let mem_ref = Arc::clone(&mem_cell);
+                let in_buf = Arc::clone(&stdin_buf);
+                let in_pos = Arc::clone(&stdin_pos);
+                let calls = Arc::clone(&read_calls);
+                let f = store
+                    .create_host_func_with_caller(fty.clone(), move |caller, args| {
+                        *calls.lock().unwrap() += 1;
+                        let mem = mem_ref.lock().unwrap().expect("memory initialized");
+                        let iovs = match args[1] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let iovs_len = match args[2] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let nread_ptr = match args[3] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let mut total = 0u32;
+                        let mut pos = in_pos.lock().unwrap();
+                        for idx in 0..iovs_len {
+                            let hdr = caller.store().read_memory(mem, u64::from(iovs + idx * 8), 8)?;
+                            let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+                            let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+                            let avail = in_buf.len().saturating_sub(*pos);
+                            let n = avail.min(len).min(max_read_chunk);
+                            if n > 0 {
+                                caller.store().write_memory(mem, u64::from(ptr), &in_buf[*pos..*pos + n])?;
+                                *pos += n;
+                                total += n as u32;
+                            }
+                        }
+                        caller.store().write_memory(mem, u64::from(nread_ptr), &total.to_le_bytes())?;
+                        Ok(vec![Value::I32(0)])
+                    })
+                    .expect("create fd_read");
+                linker
+                    .define("wasi_snapshot_preview1", "fd_read", External::Func(f))
+                    .expect("link fd_read");
+            } else if m == "wasi_snapshot_preview1" && name == "fd_write" {
+                let mem_ref = Arc::clone(&mem_cell);
+                let out_buf = Arc::clone(&stdout_buf);
+                let f = store
+                    .create_host_func_with_caller(fty.clone(), move |caller, args| {
+                        let mem = mem_ref.lock().unwrap().expect("memory initialized");
+                        let iovs = match args[1] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let iovs_len = match args[2] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let nwritten_ptr = match args[3] {
+                            Value::I32(v) => v as u32,
+                            _ => unreachable!(),
+                        };
+                        let mut total = 0u32;
+                        let mut out = out_buf.lock().unwrap();
+                        for idx in 0..iovs_len {
+                            let hdr = caller.store().read_memory(mem, u64::from(iovs + idx * 8), 8)?;
+                            let ptr = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
+                            let len = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
+                            if len > 0 {
+                                let data = caller.store().read_memory(mem, u64::from(ptr), len)?;
+                                out.extend_from_slice(&data);
+                                total += len as u32;
+                            }
+                        }
+                        caller.store().write_memory(mem, u64::from(nwritten_ptr), &total.to_le_bytes())?;
+                        Ok(vec![Value::I32(0)])
+                    })
+                    .expect("create fd_write");
+                linker
+                    .define("wasi_snapshot_preview1", "fd_write", External::Func(f))
+                    .expect("link fd_write");
+            }
+        }
+
+        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        if let Ok(External::Memory(mem)) = instance.export(&store, "memory") {
+            *mem_cell.lock().unwrap() = Some(mem);
+        }
+        let start = match instance.export(&store, "_start").expect("_start") {
+            External::Func(f) => f,
+            _ => panic!("_start is not a function"),
+        };
+        match store.invoke(start, &[]).expect("run _start") {
+            RunOutcome::Returned(_) => {}
+            other => panic!("unexpected _start outcome: {other:?}"),
+        }
+        let out = stdout_buf.lock().unwrap().clone();
+        let calls = *read_calls.lock().unwrap();
+        (out, calls)
+    }
+
+    #[test]
+    fn short_read_eof_avoids_second_fd_read_and_still_grows_for_large_inputs() {
+        // Single-shot ViewU8 -> U32 summing all input bytes.
+        let mut raw = WASM_MAGIC.to_vec();
+        write_section(&mut raw, SEC_TYPE, &[1, 0x60, 2, VAL_I32, VAL_I32, 1, VAL_I32]);
+        write_section(&mut raw, SEC_FUNCTION, &[1, 0]);
+        write_section(&mut raw, SEC_MEMORY, &[1, 1, 1, 32]);
+        write_section(&mut raw, SEC_EXPORT, &encode_exports(&[ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 0,
+        }]));
+        let mut f0 = vec![1, 2, VAL_I32]; // local 2 = i, local 3 = sum
+        f0.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]);
+        emit_local_get(&mut f0, 2);
+        emit_local_get(&mut f0, 1);
+        f0.push(0x4F); // i32.ge_u
+        f0.extend_from_slice(&[0x0D, 1]);
+        emit_local_get(&mut f0, 3);
+        emit_local_get(&mut f0, 0);
+        emit_local_get(&mut f0, 2);
+        f0.push(0x6A);
+        emit_i32_load8_u(&mut f0, 0);
+        f0.push(0x6A);
+        emit_local_set(&mut f0, 3);
+        emit_local_get(&mut f0, 2);
+        emit_i32_const(&mut f0, 1);
+        f0.push(0x6A);
+        emit_local_set(&mut f0, 2);
+        f0.extend_from_slice(&[0x0C, 0, 0x0B, 0x0B]);
+        emit_local_get(&mut f0, 3);
+        f0.push(0x0B);
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 1);
+        encode_u32_leb(&mut code, f0.len() as u32);
+        code.extend_from_slice(&f0);
+        write_section(&mut raw, SEC_CODE, &code);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 26, 1, 0]);
+        write_section(&mut raw, SEC_CUSTOM, &abi);
+        let mut marker = Vec::new();
+        encode_name(&mut marker, "squid:single_shot");
+        marker.extend_from_slice(&[1, 0, 0x08, 0, 0]); // rodata_end = 2048
+        write_section(&mut raw, SEC_CUSTOM, &marker);
+
+        let wrapped = wrap_module_as_wasi_inner(
+            &raw,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions {
+                short_read_eof: true,
+            },
+        )
+        .unwrap();
+
+        // Small input: must stop after exactly 1 fd_read call.
+        let small = vec![3u8; 1063];
+        let (out, calls) = run_wasi_module_counting_reads(&wrapped.bytes, &small, usize::MAX);
+        assert_eq!(out, format!("{}\n", 1063 * 3).as_bytes());
+        assert_eq!(calls, 1, "short_read_eof should stop after 1 fd_read");
+
+        // Large > 64 KiB input: must grow memory and read all chunks cleanly.
+        let large: Vec<u8> = (0..100_000).map(|i| (i % 13) as u8).collect();
+        let expected: u32 = large.iter().map(|&b| u32::from(b)).sum();
+        let (out, calls) = run_wasi_module_counting_reads(&wrapped.bytes, &large, usize::MAX);
+        assert_eq!(out, format!("{expected}\n").as_bytes());
+        assert_eq!(calls, 2, "100 KiB fits in 2 buffered reads across 1 -> 2 pages");
+    }
+
+    #[test]
+    fn streaming_callback_view_u8_devirtualizes_and_streams_in_page_zero() {
+        // Synthetic single-shot module matching squidc-goose's layout for
+        // `io solve (read_at: U32 -> &[U8]): U32`:
+        // - import 0: squid:host/1.call_u32_view_u8 (externref, i32) -> i32
+        // - func 1: inner solve(table_idx: i32, env: i32) -> i32 (sums all bytes across chunks)
+        // - func 2 (export "solve"): wrapper(externref) -> i32 calling func 1
+        // - func 3 (elem[0]): host adapter(env: i32, arg: i32) -> (i32, i32, i32, i32) calling import 0
+        let mut raw = WASM_MAGIC.to_vec();
+        let mut types = Vec::new();
+        encode_u32_leb(&mut types, 4);
+        // type 0: (externref, i32) -> i32
+        types.extend_from_slice(&[0x60, 2, 0x6F, VAL_I32, 1, VAL_I32]);
+        // type 1: (i32, i32) -> i32
+        types.extend_from_slice(&[0x60, 2, VAL_I32, VAL_I32, 1, VAL_I32]);
+        // type 2: (externref) -> i32
+        types.extend_from_slice(&[0x60, 1, 0x6F, 1, VAL_I32]);
+        // type 3: (i32, i32) -> (i32, i32, i32, i32)
+        types.extend_from_slice(&[0x60, 2, VAL_I32, VAL_I32, 4, VAL_I32, VAL_I32, VAL_I32, VAL_I32]);
+        write_section(&mut raw, SEC_TYPE, &types);
+
+        let mut imports = Vec::new();
+        encode_u32_leb(&mut imports, 1);
+        encode_name(&mut imports, "squid:host/1");
+        encode_name(&mut imports, "call_u32_view_u8");
+        imports.push(0x00);
+        encode_u32_leb(&mut imports, 0);
+        write_section(&mut raw, SEC_IMPORT, &imports);
+
+        write_section(&mut raw, SEC_FUNCTION, &[3, 1, 2, 3]);
+        // table 0: funcref 1..1, table 1: externref 1..1
+        write_section(&mut raw, SEC_TABLE, &[2, 0x70, 1, 1, 1, 0x6F, 1, 1, 1]);
+        write_section(&mut raw, SEC_MEMORY, &[1, 1, 1, 32]);
+        write_section(&mut raw, SEC_EXPORT, &encode_exports(&[ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 2,
+        }]));
+        // elem 0: table 0, offset 0, [func 3]
+        write_section(&mut raw, SEC_ELEMENT, &[1, 0, 0x41, 0x00, 0x0B, 1, 3]);
+
+        // func 1 (inner solve): loops calling call_indirect(type 3, table 0) and sums chunk bytes.
+        let mut f1 = vec![1, 5, VAL_I32]; // 2: sum, 3: start, 4: len, 5: i, 6: off
+        f1.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]);
+        emit_local_get(&mut f1, 1); // env
+        emit_local_get(&mut f1, 6); // off
+        emit_local_get(&mut f1, 0); // table_idx
+        f1.extend_from_slice(&[0x11, 3, 0]); // call_indirect type 3 table 0
+        emit_local_set(&mut f1, 4); // len
+        emit_local_set(&mut f1, 3); // start
+        f1.push(0x1A); // drop gen
+        f1.push(0x1A); // drop slot
+        emit_local_get(&mut f1, 4);
+        f1.push(0x45); // i32.eqz
+        f1.extend_from_slice(&[0x0D, 1]); // br_if $eof
+        emit_local_get(&mut f1, 6);
+        emit_local_get(&mut f1, 4);
+        f1.push(0x6A);
+        emit_local_set(&mut f1, 6);
+        emit_i32_const(&mut f1, 0);
+        emit_local_set(&mut f1, 5);
+        f1.extend_from_slice(&[0x02, 0x40, 0x03, 0x40]);
+        emit_local_get(&mut f1, 5);
+        emit_local_get(&mut f1, 4);
+        f1.push(0x4F); // i32.ge_u
+        f1.extend_from_slice(&[0x0D, 1]);
+        emit_local_get(&mut f1, 2);
+        emit_local_get(&mut f1, 3);
+        emit_local_get(&mut f1, 5);
+        f1.push(0x6A);
+        emit_i32_load8_u(&mut f1, 0);
+        f1.push(0x6A);
+        emit_local_set(&mut f1, 2);
+        emit_local_get(&mut f1, 5);
+        emit_i32_const(&mut f1, 1);
+        f1.push(0x6A);
+        emit_local_set(&mut f1, 5);
+        f1.extend_from_slice(&[0x0C, 0, 0x0B, 0x0B]);
+        f1.extend_from_slice(&[0x0C, 0, 0x0B, 0x0B]);
+        emit_local_get(&mut f1, 2);
+        f1.push(0x0B);
+
+        // func 2 (wrapper): table.set 1; call func 1(0, 0)
+        let mut f2 = vec![0];
+        emit_i32_const(&mut f2, 0);
+        emit_local_get(&mut f2, 0);
+        f2.extend_from_slice(&[0x26, 1]); // table.set 1
+        emit_i32_const(&mut f2, 0);
+        emit_i32_const(&mut f2, 0);
+        emit_call(&mut f2, 1);
+        f2.push(0x0B);
+
+        // func 3 (host adapter): calls import 0
+        let mut f3 = vec![0];
+        emit_i32_const(&mut f3, -255);
+        emit_i32_const(&mut f3, 1);
+        emit_i32_const(&mut f3, 0);
+        emit_i32_const(&mut f3, 0);
+        f3.extend_from_slice(&[0x25, 1]); // table.get 1
+        emit_local_get(&mut f3, 1);
+        emit_call(&mut f3, 0);
+        f3.push(0x0B);
+
+        let mut code = Vec::new();
+        encode_u32_leb(&mut code, 3);
+        for body in [&f1, &f2, &f3] {
+            encode_u32_leb(&mut code, body.len() as u32);
+            code.extend_from_slice(body);
+        }
+        write_section(&mut raw, SEC_CODE, &code);
+
+        // squid:abi: Callback(4) param=U32(1) result=ViewU8(26), fn result=U32(1)
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 4, 1, 26, 1, 0]);
+        write_section(&mut raw, SEC_CUSTOM, &abi);
+
+        let mut marker = Vec::new();
+        encode_name(&mut marker, "squid:single_shot");
+        marker.extend_from_slice(&[1, 0, 0x08, 0, 0]); // rodata_end = 2048
+        write_section(&mut raw, SEC_CUSTOM, &marker);
+
+        // 1. Default mode: must handle forced short reads (137 B chunks) and prune tables/elem.
+        let default_wrapped = wrap_module_as_wasi_inner(
+            &raw,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions::default(),
+        )
+        .unwrap();
+        let secs = parse_sections(&default_wrapped.bytes).unwrap();
+        assert!(!secs.iter().any(|s| s.id == SEC_TABLE), "sole streaming callback should drop tables");
+        assert!(!secs.iter().any(|s| s.id == SEC_ELEMENT), "sole streaming callback should drop elem");
+
+        let data: Vec<u8> = (0..7988).map(|i| ((i * 17 + 5) % 91) as u8).collect();
+        let expected: u32 = data.iter().map(|&b| u32::from(b)).sum();
+        assert_eq!(
+            run_wasi_module(&default_wrapped.bytes, &data),
+            format!("{expected}\n").as_bytes()
+        );
+
+        // 2. Buffered stdin mode: 7988 B = 3*2016 + 1940 => exactly 4 fd_read calls (no 5th EOF call).
+        let fast_wrapped = wrap_module_as_wasi_inner(
+            &raw,
+            None,
+            Command::new("squid-test-absent-wasm-opt"),
+            WasiOptions {
+                short_read_eof: true,
+            },
+        )
+        .unwrap();
+        let (out, calls) = run_wasi_module_counting_reads(&fast_wrapped.bytes, &data, usize::MAX);
+        assert_eq!(out, format!("{expected}\n").as_bytes());
+        assert_eq!(calls, 4, "7988 B in 2016 B chunks should take exactly 4 fd_read calls");
     }
 }

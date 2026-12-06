@@ -110,6 +110,7 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::kw_for {return "kw_for";}
  if tag==squid_parse_token::kw_in {return "kw_in";}
  if tag==squid_parse_token::kw_ever {return "kw_ever";}
+ if tag==squid_parse_token::kw_while {return "kw_while";}
  if tag==squid_parse_token::kw_use {return "kw_use";}
  if tag==squid_parse_token::kw_return {return "kw_return";}
  if tag==squid_parse_token::kw_yield {return "kw_yield";}

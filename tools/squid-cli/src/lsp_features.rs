@@ -220,12 +220,13 @@ fn find_active_call_at(source: &str, off: usize) -> Option<(String, Option<Strin
                         | ">>"
                         | ".."
                         | "..="
+                        | "..<"
                 ))
             || (t.kind == TokKind::Ident
                 && matches!(
                     t.text.as_str(),
                     "let" | "const" | "return" | "if" | "then" | "else" | "case" | "of" | "in"
-                        | "use" | "and" | "or" | "for" | "break" | "func" | "io" | "type"
+                        | "use" | "and" | "or" | "for" | "while" | "break" | "continue" | "func" | "io" | "type"
                 ));
         if is_sep {
             call_start = idx + 1;
@@ -673,6 +674,40 @@ pub(super) fn build_document_highlights_json(doc: &OpenDoc, line: usize, col: us
         .iter()
         .find(|d| off >= d.decl_start && off <= d.decl_end);
 
+    // If cursor is on an attached loop label (`for[lbl]`, `while[lbl]`, `break[lbl]`, `continue[lbl]`),
+    // highlight only matching loop-label occurrences inside the enclosing declaration.
+    if let Some((lbl_name, _, _, _)) = loop_label_at_offset(&tokens, off) {
+        let (scope_start, scope_end) = match enclosing {
+            Some(d) => (d.decl_start, d.decl_end),
+            None => (0, doc.text.len()),
+        };
+        let mut lbl_highlights: Vec<(usize, usize, u8)> = Vec::new();
+        for (kw_idx, kw) in tokens.iter().enumerate() {
+            if kw.start < scope_start || kw.end > scope_end {
+                continue;
+            }
+            if let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(&tokens, kw_idx) {
+                let lbl = &tokens[lbl_idx];
+                if lbl.text == lbl_name {
+                    let kind = if matches!(kw.text.as_str(), "for" | "while") {
+                        3
+                    } else {
+                        2
+                    };
+                    lbl_highlights.push((lbl.start, lbl.end, kind));
+                }
+            }
+        }
+        let items: Vec<String> = lbl_highlights
+            .into_iter()
+            .map(|(s, e, kind)| {
+                let range = format_utf16_range(&doc.text, s, e);
+                format!("{{\"range\":{range},\"kind\":{kind}}}")
+            })
+            .collect();
+        return format!("[{}]", items.join(","));
+    }
+
     // If cursor is on `self` inside `target := ... self ...`, resolve `target`!
     let target_name = if raw_word == "self" {
         let (ls, le) = line_bounds_at(&doc.text, word_start);
@@ -707,17 +742,23 @@ pub(super) fn build_document_highlights_json(doc: &OpenDoc, line: usize, col: us
             && tokens[idx - 1].kind == TokKind::Symbol
             && tokens[idx - 1].text == "."
             && tokens[idx - 1].end == tok.start;
-        if preceded_by_dot {
+        if preceded_by_dot || is_loop_label_token(&tokens, idx) {
             continue;
         }
 
         if tok.text == target_name {
-            let is_write = (idx > 0
+            let is_for_binder = idx > 0
                 && tokens[idx - 1].kind == TokKind::Ident
                 && matches!(
                     tokens[idx - 1].text.as_str(),
                     "let" | "const" | "func" | "io" | "type" | "for"
-                ))
+                )
+                || (idx >= 4
+                    && tokens[idx - 4].kind == TokKind::Ident
+                    && tokens[idx - 4].text == "for"
+                    && crate::lint::attached_loop_label_at(&tokens, idx - 4)
+                        .is_some_and(|(_, after)| after == idx));
+            let is_write = is_for_binder
                 || (idx + 1 < tokens.len()
                     && tokens[idx + 1].kind == TokKind::Symbol
                     && tokens[idx + 1].text == ":=");
@@ -1161,11 +1202,11 @@ pub(super) fn build_code_lens_json(
 // tokenTypes:
 //  0: namespace, 1: type, 2: typeParameter, 3: parameter, 4: variable,
 //  5: property, 6: enumMember, 7: function, 8: method, 9: keyword,
-// 10: modifier, 11: comment, 12: string, 13: number, 14: operator, 15: macro
+// 10: modifier, 11: comment, 12: string, 13: number, 14: operator, 15: macro, 16: label
 // tokenModifiers:
 //  bit 0 (1): declaration, bit 1 (2): readonly, bit 2 (4): modification, bit 3 (8): defaultLibrary
 
-pub(super) const SEMANTIC_TOKENS_LEGEND_JSON: &str = "{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]}";
+pub(super) const SEMANTIC_TOKENS_LEGEND_JSON: &str = "{\"tokenTypes\":[\"namespace\",\"type\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"function\",\"method\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"operator\",\"macro\",\"label\"],\"tokenModifiers\":[\"declaration\",\"readonly\",\"modification\",\"defaultLibrary\"]}";
 
 fn is_builtin_type_name(s: &str) -> bool {
     matches!(
@@ -1173,6 +1214,9 @@ fn is_builtin_type_name(s: &str) -> bool {
         "Unit"
             | "Bool"
             | "U8"
+            | "I8"
+            | "U16"
+            | "I16"
             | "U32"
             | "I32"
             | "U64"
@@ -1219,6 +1263,7 @@ fn is_squid_keyword(s: &str) -> bool {
             | "case"
             | "of"
             | "for"
+            | "while"
             | "in"
             | "ever"
             | "do"
@@ -1458,15 +1503,34 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
                 }
                 if matches!(
                     tok.text.as_str(),
-                    "|>" | "<|" | "<$>" | ":=" | "=>" | "->" | "<-" | ".." | "..=" | "==" | "!=" | "<="
-                        | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^"
+                    "|>" | "<|" | "<$>" | ":=" | "=>" | "->" | "<-" | ".." | "..=" | "..<" | "=="
+                        | "!=" | "<=" | ">=" | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" | "&"
+                        | "|" | "^"
                 ) {
                     raw.push((tok.start, tok.end, 14, 0));
                 }
             }
             TokKind::Ident => {
                 let text = tok.text.as_str();
-                if is_squid_modifier_kw(text) {
+                if i >= 2
+                    && let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(&tokens, i - 2)
+                    && lbl_idx == i
+                {
+                    let is_decl = matches!(tokens[i - 2].text.as_str(), "for" | "while");
+                    raw.push((tok.start, tok.end, 16, if is_decl { 1 } else { 0 })); // label
+                } else if i >= 2
+                    && let Some((first, after_close)) =
+                        crate::lint::attached_return_target_at(&tokens, i - 2)
+                    && first == i
+                {
+                    if text == "do" && after_close == i + 2 {
+                        raw.push((tok.start, tok.end, 9, 0)); // keyword `do`
+                    } else if next.is_some_and(|n| n.text == ".") {
+                        raw.push((tok.start, tok.end, 0, 0)); // qualified module/type owner
+                    } else {
+                        raw.push((tok.start, tok.end, 7, 0)); // target function
+                    }
+                } else if is_squid_modifier_kw(text) {
                     raw.push((tok.start, tok.end, 10, 0));
                 } else if is_squid_keyword(text) {
                     raw.push((tok.start, tok.end, 9, 0));
@@ -1504,7 +1568,13 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
                     } else if rebound_vars.contains(&key) {
                         raw.push((tok.start, tok.end, 4, 4)); // variable + modification
                     } else {
-                        let is_decl = prev.is_some_and(|p| matches!(p.text.as_str(), "let" | "const" | "for"));
+                        let is_decl = prev
+                            .is_some_and(|p| matches!(p.text.as_str(), "let" | "const" | "for"))
+                            || (i >= 4
+                                && tokens[i - 4].kind == TokKind::Ident
+                                && tokens[i - 4].text == "for"
+                                && crate::lint::attached_loop_label_at(&tokens, i - 4)
+                                    .is_some_and(|(_, after)| after == i));
                         raw.push((tok.start, tok.end, 4, if is_decl { 1 | 2 } else { 2 }));
                     }
                 } else {
@@ -1913,10 +1983,11 @@ pub(super) fn domain_case_arms_for_type(ty: &str) -> Vec<String> {
             arms.push(seg.to_string());
             continue;
         }
-        // Range `lo..=hi` or `lo..hi`
+        // Range `lo..=hi`, `lo..<hi`, or `lo..hi`
         if let Some((lo_s, hi_s, inclusive)) = seg
             .split_once("..=")
             .map(|(a, b)| (a.trim(), b.trim(), true))
+            .or_else(|| seg.split_once("..<").map(|(a, b)| (a.trim(), b.trim(), false)))
             .or_else(|| seg.split_once("..").map(|(a, b)| (a.trim(), b.trim(), false)))
         {
             if let (Ok(lo), Ok(hi_raw)) = (lo_s.parse::<i64>(), hi_s.parse::<i64>()) {

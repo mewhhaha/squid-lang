@@ -486,6 +486,20 @@ diffs; 113 of 114 fixtures keep byte-identical Wasm, and
 `direct/generic_comprehensions.sq` shrinks by 4 bytes (7670 -> 7666) by
 inferring `3` directly as `U32` and dropping a redundant local.
 
+DirectArray, SIMD, Index Proofs, and WASI Stdin Streaming (6 December 2026)
+fixed cross-unit `DirectArray` binding collisions (keying by `(unit, binding)`),
+eliminated silent >16 alias overflow traps (raising `direct_arrays` cap to 192,
+reclaiming loop-iteration entries, guarding pre-hoists), enabled SIMD loads/
+stores, `&arr[..]` views, and monomorphic inlined read-only/mutating helpers on
+direct/static `.bss` arrays (up to 64 KiB), removed O(2^depth) nested-loop
+re-scans in `scanCarryInPlaceMulti`, added `simd.u8_shl`/`simd.u8_shr`/
+`simd.i8_shr_s` (`i8x16.{shl,shr_u,shr_s}`), extended `index_proofs` for
+arithmetic offsets and SIMD chunk bounds-check elision, and streamed WASI
+`AllocRaw` stdin in place. Re-recorded `expected.json`: 0 exit-code diffs,
+0 diagnostic diffs, and 0 Wasm byte/SHA diffs across all 114 fixtures; only
+JSON frontend work counters updated on the 7 fixtures that import `std/simd.sq`
+(+3 stdlib bodies).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

@@ -222,6 +222,7 @@ struct PackedF32x4 {
     depth: u32 = 0,
 }
 struct DirectArray {
+    unit: u32 = 0,
     binding: u32 = 0,
     slot_local: u32 = 0xffffffff,
     base: u32 = 0,
@@ -398,6 +399,7 @@ struct Fn {
     // Nested forwarding / inlining resolutions in progress (bounded against cycles).
     forward_depth: u32 = 0,
     inline_depth: u32 = 0,
+    inlined_proven_all: bool = false,
     const_tags: ConstTag[8] = [ConstTag {}; 8],
     const_tags_len: i64 = 0,
     // Stores of memory-holding values into untracked cells/effects: a loop body
@@ -428,6 +430,7 @@ struct Fn {
     // Direct child Core node eligible to elide F32 NaN canonicalization because
     // its immediate parent is itself a canonicalizing consumer.
     elide_f32_nan_node: u32 = 0,
+    elide_narrow_mask_node: u32 = 0,
     // Immediately-matched nullable-niche sum flattened into Wasm locals (no heap outline).
     pending_flat_sum: FlatSumDest = FlatSumDest {},
     pending_flat_sum_node: u32 = 0,
@@ -489,7 +492,7 @@ struct Fn {
     skip_fill_nodes: u32[8] = [0; 8],
     skip_fill_len: i64 = 0,
     // Backend-only stack-inlined small fixed local arrays (skip owner table open/check/release).
-    direct_arrays: DirectArray[16] = [DirectArray {}; 16],
+    direct_arrays: DirectArray[192] = [DirectArray {}; 192],
     direct_arrays_len: i64 = 0,
     // Active specialized recursive worker state (never cleared by invalidateCheckedContainers).
     worker_spec: i64 = -1,
@@ -530,11 +533,12 @@ fn findDirectArray(f: const Fn&, binding: u32) -> i64 {
     var at = f.direct_arrays_len;
     while at > 0 {
         at -= 1;
-        if f.direct_arrays[at].binding == binding { return at; }
+        if f.direct_arrays[at].unit == f.unit && f.direct_arrays[at].binding == binding { return at; }
     }
     return -1;
 }
 fn findDirectArrayBySlot(f: const Fn&, slot_local: u32) -> i64 {
+    if isShadowWord(slot_local) { return -1; }
     var at = f.direct_arrays_len;
     while at > 0 {
         at -= 1;
@@ -542,9 +546,107 @@ fn findDirectArrayBySlot(f: const Fn&, slot_local: u32) -> i64 {
     }
     return -1;
 }
+recursive fn collectDirectArrayWordOffsets(g: Generator&, ty: Ty, base_off: i64, out_off: i64[16]&, out_len: i64&, depth: i64 = 0) {
+    if depth > 6 || out_len >= 16 { return; }
+    let n = g.types.node(ty);
+    match n.tag {
+        array, view => {
+            out_off[out_len] = base_off;
+            out_len += 1;
+        },
+        tuple => {
+            let boxed, berr = g.types.boxed(ty);
+            if berr != squid_direct_types::Error.none || boxed { return; }
+            var off = base_off;
+            for item in g.types.tupleItems(ty) {
+                let lay, lerr = g.types.layout(item);
+                if lerr != squid_direct_types::Error.none { return; }
+                collectDirectArrayWordOffsets(g, item, off, out_off, out_len, depth + 1);
+                off += lay.len;
+            }
+        },
+        record => {
+            let boxed, berr = g.types.boxed(ty);
+            if berr != squid_direct_types::Error.none || boxed { return; }
+            var off = base_off;
+            for fi in 0..(n.b as i64) {
+                let fty = g.types.recordField(ty, fi).ty;
+                let lay, lerr = g.types.layout(fty);
+                if lerr != squid_direct_types::Error.none { return; }
+                collectDirectArrayWordOffsets(g, fty, off, out_off, out_len, depth + 1);
+                off += lay.len;
+            }
+        },
+        nominal => {
+            let boxed, berr = g.types.boxed(ty);
+            if berr != squid_direct_types::Error.none || boxed { return; }
+            let cases, cerr = g.types.variants(ty);
+            if cerr != squid_direct_types::Error.none || cases.len != 1 { return; }
+            let pty = g.types.variant_payloads[cases.payloads];
+            collectDirectArrayWordOffsets(g, pty, base_off, out_off, out_len, depth + 1);
+        },
+        _ => {},
+    }
+}
+fn valHasDirectArray(g: Generator&, f: const Fn&, value: Val) -> bool {
+    if f.direct_arrays_len == 0 || value.len < 2 { return false; }
+    let tag = tagOf(g, value.ty);
+    if tag == squid_direct_types::Tag.array || tag == squid_direct_types::Tag.view {
+        return findDirectArrayBySlot(f, w(g, value, 0)) >= 0;
+    }
+    if tag != squid_direct_types::Tag.tuple && tag != squid_direct_types::Tag.record && tag != squid_direct_types::Tag.nominal {
+        return false;
+    }
+    var offs: i64[16] = [0; 16];
+    var olen: i64 = 0;
+    collectDirectArrayWordOffsets(g, value.ty, 0, offs, olen, 0);
+    for oi in 0..olen {
+        let pos = offs[oi];
+        if pos + 1 < (value.len as i64) && findDirectArrayBySlot(f, w(g, value, pos)) >= 0 {
+            return true;
+        }
+    }
+    return false;
+}
+fn makePreservingDirectVal(g: Generator&, f: Fn&, ty: Ty, template: Val, id: u32) -> Val, Error {
+    let words, err = g.types.layout(ty);
+    if err != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+    if words.len != (template.len as i64) { return fresh(g, f, ty, id); }
+    var offs: i64[16] = [0; 16];
+    var olen: i64 = 0;
+    collectDirectArrayWordOffsets(g, ty, 0, offs, olen, 0);
+    let start = g.s.words.len as u32;
+    for wi in 0..words.len {
+        var keep = false;
+        for oi in 0..olen {
+            let p = offs[oi];
+            if (wi == p || wi == p + 1) && p + 1 < (template.len as i64) && findDirectArrayBySlot(f, w(g, template, p)) >= 0 {
+                keep = true;
+                break;
+            }
+        }
+        if keep {
+            g.s.words.push(w(g, template, wi));
+        } else {
+            g.s.words.push(local(g, f, words[wi]));
+        }
+    }
+    return Val { ty, start, words.len as u32 }, squid_direct_types::Error.none;
+}
 fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff, static_addr: u32 = 0) {
-    if binding == 0 || f.direct_arrays_len >= 16 { return; }
-    f.direct_arrays[f.direct_arrays_len] = DirectArray { binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
+    if binding == 0 { return; }
+    let entry = DirectArray { f.unit, binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
+    var at = f.direct_arrays_len;
+    while at > 0 {
+        at -= 1;
+        if f.direct_arrays[at].depth < f.depth { break; }
+        if binding != 0xffffffff && f.direct_arrays[at].unit == f.unit && f.direct_arrays[at].binding == binding {
+            f.direct_arrays[at] = entry;
+            return;
+        }
+    }
+    if f.direct_arrays_len >= 192 { return; }
+    f.direct_arrays[f.direct_arrays_len] = entry;
     f.direct_arrays_len += 1;
 }
 fn findWorkerR(f: const Fn&, slot: u32, generation: u32) -> i64 {
@@ -680,6 +782,15 @@ fn findCheckedMask(f: const Fn&, index: u32) -> i64 {
     }
     return -1;
 }
+fn recordDomainMask(g: const Generator&, f: Fn&, val: Val) {
+    if val.len != 1 { return; }
+    let loc = w(g, val, 0);
+    if isShadowWord(loc) || findCheckedMask(f, loc) >= 0 { return; }
+    let ok, _, hi, is_signed = g.types.domainBounds32(val.ty);
+    if ok && !is_signed {
+        recordCheckedMask(f, loc, 0xffffffff, hi, true);
+    }
+}
 fn recordCheckedAdd(f: Fn&, res: u32, base: u32, idx: u32, c: u32, neg: bool = false) {
     if f.checked_adds_len >= 32 { return; }
     f.checked_adds[f.checked_adds_len] = CheckedAdd { res, base, idx, c, neg, f.depth };
@@ -703,7 +814,12 @@ fn findCheckedSimdWindow(f: const Fn&, slot: u32, generation: u32, base_local: u
     while i > 0 {
         i -= 1;
         let e = f.checked_simd[i];
-        if e.slot == slot && e.generation == generation && e.base_local == base_local && e.idx_local == idx_local &&
+        let match_arr = if slot == 0xffffffff {
+            e.slot == 0xffffffff && (e.generation == generation || findCheckedLe(f, e.generation, generation) >= 0)
+        } else {
+            e.slot == slot && e.generation == generation
+        };
+        if match_arr && e.base_local == base_local && e.idx_local == idx_local &&
             delta >= e.min_delta && end_delta <= e.max_end_delta {
             return i;
         }
@@ -1831,6 +1947,19 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
         }
         f.checked_sub1_len = out;
     }
+    if f.checked_simd_len != 0 {
+        var out: i64 = 0;
+        for i in 0..f.checked_simd_len {
+            let entry = f.checked_simd[i];
+            var hit = false;
+            for at in 0..(value.len as i64) {
+                let lid = g.s.words[value.start + at];
+                if lid == entry.slot || lid == entry.generation || lid == entry.base_local || lid == entry.idx_local { hit = true; break; }
+            }
+            if !hit { f.checked_simd[out] = entry; out += 1; }
+        }
+        f.checked_simd_len = out;
+    }
     if f.packed_f32x4_len != 0 {
         var out: i64 = 0;
         for i in 0..f.packed_f32x4_len {
@@ -1880,6 +2009,13 @@ fn valOf2(g: Generator&, ty: Ty, a: u32, b: u32) -> Val {
     g.s.words.push(a);
     g.s.words.push(b);
     return Val { ty, (g.s.words.len - 2) as u32, 2 };
+}
+fn valOf4(g: Generator&, ty: Ty, a: u32, b: u32, c: u32, d: u32) -> Val {
+    g.s.words.push(a);
+    g.s.words.push(b);
+    g.s.words.push(c);
+    g.s.words.push(d);
+    return Val { ty, (g.s.words.len - 4) as u32, 4 };
 }
 // The flat-word length of a value's layout.
 fn layoutLen(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error {
@@ -2063,6 +2199,7 @@ fn copy(g: Generator&, f: Fn&, from: Val, to: Val, id: u32) -> Error {
         let dst_at = shadowIndex(g.s.words[to.start]);
         let dst_shadow = g.s.v128_shadows[dst_at];
         let src_vloc = ensureV128(g, f, from);
+        g.s.v128_shadows[dst_at].has_const = false;
         if src_vloc != dst_shadow.vloc {
             lget(g, src_vloc);
             lset(g, dst_shadow.vloc);
@@ -2181,6 +2318,8 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
     // Node zero is an absent value, such as a bare `return ()`.
     let elide_f32_nan = id != 0 && f.elide_f32_nan_node == id;
     f.elide_f32_nan_node = 0;
+    let elide_narrow = id != 0 && f.elide_narrow_mask_node == id;
+    f.elide_narrow_mask_node = 0;
     let flat_sum_here = id != 0 && f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
     let dest_here = id != 0 && f.pending_dest_node == id;
@@ -2203,17 +2342,17 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             return constant(g, f, id, if equal {1} else {0}, true);
         },
         reference => { return reference(g, f, id); },
-        scalar => { return scalar(g, f, id, elide_f32_nan); },
+        scalar => { return scalar(g, f, id, elide_f32_nan, false, elide_narrow); },
         logical => { return logical(g, f, id); },
         call => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            return call(g, f, id, elide_f32_nan);
+            return call(g, f, id, elide_f32_nan, elide_narrow);
         },
         associated => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            return associated(g, f, id, elide_f32_nan);
+            return associated(g, f, id, elide_f32_nan, elide_narrow);
         },
         if_value, if_stmt => { return ifNode(g, f, id); },
         block_ => {
@@ -2268,7 +2407,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         project => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            return project(g, f, id);
+            return project(g, f, id, elide_narrow);
         },
         match_ => { return match_(g, f, id); },
         pattern_bind => { return patternBind(g, f, id); },
@@ -2362,7 +2501,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var value = neverVal();
     var has_grown = false;
     var has_direct = false;
-    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && (!g.s.has_rt || !g.s.rt.has_fork) && f.direct_arrays_len < 16 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
+    if n.c < 2 && m.binding(n.a).scheme.variables.len == 0 && (!g.s.has_rt || !g.s.rt.has_fork) && f.direct_arrays_len < 192 && f.tco_inhibit == 0 && !bindingCaptured(g, f, n.a) {
         if rhs_tag == squid_check_core::Tag.array ||
             (rhs_tag == squid_check_core::Tag.array_op && m.arrayOperation(n.b) == squid_backend_collection_ops::Op.fill) ||
             rhs_tag == squid_check_core::Tag.call {
@@ -2370,6 +2509,13 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if derr != squid_direct_types::Error.none { return direct_val, derr; }
             if ok_direct {
                 value = direct_val;
+                has_direct = true;
+            }
+        } else if rhs_tag == squid_check_core::Tag.record || rhs_tag == squid_check_core::Tag.construct {
+            let rec_val, ok_rec, rerr = tryEmitDirectRecordBind(g, f, n.a, n.b, id);
+            if rerr != squid_direct_types::Error.none { return rec_val, rerr; }
+            if ok_rec {
+                value = rec_val;
                 has_direct = true;
             }
         }
@@ -2457,11 +2603,18 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     bindPut(g, f, n.a, value);
     if !has_direct && n.c < 2 && value.ty != squid_direct_types::never {
         var src_da: i64 = -1;
-        if rhs_tag == squid_check_core::Tag.reference {
-            src_da = findDirectArray(f, localRef(m, n.b));
-        } else if rhs_tag == squid_check_core::Tag.update {
-            let uinfo = m.updateInfo(n.b);
+        let rhs_u = unwrapDirectBindRhs(m, n.b);
+        let rhs_u_tag = if rhs_u != 0 { m.node(rhs_u).tag } else { rhs_tag };
+        if rhs_u_tag == squid_check_core::Tag.reference {
+            src_da = findDirectArray(f, localRef(m, rhs_u));
+        } else if rhs_u_tag == squid_check_core::Tag.update {
+            let uinfo = m.updateInfo(rhs_u);
             src_da = findDirectArray(f, localRef(m, uinfo.root));
+        } else if rhs_u_tag == squid_check_core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(rhs_u)) {
+            let ch = m.children(rhs_u);
+            if ch.len >= 3 { src_da = findDirectArray(f, localRef(m, ch[0])); }
+        } else if tagOf(g, value.ty) == squid_direct_types::Tag.array && value.len >= 2 {
+            src_da = findDirectArrayBySlot(f, w(g, value, 0));
         }
         if src_da >= 0 {
             let da = f.direct_arrays[src_da];

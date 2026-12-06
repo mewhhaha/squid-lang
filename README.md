@@ -167,10 +167,10 @@ io main (): #[U32] => encode_fields ($Player { id: 7 }) // #[10, 7, 20, 100]
 
 ### SIMD by default with `@spark`
 
-Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`.
+Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`—or write explicit 128-bit `std/simd` kernels (`U8x16`, `U16x8`, `U32x4`, `F32x4`, `U64x2`, `F64x2`) with `v128.const` tables and static chunk bounds proofs.
 
 ```squid
-func integrate (px: #[F32]) -> (vx: #[F32]) -> (ax: #[F32]) -> (dt: F32): #[F32] =>
+func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32): #[n; F32] =>
   let half_dt2 = 0.5 * dt * dt
   return @spark #[px[i] + vx[i] * dt + ax[i] * half_dt2 | i <- 0 .. px.length]
 ```
@@ -200,16 +200,24 @@ func step_counter (st: own U32) -> (delta: U32): (U32, U32) => (st + delta, st +
 </details>
 
 <details>
-<summary><b>Custom operators, backtick infix &amp; diagnostics</b> — user-defined operators, backticked 2-arg functions, guarded destructuring, and blame-tracked errors</summary>
+<summary><b>Control flow, custom operators, backtick infix &amp; diagnostics</b> — <code>while</code> / labeled jumps, <code>else cond:</code>, user-defined operators, backticked 2-arg functions, guarded destructuring, and blame-tracked errors</summary>
 
 ```squid
 func (+*) (a: U32) -> (b: U32): U32 => a * b + 1
 func clamp_hi (x: U32) -> (hi: U32): U32 => if x > hi then hi else x
 
 func first_or_zero (xs: #[U32]): U32 =>
-  let $Just x = xs.get 0 else:
-    return 0
+  let $Just x = xs.get 0 else: return 0
+  if x == 0: return 0
+  else x > 100: return 100
   return (x `clamp_hi` 10) +* 3
+
+func scan_until (xs: &[U32]) -> (target: U32): U32 =>
+  let i = 0u32
+  while[scan] i < xs.length:
+    if xs[i] == target: break[scan]
+    i := self + 1
+  return i
 ```
 
 ```text

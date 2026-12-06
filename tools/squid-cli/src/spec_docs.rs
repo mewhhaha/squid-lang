@@ -102,24 +102,24 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9.3 — Ownership",
         )),
         "return" => Some((
-            "return expr  |  return[function] expr",
-            "Supplies the nearest result scope in the current call. A `do:` opens its own result scope. Naming a function in brackets exits that active function through an inlineable call path.",
-            "Squid Spec §5.1, §7 — Control Flow",
+            "return expr  |  return[function] expr  |  return[do] expr",
+            "Supplies the nearest result scope in the current call (function suite, `do:`, `fork`, or `region:`). Naming a function (`return[name]`) exits that active function through an inlineable call path; `return[do]` exits the enclosing `do` block.",
+            "Squid Spec §5.1, §9.5 — Control Flow",
         )),
         "if" => Some((
-            "if cond then a else b  |  if cond: suite [else: suite]",
-            "Conditional expression (`if ... then ... else ...`) or statement suite (`if cond:` / `if let pat = expr:`).",
-            "Squid Spec §7 — Control Flow",
+            "if cond then a else b  |  if cond: stmt_or_suite [else cond: ... | else: ...]",
+            "Conditional expression (`if ... then ... else ...`) or statement (`if cond:` / `if let pat = expr:`). Supports single-line clauses (`if cond: return v`) and `else cond:` / `else if` / `else let` / `else:` chains.",
+            "Squid Spec §8.5, §9.5 — Control Flow",
         )),
         "then" => Some((
             "if cond then expr1 else expr2",
             "Introduces the true branch of an inline conditional expression.",
-            "Squid Spec §7 — Control Flow",
+            "Squid Spec §8.5 — Control Flow",
         )),
         "else" => Some((
-            "else expr  |  else: suite  |  let $Pat x = expr else: suite",
-            "Introduces the false branch of an `if` or the exiting fallback suite of a refutable `let` destructuring.",
-            "Squid Spec §7 — Control Flow",
+            "else expr  |  else cond: ...  |  else if cond: ...  |  else let pat = expr: ...  |  else: ...  |  let pat = expr else: ...",
+            "Introduces a conditional (`else cond:`, `else if cond:`, `else let pat = expr:`) or unconditional (`else:`) fallback branch, or the exiting fallback of a refutable `let` destructuring. Accepts an indented suite or a single inline statement.",
+            "Squid Spec §9.1, §9.5 — Control Flow",
         )),
         "case" => Some((
             "case expr of\n  $Pat1 => ...\n  [head, ...rest] => ...\n  [] => ...",
@@ -132,29 +132,34 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §7 — Pattern Matching",
         )),
         "for" => Some((
-            "for i in start..end: suite  |  for x in coll: suite  |  for ever: suite",
-            "Structured loop over a half-open range (`a..b`), collection/iterator, or infinite loop (`for ever:`). Supports `break` and `continue`.",
-            "Squid Spec §7 — Loops",
+            "for[label]? i in start..end: suite  |  for[label]? x in coll: suite  |  for[label]? ever: suite",
+            "Structured loop over a half-open range (`a..b`), collection/iterator, or infinite loop (`for ever:`). Supports optional `[label]` (adjacent to `for`), `break` / `break[label]`, and `continue` / `continue[label]`.",
+            "Squid Spec §9.5 — Loops",
         )),
         "in" => Some((
             "for item in source:",
             "Connects the loop binding to the range or iterable expression in a `for` loop.",
-            "Squid Spec §7 — Loops",
+            "Squid Spec §9.5 — Loops",
         )),
         "ever" => Some((
-            "for ever:\n  ...",
-            "Opens an unconditional loop terminated by `break` or `return`.",
-            "Squid Spec §7 — Loops",
+            "for ever:\n  ...  |  for[label] ever:\n  ...",
+            "Opens an unconditional loop terminated by `break`, `break[label]`, or `return`.",
+            "Squid Spec §9.5 — Loops",
+        )),
+        "while" => Some((
+            "while cond: stmt_or_suite  |  while[label] cond: stmt_or_suite",
+            "Condition-tested pure loop over carried rebound locals (equivalent to `for ever: if not cond: break`). Supports single-line bodies, optional `[label]`, `break` / `break[label]`, `continue` / `continue[label]`, and inductive bounds proofs.",
+            "Squid Spec §9.5 — Loops",
         )),
         "break" => Some((
-            "break",
-            "Exits the nearest enclosing `for` loop. Use `return value` to give a `do:` block its result.",
-            "Squid Spec §7 — Control Flow",
+            "break  |  break[label]",
+            "Exits the nearest enclosing loop (or the enclosing loop labeled `label`), carrying the latest rebound locals. Use `return value` to supply a `do:` block's result.",
+            "Squid Spec §9.5 — Control Flow",
         )),
         "continue" => Some((
-            "continue",
-            "Skips the remainder of the current `for` loop iteration and advances to the next iteration.",
-            "Squid Spec §7 — Loops",
+            "continue  |  continue[label]",
+            "Skips the remainder of the current iteration of the nearest loop (or the enclosing loop labeled `label`) and advances to the next iteration, carrying rebound locals.",
+            "Squid Spec §9.5 — Loops",
         )),
         "use" => Some((
             "use x <- Effect.op arg  |  use Effect.op arg",
@@ -256,6 +261,21 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         "U8" => Some((
             "type U8",
             "8-bit unsigned integer (`0..=255`) with wrapping arithmetic. Literal suffix `u8` (e.g. `42u8`, `'a'`).",
+            "Squid Spec §3.4 — Built-in Types",
+        )),
+        "I8" => Some((
+            "type I8",
+            "8-bit signed two's-complement integer (`-128..=127`) with wrapping arithmetic. Literal suffix `i8` (e.g. `-1i8`).",
+            "Squid Spec §3.4 — Built-in Types",
+        )),
+        "U16" => Some((
+            "type U16",
+            "16-bit unsigned integer (`0..=65_535`) with wrapping arithmetic. Literal suffix `u16` (e.g. `1024u16`).",
+            "Squid Spec §3.4 — Built-in Types",
+        )),
+        "I16" => Some((
+            "type I16",
+            "16-bit signed two's-complement integer (`-32_768..=32_767`) with wrapping arithmetic. Literal suffix `i16` (e.g. `-16i16`).",
             "Squid Spec §3.4 — Built-in Types",
         )),
         "U32" => Some((
@@ -454,7 +474,17 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         ".." => Some((
             "start..end",
-            "Half-open integer range (`start <= i < end`) used in `for i in start..end:`, comprehensions, and slices (`&xs[a..b]`).",
+            "Half-open integer range (`start <= i < end`) used in `for i in start..end:`, comprehensions, slices (`&xs[a..b]`), and domain types (`0..4096`).",
+            "Squid Spec §3.5 — Ranges",
+        )),
+        "..=" => Some((
+            "start..=end",
+            "Closed inclusive range (`start <= i <= end`) used in domain types (`0..=255`, `'a'..='z'`), `case` patterns, and loops.",
+            "Squid Spec §3.5 — Ranges",
+        )),
+        "..<" => Some((
+            "start..<end",
+            "Explicit half-open exclusive range (`start <= i < end`) used in `for` loops, slices, and domain types.",
             "Squid Spec §3.5 — Ranges",
         )),
         "..." => Some((

@@ -18,7 +18,7 @@ export const cuts = {
   owner: [{ from: "// Writes pixel", until: "// Where a point lands" }],
   spark: [
     { from: "// One pixel of empty sky", until: "io frame" },
-    { from: "pixels: spark", until: "depth: Array.create" },
+    { from: "pixels: @spark", until: "depth: Array.create" },
   ],
 } satisfies Record<string, Cut[]>;
 

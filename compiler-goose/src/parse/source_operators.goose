@@ -335,6 +335,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   squid_parse_ast::tag_break_stmt => { if validate_controls(self_,tree,pool,context,locals)&&self_.loops==0 { fail(self_,tree,pool,context,locals,c_break_scope,id,tree.span(id).start,0); } },
   squid_parse_ast::tag_continue_stmt => { if validate_controls(self_,tree,pool,context,locals)&&self_.loops==0 { fail(self_,tree,pool,context,locals,c_continue_scope,id,tree.span(id).start,0); } },
   squid_parse_ast::tag_forever_stmt => { loop_scope(self_,tree,pool,context,locals,0,n.a,depth+1); },
+  squid_parse_ast::tag_while_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); if stopped(self_,tree,pool,context,locals) { return; } loop_scope(self_,tree,pool,context,locals,0,n.b,depth+1); },
   squid_parse_ast::tag_field_access => {
    var base=n.a; while tree.node(base).tag==a_group { base=tree.node(base).a; } let source=tree.node(base);
    if source.tag==a_name&&!local(self_,tree,pool,context,locals,source.a)&&context.source_qualified_exists(source.a,n.b) { return; } walk(self_,tree,pool,context,locals,n.a,depth+1);

@@ -278,10 +278,10 @@ const stops: Array<Stop> = [
   {
     id: "spark",
     title: "SIMD for a word.",
-    what: "vectorizes a loop with spark",
+    what: "vectorizes a loop with @spark",
     text: (
       <p>
-        Put <code>spark</code> in front of an elementwise comprehension and it compiles to
+        Put <code>@spark</code> in front of an elementwise comprehension and it compiles to
         WebAssembly SIMD, four lanes at a time.
       </p>
     ),

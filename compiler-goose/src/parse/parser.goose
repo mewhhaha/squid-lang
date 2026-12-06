@@ -379,6 +379,7 @@ let t_kw_of=squid_parse_token::kw_of;
 let t_kw_for=squid_parse_token::kw_for;
 let t_kw_in=squid_parse_token::kw_in;
 let t_kw_ever=squid_parse_token::kw_ever;
+let t_kw_while=squid_parse_token::kw_while;
 let t_kw_use=squid_parse_token::kw_use;
 let t_kw_return=squid_parse_token::kw_return;
 let t_kw_yield=squid_parse_token::kw_yield;
@@ -465,6 +466,7 @@ let a_if_let_stmt=squid_parse_ast::tag_if_let_stmt;
 let a_for_stmt=squid_parse_ast::tag_for_stmt;
 let a_range_stmt=squid_parse_ast::tag_range_stmt;
 let a_forever_stmt=squid_parse_ast::tag_forever_stmt;
+let a_while_stmt=squid_parse_ast::tag_while_stmt;
 let a_case_expr=squid_parse_ast::tag_case_expr;
 let a_case_arm=squid_parse_ast::tag_case_arm;
 let a_pattern_row=squid_parse_ast::tag_pattern_row;
@@ -2191,7 +2193,7 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   let target=return_target(p,source,tokens,token.end);
   return add(p,source,tokens,a_continue_stmt,target,0,0,start);
  }
- if at(p,source,tokens,t_kw_if) { return if_statement(p,source,tokens); } if at(p,source,tokens,t_kw_for) { return for_statement(p,source,tokens); } if handler_statement_ahead(p,source,tokens) { return handler_statement(p,source,tokens); }
+ if at(p,source,tokens,t_kw_if) { return if_statement(p,source,tokens); } if at(p,source,tokens,t_kw_for) { return for_statement(p,source,tokens); } if at(p,source,tokens,t_kw_while) { return while_statement(p,source,tokens); } if handler_statement_ahead(p,source,tokens) { return handler_statement(p,source,tokens); }
  if at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#" {
   if peek(p,tokens,1)==t_kw_for { return comptime_for(p,source,tokens,false); }
   if peek(p,tokens,1)==t_kw_if { return comptime_if_statement(p,source,tokens); }
@@ -2443,6 +2445,15 @@ recursive fn for_statement(p: Parser&,source: const u8[:],tokens: const Token[:]
   return collection_loop(p,source,tokens,wild,first,end,body,false,start,label);
  }
  return add(p,source,tokens,a_range_stmt,first,end,body,start);
+}
+recursive fn while_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let while_tok=expect(p,source,tokens,t_kw_while);
+ let start=while_tok.start;
+ let label=return_target(p,source,tokens,while_tok.end);
+ let cond=expression(p,source,tokens);
+ expect(p,source,tokens,t_colon);
+ let body=inline_or_suite(p,source,tokens);
+ return add(p,source,tokens,a_while_stmt,cond,body,label,start);
 }
 recursive fn constructor_fields(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }
@@ -3132,7 +3143,7 @@ fn type_atom_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i6
  return false;
 }
 fn is_statement_tag(tag: squid_parse_ast::Tag) -> bool {
- return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
+ return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_while_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
 }
 fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag==t_char_literal||tag==t_string||tag==t_template_string||tag==t_hash||tag==t_caret||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_kw_true||tag==t_kw_false; }
 fn parser_context(pool: squid_parse_symbols::Pool&,tree: Tree&) -> Parser {

@@ -50,7 +50,7 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 
 - **Borrow by default.** An unannotated parameter (`func sum (xs: #[U32])`) borrows with zero copies and leaves ownership with the caller.
-- **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for large records holding storage) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). The compiler reuses the buffer or boxed record block in place with zero GC and zero extra allocation.
+- **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for records/structs holding fixed `#[N; T]` or dynamic arrays) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). Fixed-length `#[N; T]` fields inside flat records or single-constructor structs and tuple returns `(#[N; T], U32)` from `@[inline]` helpers stay zero-runtime (stack / static `.bss`) with zero GC and zero extra allocation.
 - **Make timeline splits explicit.**
   - `x.copy` — O(n) independent uniquely owned copy (O(1) for `~[T]`).
   - `@freeze x` — O(1) immutable `*T` shared across scopes and closures.
@@ -83,9 +83,11 @@ io main (): F32 =>
 
 ## 3. Flat Control Flow & Exhaustive Patterns
 
-- **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `@panic`).
+- **Use `else cond:` and single-line clauses** to keep branching flat without nesting: `if x == 0: return 0`, `else x < 10: return 1`, `else let $Just v = opt: return v`, `else: return 2`.
+- **Use `while cond:` for condition-driven loops** (and `while[label] cond:` / `for[label] ...:` with `break[label]` and `continue[label]` for clean multi-level exits). Any outer local rebound with `:=` carries across iterations purely, and the bounds prover understands `while` guards like `while n - i >= 16:` and inductive carry bounds.
+- **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `@panic`) and can be written inline (`let $Just v = opt else: return 0`).
+- **Use `return[name] value`** to exit an enclosing active named function across inlineable helpers/callbacks, and `return value` inside `do:` blocks to scope local setup inside an expression without introducing a helper function.
 - **Use `if let` when only the matching branch matters.**
-- **Use `do:` + `break value`** to scope local setup inside an expression without introducing a helper function.
 - **Match multiple values at once with `case a, b of`** instead of nested `case` or tuple allocations.
 - **Destructure arrays, packed arrays, and sequences with `[...]` patterns.** Use `[]`, `[a, b]`, `[first, ...]`, `[..., last]`, and `[first, ...rest]` directly in `case`, `let`, and `if let` (`...rest` binds zero-copy `&[T]` on arrays, CoW `~[T]` on sequences, and anonymous `...` only on `%[T]`; literal `#[N; T]` supports irrefutable `let [x, y] = pair`).
 - **Use single-expression `func x => expr`** for one-liners and block-bodied `func x =>` with explicit `return` for multi-step logic.
@@ -94,8 +96,7 @@ io main (): F32 =>
 type Mode is data = $Fast | $Safe
 
 func pick_limit (mode: Mode) -> (opt: Maybe U32): U32 =>
-  let $Just cap = opt else:
-    return 0
+  let $Just cap = opt else: return 0
   return case mode, cap > 100 of
     $Fast, true => 100
     $Fast, false => cap
@@ -103,10 +104,17 @@ func pick_limit (mode: Mode) -> (opt: Maybe U32): U32 =>
 
 func bounded_step (xs: #[U32]) -> (idx: U32): U32 =>
   let found = do:
-    if let $Just v = xs.get idx:
-      break v + 1
-    break 0
+    if let $Just v = xs.get idx: return v + 1
+    return 0
   return found
+
+func find_first_gt (xs: &[U32]) -> (limit: U32): U32 =>
+  let i = 0u32
+  while i < xs.length:
+    if xs[i] > limit: return xs[i]
+    else xs[i] == 0: i := self + 1
+    else: i := self + 1
+  return 0
 
 func split_ends (sq: ~[U32]) -> (pair: #[2; U32]): U32 =>
   let [px, py] = pair
@@ -116,7 +124,12 @@ func split_ends (sq: ~[U32]) -> (pair: #[2; U32]): U32 =>
     [head, ...mid, tail] => head + tail + mid.length
   return px + py + ends
 
-io main (): U32 => pick_limit $Fast ($Just 140) + bounded_step #[10, 20] 1 + split_ends ~[3, 4, 5, 6] #[1, 2]
+io main (): U32 =>
+  let a = pick_limit $Fast ($Just 140)
+  let b = bounded_step #[10, 20] 1
+  let c = split_ends ~[3, 4, 5, 6] #[1, 2]
+  let d = find_first_gt #[1, 0, 9, 4] 5
+  return a + b + c + d
 ```
 
 ## 4. High-Throughput SIMD, Deterministic Parallelism & Scaling Primitives
@@ -127,6 +140,8 @@ io main (): U32 => pick_limit $Fast ($Just 140) + bounded_step #[10, 20] 1 + spl
 - **Compose zero-alloc pipelines and dense structures.** Use `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]` to guide inlining and cold-code placement.
 - **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
 - **Pre-reserve or use counted range-push loops.** `for i in 0 .. n: out := self.push (a * i + b)` pre-reserves once and fills via SIMD without repeated growth checks; for conditional pushes, start with `Array.with_capacity n`.
+- **Use `std/simd` directly for byte-level / 16-bit / custom SIMD kernels.** Build constant tables with `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` (all folded to `v128.const`, staying zero-spill across `@[inline]` returns). Combine `u8_*` / `u16_*` arithmetic, bitwise, comparisons, `any_*` / `all_true` predicates, `u8_extract` / `u16_extract`, `u8_slide_right_1`, `u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask` / `u16_bitmask` / `u32_bitmask`, and `simd.u8x16_slice_u64`/`u32`. Scan chunks with `while n - i >= 16:` or offset chunk windows `i + k` (bounds-check elided via unified inductive loop-carry, branch-guarded merge, `min`/`max`, and `U32x4` lane-range proofs), and write in place to `own #[N; T]` with `simd.store_*` (and direct narrow `U8`/`I8`/`U16`/`I16` element stores elide redundant low-bit masks).
+- **Use domain-typed fixed arrays (`#[256; 0..4096]`)** when storing bounded indices into another fixed table (`#[4096; U64]`): the element domain propagates into `adj[cur[i]]` without manual `& mask` checks.
 - **Keep `#kernel` and `#process` pure.** Exported compute kernels and stateful processes cannot perform unhandled effects; pass flat arrays or scalars across the host boundary.
 
 ```squid
@@ -159,7 +174,7 @@ io main (): F32 => sum_f32 (saxpy 2.0 #[1.0, 2.0, 3.0, 4.0] #[0.5, 0.5, 0.5, 0.5
 
 ## 5. Pipelines, Custom Operators & Backtick Infix
 
-- **Chain left-to-right transformations with `|>`.** Application binds tighter than `|>`, so partial applications read cleanly without nested parentheses.
+- **Chain left-to-right transformations with `|>`, `>>>`/`<<<`, and operator sections.** Application binds tighter than `|>`, `f >>> g` composes functions left-to-right (`g <<< f` right-to-left), and sections like `(+ 1)`, `(== ',')`, or `(10 -)` avoid boilerplate lambdas.
 - **Name custom operators in parentheses** (`func (++) a -> b => ...`) and pass any operator as a first-class function (`(+)`, `(*)`).
 - **Use backticks to apply any 2-argument function infix** (``x `F32.min` y``, ``xs `concat_u32` ys``). Backtick infix binds at precedence `80` (tighter than `**`, looser than function application) and is left-associative.
 - **Rely on whole-program lambda-set specialization (LSS) for first-class functions.** Module-`const` partial applications (`const scale = mul 2`), function-bearing records/tuples (`Codec`, `Reducer`, policy structs), small `if`/`case` function joins (`2..=8`), function arrays, `@freeze` closures, and polymorphic higher-order functions devirtualize automatically to direct calls/inlines or compact branch chains with zero `call_indirect`. Write multi-argument functions with `func a -> b -> c =>` rather than deeply nested `func a => func b =>` chains so closures stay within the 4-capture specialization cap.
@@ -244,7 +259,8 @@ io main (): U32 => weighted_sum ($Stats {})
 ## 8. Error Handling & Anti-Patterns
 
 - **Use `Maybe a`** when absence is ordinary and needs no reason; **use `Result [a, e]`** when callers need a typed error reason; reserve `@panic` for unrecoverable invariant bugs.
-- **Chain fallible steps flatly** with `let $Ok v = ... else: return $Err ...`, `Result.map`, `Result.bind`, and `Result.unwrap_or`.
+- **Chain fallible steps flatly** with `do try:` (`use v <- fallible` using `return[do]` with zero allocation), `let $Ok v = ... else: return $Err ...`, `Result.map`, `Result.bind`, and `Result.unwrap_or`.
+- **Use symmetric `$"..."` templates** for both string interpolation (`$"row {r}: {val}"`) and zero-boilerplate string/view pattern matching (`$"{left}->{right}"`).
 
 ```squid
 func checked_div (a: U32) -> (b: U32): Result [U32, U32] =>
@@ -265,6 +281,11 @@ io main (): U32 =>
 | Prefer | Avoid | Why |
 |---|---|---|
 | `let $Just v = opt else: return 0` | Nested `case` pyramids | Keeps the happy path flat |
+| `while cond:` / `while[lbl] cond:` + `break[lbl]` | `for ever:` + manual guard + sentinel flags | Clear termination condition, labeled multi-level exits, and inductive bounds proofs |
+| `if a: ... else b: ... else: ...` | Deeply nested `if`/`else` chains | Flat conditional branches with single-line clause support |
+| `simd.u8x16`/`u16x8`/`i16x8 #[...]` + `u8_*`/`u16_*` + `simd.store_*` | Manual lane-by-lane splat/replace chains | Folds to `v128.const`, stays zero-spill across `@[inline]` returns, and updates fixed arrays in place |
+| `do try:` + `use v <- expr` / `let $Just v = opt else: return 0` | Nested `case` pyramids | Zero-overhead early propagation via `return[do]` and flat happy paths |
+| `#[N; 0..M]` domain-typed index arrays | Manual `& (M - 1)` masks on every lookup | Static element-range proofs eliminate redundant downstream bounds checks |
 | `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays per iteration | Updates uniquely owned storage in place with zero copies |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |

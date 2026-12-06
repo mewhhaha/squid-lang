@@ -52,6 +52,7 @@ export default grammar({
         $.array,
         $.packed_array,
         $.seq_array,
+        $.view_array,
         $.spread,
         $.braced,
         $.reflected_member,
@@ -62,6 +63,9 @@ export default grammar({
         $.char_literal,
         $.text_literal,
         $.named_return_target,
+        $.labeled_for,
+        $.labeled_while,
+        $.labeled_jump,
         $.intrinsic,
         $.float,
         $.integer,
@@ -268,7 +272,22 @@ export default grammar({
     pub_effect_header: ($) =>
       seq(alias("pub", $.pub_modifier), "effect"),
 
-    ever_loop: ($) => seq("for", "ever", alias(":", $.separator)),
+    ever_loop: ($) =>
+      seq(choice("for", $.labeled_for), "ever", alias(":", $.separator)),
+
+    labeled_for: ($) =>
+      seq("for", token.immediate("["), field("label", $.identifier), "]"),
+
+    labeled_while: ($) =>
+      seq("while", token.immediate("["), field("label", $.identifier), "]"),
+
+    labeled_jump: ($) =>
+      seq(
+        choice("break", "continue"),
+        token.immediate("["),
+        field("label", $.identifier),
+        "]",
+      ),
 
     handler_header: ($) =>
       prec.dynamic(
@@ -340,16 +359,23 @@ export default grammar({
         repeat1(choice(
           $.identifier,
           $.type_identifier,
+          $.integer,
+          $.char_literal,
+          $.text_literal,
           $.parenthesized,
           $.bracketed,
           $.array,
           $.packed_array,
           $.seq_array,
+          $.view_array,
           $.braced,
           $.member,
           alias("->", $.operator),
           alias("!", $.operator),
           alias("|", $.operator),
+          alias("..=", $.operator),
+          alias("..<", $.operator),
+          alias("..", $.operator),
         )),
       ),
 
@@ -479,6 +505,16 @@ export default grammar({
           "]",
         ),
       ),
+    view_array: ($) =>
+      prec(
+        3,
+        seq(
+          alias("&", $.view_marker),
+          alias(token.immediate("["), "["),
+          repeat($._syntax),
+          "]",
+        ),
+      ),
     spread: (_) => "...",
     braced: ($) => seq("{", repeat(choice($.record_field, $._syntax)), "}"),
     record_field: ($) => prec(1, seq(field("name", $.identifier), ":")),
@@ -570,7 +606,10 @@ export default grammar({
     named_return_target: ($) => seq(
       "return",
       token.immediate("["),
-      field("target", seq($.identifier, repeat(seq(".", $.identifier)))),
+      field("target", choice(
+        alias("do", $.return_do_target),
+        seq($.identifier, repeat(seq(".", $.identifier))),
+      )),
       "]",
     ),
     intrinsic: (_) =>
@@ -589,7 +628,7 @@ export default grammar({
       ),
     type_identifier: (_) => /[A-Z][A-Za-z0-9_]*/,
     operator: (_) =>
-      choice("and", "or", "not", "$", "%", "~", ":=", "=>", "..", /[+\-*\/%=!<>|&^~?$]+/),
+      choice("and", "or", "not", "$", "%", "~", "&", ":=", "=>", "..=", "..<", "..", /[+\-*\/%=!<>|&^~?$]+/),
     separator: (_) => choice(":", ",", ";"),
     keyword: (_) =>
       choice(
@@ -613,6 +652,7 @@ export default grammar({
         "case",
         "of",
         "for",
+        "while",
         "in",
         "break",
         "continue",

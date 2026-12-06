@@ -21,6 +21,13 @@ const seq_vals: ~[U32] = ~[1, 2, 3]
 //                       ^ punctuation.special
 //                        ^ punctuation.bracket
 
+const view_vals: &[U8] = &bytes[0..=3]
+//               ^ punctuation.special
+//                ^ punctuation.bracket
+//                 ^^ type
+//                       ^ operator
+//                               ^^^ operator
+
 const rem_ok = 10 % 3
 //                ^ operator
 

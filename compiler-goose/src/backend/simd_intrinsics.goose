@@ -4,7 +4,7 @@ import check.core;
 import support.option;
 
 enum Lane { unsigned, floating }
-enum Shape { unary, convert, binary, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask, bitcast_to_u32x4, bitcast_to_u64x2 }
+enum Shape { unary, convert, binary, binary_to_u32x4, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask, bitcast_to_u32x4, bitcast_to_u64x2, extract_u8, extract_u16 }
 struct Intrinsic { op: squid_check_core::Op, arity: u8 = 0, floating: bool = false, wide: bool = false, shape: Shape = Shape.unary }
 struct Entry { name: const u8[:], op: squid_check_core::Op, shape: Shape }
 fn lane(value: Intrinsic) -> Lane { if value.floating { return Lane.floating; } return Lane.unsigned; }
@@ -58,6 +58,7 @@ let integer_only = [
     Entry { "sar", squid_check_core::Op.shift_right_signed, Shape.shift , ..},
     Entry { "any_true", squid_check_core::Op.any_true, Shape.reduce , ..},
     Entry { "all_true", squid_check_core::Op.all_true, Shape.reduce , ..},
+    Entry { "bitmask", squid_check_core::Op.i32x4_bitmask, Shape.bitmask , ..},
     Entry { "to_f32_signed", squid_check_core::Op.convert_i32_f32, Shape.convert , ..},
     Entry { "as_u64x2", squid_check_core::Op.v128_bitcast, Shape.bitcast_to_u64x2 , ..},
 ];
@@ -96,6 +97,7 @@ let u64x2_ops = [
     Entry { "shuffle", squid_check_core::Op.shuffle, Shape.shuffle , ..},
     Entry { "any_true", squid_check_core::Op.any_true, Shape.reduce , ..},
     Entry { "all_true", squid_check_core::Op.all_true, Shape.reduce , ..},
+    Entry { "bitmask", squid_check_core::Op.i32x4_bitmask, Shape.bitmask , ..},
     Entry { "from_bits", squid_check_core::Op.from_bits, Shape.convert , ..},
     Entry { "as_u32x4", squid_check_core::Op.v128_bitcast, Shape.bitcast_to_u32x4 , ..},
 ];
@@ -117,12 +119,19 @@ let u8x16_ops = [
     Entry { "avgr", squid_check_core::Op.i8x16_avgr_u, Shape.binary , ..},
     Entry { "bitmask", squid_check_core::Op.i8x16_bitmask, Shape.bitmask , ..},
     Entry { "narrow", squid_check_core::Op.i8x16_narrow_u, Shape.binary , ..},
+    Entry { "shl", squid_check_core::Op.i8x16_shl, Shape.shift , ..},
+    Entry { "shr_u", squid_check_core::Op.i8x16_shr_u, Shape.shift , ..},
+    Entry { "shr_s", squid_check_core::Op.i8x16_shr_s, Shape.shift , ..},
+    Entry { "all_true", squid_check_core::Op.i8x16_all_true, Shape.reduce , ..},
+    Entry { "extract_lane", squid_check_core::Op.i8x16_extract_lane_u, Shape.extract_u8 , ..},
 ];
 let i16x8_ops = [
     Entry { "splat", squid_check_core::Op.i16x8_splat, Shape.splat_u32 , ..},
     Entry { "extend_low_u", squid_check_core::Op.i16x8_extend_low_u, Shape.unary , ..},
     Entry { "extend_high_u", squid_check_core::Op.i16x8_extend_high_u, Shape.unary , ..},
     Entry { "extadd_pairwise_u", squid_check_core::Op.i16x8_extadd_pairwise_u, Shape.unary , ..},
+    Entry { "extadd_pairwise_u32", squid_check_core::Op.i32x4_extadd_pairwise_i16x8_u, Shape.bitcast_to_u32x4 , ..},
+    Entry { "dot_i32x4", squid_check_core::Op.i32x4_dot_i16x8_s, Shape.binary_to_u32x4 , ..},
     Entry { "add", squid_check_core::Op.i16x8_add, Shape.binary , ..},
     Entry { "sub", squid_check_core::Op.i16x8_sub, Shape.binary , ..},
     Entry { "mul", squid_check_core::Op.i16x8_mul, Shape.binary , ..},
@@ -131,6 +140,15 @@ let i16x8_ops = [
     Entry { "shr_s", squid_check_core::Op.i16x8_shr_s, Shape.shift , ..},
     Entry { "min", squid_check_core::Op.i16x8_min_u, Shape.binary , ..},
     Entry { "max", squid_check_core::Op.i16x8_max_u, Shape.binary , ..},
+    Entry { "eq", squid_check_core::Op.i16x8_eq, Shape.binary , ..},
+    Entry { "ne", squid_check_core::Op.i16x8_ne, Shape.binary , ..},
+    Entry { "lt", squid_check_core::Op.i16x8_lt_u, Shape.binary , ..},
+    Entry { "gt", squid_check_core::Op.i16x8_gt_u, Shape.binary , ..},
+    Entry { "le", squid_check_core::Op.i16x8_le_u, Shape.binary , ..},
+    Entry { "ge", squid_check_core::Op.i16x8_ge_u, Shape.binary , ..},
+    Entry { "bitmask", squid_check_core::Op.i16x8_bitmask, Shape.bitmask , ..},
+    Entry { "all_true", squid_check_core::Op.i16x8_all_true, Shape.reduce , ..},
+    Entry { "extract_lane", squid_check_core::Op.i16x8_extract_lane_u, Shape.extract_u16 , ..},
 ];
 fn arity(shape: Shape) -> u8 {
     if shape == Shape.unary || shape == Shape.convert || shape == Shape.reduce || shape == Shape.splat_u8 || shape == Shape.splat_u32 || shape == Shape.bitmask || shape == Shape.bitcast_to_u32x4 || shape == Shape.bitcast_to_u64x2 { return 1; }

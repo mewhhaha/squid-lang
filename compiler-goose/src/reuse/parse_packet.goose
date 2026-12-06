@@ -20,21 +20,21 @@ let ok = squid_error::Error.none;
 // Compact fixed header: prefix (4) + count (4) + flags (1) + 11 table byte lengths (44) = 53 bytes.
 let header_bytes: i64 = 53;
 
-// Per-AST-tag relocation kind for tags 0..=110 (tag_adapted_use):
+// Per-AST-tag relocation kind for tags 0..=111 (tag_while_stmt):
 // 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b, 5 = node.a + extra[node.c + 1].
-let reloc_kind: u8[111] = [
+let reloc_kind: u8[112] = [
     0, 5, 5, 5, 4, 1, 1, 1, 1, 1,
     1, 1, 1, 0, 0, 4, 0, 0, 0, 1,
     1, 1, 0, 0, 1, 0, 0, 0, 1, 0,
     0, 1, 1, 0, 1, 0, 0, 0, 1, 1,
     1, 1, 0, 2, 0, 0, 0, 0, 1, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
+    2, 0, 0, 0, 0, 0, 1, 0, 0, 0,
     1, 0, 1, 1, 1, 0, 0, 0, 0, 0,
     0, 1, 0, 0, 1, 3, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 0, 1, 0, 2,
     0, 1, 1, 0, 0, 0, 1, 0, 1, 0,
-    0,
+    0, 3,
 ];
 
 fn append_raw<T>(items: const T[:], packet: u8[>..<]&) {
@@ -187,9 +187,14 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
     let nlen = names.len;
     for &node in tree.nodes.items {
         let tag = node.tag;
-        if tag > squid_parse_ast::tag_adapted_use { return false; }
+        if tag > squid_parse_ast::tag_while_stmt { return false; }
         if tag==squid_parse_ast::tag_function_return_stmt {
             if !relocate(prefix, names, node.b) {return false;}
+            continue;
+        }
+        if tag==squid_parse_ast::tag_for_stmt {
+            let slot = node.c as i64 + 4;
+            if slot < tree.extra.len && !relocate(prefix, names, tree.extra.items[slot]) { return false; }
             continue;
         }
         let kind = reloc_kind[tag];

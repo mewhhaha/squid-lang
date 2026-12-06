@@ -877,3 +877,31 @@ accumulator directly.
 decided. `take 0` never starts its source. When `take` is used in an inner
 stream, reaching its limit completes that stream and lets `flat_map` advance
 to the next one.
+
+## SIMD (`std/simd`)
+
+`std/simd` provides explicit 128-bit Wasm SIMD (`v128`) types and operations
+across `U32x4`, `F32x4`, `U64x2`, `F64x2`, `U16x8`, `I16x8`, and `U8x16`:
+
+- **Constant vectors & zero-spill inline returns:** `simd.u8x16 #[b0, ..., b15]`,
+  `simd.u16x8 #[w0, ..., w7]`, `simd.i16x8 #[w0, ..., w7]`, and constant `*_splat`
+  calls fold directly to a single `v128.const` (and fold directly into
+  `i8x16.shuffle` lane immediates when passed to `simd.u8_shuffle` or
+  `simd.u8_slide_right_1`). `@[inline]` helpers returning `v128` vectors preserve
+  vector values across return slots with zero `extract_lane`/`splat`/`replace_lane`
+  roundtrips.
+- **Loads & in-place stores (data-last):** `load`, `load_u8x16`, `load_u16x8`,
+  `load_u64x2`, `load_f64x2` read from `#[T]`, `#[N; T]`, or `&[T]`;
+  `store`, `store_u8x16`, `store_u16x8`, `store_u64x2`, `store_f64x2` update
+  owned `#[T]` and fixed-length `#[N; T]` arrays in place with zero copies.
+- **Byte & 16-bit lane ops:** `u8_*` and `u16_*` provide arithmetic, shifts,
+  min/max, comparisons (`eq`/`ne`/`lt`/`le`/`gt`/`ge`), bitwise (`and`/`or`/`xor`/
+  `andnot`/`not`/`select`), predicates (`any_true`/`all_true`/`any_eq`/`any_ne`/
+  `any_lt`/`any_le`/`any_gt`/`any_ge`), lane extraction (`u8_extract`,
+  `u16_extract`), pairwise widening (`u16_extadd_pairwise`,
+  `u32_extadd_pairwise_u16`), signed dot product (`i32_dot_i16`), horizontal
+  reductions (`min_all`/`max_all`/`sum_all`), `u8_slide_right_1`, `u8_swizzle`,
+  `u8_shuffle`, and `u8_bitmask` / `u16_bitmask` / `u32_bitmask`.
+- **Slicing:** `simd.u8x16_slice_u64 byte_off lanes` and
+  `simd.u8x16_slice_u32 byte_off lanes` extract overlapping little-endian windows.
+

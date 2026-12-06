@@ -16,6 +16,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
    - Functions use `func name (a: T) -> (b: U): R =>` followed by either a single expression (implicit return) or an indented suite with explicit `return`.
    - `->` separates curried parameters; `:` before `=>` introduces the return type.
    - Algebraic data types always use `type Name is data = $Ctor1 T | $Ctor2`, and every constructor reference/pattern starts with `$`.
+   - Control flow supports `if cond:` / `if let pat = expr:` / `else cond:` / `else if cond:` / `else let pat = expr:` / `else:` (with inline single-line clauses like `if n == 0: return 0`), `for` and `while` loops, optional loop labels (`for[lbl]`, `while[lbl]`), targeted `break[lbl]` / `continue[lbl]`, and `return[func_name] value` / `return[do] value`.
 3. **Strict explicitness.**
    - Array literals use `#[1, 2, 3]` (never bare `[1, 2, 3]`); bare `[...]` is for destructuring patterns in `case`, `let`, `if let`, and `for` across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]`, and `~[T]` (`...rest` binds `&[T]` on arrays, CoW `~[T]` on `~[T]`, and anonymous `...` only on `%[T]`).
    - Boolean operators are `and`, `or`, `not` (`true` / `false`).
@@ -28,8 +29,9 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 - **Update-and-return parameter:** `func push_one (xs: own #[U32]) -> (v: U32): #[U32] =>` — caller moves `xs` in, callee updates in place with `xs := self.push v` (or `return @storage.push xs v` / `xs[i] := ...`), and returns `xs` zero-copy.
 - **Need to keep the old value after moving or before updating a binding:** call `.copy` explicitly (`let snap = xs.copy` or `consume xs.copy`).
 - **Share read-only in O(1):** `let shared: *#[U32] = @freeze xs`.
-- **Choose the right collection:** `#[T]` for random access / `spark` SIMD, `#[n; T]` for fixed length, `%[T]` for append-and-scan SoA records or split-stream sums, `~[T]` for O(1) reverse/copy and O(log16 m) split/concat/front edits.
-- **Infix functions:** any 2-argument function can be called infix in backticks (``x `F32.min` y``) at precedence `80`.
+- **Choose the right collection:** `#[T]` for random access / `spark` SIMD, `#[N; T]` for zero-runtime fixed arrays (including inside flat records/structs, tuple returns from `@[inline]` helpers, and domain-typed index tables like `#[256; 0..4096]`), `%[T]` for append-and-scan SoA records or split-stream sums, `~[T]` for O(1) reverse/copy and O(log16 m) split/concat/front edits.
+- **Explicit SIMD (`std/simd`):** use `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` for `v128.const` tables (preserved zero-spill across `@[inline]` returns), `u8_*`/`u16_*` bitwise/comparisons/predicates/`extract`/`u8_slide_right_1`/`i32_dot_i16`/`u32_extadd_pairwise_u16`, `while n - i >= 16:` and offset chunk windows `i + k` for bounds-check-free loops, `simd.u8x16_slice_u64`/`u32`, and in-place `simd.store_*` on `own #[N; T]`.
+- **Templates, composition & propagation:** use `$"..."` for symmetric interpolation/pattern matching, `do try:` (`use v <- fallible`) for zero-overhead `Maybe`/`Result` early return, `>>>`/`<<<` and operator sections (`(+ 1)`, `(== ',')`), and backtick infix (``x `F32.min` y``) at precedence `80`.
 
 ## Effects Recipe
 

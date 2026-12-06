@@ -60,7 +60,7 @@ struct Primitive {
     array_op: ArrayOp = squid_backend_collection_ops::Op.length,
     arity: u8
 }
-enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u, trailing_zeros, leading_zeros, popcnt, rotl, rotr, i8x16_popcnt, i8x16_shuffle, i16x8_extadd_pairwise_u, v128_bitcast, crypto_barrier }
+enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u, trailing_zeros, leading_zeros, popcnt, rotl, rotr, i8x16_popcnt, i8x16_shuffle, i16x8_extadd_pairwise_u, v128_bitcast, crypto_barrier, i8x16_shl, i8x16_shr_u, i8x16_shr_s, i16x8_eq, i16x8_ne, i16x8_lt_u, i16x8_gt_u, i16x8_le_u, i16x8_ge_u, i16x8_bitmask, i16x8_all_true, i8x16_all_true, i32x4_dot_i16x8_s, i32x4_extadd_pairwise_i16x8_u, i8x16_extract_lane_u, i16x8_extract_lane_u, i32x4_bitmask }
 // The uses of these intrinsics in checking and lowering share one signature.
 struct NumericIntrinsic {
     input: u32 = 0,
@@ -869,6 +869,23 @@ fn opCode(value: Op) -> u32 {
         i16x8_extadd_pairwise_u => { return 81; },
         v128_bitcast => { return 82; },
         crypto_barrier => { return 83; },
+        i8x16_shl => { return 84; },
+        i8x16_shr_u => { return 85; },
+        i8x16_shr_s => { return 86; },
+        i16x8_eq => { return 87; },
+        i16x8_ne => { return 88; },
+        i16x8_lt_u => { return 89; },
+        i16x8_gt_u => { return 90; },
+        i16x8_le_u => { return 91; },
+        i16x8_ge_u => { return 92; },
+        i16x8_bitmask => { return 93; },
+        i16x8_all_true => { return 94; },
+        i8x16_all_true => { return 95; },
+        i32x4_dot_i16x8_s => { return 96; },
+        i32x4_extadd_pairwise_i16x8_u => { return 97; },
+        i8x16_extract_lane_u => { return 98; },
+        i16x8_extract_lane_u => { return 99; },
+        i32x4_bitmask => { return 100; },
     }
 }
 fn opFromCode(code: u32) -> Op, squid_error::Error {
@@ -957,6 +974,23 @@ fn opFromCode(code: u32) -> Op, squid_error::Error {
         81 => { return Op.i16x8_extadd_pairwise_u, squid_error::Error.none; },
         82 => { return Op.v128_bitcast, squid_error::Error.none; },
         83 => { return Op.crypto_barrier, squid_error::Error.none; },
+        84 => { return Op.i8x16_shl, squid_error::Error.none; },
+        85 => { return Op.i8x16_shr_u, squid_error::Error.none; },
+        86 => { return Op.i8x16_shr_s, squid_error::Error.none; },
+        87 => { return Op.i16x8_eq, squid_error::Error.none; },
+        88 => { return Op.i16x8_ne, squid_error::Error.none; },
+        89 => { return Op.i16x8_lt_u, squid_error::Error.none; },
+        90 => { return Op.i16x8_gt_u, squid_error::Error.none; },
+        91 => { return Op.i16x8_le_u, squid_error::Error.none; },
+        92 => { return Op.i16x8_ge_u, squid_error::Error.none; },
+        93 => { return Op.i16x8_bitmask, squid_error::Error.none; },
+        94 => { return Op.i16x8_all_true, squid_error::Error.none; },
+        95 => { return Op.i8x16_all_true, squid_error::Error.none; },
+        96 => { return Op.i32x4_dot_i16x8_s, squid_error::Error.none; },
+        97 => { return Op.i32x4_extadd_pairwise_i16x8_u, squid_error::Error.none; },
+        98 => { return Op.i8x16_extract_lane_u, squid_error::Error.none; },
+        99 => { return Op.i16x8_extract_lane_u, squid_error::Error.none; },
+        100 => { return Op.i32x4_bitmask, squid_error::Error.none; },
         _ => { return Op.none, squid_error::Error.core_limit; },
     }
 }

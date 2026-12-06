@@ -29,10 +29,11 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 - Arrays: `#[T]` (equivalent to `Array T`), fixed-length `#[n; T]`, non-empty `#[1..; T]`, borrowed read-only view `&[T]` / `&[n; T]`, frozen shared handle `*T` (via `@freeze x`). Pre-size with `Array.with_capacity`, `Array.reserve`, bulk append with `Array.extend` / `Array.extend_view`.
 - Packed sequential arrays: `%[T]` (`Packed T`, constructed with `%[1, 2]`, `%[x * 2 | x <- xs]`, `%[a, ...xs]`) — non-indexable dense sequential storage (split-stream sums with fused `for`+`case`, SoA record/tuple columns, flat scalar cursors). Supports `.length`, `.is_empty`, `.push`, `.pop`, `.reserve`, `.extend`, `.copy`, `@freeze` (`*%[T]`), `.to_array`, and `Array.to_packed`.
 - Sequences: `~[T]` (`Seq T`, constructed with `~[1, 2]`, `~[x * 2 | x <- xs]`, `~[a, ...xs]`, `Seq.repeat`, `Seq.ramp`, `Seq.from_frozen_array`) — reversible generative 16-way SIMD-RRB sequence with focus gap and packed leaves. Supports `s[i]`, `s[i] := v`, `.push`, `.pop`, `.push_front`, `.pop_front`, `.insert`, `.remove`, `O(1)` `.reverse`/`.copy`/`@freeze` (`*~[T]`), `O(log_16 m)` `.split`/`.concat`/`.slice`/`.reverse_range`, `.to_array`, and `.to_packed`.
-- Strings & Text: `String` (`type String is opaque = #[U8]`, UTF-8 bytes; see `std/string`) is the default type of `"..."` string literals. `Text` (`#[U32]` Unicode scalar values; see `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains (`"red" | "green"`).
+- Strings, Templates & Text: `String` (`type String is opaque = #[U8]`, UTF-8 bytes; see `std/string`) is the default type of `"..."` string literals. Template strings `$"..."` (no space after `$`) work symmetrically for interpolation (`$"hello {name}, {a + b}"`) and pattern matching (`$"{left}->{right}"`, `$"*{n}"`) across `String`, `StringView`, `Text`, and `&[U8]` (`{{`/`}}` escape literal braces). `Text` (`#[U32]` Unicode scalar values; see `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains (`"red" | "green"`).
 - Traits, derives & operators: `@[derive(Eq, Hash, Ord, Codec)]` generates structural implementations for `std/equality`, `std/hash`, `std/ord`, and `std/codec`. Read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains (while producer/owning traits like `Default` and `Codec` refuse unsafe lifting). Mixed-operand operators support right-operand fallback (`2.0 * v` via `Vec2.rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - Flow narrowing & type guards: `if` / `and` / `or` / `not` narrow local bindings, record paths (`p.x`), sum variants (`$Just`, `$Ok`), and cross-function predicate helpers.
-- Standard modules: `std/prelude`, `std/string`, `std/text`, `std/bytes`, `std/ops`, `std/equality`, `std/hash`, `std/ord`, `std/codec`, `std/map` (open-addressed hash map `Map K V`), `std/iter` (zero-alloc push `Stream`), `std/ring` (`Pow2`, `Ring a`), `std/pool` (generational dense-sparse `Pool a`/`Handle a`), `std/simd` (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`).
+- Standard modules: batteries-included `std/` spanning core traits (`prelude`, `ops`, `equality`, `hash`, `ord`, `default`, `convert`, `functor`, `codec`, `char`), collections (`array`, `iter`, `fold`, `map`, `set`, `btree`, `dsu`, `deque`, `heap`, `ring`, `pool`, `bitset`, `rolling`, `summary`, `memo`), algorithms (`sort`, `graph`, `grid`), numerics/SIMD (`math`, `vector`, `linalg`, `bigint`, `word`, `simd`), text/data (`string`, `text`, `bytes`, `fmt`, `json`, `regex`, `csv`, `encoding`, `compress`), utilities (`rand`, `crypto`, `datetime`, `path`, `args`, `test`), and host-capability effects (`io`, `fs`, `time`, `env`, `net`, `log`, `runtime`, `kernel`, `process`, `flat`). See `std/README.md`.
+- Explicit SIMD (`std/simd`): `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, `I8x16`; constant `v128.const` constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, constant `*_splat`), full `u8_*`/`u16_*` arithmetic/bitwise/comparison/predicate (`any_*`, `all_true`), lane extraction (`u8_extract`/`u16_extract`), `u8_slide_right_1`, `u16_extadd_pairwise`/`u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, `u8x16_slice_u64`/`u32`, and in-place sized-array `simd.store_*` (preserving zero-spill `v128` across `@[inline]` returns).
 - Compiler attributes: `@[inline]` (prioritize inlining on small helpers) and `@[cold]` (de-prioritize cold/error paths via `squid:cold`).
 - Wide 64×64->128 multiply: `U64.mul_wide a b` returns `(lo, hi)` as `(U64, U64)`.
 
@@ -42,24 +43,34 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 // Single-expression (implicit return)
 func add (a: U32) -> (b: U32): U32 => a + b
 
-// Block-bodied (explicit return on every path)
-func clamp (x: U32) -> (hi: U32): U32 =>
-  if x > hi:
-    return hi
-  return x
+// Block-bodied with `else cond:` and single-line clauses
+func classify (x: U32): U32 =>
+  if x == 0: return 0
+  else x < 10: return x * 2
+  else: return x + 10
 
-// Entry point exported to Wasm ABI 8 (must handle all effects)
+// Entry point with `for`, `while`, and labeled `break[label]`
 io main (): U32 =>
-  let sum = 0
+  let sum = 0u32
   for i in 0 .. 10:
     sum := self + i
-  return sum
+  let r = 0u32
+  while[outer] r < 4:
+    let c = 0u32
+    while c < 4:
+      if r + c == 3: break[outer]
+      sum := self + 1
+      c := self + 1
+    r := self + 1
+  return sum + classify 5
 ```
 
 - Application is curried and left-associative: `add 1 2` means `(add 1) 2`.
-- Custom operators are ordinary functions named in parentheses (`func (++) a -> b => ...`, `import { (++) } from "./ops"`, `fold (+) 0 xs`) with lexical precedence (`|>`/`<|` 5, `or` 20, `and` 25, `= ! < >` 30, `|` 40, `^` 45, `&` 50, `<< >>` 55, `+ - ~ ?` 60, `* / %` 70, `**` 75). Any 2-argument function (`f`, `mod.f`, `Type.f`) can also be used infix in backticks (``x `F32.min` y``, ``xs `Array.concat` ys``) at precedence `80`, left-associative (tighter than `**`, looser than application). Standard operators live in `std/prelude.sq` using `@type.call` and `@pipe`.
+- Conditionals chain with `if cond:`, `if let pat = expr:`, `else cond:` (conditional else without repeating `if`), `else if cond:`, `else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`, `else cond:`, `else let`, `else:`, `let pat = expr else:`, and `while`) accepts either an indented suite or a single statement on the same line after `:` (`if n == 0: return 0`, `while i < n: i := self + 1`).
+- Loops: `for i in a..b:`, `for pat in xs:`, `for ever:`, and pure rebinding-carried `while cond:`. Attach `[label]` immediately after `for` or `while` with no space (`for[outer]`, `while[scan]`) and jump directly with `break[label]` or `continue[label]`. `return value` exits the nearest result scope (`func`, `do:`, `fork`, `region:`); `return[name] value` exits an enclosing active named function across inlineable helpers, and `return[do] value` exits the enclosing `do` block.
+- Custom operators, composition & sections: operators are ordinary functions named in parentheses (`func (++) a -> b => ...`, `import { (++) } from "./ops"`, `fold (+) 0 xs`) with lexical precedence (`|>`/`<|` 5, `or` 20, `and` 25, `= ! < >` 30, `|` 40, `^` 45, `&` 50, `<< >> >>> <<<` 55, `+ - ~ ?` 60, `* / %` 70, `**` 75). Compose functions with `f >>> g` (left-to-right) or `g <<< f` (right-to-left), write operator sections (`(+ 1)`, `(== ',')`, `(10 -)`, ``(`F32.min` 10.0)``), and apply any 2-argument function infix in backticks (``x `F32.min` y``, ``xs `Array.concat` ys``) at precedence `80` (left-associative). Standard operators live in `std/prelude.sq` using `@type.call` and `@pipe`.
 - Tuples use parens: `let (x, y) = pair`.
-- Indented `do:` blocks yield via `break value`; `region:` blocks return via `return value` (or fall through as `Unit`) and deterministically rewind all local scratch allocations in `O(1)` on exit while statically rejecting escaping views, references, closures, or frozen handles.
+- Indented `do:` blocks yield via `return value` (and `do try:` propagates `Maybe`/`Result` via `use v <- fallible` + `return[do]` with zero allocation); `region:` blocks return via `return value` (or fall through as `Unit`) and deterministically rewind all local scratch allocations in `O(1)` on exit while statically rejecting escaping views, references, closures, or frozen handles.
 - Pattern matching must be exhaustive. Collection patterns `[...]` destructure `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) with prefix, optional `...` / `...rest`, and suffix:
   - `...rest` binds zero-copy `&[T]` on `#[T]`/`#[n; T]`/`&[T]`/`*#[T]` (`O(1)`), owned CoW `~[T]` on `~[T]`/`*~[T]` (`O(log_16 m)`), and is anonymous-only (`...` / `..._`) on `%[T]` (`O(1)` prefix/suffix, no hidden `O(n)` copy).
   - Literal fixed-length `#[N; T]` checks length statically and supports irrefutable `let [x, y, z] = vec3`.
@@ -86,6 +97,7 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
 ## 4. Ownership, Borrowing & In-Place Updates
 
 - Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`.
+- Fixed-length arrays `#[N; T]` stay zero-runtime (static `.bss` / stack) even when returned from `@[inline]` helpers (directly or in a tuple `(#[N; T], U32)`) or stored inside flat structural records (`{ seen: #[64; U64], cur: #[64; U64] }`) and single-constructor data structs (`$State { ... }`). Domain-typed arrays (`#[256; 0..4096]`) propagate element bounds to downstream indexing (`adj[cur[i]]`).
 - `let b = a` **borrows** `a` until `b`'s last read; updating `a` while `b` is still live fails with `[ALIASED_UPDATE]`.
   - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before updating `a`.
 - Passing `a` to an `own` parameter **moves** `a`; reading `a` afterward fails with `[SPENT_VALUE]`.
@@ -137,6 +149,7 @@ squid run app.sq [export] [arg]               # compile and execute directly via
 squid run app.sq [export] [arg] --aot [--opt=peak] # compile & run cached native AOT (SQUID_THREADS=N for par_spark/par_reduce)
 squid test tests/                             # run Squid test suite via wtime
 squid fmt [--check] src/                      # format Squid files in place (or verify)
+squid lint [--json] src/                      # run static lints and style/idiom checks
 squid doc [std/] [--search q] [--out d --html]# browse, search, or generate Markdown/HTML docs
 squid lsp                                     # native Language Server (diagnostics, hover, completion, fmt)
 squid pkg init|add|remove|install|list|check  # manage squid.json projects & dependencies

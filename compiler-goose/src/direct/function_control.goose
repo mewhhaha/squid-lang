@@ -69,13 +69,25 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
         recordCheckedBound(f, 0xfffffffe, hi_loc);
     }
     // Span Form A: `limit <= len - base` where `base <= len` is already known -> `CheckedAffineBound(base, limit, 0, len)`.
-    if ok_lo && hi_node != 0 {
+    if hi_node != 0 {
         let hn = m.node(hi_node);
         if isScalarOrAssocOp(hn) && hn.op == squid_check_core::Op.sub {
             let len_loc, ok_len = resolveBoundLocal(g, f, m, hn.a);
             let base_loc, ok_base = resolveBoundLocal(g, f, m, hn.b);
-            if ok_len && ok_base && (base_loc == len_loc || findCheckedLe(f, base_loc, len_loc) >= 0 || findCheckedBound(f, base_loc, len_loc) >= 0) {
+            if ok_lo && ok_len && ok_base && (base_loc == len_loc || findCheckedLe(f, base_loc, len_loc) >= 0 || findCheckedBound(f, base_loc, len_loc) >= 0) {
                 recordCheckedAffine(f, base_loc, lo_loc, 0, len_loc);
+            }
+            if is_klo && klo >= 1 && klo <= 0x3fffffff && ok_len && ok_base &&
+                (base_loc == len_loc || findCheckedLe(f, base_loc, len_loc) >= 0 || findCheckedBound(f, base_loc, len_loc) >= 0) {
+                recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, base_loc, 0, klo as i32);
+            }
+            let khsub, is_khsub = condConstU32(m, hn.b);
+            if ok_lo && ok_len && is_khsub && khsub >= 1 && khsub <= 0x3fffffff {
+                let clen, klen = constU32(f, len_loc);
+                if klen && clen.value >= khsub {
+                    useConstU32(clen);
+                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, khsub as i32);
+                }
             }
         }
     }
@@ -88,6 +100,24 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
             if ok_a && ok_b && ok_lo && (findCheckedLe(f, a_loc, lo_loc) >= 0 || findCheckedLe(f, b_loc, lo_loc) >= 0) {
                 recordCheckedAffine(f, a_loc, b_loc, 0, hi_loc);
                 recordCheckedAffine(f, b_loc, a_loc, 0, hi_loc);
+            }
+            let kc_b, is_kcb = condConstU32(m, ln.b);
+            if ok_a && is_kcb && kc_b >= 1 && kc_b <= 0x3fffffff {
+                let cm = findCheckedMask(f, a_loc);
+                let no_wrap = (ok_lo && findCheckedLe(f, a_loc, lo_loc) >= 0) ||
+                    (cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0xffffffff - kc_b);
+                if no_wrap {
+                    recordCheckedSimdWindow(f, 0xffffffff, hi_loc, 0xffffffff, a_loc, 0, kc_b as i32);
+                }
+            }
+            let kc_a, is_kca = condConstU32(m, ln.a);
+            if ok_b && is_kca && kc_a >= 1 && kc_a <= 0x3fffffff {
+                let cm = findCheckedMask(f, b_loc);
+                let no_wrap = (ok_lo && findCheckedLe(f, b_loc, lo_loc) >= 0) ||
+                    (cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= 0xffffffff - kc_a);
+                if no_wrap {
+                    recordCheckedSimdWindow(f, 0xffffffff, hi_loc, 0xffffffff, b_loc, 0, kc_a as i32);
+                }
             }
         } else if ok_lo {
             let prev = findCheckedAdd(f, lo_loc);
@@ -941,10 +971,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_e_wr_ok: bool[16] = [false; 16];
     var m_e_wm_entry: u32[16] = [0; 16];
     var m_e_wm_ok: bool[16] = [false; 16];
-    var m_t_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_t_da_ok: bool[16] = [false; 16];
-    var m_e_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_e_da_ok: bool[16] = [false; 16];
+    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da_ok: bool[64] = [false; 64];
+    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da_ok: bool[64] = [false; 64];
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
@@ -964,7 +994,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         for merge, at in merges {
             let value, present = bindGet(g, f, merge.then_binding);
             if present {
-                if at < 16 {
+                if at < 64 {
                     let da_i = findDirectArray(f, merge.then_binding);
                     if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                         m_t_da_ok[at] = true;
@@ -1003,7 +1033,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         else_falls = true;
         falls = true;
         for merge, at in merges {
-            if at < 16 {
+            if at < 64 {
                 let da_i = findDirectArray(f, merge.else_binding);
                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                     m_e_da_ok[at] = true;
@@ -1028,7 +1058,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 for merge, at in merges {
                     let value, present = bindGet(g, f, merge.else_binding);
                     if present {
-                        if at < 16 {
+                        if at < 64 {
                             let da_i = findDirectArray(f, merge.else_binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 m_e_da_ok[at] = true;
@@ -1058,7 +1088,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for merge, at in merges {
                 let value, present = bindGet(g, f, merge.else_binding);
                 if present {
-                    if at < 16 {
+                    if at < 64 {
                         let da_i = findDirectArray(f, merge.else_binding);
                         if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                             m_e_da_ok[at] = true;
@@ -1117,8 +1147,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     } else {
         f.checked_elems_len = 0;
     }
-    if n.tag == squid_check_core::Tag.if_stmt && n.c == 0 && then_diverges {
-        recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
+    if n.tag == squid_check_core::Tag.if_stmt {
+        if then_diverges && else_falls {
+            recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
+        } else if !then_diverges && !else_falls {
+            recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
+        }
     }
     for merge, at in merges {
         let slot = g.s.slots[merged + at];
@@ -1126,7 +1160,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var bound_val = slot.value;
             var reused_same = false;
             var propagated_da = false;
-            if at < 16 {
+            if at < 64 {
                 if !then_diverges && else_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
                     m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
                     let da = m_t_da[at];
@@ -1146,6 +1180,43 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                     reused_same = true;
                     propagated_da = true;
+                }
+            }
+            if !propagated_da && !isMutableOwnerTag(tagOf(g, slot.value.ty)) && f.direct_arrays_len > 0 && slot.value.len >= 2 {
+                var tv_ok = false;
+                var ev_ok = false;
+                var tv = neverVal();
+                var ev = neverVal();
+                if !then_diverges { tv, tv_ok = bindGet(g, f, merge.then_binding); }
+                if else_falls { ev, ev_ok = bindGet(g, f, merge.else_binding); }
+                let has_t = !then_diverges && tv_ok && tv.ty == slot.value.ty && tv.len == slot.value.len;
+                let has_e = else_falls && ev_ok && ev.ty == slot.value.ty && ev.len == slot.value.len;
+                if (has_t && valHasDirectArray(g, f, tv)) || (has_e && valHasDirectArray(g, f, ev)) {
+                    var offs: i64[16] = [0; 16];
+                    var olen: i64 = 0;
+                    collectDirectArrayWordOffsets(g, slot.value.ty, 0, offs, olen, 0);
+                    if olen > 0 {
+                        let start = g.s.words.len as u32;
+                        for wi in 0..(slot.value.len as i64) {
+                            var rep = w(g, slot.value, wi);
+                            for oi in 0..olen {
+                                let p = offs[oi];
+                                if wi == p || wi == p + 1 {
+                                    if has_t && has_e && w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
+                                        rep = w(g, tv, wi);
+                                    } else if has_t && !has_e && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
+                                        rep = w(g, tv, wi);
+                                    } else if !has_t && has_e && findDirectArrayBySlot(f, w(g, ev, p)) >= 0 {
+                                        rep = w(g, ev, wi);
+                                    }
+                                    break;
+                                }
+                            }
+                            g.s.words.push(rep);
+                        }
+                        bound_val = Val { ty: slot.value.ty, start: start, len: slot.value.len };
+                        propagated_da = true;
+                    }
                 }
             }
             if !propagated_da && isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
@@ -1534,15 +1605,402 @@ fn sameCountExpr(m: const Module&, a: u32, b: u32) -> bool {
     let nb = m.node(b);
     return na.tag == squid_check_core::Tag.constant && nb.tag == squid_check_core::Tag.constant && na.a == nb.a;
 }
-recursive fn collectDirectArrayAliases(
+fn matchDirectArrayForwardCall(
     g: const Generator&,
     m: const Module&,
+    call_id: u32,
+    is_store: bool&,
+    arr_arg: u32&,
+) -> bool {
+    is_store = false;
+    arr_arg = 0;
+    let ci = m.call(call_id);
+    let target = g.resolve(m, ci.target);
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let tbody .= tm.body(target.binding);
+    if !tbody || !tbody.is_function { return false; }
+    if tm.binding(target.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+        return false;
+    }
+    let params = tm.bodyParameters(tbody);
+    if params.len != ci.arguments.len || params.len > 8 { return false; }
+    let root = forwardingRoot(tm, tbody.root);
+    if root == 0 { return false; }
+    let rn = tm.node(root);
+    if rn.tag == squid_check_core::Tag.array_op {
+        let aop = tm.arrayOperation(root);
+        let is_ro = aop == squid_backend_collection_ops::Op.length ||
+            aop == squid_backend_collection_ops::Op.get ||
+            isDirectArraySimdLoadOp(aop);
+        let is_wr = isDirectArraySimdStoreOp(aop);
+        if !is_ro && !is_wr { return false; }
+        let ch = tm.children(root);
+        if ch.len == 0 || ch.len > 8 { return false; }
+        var matched_arr: u32 = 0;
+        for c, idx in ch {
+            if tm.node(c).tag != squid_check_core::Tag.reference { return false; }
+            let ref = tm.reference(c);
+            if ref.unit != 0 && ref.unit != tm.unit { return false; }
+            var found = false;
+            for p, pi in params {
+                if p.binding == ref.binding {
+                    if idx == 0 { matched_arr = ci.arguments[pi]; }
+                    found = true;
+                    break;
+                }
+            }
+            if !found { return false; }
+        }
+        if matched_arr == 0 { return false; }
+        is_store = is_wr;
+        arr_arg = matched_arr;
+        return true;
+    }
+    if rn.tag == squid_check_core::Tag.storage {
+        let op_k, ok = squid_check_storage_ops::opFromCode(rn.c);
+        if ok != squid_error::Error.none || (op_k != squid_check_storage_ops::Op.length && op_k != squid_check_storage_ops::Op.read) {
+            return false;
+        }
+        let ch = tm.children(root);
+        if ch.len == 0 || ch.len > 8 { return false; }
+        var matched_arr: u32 = 0;
+        for c, idx in ch {
+            if tm.node(c).tag != squid_check_core::Tag.reference { return false; }
+            let ref = tm.reference(c);
+            if ref.unit != 0 && ref.unit != tm.unit { return false; }
+            var found = false;
+            for p, pi in params {
+                if p.binding == ref.binding {
+                    if idx == 0 { matched_arr = ci.arguments[pi]; }
+                    found = true;
+                    break;
+                }
+            }
+            if !found { return false; }
+        }
+        if matched_arr == 0 { return false; }
+        is_store = false;
+        arr_arg = matched_arr;
+        return true;
+    }
+    return false;
+}
+
+fn unwrapDirectBindRhs(m: const Module&, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..8 {
+        if cur == 0 { return 0; }
+        let n = m.node(cur);
+        if n.tag != squid_check_core::Tag.block_ && n.tag != squid_check_core::Tag.suite { break; }
+        let ch = m.children(cur);
+        if ch.len == 0 { return 0; }
+        var all_binds = true;
+        for ci in 0..(ch.len - 1) {
+            if m.node(ch[ci]).tag != squid_check_core::Tag.bind { all_binds = false; break; }
+        }
+        if !all_binds { break; }
+        cur = ch[ch.len - 1];
+    }
+    return cur;
+}
+
+fn unwrapDirectViewArg(m: const Module&, arg_id: u32, is_view: bool&) -> u32 {
+    is_view = false;
+    if arg_id == 0 { return 0; }
+    let an = m.node(arg_id);
+    if an.tag == squid_check_core::Tag.storage {
+        let op_k, ok = squid_check_storage_ops::opFromCode(an.c);
+        if ok == squid_error::Error.none && (op_k == squid_check_storage_ops::Op.full_view || op_k == squid_check_storage_ops::Op.view) {
+            let ch = m.children(arg_id);
+            if ch.len >= 1 {
+                is_view = true;
+                return ch[0];
+            }
+        }
+    }
+    return arg_id;
+}
+
+struct DirectRecEntry {
+    binding: u32 = 0,
+    field_id: u32 = 0xffffffff,
+}
+
+struct DirectRecSet {
+    items: DirectRecEntry[32] = [DirectRecEntry {}; 32],
+    len: i64 = 0,
+}
+
+fn findDirectRec(rset: const DirectRecSet&, b: u32) -> i64 {
+    if b == 0 { return -1; }
+    for i in 0..rset.len {
+        if rset.items[i].binding == b { return i; }
+    }
+    return -1;
+}
+
+fn addDirectRec(rset: DirectRecSet&, b: u32, field_id: u32, changed: bool&, ok: bool&) {
+    if b == 0 || field_id == 0xffffffff { return; }
+    for i in 0..rset.len {
+        if rset.items[i].binding == b {
+            if rset.items[i].field_id != field_id { ok = false; }
+            return;
+        }
+    }
+    if rset.len >= 32 { ok = false; return; }
+    rset.items[rset.len] = DirectRecEntry { b, field_id };
+    rset.len += 1;
+    changed = true;
+}
+
+fn addDirectBind(b_set: u32[64]&, b_len: i64&, b: u32, changed: bool&, ok: bool&) {
+    if b == 0 { return; }
+    for i in 0..b_len { if b_set[i] == b { return; } }
+    if b_len >= 64 { ok = false; return; }
+    b_set[b_len] = b;
+    b_len += 1;
+    changed = true;
+}
+
+fn coreTypeIsFlatDirect(g: Generator&, f: const Fn&, m: const Module&, core_ty: u32) -> bool {
+    let lty, lerr = g.types.lower(m, core_ty, f.env);
+    if lerr != squid_direct_types::Error.none {
+        g.dropFailure();
+        return false;
+    }
+    let bx, berr = g.types.boxed(lty);
+    return berr == squid_direct_types::Error.none && !bx;
+}
+
+fn projectionFieldId(g: Generator&, m: const Module&, proj_idx: u32) -> u32, bool {
+    if (proj_idx as i64) >= m.projections.len { return 0, false; }
+    let proj = m.projection(proj_idx);
+    let variants = m.projectionVariants(proj_idx);
+    if variants.len > 1 { return 0, false; }
+    var name_sym = proj.field;
+    if variants.len == 1 && proj.nominal.decl != 0 {
+        for nom, ni in m.nominals {
+            if !sameNominal(nom.identity, proj.nominal) { continue; }
+            for ci in m.nominalConstructors(ni as u32) {
+                let ctor = m.constructors[ci];
+                if ctor.tag != variants[0].tag { continue; }
+                let payload = m.types.node(ctor.payload);
+                if payload.tag == squid_check_types::Tag.record && variants[0].field < payload.b {
+                    name_sym = m.types.recordField(payload, variants[0].field).name;
+                }
+                break;
+            }
+            break;
+        }
+    }
+    if name_sym == 0 { return 0, false; }
+    return g.types.fieldNameOf(m, name_sym, true);
+}
+
+fn updateStepFieldId(g: Generator&, m: const Module&, step: squid_check_core::UpdateStep) -> u32, bool {
+    if step.kind != squid_check_core::UpdateKind.field { return 0, false; }
+    return projectionFieldId(g, m, step.projection);
+}
+
+fn updateFirstFieldId(g: Generator&, m: const Module&, id: u32, step_count: i64&) -> u32, bool {
+    let sels = m.updateSelectors(id);
+    if sels.len >= 1 {
+        step_count = sels.len;
+        return updateStepFieldId(g, m, sels[0]);
+    }
+    let path = m.updatePath(id);
+    if path.len >= 1 {
+        step_count = path.len;
+        return projectionFieldId(g, m, path[0]);
+    }
+    step_count = 0;
+    return 0, false;
+}
+
+fn extractDirectRefOrProj(g: Generator&, m: const Module&, expr_id: u32, b_set: const u32[64]&, b_len: i64, rset: const DirectRecSet&) -> bool {
+    if expr_id == 0 { return false; }
+    if inDirectSet(b_set, b_len, localRef(m, expr_id)) { return true; }
+    let n = m.node(expr_id);
+    if n.tag == squid_check_core::Tag.project {
+        let ri = findDirectRec(rset, localRef(m, n.a));
+        if ri >= 0 {
+            let fid, hfid = projectionFieldId(g, m, n.b);
+            if hfid && fid == rset.items[ri].field_id { return true; }
+        }
+    }
+    return false;
+}
+
+recursive fn scanCalleePreservesRecordField(
+    g: Generator&,
+    m: const Module&,
     id: u32,
-    b_set: u32[16]&,
+    field_id: u32,
+    same: u32[64]&,
+    same_len: i64&,
+    budget: i64&,
+    call_depth: i64,
+    saw_return: bool&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, block_ => {
+            for child in m.children(id) {
+                if !scanCalleePreservesRecordField(g, m, child, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if !scanCalleePreservesRecordField(g, m, n.b, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+            if n.c < 2 && exprPreservesRecordField(g, m, n.b, field_id, same, same_len, 0, call_depth) {
+                addBindingSet(same, same_len, n.a);
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            if !scanCalleePreservesRecordField(g, m, n.a, field_id, same, same_len, budget, call_depth, saw_return) ||
+                !scanCalleePreservesRecordField(g, m, n.b, field_id, same, same_len, budget, call_depth, saw_return) ||
+                !scanCalleePreservesRecordField(g, m, n.c, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+            for merge in m.branchMerges(id) {
+                if inBindingSet(same, same_len, merge.then_binding) && inBindingSet(same, same_len, merge.else_binding) {
+                    addBindingSet(same, same_len, merge.result);
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let ninfo = m.loopInfo(id);
+            if !scanCalleePreservesRecordField(g, m, ninfo.first, field_id, same, same_len, budget, call_depth, saw_return) ||
+                !scanCalleePreservesRecordField(g, m, ninfo.end, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+            for nc in m.loopCarries(id) {
+                if inBindingSet(same, same_len, nc.incoming) {
+                    addBindingSet(same, same_len, nc.iteration);
+                }
+            }
+            if !scanCalleePreservesRecordField(g, m, ninfo.body, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+            for nc in m.loopCarries(id) {
+                if inBindingSet(same, same_len, nc.incoming) {
+                    if nc.backedge != 0 && !inBindingSet(same, same_len, nc.backedge) { return false; }
+                    addBindingSet(same, same_len, nc.outgoing);
+                }
+            }
+            return true;
+        },
+        return_ => {
+            if n.a != 0 {
+                let rn = m.node(n.a);
+                if rn.tag == squid_check_core::Tag.suite || rn.tag == squid_check_core::Tag.block_ {
+                    return scanCalleePreservesRecordField(g, m, n.a, field_id, same, same_len, budget, call_depth, saw_return);
+                }
+            }
+            saw_return = true;
+            return exprPreservesRecordField(g, m, n.a, field_id, same, same_len, 0, call_depth);
+        },
+        pattern_bind => {
+            return scanCalleePreservesRecordField(g, m, n.b, field_id, same, same_len, budget, call_depth, saw_return) &&
+                scanCalleePreservesRecordField(g, m, n.c, field_id, same, same_len, budget, call_depth, saw_return);
+        },
+        break_, constant, reference, panic, scalar, associated, logical, array_op, storage, update, call, apply, product, record, construct, project, result_associated => {
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn exprPreservesRecordField(
+    g: Generator&,
+    m: const Module&,
+    id: u32,
+    field_id: u32,
+    same: const u32[64]&,
+    same_len: i64,
+    depth: i64,
+    call_depth: i64,
+) -> bool {
+    if id == 0 || depth >= 16 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        reference => {
+            let b = localRef(m, id);
+            return b != 0 && inBindingSet(same, same_len, b);
+        },
+        update => {
+            let info = m.updateInfo(id);
+            if !exprPreservesRecordField(g, m, info.root, field_id, same, same_len, depth + 1, call_depth) { return false; }
+            let sels = m.updateSelectors(id);
+            var step_count: i64 = 0;
+            let sfid, has_sf = updateFirstFieldId(g, m, id, step_count);
+            if !has_sf { return false; }
+            if sfid != field_id { return true; }
+            if sels.len == 2 && sels[1].kind == squid_check_core::UpdateKind.index { return true; }
+            if step_count == 1 && info.self_binding != 0 {
+                var s_arr: u32[64] = [0; 64];
+                s_arr[0] = info.self_binding;
+                return exprPreservesHandle(g, m, info.value, s_arr, 1, 0, true, call_depth);
+            }
+            return false;
+        },
+        block_, suite => {
+            let ch = m.children(id);
+            if ch.len == 0 { return false; }
+            for ci in 0..(ch.len - 1) {
+                if m.node(ch[ci]).tag != squid_check_core::Tag.bind { return false; }
+            }
+            return exprPreservesRecordField(g, m, ch[ch.len - 1], field_id, same, same_len, depth + 1, call_depth);
+        },
+        call => {
+            if call_depth >= 2 { return false; }
+            let info = m.call(id);
+            let target = g.resolve(m, info.target);
+            if !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.exported { return false; }
+            let params = tm.bodyParameters(body);
+            if params.len != info.arguments.len { return false; }
+            for arg, ai in info.arguments {
+                if exprPreservesRecordField(g, m, arg, field_id, same, same_len, depth + 1, call_depth) &&
+                    calleePreservesRecordField(g, tm, body.root, params[ai].binding, field_id, call_depth + 1) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        if_value => {
+            return exprPreservesRecordField(g, m, n.b, field_id, same, same_len, depth + 1, call_depth) &&
+                exprPreservesRecordField(g, m, n.c, field_id, same, same_len, depth + 1, call_depth);
+        },
+        _ => { return false; },
+    }
+}
+
+recursive fn calleePreservesRecordField(g: Generator&, m: const Module&, body_root: u32, param_b: u32, field_id: u32, call_depth: i64) -> bool {
+    var same: u32[64] = [0; 64];
+    var same_len: i64 = 0;
+    addBindingSet(same, same_len, param_b);
+    var budget: i64 = 1024;
+    var saw_return = false;
+    if !scanCalleePreservesRecordField(g, m, body_root, field_id, same, same_len, budget, call_depth, saw_return) { return false; }
+    if saw_return { return nodeAlwaysReturns(m, body_root, 0); }
+    return exprPreservesRecordField(g, m, body_root, field_id, same, same_len, 0, call_depth);
+}
+
+recursive fn collectDirectArrayAliases(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    b_set: u32[64]&,
     b_len: i64&,
+    rset: DirectRecSet&,
     changed: bool&,
     ok: bool&,
     budget: i64&,
+    allow_inline_helpers: bool = true,
 ) {
     if id == 0 || !ok { return; }
     if budget <= 0 { ok = false; return; }
@@ -1550,106 +2008,185 @@ recursive fn collectDirectArrayAliases(
     let n = m.node(id);
     match n.tag {
         suite, block_, product, record, array, array_op, storage, break_ => {
-            for ch in m.children(id) { collectDirectArrayAliases(g, m, ch, b_set, b_len, changed, ok, budget); }
+            for ch in m.children(id) { collectDirectArrayAliases(g, f, m, ch, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers); }
         },
         bind => {
-            collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.b, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             if !ok { return; }
             if n.c < 2 && n.b != 0 {
-                let rn = m.node(n.b);
+                let rhs_id = unwrapDirectBindRhs(m, n.b);
+                let rn = m.node(rhs_id);
                 var from_b: u32 = 0;
                 if rn.tag == squid_check_core::Tag.reference {
-                    from_b = localRef(m, n.b);
-                } else if rn.tag == squid_check_core::Tag.update {
-                    let uinfo = m.updateInfo(n.b);
-                    let sels = m.updateSelectors(n.b);
-                    if sels.len == 1 && sels[0].kind == squid_check_core::UpdateKind.index {
-                        from_b = localRef(m, uinfo.root);
-                    }
-                }
-                if from_b != 0 {
-                    var in_set = false;
-                    for i in 0..b_len { if b_set[i] == from_b { in_set = true; break; } }
-                    if in_set {
-                        var already = false;
-                        for i in 0..b_len { if b_set[i] == n.a { already = true; break; } }
-                        if !already {
-                            if b_len >= 16 { ok = false; return; }
-                            b_set[b_len] = n.a;
-                            b_len += 1;
-                            changed = true;
+                    let rb = localRef(m, rhs_id);
+                    from_b = rb;
+                    let ri = findDirectRec(rset, rb);
+                    if ri >= 0 { addDirectRec(rset, n.a, rset.items[ri].field_id, changed, ok); }
+                } else if rn.tag == squid_check_core::Tag.project {
+                    let ri = findDirectRec(rset, localRef(m, rn.a));
+                    if ri >= 0 {
+                        let fid, hfid = projectionFieldId(g, m, rn.b);
+                        if hfid && fid == rset.items[ri].field_id {
+                            addDirectBind(b_set, b_len, n.a, changed, ok);
                         }
                     }
+                } else if rn.tag == squid_check_core::Tag.record || (rn.tag == squid_check_core::Tag.construct && rn.b != 0 && m.node(rn.b).tag == squid_check_core::Tag.record) {
+                    let rec_node = if rn.tag == squid_check_core::Tag.record { rhs_id } else { rn.b };
+                    let source = m.types.node(m.typeOf(rec_node));
+                    if source.tag == squid_check_types::Tag.record && coreTypeIsFlatDirect(g, f, m, m.typeOf(rhs_id)) {
+                        let ch = m.children(rec_node);
+                        let dests = m.recordDestinations(rec_node);
+                        for child, ci in ch {
+                            if inDirectSet(b_set, b_len, localRef(m, child)) {
+                                let fsym = m.types.recordField(source, dests[ci]).name;
+                                let fid, hfid = g.types.fieldNameOf(m, fsym, true);
+                                if hfid { addDirectRec(rset, n.a, fid, changed, ok); }
+                            }
+                        }
+                    }
+                } else if rn.tag == squid_check_core::Tag.update {
+                    let uinfo = m.updateInfo(rhs_id);
+                    let sels = m.updateSelectors(rhs_id);
+                    if sels.len == 1 && sels[0].kind == squid_check_core::UpdateKind.index {
+                        from_b = localRef(m, uinfo.root);
+                    } else {
+                        let ri = findDirectRec(rset, localRef(m, uinfo.root));
+                        if ri >= 0 {
+                            var step_count: i64 = 0;
+                            let sfid, hsf = updateFirstFieldId(g, m, rhs_id, step_count);
+                            if hsf {
+                                let rfid = rset.items[ri].field_id;
+                                if sfid != rfid {
+                                    addDirectRec(rset, n.a, rfid, changed, ok);
+                                } else if sels.len == 2 && sels[1].kind == squid_check_core::UpdateKind.index {
+                                    addDirectRec(rset, n.a, rfid, changed, ok);
+                                } else if step_count == 1 && uinfo.self_binding != 0 {
+                                    addDirectBind(b_set, b_len, uinfo.self_binding, changed, ok);
+                                    var s_arr: u32[64] = [0; 64];
+                                    s_arr[0] = uinfo.self_binding;
+                                    if exprPreservesHandle(g, m, uinfo.value, s_arr, 1, 0, true, 0) {
+                                        addDirectRec(rset, n.a, rfid, changed, ok);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if rn.tag == squid_check_core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(rhs_id)) {
+                    let ch = m.children(rhs_id);
+                    if ch.len >= 3 { from_b = localRef(m, ch[0]); }
+                } else if rn.tag == squid_check_core::Tag.call {
+                    var is_store = false;
+                    var arr_arg: u32 = 0;
+                    if matchDirectArrayForwardCall(g, m, rhs_id, is_store, arr_arg) && is_store {
+                        from_b = localRef(m, arr_arg);
+                    } else if allow_inline_helpers {
+                        let ci = m.call(rhs_id);
+                        let target = g.resolve(m, ci.target);
+                        if g.hasUnit(target.unit) {
+                            let tm .= g.units[target.unit - 1];
+                            let tbody .= tm.body(target.binding);
+                            if tbody && tbody.is_function &&
+                                tbody.scheme.variables.len == 0 && tbody.scheme.obligations.len == 0 &&
+                                tm.binding(target.binding).capability_parameters.inline_hint != squid_parse_ast::compiler_hint_cold {
+                                let params = tm.bodyParameters(tbody);
+                                if params.len <= 16 && params.len == ci.arguments.len {
+                                    if squid_check_storage_types::arrayElement(m.types, m.typeOf(rhs_id)).present {
+                                        for arg, ai in ci.arguments {
+                                            let ab = localRef(m, arg);
+                                            if ab != 0 && inDirectSet(b_set, b_len, ab) &&
+                                                calleeReturnsParamHandle(g, tm, tbody.root, params[ai].binding, 0) {
+                                                from_b = ab;
+                                                break;
+                                            }
+                                        }
+                                    } else if coreTypeIsFlatDirect(g, f, m, m.typeOf(rhs_id)) {
+                                        for arg, ai in ci.arguments {
+                                            let ri = findDirectRec(rset, localRef(m, arg));
+                                            if ri >= 0 && calleePreservesRecordField(g, tm, tbody.root, params[ai].binding, rset.items[ri].field_id, 0) {
+                                                addDirectRec(rset, n.a, rset.items[ri].field_id, changed, ok);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if from_b != 0 && inDirectSet(b_set, b_len, from_b) {
+                    addDirectBind(b_set, b_len, n.a, changed, ok);
                 }
             }
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            collectDirectArrayAliases(g, m, linfo.first, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, linfo.end, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, linfo.first, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            collectDirectArrayAliases(g, f, m, linfo.end, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             for carry, ci in m.loopCarries(id) {
-                var in_set = false;
-                for i in 0..b_len { if b_set[i] == carry.incoming { in_set = true; break; } }
-                if in_set {
-                    var cb: i64 = 512;
+                if inDirectSet(b_set, b_len, carry.incoming) {
+                    var cb: i64 = 4096;
                     if !carryStaysInPlace(g, m, id, ci, carry.iteration, carry.backedge, cb) {
                         ok = false;
                         return;
                     }
-                    for target_b in [carry.iteration, carry.outgoing] {
-                        if target_b == 0 { continue; }
-                        var already = false;
-                        for i in 0..b_len { if b_set[i] == target_b { already = true; break; } }
-                        if !already {
-                            if b_len >= 16 { ok = false; return; }
-                            b_set[b_len] = target_b;
-                            b_len += 1;
-                            changed = true;
-                        }
+                    addDirectBind(b_set, b_len, carry.iteration, changed, ok);
+                    addDirectBind(b_set, b_len, carry.outgoing, changed, ok);
+                } else {
+                    let ri = findDirectRec(rset, carry.incoming);
+                    if ri >= 0 {
+                        let rfid = rset.items[ri].field_id;
+                        addDirectRec(rset, carry.iteration, rfid, changed, ok);
+                        addDirectRec(rset, carry.outgoing, rfid, changed, ok);
                     }
                 }
             }
-            collectDirectArrayAliases(g, m, linfo.body, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, linfo.body, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         if_stmt, if_value => {
-            collectDirectArrayAliases(g, m, n.a, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, n.c, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.a, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            collectDirectArrayAliases(g, f, m, n.b, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            collectDirectArrayAliases(g, f, m, n.c, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             for merge in m.branchMerges(id) {
                 let t_in = inDirectSet(b_set, b_len, merge.then_binding);
                 let e_in = inDirectSet(b_set, b_len, merge.else_binding);
                 if (t_in || e_in) && merge.result != 0 {
                     if (merge.then_binding == 0 || t_in) && (merge.else_binding == 0 || e_in) {
-                        var already = false;
-                        for i in 0..b_len { if b_set[i] == merge.result { already = true; break; } }
-                        if !already {
-                            if b_len >= 16 { ok = false; return; }
-                            b_set[b_len] = merge.result;
-                            b_len += 1;
-                            changed = true;
+                        addDirectBind(b_set, b_len, merge.result, changed, ok);
+                    }
+                }
+                let tri = findDirectRec(rset, merge.then_binding);
+                let eri = findDirectRec(rset, merge.else_binding);
+                if (tri >= 0 || eri >= 0) && merge.result != 0 {
+                    if (merge.then_binding == 0 || tri >= 0) && (merge.else_binding == 0 || eri >= 0) {
+                        let rfid = if tri >= 0 { rset.items[tri].field_id } else { rset.items[eri].field_id };
+                        if tri < 0 || eri < 0 || rset.items[tri].field_id == rset.items[eri].field_id {
+                            addDirectRec(rset, merge.result, rfid, changed, ok);
                         }
                     }
                 }
             }
         },
         match_ => {
-            for inp in m.matchInputs(id) { collectDirectArrayAliases(g, m, inp, b_set, b_len, changed, ok, budget); }
+            for inp in m.matchInputs(id) { collectDirectArrayAliases(g, f, m, inp, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers); }
             for arm in m.matchArms(id) {
-                collectDirectArrayAliases(g, m, arm.guard_, b_set, b_len, changed, ok, budget);
-                collectDirectArrayAliases(g, m, arm.body, b_set, b_len, changed, ok, budget);
+                collectDirectArrayAliases(g, f, m, arm.guard_, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+                collectDirectArrayAliases(g, f, m, arm.body, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             }
             for merge in m.branchMerges(id) {
                 let t_in = inDirectSet(b_set, b_len, merge.then_binding);
                 let e_in = inDirectSet(b_set, b_len, merge.else_binding);
                 if (t_in || e_in) && merge.result != 0 {
                     if (merge.then_binding == 0 || t_in) && (merge.else_binding == 0 || e_in) {
-                        var already = false;
-                        for i in 0..b_len { if b_set[i] == merge.result { already = true; break; } }
-                        if !already {
-                            if b_len >= 16 { ok = false; return; }
-                            b_set[b_len] = merge.result;
-                            b_len += 1;
-                            changed = true;
+                        addDirectBind(b_set, b_len, merge.result, changed, ok);
+                    }
+                }
+                let tri = findDirectRec(rset, merge.then_binding);
+                let eri = findDirectRec(rset, merge.else_binding);
+                if (tri >= 0 || eri >= 0) && merge.result != 0 {
+                    if (merge.then_binding == 0 || tri >= 0) && (merge.else_binding == 0 || eri >= 0) {
+                        let rfid = if tri >= 0 { rset.items[tri].field_id } else { rset.items[eri].field_id };
+                        if tri < 0 || eri < 0 || rset.items[tri].field_id == rset.items[eri].field_id {
+                            addDirectRec(rset, merge.result, rfid, changed, ok);
                         }
                     }
                 }
@@ -1657,60 +2194,279 @@ recursive fn collectDirectArrayAliases(
         },
         update => {
             let uinfo = m.updateInfo(id);
-            collectDirectArrayAliases(g, m, uinfo.root, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, uinfo.root, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             for sel in m.updateSelectors(id) {
                 if sel.kind == squid_check_core::UpdateKind.index {
-                    collectDirectArrayAliases(g, m, sel.index, b_set, b_len, changed, ok, budget);
+                    collectDirectArrayAliases(g, f, m, sel.index, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
                 }
             }
-            collectDirectArrayAliases(g, m, uinfo.value, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, uinfo.value, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         scalar, logical, apply, associated => {
-            collectDirectArrayAliases(g, m, n.a, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.a, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            collectDirectArrayAliases(g, f, m, n.b, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         call => {
-            for arg in m.call(id).arguments { collectDirectArrayAliases(g, m, arg, b_set, b_len, changed, ok, budget); }
+            for arg in m.call(id).arguments { collectDirectArrayAliases(g, f, m, arg, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers); }
         },
         return_, project, result_associated, fork_ => {
-            collectDirectArrayAliases(g, m, n.a, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.a, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         construct => {
-            collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.b, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         pattern_bind => {
-            collectDirectArrayAliases(g, m, n.b, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, n.c, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, n.b, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            if !ok { return; }
+            if n.a != 0 && n.b != 0 && n.c == 0 {
+                let pat = m.pattern(n.a);
+                let rhs_id = unwrapDirectBindRhs(m, n.b);
+                let rn = m.node(rhs_id);
+                if pat.tag == squid_check_core::PatternTag.product {
+                    let pch = m.patternChildren(n.a);
+                    if rn.tag == squid_check_core::Tag.product {
+                        let rch = m.children(rhs_id);
+                        if rch.len == pch.len {
+                            for pi in 0..pch.len {
+                                let pp = m.pattern(pch[pi]);
+                                if pp.tag == squid_check_core::PatternTag.bind {
+                                    if inDirectSet(b_set, b_len, localRef(m, rch[pi])) {
+                                        addDirectBind(b_set, b_len, pp.a, changed, ok);
+                                    } else {
+                                        let ri = findDirectRec(rset, localRef(m, rch[pi]));
+                                        if ri >= 0 { addDirectRec(rset, pp.a, rset.items[ri].field_id, changed, ok); }
+                                    }
+                                }
+                            }
+                        }
+                    } else if rn.tag == squid_check_core::Tag.call && allow_inline_helpers && coreTypeIsFlatDirect(g, f, m, m.typeOf(rhs_id)) {
+                        let ci = m.call(rhs_id);
+                        let target = g.resolve(m, ci.target);
+                        if g.hasUnit(target.unit) {
+                            let tm .= g.units[target.unit - 1];
+                            let tbody .= tm.body(target.binding);
+                            if tbody && tbody.is_function &&
+                                tbody.scheme.variables.len == 0 && tbody.scheme.obligations.len == 0 &&
+                                tm.binding(target.binding).capability_parameters.inline_hint != squid_parse_ast::compiler_hint_cold {
+                                let params = tm.bodyParameters(tbody);
+                                if params.len <= 16 && params.len == ci.arguments.len {
+                                    for arg, ai in ci.arguments {
+                                        let ab = localRef(m, arg);
+                                        if ab != 0 && inDirectSet(b_set, b_len, ab) {
+                                            for pc, pi in pch {
+                                                let pp = m.pattern(pc);
+                                                if pp.tag == squid_check_core::PatternTag.bind &&
+                                                    calleeReturnsParamAt(g, tm, tbody.root, params[ai].binding, pi, 0) {
+                                                    addDirectBind(b_set, b_len, pp.a, changed, ok);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Single-constructor record destructuring `let $State { seen, ... } = st`
+                    var rec_pat_id = n.a;
+                    if pat.tag == squid_check_core::PatternTag.constructor && pat.b != 0 {
+                        rec_pat_id = pat.b;
+                    }
+                    let rp = m.pattern(rec_pat_id);
+                    if rp.tag == squid_check_core::PatternTag.record_payload {
+                        let ri = findDirectRec(rset, localRef(m, rhs_id));
+                        if ri >= 0 {
+                            let storage = m.types.node(rp.ty);
+                            if storage.tag == squid_check_types::Tag.record {
+                                if storage.b == 1 && m.pattern(rp.b).tag == squid_check_core::PatternTag.bind {
+                                    let fid, hfid = g.types.fieldNameOf(m, m.types.recordField(storage, 0).name, false);
+                                    if hfid && fid == rset.items[ri].field_id {
+                                        addDirectBind(b_set, b_len, m.pattern(rp.b).a, changed, ok);
+                                    }
+                                } else if m.pattern(rp.b).tag == squid_check_core::PatternTag.product {
+                                    let pch = m.patternChildren(rp.b);
+                                    for pc, pi in pch {
+                                        if pi >= (storage.b as i64) { break; }
+                                        let pp = m.pattern(pc);
+                                        if pp.tag == squid_check_core::PatternTag.bind {
+                                            let fid, hfid = g.types.fieldNameOf(m, m.types.recordField(storage, pi).name, false);
+                                            if hfid && fid == rset.items[ri].field_id {
+                                                addDirectBind(b_set, b_len, pp.a, changed, ok);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            collectDirectArrayAliases(g, f, m, n.c, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            collectDirectArrayAliases(g, m, sinfo.source, b_set, b_len, changed, ok, budget);
-            collectDirectArrayAliases(g, m, sinfo.end, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, sinfo.source, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+            collectDirectArrayAliases(g, f, m, sinfo.end, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                collectDirectArrayAliases(g, m, m.sparkExtraDimStart(id, dim), b_set, b_len, changed, ok, budget);
-                collectDirectArrayAliases(g, m, m.sparkExtraDimEnd(id, dim), b_set, b_len, changed, ok, budget);
+                collectDirectArrayAliases(g, f, m, m.sparkExtraDimStart(id, dim), b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
+                collectDirectArrayAliases(g, f, m, m.sparkExtraDimEnd(id, dim), b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
             }
-            collectDirectArrayAliases(g, m, sinfo.body, b_set, b_len, changed, ok, budget);
+            collectDirectArrayAliases(g, f, m, sinfo.body, b_set, b_len, rset, changed, ok, budget, allow_inline_helpers);
         },
         _ => {},
     }
 }
 
-fn inDirectSet(b_set: const u32[16]&, b_len: i64, b: u32) -> bool {
+fn inDirectSet(b_set: const u32[64]&, b_len: i64, b: u32) -> bool {
     if b == 0 { return false; }
     for i in 0..b_len { if b_set[i] == b { return true; } }
     return false;
 }
 
-recursive fn checkDirectArrayUses(
+recursive fn checkDirectArrayHelperCall(
+    g: Generator&,
+    f: const Fn&,
     m: const Module&,
-    id: u32,
-    b_set: const u32[16]&,
+    call_id: u32,
+    b_set: const u32[64]&,
     b_len: i64,
+    rset: const DirectRecSet&,
     budget: i64&,
     saw_decl: bool&,
     needs_addr: bool&,
+    allow_inline_helpers: bool,
+    inline_depth: u32,
+    seen_targets: BindingRef[4]&,
+    seen_len: i64,
+    expect_ret_pos: i64,
+    expect_ret_field: u32,
+) -> bool {
+    let ci = m.call(call_id);
+    // 1. Always recognize 1-op forwarding wrappers (e.g. `simd.load_u8x16`, `simd.store_u8x16`,
+    //    `bytes.read_u32_le_view`, `array.at`, `array.length`), even when polymorphic!
+    var is_fwd_store = false;
+    var fwd_arr_arg: u32 = 0;
+    let expect_direct_store = expect_ret_pos == -1 && expect_ret_field == 0xffffffff;
+    let expect_read_only = expect_ret_pos == -2 && expect_ret_field == 0xffffffff;
+    if (expect_direct_store || expect_read_only) &&
+        matchDirectArrayForwardCall(g, m, call_id, is_fwd_store, fwd_arr_arg) &&
+        is_fwd_store == expect_direct_store {
+        var is_v = false;
+        let base_arg = unwrapDirectViewArg(m, fwd_arr_arg, is_v);
+        if (!is_fwd_store || !is_v) && extractDirectRefOrProj(g, m, base_arg, b_set, b_len, rset) {
+            needs_addr = true;
+            if is_v {
+                let vch = m.children(fwd_arr_arg);
+                for vi in 1..vch.len {
+                    if !checkDirectArrayUses(g, f, m, vch[vi], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                }
+            }
+            for arg in ci.arguments {
+                if arg == fwd_arr_arg { continue; }
+                if !checkDirectArrayUses(g, f, m, arg, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            }
+            return true;
+        }
+    }
+    if !allow_inline_helpers || inline_depth >= 4 || seen_len >= 4 { return false; }
+    let target = g.resolve(m, ci.target);
+    if !g.hasUnit(target.unit) { return false; }
+    for si in 0..seen_len {
+        if seen_targets[si] == target { return false; }
+    }
+    let tm .= g.units[target.unit - 1];
+    let tbody .= tm.body(target.binding);
+    if !tbody || !tbody.is_function { return false; }
+    let ihint = tm.binding(target.binding).capability_parameters.inline_hint;
+    if ihint == squid_parse_ast::compiler_hint_cold { return false; }
+    if tbody.scheme.variables.len != 0 || tbody.scheme.obligations.len != 0 { return false; }
+    let ret_tag = m.types.node(m.typeOf(call_id)).tag;
+    if ret_tag == squid_check_types::Tag.never || ret_tag == squid_check_types::Tag.function { return false; }
+    if expect_ret_pos == -1 && expect_ret_field == 0xffffffff && !squid_check_storage_types::arrayElement(m.types, m.typeOf(call_id)).present { return false; }
+    if (expect_ret_pos >= 0 || expect_ret_field != 0xffffffff) && !coreTypeIsFlatDirect(g, f, m, m.typeOf(call_id)) { return false; }
+    let params = tm.bodyParameters(tbody);
+    if params.len > 16 || params.len != ci.arguments.len { return false; }
+    let is_force = ihint == squid_parse_ast::compiler_hint_inline;
+    if !is_force && !canInlineTarget(g, target, 2) { return false; }
+
+    var inner_b: u32[64] = [0; 64];
+    var inner_len: i64 = 0;
+    var inner_rset = DirectRecSet {};
+    var has_direct_ret_param = false;
+    for arg, ai in ci.arguments {
+        var is_v = false;
+        let base_arg = unwrapDirectViewArg(m, arg, is_v);
+        if extractDirectRefOrProj(g, m, base_arg, b_set, b_len, rset) {
+            if is_v {
+                let vch = m.children(arg);
+                for vi in 1..vch.len {
+                    if !checkDirectArrayUses(g, f, m, vch[vi], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                }
+            }
+            if inner_len >= 64 { return false; }
+            inner_b[inner_len] = params[ai].binding;
+            inner_len += 1;
+            if expect_ret_pos == -1 && expect_ret_field == 0xffffffff && !is_v &&
+                calleeReturnsParamHandle(g, tm, tbody.root, params[ai].binding, 0) {
+                has_direct_ret_param = true;
+            } else if expect_ret_pos >= 0 && expect_ret_field == 0xffffffff && !is_v &&
+                calleeReturnsParamAt(g, tm, tbody.root, params[ai].binding, expect_ret_pos, 0) {
+                has_direct_ret_param = true;
+            }
+        } else {
+            let ri = if !is_v { findDirectRec(rset, localRef(m, arg)) } else { -1 };
+            if ri >= 0 {
+                if inner_rset.len >= 32 { return false; }
+                inner_rset.items[inner_rset.len] = DirectRecEntry { params[ai].binding, rset.items[ri].field_id };
+                inner_rset.len += 1;
+                if expect_ret_field != 0xffffffff && expect_ret_field == rset.items[ri].field_id &&
+                    calleePreservesRecordField(g, tm, tbody.root, params[ai].binding, expect_ret_field, 0) {
+                    has_direct_ret_param = true;
+                }
+            } else {
+                if !checkDirectArrayUses(g, f, m, arg, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            }
+        }
+    }
+    if inner_len == 0 && inner_rset.len == 0 { return false; }
+    if (expect_ret_pos != -2 || expect_ret_field != 0xffffffff) && !has_direct_ret_param { return false; }
+
+    var ok = true;
+    var changed = true;
+    var iter: i64 = 0;
+    while changed && ok && iter < 8 {
+        changed = false;
+        var abud: i64 = 2048;
+        collectDirectArrayAliases(g, f, tm, tbody.root, inner_b, inner_len, inner_rset, changed, ok, abud, allow_inline_helpers);
+        iter += 1;
+    }
+    if !ok { return false; }
+    seen_targets[seen_len] = target;
+    var inner_decl = false;
+    var inner_needs_addr = true;
+    let body_ok = checkDirectArrayUses(g, f, tm, tbody.root, inner_b, inner_len, inner_rset, budget, inner_decl, inner_needs_addr, allow_inline_helpers, inline_depth + 1, seen_targets, seen_len + 1, expect_ret_pos, expect_ret_field);
+    if body_ok { needs_addr = true; }
+    return body_ok;
+}
+
+recursive fn checkDirectArrayUses(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    b_set: const u32[64]&,
+    b_len: i64,
+    rset: const DirectRecSet&,
+    budget: i64&,
+    saw_decl: bool&,
+    needs_addr: bool&,
+    allow_inline_helpers: bool = true,
+    inline_depth: u32 = 0,
+    seen_targets: BindingRef[4]& = [BindingRef { 0, 0 }; 4],
+    seen_len: i64 = 0,
+    allow_ret_pos: i64 = -2,
+    allow_ret_field: u32 = 0xffffffff,
 ) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
@@ -1718,19 +2474,23 @@ recursive fn checkDirectArrayUses(
     let n = m.node(id);
     match n.tag {
         constant, panic, primitive_function, constructor_function, operation_value, comptime_meta => { return true; },
-        reference => { return !inDirectSet(b_set, b_len, localRef(m, id)); },
+        reference => {
+            let lb = localRef(m, id);
+            return !inDirectSet(b_set, b_len, lb) && findDirectRec(rset, lb) < 0;
+        },
         array_op => {
             let op = m.arrayOperation(id);
             let ch = m.children(id);
-            if (op == squid_backend_collection_ops::Op.length || op == squid_backend_collection_ops::Op.get) &&
-                ch.len >= 1 && inDirectSet(b_set, b_len, localRef(m, ch[0])) {
+            if (op == squid_backend_collection_ops::Op.length || op == squid_backend_collection_ops::Op.get || isDirectArraySimdLoadOp(op)) &&
+                ch.len >= 1 && extractDirectRefOrProj(g, m, ch[0], b_set, b_len, rset) {
+                if isDirectArraySimdLoadOp(op) { needs_addr = true; }
                 for ci in 1..ch.len {
-                    if !checkDirectArrayUses(m, ch[ci], b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                    if !checkDirectArrayUses(g, f, m, ch[ci], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
                 }
                 return true;
             }
             for ch_id in ch {
-                if !checkDirectArrayUses(m, ch_id, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, ch_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
@@ -1739,43 +2499,187 @@ recursive fn checkDirectArrayUses(
             let ch = m.children(id);
             if ok == squid_error::Error.none &&
                 (op_k == squid_check_storage_ops::Op.length || op_k == squid_check_storage_ops::Op.read) &&
-                ch.len >= 1 && inDirectSet(b_set, b_len, localRef(m, ch[0])) {
+                ch.len >= 1 && extractDirectRefOrProj(g, m, ch[0], b_set, b_len, rset) {
                 for ci in 1..ch.len {
-                    if !checkDirectArrayUses(m, ch[ci], b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                    if !checkDirectArrayUses(g, f, m, ch[ci], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
                 }
                 return true;
             }
             for ch_id in ch {
-                if !checkDirectArrayUses(m, ch_id, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, ch_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
         bind => {
             if n.c >= 2 {
-                if inDirectSet(b_set, b_len, n.a) || inDirectSet(b_set, b_len, n.c - 2) { return false; }
-                return checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+                if inDirectSet(b_set, b_len, n.a) || inDirectSet(b_set, b_len, n.c - 2) ||
+                    findDirectRec(rset, n.a) >= 0 || findDirectRec(rset, n.c - 2) >= 0 { return false; }
+                return checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
             }
-            if n.a == b_set[0] { saw_decl = true; }
-            if n.b != 0 && inDirectSet(b_set, b_len, n.a) {
-                let rn = m.node(n.b);
-                if rn.tag == squid_check_core::Tag.reference && inDirectSet(b_set, b_len, localRef(m, n.b)) {
-                    return true;
+            if (b_len > 0 && n.a == b_set[0]) || (rset.len > 0 && n.a == rset.items[0].binding) { saw_decl = true; }
+            let lhs_in_b = inDirectSet(b_set, b_len, n.a);
+            let lhs_ri = findDirectRec(rset, n.a);
+            if n.b != 0 && (lhs_in_b || lhs_ri >= 0) {
+                var rhs_id = n.b;
+                var prefix_ok = true;
+                for _ in 0..8 {
+                    let pn = m.node(rhs_id);
+                    if pn.tag != squid_check_core::Tag.block_ && pn.tag != squid_check_core::Tag.suite { break; }
+                    let pch = m.children(rhs_id);
+                    if pch.len == 0 { break; }
+                    var all_b = true;
+                    for pi in 0..(pch.len - 1) {
+                        if m.node(pch[pi]).tag != squid_check_core::Tag.bind { all_b = false; break; }
+                    }
+                    if !all_b { break; }
+                    for pi in 0..(pch.len - 1) {
+                        if !checkDirectArrayUses(g, f, m, pch[pi], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) {
+                            prefix_ok = false;
+                            break;
+                        }
+                    }
+                    if !prefix_ok { return false; }
+                    rhs_id = pch[pch.len - 1];
                 }
-                if rn.tag == squid_check_core::Tag.update {
-                    let uinfo = m.updateInfo(n.b);
-                    let sels = m.updateSelectors(n.b);
-                    if sels.len == 1 && sels[0].kind == squid_check_core::UpdateKind.index &&
-                        inDirectSet(b_set, b_len, localRef(m, uinfo.root)) {
-                        return checkDirectArrayUses(m, sels[0].index, b_set, b_len, budget, saw_decl, needs_addr) &&
-                            checkDirectArrayUses(m, uinfo.value, b_set, b_len, budget, saw_decl, needs_addr);
+                let rn = m.node(rhs_id);
+                if lhs_in_b {
+                    if extractDirectRefOrProj(g, m, rhs_id, b_set, b_len, rset) { return true; }
+                    if rn.tag == squid_check_core::Tag.update {
+                        let uinfo = m.updateInfo(rhs_id);
+                        let sels = m.updateSelectors(rhs_id);
+                        if sels.len == 1 && sels[0].kind == squid_check_core::UpdateKind.index &&
+                            inDirectSet(b_set, b_len, localRef(m, uinfo.root)) {
+                            return checkDirectArrayUses(g, f, m, sels[0].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                                checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                        }
+                    }
+                    if rn.tag == squid_check_core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(rhs_id)) {
+                        let ch = m.children(rhs_id);
+                        if ch.len >= 3 && inDirectSet(b_set, b_len, localRef(m, ch[0])) {
+                            needs_addr = true;
+                            for ci in 1..ch.len {
+                                if !checkDirectArrayUses(g, f, m, ch[ci], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                            }
+                            return true;
+                        }
+                    }
+                    if rn.tag == squid_check_core::Tag.call {
+                        if checkDirectArrayHelperCall(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -1, 0xffffffff) {
+                            return true;
+                        }
+                    }
+                    return checkDirectArrayUses(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                } else {
+                    let rfid = rset.items[lhs_ri].field_id;
+                    if rn.tag == squid_check_core::Tag.reference {
+                        let rri = findDirectRec(rset, localRef(m, rhs_id));
+                        if rri >= 0 && rset.items[rri].field_id == rfid { return true; }
+                    }
+                    if rn.tag == squid_check_core::Tag.record || (rn.tag == squid_check_core::Tag.construct && rn.b != 0 && m.node(rn.b).tag == squid_check_core::Tag.record) {
+                        let rec_node = if rn.tag == squid_check_core::Tag.record { rhs_id } else { rn.b };
+                        let source = m.types.node(m.typeOf(rec_node));
+                        if source.tag == squid_check_types::Tag.record && coreTypeIsFlatDirect(g, f, m, m.typeOf(rhs_id)) {
+                            let ch = m.children(rec_node);
+                            let dests = m.recordDestinations(rec_node);
+                            for child, ci in ch {
+                                let fsym = m.types.recordField(source, dests[ci]).name;
+                                let fid, hfid = g.types.fieldNameOf(m, fsym, false);
+                                if hfid && fid == rfid {
+                                    needs_addr = true;
+                                    if inDirectSet(b_set, b_len, localRef(m, child)) { continue; }
+                                    if n.a == rset.items[0].binding { continue; }
+                                }
+                                if !checkDirectArrayUses(g, f, m, child, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                            }
+                            return true;
+                        }
+                    }
+                    if rn.tag == squid_check_core::Tag.update {
+                        let uinfo = m.updateInfo(rhs_id);
+                        let sels = m.updateSelectors(rhs_id);
+                        let rri = findDirectRec(rset, localRef(m, uinfo.root));
+                        if rri >= 0 && rset.items[rri].field_id == rfid {
+                            var step_count: i64 = 0;
+                            let sfid, hsf = updateFirstFieldId(g, m, rhs_id, step_count);
+                            if hsf && sfid != rfid {
+                                for sel in sels {
+                                    if sel.kind == squid_check_core::UpdateKind.index &&
+                                        !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                                }
+                                return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                            }
+                            if hsf && sfid == rfid {
+                                needs_addr = true;
+                                if sels.len == 2 && sels[1].kind == squid_check_core::UpdateKind.index {
+                                    return checkDirectArrayUses(g, f, m, sels[1].index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                                        checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                                }
+                                if step_count == 1 && uinfo.self_binding != 0 && inDirectSet(b_set, b_len, uinfo.self_binding) {
+                                    let uv = unwrapDirectBindRhs(m, uinfo.value);
+                                    let uvn = m.node(uv);
+                                    if uvn.tag == squid_check_core::Tag.array_op && isDirectArraySimdStoreOp(m.arrayOperation(uv)) {
+                                        let ch = m.children(uv);
+                                        if ch.len >= 3 && inDirectSet(b_set, b_len, localRef(m, ch[0])) {
+                                            for ci in 1..ch.len {
+                                                if !checkDirectArrayUses(g, f, m, ch[ci], b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+                                            }
+                                            return true;
+                                        }
+                                    }
+                                    if uvn.tag == squid_check_core::Tag.call {
+                                        if checkDirectArrayHelperCall(g, f, m, uv, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -1, 0xffffffff) {
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if rn.tag == squid_check_core::Tag.call {
+                        if checkDirectArrayHelperCall(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, rfid) {
+                            return true;
+                        }
+                    }
+                    return checkDirectArrayUses(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+                }
+            }
+            return checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+        },
+        suite, block_ => {
+            let ch = m.children(id);
+            for c, ci in ch {
+                let is_tail = ci + 1 == ch.len;
+                let rp = if is_tail { allow_ret_pos } else { -2 };
+                let rf: u32 = if is_tail { allow_ret_field } else { 0xffffffff };
+                if !checkDirectArrayUses(g, f, m, c, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, rp, rf) { return false; }
+            }
+            return true;
+        },
+        product => {
+            let ch = m.children(id);
+            if allow_ret_pos >= 0 && allow_ret_pos < ch.len {
+                for c, ci in ch {
+                    if ci == allow_ret_pos {
+                        if allow_ret_field == 0xffffffff {
+                            if !extractDirectRefOrProj(g, m, c, b_set, b_len, rset) { return false; }
+                        } else {
+                            let ri = findDirectRec(rset, localRef(m, c));
+                            if ri < 0 || rset.items[ri].field_id != allow_ret_field { return false; }
+                        }
+                    } else if !checkDirectArrayUses(g, f, m, c, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) {
+                        return false;
                     }
                 }
+                return true;
             }
-            return checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+            for ch_id in ch {
+                if !checkDirectArrayUses(g, f, m, ch_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
+            }
+            return true;
         },
-        suite, block_, product, record, array => {
+        record, array => {
             for ch in m.children(id) {
-                if !checkDirectArrayUses(m, ch, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, ch, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
@@ -1790,10 +2694,19 @@ recursive fn checkDirectArrayUses(
                         (merge.result != 0 && !r_in) { return false; }
                     needs_addr = true;
                 }
+                let tri = findDirectRec(rset, merge.then_binding);
+                let eri = findDirectRec(rset, merge.else_binding);
+                let rri = findDirectRec(rset, merge.result);
+                if tri >= 0 || eri >= 0 || rri >= 0 {
+                    if (merge.then_binding != 0 && tri < 0) ||
+                        (merge.else_binding != 0 && eri < 0) ||
+                        (merge.result != 0 && rri < 0) { return false; }
+                    needs_addr = true;
+                }
             }
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.c, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field) &&
+                checkDirectArrayUses(g, f, m, n.c, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field);
         },
         match_ => {
             for merge in m.branchMerges(id) {
@@ -1806,20 +2719,29 @@ recursive fn checkDirectArrayUses(
                         (merge.result != 0 && !r_in) { return false; }
                     needs_addr = true;
                 }
+                let tri = findDirectRec(rset, merge.then_binding);
+                let eri = findDirectRec(rset, merge.else_binding);
+                let rri = findDirectRec(rset, merge.result);
+                if tri >= 0 || eri >= 0 || rri >= 0 {
+                    if (merge.then_binding != 0 && tri < 0) ||
+                        (merge.else_binding != 0 && eri < 0) ||
+                        (merge.result != 0 && rri < 0) { return false; }
+                    needs_addr = true;
+                }
             }
             for inp in m.matchInputs(id) {
-                if !checkDirectArrayUses(m, inp, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, inp, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !checkDirectArrayUses(m, arm.guard_, b_set, b_len, budget, saw_decl, needs_addr) ||
-                    !checkDirectArrayUses(m, arm.body, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, arm.guard_, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) ||
+                    !checkDirectArrayUses(g, f, m, arm.body, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field) { return false; }
             }
             return true;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            if !checkDirectArrayUses(m, linfo.first, b_set, b_len, budget, saw_decl, needs_addr) ||
-                !checkDirectArrayUses(m, linfo.end, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+            if !checkDirectArrayUses(g, f, m, linfo.first, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) ||
+                !checkDirectArrayUses(g, f, m, linfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             for carry in m.loopCarries(id) {
                 let inc_in = inDirectSet(b_set, b_len, carry.incoming);
                 let back_in = inDirectSet(b_set, b_len, carry.backedge);
@@ -1827,8 +2749,14 @@ recursive fn checkDirectArrayUses(
                     if !inc_in || !inDirectSet(b_set, b_len, carry.iteration) { return false; }
                     if carry.backedge != 0 && !back_in { return false; }
                 }
+                let inc_ri = findDirectRec(rset, carry.incoming);
+                let back_ri = findDirectRec(rset, carry.backedge);
+                if inc_ri >= 0 || back_ri >= 0 {
+                    if inc_ri < 0 || findDirectRec(rset, carry.iteration) < 0 { return false; }
+                    if carry.backedge != 0 && (back_ri < 0 || rset.items[back_ri].field_id != rset.items[inc_ri].field_id) { return false; }
+                }
             }
-            return checkDirectArrayUses(m, linfo.body, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, linfo.body, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field);
         },
         break_ => {
             let vals = m.breakValues(id);
@@ -1838,85 +2766,159 @@ recursive fn checkDirectArrayUses(
                     let vb = localRef(m, ch);
                     if vb != 0 && inDirectSet(b_set, b_len, vb) {
                         if ci >= carries.len || !inDirectSet(b_set, b_len, carries[ci].iteration) { return false; }
-                    } else if !checkDirectArrayUses(m, ch, b_set, b_len, budget, saw_decl, needs_addr) {
+                    } else if vb != 0 && findDirectRec(rset, vb) >= 0 {
+                        if ci >= carries.len || findDirectRec(rset, carries[ci].iteration) < 0 { return false; }
+                    } else if !checkDirectArrayUses(g, f, m, ch, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) {
                         return false;
                     }
                 }
                 return true;
             }
             for ch in vals {
-                if !checkDirectArrayUses(m, ch, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, ch, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
         update => {
             let uinfo = m.updateInfo(id);
-            if !checkDirectArrayUses(m, uinfo.root, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+            if !checkDirectArrayUses(g, f, m, uinfo.root, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !checkDirectArrayUses(m, sel.index, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !checkDirectArrayUses(g, f, m, sel.index, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
-            return checkDirectArrayUses(m, uinfo.value, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, uinfo.value, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         scalar, logical => {
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         apply => {
-            // Keep owner-table arrays in functions that invoke effectful/Foreign callbacks
-            // so ABI 8 invocation cleanup and JSPI rejection reclaim them normally.
             let fn_node = m.types.node(m.typeOf(n.a));
             if fn_node.tag == squid_check_types::Tag.function && fn_node.c != 0 { return false; }
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         associated => {
-            if n.b == 0 && n.c != 0 && inDirectSet(b_set, b_len, localRef(m, n.a)) {
+            if n.b == 0 && n.c != 0 && extractDirectRefOrProj(g, m, n.a, b_set, b_len, rset) {
                 let sp = m.fieldSpelling(n.c);
                 if sp.present && sp.value == "length" { return true; }
             }
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         call => {
+            var any_direct_arg = false;
             for arg in m.call(id).arguments {
-                if !checkDirectArrayUses(m, arg, b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                var is_v = false;
+                let base_arg = unwrapDirectViewArg(m, arg, is_v);
+                if extractDirectRefOrProj(g, m, base_arg, b_set, b_len, rset) || (!is_v && findDirectRec(rset, localRef(m, arg)) >= 0) {
+                    any_direct_arg = true;
+                    break;
+                }
+            }
+            if any_direct_arg {
+                return checkDirectArrayHelperCall(g, f, m, id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+            }
+            for arg in m.call(id).arguments {
+                if !checkDirectArrayUses(g, f, m, arg, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
-        return_, result_associated, fork_ => {
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr);
+        return_ => {
+            if (allow_ret_pos != -2 || allow_ret_field != 0xffffffff) && n.a != 0 {
+                let rn = m.node(n.a);
+                if allow_ret_pos == -1 && allow_ret_field == 0xffffffff && rn.tag == squid_check_core::Tag.reference && inDirectSet(b_set, b_len, localRef(m, n.a)) {
+                    return true;
+                }
+                if allow_ret_pos == -2 && allow_ret_field != 0xffffffff && rn.tag == squid_check_core::Tag.reference {
+                    let ri = findDirectRec(rset, localRef(m, n.a));
+                    if ri >= 0 && rset.items[ri].field_id == allow_ret_field { return true; }
+                }
+                if allow_ret_pos >= 0 && rn.tag == squid_check_core::Tag.product {
+                    return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field);
+                }
+                if rn.tag == squid_check_core::Tag.suite || rn.tag == squid_check_core::Tag.block_ {
+                    return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field);
+                }
+            }
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
+        },
+        result_associated, fork_ => {
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         project => {
             let proj = m.projection(n.b);
-            if proj.field != 0 && inDirectSet(b_set, b_len, localRef(m, n.a)) {
-                let sp = m.fieldSpelling(proj.field);
-                if sp.present && sp.value == "length" { return true; }
+            if proj.field != 0 {
+                if extractDirectRefOrProj(g, m, n.a, b_set, b_len, rset) {
+                    let sp = m.fieldSpelling(proj.field);
+                    if sp.present && sp.value == "length" { return true; }
+                }
             }
-            return checkDirectArrayUses(m, n.a, b_set, b_len, budget, saw_decl, needs_addr);
+            let ri = findDirectRec(rset, localRef(m, n.a));
+            if ri >= 0 {
+                let fid, hfid = projectionFieldId(g, m, n.b);
+                if !hfid || fid != rset.items[ri].field_id { return true; }
+                return false;
+            }
+            return checkDirectArrayUses(g, f, m, n.a, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         construct => {
-            return checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr);
+            return checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff);
         },
         pattern_bind => {
-            return checkDirectArrayUses(m, n.b, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, n.c, b_set, b_len, budget, saw_decl, needs_addr);
+            if n.a != 0 && n.b != 0 && n.c == 0 {
+                let pat = m.pattern(n.a);
+                let rhs_id = unwrapDirectBindRhs(m, n.b);
+                let rn = m.node(rhs_id);
+                if pat.tag == squid_check_core::PatternTag.product {
+                    let pch = m.patternChildren(n.a);
+                    var ret_pos: i64 = -2;
+                    var ret_cnt: i64 = 0;
+                    for pc, pi in pch {
+                        let pp = m.pattern(pc);
+                        if pp.tag == squid_check_core::PatternTag.bind && inDirectSet(b_set, b_len, pp.a) {
+                            ret_pos = pi;
+                            ret_cnt += 1;
+                        }
+                    }
+                    if ret_cnt > 1 { return false; }
+                    if ret_cnt == 1 {
+                        if rn.tag == squid_check_core::Tag.call {
+                            return checkDirectArrayHelperCall(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, ret_pos, 0xffffffff);
+                        }
+                        if rn.tag == squid_check_core::Tag.product {
+                            return checkDirectArrayUses(g, f, m, rhs_id, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, ret_pos, 0xffffffff);
+                        }
+                    }
+                } else {
+                    var rec_pat_id = n.a;
+                    if pat.tag == squid_check_core::PatternTag.constructor && pat.b != 0 {
+                        rec_pat_id = pat.b;
+                    }
+                    let rp = m.pattern(rec_pat_id);
+                    if rp.tag == squid_check_core::PatternTag.record_payload && findDirectRec(rset, localRef(m, rhs_id)) >= 0 {
+                        return true;
+                    }
+                }
+            }
+            return checkDirectArrayUses(g, f, m, n.b, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, n.c, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, allow_ret_pos, allow_ret_field);
         },
         closure => {
             for cap in m.closureCaptures(id) {
-                if inDirectSet(b_set, b_len, cap) { return false; }
+                if inDirectSet(b_set, b_len, cap) || findDirectRec(rset, cap) >= 0 { return false; }
             }
             return true;
         },
         spark => {
             needs_addr = true;
             let sinfo = m.sparkInfo(id);
-            if !(checkDirectArrayUses(m, sinfo.source, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, sinfo.end, b_set, b_len, budget, saw_decl, needs_addr) &&
-                checkDirectArrayUses(m, sinfo.body, b_set, b_len, budget, saw_decl, needs_addr)) { return false; }
+            if !(checkDirectArrayUses(g, f, m, sinfo.source, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, sinfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
+                checkDirectArrayUses(g, f, m, sinfo.body, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff)) { return false; }
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !checkDirectArrayUses(m, m.sparkExtraDimStart(id, dim), b_set, b_len, budget, saw_decl, needs_addr) ||
-                    !checkDirectArrayUses(m, m.sparkExtraDimEnd(id, dim), b_set, b_len, budget, saw_decl, needs_addr) { return false; }
+                if !checkDirectArrayUses(g, f, m, m.sparkExtraDimStart(id, dim), b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) ||
+                    !checkDirectArrayUses(g, f, m, m.sparkExtraDimEnd(id, dim), b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) { return false; }
             }
             return true;
         },
@@ -1924,27 +2926,79 @@ recursive fn checkDirectArrayUses(
     }
 }
 
-fn isDirectLocalArrayBinding(g: Generator&, f: const Fn&, m: const Module&, body_root: u32, binding: u32, needs_addr: bool&) -> bool {
-    var b_set: u32[16] = [0; 16];
+fn isDirectLocalArrayBinding(g: Generator&, f: const Fn&, m: const Module&, body_root: u32, binding: u32, needs_addr: bool&, b_count: i64&) -> bool {
+    let inst_key = g.s.instances[f.instance_id].key;
+    let allow_inline_helpers = inst_key.kind == squid_direct_emit::InstanceKind.named && f.worker_spec < 0 && f.inlining_targets_len < 16;
+    var b_set: u32[64] = [0; 64];
     b_set[0] = binding;
     var b_len: i64 = 1;
+    var rset = DirectRecSet {};
     var ok = true;
     var changed = true;
     var iter: i64 = 0;
-    while changed && ok && iter < 8 {
+    while changed && ok && iter < 12 {
         changed = false;
-        var abudget: i64 = 1024;
-        collectDirectArrayAliases(g, m, body_root, b_set, b_len, changed, ok, abudget);
+        var abudget: i64 = 4096;
+        collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
         iter += 1;
     }
     if !ok { return false; }
     for i in 0..b_len {
         if bindingCaptured(g, f, b_set[i]) { return false; }
     }
-    var cbudget: i64 = 1024;
+    for i in 0..rset.len {
+        if bindingCaptured(g, f, rset.items[i].binding) { return false; }
+    }
+    var seen_targets: BindingRef[4] = [BindingRef { 0, 0 }; 4];
+    var seen_len: i64 = 0;
+    if inst_key.kind == squid_direct_emit::InstanceKind.named {
+        seen_targets[0] = BindingRef { inst_key.unit, inst_key.id };
+        seen_len = 1;
+    }
+    var cbudget: i64 = 4096;
     var saw_decl = false;
-    needs_addr = false;
-    return checkDirectArrayUses(m, body_root, b_set, b_len, cbudget, saw_decl, needs_addr) && saw_decl;
+    needs_addr = rset.len > 0;
+    b_count = b_len;
+    return checkDirectArrayUses(g, f, m, body_root, b_set, b_len, rset, cbudget, saw_decl, needs_addr, allow_inline_helpers, 0, seen_targets, seen_len, -2, 0xffffffff) && saw_decl;
+}
+
+fn isDirectRecordFieldArrayBinding(g: Generator&, f: const Fn&, m: const Module&, body_root: u32, rec_binding: u32, field_sym: u32, needs_addr: bool&, b_count: i64&) -> bool {
+    let fid, hfid = g.types.fieldNameOf(m, field_sym, true);
+    if !hfid { return false; }
+    let inst_key = g.s.instances[f.instance_id].key;
+    let allow_inline_helpers = inst_key.kind == squid_direct_emit::InstanceKind.named && f.worker_spec < 0 && f.inlining_targets_len < 16;
+    var b_set: u32[64] = [0; 64];
+    var b_len: i64 = 0;
+    var rset = DirectRecSet {};
+    rset.items[0] = DirectRecEntry { rec_binding, fid };
+    rset.len = 1;
+    var ok = true;
+    var changed = true;
+    var iter: i64 = 0;
+    while changed && ok && iter < 12 {
+        changed = false;
+        var abudget: i64 = 4096;
+        collectDirectArrayAliases(g, f, m, body_root, b_set, b_len, rset, changed, ok, abudget, allow_inline_helpers);
+        iter += 1;
+    }
+    if !ok { return false; }
+    for i in 0..b_len {
+        if bindingCaptured(g, f, b_set[i]) { return false; }
+    }
+    for i in 0..rset.len {
+        if bindingCaptured(g, f, rset.items[i].binding) { return false; }
+    }
+    var seen_targets: BindingRef[4] = [BindingRef { 0, 0 }; 4];
+    var seen_len: i64 = 0;
+    if inst_key.kind == squid_direct_emit::InstanceKind.named {
+        seen_targets[0] = BindingRef { inst_key.unit, inst_key.id };
+        seen_len = 1;
+    }
+    var cbudget: i64 = 4096;
+    var saw_decl = false;
+    needs_addr = true;
+    b_count = b_len + 1;
+    return checkDirectArrayUses(g, f, m, body_root, b_set, b_len, rset, cbudget, saw_decl, needs_addr, allow_inline_helpers, 0, seen_targets, seen_len, -2, 0xffffffff) && saw_decl;
 }
 
 fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]) {
@@ -3423,7 +4477,17 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
             return squid_direct_types::Error.none;
         }
     }
-    return copy(g, f, value, dst, id);
+    let cerr = copy(g, f, value, dst, id);
+    if cerr == squid_direct_types::Error.none && first_delivery && isShadowVal(g, value) && isShadowVal(g, dst) {
+        let src_sh = g.s.v128_shadows[shadowIndex(g.s.words[value.start])];
+        if src_sh.has_const {
+            let dst_at = shadowIndex(g.s.words[dst.start]);
+            g.s.v128_shadows[dst_at].has_const = true;
+            g.s.v128_shadows[dst_at].const_lo = src_sh.const_lo;
+            g.s.v128_shadows[dst_at].const_hi = src_sh.const_hi;
+        }
+    }
+    return cerr;
 }
 
 fn propagateSlotMask(g: Generator&, f: Fn&, slot: u32, locals_mark: u32) {
@@ -4620,12 +5684,12 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
     var falls = false;
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_t_da_ok: bool[16] = [false; 16];
-    var m_e_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_e_da_ok: bool[16] = [false; 16];
-    var skip_da_deliver: bool[16] = [false; 16];
-    var skip_da_ty: Ty[16] = [0; 16];
+    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da_ok: bool[64] = [false; 64];
+    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da_ok: bool[64] = [false; 64];
+    var skip_da_deliver: bool[64] = [false; 64];
+    var skip_da_ty: Ty[64] = [0; 64];
 
     var done: u32 = 0;
     if !omit_done { done = open(g, f, OP_block); }
@@ -4697,7 +5761,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     let value, present = bindGet(g, f, binding);
                     if present {
                         var skip_this = false;
-                        if at < 16 {
+                        if at < 64 {
                             let da_i = findDirectArray(f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 let da = f.direct_arrays[da_i];
@@ -4744,14 +5808,14 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     let binding = if null_arm_idx == 0 { merge.then_binding } else { merge.else_binding };
                     let value, present = bindGet(g, f, binding);
                     if present {
-                        if at < 16 {
+                        if at < 64 {
                             let da_i = findDirectArray(f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if null_arm_idx == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
                                 else { m_e_da_ok[at] = true; m_e_da[at] = f.direct_arrays[da_i]; }
                             }
                         }
-                        if at >= 16 || !skip_da_deliver[at] {
+                        if at >= 64 || !skip_da_deliver[at] {
                             let delivered = deliver(g, f, value, merged + (at as u32), id);
                             if delivered != squid_direct_types::Error.none { return neverVal(), true, delivered; }
                         }
@@ -4764,11 +5828,11 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
 
     for merge, at in merges {
         let slot = g.s.slots[merged + at];
-        let is_skipped_da = at < 16 && skip_da_deliver[at];
+        let is_skipped_da = at < 64 && skip_da_deliver[at];
         if slot.present || is_skipped_da {
             let slot_ty = if is_skipped_da { skip_da_ty[at] } else { slot.value.ty };
             var bound_val = if is_skipped_da { Val {} } else { slot.value };
-            if at < 16 {
+            if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
                     m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
                     let da = m_t_da[at];
@@ -4973,10 +6037,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             uleb(g, default_depth);
             var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[16] = [DirectArray {}; 16];
-        var lm_t_da_ok: bool[16] = [false; 16];
-        var lm_e_da: DirectArray[16] = [DirectArray {}; 16];
-        var lm_e_da_ok: bool[16] = [false; 16];
+        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da_ok: bool[64] = [false; 64];
+        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da_ok: bool[64] = [false; 64];
         for arm_index in 0..arms_len {
                 close(g, f);
                 var pat_tag = squid_check_core::PatternTag.wildcard;
@@ -5059,10 +6123,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         var lm_arm0_falls = false;
         var lm_arm1_falls = false;
-        var lm_t_da: DirectArray[16] = [DirectArray {}; 16];
-        var lm_t_da_ok: bool[16] = [false; 16];
-        var lm_e_da: DirectArray[16] = [DirectArray {}; 16];
-        var lm_e_da_ok: bool[16] = [false; 16];
+        var lm_t_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_t_da_ok: bool[64] = [false; 64];
+        var lm_e_da: DirectArray[64] = [DirectArray {}; 64];
+        var lm_e_da_ok: bool[64] = [false; 64];
         for arm_index in 0..arms_len {
             let next = open(g, f, OP_block);
             var pat_tag = squid_check_core::PatternTag.wildcard;
@@ -5152,7 +6216,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if arm_index == 0 { binding = merge.then_binding; }
                         let value, present = bindGet(g, f, binding);
                         if present {
-                            if at < 16 {
+                            if at < 64 {
                                 let da_i = findDirectArray(f, binding);
                                 if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                     if arm_index == 0 { lm_t_da_ok[at] = true; lm_t_da[at] = f.direct_arrays[da_i]; }
@@ -5175,7 +6239,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let slot = g.s.slots[merged + at];
             if slot.present {
                 var bound_val = slot.value;
-                if at < 16 {
+                if at < 64 {
                     if lm_arm0_falls && lm_arm1_falls && lm_t_da_ok[at] && lm_e_da_ok[at] &&
                         lm_t_da[at].base == lm_e_da[at].base && lm_t_da[at].length == lm_e_da[at].length {
                         let da = lm_t_da[at];
@@ -5651,10 +6715,10 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     var m_arm0_falls = false;
     var m_arm1_falls = false;
-    var m_t_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_t_da_ok: bool[16] = [false; 16];
-    var m_e_da: DirectArray[16] = [DirectArray {}; 16];
-    var m_e_da_ok: bool[16] = [false; 16];
+    var m_t_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_t_da_ok: bool[64] = [false; 64];
+    var m_e_da: DirectArray[64] = [DirectArray {}; 64];
+    var m_e_da_ok: bool[64] = [false; 64];
     for arm, arm_index in arms {
         let rows = m.armRows(arm);
         let next = open(g, f, OP_block);
@@ -5803,7 +6867,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if arm_index == 0 { binding = merge.then_binding; }
                     let value, present = bindGet(g, f, binding);
                     if present {
-                        if at < 16 {
+                        if at < 64 {
                             let da_i = findDirectArray(f, binding);
                             if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
                                 if arm_index == 0 { m_t_da_ok[at] = true; m_t_da[at] = f.direct_arrays[da_i]; }
@@ -5825,7 +6889,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let slot = g.s.slots[merged + at];
         if slot.present {
             var bound_val = slot.value;
-            if at < 16 {
+            if at < 64 {
                 if m_arm0_falls && m_arm1_falls && m_t_da_ok[at] && m_e_da_ok[at] &&
                     m_t_da[at].base == m_e_da[at].base && m_t_da[at].length == m_e_da[at].length {
                     let da = m_t_da[at];
@@ -5846,7 +6910,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
-                    recordMutable(g, f, slot.value);
+                    recordMutable(g, f, bound_val);
                 }
                 if tok && eok && tagOf(g, tv.ty) == squid_direct_types::Tag.array && tagOf(g, ev.ty) == squid_direct_types::Tag.array {
                     let s0 = w(g, slot.value, 0);
@@ -5908,6 +6972,14 @@ recursive fn test_(g: Generator&, f: Fn&, pattern_id: u32, value: Val, has_fail:
         bind => {
             refine(g, f, m.binding(pattern.a).ty, value.ty);
             bindPut(g, f, pattern.a, value);
+            if tagOf(g, value.ty) == squid_direct_types::Tag.array && value.len >= 2 {
+                let da_i = findDirectArrayBySlot(f, w(g, value, 0));
+                if da_i >= 0 {
+                    let da = f.direct_arrays[da_i];
+                    recordDirectArray(f, pattern.a, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+                    recordMutable(g, f, value);
+                }
+            }
         },
         constant, value => {
             let tag = tagOf(g, value.ty);
@@ -6367,6 +7439,30 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
 // without trapping; returns 0 in `vbase` when the view is stale, out-of-bounds,
 // or (if `require_immutable`) backed by mutable growable storage.
 fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, vlen: u32, step: u32, require_immutable: bool) -> u32 {
+    if !require_immutable {
+        let da_i = findDirectArrayBySlot(f, vslot);
+        if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
+            let da = f.direct_arrays[da_i];
+            let vbase = constLocal(g, f, 0);
+            let end_pos = local32(g, f);
+            lget(g, vstart);
+            lget(g, vlen);
+            op(g, OP_i32_add);
+            ltee(g, end_pos);
+            lget(g, vstart);
+            op(g, OP_i32_ge_u);
+            lget(g, end_pos);
+            i32Const(g, da.length);
+            op(g, OP_i32_le_u);
+            op(g, OP_i32_and);
+            let ext_ok = open(g, f, OP_if_);
+            let vb = emitOffsetAddress(g, f, da.base, vstart, step);
+            lget(g, vb);
+            lset(g, vbase);
+            close(g, f);
+            return vbase;
+        }
+    }
     let rt = g.runtime_();
     let vbase = constLocal(g, f, 0);
     lget(g, vslot);
@@ -7923,6 +9019,10 @@ recursive fn exprPreservesHandle(
             }
             return false;
         },
+        if_value => {
+            return exprPreservesHandle(g, m, n.b, same, same_len, depth + 1, allow_calls, call_depth) &&
+                exprPreservesHandle(g, m, n.c, same, same_len, depth + 1, allow_calls, call_depth);
+        },
         _ => { return false; },
     }
 }
@@ -8003,16 +9103,26 @@ recursive fn carryStaysInPlaceWithKnown(
     var same: u32[64] = [0; 64];
     var same_len: i64 = 0;
     addBindingSet(same, same_len, iter_binding);
-    if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
-    return backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding);
+    var loops: u32[8] = [0; 8];
+    var carries: i64[8] = [0; 8];
+    var oks: bool[8] = [false; 8];
+    var outer_broken: bool[8] = [false; 8];
+    loops[0] = loop_id;
+    carries[0] = carry_at;
+    oks[0] = true;
+    if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
+    return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
 }
 
-recursive fn scanCarryInPlaceWithKnown(
+recursive fn scanCarryInPlaceWithKnownMulti(
     g: const Generator&,
     f: const Fn&,
     m: const Module&,
-    loop_id: u32,
-    carry_at: i64,
+    loops: u32[8]&,
+    carries: i64[8]&,
+    oks: bool[8]&,
+    outer_broken: bool[8]&,
+    n_loops: i64,
     id: u32,
     same: u32[64]&,
     same_len: i64&,
@@ -8026,19 +9136,19 @@ recursive fn scanCarryInPlaceWithKnown(
     match n.tag {
         suite, block_ => {
             for child in m.children(id) {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         bind => {
-            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
             if exprPreservesHandleWithKnown(g, f, m, n.b, same, same_len, 0, true, call_depth) { addBindingSet(same, same_len, n.a); }
             return true;
         },
         if_stmt, if_value => {
-            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth) { return false; }
             for merge in m.branchMerges(id) {
                 let then_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
                 let else_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
@@ -8050,11 +9160,11 @@ recursive fn scanCarryInPlaceWithKnown(
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, inp, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, inp, same, same_len, budget, call_depth) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arm.guard_, same, same_len, budget, call_depth) ||
-                    !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arm.body, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arm.guard_, same, same_len, budget, call_depth) ||
+                    !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arm.body, same, same_len, budget, call_depth) { return false; }
             }
             for merge in m.branchMerges(id) {
                 let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
@@ -8067,9 +9177,39 @@ recursive fn scanCarryInPlaceWithKnown(
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
-            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.first, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.end, same, same_len, budget, call_depth) { return false; }
-            for nc, nc_at in m.loopCarries(id) {
+            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.first, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.end, same, same_len, budget, call_depth) { return false; }
+            let ncarries = m.loopCarries(id);
+            var matched_idx: i64 = -1;
+            var match_count: i64 = 0;
+            for nc, nc_at in ncarries {
+                if inBindingSet(same, same_len, nc.incoming) {
+                    matched_idx = nc_at;
+                    match_count += 1;
+                }
+            }
+            if match_count == 0 {
+                return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
+            }
+            if match_count == 1 && n_loops < 8 {
+                let nc = ncarries[matched_idx];
+                let same_mark = same_len;
+                addBindingSet(same, same_len, nc.iteration);
+                loops[n_loops] = id;
+                carries[n_loops] = matched_idx;
+                oks[n_loops] = true;
+                outer_broken[n_loops] = false;
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
+                let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
+                if inner_ok {
+                    addBindingSet(same, same_len, nc.outgoing);
+                } else {
+                    if outer_broken[n_loops] { return false; }
+                    same_len = same_mark;
+                }
+                return true;
+            }
+            for nc, nc_at in ncarries {
                 if inBindingSet(same, same_len, nc.incoming) {
                     if carryStaysInPlaceWithKnown(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
                         addBindingSet(same, same_len, nc.iteration);
@@ -8077,49 +9217,56 @@ recursive fn scanCarryInPlaceWithKnown(
                     }
                 }
             }
-            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, ninfo.body, same, same_len, budget, call_depth);
+            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
         },
         break_ => {
             let vals = m.breakValues(id);
             for child in vals {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
-            if n.a == loop_id {
-                if carry_at >= vals.len || !exprPreservesHandleWithKnown(g, f, m, vals[carry_at], same, same_len, 0, true, call_depth) { return false; }
+            for li in 0..n_loops {
+                if n.a == loops[li] {
+                    for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
+                    if carries[li] >= vals.len || !exprPreservesHandleWithKnown(g, f, m, vals[carries[li]], same, same_len, 0, true, call_depth) {
+                        oks[li] = false;
+                        if li == 0 { return false; }
+                    }
+                    break;
+                }
             }
             return true;
         },
         pattern_bind => {
-            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
             propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
-            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth);
+            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth);
         },
         update => {
             let info = m.updateInfo(id);
-            if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, info.root, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, info.value, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, info.root, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, info.value, same, same_len, budget, call_depth) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, sel.index, same, same_len, budget, call_depth) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, sel.index, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         call => {
             for arg in m.call(id).arguments {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, arg, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arg, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         array_op, storage, product, record, array => {
             for child in m.children(id) {
-                if !scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
-        construct => { return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth); },
-        return_, project, result_associated, fork_ => { return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth); },
+        construct => { return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth); },
+        return_, project, result_associated, fork_ => { return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth); },
         scalar, logical, associated, apply => {
-            return scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) &&
-                scanCarryInPlaceWithKnown(g, f, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth);
+            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) &&
+                scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth);
         },
         constant, reference, closure, panic, comptime_for, comptime_if => { return true; },
         _ => { return false; },
@@ -8139,14 +9286,24 @@ recursive fn carryStaysInPlace(
     var same: u32[64] = [0; 64];
     var same_len: i64 = 0;
     addBindingSet(same, same_len, iter_binding);
-    if !scanCarryInPlace(g, m, loop_id, carry_at, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
-    return backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding);
+    var loops: u32[8] = [0; 8];
+    var carries: i64[8] = [0; 8];
+    var oks: bool[8] = [false; 8];
+    var outer_broken: bool[8] = [false; 8];
+    loops[0] = loop_id;
+    carries[0] = carry_at;
+    oks[0] = true;
+    if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
+    return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
 }
-recursive fn scanCarryInPlace(
+recursive fn scanCarryInPlaceMulti(
     g: const Generator&,
     m: const Module&,
-    loop_id: u32,
-    carry_at: i64,
+    loops: u32[8]&,
+    carries: i64[8]&,
+    oks: bool[8]&,
+    outer_broken: bool[8]&,
+    n_loops: i64,
     id: u32,
     same: u32[64]&,
     same_len: i64&,
@@ -8160,19 +9317,19 @@ recursive fn scanCarryInPlace(
     match n.tag {
         suite, block_ => {
             for child in m.children(id) {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         bind => {
-            if !scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
             if exprPreservesHandle(g, m, n.b, same, same_len, 0, true, call_depth) { addBindingSet(same, same_len, n.a); }
             return true;
         },
         if_stmt, if_value => {
-            if !scanCarryInPlace(g, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) ||
-                !scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) ||
-                !scanCarryInPlace(g, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth) { return false; }
             for merge in m.branchMerges(id) {
                 let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
                 let e_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
@@ -8184,11 +9341,11 @@ recursive fn scanCarryInPlace(
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, inp, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, inp, same, same_len, budget, call_depth) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, arm.guard_, same, same_len, budget, call_depth) ||
-                    !scanCarryInPlace(g, m, loop_id, carry_at, arm.body, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arm.guard_, same, same_len, budget, call_depth) ||
+                    !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arm.body, same, same_len, budget, call_depth) { return false; }
             }
             for merge in m.branchMerges(id) {
                 let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
@@ -8201,9 +9358,38 @@ recursive fn scanCarryInPlace(
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
-            if !scanCarryInPlace(g, m, loop_id, carry_at, ninfo.first, same, same_len, budget, call_depth) ||
-                !scanCarryInPlace(g, m, loop_id, carry_at, ninfo.end, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.first, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.end, same, same_len, budget, call_depth) { return false; }
             let ncarries = m.loopCarries(id);
+            var matched_idx: i64 = -1;
+            var match_count: i64 = 0;
+            for nc, nc_at in ncarries {
+                if inBindingSet(same, same_len, nc.incoming) {
+                    matched_idx = nc_at;
+                    match_count += 1;
+                }
+            }
+            if match_count == 0 {
+                return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
+            }
+            if match_count == 1 && n_loops < 8 {
+                let nc = ncarries[matched_idx];
+                let same_mark = same_len;
+                addBindingSet(same, same_len, nc.iteration);
+                loops[n_loops] = id;
+                carries[n_loops] = matched_idx;
+                oks[n_loops] = true;
+                outer_broken[n_loops] = false;
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
+                let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
+                if inner_ok {
+                    addBindingSet(same, same_len, nc.outgoing);
+                } else {
+                    if outer_broken[n_loops] { return false; }
+                    same_len = same_mark;
+                }
+                return true;
+            }
             for nc, nc_at in ncarries {
                 if inBindingSet(same, same_len, nc.incoming) {
                     if carryStaysInPlace(g, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
@@ -8212,49 +9398,56 @@ recursive fn scanCarryInPlace(
                     }
                 }
             }
-            return scanCarryInPlace(g, m, loop_id, carry_at, ninfo.body, same, same_len, budget, call_depth);
+            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
         },
         break_ => {
             let vals = m.breakValues(id);
             for child in vals {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
-            if n.a == loop_id {
-                if carry_at >= vals.len || !exprPreservesHandle(g, m, vals[carry_at], same, same_len, 0, true, call_depth) { return false; }
+            for li in 0..n_loops {
+                if n.a == loops[li] {
+                    for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
+                    if carries[li] >= vals.len || !exprPreservesHandle(g, m, vals[carries[li]], same, same_len, 0, true, call_depth) {
+                        oks[li] = false;
+                        if li == 0 { return false; }
+                    }
+                    break;
+                }
             }
             return true;
         },
         pattern_bind => {
-            if !scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
             propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
-            return scanCarryInPlace(g, m, loop_id, carry_at, n.c, same, same_len, budget, call_depth);
+            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth);
         },
         update => {
             let info = m.updateInfo(id);
-            if !scanCarryInPlace(g, m, loop_id, carry_at, info.root, same, same_len, budget, call_depth) ||
-                !scanCarryInPlace(g, m, loop_id, carry_at, info.value, same, same_len, budget, call_depth) { return false; }
+            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, info.root, same, same_len, budget, call_depth) ||
+                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, info.value, same, same_len, budget, call_depth) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlace(g, m, loop_id, carry_at, sel.index, same, same_len, budget, call_depth) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, sel.index, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         call => {
             for arg in m.call(id).arguments {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, arg, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arg, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
         product, record, array, array_op, storage => {
             for child in m.children(id) {
-                if !scanCarryInPlace(g, m, loop_id, carry_at, child, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
             }
             return true;
         },
-        construct => { return scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth); },
-        return_, project, result_associated, fork_ => { return scanCarryInPlace(g, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth); },
+        construct => { return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth); },
+        return_, project, result_associated, fork_ => { return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth); },
         scalar, associated, logical, apply => {
-            return scanCarryInPlace(g, m, loop_id, carry_at, n.a, same, same_len, budget, call_depth) &&
-                scanCarryInPlace(g, m, loop_id, carry_at, n.b, same, same_len, budget, call_depth);
+            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) &&
+                scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth);
         },
         constant, reference, panic, closure => { return true; },
         _ => { return false; },
@@ -11956,7 +13149,7 @@ recursive fn scanDeferLoopDefs(g: const Generator&, m: const Module&, id: u32, c
                 for ic, ci in icarries {
                     if !isCheckMutableContainer(m, m.binding(ic.incoming).ty) { return false; }
                     if !(deferIsOuterCarry(ctx, ic.incoming) || deferIsOuterImmutableBinding(ctx, ic.incoming)) { return false; }
-                    var cbud: i64 = 512;
+                    var cbud: i64 = 4096;
                     if !carryStaysInPlace(g, m, id, ci, ic.iteration, ic.backedge, cbud) { return false; }
                     if ctx.outer_carries_len >= 16 { return false; }
                     ctx.outer_carries[ctx.outer_carries_len] = ic.iteration;
@@ -18068,6 +19261,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var carry_mask_loc: u32[64] = [0xffffffff; 64];
     var carry_incoming_u32: u32[64] = [0xffffffff; 64];
     var carry_range_le_first: u32[64] = [0xffffffff; 64];
+    let da_loop_mark = f.direct_arrays_len;
     {
         let m .= g.units[f.unit - 1];
         let carries = m.loopCarries(id);
@@ -18098,10 +19292,10 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     findWorkerM(f, w(g, value, 0), w(g, value, 1)) >= 0 {
                     in_place = true;
                 } else {
-                    var cbudget: i64 = 2048;
+                    var cbudget: i64 = 8192;
                     in_place = carryStaysInPlace(g, m, id, at, carries[at].iteration, carries[at].backedge, cbudget);
                     if !in_place && f.known_closures_len > 0 {
-                        var kbudget: i64 = 2048;
+                        var kbudget: i64 = 8192;
                         in_place = carryStaysInPlaceWithKnown(g, f, m, id, at, carries[at].iteration, carries[at].backedge, kbudget);
                     }
                 }
@@ -18110,6 +19304,15 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if at < 64 { carry_in_place[at] = true; }
                 g.s.vals[iteration.start + at] = value;
                 g.s.vals[outgoing.start + at] = value;
+                continue;
+            }
+            if !held && !isMutableOwnerTag(ctag) && valHasDirectArray(g, f, value) {
+                let current, cerr = makePreservingDirectVal(g, f, value.ty, value, id);
+                if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                g.s.vals[iteration.start + at] = current;
+                let after, aerr = makePreservingDirectVal(g, f, value.ty, value, id);
+                if aerr != squid_direct_types::Error.none { return neverVal(), aerr; }
+                g.s.vals[outgoing.start + at] = after;
                 continue;
             }
             if held {
@@ -18378,6 +19581,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let iv = g.s.vals[iteration.start + ci];
             if !isMutableOwnerTag(tagOf(g, iv.ty)) || !knownMutable(g, f, iv) { continue; }
             let s0 = w(g, iv, 0);
+            if findDirectArrayBySlot(f, s0) >= 0 { continue; }
             let s1 = w(g, iv, 1);
             if findWorkerM(f, s0, s1) >= 0 || findWorkerR(f, s0, s1) >= 0 { continue; }
             if !body_no_resize && (!selective_resize || bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len)) {
@@ -18408,6 +19612,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let rv, rok = bindGet(g, f, rb);
                 if !rok || !(tagOf(g, rv.ty) == squid_direct_types::Tag.array || tagOf(g, rv.ty) == squid_direct_types::Tag.seq) || !knownMutable(g, f, rv) { continue; }
                 let s0 = w(g, rv, 0);
+                if findDirectArrayBySlot(f, s0) >= 0 { continue; }
                 let s1 = w(g, rv, 1);
                 for ci in 0..carries.len {
                     if ci < 64 && carry_in_place[ci] { continue; }
@@ -18464,7 +19669,28 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         range.base = f.checked_views[cv].base;
                         range.trusted_view = true;
                     } else {
-                        range.base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, false);
+                        let da_v = findDirectArrayBySlot(f, vslot);
+                        if da_v >= 0 && !f.direct_arrays[da_v].scalar_packed {
+                            let da = f.direct_arrays[da_v];
+                            let cs_v, ks_v = constU32(f, vstart);
+                            var full_v = ks_v && cs_v.value == 0 && (vlen == da.len_local || findCheckedLe(f, vlen, da.len_local) >= 0);
+                            if !full_v && ks_v && cs_v.value == 0 {
+                                let cvl_v, kvl_v = constU32(f, vlen);
+                                if kvl_v && cvl_v.value <= da.length {
+                                    useConstU32(cvl_v);
+                                    full_v = true;
+                                }
+                            }
+                            if full_v {
+                                useConstU32(cs_v);
+                                range.base = da.base;
+                                range.trusted_view = true;
+                            } else {
+                                range.base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, false);
+                            }
+                        } else {
+                            range.base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, false);
+                        }
                     }
                     range.slot = vslot;
                     range.generation = vgen;
@@ -19173,6 +20399,9 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     for sci in 0..saved_ca_count {
         recordCheckedArrayAtDepth(f, saved_ca_slot[sci], saved_ca_gen[sci], saved_ca_base[sci], saved_ca_len[sci], saved_ca_depth[sci]);
+    }
+    if f.direct_arrays_len > da_loop_mark {
+        f.direct_arrays_len = da_loop_mark;
     }
     for carry, at in carries {
         let ov = g.s.vals[outgoing.start + at];

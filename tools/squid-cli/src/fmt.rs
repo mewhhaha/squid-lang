@@ -262,7 +262,7 @@ fn lex_line(line: &str) -> Vec<Token> {
         // Multi-char symbols (longest match first)
         let rem = &line[i..];
         let multi = [
-            "...", "..=", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=",
+            "...", "..=", "..<", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "|>", "<|", "==", "!=",
             "<=", ">=", "<<", ">>", "**", "..",
         ]
         .iter()
@@ -333,6 +333,7 @@ fn is_unary_context(prev: Option<&Token>) -> bool {
                 | ">>"
                 | ".."
                 | "..="
+                | "..<"
                 | "=="
                 | "!="
                 | "<"
@@ -340,9 +341,11 @@ fn is_unary_context(prev: Option<&Token>) -> bool {
                 | ">"
                 | ">="
                 | "return"
+                | "break"
                 | "if"
                 | "then"
                 | "else"
+                | "while"
                 | "and"
                 | "or"
                 | "not"
@@ -480,6 +483,8 @@ fn line_starts_with_continuation(line: &str) -> bool {
             | "<$>"
             | "."
             | ".."
+            | "..="
+            | "..<"
             | "["
             | "("
             | "`"
@@ -774,12 +779,19 @@ fn find_expr_start(tokens: &[Token]) -> Option<usize> {
         }
         return Some(head);
     }
-    if first == "else" && tokens.get(head + 1).is_some_and(|t| t.text == "if") {
-        if tokens.get(head + 2).is_some_and(|t| t.text == "let") {
-            let eq = find_top(head + 3, &["="])?;
+    if first == "else" {
+        if tokens.get(head + 1).is_some_and(|t| t.text == "if") {
+            if tokens.get(head + 2).is_some_and(|t| t.text == "let") {
+                let eq = find_top(head + 3, &["="])?;
+                return Some(eq + 1);
+            }
+            return Some(head + 1);
+        }
+        if tokens.get(head + 1).is_some_and(|t| t.text == "let") {
+            let eq = find_top(head + 2, &["="])?;
             return Some(eq + 1);
         }
-        return Some(head + 1);
+        return Some(head);
     }
 
     // Case / handler arm `pat => expr`
@@ -884,19 +896,19 @@ fn remove_redundant_parens_pass(
 
         // Never strip if directly attached to prefix like `*(...)`, `val.(...)`, `f(...)`, `0..(...)`
         if let Some(p) = prev {
-            if matches!(p.text.as_str(), "*" | "." | "..") && p.end == tokens[open].start {
+            if matches!(p.text.as_str(), "*" | "." | ".." | "..=" | "..<") && p.end == tokens[open].start {
                 continue;
             }
             if p.end == tokens[open].start && matches!(p.kind, TokKind::Ident) {
                 continue;
             }
-            if matches!(p.text.as_str(), "." | "..") {
+            if matches!(p.text.as_str(), "." | ".." | "..=" | "..<") {
                 continue;
             }
         }
-        // Never strip if followed by `.`, `..`, `[`, `as`, `as!`, or backtick
+        // Never strip if followed by `.`, `..`, `..=`, `..<`, `[`, `as`, `as!`, or backtick
         if let Some(nx) = next
-            && matches!(nx.text.as_str(), "." | ".." | "[" | "as" | "as!" | "`")
+            && matches!(nx.text.as_str(), "." | ".." | "..=" | "..<" | "[" | "as" | "as!" | "`")
         {
             continue;
         }
@@ -972,6 +984,8 @@ fn remove_redundant_parens_pass(
                             | "do"
                             | "handler"
                             | ".."
+                            | "..="
+                            | "..<"
                             | "..."
                     ) {
                         has_disallowed_inner = true;
@@ -1110,6 +1124,8 @@ fn is_flat_boundary(tok: &Token, min_prec: u8, prev: Option<&Token>) -> bool {
             | ","
             | ";"
             | ".."
+            | "..="
+            | "..<"
             | "..."
             | "return"
             | "if"
@@ -1494,10 +1510,10 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
             {
                 // A borrow prefix stays attached to its operand.
                 false
-            } else if matches!(val, ".." | "..=") || matches!(pval, ".." | "..=") {
-                // Canonical tight range syntax: `0..n`, `0..=255`, `'a'..='z'`, `-10..=-1`.
+            } else if matches!(val, ".." | "..=" | "..<") || matches!(pval, ".." | "..=" | "..<") {
+                // Canonical tight range syntax: `0..n`, `0..=255`, `0..<n`, `'a'..='z'`, `-10..=-1`.
                 false
-            } else if matches!(pval, "return" | "for" | "break" | "continue")
+            } else if matches!(pval, "return" | "for" | "while" | "break" | "continue")
                 && val == "["
                 && adjacent
                 && is_attached_control_flow_label(tokens, idx, pval)
@@ -1517,6 +1533,7 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                             | "const"
                             | "let"
                             | "for"
+                            | "while"
                             | "as"
                             | "`"
                             | "if"
@@ -2137,13 +2154,56 @@ fn normalize_multiline_containers(lines: Vec<String>) -> Vec<String> {
     out
 }
 
+fn shift_body_continuations(
+    lines: &mut [String],
+    start: usize,
+    indent: usize,
+    shift_prefix: &str,
+    body_ends_with_return: bool,
+) {
+    let mut k = start;
+    // If the split body ends with `return` and the very next non-blank line sits
+    // at the same column `indent` (chained same-column `=> return` lambdas), that
+    // line is the returned expression and must now be indented strictly deeper
+    // than the newly opened `=>` suite (`shift_prefix + "  "`).
+    let mut active_prefix = shift_prefix.to_string();
+    let mut pending_same_indent_return = body_ends_with_return;
+    while k < lines.len() {
+        if lines[k].trim().is_empty() {
+            k += 1;
+            continue;
+        }
+        let sp = count_leading_spaces(&lines[k]);
+        if sp > indent {
+            pending_same_indent_return = false;
+            lines[k] = format!("{active_prefix}{}", lines[k]);
+            k += 1;
+        } else if sp == indent && pending_same_indent_return {
+            if active_prefix.len() == shift_prefix.len() {
+                active_prefix.push_str("  ");
+            }
+            let toks = lex_line(lines[k].trim());
+            let ends_return = toks
+                .iter()
+                .rev()
+                .find(|t| t.kind != TokKind::Comment)
+                .is_some_and(|t| t.text == "return");
+            lines[k] = format!("{active_prefix}{}", lines[k]);
+            pending_same_indent_return = ends_return;
+            k += 1;
+        } else {
+            break;
+        }
+    }
+}
+
 /// Stack long lines (`> MAX_LINE_WIDTH`), pipe chains, data variants,
 /// curried `func`/`io` signatures, long `if ... then ... else ...` expressions,
 /// and records/arrays.
-fn apply_vertical_stacking(lines: Vec<String>) -> (Vec<String>, bool) {
-    let mut lines = normalize_multiline_containers(lines);
+fn apply_vertical_stacking(orig_lines: Vec<String>) -> (Vec<String>, bool) {
+    let mut lines = normalize_multiline_containers(orig_lines.clone());
+    let mut changed = lines != orig_lines;
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    let mut changed = false;
     let mut i = 0usize;
 
     while i < lines.len() {
@@ -2211,30 +2271,26 @@ fn apply_vertical_stacking(lines: Vec<String>) -> (Vec<String>, bool) {
                 } else {
                     None
                 };
+                // Keeping `do:` / `do try:` and bare `return` attached to `=>` preserves
+                // Squid's expression-body and curried `own`-parameter lowering semantics:
+                // splitting `=> do try:` into a suite turns the return type into `Unit`,
+                // and splitting `=> return` into a suite breaks curried `own` flattening.
+                let keep_body_on_arrow = has_inline_body
+                    && ((code[fat_arrow + 1].text == "do"
+                        && code.last().is_some_and(|t| t.text == ":"))
+                        || (code.len() == fat_arrow + 2 && code[fat_arrow + 1].text == "return"));
 
                 // First try just moving the inline body onto the next line.
                 if let Some(body) = &body_text
+                    && !keep_body_on_arrow
                     && indent + header_text.len() <= MAX_LINE_WIDTH
                 {
-                    let body_tokens = &code[fat_arrow + 1..];
-                    let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
+                    let body_ends_return = code[fat_arrow + 1..]
+                        .last()
+                        .is_some_and(|t| t.text == "return");
                     out.push(format!("{base}{header_text}"));
                     out.push(format!("{inner}{body}"));
-                    if body_opens_suite {
-                        let mut k = i + 1;
-                        while k < lines.len() {
-                            if lines[k].trim().is_empty() {
-                                k += 1;
-                                continue;
-                            }
-                            if count_leading_spaces(&lines[k]) > indent {
-                                lines[k] = format!("  {}", lines[k]);
-                                k += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
+                    shift_body_continuations(&mut lines, i + 1, indent, "  ", body_ends_return);
                     changed = true;
                     i += 1;
                     continue;
@@ -2286,66 +2342,47 @@ fn apply_vertical_stacking(lines: Vec<String>) -> (Vec<String>, bool) {
                 }
 
                 if header_lines.len() >= 2 {
-                    out.extend(header_lines);
-                    if let Some(body) = body_text {
-                        // Body must be indented strictly deeper than the `=>` continuation line (`indent + 2`).
-                        let body_tokens = &code[fat_arrow + 1..];
-                        let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
-                        out.push(format!("{}{}", " ".repeat(indent + 4), body));
-                        if body_opens_suite {
-                            let mut k = i + 1;
-                            while k < lines.len() {
-                                if lines[k].trim().is_empty() {
-                                    k += 1;
-                                    continue;
-                                }
-                                if count_leading_spaces(&lines[k]) > indent {
-                                    lines[k] = format!("    {}", lines[k]);
-                                    k += 1;
-                                } else {
-                                    break;
-                                }
-                            }
+                    if keep_body_on_arrow
+                        && let Some(body) = body_text
+                    {
+                        if let Some(last_hdr) = header_lines.last_mut() {
+                            last_hdr.push(' ');
+                            last_hdr.push_str(&body);
                         }
+                        out.extend(header_lines);
+                        shift_body_continuations(&mut lines, i + 1, indent, "  ", false);
                     } else {
-                        // Shift the existing suite body right after this header by +2 so `lexer.goose` sees valid suite indent.
-                        let mut k = i + 1;
-                        while k < lines.len() {
-                            if lines[k].trim().is_empty() {
-                                k += 1;
-                                continue;
-                            }
-                            if count_leading_spaces(&lines[k]) > indent {
-                                lines[k] = format!("  {}", lines[k]);
-                                k += 1;
-                            } else {
-                                break;
-                            }
+                        out.extend(header_lines);
+                        if let Some(body) = body_text {
+                            // Body must be indented strictly deeper than the `=>` continuation line (`indent + 2`).
+                            let body_ends_return = code[fat_arrow + 1..]
+                                .last()
+                                .is_some_and(|t| t.text == "return");
+                            out.push(format!("{}{}", " ".repeat(indent + 4), body));
+                            shift_body_continuations(
+                                &mut lines,
+                                i + 1,
+                                indent,
+                                "    ",
+                                body_ends_return,
+                            );
+                        } else {
+                            // Shift the existing suite body right after this header by +2 so `lexer.goose` sees valid suite indent.
+                            shift_body_continuations(&mut lines, i + 1, indent, "  ", false);
                         }
                     }
                     changed = true;
                     i += 1;
                     continue;
-                } else if let Some(body) = body_text {
-                    let body_tokens = &code[fat_arrow + 1..];
-                    let body_opens_suite = line_ends_with_suite_opener(body_tokens, None);
+                } else if let Some(body) = body_text
+                    && !keep_body_on_arrow
+                {
+                    let body_ends_return = code[fat_arrow + 1..]
+                        .last()
+                        .is_some_and(|t| t.text == "return");
                     out.push(format!("{base}{header_text}"));
                     out.push(format!("{inner}{body}"));
-                    if body_opens_suite {
-                        let mut k = i + 1;
-                        while k < lines.len() {
-                            if lines[k].trim().is_empty() {
-                                k += 1;
-                                continue;
-                            }
-                            if count_leading_spaces(&lines[k]) > indent {
-                                lines[k] = format!("  {}", lines[k]);
-                                k += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
+                    shift_body_continuations(&mut lines, i + 1, indent, "  ", body_ends_return);
                     changed = true;
                     i += 1;
                     continue;
@@ -2712,13 +2749,7 @@ fn split_declaration_attributes(source: &str) -> Vec<String> {
     lines
 }
 
-/// Format a Squid source file with deterministic spacing, strict 2-space
-/// indentation, vertical stacking, opinionated blank-line rhythm, LF endings,
-/// normalized parentheses, and trailing newline, preserving comments and AST
-/// structure.
-pub fn format_source(source: &str) -> String {
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let raw_lines = split_declaration_attributes(&normalized);
+fn format_lines_spacing_and_parens(raw_lines: &[String]) -> Vec<String> {
     let mut pass1_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
     let mut non_expr_block_indent: Option<usize> = None;
     let mut in_func_header = false;
@@ -2793,10 +2824,24 @@ pub fn format_source(source: &str) -> String {
         pass1_lines.push(format!("{indent}{formatted_body}"));
     }
 
+    pass1_lines
+}
+
+/// Format a Squid source file with deterministic spacing, strict 2-space
+/// indentation, vertical stacking, opinionated blank-line rhythm, LF endings,
+/// normalized parentheses, and trailing newline, preserving comments and AST
+/// structure.
+pub fn format_source(source: &str) -> String {
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    let raw_lines = split_declaration_attributes(&normalized);
+    let pass1_lines = format_lines_spacing_and_parens(&raw_lines);
+
     let mut current = normalize_indentation(pass1_lines);
-    for _ in 0..4 {
+    let mut any_stacked = false;
+    for _ in 0..32 {
         let (stacked, stacked_changed) = apply_vertical_stacking(current);
         current = if stacked_changed {
+            any_stacked = true;
             normalize_indentation(stacked)
         } else {
             stacked
@@ -2804,6 +2849,11 @@ pub fn format_source(source: &str) -> String {
         if !stacked_changed {
             break;
         }
+    }
+    if any_stacked {
+        // Re-run paren/spacing normalization on newly split lines so lines freed
+        // from trailing unmatched delimiters stabilize in a single pass.
+        current = normalize_indentation(format_lines_spacing_and_parens(&current));
     }
     let out_lines = normalize_blank_lines(current);
 
@@ -3389,6 +3439,161 @@ func slice_demo (source: Text) -> (ch: U32): (&[U32], Bool) =>
   return (view, ok)
 "
         );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn formats_while_and_labeled_while_loops() {
+        let src = "\
+func count_down (n: U32): U32 =>
+  let i = n
+  while[outer] i > 0:
+    if i == 3: break[outer]
+    i := self - 1
+  return i
+";
+        let out = format_source(src);
+        assert_eq!(out, src);
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn preserves_continuation_indent_when_splitting_curried_func_return() {
+        let src = "\
+pub func agent_in_fov (position_a: F32) -> (position_b: F32) -> (forward_x: F32) => func (target_x: F32) => return
+  check_fov position_a position_b forward_x target_x
+";
+        let out = format_source(src);
+        let return_indent = out
+            .lines()
+            .find(|l| l.trim().ends_with("return"))
+            .map(super::count_leading_spaces)
+            .expect("missing return line");
+        let expr_indent = out
+            .lines()
+            .find(|l| l.trim().starts_with("check_fov"))
+            .map(super::count_leading_spaces)
+            .expect("missing continuation line");
+        assert!(
+            expr_indent > return_indent,
+            "continuation expression must remain indented deeper than return:\n{out}"
+        );
+        assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn deeply_curried_func_and_trailing_record_brace_stabilize_in_one_pass() {
+        let deep = "\
+pub func wide (a: F32) => func (b: F32) => func (c: F32) => func (d: F32) => func (e: F32) => func (f: F32) => func (g: F32) => a + b + c + d + e + f + g
+";
+        let deep_out = format_source(deep);
+        assert_eq!(
+            format_source(&deep_out),
+            deep_out,
+            "deeply curried func should be idempotent in one pass:\n{deep_out}"
+        );
+
+        let rec = "\
+func build (lane: U32) -> (limit: U32) -> (read_at: U32 -> F32) =>
+  return $Check {passed: true,
+    actual_low: if lane < limit then (read_at lane) else 0.0, actual_high: 0.0}
+";
+        let rec_out = format_source(rec);
+        assert_eq!(
+            format_source(&rec_out),
+            rec_out,
+            "multiline record with trailing brace should be idempotent in one pass:\n{rec_out}"
+        );
+
+        let chained_return = "\
+pub func advance (program: Program [action, condition]) => func (state: State local) -> (destination_frames: own #[Frame]) -> (destination_visited: own #[U32]) => return
+  func (seconds: F32) => func (budget: U32) => func (max_frames: U32) => return
+  func (act: action -> Tick -> local -> Result local) => func (ready: condition -> local -> Bool) => return
+  func (cleanup: U32 -> local -> local) : U32 =>
+    return budget
+";
+        let chained_out = format_source(chained_return);
+        let ready_indent = chained_out
+            .lines()
+            .find(|l| l.trim().starts_with("func (ready:"))
+            .map(super::count_leading_spaces)
+            .expect("missing ready line");
+        let cleanup_indent = chained_out
+            .lines()
+            .find(|l| l.trim().starts_with("func (cleanup:"))
+            .map(super::count_leading_spaces)
+            .expect("missing cleanup line");
+        assert!(
+            cleanup_indent > ready_indent,
+            "returned lambda must indent strictly deeper than enclosing suite `=> return`:\n{chained_out}"
+        );
+        assert_eq!(format_source(&chained_out), chained_out);
+
+        let adjacent_return_fns = "\
+pub func find_path (state: own Services) -> (columns: U32) -> (rows: U32) -> (blocked: #[F32]) -> (start: U32): U32 => return
+  ask state columns rows blocked start
+pub func find_path_only (state: own Services): U32 =>
+  return 0
+";
+        let adj_out = format_source(adjacent_return_fns);
+        let second_fn_indent = adj_out
+            .lines()
+            .find(|l| l.trim().starts_with("pub func find_path_only"))
+            .map(super::count_leading_spaces)
+            .expect("missing second func");
+        assert_eq!(
+            second_fn_indent, 0,
+            "following top-level func must stay at column 0:\n{adj_out}"
+        );
+        assert_eq!(format_source(&adj_out), adj_out);
+
+        let do_try_fn = "\
+pub func read_field (words: &[U32]) -> (cursor: U32) -> (expected_id: U32): Maybe (a, U32) where { Codec a } => do try:
+  use value <- words.get cursor
+  return $Just (value, cursor + 1)
+";
+        let do_try_out = format_source(do_try_fn);
+        assert!(
+            do_try_out.contains("where { Codec a } => do try:\n"),
+            "`=> do try:` must stay attached to `=>` so expression body is preserved:\n{do_try_out}"
+        );
+        assert_eq!(format_source(&do_try_out), do_try_out);
+
+        let curried_own_return = "\
+pub func restore_into (destination: own #[Frame]) -> (program: Program [action, condition]) -> (max_frames: U32) => return
+  func (words: #[U32]): #[Frame] =>
+    return destination
+";
+        let own_ret_out = format_source(curried_own_return);
+        assert!(
+            own_ret_out.contains("-> (max_frames: U32) => return\n"),
+            "bare `=> return` must stay attached to `=>` to preserve curried `own` flattening:\n{own_ret_out}"
+        );
+        assert_eq!(format_source(&own_ret_out), own_ret_out);
+    }
+
+    #[test]
+    fn formats_labeled_loops_targeted_jumps_else_cond_and_exclusive_ranges() {
+        let src = "\
+func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]): U32 =>
+  let mut_i: 0..4096 = 0
+  let arr: #[256; 0..=255] = #[256; 0]
+  let res = do:
+    for[outer] i in 0..<n:
+      while[scan] mut_i < n:
+        if xs[mut_i] == 0: continue[scan]
+        else xs[mut_i] == 1: break[outer]
+        else let $Just v = opt: return[do] v
+        else: return[demo] i
+    for[inf] ever:
+      break[inf]
+    for [a, b] in pairs:
+      mut_i := a + b
+    return[do] arr[0]
+  return res
+";
+        let out = format_source(src);
+        assert_eq!(out, src);
         assert_eq!(format_source(&out), out);
     }
 }

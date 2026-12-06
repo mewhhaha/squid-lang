@@ -436,7 +436,7 @@ fn guardFact(units: const Module[:], m: const Module&, definitions: const u32[:]
     let n = m.node(id);
     if n.tag != squid_check_core::Tag.scalar && n.tag != squid_check_core::Tag.associated { return Fact {0, 0, ..}; }
     let ty = m.typeOf(n.a);
-    if unsignedLimit(ty) == 0 || m.typeOf(n.b) != ty { return Fact {0, 0, ..}; }
+    if !isUnsignedTypeIn(m.types, ty) || m.typeOf(n.b) != ty { return Fact {0, 0, ..}; }
     let comparison = scalarOperator(units, m, n);
     if inverseComparison(comparison) == squid_check_core::Op.none { return Fact {0, 0, ..}; }
     let op = if yes { comparison } else { inverseComparison(comparison) };
@@ -625,6 +625,83 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
         let len_r = lengthRange(units, m, definitions, owner, facts, b2);
         if right.lo >= 1 && right.hi <= len_r.lo { return true; }
     }
+    // `a + c < owner.length` when `a < big - d` (`d >= c`), `a <= big - d` (`d > c`),
+    // or `big - a >= c + 1` with `a <= big <= owner.length`.
+    if operator == squid_check_core::Op.add {
+        let add_a, add_c, is_add = matchAddConst(units, m, definitions, source);
+        if is_add {
+            var fi: i64 = facts.len;
+            while fi > 0 {
+                fi--;
+                let current = facts[fi];
+                var lt_mid: u32 = 0;
+                var le_mid: u32 = 0;
+                if current.comparison == squid_check_core::Op.less && sameTerm(units, m, definitions, current.left, add_a) {
+                    lt_mid = current.right;
+                } else if current.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, current.right, add_a) {
+                    lt_mid = current.left;
+                } else if current.loop_end != 0 && current.index != 0 && !current.upper_only && local(m, add_a) == current.index {
+                    lt_mid = current.loop_end;
+                } else if current.comparison == squid_check_core::Op.less_equal && sameTerm(units, m, definitions, current.left, add_a) {
+                    le_mid = current.right;
+                } else if current.comparison == squid_check_core::Op.greater_equal && sameTerm(units, m, definitions, current.right, add_a) {
+                    le_mid = current.left;
+                } else if current.comparison == squid_check_core::Op.equal {
+                    if sameTerm(units, m, definitions, current.left, add_a) { le_mid = current.right; }
+                    else if sameTerm(units, m, definitions, current.right, add_a) { le_mid = current.left; }
+                } else if current.loop_end != 0 && current.index != 0 && current.upper_only && local(m, add_a) == current.index {
+                    le_mid = current.loop_end;
+                }
+                if lt_mid != 0 {
+                    let big, d, ok_sub = matchSubConstOrSat(units, m, definitions, lt_mid, facts);
+                    if ok_sub && d >= add_c && hasLeOwnerLen(units, m, definitions, binding, big, facts) {
+                        return true;
+                    }
+                }
+                if le_mid != 0 {
+                    let big, d, ok_sub = matchSubConst(units, m, definitions, le_mid, facts);
+                    if ok_sub && d > add_c && hasLeOwnerLen(units, m, definitions, binding, big, facts) {
+                        return true;
+                    }
+                }
+                var diff_node: u32 = 0;
+                var diff_min: u64 = 0;
+                if current.comparison == squid_check_core::Op.greater_equal {
+                    let k, ok = sameConstU32(m, definitions, current.right);
+                    if ok { diff_node = current.left; diff_min = k as u64; }
+                } else if current.comparison == squid_check_core::Op.less_equal {
+                    let k, ok = sameConstU32(m, definitions, current.left);
+                    if ok { diff_node = current.right; diff_min = k as u64; }
+                } else if current.comparison == squid_check_core::Op.greater {
+                    let k, ok = sameConstU32(m, definitions, current.right);
+                    if ok { diff_node = current.left; diff_min = (k as u64) + 1; }
+                } else if current.comparison == squid_check_core::Op.less {
+                    let k, ok = sameConstU32(m, definitions, current.left);
+                    if ok { diff_node = current.right; diff_min = (k as u64) + 1; }
+                } else if current.comparison == squid_check_core::Op.equal {
+                    let kr, okr = sameConstU32(m, definitions, current.right);
+                    let kl, okl = sameConstU32(m, definitions, current.left);
+                    if okr { diff_node = current.left; diff_min = kr as u64; }
+                    else if okl { diff_node = current.right; diff_min = kl as u64; }
+                }
+                if diff_node != 0 && diff_min >= (add_c as u64) + 1 {
+                    let dsrc = origin(m, definitions, diff_node);
+                    if dsrc != 0 {
+                        let dn = m.node(dsrc);
+                        if dn.ty == squid_check_types::u32_type &&
+                            (dn.tag == squid_check_core::Tag.scalar || dn.tag == squid_check_core::Tag.associated) &&
+                            scalarOperator(units, m, dn) == squid_check_core::Op.sub &&
+                            sameTerm(units, m, definitions, dn.b, add_a) &&
+                            hasLeFact(units, m, definitions, add_a, dn.a, facts) &&
+                            hasLeOwnerLen(units, m, definitions, binding, dn.a, facts) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
     // A non-wrapping subtraction can only decrease a proven index,
     // and subtracting `>= 1` from `a <= owner.length` with `a >= b` yields `< owner.length`.
     if operator != squid_check_core::Op.sub { return false; }
@@ -634,12 +711,18 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
     var budget: i64 = 128;
     let left = numberRange(units, m, definitions, node.a, facts, [], budget);
     let right = numberRange(units, m, definitions, node.b, facts, [], budget);
+    let rc, kr = sameConstU32(m, definitions, node.b);
     if left_lt {
-        return left.lo >= right.hi;
+        if left.lo >= right.hi { return true; }
+        if kr && bindingAtLeastConst(m, definitions, local(m, node.a), rc, facts) { return true; }
+        return hasLeFact(units, m, definitions, node.b, node.a, facts);
     }
     if right.lo >= 1 && left.lo >= right.hi { return true; }
-    let rc, kr = sameConstU32(m, definitions, node.b);
     if kr && rc >= 1 && bindingAtLeastConst(m, definitions, local(m, node.a), rc, facts) { return true; }
+    if hasLeFact(units, m, definitions, node.b, node.a, facts) &&
+        (right.lo >= 1 || bindingAtLeastConst(m, definitions, local(m, node.b), 1, facts)) {
+        return true;
+    }
     return false;
 }
 
@@ -935,6 +1018,62 @@ fn matchMinExpr(units: const Module[:], m: const Module&, definitions: const u32
     return 0, 0, false;
 }
 
+fn matchMaxExpr(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32) -> u32, u32, bool {
+    let src = origin(m, definitions, id);
+    if src == 0 { return 0, 0, false; }
+    let n = m.node(src);
+    if n.tag == squid_check_core::Tag.if_value {
+        let cn = m.node(n.a);
+        if cn.tag == squid_check_core::Tag.scalar || cn.tag == squid_check_core::Tag.associated {
+            let cop = scalarOperator(units, m, cn);
+            let is_max_ab =
+                ((cop == squid_check_core::Op.greater || cop == squid_check_core::Op.greater_equal) &&
+                    sameTerm(units, m, definitions, cn.a, n.b) && sameTerm(units, m, definitions, cn.b, n.c)) ||
+                ((cop == squid_check_core::Op.less || cop == squid_check_core::Op.less_equal) &&
+                    sameTerm(units, m, definitions, cn.b, n.b) && sameTerm(units, m, definitions, cn.a, n.c));
+            if is_max_ab { return n.b, n.c, true; }
+        }
+    }
+    if n.tag == squid_check_core::Tag.call || n.tag == squid_check_core::Tag.apply {
+        var cargs: u32[4] = [0; 4];
+        var cargc: i64 = 0;
+        let target, _ = unwrapCallTarget(units, m, src, cargs[..], cargc);
+        if target.binding != 0 && cargc == 2 {
+            let defining .= units[target.unit - 1];
+            let body .= defining.body(target.binding);
+            if body && body.is_function {
+                let params = defining.bodyParameters(body);
+                if params.len == 2 {
+                    let ret = squid_direct_function::scratchReturned(defining, body.root);
+                    if ret != 0 && defining.node(ret).tag == squid_check_core::Tag.if_value {
+                        let rn = defining.node(ret);
+                        let cop, ca, cb = genericCmpOp(units, defining, rn.a);
+                        if cop != squid_check_core::Op.none {
+                            let p0 = params[0].binding;
+                            let p1 = params[1].binding;
+                            let is_max_p01 =
+                                ((cop == squid_check_core::Op.greater || cop == squid_check_core::Op.greater_equal) &&
+                                    local(defining, ca) == p0 && local(defining, cb) == p1 &&
+                                    local(defining, rn.b) == p0 && local(defining, rn.c) == p1) ||
+                                ((cop == squid_check_core::Op.less || cop == squid_check_core::Op.less_equal) &&
+                                    local(defining, ca) == p1 && local(defining, cb) == p0 &&
+                                    local(defining, rn.b) == p0 && local(defining, rn.c) == p1) ||
+                                ((cop == squid_check_core::Op.greater || cop == squid_check_core::Op.greater_equal) &&
+                                    local(defining, ca) == p1 && local(defining, cb) == p0 &&
+                                    local(defining, rn.b) == p1 && local(defining, rn.c) == p0) ||
+                                ((cop == squid_check_core::Op.less || cop == squid_check_core::Op.less_equal) &&
+                                    local(defining, ca) == p0 && local(defining, cb) == p1 &&
+                                    local(defining, rn.b) == p1 && local(defining, rn.c) == p0);
+                            if is_max_p01 { return cargs[0], cargs[1], true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0, 0, false;
+}
+
 // Extracts `base` if `id` is guaranteed `<= base` in U32 without overflow:
 // `base >> k`, `base & mask`, `base / d` (`d >= 1`), `(base >> k) << k`,
 // `(base >> k) * c` (`c <= 1 << k`), `(base / d) * c` (`c <= d`).
@@ -1088,6 +1227,78 @@ recursive fn hasLeFact(units: const Module[:], m: const Module&, definitions: co
             if hasLeFact(units, m, definitions, an.b, an.a, facts, depth + 1) &&
                 hasLeFact(units, m, definitions, an.a, b, facts, depth + 1) {
                 return true;
+            }
+        }
+        // `add_a + add_c <= b` (non-wrapping) when `big - add_a >= add_c` (with `add_a <= big <= b`),
+        // `add_a <= big - d` (`d >= add_c`, non-wrapping), or `add_a < big - d` (`d >= add_c - 1`).
+        let add_a, add_c, is_add = matchAddConst(units, m, definitions, a_src);
+        if is_add {
+            var afi: i64 = facts.len;
+            while afi > 0 {
+                afi--;
+                let cf = facts[afi];
+                var lt_mid: u32 = 0;
+                var le_mid: u32 = 0;
+                if cf.comparison == squid_check_core::Op.less && sameTerm(units, m, definitions, cf.left, add_a) {
+                    lt_mid = cf.right;
+                } else if cf.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, cf.right, add_a) {
+                    lt_mid = cf.left;
+                } else if cf.loop_end != 0 && cf.index != 0 && !cf.upper_only && local(m, add_a) == cf.index {
+                    lt_mid = cf.loop_end;
+                } else if cf.comparison == squid_check_core::Op.less_equal && sameTerm(units, m, definitions, cf.left, add_a) {
+                    le_mid = cf.right;
+                } else if cf.comparison == squid_check_core::Op.greater_equal && sameTerm(units, m, definitions, cf.right, add_a) {
+                    le_mid = cf.left;
+                } else if cf.comparison == squid_check_core::Op.equal {
+                    if sameTerm(units, m, definitions, cf.left, add_a) { le_mid = cf.right; }
+                    else if sameTerm(units, m, definitions, cf.right, add_a) { le_mid = cf.left; }
+                }
+                if lt_mid != 0 {
+                    let big, d, ok_sub = matchSubConstOrSat(units, m, definitions, lt_mid, facts);
+                    if ok_sub && d >= add_c - 1 && hasLeFact(units, m, definitions, big, b, facts, depth + 1) {
+                        return true;
+                    }
+                }
+                if le_mid != 0 {
+                    let big, d, ok_sub = matchSubConst(units, m, definitions, le_mid, facts);
+                    if ok_sub && d >= add_c && hasLeFact(units, m, definitions, big, b, facts, depth + 1) {
+                        return true;
+                    }
+                }
+                var diff_node: u32 = 0;
+                var diff_min: u64 = 0;
+                if cf.comparison == squid_check_core::Op.greater_equal {
+                    let k, ok = sameConstU32(m, definitions, cf.right);
+                    if ok { diff_node = cf.left; diff_min = k as u64; }
+                } else if cf.comparison == squid_check_core::Op.less_equal {
+                    let k, ok = sameConstU32(m, definitions, cf.left);
+                    if ok { diff_node = cf.right; diff_min = k as u64; }
+                } else if cf.comparison == squid_check_core::Op.greater {
+                    let k, ok = sameConstU32(m, definitions, cf.right);
+                    if ok { diff_node = cf.left; diff_min = (k as u64) + 1; }
+                } else if cf.comparison == squid_check_core::Op.less {
+                    let k, ok = sameConstU32(m, definitions, cf.left);
+                    if ok { diff_node = cf.right; diff_min = (k as u64) + 1; }
+                } else if cf.comparison == squid_check_core::Op.equal {
+                    let kr, okr = sameConstU32(m, definitions, cf.right);
+                    let kl, okl = sameConstU32(m, definitions, cf.left);
+                    if okr { diff_node = cf.left; diff_min = kr as u64; }
+                    else if okl { diff_node = cf.right; diff_min = kl as u64; }
+                }
+                if diff_node != 0 && diff_min >= (add_c as u64) {
+                    let dsrc = origin(m, definitions, diff_node);
+                    if dsrc != 0 {
+                        let dn = m.node(dsrc);
+                        if dn.ty == squid_check_types::u32_type &&
+                            (dn.tag == squid_check_core::Tag.scalar || dn.tag == squid_check_core::Tag.associated) &&
+                            scalarOperator(units, m, dn) == squid_check_core::Op.sub &&
+                            sameTerm(units, m, definitions, dn.b, add_a) &&
+                            hasLeFact(units, m, definitions, add_a, dn.a, facts, depth + 1) &&
+                            hasLeFact(units, m, definitions, dn.a, b, facts, depth + 1) {
+                            return true;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1279,6 +1490,7 @@ fn matchSubConst(units: const Module[:], m: const Module&, definitions: const u3
     var budget: i64 = 64;
     let ra = numberRange(units, m, definitions, n.a, facts, [], budget);
     if ra.lo >= (c as u64) { return n.a, c, true; }
+    if bindingAtLeastConst(m, definitions, local(m, n.a), c, facts) { return n.a, c, true; }
     return 0, 0, false;
 }
 
@@ -2816,20 +3028,158 @@ fn simdOpLaneCount(op: squid_backend_collection_ops::Op) -> u32 {
     }
 }
 
+// Proves non-wrapping `x <= y` including matching products `a * s <= b * s`.
+fn termLeMulTerm(units: const Module[:], m: const Module&, definitions: const u32[:], x: u32, y: u32, facts: const Fact[:]) -> bool {
+    if sameTerm(units, m, definitions, x, y) || hasLeFact(units, m, definitions, x, y, facts) { return true; }
+    let xs = origin(m, definitions, x);
+    let ys = origin(m, definitions, y);
+    if xs == 0 || ys == 0 { return false; }
+    let xn = m.node(xs);
+    let yn = m.node(ys);
+    if xn.ty != squid_check_types::u32_type || yn.ty != squid_check_types::u32_type { return false; }
+    if (xn.tag != squid_check_core::Tag.scalar && xn.tag != squid_check_core::Tag.associated) ||
+        (yn.tag != squid_check_core::Tag.scalar && yn.tag != squid_check_core::Tag.associated) { return false; }
+    if scalarOperator(units, m, xn) != squid_check_core::Op.mul || scalarOperator(units, m, yn) != squid_check_core::Op.mul { return false; }
+    var a: u32 = 0;
+    var b: u32 = 0;
+    var s: u32 = 0;
+    if sameTerm(units, m, definitions, xn.b, yn.b) { a = xn.a; b = yn.a; s = yn.b; }
+    else if sameTerm(units, m, definitions, xn.a, yn.a) { a = xn.b; b = yn.b; s = yn.a; }
+    else if sameTerm(units, m, definitions, xn.a, yn.b) { a = xn.b; b = yn.a; s = yn.b; }
+    else if sameTerm(units, m, definitions, xn.b, yn.a) { a = xn.a; b = yn.b; s = yn.a; }
+    else { return false; }
+    var bud: i64 = 64;
+    let rb = numberRange(units, m, definitions, b, facts, [], bud);
+    let rs = numberRange(units, m, definitions, s, facts, [], bud);
+    if rs.hi != 0 && rb.hi > (0xffffffff as u64) / rs.hi { return false; }
+    if hasLeFact(units, m, definitions, a, b, facts) { return true; }
+    let bbig, bc, bok = matchSubConst(units, m, definitions, b, facts);
+    if bok && bc == 1 && isStrictlyLessThanNode(units, m, definitions, a, bbig, facts) { return true; }
+    return false;
+}
+
+// Proves non-wrapping `col + lane_count <= bound`.
+fn colPlusConstLeBound(units: const Module[:], m: const Module&, definitions: const u32[:], col: u32, lane_count: u32, bound: u32, facts: const Fact[:]) -> bool {
+    if lane_count == 0 {
+        return sameTerm(units, m, definitions, col, bound) || hasLeFact(units, m, definitions, col, bound, facts);
+    }
+    var bud_c: i64 = 128;
+    let rc = numberRange(units, m, definitions, col, facts, [], bud_c);
+    var bud_b: i64 = 128;
+    let rb = numberRange(units, m, definitions, bound, facts, [], bud_b);
+    if rc.hi <= (0xffffffff as u64) - (lane_count as u64) && rc.hi + (lane_count as u64) <= rb.lo {
+        return true;
+    }
+    let big, sub_c, ok_sub = matchSubConst(units, m, definitions, col, facts);
+    if ok_sub && sub_c >= lane_count && (sameTerm(units, m, definitions, big, bound) || hasLeFact(units, m, definitions, big, bound, facts)) {
+        return true;
+    }
+    let base, mult, okm = matchSmallMultiple(units, m, definitions, col);
+    if okm && mult >= lane_count {
+        var fi: i64 = facts.len;
+        while fi > 0 {
+            fi--;
+            let f = facts[fi];
+            var lim: u32 = 0;
+            if f.comparison == squid_check_core::Op.less && sameTerm(units, m, definitions, f.left, base) {
+                lim = f.right;
+            } else if f.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, f.right, base) {
+                lim = f.left;
+            } else if f.loop_end != 0 && f.index != 0 && !f.upper_only && local(m, base) == f.index {
+                lim = f.loop_end;
+            }
+            if lim == 0 { continue; }
+            let lsrc = origin(m, definitions, lim);
+            if lsrc == 0 { continue; }
+            let ln = m.node(lsrc);
+            if ln.ty == squid_check_types::u32_type && (ln.tag == squid_check_core::Tag.scalar || ln.tag == squid_check_core::Tag.associated) {
+                let lop = scalarOperator(units, m, ln);
+                var div_ok = false;
+                if lop == squid_check_core::Op.shift_right {
+                    let k, kk = sameConstU32(m, definitions, ln.b);
+                    if kk && k < 31 && ((1 as u32) << k) >= mult { div_ok = true; }
+                } else if lop == squid_check_core::Op.div {
+                    let d, kd = sameConstU32(m, definitions, ln.b);
+                    if kd && d >= mult { div_ok = true; }
+                }
+                if div_ok && (sameTerm(units, m, definitions, ln.a, bound) || hasLeFact(units, m, definitions, ln.a, bound, facts)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Proves non-wrapping `term_a + term_b + lane_count <= owner.length` from dominating sum bounds.
+fn sumPlusConstLeOwnerLen(units: const Module[:], m: const Module&, definitions: const u32[:], owner_binding: u32, term_a: u32, term_b: u32, lane_count: u32, facts: const Fact[:]) -> bool {
+    if owner_binding == 0 || term_a == 0 || term_b == 0 { return false; }
+    var bud_a: i64 = 128;
+    let ra = numberRange(units, m, definitions, term_a, facts, [], bud_a);
+    var bud_b: i64 = 128;
+    let rb = numberRange(units, m, definitions, term_b, facts, [], bud_b);
+    if ra.hi > (0xffffffff as u64) - rb.hi || ra.hi + rb.hi > (0xffffffff as u64) - (lane_count as u64) {
+        return false;
+    }
+    var fi: i64 = facts.len;
+    while fi > 0 {
+        fi--;
+        let f = facts[fi];
+        if f.comparison == squid_check_core::Op.none { continue; }
+        var sum_node: u32 = 0;
+        var lim_node: u32 = 0;
+        if f.comparison == squid_check_core::Op.less_equal || f.comparison == squid_check_core::Op.less || f.comparison == squid_check_core::Op.equal {
+            sum_node = f.left; lim_node = f.right;
+        } else if f.comparison == squid_check_core::Op.greater_equal || f.comparison == squid_check_core::Op.greater {
+            sum_node = f.right; lim_node = f.left;
+        }
+        if sum_node == 0 || !hasLeOwnerLen(units, m, definitions, owner_binding, lim_node, facts) { continue; }
+        let ssrc = origin(m, definitions, sum_node);
+        if ssrc == 0 { continue; }
+        let sn = m.node(ssrc);
+        if sn.ty != squid_check_types::u32_type || (sn.tag != squid_check_core::Tag.scalar && sn.tag != squid_check_core::Tag.associated) { continue; }
+        if scalarOperator(units, m, sn) != squid_check_core::Op.add { continue; }
+        var b2a: i64 = 128;
+        let rpa = numberRange(units, m, definitions, sn.a, facts, [], b2a);
+        var b2b: i64 = 128;
+        let rpb = numberRange(units, m, definitions, sn.b, facts, [], b2b);
+        if rpa.hi > (0xffffffff as u64) - rpb.hi { continue; }
+        if (termLeMulTerm(units, m, definitions, term_a, sn.a, facts) && colPlusConstLeBound(units, m, definitions, term_b, lane_count, sn.b, facts)) ||
+            (termLeMulTerm(units, m, definitions, term_a, sn.b, facts) && colPlusConstLeBound(units, m, definitions, term_b, lane_count, sn.a, facts)) ||
+            (termLeMulTerm(units, m, definitions, term_b, sn.a, facts) && colPlusConstLeBound(units, m, definitions, term_a, lane_count, sn.b, facts)) ||
+            (termLeMulTerm(units, m, definitions, term_b, sn.b, facts) && colPlusConstLeBound(units, m, definitions, term_a, lane_count, sn.a, facts)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Proves that a SIMD access at `[index .. index + lane_count)` stays in bounds
 // without overflow (used to mark proven SIMD loads/stores for bounds-check elision).
-fn provenSimdChunk(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, lane_count: u32, facts: const Fact[:]) -> bool {
+recursive fn provenSimdChunk(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, lane_count: u32, facts: const Fact[:], depth: i64 = 0) -> bool {
     if owner == 0 || index == 0 || lane_count == 0 { return false; }
     let owner_binding = local(m, owner);
     let inv_pos = lastOwnerInvalidation(m, definitions, owner_binding, facts);
     let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
     let active = facts[start_fi..];
 
-    var budget: i64 = 128;
-    let length = lengthRange(units, m, definitions, owner, facts, budget);
-    let pos = numberRange(units, m, definitions, index, facts, [], budget);
+    var budget_l: i64 = 128;
+    let length = lengthRange(units, m, definitions, owner, facts, budget_l);
+    var budget_p: i64 = 128;
+    let pos = numberRange(units, m, definitions, index, facts, [], budget_p);
     if pos.hi <= (0xffffffff as u64) - (lane_count as u64) && pos.hi + (lane_count as u64) <= length.lo {
         return true;
+    }
+
+    // Offset reduction: `index = a + k` (`k > 0`) stays in `[index .. index + lane_count)`
+    // without wrapping whenever `[a .. a + k + lane_count)` is proven in bounds without wrapping.
+    if depth < 4 {
+        let add_base, add_k, is_add = matchAddConst(units, m, definitions, index);
+        if is_add && add_k <= (0xffffffff as u32) - lane_count {
+            if provenSimdChunk(units, m, definitions, owner, add_base, add_k + lane_count, facts, depth + 1) {
+                return true;
+            }
+        }
     }
 
     // Pattern: `index = b * lane_count` or `b << log2(lane_count)` where `b < owner.length >> log2(lane_count)`
@@ -2867,6 +3217,452 @@ fn provenSimdChunk(units: const Module[:], m: const Module&, definitions: const 
                 }
             }
         }
+    }
+
+    if owner_binding != 0 {
+        // Pattern 2: `index <= big - c` (`c >= lane_count`, non-wrapping) or
+        // `index < big - c` (`c >= lane_count - 1`, non-wrapping or saturating) with `big <= owner.length`.
+        // Pattern 3: `big - index >= lane_count` (or `> lane_count - 1`) with `index <= big <= owner.length`.
+        // Pattern 4: non-wrapping `index + c <= big` (`c >= lane_count`) or `index + c < big` (`c >= lane_count - 1`) with `big <= owner.length`.
+        var fi2: i64 = active.len;
+        while fi2 > 0 {
+            fi2--;
+            let f = active[fi2];
+
+            // Pattern 2
+            var lt_mid: u32 = 0;
+            var le_mid: u32 = 0;
+            if f.comparison == squid_check_core::Op.less && sameTerm(units, m, definitions, f.left, index) {
+                lt_mid = f.right;
+            } else if f.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, f.right, index) {
+                lt_mid = f.left;
+            } else if f.loop_end != 0 && f.index != 0 && !f.upper_only && local(m, index) == f.index {
+                lt_mid = f.loop_end;
+            } else if f.comparison == squid_check_core::Op.less_equal && sameTerm(units, m, definitions, f.left, index) {
+                le_mid = f.right;
+            } else if f.comparison == squid_check_core::Op.greater_equal && sameTerm(units, m, definitions, f.right, index) {
+                le_mid = f.left;
+            } else if f.comparison == squid_check_core::Op.equal {
+                if sameTerm(units, m, definitions, f.left, index) { le_mid = f.right; }
+                else if sameTerm(units, m, definitions, f.right, index) { le_mid = f.left; }
+            } else if f.loop_end != 0 && f.index != 0 && f.upper_only && local(m, index) == f.index {
+                le_mid = f.loop_end;
+            }
+            if lt_mid != 0 {
+                let big, c, ok_sub = matchSubConstOrSat(units, m, definitions, lt_mid, active);
+                if ok_sub && c >= lane_count - 1 && hasLeOwnerLen(units, m, definitions, owner_binding, big, active) {
+                    return true;
+                }
+            }
+            if le_mid != 0 {
+                let big, c, ok_sub = matchSubConst(units, m, definitions, le_mid, active);
+                if ok_sub && c >= lane_count && hasLeOwnerLen(units, m, definitions, owner_binding, big, active) {
+                    return true;
+                }
+            }
+
+            // Pattern 3: `big - index >= lane_count` / `> lane_count - 1`
+            var diff_node: u32 = 0;
+            var diff_min: u64 = 0;
+            if f.comparison == squid_check_core::Op.greater_equal {
+                let k, ok = sameConstU32(m, definitions, f.right);
+                if ok { diff_node = f.left; diff_min = k as u64; }
+            } else if f.comparison == squid_check_core::Op.less_equal {
+                let k, ok = sameConstU32(m, definitions, f.left);
+                if ok { diff_node = f.right; diff_min = k as u64; }
+            } else if f.comparison == squid_check_core::Op.greater {
+                let k, ok = sameConstU32(m, definitions, f.right);
+                if ok { diff_node = f.left; diff_min = (k as u64) + 1; }
+            } else if f.comparison == squid_check_core::Op.less {
+                let k, ok = sameConstU32(m, definitions, f.left);
+                if ok { diff_node = f.right; diff_min = (k as u64) + 1; }
+            } else if f.comparison == squid_check_core::Op.equal {
+                let kr, okr = sameConstU32(m, definitions, f.right);
+                let kl, okl = sameConstU32(m, definitions, f.left);
+                if okr { diff_node = f.left; diff_min = kr as u64; }
+                else if okl { diff_node = f.right; diff_min = kl as u64; }
+            }
+            if diff_node != 0 && diff_min >= (lane_count as u64) {
+                let dsrc = origin(m, definitions, diff_node);
+                if dsrc != 0 {
+                    let dn = m.node(dsrc);
+                    if dn.ty == squid_check_types::u32_type &&
+                        (dn.tag == squid_check_core::Tag.scalar || dn.tag == squid_check_core::Tag.associated) &&
+                        scalarOperator(units, m, dn) == squid_check_core::Op.sub &&
+                        sameTerm(units, m, definitions, dn.b, index) &&
+                        hasLeFact(units, m, definitions, index, dn.a, active) &&
+                        hasLeOwnerLen(units, m, definitions, owner_binding, dn.a, active) {
+                        return true;
+                    }
+                }
+            }
+
+            // Pattern 4: non-wrapping `index + c <= big` or `index + c < big`
+            if f.comparison != squid_check_core::Op.none {
+                var sum_cand: u32 = 0;
+                var bound_cand: u32 = 0;
+                var strict_cmp = false;
+                if f.comparison == squid_check_core::Op.less_equal || f.comparison == squid_check_core::Op.equal {
+                    sum_cand = f.left; bound_cand = f.right;
+                } else if f.comparison == squid_check_core::Op.greater_equal {
+                    sum_cand = f.right; bound_cand = f.left;
+                } else if f.comparison == squid_check_core::Op.less {
+                    sum_cand = f.left; bound_cand = f.right; strict_cmp = true;
+                } else if f.comparison == squid_check_core::Op.greater {
+                    sum_cand = f.right; bound_cand = f.left; strict_cmp = true;
+                }
+                if sum_cand != 0 && bound_cand != 0 {
+                    let sa, sc, is_add = matchAddConst(units, m, definitions, sum_cand);
+                    let need = if strict_cmp { lane_count - 1 } else { lane_count };
+                    if is_add && sc >= need && sameTerm(units, m, definitions, sa, index) {
+                        let no_wrap = (pos.hi <= (0xffffffff as u64) - (sc as u64)) ||
+                            hasLeFact(units, m, definitions, index, sum_cand, active);
+                        if no_wrap && hasLeOwnerLen(units, m, definitions, owner_binding, bound_cand, active) {
+                            return true;
+                        }
+                    }
+                }
+                if f.comparison == squid_check_core::Op.equal {
+                    let sa2, sc2, is_add2 = matchAddConst(units, m, definitions, f.right);
+                    if is_add2 && sc2 >= lane_count && sameTerm(units, m, definitions, sa2, index) {
+                        let no_wrap = (pos.hi <= (0xffffffff as u64) - (sc2 as u64)) ||
+                            hasLeFact(units, m, definitions, index, f.right, active);
+                        if no_wrap && hasLeOwnerLen(units, m, definitions, owner_binding, f.left, active) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pattern 5: masked index `x & (big - c)` where `c >= lane_count` (non-wrapping) and `big <= owner.length`.
+        let isrc = origin(m, definitions, index);
+        if isrc != 0 {
+            let in_n = m.node(isrc);
+            if in_n.ty == squid_check_types::u32_type &&
+                (in_n.tag == squid_check_core::Tag.scalar || in_n.tag == squid_check_core::Tag.associated) &&
+                scalarOperator(units, m, in_n) == squid_check_core::Op.bit_and {
+                let ma, mc, oka = matchSubConst(units, m, definitions, in_n.a, active);
+                if oka && mc >= lane_count && hasLeOwnerLen(units, m, definitions, owner_binding, ma, active) {
+                    return true;
+                }
+                let mb, md, okb = matchSubConst(units, m, definitions, in_n.b, active);
+                if okb && md >= lane_count && hasLeOwnerLen(units, m, definitions, owner_binding, mb, active) {
+                    return true;
+                }
+            }
+            // Pattern 6: direct subtraction `big - c` (non-wrapping `big >= c`) with `c >= lane_count` and `big <= owner.length`.
+            let sbig, sc, ok_sub = matchSubConst(units, m, definitions, index, active);
+            if ok_sub && sc >= lane_count && hasLeOwnerLen(units, m, definitions, owner_binding, sbig, active) {
+                return true;
+            }
+            // Pattern 7: 2D sum index `row + col` with dominating `a + b <= owner.length` (`row <= a`, `col + lane_count <= b`).
+            if in_n.ty == squid_check_types::u32_type &&
+                (in_n.tag == squid_check_core::Tag.scalar || in_n.tag == squid_check_core::Tag.associated) &&
+                scalarOperator(units, m, in_n) == squid_check_core::Op.add {
+                if sumPlusConstLeOwnerLen(units, m, definitions, owner_binding, in_n.a, in_n.b, lane_count, active) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+struct InlineAccessReq {
+    owner_param: i64 = -1,
+    idx_a: i64 = -1,
+    idx_b: i64 = -1,
+    delta: i32 = 0,
+    lane_count: u32 = 0,
+}
+
+fn findParamOrdinal(params: const squid_check_core::Parameter[:], binding: u32) -> i64 {
+    if binding == 0 { return -1; }
+    for p, pi in params {
+        if p.binding == binding { return pi; }
+    }
+    return -1;
+}
+
+fn lookupInlineLocal(local_bs: const u32[16]&, local_vals: const u32[16]&, local_len: i64, b: u32) -> u32 {
+    if b == 0 { return 0; }
+    var i = local_len;
+    while i > 0 {
+        i--;
+        if local_bs[i] == b { return local_vals[i]; }
+    }
+    return 0;
+}
+
+recursive fn resolveCalleeOwnerParam(
+    m: const Module&,
+    params: const squid_check_core::Parameter[:],
+    local_bs: const u32[16]&,
+    local_vals: const u32[16]&,
+    local_len: i64,
+    id: u32,
+    depth: i64 = 0,
+) -> i64 {
+    if id == 0 || depth > 6 { return -1; }
+    let b = local(m, id);
+    if b == 0 { return -1; }
+    let po = findParamOrdinal(params, b);
+    if po >= 0 { return po; }
+    let def = lookupInlineLocal(local_bs, local_vals, local_len, b);
+    if def != 0 { return resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, def, depth + 1); }
+    return -1;
+}
+
+recursive fn resolveCalleeIndexExpr(
+    units: const Module[:],
+    m: const Module&,
+    params: const squid_check_core::Parameter[:],
+    local_bs: const u32[16]&,
+    local_vals: const u32[16]&,
+    local_len: i64,
+    id: u32,
+    depth: i64 = 0,
+) -> i64, i64, i32, bool {
+    if id == 0 || depth > 8 { return -1, -1, 0, false; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.constant && n.ty == squid_check_types::u32_type && n.a <= 0x3fffffff {
+        return -1, -1, n.a as i32, true;
+    }
+    if n.tag == squid_check_core::Tag.reference {
+        let b = local(m, id);
+        if b == 0 { return -1, -1, 0, false; }
+        let po = findParamOrdinal(params, b);
+        if po >= 0 { return po, -1, 0, true; }
+        let def = lookupInlineLocal(local_bs, local_vals, local_len, b);
+        if def != 0 { return resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, def, depth + 1); }
+        return -1, -1, 0, false;
+    }
+    if n.ty == squid_check_types::u32_type && (n.tag == squid_check_core::Tag.scalar || n.tag == squid_check_core::Tag.associated) {
+        let sop = scalarOperator(units, m, n);
+        if sop == squid_check_core::Op.add || sop == squid_check_core::Op.sub {
+            let la, lb, ld, lok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.a, depth + 1);
+            let ra, rb, rd, rok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.b, depth + 1);
+            if !lok || !rok { return -1, -1, 0, false; }
+            if sop == squid_check_core::Op.sub {
+                if ra >= 0 || rb >= 0 || rd < 0 || rd > 0x3fffffff { return -1, -1, 0, false; }
+                let nd: i64 = (ld as i64) - (rd as i64);
+                if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 0, false; }
+                return la, lb, nd as i32, true;
+            }
+            let nd: i64 = (ld as i64) + (rd as i64);
+            if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 0, false; }
+            if ra < 0 && rb < 0 { return la, lb, nd as i32, true; }
+            if la < 0 && lb < 0 { return ra, rb, nd as i32, true; }
+            if la >= 0 && lb < 0 && ra >= 0 && rb < 0 && ld == 0 && rd == 0 {
+                return la, ra, 0, true;
+            }
+        }
+    }
+    return -1, -1, 0, false;
+}
+
+recursive fn collectInlineAccessReqs(
+    units: const Module[:],
+    m: const Module&,
+    params: const squid_check_core::Parameter[:],
+    id: u32,
+    reqs: InlineAccessReq[16]&,
+    req_len: i64&,
+    budget: i64&,
+    depth: i64,
+    local_bs: u32[16]&,
+    local_vals: u32[16]&,
+    local_len: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 || depth > 6 { return false; }
+    budget--;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, closure, constructor_function, primitive_function, operation_value, panic => { return true; },
+        bind => {
+            if !collectInlineAccessReqs(units, m, params, n.b, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            if n.c == 0 && local_len < 16 {
+                local_bs[local_len] = n.a;
+                local_vals[local_len] = n.b;
+                local_len++;
+            }
+            return true;
+        },
+        return_, project, result_associated => {
+            return collectInlineAccessReqs(units, m, params, n.a, reqs, req_len, budget, depth, local_bs, local_vals, local_len);
+        },
+        construct => {
+            return collectInlineAccessReqs(units, m, params, n.b, reqs, req_len, budget, depth, local_bs, local_vals, local_len);
+        },
+        scalar, logical, associated => {
+            return collectInlineAccessReqs(units, m, params, n.a, reqs, req_len, budget, depth, local_bs, local_vals, local_len) &&
+                collectInlineAccessReqs(units, m, params, n.b, reqs, req_len, budget, depth, local_bs, local_vals, local_len);
+        },
+        if_stmt, if_value => {
+            let saved_ll = local_len;
+            if !collectInlineAccessReqs(units, m, params, n.a, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            if !collectInlineAccessReqs(units, m, params, n.b, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            local_len = saved_ll;
+            let ok_e = collectInlineAccessReqs(units, m, params, n.c, reqs, req_len, budget, depth, local_bs, local_vals, local_len);
+            local_len = saved_ll;
+            return ok_e;
+        },
+        suite, block_, product, record, array => {
+            let saved_ll = local_len;
+            for ch in m.children(id) {
+                if !collectInlineAccessReqs(units, m, params, ch, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            }
+            if n.tag != squid_check_core::Tag.suite { local_len = saved_ll; }
+            return true;
+        },
+        array_op => {
+            let ch = m.children(id);
+            for arg in ch {
+                if !collectInlineAccessReqs(units, m, params, arg, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            }
+            let op = m.arrayOperation(id);
+            if op == squid_backend_collection_ops::Op.length { return true; }
+            let lc: u32 = if op == squid_backend_collection_ops::Op.get || op == squid_backend_collection_ops::Op.set { 1 } else { simdOpLaneCount(op) };
+            if lc == 0 { return false; }
+            if squid_direct_proven::isProven(m.unit, id) { return true; }
+            if ch.len < 2 || req_len >= 16 { return false; }
+            let oparam = resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, ch[0]);
+            let ia, ib, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
+            if oparam < 0 || !ok { return false; }
+            reqs[req_len] = InlineAccessReq { oparam, ia, ib, delta, lc };
+            req_len++;
+            return true;
+        },
+        storage => {
+            let ch = m.children(id);
+            for arg in ch {
+                if !collectInlineAccessReqs(units, m, params, arg, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            }
+            let sop, serr = squid_check_storage_ops::opFromCode(n.c);
+            if serr != squid_error::Error.none { return false; }
+            if sop == squid_check_storage_ops::Op.read || sop == squid_check_storage_ops::Op.at || sop == squid_check_storage_ops::Op.link {
+                if squid_direct_proven::isProven(m.unit, id) { return true; }
+                if ch.len < 2 || req_len >= 16 { return false; }
+                let oparam = resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, ch[0]);
+                let ia, ib, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
+                if oparam < 0 || !ok { return false; }
+                reqs[req_len] = InlineAccessReq { oparam, ia, ib, delta, 1 };
+                req_len++;
+                return true;
+            }
+            if sop == squid_check_storage_ops::Op.view {
+                return squid_direct_proven::isProven(m.unit, id);
+            }
+            return false;
+        },
+        call => {
+            let ci = m.call(id);
+            for arg in ci.arguments {
+                if !collectInlineAccessReqs(units, m, params, arg, reqs, req_len, budget, depth, local_bs, local_vals, local_len) { return false; }
+            }
+            let sub_target = referenceTarget(units, m, ci.target);
+            if sub_target.binding == 0 || sub_target.unit == 0 || (sub_target.unit as i64) > units.len { return false; }
+            let sub_m .= units[sub_target.unit - 1];
+            let _, is_prim = squid_direct_function::primitiveAlias(sub_m, sub_target.binding);
+            if is_prim { return true; }
+            let sub_body .= sub_m.body(sub_target.binding);
+            if !sub_body || !sub_body.is_function { return false; }
+            let sub_params = sub_m.bodyParameters(sub_body);
+            if sub_params.len != ci.arguments.len { return false; }
+            var sub_reqs: InlineAccessReq[16] = [InlineAccessReq {}; 16];
+            var sub_req_len: i64 = 0;
+            var sub_lbs: u32[16] = [0; 16];
+            var sub_lvs: u32[16] = [0; 16];
+            var sub_llen: i64 = 0;
+            if !collectInlineAccessReqs(units, sub_m, sub_params, sub_body.root, sub_reqs, sub_req_len, budget, depth + 1, sub_lbs, sub_lvs, sub_llen) {
+                return false;
+            }
+            for sri in 0..sub_req_len {
+                let sr = sub_reqs[sri];
+                if sr.owner_param < 0 || sr.owner_param >= ci.arguments.len || req_len >= 16 { return false; }
+                let oparam = resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, ci.arguments[sr.owner_param]);
+                if oparam < 0 { return false; }
+                var ia: i64 = -1;
+                var ib: i64 = -1;
+                var dsum: i64 = sr.delta as i64;
+                if sr.idx_a >= 0 {
+                    if sr.idx_a >= ci.arguments.len { return false; }
+                    let a1, b1, d1, ok1 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_a]);
+                    if !ok1 { return false; }
+                    ia = a1; ib = b1; dsum += d1 as i64;
+                }
+                if sr.idx_b >= 0 {
+                    if sr.idx_b >= ci.arguments.len { return false; }
+                    let a2, b2, d2, ok2 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_b]);
+                    if !ok2 || b2 >= 0 { return false; }
+                    if a2 >= 0 {
+                        if ia < 0 { ia = a2; }
+                        else if ib < 0 { ib = a2; }
+                        else { return false; }
+                    }
+                    dsum += d2 as i64;
+                }
+                if dsum < -0x3fffffff || dsum > 0x3fffffff { return false; }
+                reqs[req_len] = InlineAccessReq { oparam, ia, ib, dsum as i32, sr.lane_count };
+                req_len++;
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn verifyInlineAccessReq(units: const Module[:], m: const Module&, definitions: const u32[:], ci: squid_check_core::Call, req: InlineAccessReq, facts: const Fact[:]) -> bool {
+    if req.owner_param < 0 || req.owner_param >= ci.arguments.len || req.lane_count == 0 { return false; }
+    let owner_arg = ci.arguments[req.owner_param];
+    let owner_binding = local(m, owner_arg);
+    let inv_pos = lastOwnerInvalidation(m, definitions, owner_binding, facts);
+    let start_fi: i64 = if inv_pos >= 0 { inv_pos + 1 } else { 0 };
+    let active = facts[start_fi..];
+
+    if req.idx_a < 0 && req.idx_b < 0 {
+        if req.delta < 0 { return false; }
+        var bud: i64 = 64;
+        let len_r = lengthRange(units, m, definitions, owner_arg, facts, bud);
+        return (req.delta as u64) + (req.lane_count as u64) <= len_r.lo;
+    }
+    if req.idx_a >= 0 && req.idx_b < 0 {
+        if req.idx_a >= ci.arguments.len { return false; }
+        let idx_arg = ci.arguments[req.idx_a];
+        if req.delta >= 0 {
+            let need = (req.delta as u64) + (req.lane_count as u64);
+            if need > 0x3fffffff { return false; }
+            return provenSimdChunk(units, m, definitions, owner_arg, idx_arg, need as u32, facts);
+        }
+        let c = (0 - req.delta) as u32;
+        var bud: i64 = 64;
+        let ridx = numberRange(units, m, definitions, idx_arg, active, [], bud);
+        if ridx.lo < (c as u64) { return false; }
+        if req.lane_count <= c {
+            return owner_binding != 0 && hasLeOwnerLen(units, m, definitions, owner_binding, idx_arg, active);
+        }
+        return provenSimdChunk(units, m, definitions, owner_arg, idx_arg, req.lane_count - c, facts);
+    }
+    if req.idx_a >= 0 && req.idx_b >= 0 {
+        if req.idx_a >= ci.arguments.len || req.idx_b >= ci.arguments.len || owner_binding == 0 { return false; }
+        let arg_a = ci.arguments[req.idx_a];
+        let arg_b = ci.arguments[req.idx_b];
+        var bud_a: i64 = 128;
+        let ra = numberRange(units, m, definitions, arg_a, active, [], bud_a);
+        var bud_b: i64 = 128;
+        let rb = numberRange(units, m, definitions, arg_b, active, [], bud_b);
+        if ra.hi > (0xffffffff as u64) - rb.hi { return false; }
+        if req.delta >= 0 {
+            let need = (req.delta as u64) + (req.lane_count as u64);
+            if need > 0x3fffffff { return false; }
+            return sumPlusConstLeOwnerLen(units, m, definitions, owner_binding, arg_a, arg_b, need as u32, active);
+        }
+        let c = (0 - req.delta) as u32;
+        if ra.lo + rb.lo < (c as u64) { return false; }
+        let extra: u32 = if req.lane_count > c { req.lane_count - c } else { 0 };
+        return sumPlusConstLeOwnerLen(units, m, definitions, owner_binding, arg_a, arg_b, extra, active);
     }
     return false;
 }
@@ -3279,7 +4075,253 @@ fn collectCursorLoopFacts(
     }
 }
 
-fn collectForeverLoopFacts(
+fn findLoopCarryOutgoing(m: const Module&, result_binding: u32) -> u32, i64, bool {
+    if result_binding == 0 || m.loops.len == 0 { return 0, 0, false; }
+    for node, id in m.nodes {
+        if node.tag != squid_check_core::Tag.loop_ { continue; }
+        for carry, ordinal in m.loopCarries(id as u32) {
+            if carry.outgoing == result_binding { return id as u32, ordinal, true; }
+        }
+    }
+    return 0, 0, false;
+}
+
+fn pushRangeLoopFacts(units: const Module[:], m: const Module&, definitions: const u32[:], loop_id: u32, facts: Fact[>..<]&) {
+    let loop_ = m.loopInfo(loop_id);
+    if loop_.kind != squid_check_core::LoopKind.range || loop_.pattern == 0 { return; }
+    let pattern = m.pattern(loop_.pattern);
+    if pattern.tag != squid_check_core::PatternTag.bind { return; }
+    let receiver = lengthOwner(units, m, origin(m, definitions, loop_.end));
+    let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, loop_id, receiver) };
+    let end = local(m, loop_.end);
+    facts.push(Fact {owner: owner, index: pattern.a, range_end: end, loop_first: loop_.first, loop_end: loop_.end, ..});
+    let mx, my, is_min = matchMinExpr(units, m, definitions, loop_.end);
+    if is_min {
+        let rx = lengthOwner(units, m, origin(m, definitions, mx));
+        if rx != 0 {
+            let ox = loopOwner(m, definitions, loop_id, rx);
+            if ox != 0 { facts.push(Fact {owner: ox, index: pattern.a, range_end: local(m, mx), loop_first: loop_.first, loop_end: mx, ..}); }
+        }
+        let ry = lengthOwner(units, m, origin(m, definitions, my));
+        if ry != 0 {
+            let oy = loopOwner(m, definitions, loop_id, ry);
+            if oy != 0 { facts.push(Fact {owner: oy, index: pattern.a, range_end: local(m, my), loop_first: loop_.first, loop_end: my, ..}); }
+        }
+    }
+}
+
+fn inBindingSet(bs: const u32[:], len: i64, b: u32) -> bool {
+    for i in 0..len {
+        if bs[i] == b { return true; }
+    }
+    return false;
+}
+
+recursive fn proposeCarryConstHi(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    binding: u32,
+    self_bs: u32[8]&,
+    self_len: i64&,
+    facts: Fact[>..<]&,
+    depth: i64 = 0,
+) -> u64, bool {
+    if binding == 0 || depth > 8 { return 0xffffffff, false; }
+    if inBindingSet(self_bs[..], self_len, binding) { return 0, true; }
+
+    var found_mg = false;
+    var mg_then: u32 = 0;
+    var mg_else: u32 = 0;
+    for mg in m.merges {
+        if mg.result == binding {
+            found_mg = true;
+            mg_then = mg.then_binding;
+            mg_else = mg.else_binding;
+            break;
+        }
+    }
+    if found_mg {
+        let if_id = findMergeOwnerIf(m, binding);
+        let then_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).b);
+        let else_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).c);
+        var best: u64 = 0;
+        if mg_then != 0 && !then_leaves {
+            var added: Fact[8] = [Fact {0, 0, ..}; 8];
+            var acount: i64 = 0;
+            if if_id != 0 { collectGuardFacts(units, m, definitions, m.node(if_id).a, true, added[..], acount); }
+            let saved = facts.len;
+            for ai in 0..acount { facts.push(added[ai]); }
+            let ht, okt = proposeCarryConstHi(units, m, definitions, mg_then, self_bs, self_len, facts, depth + 1);
+            facts.resize(saved, Fact {0, 0, ..});
+            if !okt { return 0xffffffff, false; }
+            if ht > best { best = ht; }
+        }
+        if mg_else != 0 && !else_leaves {
+            var added2: Fact[8] = [Fact {0, 0, ..}; 8];
+            var acount2: i64 = 0;
+            if if_id != 0 { collectGuardFacts(units, m, definitions, m.node(if_id).a, false, added2[..], acount2); }
+            let saved = facts.len;
+            for ai in 0..acount2 { facts.push(added2[ai]); }
+            let he, oke = proposeCarryConstHi(units, m, definitions, mg_else, self_bs, self_len, facts, depth + 1);
+            facts.resize(saved, Fact {0, 0, ..});
+            if !oke { return 0xffffffff, false; }
+            if he > best { best = he; }
+        }
+        return best, true;
+    }
+
+    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, binding);
+    if found_loop && self_len < 8 {
+        let ic = m.loopCarries(inner_id)[inner_ord];
+        let h_in, ok_in = proposeCarryConstHi(units, m, definitions, ic.incoming, self_bs, self_len, facts, depth + 1);
+        if !ok_in { return 0xffffffff, false; }
+        var best = h_in;
+        let saved_f = facts.len;
+        pushRangeLoopFacts(units, m, definitions, inner_id, facts);
+        let saved_body = facts.len;
+        var dom_buf: Fact[16] = [Fact {0, 0, ..}; 16];
+        var dom_count: i64 = 0;
+        collectDominatingBodyGuards(units, m, definitions, m.loopInfo(inner_id).body, dom_buf[..], dom_count);
+        for di in 0..dom_count { facts.push(dom_buf[di]); }
+        self_bs[self_len] = ic.iteration;
+        self_len++;
+        let h_b, ok_b = proposeCarryConstHi(units, m, definitions, ic.backedge, self_bs, self_len, facts, depth + 1);
+        facts.resize(saved_body, Fact {0, 0, ..});
+        var ok_all = ok_b;
+        if ok_b && h_b > best { best = h_b; }
+        if ok_all {
+            for node, idx in m.nodes {
+                if node.tag != squid_check_core::Tag.break_ || node.a != inner_id { continue; }
+                let vals = m.breakValues(idx as u32);
+                if inner_ord >= vals.len { ok_all = false; break; }
+                let vb = local(m, vals[inner_ord]);
+                if vb != 0 {
+                    let hk, okk = proposeCarryConstHi(units, m, definitions, vb, self_bs, self_len, facts, depth + 1);
+                    if !okk { ok_all = false; break; }
+                    if hk > best { best = hk; }
+                } else {
+                    var cb: i64 = 48;
+                    let rv = numberRange(units, m, definitions, vals[inner_ord], facts[..], [], cb);
+                    if rv.hi >= 0xffffffff { ok_all = false; break; }
+                    if rv.hi > best { best = rv.hi; }
+                }
+            }
+        }
+        self_len--;
+        facts.resize(saved_f, Fact {0, 0, ..});
+        if !ok_all { return 0xffffffff, false; }
+        return best, true;
+    }
+
+    var cb: i64 = 48;
+    let r = bindingRangeImpl(units, m, definitions, binding, m.binding(binding).ty, facts[..], ArgumentRanges {}, cb);
+    if r.hi < 0xffffffff { return r.hi, true; }
+    return 0xffffffff, false;
+}
+
+recursive fn bindingAtMostConst(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    binding: u32,
+    bound_hi: u64,
+    assumed_bs: u32[8]&,
+    assumed_len: i64&,
+    facts: Fact[>..<]&,
+    depth: i64 = 0,
+) -> bool {
+    if binding == 0 || depth > 8 { return false; }
+    if inBindingSet(assumed_bs[..], assumed_len, binding) { return true; }
+
+    var cb: i64 = 48;
+    let r_direct = bindingRangeImpl(units, m, definitions, binding, m.binding(binding).ty, facts[..], ArgumentRanges {}, cb);
+    if r_direct.hi <= bound_hi { return true; }
+
+    var found_mg = false;
+    var mg_then: u32 = 0;
+    var mg_else: u32 = 0;
+    for mg in m.merges {
+        if mg.result == binding {
+            found_mg = true;
+            mg_then = mg.then_binding;
+            mg_else = mg.else_binding;
+            break;
+        }
+    }
+    if found_mg {
+        let if_id = findMergeOwnerIf(m, binding);
+        let then_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).b);
+        let else_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).c);
+        if mg_then != 0 && !then_leaves {
+            var added: Fact[8] = [Fact {0, 0, ..}; 8];
+            var acount: i64 = 0;
+            if if_id != 0 { collectGuardFacts(units, m, definitions, m.node(if_id).a, true, added[..], acount); }
+            let saved = facts.len;
+            for ai in 0..acount { facts.push(added[ai]); }
+            let okt = bindingAtMostConst(units, m, definitions, mg_then, bound_hi, assumed_bs, assumed_len, facts, depth + 1);
+            facts.resize(saved, Fact {0, 0, ..});
+            if !okt { return false; }
+        }
+        if mg_else != 0 && !else_leaves {
+            var added2: Fact[8] = [Fact {0, 0, ..}; 8];
+            var acount2: i64 = 0;
+            if if_id != 0 { collectGuardFacts(units, m, definitions, m.node(if_id).a, false, added2[..], acount2); }
+            let saved = facts.len;
+            for ai in 0..acount2 { facts.push(added2[ai]); }
+            let oke = bindingAtMostConst(units, m, definitions, mg_else, bound_hi, assumed_bs, assumed_len, facts, depth + 1);
+            facts.resize(saved, Fact {0, 0, ..});
+            if !oke { return false; }
+        }
+        return true;
+    }
+
+    let inner_id, inner_ord, found_loop = findLoopCarryOutgoing(m, binding);
+    if found_loop && assumed_len < 8 {
+        let ic = m.loopCarries(inner_id)[inner_ord];
+        if !bindingAtMostConst(units, m, definitions, ic.incoming, bound_hi, assumed_bs, assumed_len, facts, depth + 1) {
+            return false;
+        }
+        let saved_f = facts.len;
+        pushRangeLoopFacts(units, m, definitions, inner_id, facts);
+        facts.push(Fact { owner: 0, index: ic.iteration, const_hi: bound_hi, .. });
+        let saved_body = facts.len;
+        var dom_buf: Fact[16] = [Fact {0, 0, ..}; 16];
+        var dom_count: i64 = 0;
+        collectDominatingBodyGuards(units, m, definitions, m.loopInfo(inner_id).body, dom_buf[..], dom_count);
+        for di in 0..dom_count { facts.push(dom_buf[di]); }
+        assumed_bs[assumed_len] = ic.iteration;
+        assumed_len++;
+        let back_ok = bindingAtMostConst(units, m, definitions, ic.backedge, bound_hi, assumed_bs, assumed_len, facts, depth + 1);
+        facts.resize(saved_body, Fact {0, 0, ..});
+        var all_ok = back_ok;
+        if all_ok {
+            for node, idx in m.nodes {
+                if node.tag != squid_check_core::Tag.break_ || node.a != inner_id { continue; }
+                let vals = m.breakValues(idx as u32);
+                if inner_ord >= vals.len { all_ok = false; break; }
+                let vb = local(m, vals[inner_ord]);
+                if vb != 0 {
+                    if !bindingAtMostConst(units, m, definitions, vb, bound_hi, assumed_bs, assumed_len, facts, depth + 1) {
+                        all_ok = false;
+                        break;
+                    }
+                } else {
+                    var cb2: i64 = 48;
+                    let rv = numberRange(units, m, definitions, vals[inner_ord], facts[..], [], cb2);
+                    if rv.hi > bound_hi { all_ok = false; break; }
+                }
+            }
+        }
+        assumed_len--;
+        facts.resize(saved_f, Fact {0, 0, ..});
+        return all_ok;
+    }
+
+    return false;
+}
+
+fn collectLoopCarryFacts(
     units: const Module[:],
     m: const Module&,
     definitions: const u32[:],
@@ -3290,9 +4332,12 @@ fn collectForeverLoopFacts(
     count: i64&,
 ) {
     let loop_ = m.loopInfo(loop_id);
-    if loop_.kind != squid_check_core::LoopKind.forever { return; }
-    if !for_outgoing {
+    if loop_.kind == squid_check_core::LoopKind.forever && !for_outgoing {
         collectCursorLoopFacts(units, m, definitions, loop_id, out, count);
+    }
+    let saved_entry = facts.len;
+    if loop_.kind == squid_check_core::LoopKind.range && for_outgoing {
+        pushRangeLoopFacts(units, m, definitions, loop_id, facts);
     }
     var dom_buf: Fact[16] = [Fact {0, 0, ..}; 16];
     var dom_count: i64 = 0;
@@ -3300,59 +4345,216 @@ fn collectForeverLoopFacts(
     let carries = m.loopCarries(loop_id);
     for carry, ordinal in carries {
         if count >= out.len { break; }
-        let found, is_strict, limit_node, limit_owner = findForeverCarryCandidate(units, m, definitions, carry.incoming, facts[..]);
-        if !found { continue; }
-        var effective_owner = limit_owner;
-        if effective_owner != 0 {
-            effective_owner = loopOwner(m, definitions, loop_id, effective_owner);
-        }
-        let saved = facts.len;
-        facts.push(Fact {
-            owner: effective_owner,
-            index: carry.iteration,
-            upper_only: !is_strict,
-            loop_end: limit_node,
-            ..
-        });
-        let saved_with_hyp = facts.len;
-        for di in 0..dom_count { facts.push(dom_buf[di]); }
-        let back_ok = bindingPreservesCarryBound(units, m, definitions, carry.backedge, carry.iteration, is_strict, limit_node, effective_owner, facts, 0);
-        facts.resize(saved_with_hyp, Fact {0, 0, ..});
-        if !back_ok {
-            facts.resize(saved, Fact {0, 0, ..});
-            continue;
-        }
-        var breaks_ok = true;
-        for node, idx in m.nodes {
-            if node.tag != squid_check_core::Tag.break_ || node.a != loop_id { continue; }
-            let is_cont = node.op == squid_check_core::Op.continue_;
-            if !is_cont && !for_outgoing { continue; }
-            let vals = m.breakValues(idx as u32);
-            if ordinal >= vals.len { breaks_ok = false; break; }
-            let vb = local(m, vals[ordinal]);
-            if !bindingPreservesCarryBound(units, m, definitions, vb, carry.iteration, is_strict, limit_node, effective_owner, facts, 0) {
-                breaks_ok = false;
-                break;
+        var found, is_strict, limit_node, limit_owner = findForeverCarryCandidate(units, m, definitions, carry.incoming, facts[..]);
+        // Base-case fallback: if `carry.incoming` is constant 0 (`0 <= big` always holds for u32),
+        // propose `big` from dominating loop guards like `while big - i >= 16:` or `while i <= big - c:`,
+        // or from a `range` loop's upper bound `loop_.end` (strict `< loop_.end` when `loop_.end >= 1`).
+        if !found && carry.incoming != 0 && m.binding(carry.incoming).ty == squid_check_types::u32_type {
+            let inc_def = if carry.incoming < definitions.len { definitions[carry.incoming] } else { 0 };
+            let c0, k0 = sameConstU32(m, definitions, inc_def);
+            if k0 && c0 == 0 {
+                for di in 0..dom_count {
+                    let df = dom_buf[di];
+                    if df.comparison == squid_check_core::Op.none { continue; }
+                    var cand_big: u32 = 0;
+                    if (df.comparison == squid_check_core::Op.less || df.comparison == squid_check_core::Op.less_equal) &&
+                        local(m, df.left) == carry.iteration {
+                        let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.right, facts[..]);
+                        cand_big = if ok_s { big_s } else { df.right };
+                    } else if (df.comparison == squid_check_core::Op.greater || df.comparison == squid_check_core::Op.greater_equal) &&
+                        local(m, df.right) == carry.iteration {
+                        let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.left, facts[..]);
+                        cand_big = if ok_s { big_s } else { df.left };
+                    } else {
+                        var diff_n: u32 = 0;
+                        if df.comparison == squid_check_core::Op.greater_equal || df.comparison == squid_check_core::Op.greater {
+                            diff_n = df.left;
+                        } else if df.comparison == squid_check_core::Op.less_equal || df.comparison == squid_check_core::Op.less {
+                            diff_n = df.right;
+                        }
+                        if diff_n != 0 {
+                            let dsrc = origin(m, definitions, diff_n);
+                            if dsrc != 0 {
+                                let dn = m.node(dsrc);
+                                if dn.ty == squid_check_types::u32_type &&
+                                    (dn.tag == squid_check_core::Tag.scalar || dn.tag == squid_check_core::Tag.associated) &&
+                                    scalarOperator(units, m, dn) == squid_check_core::Op.sub &&
+                                    local(m, dn.b) == carry.iteration {
+                                    cand_big = dn.a;
+                                }
+                            }
+                        }
+                    }
+                    if cand_big != 0 {
+                        found = true;
+                        is_strict = false;
+                        limit_node = cand_big;
+                        limit_owner = lengthOwner(units, m, origin(m, definitions, cand_big));
+                        break;
+                    }
+                }
+                if !found && loop_.kind == squid_check_core::LoopKind.range && loop_.end != 0 {
+                    var eb: i64 = 32;
+                    let r_end = numberRange(units, m, definitions, loop_.end, facts[..], [], eb);
+                    found = true;
+                    is_strict = r_end.lo >= 1;
+                    limit_node = loop_.end;
+                    limit_owner = lengthOwner(units, m, origin(m, definitions, loop_.end));
+                }
             }
         }
-        facts.resize(saved, Fact {0, 0, ..});
-        if !breaks_ok { continue; }
-        let target_binding = if for_outgoing { carry.outgoing } else { carry.iteration };
-        let fact_owner = if for_outgoing { limit_owner } else { effective_owner };
-        out[count] = Fact {
-            owner: fact_owner,
-            index: target_binding,
-            upper_only: !is_strict,
-            loop_end: limit_node,
-            ..
-        };
-        count++;
+        var emitted_sym = false;
+        var emitted_strict = false;
+        if found {
+            var effective_owner = limit_owner;
+            if effective_owner != 0 {
+                effective_owner = loopOwner(m, definitions, loop_id, effective_owner);
+            }
+            let saved = facts.len;
+            facts.push(Fact {
+                owner: effective_owner,
+                index: carry.iteration,
+                upper_only: !is_strict,
+                loop_end: limit_node,
+                ..
+            });
+            let saved_with_hyp = facts.len;
+            for di in 0..dom_count { facts.push(dom_buf[di]); }
+            let back_ok = bindingPreservesCarryBound(units, m, definitions, carry.backedge, carry.iteration, is_strict, limit_node, effective_owner, facts, 0);
+            facts.resize(saved_with_hyp, Fact {0, 0, ..});
+            if back_ok {
+                var breaks_ok = true;
+                for node, idx in m.nodes {
+                    if node.tag != squid_check_core::Tag.break_ || node.a != loop_id { continue; }
+                    let is_cont = node.op == squid_check_core::Op.continue_;
+                    if !is_cont && !for_outgoing { continue; }
+                    let vals = m.breakValues(idx as u32);
+                    if ordinal >= vals.len { breaks_ok = false; break; }
+                    let vb = local(m, vals[ordinal]);
+                    if !bindingPreservesCarryBound(units, m, definitions, vb, carry.iteration, is_strict, limit_node, effective_owner, facts, 0) {
+                        breaks_ok = false;
+                        break;
+                    }
+                }
+                if breaks_ok {
+                    let target_binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+                    let fact_owner = if for_outgoing { limit_owner } else { effective_owner };
+                    out[count] = Fact {
+                        owner: fact_owner,
+                        index: target_binding,
+                        upper_only: !is_strict,
+                        loop_end: limit_node,
+                        ..
+                    };
+                    count++;
+                    emitted_sym = true;
+                    emitted_strict = is_strict;
+                }
+            }
+            facts.resize(saved, Fact {0, 0, ..});
+        }
+        // Inductive constant upper-bound inference for mutable u32 loop carries
+        // across all loop kinds, branch merges, and nested loops
+        // (e.g., `if nb < 32: nb := nb + 1`, `if score > best: best_w := w`).
+        if (!emitted_sym || !emitted_strict) && count < out.len && carry.incoming != 0 && m.binding(carry.incoming).ty == squid_check_types::u32_type {
+            var cb1: i64 = 64;
+            let r_inc = bindingRangeImpl(units, m, definitions, carry.incoming, squid_check_types::u32_type, facts[..], ArgumentRanges {}, cb1);
+            if r_inc.hi < 0xffffffff {
+                var self_bs: u32[8] = [0; 8];
+                self_bs[0] = carry.iteration;
+                var self_len: i64 = 1;
+                let saved_c = facts.len;
+                for di in 0..dom_count { facts.push(dom_buf[di]); }
+                let h_back, ok_back = proposeCarryConstHi(units, m, definitions, carry.backedge, self_bs, self_len, facts, 0);
+                facts.resize(saved_c, Fact {0, 0, ..});
+                var ok_prop = ok_back;
+                var cand_hi = if h_back > r_inc.hi { h_back } else { r_inc.hi };
+                if ok_prop {
+                    for node, idx in m.nodes {
+                        if node.tag != squid_check_core::Tag.break_ || node.a != loop_id { continue; }
+                        if node.op != squid_check_core::Op.continue_ { continue; }
+                        let vals = m.breakValues(idx as u32);
+                        if ordinal >= vals.len { ok_prop = false; break; }
+                        let vb = local(m, vals[ordinal]);
+                        if vb != 0 {
+                            let hc, okc = proposeCarryConstHi(units, m, definitions, vb, self_bs, self_len, facts, 0);
+                            if !okc { ok_prop = false; break; }
+                            if hc > cand_hi { cand_hi = hc; }
+                        } else {
+                            var cb_c: i64 = 48;
+                            let rc = numberRange(units, m, definitions, vals[ordinal], facts[..], [], cb_c);
+                            if rc.hi >= 0xffffffff { ok_prop = false; break; }
+                            if rc.hi > cand_hi { cand_hi = rc.hi; }
+                        }
+                    }
+                }
+                if ok_prop && cand_hi < 0xffffffff {
+                    let saved_h = facts.len;
+                    facts.push(Fact { owner: 0, index: carry.iteration, const_hi: cand_hi, .. });
+                    var assumed_bs: u32[8] = [0; 8];
+                    assumed_bs[0] = carry.iteration;
+                    var assumed_len: i64 = 1;
+                    let saved_dom = facts.len;
+                    for di in 0..dom_count { facts.push(dom_buf[di]); }
+                    let back_c_ok = bindingAtMostConst(units, m, definitions, carry.backedge, cand_hi, assumed_bs, assumed_len, facts, 0);
+                    facts.resize(saved_dom, Fact {0, 0, ..});
+                    var final_hi = cand_hi;
+                    var breaks_c_ok = back_c_ok;
+                    if breaks_c_ok {
+                        for node, idx in m.nodes {
+                            if node.tag != squid_check_core::Tag.break_ || node.a != loop_id { continue; }
+                            let is_cont = node.op == squid_check_core::Op.continue_;
+                            if !is_cont && !for_outgoing { continue; }
+                            let vals = m.breakValues(idx as u32);
+                            if ordinal >= vals.len { breaks_c_ok = false; break; }
+                            let vb = local(m, vals[ordinal]);
+                            if is_cont {
+                                if vb != 0 {
+                                    if !bindingAtMostConst(units, m, definitions, vb, cand_hi, assumed_bs, assumed_len, facts, 0) {
+                                        breaks_c_ok = false;
+                                        break;
+                                    }
+                                } else {
+                                    var cb3: i64 = 64;
+                                    let r_v = numberRange(units, m, definitions, vals[ordinal], facts[..], [], cb3);
+                                    if r_v.hi > cand_hi { breaks_c_ok = false; break; }
+                                }
+                            } else {
+                                if vb != 0 && bindingAtMostConst(units, m, definitions, vb, final_hi, assumed_bs, assumed_len, facts, 0) {
+                                    continue;
+                                }
+                                var cb3: i64 = 64;
+                                let r_v = numberRange(units, m, definitions, vals[ordinal], facts[..], [], cb3);
+                                if r_v.hi >= 0xffffffff { breaks_c_ok = false; break; }
+                                if r_v.hi > final_hi { final_hi = r_v.hi; }
+                            }
+                        }
+                    }
+                    facts.resize(saved_h, Fact {0, 0, ..});
+                    if breaks_c_ok && final_hi < 0xffffffff {
+                        let target_binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+                        out[count] = Fact { owner: 0, index: target_binding, const_hi: final_hi, .. };
+                        count++;
+                    }
+                }
+            }
+        }
     }
+    facts.resize(saved_entry, Fact {0, 0, ..});
 }
 
-recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&, definitions: const u32[:], pat_id: u32, val_id: u32, out: Fact[:], count: i64&) {
+recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&, definitions: const u32[:], pat_id: u32, val_id: u32, facts: const Fact[:], out: Fact[:], count: i64&) {
     if pat_id == 0 || val_id == 0 || count >= out.len { return; }
     let pat = m.pattern(pat_id);
+    if pat.tag == squid_check_core::PatternTag.bind && m.binding(pat.a).ty == squid_check_types::u32_type {
+        var b: i64 = 48;
+        let r = numberRange(units, m, definitions, val_id, facts, [], b);
+        if r.hi < 0xffffffff {
+            out[count] = Fact { owner: 0, index: pat.a, const_hi: r.hi, .. };
+            count++;
+        }
+        return;
+    }
     if pat.tag == squid_check_core::PatternTag.product {
         let pchildren = m.patternChildren(pat_id);
         let vn = m.node(origin(m, definitions, val_id));
@@ -3360,7 +4562,22 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
             let vchildren = m.children(origin(m, definitions, val_id));
             if pchildren.len == vchildren.len {
                 for pi in 0..pchildren.len {
-                    collectPatternLengthFacts(units, m, definitions, pchildren[pi], vchildren[pi], out, count);
+                    collectPatternLengthFacts(units, m, definitions, pchildren[pi], vchildren[pi], facts, out, count);
+                }
+            }
+            return;
+        }
+        if pchildren.len == 4 && isU32x4Type(m.types, pat.ty) {
+            var vb: i64 = 64;
+            let hi = simdU32x4LaneHi(units, m, definitions, val_id, facts, vb);
+            if hi < 0xffffffff {
+                for pc in pchildren {
+                    if count >= out.len { break; }
+                    let cp = m.pattern(pc);
+                    if cp.tag == squid_check_core::PatternTag.bind {
+                        out[count] = Fact { owner: 0, index: cp.a, const_hi: hi, .. };
+                        count++;
+                    }
                 }
             }
         }
@@ -3400,10 +4617,10 @@ recursive fn visitSuite(units: const Module[:], graph: const Graph&, definitions
         let failure = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, id), facts, depth+1);
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
-        if n.tag == squid_check_core::Tag.loop_ && m.loopInfo(id).kind == squid_check_core::LoopKind.forever {
-            var out_added: Fact[16] = [Fact {0, 0, ..}; 16];
+        if n.tag == squid_check_core::Tag.loop_ {
+            var out_added: Fact[32] = [Fact {0, 0, ..}; 32];
             var out_count: i64 = 0;
-            collectForeverLoopFacts(units, m, definitions, id, facts, true, out_added[..], out_count);
+            collectLoopCarryFacts(units, m, definitions, id, facts, true, out_added[..], out_count);
             if out_count != 0 {
                 let saved = facts.len;
                 for oi in 0..out_count { facts.push(out_added[oi]); }
@@ -3421,10 +4638,10 @@ recursive fn visitSuite(units: const Module[:], graph: const Graph&, definitions
             }
             continue;
         }
-        if n.tag == squid_check_core::Tag.pattern_bind && leavesSuite(m, n.c) {
+        if n.tag == squid_check_core::Tag.pattern_bind && (n.c == 0 || leavesSuite(m, n.c)) {
             var p_added: Fact[16] = [Fact {0, 0, ..}; 16];
             var p_count: i64 = 0;
-            collectPatternLengthFacts(units, m, definitions, n.a, n.b, p_added[..], p_count);
+            collectPatternLengthFacts(units, m, definitions, n.a, n.b, facts[..], p_added[..], p_count);
             if p_count != 0 {
                 for ai in 0..p_count { facts.push(p_added[ai]); }
                 let res = visitSuite(units, graph, definitions, statements[ordinal+1..], facts, depth+1);
@@ -3511,6 +4728,7 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                 if tbody && tbody.is_function {
                     let params = defining.bodyParameters(tbody);
                     if params.len == ci.arguments.len {
+                        var marked = false;
                         let inner = squid_direct_function::scratchReturned(defining, tbody.root);
                         if inner != 0 && defining.node(inner).tag == squid_check_core::Tag.array_op {
                             let lc = simdOpLaneCount(defining.arrayOperation(inner));
@@ -3527,7 +4745,28 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                                     }
                                     if arr_arg != 0 && idx_arg != 0 && provenSimdChunk(units, m, definitions, arr_arg, idx_arg, lc, facts[..]) {
                                         squid_direct_proven::markProven(m.unit, id);
+                                        marked = true;
                                     }
+                                }
+                            }
+                        }
+                        if !marked {
+                            var reqs: InlineAccessReq[16] = [InlineAccessReq {}; 16];
+                            var req_len: i64 = 0;
+                            var cbud: i64 = 512;
+                            var lbs: u32[16] = [0; 16];
+                            var lvs: u32[16] = [0; 16];
+                            var llen: i64 = 0;
+                            if collectInlineAccessReqs(units, defining, params, tbody.root, reqs, req_len, cbud, 0, lbs, lvs, llen) && req_len > 0 {
+                                var all_ok = true;
+                                for ri in 0..req_len {
+                                    if !verifyInlineAccessReq(units, m, definitions, ci, reqs[ri], facts[..]) {
+                                        all_ok = false;
+                                        break;
+                                    }
+                                }
+                                if all_ok {
+                                    squid_direct_proven::markProven(m.unit, id);
                                 }
                             }
                         }
@@ -3676,7 +4915,7 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                     let pats = m.rowPatterns(rows[0]);
                     if pats.len == inputs.len {
                         for pi in 0..pats.len {
-                            collectPatternLengthFacts(units, m, definitions, pats[pi], inputs[pi], added[..], count);
+                            collectPatternLengthFacts(units, m, definitions, pats[pi], inputs[pi], facts[..], added[..], count);
                         }
                     }
                 }
@@ -3762,48 +5001,32 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
         }
         if n.tag == squid_check_core::Tag.loop_ {
             let loop_ = m.loopInfo(id);
-            if loop_.kind == squid_check_core::LoopKind.range && loop_.pattern != 0 {
-                let receiver = lengthOwner(units, m, origin(m, definitions, loop_.end));
-                let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, id, receiver) };
-                let end = local(m, loop_.end);
-                let pattern = m.pattern(loop_.pattern);
-                if pattern.tag == squid_check_core::PatternTag.bind {
-                    for limit in [loop_.first, loop_.end] {
-                        let failed = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, limit), facts, depth + 1);
-                        if failed.node != 0 { return failed; }
-                    }
-                    let saved = facts.len;
-                    facts.push(Fact {owner: owner, index: pattern.a, range_end: end, loop_first: loop_.first, loop_end: loop_.end, ..});
-                    let mx, my, is_min = matchMinExpr(units, m, definitions, loop_.end);
-                    if is_min {
-                        let rx = lengthOwner(units, m, origin(m, definitions, mx));
-                        if rx != 0 {
-                            let ox = loopOwner(m, definitions, id, rx);
-                            if ox != 0 { facts.push(Fact {owner: ox, index: pattern.a, range_end: local(m, mx), loop_first: loop_.first, loop_end: mx, ..}); }
-                        }
-                        let ry = lengthOwner(units, m, origin(m, definitions, my));
-                        if ry != 0 {
-                            let oy = loopOwner(m, definitions, id, ry);
-                            if oy != 0 { facts.push(Fact {owner: oy, index: pattern.a, range_end: local(m, my), loop_first: loop_.first, loop_end: my, ..}); }
-                        }
-                    }
-                    let res = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, loop_.body), facts, depth + 1);
-                    facts.resize(saved, Fact {0, 0, ..});
-                    return res;
+            for limit in [loop_.first, loop_.end] {
+                if limit != 0 {
+                    let failed = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, limit), facts, depth + 1);
+                    if failed.node != 0 { return failed; }
                 }
             }
-            if loop_.kind == squid_check_core::LoopKind.forever {
-                var added: Fact[16] = [Fact {0, 0, ..}; 16];
-                var count: i64 = 0;
-                collectForeverLoopFacts(units, m, definitions, id, facts, false, added[..], count);
-                if count != 0 {
-                    let saved = facts.len;
-                    for ai in 0..count { facts.push(added[ai]); }
-                    let res = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, loop_.body), facts, depth + 1);
-                    facts.resize(saved, Fact {0, 0, ..});
-                    return res;
-                }
+            let saved = facts.len;
+            if loop_.kind == squid_check_core::LoopKind.range {
+                pushRangeLoopFacts(units, m, definitions, id, facts);
             }
+            var added: Fact[32] = [Fact {0, 0, ..}; 32];
+            var count: i64 = 0;
+            collectLoopCarryFacts(units, m, definitions, id, facts, false, added[..], count);
+            for ai in 0..count { facts.push(added[ai]); }
+            let res = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, loop_.body), facts, depth + 1);
+            if res.node != 0 {
+                facts.resize(saved, Fact {0, 0, ..});
+                return res;
+            }
+            if loop_.pattern != 0 {
+                let pres = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.pattern, loop_.pattern), facts, depth + 1);
+                facts.resize(saved, Fact {0, 0, ..});
+                return pres;
+            }
+            facts.resize(saved, Fact {0, 0, ..});
+            return Failure {..};
         }
     }
 

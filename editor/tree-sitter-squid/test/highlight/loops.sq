@@ -13,3 +13,42 @@ io const main = func host => return do:
 //    ^ keyword.control.repeat
     break ever
 //         ^ variable
+  while ever < 5:
+//^ keyword.control.repeat
+//      ^ variable
+    continue
+//  ^ keyword.control.repeat
+  for[outer] i in 0..<5:
+//^ keyword.control.repeat
+//    ^^^^^ label
+//           ^ variable
+//                 ^^^ operator
+    while[scan] i < 5:
+//  ^ keyword.control.repeat
+//        ^^^^ label
+      if i == 0: continue[scan]
+//    ^ keyword.control.conditional
+//               ^ keyword.control.repeat
+//                        ^^^^ label
+      else i == 1: break[outer]
+//    ^ keyword.control.conditional
+//                 ^ keyword.control.return
+//                       ^^^^^ label
+      else: return[do] 0
+//    ^ keyword.control.conditional
+//          ^ keyword.control.return
+//                 ^^ keyword.control
+  for[spin] ever:
+//^ keyword.control.repeat
+//    ^^^^ label
+//          ^^^^ keyword.control.repeat
+    break[spin]
+//  ^ keyword.control.return
+//        ^^^^ label
+  for [a, b] in pairs:
+//^ keyword.control.repeat
+//     ^ variable
+//        ^ variable
+    return[main] 1
+//  ^ keyword.control.return
+//         ^^^^ function

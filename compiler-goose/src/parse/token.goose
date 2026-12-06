@@ -84,6 +84,7 @@ let byte_string: Tag = 78;
 let kw_par_spark: Tag = 79;
 let kw_par_reduce: Tag = 80;
 let template_string: Tag = 81;
+let kw_while: Tag = 82;
 
 struct Token { tag: Tag, start: u32, end: u32 }
 fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.start..value.end]; }
@@ -128,6 +129,7 @@ fn keyword(value: const u8[:]) -> Tag {
             if value=="break" { return kw_break; }
             if value=="const" { return kw_const; }
             if value=="false" { return kw_false; }
+            if value=="while" { return kw_while; }
         },
         6 => {
             if value=="effect" { return kw_effect; }

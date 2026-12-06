@@ -34,7 +34,7 @@
 (implementation_header (pub_modifier) @keyword.storage.modifier)
 ["rec" "own"] @keyword.storage.modifier
 ["if" "then" "else" "case" "of"] @keyword.control.conditional
-["for" "in" "continue"] @keyword.control.repeat
+["for" "while" "in" "continue"] @keyword.control.repeat
 (ever_loop "ever" @keyword.control.repeat)
 ["return" "break" "yield"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
@@ -47,6 +47,10 @@
 (type_identifier) @type
 (type_parameter) @type.parameter
 (identifier) @variable
+(labeled_for label: (identifier) @label)
+(labeled_while label: (identifier) @label)
+(labeled_jump label: (identifier) @label)
+(named_return_target target: (return_do_target) @keyword.control)
 (named_return_target target: (identifier) @function)
 ((intrinsic) @keyword.control.return (#eq? @keyword.control.return "@panic"))
 (binding_annotation (identifier) @keyword.control
@@ -108,6 +112,7 @@
 (constructor_marker) @punctuation.special
 (packed_marker) @punctuation.special
 (seq_marker) @punctuation.special
+(view_marker) @punctuation.special
 (staging_marker) @keyword.directive
 (constructor_reference qualifier: (_) @namespace)
 (constructor_reference name: (type_identifier) @constructor)

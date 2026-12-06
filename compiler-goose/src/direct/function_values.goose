@@ -265,7 +265,7 @@ fn scalarF64(g: Generator&, f: const Fn&, operation: Op, id: u32, canonicalize: 
     if canonicalize && (isCanonicalF32Op(operation) || operation == squid_check_core::Op.min || operation == squid_check_core::Op.max) { canonicalizeF64Stack(g, f); }
     return squid_direct_types::Error.none;
 }
-fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32) -> Error {
+fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32, elide_narrow: bool = false) -> Error {
     if input == output { return squid_direct_types::Error.none; }
     let src = tagOf(g, input);
     let dst = tagOf(g, output);
@@ -328,7 +328,7 @@ fn convertScalar(g: Generator&, f: const Fn&, input: Ty, output: Ty, id: u32) ->
     } else {
         if src_wide && !dst_wide { op(g, OP_i32_wrap_i64); }
         if !src_wide && dst_wide { op(g, if src_signed { OP_i64_extend_i32_s } else { OP_i64_extend_i32_u }); }
-        normalizeNarrow(g, dst);
+        if !elide_narrow { normalizeNarrow(g, dst); }
     }
     return squid_direct_types::Error.none;
 }
@@ -866,7 +866,7 @@ fn recordFoldedU64(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left:
     if la_c && ra_c { recordConstU64(f, out_local, 0, 0xffffffff, 0); }
 }
 
-recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, stack_result: bool = false) -> Val, Error {
+recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, stack_result: bool = false, elide_narrow: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     // Peephole-elide NaN canonicalization on direct F32/F64 operands ONLY when this
@@ -1046,6 +1046,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                 recordConstU64(f, w(g, left, 0), (clo as u64) | ((chi as u64) << 32));
             }
         }
+        recordDomainMask(g, f, left);
         return Val { ty: result, start: left.start, len: left.len }, squid_direct_types::Error.none;
     }
     if has_right && lcar == squid_direct_types::u32_ &&
@@ -1111,7 +1112,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     pushScalarOperand(g, f, n.a, left);
     if has_right { pushScalarOperand(g, f, n.b, right); }
-    let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result);
+    let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result, elide_narrow);
     if emitted != squid_direct_types::Error.none { return neverVal(), emitted; }
     if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
     let popped, perr = pop(g, f, result, id);
@@ -1122,6 +1123,22 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         else if left.len == 1 {
             if isAnyConstU32(f, w(g, left, 0)) { recordConstU64(f, w(g, popped, 0), 0, 0xffffffff, 0); }
             recordExtU32U64(f, w(g, popped, 0), w(g, left, 0));
+        }
+    } else if !has_right && machine == squid_check_core::Op.numeric_convert && rcar == squid_direct_types::u32_ && popped.len == 1 {
+        let ploc = w(g, popped, 0);
+        let dok, _, dhi, dsig = g.types.domainBounds32(left.ty);
+        if dok && !dsig {
+            recordCheckedMask(f, ploc, 0xffffffff, dhi, true);
+        } else if lcar == squid_direct_types::u8_ {
+            recordCheckedMask(f, ploc, 0xffffffff, 255, true);
+        } else if lcar == squid_direct_types::u16_ {
+            recordCheckedMask(f, ploc, 0xffffffff, 65535, true);
+        } else if lcar == squid_direct_types::u32_ && left.len == 1 {
+            let cm = findCheckedMask(f, w(g, left, 0));
+            if cm >= 0 {
+                let me = f.checked_masks[cm];
+                recordCheckedMask(f, ploc, me.max_local, me.max_const, me.has_const);
+            }
         }
     } else if has_right && rcar == squid_direct_types::u64_ && lcar == squid_direct_types::u64_ {
         recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
@@ -1406,9 +1423,15 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         i8x16_avgr_u => { return SIMD_i8x16_avgr_u; },
         i8x16_bitmask => { return SIMD_i8x16_bitmask; },
         i8x16_narrow_u => { return SIMD_i8x16_narrow_i16x8_u; },
+        i8x16_shl => { return SIMD_i8x16_shl; },
+        i8x16_shr_u => { return SIMD_i8x16_shr_u; },
+        i8x16_shr_s => { return SIMD_i8x16_shr_s; },
+        i8x16_all_true => { return SIMD_i8x16_all_true; },
         i16x8_extend_low_u => { return SIMD_i16x8_extend_low_i8x16_u; },
         i16x8_extend_high_u => { return SIMD_i16x8_extend_high_i8x16_u; },
         i16x8_extadd_pairwise_u => { return SIMD_i16x8_extadd_pairwise_i8x16_u; },
+        i32x4_extadd_pairwise_i16x8_u => { return SIMD_i32x4_extadd_pairwise_i16x8_u; },
+        i32x4_dot_i16x8_s => { return SIMD_i32x4_dot_i16x8_s; },
         i16x8_add => { return SIMD_i16x8_add; },
         i16x8_sub => { return SIMD_i16x8_sub; },
         i16x8_mul => { return SIMD_i16x8_mul; },
@@ -1417,6 +1440,14 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         i16x8_shr_s => { return SIMD_i16x8_shr_s; },
         i16x8_min_u => { return SIMD_i16x8_min_u; },
         i16x8_max_u => { return SIMD_i16x8_max_u; },
+        i16x8_eq => { return SIMD_i16x8_eq; },
+        i16x8_ne => { return SIMD_i16x8_ne; },
+        i16x8_lt_u => { return SIMD_i16x8_lt_u; },
+        i16x8_gt_u => { return SIMD_i16x8_gt_u; },
+        i16x8_le_u => { return SIMD_i16x8_le_u; },
+        i16x8_ge_u => { return SIMD_i16x8_ge_u; },
+        i16x8_bitmask => { return SIMD_i16x8_bitmask; },
+        i16x8_all_true => { return SIMD_i16x8_all_true; },
         _ => { return 0; },
     }
 }
@@ -1451,6 +1482,7 @@ fn laneOpcode(op_: Op, float: bool) -> u32 {
         shift_right_signed => { return SIMD_i32x4_shr_s; },
         any_true => { return SIMD_v128_any_true; },
         all_true => { return SIMD_i32x4_all_true; },
+        i32x4_bitmask => { return SIMD_i32x4_bitmask; },
         convert_u32_f32 => { return SIMD_f32x4_convert_i32x4_u; },
         convert_i32_f32 => { return SIMD_f32x4_convert_i32x4_s; },
         convert_f32_u32 => { return SIMD_i32x4_trunc_sat_f32x4_u; },
@@ -1460,7 +1492,7 @@ fn laneOpcode(op_: Op, float: bool) -> u32 {
 }
 fn laneSelectorOperand(op_: Op, left: u32, right: u32) -> u32 {
     match op_ {
-        broadcast => { return right; },
+        broadcast, i8x16_extract_lane_u, i16x8_extract_lane_u => { return right; },
         shuffle, swizzle, i8x16_shuffle => { return left; },
         _ => { return 0; },
     }
@@ -1487,6 +1519,19 @@ fn literalU64LaneSelector(m: const Module&, selectors: u32, lane: i64) -> ConstU
     return ConstU64 { value: (literal.a as u64) | ((literal.b as u64) << 32), unit: m.unit, node: source }, true;
 }
 fn wideLaneByteShuffle(g: Generator&, f: Fn&, selectors: Val, candidates: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
+    if isShadowVal(g, selectors) {
+        let sh = g.s.v128_shadows[shadowIndex(w(g, selectors, 0))];
+        if sh.has_const {
+            let first = ensureV128(g, f, Val { candidates.ty, candidates.start, 2 });
+            let second = ensureV128(g, f, Val { candidates.ty, candidates.start + 2, 2 });
+            lget(g, first);
+            lget(g, second);
+            simdOp(g, SIMD_i8x16_shuffle);
+            for b in 0..8 { op(g, ((sh.const_lo >> ((b as u32) * 8)) & 31) as u8); }
+            for b in 0..8 { op(g, ((sh.const_hi >> ((b as u32) * 8)) & 31) as u8); }
+            return popV128(g, f, result_ty), squid_direct_types::Error.none;
+        }
+    }
     var words: u64[2] = [0; 2];
     var facts: ConstU64[2] = [ConstU64 {}; 2];
     var constant = true;
@@ -1613,6 +1658,37 @@ fn lanePermutation(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result
     return result, squid_direct_types::Error.none;
 }
 
+fn wideLaneExtract(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
+    let is_u8 = op_ == squid_check_core::Op.i8x16_extract_lane_u;
+    let limit: u32 = if is_u8 { 16 } else { 8 };
+    let vloc = ensureV128(g, f, left);
+    var fact, known = literalLaneSelector(g.units[f.unit - 1], selector_node, true, 0);
+    if !known { fact, known = constU32(f, w(g, right, 0)); }
+    if known {
+        useConstU32(fact);
+        let lane = fact.value & (limit - 1);
+        lget(g, vloc);
+        simdLaneOp(g, if is_u8 { SIMD_i8x16_extract_lane_u } else { SIMD_i16x8_extract_lane_u }, lane as u8);
+        return pop(g, f, result_ty, id);
+    }
+    let idx = w(g, right, 0);
+    let half_lanes: u32 = if is_u8 { 8 } else { 4 };
+    let bit_shift: u32 = if is_u8 { 3 } else { 4 };
+    let byte_mask: u32 = if is_u8 { 0xff } else { 0xffff };
+    lget(g, vloc); simdLaneOp(g, SIMD_i64x2_extract_lane, 1);
+    lget(g, vloc); simdLaneOp(g, SIMD_i64x2_extract_lane, 0);
+    lget(g, idx); i32Const(g, limit - 1); op(g, OP_i32_and);
+    i32Const(g, half_lanes); op(g, OP_i32_ge_u);
+    op(g, OP_select);
+    lget(g, idx); i32Const(g, half_lanes - 1); op(g, OP_i32_and);
+    i32Const(g, bit_shift); op(g, OP_i32_shl);
+    op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_shr_u);
+    op(g, OP_i32_wrap_i64);
+    i32Const(g, byte_mask); op(g, OP_i32_and);
+    return pop(g, f, result_ty, id);
+}
+
 fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, id: u32, elide_nan: bool, selector_node: u32) -> Val, Error {
     if left.len == 2 {
         if op_ == squid_check_core::Op.shuffle && right.len == 4 {
@@ -1620,6 +1696,9 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         }
         if op_ == squid_check_core::Op.i8x16_shuffle && right.len == 4 {
             return wideLaneByteShuffle(g, f, left, right, result_ty, id, selector_node);
+        }
+        if op_ == squid_check_core::Op.i8x16_extract_lane_u || op_ == squid_check_core::Op.i16x8_extract_lane_u {
+            return wideLaneExtract(g, f, op_, left, right, result_ty, id, selector_node);
         }
         let a = ensureV128(g, f, left);
         if op_ == squid_check_core::Op.bits || op_ == squid_check_core::Op.from_bits || op_ == squid_check_core::Op.v128_bitcast {
@@ -1663,7 +1742,9 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
             simdOp(g, opcode);
             if float_minmax { simdOp(g, SIMD_v128_bitselect); }
         }
-        if op_ == squid_check_core::Op.any_true || op_ == squid_check_core::Op.all_true || op_ == squid_check_core::Op.i8x16_bitmask {
+        if op_ == squid_check_core::Op.any_true || op_ == squid_check_core::Op.all_true ||
+            op_ == squid_check_core::Op.i8x16_all_true || op_ == squid_check_core::Op.i16x8_all_true ||
+            op_ == squid_check_core::Op.i8x16_bitmask || op_ == squid_check_core::Op.i16x8_bitmask {
             return pop(g, f, result_ty, id);
         }
         if !elide_nan && !f.defer_f32_nan && canonicalV128Producer(op_) && localType(g, f, w(g, left, 0)) == VT_f64 {
@@ -1722,7 +1803,7 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         // operands and ties between signed zeros. Keep the selected bits.
         if float_minmax { simdOp(g, SIMD_v128_bitselect); }
     }
-    if op_ == squid_check_core::Op.any_true || op_ == squid_check_core::Op.all_true {
+    if op_ == squid_check_core::Op.any_true || op_ == squid_check_core::Op.all_true || op_ == squid_check_core::Op.i32x4_bitmask {
         return pop(g, f, result_ty, id);
     }
     if !elide_nan && !f.defer_f32_nan && canonicalV128Producer(op_) && localType(g, f, w(g, left, 0)) == VT_f32 {
@@ -1734,7 +1815,7 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
 // F32/F64 arithmetic & rounding producers (+, -, *, /, sqrt, floor, ceil, trunc)
 // canonicalize NaN outputs unless `canonicalize` is false (peephole-elided into
 // a canonicalizing or NaN-payload-ignoring consumer).
-fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonicalize: bool = true, result: Ty = 0) -> Error {
+fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonicalize: bool = true, result: Ty = 0, elide_narrow: bool = false) -> Error {
     let m .= g.units[f.unit - 1];
     let tag = tagOf(g, operand);
     let float = tag == squid_direct_types::Tag.f32_;
@@ -1748,7 +1829,7 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         g.put(" node");
         return g.failClose();
     }
-    if op_ == squid_check_core::Op.numeric_convert { return convertScalar(g, f, operand, result, id); }
+    if op_ == squid_check_core::Op.numeric_convert { return convertScalar(g, f, operand, result, id, elide_narrow); }
     if op_ == squid_check_core::Op.trailing_zeros {
         if tag == squid_direct_types::Tag.u32_ {
             op(g, squid_direct_writer::OP_i32_ctz);
@@ -1857,14 +1938,14 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
                 i32Const(g, 0);
                 lget(g, value);
                 op(g, OP_i32_sub);
-                normalizeNarrow(g, tag);
+                if !elide_narrow { normalizeNarrow(g, tag); }
                 return squid_direct_types::Error.none;
             }
         },
         abs => {
             if float { code = OP_f32_abs; }
             else {
-                if signed { signedAbs(g, f, false); normalizeNarrow(g, tag); }
+                if signed { signedAbs(g, f, false); if !elide_narrow { normalizeNarrow(g, tag); } }
                 return squid_direct_types::Error.none;
             }
         },
@@ -1923,7 +2004,7 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         op(g, OP_end);
         lget(g, q);
     }
-    if (byte_ || sbyte_ || u16_t || i16_t) && (op_ == squid_check_core::Op.add || op_ == squid_check_core::Op.sub || op_ == squid_check_core::Op.mul || op_ == squid_check_core::Op.shift_left) { normalizeNarrow(g, tag); }
+    if !elide_narrow && (byte_ || sbyte_ || u16_t || i16_t) && (op_ == squid_check_core::Op.add || op_ == squid_check_core::Op.sub || op_ == squid_check_core::Op.mul || op_ == squid_check_core::Op.shift_left) { normalizeNarrow(g, tag); }
     if float && canonicalize && isCanonicalF32Op(op_) { canonicalizeF32Stack(g, f); }
     return squid_direct_types::Error.none;
 }

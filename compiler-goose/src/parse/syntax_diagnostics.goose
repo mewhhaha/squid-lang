@@ -76,6 +76,7 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::kw_for { return "'for'"; }
  if tag==squid_parse_token::kw_in { return "'in'"; }
  if tag==squid_parse_token::kw_ever { return "'ever'"; }
+ if tag==squid_parse_token::kw_while { return "'while'"; }
  if tag==squid_parse_token::kw_use { return "'use'"; }
  if tag==squid_parse_token::kw_return { return "'return'"; }
  if tag==squid_parse_token::kw_yield { return "'yield'"; }
