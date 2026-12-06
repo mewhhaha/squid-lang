@@ -133,6 +133,7 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::kw_spark {return "kw_spark";}
  if tag==squid_parse_token::char_literal {return "char_literal";}
  if tag==squid_parse_token::byte_string {return "byte_string";}
+ if tag==squid_parse_token::template_string {return "template_string";}
  abort("invalid source token ordinal");
 }
 fn causeName(cause:squid_parse_syntax_diagnostics::Cause)->const u8[:] {

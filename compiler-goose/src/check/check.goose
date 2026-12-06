@@ -2233,9 +2233,9 @@ recursive fn resolveTraitImplActive(self_:Engine&,contract:Identity,arguments:co
     var selected=squid_support::none<u32>();var lifted_storage=IdBuffer{..};var match_args=arguments;
     for ordinal in self_.implementation_order {
         let declaration=self_.implementations[ordinal];
-        let allowed,err=self_.associatedStep(source);if err!=squid_error::Error.none || !allowed {lifted_storage.deinit(equation_type_ids);return false,0,err;}
         if declaration.contract!=contract {continue;}
         if declaration.private && declaration.identity.unit!=self_.unit {continue;}
+        let allowed,err=self_.associatedStep(source);if err!=squid_error::Error.none || !allowed {lifted_storage.deinit(equation_type_ids);return false,0,err;}
         let matches,err=squid_check_trait_patterns::matches(self_.types,declaration,arguments);if err!=squid_error::Error.none {lifted_storage.deinit(equation_type_ids);return false,0,err;}
         if !matches {continue;}
         if selected.present {lifted_storage.deinit(equation_type_ids);let err=self_.diagnostic(Code.overlapping_implementation,source);return false,0,err;}
@@ -8496,8 +8496,8 @@ recursive fn conditionalExpression(self_:Engine&,id:u32)->u32,squid_error::Error
  if expected!=0 {if self_.tryDomainWiden(node.b,left,expected) {left=expected;}if self_.tryDomainWiden(node.c,right,expected) {right=expected;}}
  return self_.joinDomainTypes(node.b,left,node.c,right,id);
 }
-recursive fn blockExpression(self_:Engine&,id:u32)->u32,squid_error::Error {let node=self_.tree.node(id);var resolver_type:u32=0;if node.c!=0 {let value,err=self_.expression(node.c);if err!=squid_error::Error.none {return 0,err;}resolver_type=value;}if resolver_type!=0 {let root,err=self_.types.resolve(resolver_type,0);if err!=squid_error::Error.none {return 0,err;}let resolver=self_.types.node(root);if resolver.tag==squid_check_types::Tag.provider || resolver.tag==squid_check_types::Tag.state_provider {return self_.providerBlock(id,resolver_type);}}let scope=self_.env.len;let target=self_.return_target;let owner=self_.owner;let arm_block=self_.arm_block;let arm_return=self_.arm_nested_return;let result,error=blockExpressionBody(self_,id,node,resolver_type);self_.env.resize(scope);self_.return_target=target;self_.owner=owner;self_.arm_block=arm_block;self_.arm_nested_return=arm_return;return result,error;}
-recursive fn blockExpressionBody(self_:Engine&,id:u32,node:squid_parse_ast::Node,resolver_type:u32)->u32,squid_error::Error {let scope=self_.env.len;let first_binding=self_.bindings.len;let nested=self_.function_body!=id;var arm=squid_support::none<ArmCapture>();let capture=self_.arm_capture;if capture.present && capture.value.block_==id && resolver_type==0 {arm=capture;}if arm.present {self_.arm_block=id;self_.arm_nested_return=0;}let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}var result=fresh;if self_.expected_lambda_source==id && self_.contextualData(self_.expected_lambda_type) {result=self_.expected_lambda_type;}
+recursive fn blockExpression(self_:Engine&,id:u32)->u32,squid_error::Error {let node=self_.tree.node(id);let pending_before=self_.pending.len;var resolver_type:u32=0;if node.c!=0 {let value,err=self_.expression(node.c);if err!=squid_error::Error.none {return 0,err;}resolver_type=value;}if resolver_type!=0 {let root,err=self_.types.resolve(resolver_type,0);if err!=squid_error::Error.none {return 0,err;}let resolver=self_.types.node(root);if resolver.tag==squid_check_types::Tag.provider || resolver.tag==squid_check_types::Tag.state_provider {return self_.providerBlock(id,resolver_type);}}let scope=self_.env.len;let target=self_.return_target;let owner=self_.owner;let arm_block=self_.arm_block;let arm_return=self_.arm_nested_return;let result,error=blockExpressionBody(self_,id,node,resolver_type,pending_before);self_.env.resize(scope);self_.return_target=target;self_.owner=owner;self_.arm_block=arm_block;self_.arm_nested_return=arm_return;return result,error;}
+recursive fn blockExpressionBody(self_:Engine&,id:u32,node:squid_parse_ast::Node,resolver_type:u32,pending_before:i64)->u32,squid_error::Error {let scope=self_.env.len;let first_binding=self_.bindings.len;let nested=self_.function_body!=id;var arm=squid_support::none<ArmCapture>();let capture=self_.arm_capture;if capture.present && capture.value.block_==id && resolver_type==0 {arm=capture;}if arm.present {self_.arm_block=id;self_.arm_nested_return=0;}let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}var result=fresh;if self_.expected_lambda_source==id && self_.contextualData(self_.expected_lambda_type) {result=self_.expected_lambda_type;}
  self_.return_target=result;self_.owner=id;
  if resolver_type!=0 {
   let resolver=self_.types.node(self_.types.head(resolver_type,0));
@@ -8511,7 +8511,10 @@ recursive fn blockExpressionBody(self_:Engine&,id:u32,node:squid_parse_ast::Node
    let target=self_.resolved[header_source];
    // A named callable is already bound. Alias its binding to keep its scheme
    // intact and prevent shadowing inside the do block from changing the adapter.
+   // Discard any phantom obligations created when peeking the header expression
+   // since each `use` site instantiates the aliased scheme fresh.
    if target!=0 && (header.tag==squid_parse_ast::tag_name || header.tag==squid_parse_ast::tag_field_access) {
+    self_.pending.resize(pending_before);
     let name=self_.tree.node(self_.tree.binding(binding).pattern).a;
     self_.env.push(Entry{name,target, ..});
    } else {

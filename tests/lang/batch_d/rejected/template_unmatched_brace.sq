@@ -1,0 +1,3 @@
+// rejects: syntax_error
+func bad (): String => $"hello }"
+io main (): U32 => (bad ()).length

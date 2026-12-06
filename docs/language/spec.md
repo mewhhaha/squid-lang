@@ -135,6 +135,14 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
   `#[Char]` selects ASCII characters and rejects non-ASCII input. A string
   literal also adopts an expected literal string domain (`"red" | "green"`).
   Byte-string literals (`b"..."`) produce `#[U8]` and allow arbitrary bytes.
+- Template strings (`$"..."`, with no whitespace between `$` and `"`) support
+  symmetric interpolation in expressions (`$"hello {name}, sum = {a + b}"`) and
+  pattern matching in `case`, `if let`, `else let`, and `let ... else:`
+  (`$"{left}->{right}"`). Double braces (`{{`, `}}`) denote literal braces.
+  Interpolated expressions format values via `Display` (from `std/fmt` /
+  `std/string_pattern`), defaulting to `String` and adapting contextually to
+  `Text` (`#[U32]`) or `#[U8]`. Space-separated `f $ "x"` and `return $ "x"`
+  remain ordinary `$` application/forwarding.
 - `true` / `false` have type `Bool`; `()` has type `Unit`.
 
 ### 3.5 Punctuation Table
@@ -680,12 +688,14 @@ RegionExpr = "region" ":" Suite
 
 - `case` must be exhaustive; guards do not contribute to coverage. Value `case`
   arms must be expressions of the same type; statement `case` arms may be suites.
-- In a single-input `String` case, an arm can use a template pattern such as
-  `s"*{operand}"` or `s"{left}->{right}"`. The pattern matches the whole
-  string, and each capture binds a `String`. Literal separators between
+- In a single-input `case` arm, `if let`, `else let`, or `let ... else:`, a
+  template pattern such as `$"*{operand}"` or `$"{left}->{right}"` matches the
+  whole value across `String`, `StringView`, `Text` (`#[U32]`), `&[U32]`,
+  `&[U8]`, and `#[U8]`. Each capture binds a slice of the matching type (zero-copy
+  views for `StringView`, `&[U32]`, and `&[U8]`). Literal separators between
   captures match at their first occurrence. Captures may be empty. Write
-  `{{` or `}}` to match a literal brace. Each template occupies its own arm
-  and goes before an ordinary fallback arm.
+  `{{` or `}}` to match a literal brace. In `case`, each capturing template
+  occupies its own arm and goes before an ordinary fallback arm.
 - `fork x:` creates an inner lexical shadow of one or more linear locals at
   `O(edits)` cost (Section 9.4).
 - `region:` (contextual keyword; `region` remains a valid identifier/field name

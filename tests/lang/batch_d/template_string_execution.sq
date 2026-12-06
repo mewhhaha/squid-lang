@@ -1,0 +1,206 @@
+import * as bytes from "std/bytes"
+import * as string from "std/string"
+import * as text from "std/text"
+import { Display } from "std/fmt"
+import * as test from "std/test"
+
+type Point is data = $Point { x: I32, y: I32 }
+
+func display_point (p: Point) -> (out: own #[U8]): #[U8] =>
+  let $Point { x, y } = p
+  out := self.push '('
+  out := bytes.append_i32 x self
+  out := Array.extend self b", "
+  out := bytes.append_i32 y self
+  return out.push ')'
+
+const Point.Display: Display Point = {
+  append_utf8: display_point,
+}
+
+// Regression test: `do try:` helper stored directly in a trait impl must not
+// leak phantom `try` member obligations into the helper's scheme.
+type Stepper a is trait = {
+  step: a -> Maybe U32,
+}
+
+func step_u32 (x: U32): Maybe U32 => do try:
+  use doubled <- x.checked_add x
+  return doubled.checked_add 1
+
+const U32.Stepper: Stepper U32 = {
+  step: step_u32,
+}
+
+func parse_text_wire (input: Text): U32 =>
+  let total = 0u32
+  for line in text.lines input:
+    let $"{head}-{rest}" = line else:
+      continue
+    if let $Just f = text.parse_u32 head:
+      total := self + f
+    if let $"{a},{b}" = rest:
+      if let $Just av = text.parse_u32 a:
+        total := self + av
+      if let $Just bv = text.parse_u32 b:
+        total := self + bv
+    else let $"{single}" = rest:
+      if let $Just sv = text.parse_u32 single:
+        total := self + sv
+  return total
+
+func parse_bytes_lines (input: #[U8]): U32 =>
+  let total = 0u32
+  for line in bytes.lines (&input[0..input.length]):
+    let sum = do try:
+      let $"{lhs}:{rhs}" = line else:
+        return[do] $Nothing
+      use a <- bytes.parse_u32_view lhs
+      use b <- bytes.parse_u32_view rhs
+      return $Just (a + b)
+    total := self + Maybe.unwrap_or 0u32 sum
+  return total
+
+func match_four_string (s: String): Maybe String =>
+  case s of
+    $"{a}-{b}-{c}-{d}" => $Just $"{d}:{c}:{b}:{a}"
+    _ => $Nothing
+
+func match_five_text (t: Text): Maybe Text =>
+  case t of
+    $"[{a}:{b}:{c}:{d}:{e}]" => $Just $"{e}-{d}-{c}-{b}-{a}"
+    _ => $Nothing
+
+func match_four_view (v: &[U32]): Text =>
+  if let $"{a}/{b}/{c}/{d}" = v:
+    return $"{d}/{c}/{b}/{a}"
+  return "miss"
+
+func match_three_bytes (b: #[U8]): Maybe #[U8] =>
+  case b of
+    $"{a}|{b}|{c}" => $Just $"{c},{b},{a}"
+    _ => $Nothing
+
+func match_string_view (s: String): Maybe String =>
+  let sv = string.view_from_string s
+  let pair = do try:
+    let $"{key}={val}" = sv else:
+      return[do] $Nothing
+    return $Just (key, val)
+  let $Just (k, v) = pair else:
+    return $Nothing
+  return $Just $"{k}->{v}"
+
+func match_wildcard (s: String): Maybe String =>
+  if let $"{_}:{rhs}" = s:
+    return $Just rhs.copy
+  return $Nothing
+
+func match_else_let (t: Text): Text =>
+  if let $"add:{a},{b}" = t:
+    return $"A({a}+{b})"
+  else let $"mul:{a},{b}" = t:
+    return $"M({a}*{b})"
+  else:
+    return $"RAW({t})"
+
+func apply_dollar (f: String -> String) -> (_x: String): String =>
+  f $ "ok:"
+
+@[test.suite]
+test "template patterns across String, StringView, Text, &[U32], &[U8], #[U8]":
+  // Text (&[U32] from text.lines) with let ... else:, if let, else let
+  let wires: Text = "7-8\n6-9,8\n1-4,6\nbadline\n"
+  use test.eq "text.lines template parsing" (7 + 8 + 6 + 9 + 8 + 1 + 4 + 6) (parse_text_wire wires)
+
+  // Owned Text (Unicode + 5 captures)
+  let t5: Text = "[α:β:γ:δ:ε]"
+  let expected_t5: Text = "ε-δ-γ-β-α"
+  use test.eq "5-capture Text Unicode" ($Just expected_t5) (match_five_text t5)
+  let t5_miss: Text = "[α:β:γ:δ]"
+  let no_text: Maybe Text = $Nothing
+  use test.eq "5-capture Text miss" no_text (match_five_text t5_miss)
+
+  // Borrowed &[U32] with 4 captures
+  let tv_src: Text = "one/two/three/four"
+  let tv_exp: Text = "four/three/two/one"
+  use test.eq "4-capture &[U32] view" tv_exp (match_four_view (&tv_src[0..tv_src.length]))
+
+  // Borrowed &[U8] from bytes.lines + do try: + let ... else:
+  use test.eq "bytes.lines template parsing" 65u32 (parse_bytes_lines b"10:20\nignore\n15:20\n")
+
+  // Owned #[U8] with 3 captures and #[U8] interpolation
+  use test.eq "3-capture #[U8]" ($Just b"z,y,x") (match_three_bytes b"x|y|z")
+
+  // String with 4 captures and wildcard
+  use test.eq "4-capture String" ($Just "4:3:2:1") (match_four_string "1-2-3-4")
+  let no_str: Maybe String = $Nothing
+  use test.eq "4-capture String miss" no_str (match_four_string "1-2-3")
+  use test.eq "wildcard capture" ($Just "val") (match_wildcard "ignored:val")
+
+  // StringView zero-copy capture + interpolation
+  use test.eq "StringView template roundtrip" ($Just "host->localhost") (match_string_view "host=localhost")
+
+  // if let / else let / else
+  let t_add: Text = "add:3,4"
+  let t_mul: Text = "mul:5,6"
+  let t_raw: Text = "other"
+  let exp_add: Text = "A(3+4)"
+  let exp_mul: Text = "M(5*6)"
+  let exp_raw: Text = "RAW(other)"
+  use test.eq "if let Text" exp_add (match_else_let t_add)
+  use test.eq "else let Text" exp_mul (match_else_let t_mul)
+  use test.eq "else fallback Text" exp_raw (match_else_let t_raw)
+
+  // Trait impl with do try: helper
+  use test.eq "trait impl do try" ($Just 21u32) (Stepper.step 10u32)
+
+@[test.suite]
+test "template interpolation produces String, Text, and #[U8] across types":
+  let name = "Squid"
+  let count: U32 = 42
+  let neg: I32 = -7
+  let big: U64 = 123456789012u64
+  let sbig: I64 = -9876543210i64
+  let flag = true
+  let ch = Char.from 'Z'
+  let rn = Rune.from '☃'
+  let pt = $Point { x: 3, y: -4 }
+
+  // Default output is String; borrowed values can be reused cleanly
+  let msg = $"hello {name}, {name}! n={count + 1}, neg={neg}, ok={flag}"
+  use test.eq_string "default String interp" "hello Squid, Squid! n=43, neg=-7, ok=true" msg
+  use test.eq_string "name still usable" "Squid" name
+
+  // Contextual Text (#[U32]) output with Unicode
+  let t_part: Text = "海雪"
+  let t_out: Text = $"Text: {t_part} + {rn} + {ch} = {count}"
+  let t_exp: Text = "Text: 海雪 + ☃ + Z = 42"
+  use test.eq "Text interpolation" t_exp t_out
+
+  // Contextual #[U8] output
+  let b_out: #[U8] = $"u64={big}, i64={sbig}"
+  use test.eq "Bytes interpolation" b"u64=123456789012, i64=-9876543210" b_out
+
+  // Numbers, floats, Unit, Maybe, Result, tuples, custom Display
+  let opt: Maybe U32 = $Just 9
+  let none_u32: Maybe U32 = $Nothing
+  let res_ok: Result [U32, String] = $Ok 5
+  let res_err: Result [U32, String] = $Err "oops"
+  use test.eq_string "containers & custom Display" "() $Just 9 $Nothing $Ok 5 $Err oops (1, 2) (3, -4)" $"{()} {opt} {none_u32} {res_ok} {res_err} {(1u32, 2u32)} {pt}"
+  use test.eq_string "floats" "f32=1.5 f64=2.25" $"f32={1.5f32} f64={2.25f64}"
+
+  // Nested expressions, quotes inside {...}, nested $"...", spaces, braces, record literal
+  let parts: #[Text] = #["a", "b", "c"]
+  let joined = $"joined={text.join ", " parts}; nested={$"[{count}]"}; rec={ { v: 11u32 }.v }; space={ count + 2 }; {{braces}}={{{count}}}"
+  use test.eq_string "complex expressions & escapes" "joined=a, b, c; nested=[42]; rec=11; space=44; {braces}={42}" joined
+
+  // Zero-interpolation template literal adapts to String or Text
+  let lit_s: String = $"plain {{lit}}"
+  let lit_t: Text = $"plain {{lit}}"
+  let exp_lit_t: Text = "plain {lit}"
+  use test.eq_string "zero-interp String" "plain {lit}" lit_s
+  use test.eq "zero-interp Text" exp_lit_t lit_t
+
+  // Infix `$` with space before string literal remains unaffected
+  use test.eq_string "infix dollar preserved" "ok:!" (apply_dollar (func s => s.concat "!") "ignored")

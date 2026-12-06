@@ -198,7 +198,7 @@ func unwrap value => return value.number
     }
     writeln!(main, "io run (value: U32): U32 => return {sum}").unwrap();
     project.write("main.sq", main).unwrap();
-    for inference_budget in [18_136, 18_135] {
+    for inference_budget in [18_064, 18_063] {
         let mut outcomes = Vec::new();
         for frontend_workers in [1, 4] {
             let mut client = project
@@ -215,7 +215,7 @@ func unwrap value => return value.number
             let result = client.build().unwrap();
             assert_eq!(
                 result.ok,
-                inference_budget == 18_136,
+                inference_budget == 18_064,
                 "{:?}",
                 result.diagnostics
             );

@@ -1365,7 +1365,7 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
         let next = tokens.get(i + 1);
 
         match tok.kind {
-            TokKind::StringLit if tok.text.starts_with("s\"") => {
+            TokKind::StringLit if tok.text.starts_with("$\"") => {
                 let bytes = tok.text.as_bytes();
                 let mut pos = 2;
                 let mut literal_start = tok.start;

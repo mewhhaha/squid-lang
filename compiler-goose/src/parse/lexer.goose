@@ -1125,6 +1125,60 @@ fn validate_source(source: const u8[:],result: Result&) {
   at+=width;
  }
 }
+recursive fn scan_template_string(source:const u8[:], result:Result&, start:i64, slen:i64, depth:u32) -> i64, bool {
+ var at=start+2;
+ var brace_depth:u32=0;
+ while at<slen && source[at]!='\r' && source[at]!='\n' {
+  let ch=source[at];
+  if brace_depth==0 {
+   if ch=='"' { return at+1, true; }
+   if ch=='\\' {
+    if at+1==slen||source[at+1]=='\r'||source[at+1]=='\n' { break; }
+    if depth==0 && (escape_class[source[at+1]]&1)==0 { diagnose(result,string_escape,at,at+2); }
+    at+=2;
+   } else if (ch=='{'||ch=='}') && at+1<slen && source[at+1]==ch {
+    at+=2;
+   } else if ch=='{' {
+    brace_depth=1; at++;
+   } else {
+    at++;
+   }
+  } else {
+   if ch=='{' { brace_depth++; at++; }
+   else if ch=='}' { brace_depth--; at++; }
+   else if ch=='$' && at+1<slen && source[at+1]=='"' && depth<32 {
+    let nested_end, _ = scan_template_string(source, result, at, slen, depth+1);
+    at=nested_end;
+   } else if ch=='b' && at+1<slen && source[at+1]=='"' && (at==0 || (byte_class[source[at-1]]&15)==0) {
+    at+=2;
+    while at<slen && source[at]!='\r' && source[at]!='\n' {
+     if source[at]=='"' { at++; break; }
+     if source[at]=='\\' && at+1<slen && source[at+1]!='\r' && source[at+1]!='\n' { at+=2; }
+     else { at++; }
+    }
+   } else if ch=='"' {
+    at++;
+    while at<slen && source[at]!='\r' && source[at]!='\n' {
+     if source[at]=='"' { at++; break; }
+     if source[at]=='\\' && at+1<slen && source[at+1]!='\r' && source[at+1]!='\n' { at+=2; }
+     else { at++; }
+    }
+   } else if ch=='\'' {
+    at++;
+    if at<slen && source[at]=='\\' && at+1<slen && source[at+1]!='\r' && source[at+1]!='\n' {
+     if source[at+1]=='x' && at+3<slen { at+=4; } else { at+=2; }
+    } else if at<slen && source[at]!='\r' && source[at]!='\n' && source[at]!='\'' {
+     let width=utf8_width(source[at]);
+     if width>0 && at+width<=slen { at+=width; } else { at++; }
+    }
+    if at<slen && source[at]=='\'' { at++; }
+   } else {
+    at++;
+   }
+  }
+ }
+ return at, false;
+}
 // Return one raw token and advance the physical line origin through trivia.
 fn next_token(source:const u8[:], cursor:i64, line:i64&, result:Result&) -> Token {
  var at=cursor;
@@ -1236,6 +1290,12 @@ fn next_token(source:const u8[:], cursor:i64, line:i64&, result:Result&) -> Toke
     } else { at++; }
    }
    if !terminated { diagnose(result,string_literal,start,at); } return Token {squid_parse_token::string,start as u32,at as u32};
+  }
+  if c=='$'&&at+1<slen&&source[at+1]=='"' {
+   let end_pos, terminated = scan_template_string(source, result, at, slen, 0);
+   at=end_pos;
+   if !terminated { diagnose(result,string_literal,start,at); }
+   return Token {squid_parse_token::template_string,start as u32,at as u32};
   }
   if c=='$'&&at+1<slen&&(lower(source[at+1])||upper(source[at+1])||source[at+1]=='_') { at++; return Token {squid_parse_token::hash,start as u32,at as u32}; }
   if (c=='%'||c=='~')&&at+1<slen&&source[at+1]=='[' { at++; return Token {squid_parse_token::symbol,start as u32,at as u32}; }

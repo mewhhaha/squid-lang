@@ -504,11 +504,12 @@ export default grammar({
       token.immediate(/\\([ntr0"\\]|x[0-9A-Fa-f]{2})/),
     string_pattern: ($) =>
       seq(
-        's"',
+        '$"',
         repeat(choice(
           $.string_pattern_text,
           $.string_pattern_escape,
           $.string_capture,
+          $.string_interpolation,
           $.escape_sequence,
         )),
         token.immediate('"'),
@@ -516,10 +517,22 @@ export default grammar({
     string_pattern_text: (_) => token.immediate(/[^"\\{}\r\n]+/),
     string_pattern_escape: (_) => token.immediate(choice("{{", "}}")),
     string_capture: ($) =>
-      seq(
-        token.immediate("{"),
-        field("name", alias(token.immediate(/[a-z_][A-Za-z0-9_]*/), $.identifier)),
-        token.immediate("}"),
+      prec(
+        2,
+        seq(
+          token.immediate("{"),
+          field("name", alias(token.immediate(/[a-z_][A-Za-z0-9_]*/), $.identifier)),
+          token.immediate("}"),
+        ),
+      ),
+    string_interpolation: ($) =>
+      prec(
+        1,
+        seq(
+          token.immediate("{"),
+          repeat($._syntax),
+          "}",
+        ),
       ),
     char_literal: (_) =>
       token(/'([^'\\\r\n]|\\(['"\\nrt0]|x[0-9A-Fa-f]{2}))'/),

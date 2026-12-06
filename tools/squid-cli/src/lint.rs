@@ -122,6 +122,136 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+fn scan_template_string_end(bytes: &[u8], start: usize, depth: u32) -> usize {
+    let n = bytes.len();
+    let mut i = start + 2;
+    let mut brace_depth = 0u32;
+    while i < n && bytes[i] != b'\n' {
+        let ch = bytes[i];
+        if brace_depth == 0 {
+            if ch == b'\\' && i + 1 < n && bytes[i + 1] != b'\n' {
+                i += 2;
+            } else if matches!(ch, b'{' | b'}') && i + 1 < n && bytes[i + 1] == ch {
+                i += 2;
+            } else if ch == b'{' {
+                brace_depth = 1;
+                i += 1;
+            } else if ch == b'"' {
+                return i + 1;
+            } else {
+                i += 1;
+            }
+        } else if ch == b'{' {
+            brace_depth += 1;
+            i += 1;
+        } else if ch == b'}' {
+            brace_depth -= 1;
+            i += 1;
+        } else if ch == b'$' && i + 1 < n && bytes[i + 1] == b'"' && depth < 32 {
+            i = scan_template_string_end(bytes, i, depth + 1);
+        } else if ch == b'"' {
+            i += 1;
+            while i < n && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && i + 1 < n && bytes[i + 1] != b'\n' {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if ch == b'\'' {
+            i += 1;
+            while i < n && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && i + 1 < n && bytes[i + 1] != b'\n' {
+                    i += 2;
+                } else if bytes[i] == b'\'' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn template_interp_ranges(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    if bytes.len() < 3 || bytes[0] != b'$' || bytes[1] != b'"' {
+        return out;
+    }
+    let end = if bytes[bytes.len() - 1] == b'"' {
+        bytes.len() - 1
+    } else {
+        bytes.len()
+    };
+    let mut i = 2usize;
+    while i < end {
+        let ch = bytes[i];
+        if ch == b'\\' && i + 1 < end {
+            i += 2;
+        } else if matches!(ch, b'{' | b'}') && i + 1 < end && bytes[i + 1] == ch {
+            i += 2;
+        } else if ch == b'{' {
+            let expr_start = i + 1;
+            i += 1;
+            let mut depth = 1u32;
+            while i < end && depth > 0 {
+                let c = bytes[i];
+                if c == b'{' {
+                    depth += 1;
+                    i += 1;
+                } else if c == b'}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        out.push((expr_start, i));
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                } else if c == b'$' && i + 1 < end && bytes[i + 1] == b'"' {
+                    i = scan_template_string_end(bytes, i, 0).min(end);
+                } else if c == b'"' {
+                    i += 1;
+                    while i < end {
+                        if bytes[i] == b'\\' && i + 1 < end {
+                            i += 2;
+                        } else if bytes[i] == b'"' {
+                            i += 1;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                } else if c == b'\'' {
+                    i += 1;
+                    while i < end {
+                        if bytes[i] == b'\\' && i + 1 < end {
+                            i += 2;
+                        } else if bytes[i] == b'\'' {
+                            i += 1;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 pub fn lex_source(source: &str) -> Vec<Tok> {
     let bytes = source.as_bytes();
     let n = bytes.len();
@@ -165,8 +295,8 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
         }
         at_line_start = false;
 
-        // Byte strings and string patterns both keep their prefix.
-        if matches!(b, b'b' | b's') && i + 1 < n && bytes[i + 1] == b'"' {
+        // Byte strings keep their prefix.
+        if b == b'b' && i + 1 < n && bytes[i + 1] == b'"' {
             let start = i;
             i += 2;
             while i < n && bytes[i] != b'\n' {
@@ -179,6 +309,19 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
                     i += 1;
                 }
             }
+            out.push(Tok {
+                kind: TokKind::StringLit,
+                start,
+                end: i,
+                text: source[start..i].to_string(),
+                indent: cur_indent,
+            });
+            continue;
+        }
+        // Template strings ($"...") keep their prefix and track nested braces/quotes.
+        if b == b'$' && i + 1 < n && bytes[i + 1] == b'"' {
+            let start = i;
+            i = scan_template_string_end(bytes, start, 0);
             out.push(Tok {
                 kind: TokKind::StringLit,
                 start,
@@ -930,6 +1073,34 @@ fn lint_imports(
             if next_is_dot {
                 used_namespace_prefixes.insert(tok.text.as_str());
             }
+        } else if tok.kind == TokKind::StringLit && tok.text.starts_with("$\"") {
+            for (rs, re) in template_interp_ranges(&tok.text) {
+                let slice_start = tok.start + rs;
+                let slice_end = tok.start + re;
+                if slice_end <= source.len() {
+                    let sub_toks = lex_source(&source[slice_start..slice_end]);
+                    for (si, st) in sub_toks.iter().enumerate() {
+                        if st.kind == TokKind::Ident {
+                            let prev_is_dot = si > 0
+                                && sub_toks[si - 1].kind == TokKind::Symbol
+                                && sub_toks[si - 1].text == ".";
+                            if prev_is_dot {
+                                continue;
+                            }
+                            let ident_src = &source[slice_start + st.start..slice_start + st.end];
+                            used_idents.insert(ident_src);
+                            if sub_toks
+                                .get(si + 1)
+                                .is_some_and(|n| n.kind == TokKind::Symbol && n.text == ".")
+                            {
+                                used_namespace_prefixes.insert(ident_src);
+                            }
+                        } else if st.kind == TokKind::Symbol {
+                            used_ops.insert(format!("({})", st.text));
+                        }
+                    }
+                }
+            }
         } else if tok.kind == TokKind::Symbol {
             used_ops.insert(format!("({})", tok.text));
         }
@@ -1347,6 +1518,13 @@ fn mark_references_in_slice(
 
     for (idx, tok) in toks.iter().enumerate() {
         if skip_first_ident && idx == 0 {
+            continue;
+        }
+        if tok.kind == TokKind::StringLit && tok.text.starts_with("$\"") {
+            for (rs, re) in template_interp_ranges(&tok.text) {
+                let sub_toks = lex_source(&tok.text[rs..re]);
+                mark_references_in_slice(&sub_toks, bindings, false);
+            }
             continue;
         }
         if tok.kind != TokKind::Ident {

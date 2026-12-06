@@ -3,31 +3,31 @@ import * as test from "std/test"
 func classify (word: String): String =>
   case word of
     "oct" => "octal"
-    s"*{operand}" => operand.copy
-    s"{left}->{right}" if left == "a" => right.copy
+    $"*{operand}" => operand.copy
+    $"{left}->{right}" if left == "a" => right.copy
     "b->c" => "literal fallback"
     _ => "no match"
 
 func wrapped (word: String): Maybe String =>
   case word of
-    s"é{{{first}:{second}}}☃" => $Just (first.concat second)
+    $"é{{{first}:{second}}}☃" => $Just (first.concat second)
     _ => $Nothing
 
 func literal_braces (word: String): Bool =>
   case word of
-    s"{{}}" => true
+    $"{{}}" => true
     _ => false
 
 func match_once (read: Unit -> String): String =>
   case read () of
-    s"*{operand}" => operand.copy
-    s"/{operand}" => operand.copy
+    $"*{operand}" => operand.copy
+    $"/{operand}" => operand.copy
     _ => "no match"
 
 func operand_length (word: String): U32 =>
   let length = 0u32
   case word of
-    s"*{operand}" => do:
+    $"*{operand}" => do:
       length := operand.length
     _ => do:
       length := 9

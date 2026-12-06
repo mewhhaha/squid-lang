@@ -163,9 +163,9 @@ struct Diagnostic {
 fn message(value: Diagnostic) -> const u8[:] {
  if value.code == code_GPU_FRONTEND_SYNTAX_ERROR { return "This syntax is not allowed in this position"; }
  if value.code == code_expected_token { return "Expected a syntax token"; }
- if value.code == code_string_pattern { return "Invalid string pattern. Use named captures separated by literal text, and double literal braces"; }
- if value.code == code_string_pattern_arm { return "A string pattern must be the sole pattern of a single-input case arm"; }
- if value.code == code_string_pattern_fallback { return "A string pattern case needs an ordinary fallback arm"; }
+ if value.code == code_string_pattern { return "Invalid template string. Use `{name}` captures separated by literal text in patterns, non-empty `{expr}` interpolations in expressions, and double literal braces"; }
+ if value.code == code_string_pattern_arm { return "A capturing template pattern must be the sole pattern of a single-input case arm, if let, else let, or let ... else"; }
+ if value.code == code_string_pattern_fallback { return "A template pattern case needs an ordinary fallback arm"; }
  if value.code == code_spark_generator { return "A spark requires one unguarded generator: @spark #[result | pattern <- source]"; }
  if value.code == code_expected_expression { return "Expected an expression"; }
  if value.code == code_function_return_required { return "A function body requires return or a do block with explicit returns"; }

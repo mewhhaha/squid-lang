@@ -1,9 +1,14 @@
-// Runtime matcher for s"..." patterns. The parser supplies the literal text
-// before, between, and after the captures.
+//! Runtime helpers for `$"..."` template pattern matching and string/text
+//! interpolation.
 
-import { index_of_byte_view } from "./bytes"
+import * as bytes from "./bytes"
+import { StringView } from "./string"
 
-func matches_at (source: &[U8]) -> (literal: &[U8]) -> (start: U32): Bool =>
+// ---------------------------------------------------------------------------
+// Byte-view matching core (&[U8])
+// ---------------------------------------------------------------------------
+
+func bytes_matches_at (source: &[U8]) -> (literal: &[U8]) -> (start: U32): Bool =>
   if start > source.length or literal.length > source.length - start:
     return false
   for i in 0..literal.length:
@@ -12,44 +17,668 @@ func matches_at (source: &[U8]) -> (literal: &[U8]) -> (start: U32): Bool =>
       return false
   return true
 
-func find_in (source: &[U8]) -> (literal: &[U8]) -> (start: U32) -> (end: U32): Maybe U32 =>
+func bytes_find_in (source: &[U8]) -> (literal: &[U8]) -> (start: U32) -> (end: U32): Maybe U32 =>
   if literal.length == 0 or start > end or literal.length > end - start:
     return $Nothing
   let limit = end - literal.length + 1
   let pos = start
   for ever:
-    let $Just hit = index_of_byte_view literal[0] pos limit source else:
+    let $Just hit = bytes.index_of_byte_view literal[0] pos limit source else:
       return $Nothing
-    if matches_at source literal hit:
+    if bytes_matches_at source literal hit:
       return $Just hit
     pos := hit + 1
 
+pub func bytes_bounds (source: &[U8]) -> (prefix: &[U8]) -> (suffix: &[U8]): Maybe (U32, U32) =>
+  if suffix.length > source.length:
+    return $Nothing
+  let end = source.length - suffix.length
+  if prefix.length > end or not (bytes_matches_at source prefix 0) or not (bytes_matches_at source suffix end):
+    return $Nothing
+  return $Just (prefix.length, end)
+
+pub func bytes_step (source: &[U8]) -> (delim: &[U8]) -> (start: U32) -> (end: U32): Maybe (U32, U32, U32) =>
+  let $Just hit = bytes_find_in source delim start end else:
+    return $Nothing
+  return $Just (start, hit, hit + delim.length)
+
+// ---------------------------------------------------------------------------
+// Scalar-view matching core (&[U32])
+// ---------------------------------------------------------------------------
+
+func u32_matches_at (source: &[U32]) -> (literal: &[U32]) -> (start: U32): Bool =>
+  if start > source.length or literal.length > source.length - start:
+    return false
+  for i in 0..literal.length:
+    let pos = start + i
+    if pos >= source.length or source[pos] != literal[i]:
+      return false
+  return true
+
+func u32_find_in (source: &[U32]) -> (literal: &[U32]) -> (start: U32) -> (end: U32): Maybe U32 =>
+  if literal.length == 0 or start > end or literal.length > end - start:
+    return $Nothing
+  let limit = end - literal.length + 1
+  let first = literal[0]
+  for pos in start..limit:
+    if source[pos] == first and u32_matches_at source literal pos:
+      return $Just pos
+  return $Nothing
+
+func u32_bounds (source: &[U32]) -> (prefix: &[U32]) -> (suffix: &[U32]): Maybe (U32, U32) =>
+  if suffix.length > source.length:
+    return $Nothing
+  let end = source.length - suffix.length
+  if prefix.length > end or not (u32_matches_at source prefix 0) or not (u32_matches_at source suffix end):
+    return $Nothing
+  return $Just (prefix.length, end)
+
+func u32_step (source: &[U32]) -> (delim: &[U32]) -> (start: U32) -> (end: U32): Maybe (U32, U32, U32) =>
+  let $Just hit = u32_find_in source delim start end else:
+    return $Nothing
+  return $Just (start, hit, hit + delim.length)
+
+// ---------------------------------------------------------------------------
+// PatternSource trait & polymorphic dispatch for `$"..."` patterns
+// ---------------------------------------------------------------------------
+
+pub type PatternSource a { segment, capture } is trait = {
+  match_1: a -> segment -> segment -> Maybe capture,
+  match_2: a -> segment -> segment -> segment -> Maybe (capture, capture),
+  match_3: a -> segment -> segment -> segment -> segment -> Maybe (capture, capture, capture),
+  match_start: a -> segment -> segment -> Maybe (U32, U32),
+  match_next: a -> U32 -> U32 -> segment -> Maybe (capture, U32),
+  match_end: a -> U32 -> U32 -> capture,
+}
+
+pub func match_1 (value: a) -> (p0: s) -> (p1: s): Maybe c where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_1 value p0 p1
+
+pub func match_2 (value: a) -> (p0: s) -> (p1: s) -> (p2: s): Maybe (c, c) where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_2 value p0 p1 p2
+
+pub func match_3 (value: a) -> (p0: s) -> (p1: s) -> (p2: s) -> (p3: s): Maybe (c, c, c) where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_3 value p0 p1 p2 p3
+
+pub func match_start (value: a) -> (prefix: s) -> (suffix: s): Maybe (U32, U32) where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_start value prefix suffix
+
+pub func match_next (value: a) -> (start: U32) -> (end: U32) -> (delim: s): Maybe (c, U32) where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_next value start end delim
+
+pub func match_end (value: a) -> (start: U32) -> (end: U32): c where { PatternSource a { segment: s, capture: c } } =>
+  PatternSource.match_end value start end
+
+// String (owned validated UTF-8)
+func string_slice_unchecked (value: String) -> (start: U32) -> (end: U32): String =>
+  let $Just s = String.slice_bytes value start end else: return "".copy
+  return s
+
+func string_match_1 (value: String) -> (p0: String) -> (p1: String): Maybe String => do try:
+  use bounds <- bytes_bounds value.as_bytes p0.as_bytes p1.as_bytes
+  let (s0, end) = bounds
+  return String.slice_bytes value s0 end
+
+func string_match_2 (value: String) -> (p0: String) -> (p1: String) -> (p2: String): Maybe (String, String) => do try:
+  let src = value.as_bytes
+  use bounds <- bytes_bounds src p0.as_bytes p2.as_bytes
+  let (s0, end) = bounds
+  use step0 <- bytes_step src p1.as_bytes s0 end
+  let (c0s, c0e, s1) = step0
+  use c0 <- String.slice_bytes value c0s c0e
+  use c1 <- String.slice_bytes value s1 end
+  return $Just (c0, c1)
+
+func string_match_3 (value: String) -> (p0: String) -> (p1: String) -> (p2: String) -> (p3: String): Maybe (String, String, String) => do try:
+  let src = value.as_bytes
+  use bounds <- bytes_bounds src p0.as_bytes p3.as_bytes
+  let (s0, end) = bounds
+  use step0 <- bytes_step src p1.as_bytes s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- bytes_step src p2.as_bytes s1 end
+  let (c1s, c1e, s2) = step1
+  use c0 <- String.slice_bytes value c0s c0e
+  use c1 <- String.slice_bytes value c1s c1e
+  use c2 <- String.slice_bytes value s2 end
+  return $Just (c0, c1, c2)
+
+func string_match_start (value: String) -> (prefix: String) -> (suffix: String): Maybe (U32, U32) =>
+  bytes_bounds value.as_bytes prefix.as_bytes suffix.as_bytes
+
+func string_match_next (value: String) -> (start: U32) -> (end: U32) -> (delim: String): Maybe (String, U32) => do try:
+  use step <- bytes_step value.as_bytes delim.as_bytes start end
+  let (cs, ce, next_s) = step
+  use cap <- String.slice_bytes value cs ce
+  return $Just (cap, next_s)
+
+pub const String.PatternSource: PatternSource String { segment: String, capture: String } = {
+  match_1: string_match_1,
+  match_2: string_match_2,
+  match_3: string_match_3,
+  match_start: string_match_start,
+  match_next: string_match_next,
+  match_end: string_slice_unchecked,
+}
+
+// StringView (zero-copy borrowed validated UTF-8 slice)
+func sv_match_1 (value: StringView) -> (p0: String) -> (p1: String): Maybe StringView => do try:
+  use bounds <- bytes_bounds value.as_bytes p0.as_bytes p1.as_bytes
+  let (s0, end) = bounds
+  return value.slice_bytes s0 end
+
+func sv_match_2 (value: StringView) -> (p0: String) -> (p1: String) -> (p2: String): Maybe (StringView, StringView) => do try:
+  let raw = value.as_bytes
+  use bounds <- bytes_bounds raw p0.as_bytes p2.as_bytes
+  let (s0, end) = bounds
+  use step0 <- bytes_step raw p1.as_bytes s0 end
+  let (c0s, c0e, s1) = step0
+  use c0 <- value.slice_bytes c0s c0e
+  use c1 <- value.slice_bytes s1 end
+  return $Just (c0, c1)
+
+func sv_match_3 (value: StringView) -> (p0: String) -> (p1: String) -> (p2: String) -> (p3: String): Maybe (StringView, StringView, StringView) => do try:
+  let raw = value.as_bytes
+  use bounds <- bytes_bounds raw p0.as_bytes p3.as_bytes
+  let (s0, end) = bounds
+  use step0 <- bytes_step raw p1.as_bytes s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- bytes_step raw p2.as_bytes s1 end
+  let (c1s, c1e, s2) = step1
+  use c0 <- value.slice_bytes c0s c0e
+  use c1 <- value.slice_bytes c1s c1e
+  use c2 <- value.slice_bytes s2 end
+  return $Just (c0, c1, c2)
+
+func sv_match_start (value: StringView) -> (prefix: String) -> (suffix: String): Maybe (U32, U32) =>
+  bytes_bounds value.as_bytes prefix.as_bytes suffix.as_bytes
+
+func sv_match_next (value: StringView) -> (start: U32) -> (end: U32) -> (delim: String): Maybe (StringView, U32) => do try:
+  use step <- bytes_step value.as_bytes delim.as_bytes start end
+  let (cs, ce, next_s) = step
+  use cap <- value.slice_bytes cs ce
+  return $Just (cap, next_s)
+
+func sv_match_end (value: StringView) -> (start: U32) -> (end: U32): StringView =>
+  let $Just sv = value.slice_bytes start end else: return value
+  return sv
+
+pub const StringView.PatternSource: PatternSource StringView { segment: String, capture: StringView } = {
+  match_1: sv_match_1,
+  match_2: sv_match_2,
+  match_3: sv_match_3,
+  match_start: sv_match_start,
+  match_next: sv_match_next,
+  match_end: sv_match_end,
+}
+
+// Text (#[U32] owned Unicode scalar array)
+func text_match_1 (value: #[U32]) -> (p0: #[U32]) -> (p1: #[U32]): Maybe #[U32] => do try:
+  let src = &value[0..value.length]
+  use bounds <- u32_bounds src (&p0[0..p0.length]) (&p1[0..p1.length])
+  let (s0, end) = bounds
+  return $Just (Array.slice value s0 (end - s0))
+
+func text_match_2 (value: #[U32]) -> (p0: #[U32]) -> (p1: #[U32]) -> (p2: #[U32]): Maybe (#[U32], #[U32]) => do try:
+  let src = &value[0..value.length]
+  use bounds <- u32_bounds src (&p0[0..p0.length]) (&p2[0..p2.length])
+  let (s0, end) = bounds
+  use step0 <- u32_step src (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  return $Just (Array.slice value c0s (c0e - c0s), Array.slice value s1 (end - s1))
+
+func text_match_3 (value: #[U32]) -> (p0: #[U32]) -> (p1: #[U32]) -> (p2: #[U32]) -> (p3: #[U32]): Maybe (#[U32], #[U32], #[U32]) => do try:
+  let src = &value[0..value.length]
+  use bounds <- u32_bounds src (&p0[0..p0.length]) (&p3[0..p3.length])
+  let (s0, end) = bounds
+  use step0 <- u32_step src (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- u32_step src (&p2[0..p2.length]) s1 end
+  let (c1s, c1e, s2) = step1
+  return $Just (Array.slice value c0s (c0e - c0s), Array.slice value c1s (c1e - c1s), Array.slice value s2 (end - s2))
+
+func text_match_start (value: #[U32]) -> (prefix: #[U32]) -> (suffix: #[U32]): Maybe (U32, U32) =>
+  u32_bounds (&value[0..value.length]) (&prefix[0..prefix.length]) (&suffix[0..suffix.length])
+
+func text_match_next (value: #[U32]) -> (start: U32) -> (end: U32) -> (delim: #[U32]): Maybe (#[U32], U32) => do try:
+  use step <- u32_step (&value[0..value.length]) (&delim[0..delim.length]) start end
+  let (cs, ce, next_s) = step
+  return $Just (Array.slice value cs (ce - cs), next_s)
+
+func text_match_end (value: #[U32]) -> (start: U32) -> (end: U32): #[U32] =>
+  Array.slice value start (end - start)
+
+pub const Text.PatternSource: PatternSource #[U32] { segment: #[U32], capture: #[U32] } = {
+  match_1: text_match_1,
+  match_2: text_match_2,
+  match_3: text_match_3,
+  match_start: text_match_start,
+  match_next: text_match_next,
+  match_end: text_match_end,
+}
+
+// TextView (&[U32] zero-copy borrowed scalar view, e.g. from text.lines)
+func view_u32_match_1 (value: &[U32]) -> (p0: #[U32]) -> (p1: #[U32]): Maybe &[U32] => do try:
+  use bounds <- u32_bounds value (&p0[0..p0.length]) (&p1[0..p1.length])
+  let (s0, end) = bounds
+  return $Just (value.slice_clamped s0 end)
+
+func view_u32_match_2 (value: &[U32]) -> (p0: #[U32]) -> (p1: #[U32]) -> (p2: #[U32]): Maybe (&[U32], &[U32]) => do try:
+  use bounds <- u32_bounds value (&p0[0..p0.length]) (&p2[0..p2.length])
+  let (s0, end) = bounds
+  use step0 <- u32_step value (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  return $Just (value.slice_clamped c0s c0e, value.slice_clamped s1 end)
+
+func view_u32_match_3 (value: &[U32]) -> (p0: #[U32]) -> (p1: #[U32]) -> (p2: #[U32]) -> (p3: #[U32]): Maybe (&[U32], &[U32], &[U32]) => do try:
+  use bounds <- u32_bounds value (&p0[0..p0.length]) (&p3[0..p3.length])
+  let (s0, end) = bounds
+  use step0 <- u32_step value (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- u32_step value (&p2[0..p2.length]) s1 end
+  let (c1s, c1e, s2) = step1
+  return $Just (value.slice_clamped c0s c0e, value.slice_clamped c1s c1e, value.slice_clamped s2 end)
+
+func view_u32_match_start (value: &[U32]) -> (prefix: #[U32]) -> (suffix: #[U32]): Maybe (U32, U32) =>
+  u32_bounds value (&prefix[0..prefix.length]) (&suffix[0..suffix.length])
+
+func view_u32_match_next (value: &[U32]) -> (start: U32) -> (end: U32) -> (delim: #[U32]): Maybe (&[U32], U32) => do try:
+  use step <- u32_step value (&delim[0..delim.length]) start end
+  let (cs, ce, next_s) = step
+  return $Just (value.slice_clamped cs ce, next_s)
+
+func view_u32_match_end (value: &[U32]) -> (start: U32) -> (end: U32): &[U32] =>
+  value.slice_clamped start end
+
+pub const TextView.PatternSource: PatternSource &[U32] { segment: #[U32], capture: &[U32] } = {
+  match_1: view_u32_match_1,
+  match_2: view_u32_match_2,
+  match_3: view_u32_match_3,
+  match_start: view_u32_match_start,
+  match_next: view_u32_match_next,
+  match_end: view_u32_match_end,
+}
+
+// Bytes (#[U8] owned byte array)
+func bytes_match_1 (value: #[U8]) -> (p0: #[U8]) -> (p1: #[U8]): Maybe #[U8] => do try:
+  let src = &value[0..value.length]
+  use bounds <- bytes_bounds src (&p0[0..p0.length]) (&p1[0..p1.length])
+  let (s0, end) = bounds
+  return $Just (Array.slice value s0 (end - s0))
+
+func bytes_match_2 (value: #[U8]) -> (p0: #[U8]) -> (p1: #[U8]) -> (p2: #[U8]): Maybe (#[U8], #[U8]) => do try:
+  let src = &value[0..value.length]
+  use bounds <- bytes_bounds src (&p0[0..p0.length]) (&p2[0..p2.length])
+  let (s0, end) = bounds
+  use step0 <- bytes_step src (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  return $Just (Array.slice value c0s (c0e - c0s), Array.slice value s1 (end - s1))
+
+func bytes_match_3 (value: #[U8]) -> (p0: #[U8]) -> (p1: #[U8]) -> (p2: #[U8]) -> (p3: #[U8]): Maybe (#[U8], #[U8], #[U8]) => do try:
+  let src = &value[0..value.length]
+  use bounds <- bytes_bounds src (&p0[0..p0.length]) (&p3[0..p3.length])
+  let (s0, end) = bounds
+  use step0 <- bytes_step src (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- bytes_step src (&p2[0..p2.length]) s1 end
+  let (c1s, c1e, s2) = step1
+  return $Just (Array.slice value c0s (c0e - c0s), Array.slice value c1s (c1e - c1s), Array.slice value s2 (end - s2))
+
+func bytes_match_start (value: #[U8]) -> (prefix: #[U8]) -> (suffix: #[U8]): Maybe (U32, U32) =>
+  bytes_bounds (&value[0..value.length]) (&prefix[0..prefix.length]) (&suffix[0..suffix.length])
+
+func bytes_match_next (value: #[U8]) -> (start: U32) -> (end: U32) -> (delim: #[U8]): Maybe (#[U8], U32) => do try:
+  use step <- bytes_step (&value[0..value.length]) (&delim[0..delim.length]) start end
+  let (cs, ce, next_s) = step
+  return $Just (Array.slice value cs (ce - cs), next_s)
+
+func bytes_match_end (value: #[U8]) -> (start: U32) -> (end: U32): #[U8] =>
+  Array.slice value start (end - start)
+
+pub const Bytes.PatternSource: PatternSource #[U8] { segment: #[U8], capture: #[U8] } = {
+  match_1: bytes_match_1,
+  match_2: bytes_match_2,
+  match_3: bytes_match_3,
+  match_start: bytes_match_start,
+  match_next: bytes_match_next,
+  match_end: bytes_match_end,
+}
+
+// ByteView (&[U8] zero-copy borrowed byte view, e.g. from bytes.lines / string.lines_iter)
+func view_u8_match_1 (value: &[U8]) -> (p0: #[U8]) -> (p1: #[U8]): Maybe &[U8] => do try:
+  use bounds <- bytes_bounds value (&p0[0..p0.length]) (&p1[0..p1.length])
+  let (s0, end) = bounds
+  return $Just (value.slice_clamped s0 end)
+
+func view_u8_match_2 (value: &[U8]) -> (p0: #[U8]) -> (p1: #[U8]) -> (p2: #[U8]): Maybe (&[U8], &[U8]) => do try:
+  use bounds <- bytes_bounds value (&p0[0..p0.length]) (&p2[0..p2.length])
+  let (s0, end) = bounds
+  use step0 <- bytes_step value (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  return $Just (value.slice_clamped c0s c0e, value.slice_clamped s1 end)
+
+func view_u8_match_3 (value: &[U8]) -> (p0: #[U8]) -> (p1: #[U8]) -> (p2: #[U8]) -> (p3: #[U8]): Maybe (&[U8], &[U8], &[U8]) => do try:
+  use bounds <- bytes_bounds value (&p0[0..p0.length]) (&p3[0..p3.length])
+  let (s0, end) = bounds
+  use step0 <- bytes_step value (&p1[0..p1.length]) s0 end
+  let (c0s, c0e, s1) = step0
+  use step1 <- bytes_step value (&p2[0..p2.length]) s1 end
+  let (c1s, c1e, s2) = step1
+  return $Just (value.slice_clamped c0s c0e, value.slice_clamped c1s c1e, value.slice_clamped s2 end)
+
+func view_u8_match_start (value: &[U8]) -> (prefix: #[U8]) -> (suffix: #[U8]): Maybe (U32, U32) =>
+  bytes_bounds value (&prefix[0..prefix.length]) (&suffix[0..suffix.length])
+
+func view_u8_match_next (value: &[U8]) -> (start: U32) -> (end: U32) -> (delim: #[U8]): Maybe (&[U8], U32) => do try:
+  use step <- bytes_step value (&delim[0..delim.length]) start end
+  let (cs, ce, next_s) = step
+  return $Just (value.slice_clamped cs ce, next_s)
+
+func view_u8_match_end (value: &[U8]) -> (start: U32) -> (end: U32): &[U8] =>
+  value.slice_clamped start end
+
+pub const ByteView.PatternSource: PatternSource &[U8] { segment: #[U8], capture: &[U8] } = {
+  match_1: view_u8_match_1,
+  match_2: view_u8_match_2,
+  match_3: view_u8_match_3,
+  match_start: view_u8_match_start,
+  match_next: view_u8_match_next,
+  match_end: view_u8_match_end,
+}
+
+// Keep direct segment matching helper exported for callers using std/string_pattern directly.
 pub func match_segments (value: String) -> (segments: #[String]): Maybe #[String] =>
   if segments.length < 2:
     return $Nothing
   let source = value.as_bytes
   let suffix_index = segments.length - 1
-  let prefix = segments[0].as_bytes
-  let suffix = segments[suffix_index].as_bytes
-  if suffix.length > source.length:
+  let $Just (start_pos, end) = bytes_bounds source segments[0].as_bytes segments[suffix_index].as_bytes else:
     return $Nothing
-  let end = source.length - suffix.length
-  if prefix.length > end or not (matches_at source prefix 0) or not (matches_at source suffix end):
-    return $Nothing
-
-  let start = prefix.length
+  let start = start_pos
   let captures: #[String] = #[]
   for i in 1..suffix_index:
     if i >= segments.length:
       return $Nothing
-    let delimiter = segments[i].as_bytes
-    let $Just hit = find_in source delimiter start end else:
+    let $Just (cs, ce, next_s) = bytes_step source segments[i].as_bytes start end else:
       return $Nothing
-    let $Just matched = String.slice_bytes value start hit else:
+    let $Just matched = String.slice_bytes value cs ce else:
       return $Nothing
     captures := @storage.push self matched
-    start := hit + delimiter.length
-
+    start := next_s
   let $Just matched = String.slice_bytes value start end else:
     return $Nothing
   return $Just (@storage.push captures matched)
+
+// ---------------------------------------------------------------------------
+// Template interpolation (`$"hello {name}, total = {a + b}"`)
+// ---------------------------------------------------------------------------
+
+pub type Display a is trait = {
+  append_utf8: a -> own #[U8] -> #[U8],
+}
+
+pub type TemplateOutput a is trait = {
+  finish_utf8: own #[U8] -> a,
+}
+
+@[inline]
+pub func interp_start (cap: U32): #[U8] => Array.with_capacity cap
+
+@[inline]
+pub func interp_lit (buf: own #[U8]) -> (lit: #[U8]): #[U8] =>
+  Array.extend buf lit
+
+pub func interp_val (buf: own #[U8]) -> (value: a): #[U8] where { Display a } =>
+  Display.append_utf8 value buf
+
+pub func interp_finish (_seed: a) -> (buf: own #[U8]): a where { TemplateOutput a } =>
+  TemplateOutput.finish_utf8 buf
+
+func append_u32_scalars (src: &[U32]) -> (out: own #[U8]): #[U8] =>
+  out := Array.reserve self src.length
+  for cp in src:
+    if cp < 0x80:
+      out := self.push cp.to_u8
+    else if cp < 0x800:
+      out := self.push (0xc0 | (cp >> 6)).to_u8
+      out := self.push (0x80 | (cp & 63)).to_u8
+    else if cp >= 0xd800 and cp <= 0xdfff:
+      out := self.push 0xefu8
+      out := self.push 0xbfu8
+      out := self.push 0xbdu8
+    else if cp < 0x10000:
+      out := self.push (0xe0 | (cp >> 12)).to_u8
+      out := self.push (0x80 | ((cp >> 6) & 63)).to_u8
+      out := self.push (0x80 | (cp & 63)).to_u8
+    else if cp <= 0x10ffff:
+      out := self.push (0xf0 | (cp >> 18)).to_u8
+      out := self.push (0x80 | ((cp >> 12) & 63)).to_u8
+      out := self.push (0x80 | ((cp >> 6) & 63)).to_u8
+      out := self.push (0x80 | (cp & 63)).to_u8
+    else:
+      out := self.push 0xefu8
+      out := self.push 0xbfu8
+      out := self.push 0xbdu8
+  return out
+
+func display_string (value: String) -> (out: own #[U8]): #[U8] =>
+  Array.extend_view out value.as_bytes
+
+func display_string_view (value: StringView) -> (out: own #[U8]): #[U8] =>
+  Array.extend_view out value.as_bytes
+
+func display_text (value: #[U32]) -> (out: own #[U8]): #[U8] =>
+  append_u32_scalars (&value[0..value.length]) out
+
+func display_bytes (value: #[U8]) -> (out: own #[U8]): #[U8] =>
+  Array.extend out value
+
+func display_byte_view (value: &[U8]) -> (out: own #[U8]): #[U8] =>
+  Array.extend_view out value
+
+func display_char (value: Char) -> (out: own #[U8]): #[U8] =>
+  out.push value.to_u8
+
+func display_unit (_: Unit) -> (out: own #[U8]): #[U8] =>
+  Array.extend out b"()"
+
+func display_bool (value: Bool) -> (out: own #[U8]): #[U8] =>
+  if value then Array.extend out b"true" else Array.extend out b"false"
+
+func display_u8 (value: U8) -> (out: own #[U8]): #[U8] =>
+  bytes.append_u32 value.to_u32 out
+
+func display_i8 (value: I8) -> (out: own #[U8]): #[U8] =>
+  bytes.append_i32 value.to_i32 out
+
+func display_u16 (value: U16) -> (out: own #[U8]): #[U8] =>
+  bytes.append_u32 value.to_u32 out
+
+func display_i16 (value: I16) -> (out: own #[U8]): #[U8] =>
+  bytes.append_i32 value.to_i32 out
+
+pub const String.Display: Display String = {
+  append_utf8: display_string,
+}
+
+pub const StringView.Display: Display StringView = {
+  append_utf8: display_string_view,
+}
+
+pub const Text.Display: Display #[U32] = {
+  append_utf8: display_text,
+}
+
+pub const TextView.Display: Display &[U32] = {
+  append_utf8: append_u32_scalars,
+}
+
+pub const Bytes.Display: Display #[U8] = {
+  append_utf8: display_bytes,
+}
+
+pub const ByteView.Display: Display &[U8] = {
+  append_utf8: display_byte_view,
+}
+
+pub const Char.Display: Display Char = {
+  append_utf8: display_char,
+}
+
+pub const Rune.Display: Display Rune = {
+  append_utf8: bytes.append_rune,
+}
+
+func display_char_array (value: #[Char]) -> (out: own #[U8]): #[U8] =>
+  let acc = Array.reserve out value.length
+  for ch in value:
+    acc := self.push ch.to_u8
+  return acc
+
+func display_char_view (value: &[Char]) -> (out: own #[U8]): #[U8] =>
+  let acc = Array.reserve out value.length
+  for ch in value:
+    acc := self.push ch.to_u8
+  return acc
+
+func display_rune_array (value: #[Rune]) -> (out: own #[U8]): #[U8] =>
+  let acc = Array.reserve out value.length
+  for r in value:
+    acc := bytes.append_rune r self
+  return acc
+
+func display_rune_view (value: &[Rune]) -> (out: own #[U8]): #[U8] =>
+  let acc = Array.reserve out value.length
+  for r in value:
+    acc := bytes.append_rune r self
+  return acc
+
+pub const CharArray.Display: Display #[Char] = {
+  append_utf8: display_char_array,
+}
+
+pub const CharView.Display: Display &[Char] = {
+  append_utf8: display_char_view,
+}
+
+pub const RuneArray.Display: Display #[Rune] = {
+  append_utf8: display_rune_array,
+}
+
+pub const RuneView.Display: Display &[Rune] = {
+  append_utf8: display_rune_view,
+}
+
+pub const Unit.Display: Display Unit = {
+  append_utf8: display_unit,
+}
+
+pub const Bool.Display: Display Bool = {
+  append_utf8: display_bool,
+}
+
+pub const U8.Display: Display U8 = {
+  append_utf8: display_u8,
+}
+
+pub const I8.Display: Display I8 = {
+  append_utf8: display_i8,
+}
+
+pub const U16.Display: Display U16 = {
+  append_utf8: display_u16,
+}
+
+pub const I16.Display: Display I16 = {
+  append_utf8: display_i16,
+}
+
+pub const U32.Display: Display U32 = {
+  append_utf8: bytes.append_u32,
+}
+
+pub const I32.Display: Display I32 = {
+  append_utf8: bytes.append_i32,
+}
+
+pub const U64.Display: Display U64 = {
+  append_utf8: bytes.append_u64,
+}
+
+pub const I64.Display: Display I64 = {
+  append_utf8: bytes.append_i64,
+}
+
+pub const F32.Display: Display F32 = {
+  append_utf8: bytes.append_f32,
+}
+
+pub const F64.Display: Display F64 = {
+  append_utf8: bytes.append_f64,
+}
+
+func display_maybe (value: Maybe a) -> (out: own #[U8]): #[U8] where { Display a } =>
+  case value of
+    $Nothing => Array.extend out b"$Nothing"
+    $Just inner => Display.append_utf8 inner (Array.extend out b"$Just ")
+
+pub const Maybe.Display: Display (Maybe a) where { Display a } = {
+  append_utf8: display_maybe,
+}
+
+func display_result (value: Result [a, e]) -> (out: own #[U8]): #[U8] where { Display a, Display e } =>
+  case value of
+    $Ok inner => Display.append_utf8 inner (Array.extend out b"$Ok ")
+    $Err err => Display.append_utf8 err (Array.extend out b"$Err ")
+
+pub const Result.Display: Display (Result [a, e]) where { Display a, Display e } = {
+  append_utf8: display_result,
+}
+
+func display_pair (pair: (a, b)) -> (out: own #[U8]): #[U8] where { Display a, Display b } =>
+  let (x, y) = pair
+  out := self.push '('
+  out := Display.append_utf8 x self
+  out := Array.extend self b", "
+  out := Display.append_utf8 y self
+  return out.push ')'
+
+pub const Pair.Display: Display (a, b) where { Display a, Display b } = {
+  append_utf8: display_pair,
+}
+
+func display_triple (triple: (a, b, c)) -> (out: own #[U8]): #[U8] where { Display a, Display b, Display c } =>
+  let (x, y, z) = triple
+  out := self.push '('
+  out := Display.append_utf8 x self
+  out := Array.extend self b", "
+  out := Display.append_utf8 y self
+  out := Array.extend self b", "
+  out := Display.append_utf8 z self
+  return out.push ')'
+
+pub const Triple.Display: Display (a, b, c) where { Display a, Display b, Display c } = {
+  append_utf8: display_triple,
+}
+
+// TemplateOutput targets (String default, contextual Text and #[U8])
+func finish_string (buf: own #[U8]): String =>
+  let $Just s = String.from_bytes_own buf else: return "".copy
+  return s
+
+func finish_text (buf: own #[U8]): #[U32] =>
+  let $Just t = bytes.to_text buf else: return #[]
+  return t
+
+func finish_bytes (buf: own #[U8]): #[U8] => buf
+
+pub const String.TemplateOutput: TemplateOutput String = {
+  finish_utf8: finish_string,
+}
+
+pub const Text.TemplateOutput: TemplateOutput #[U32] = {
+  finish_utf8: finish_text,
+}
+
+pub const Bytes.TemplateOutput: TemplateOutput #[U8] = {
+  finish_utf8: finish_bytes,
+}

@@ -101,6 +101,7 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::kw_par_reduce { return "'@par_reduce'"; }
  if tag==squid_parse_token::char_literal { return "a character literal"; }
  if tag==squid_parse_token::byte_string { return "a byte string"; }
+ if tag==squid_parse_token::template_string { return "a template string"; }
  return "a token";
 }
 fn format_publication_message(value: Publication,out: u8[>..<]&) -> bool {

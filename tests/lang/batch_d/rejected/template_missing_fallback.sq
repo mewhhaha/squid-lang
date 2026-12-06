@@ -1,0 +1,4 @@
+// rejects: syntax_error
+func bad (s: String): String => case s of
+  $"{a}-{b}" => a.copy
+io main (): U32 => (bad "a-b").length

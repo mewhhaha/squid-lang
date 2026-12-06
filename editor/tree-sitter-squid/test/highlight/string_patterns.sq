@@ -1,10 +1,10 @@
 func parse value => case value of
-  s"*{operand}" => operand
+  $"*{operand}" => $"got {operand}"
 //^^ string
 //  ^ string
 //   ^ punctuation.special
 //    ^^^^^^^ variable
-  s"{{{left}}}->{right}" => right
+  $"{{{left}}}->{right}" => right
 //  ^^ constant.character.escape
 //     ^^^^ variable
 //            ^^ string

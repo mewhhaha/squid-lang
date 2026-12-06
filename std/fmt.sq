@@ -3,6 +3,7 @@
 
 import * as bytes from "./bytes"
 import * as string from "./string"
+export { Display } from "./string_pattern"
 
 /// Format a template string substituting `{}` (auto-indexed) and `{0}`, `{1}`, ...
 /// (explicit positional index) from `args`. Literal braces are escaped as `{{` and `}}`.

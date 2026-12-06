@@ -840,3 +840,14 @@ pub func StringView.eq (left: StringView) -> (right: StringView): Bool => sv_eq 
 pub func StringView.ne (left: StringView) -> (right: StringView): Bool => not (sv_eq left right)
 pub const StringView.Ord: Ord StringView = { cmp: sv_cmp }
 pub const StringView.Hash: Hash StringView = { hash: sv_hash }
+
+func sv_is_utf8_boundary (raw: &[U8]) -> (pos: U32): Bool =>
+  pos == raw.length or (raw[pos] & 0xc0u8) != 0x80u8
+
+pub func StringView.slice_bytes (v: StringView) -> (start: U32) -> (end: U32): Maybe StringView =>
+  let $StringView raw = v
+  if start > end or end > raw.length:
+    return $Nothing
+  if not (sv_is_utf8_boundary raw start) or not (sv_is_utf8_boundary raw end):
+    return $Nothing
+  return $Just ($StringView (raw.slice_clamped start end))

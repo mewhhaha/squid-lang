@@ -1,0 +1,5 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+func bad (s: String): String => case s of
+  s"{a}-{b}" => a.copy
+  _ => ""
+io main (): U32 => (bad "a-b").length

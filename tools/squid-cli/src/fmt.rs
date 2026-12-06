@@ -53,8 +53,8 @@ fn lex_line(line: &str) -> Vec<Token> {
             });
             break;
         }
-        // Byte strings and string patterns keep the prefix attached.
-        if matches!(b, b'b' | b's') && i + 1 < n && bytes[i + 1] == b'"' {
+        // Byte strings keep the prefix attached.
+        if b == b'b' && i + 1 < n && bytes[i + 1] == b'"' {
             let start = i;
             i += 2;
             while i < n {
@@ -67,6 +67,78 @@ fn lex_line(line: &str) -> Vec<Token> {
                     i += 1;
                 }
             }
+            out.push(Token {
+                text: line[start..i].to_string(),
+                start,
+                end: i,
+                kind: TokKind::StringLit,
+            });
+            continue;
+        }
+        // Template strings ($"...") keep the prefix attached and skip nested quotes inside {...}.
+        if b == b'$' && i + 1 < n && bytes[i + 1] == b'"' {
+            let start = i;
+            fn scan_template(bytes: &[u8], start: usize, depth: u32) -> usize {
+                let n = bytes.len();
+                let mut i = start + 2;
+                let mut brace_depth = 0u32;
+                while i < n {
+                    let ch = bytes[i];
+                    if brace_depth == 0 {
+                        if ch == b'\\' && i + 1 < n {
+                            i += 2;
+                        } else if matches!(ch, b'{' | b'}')
+                            && i + 1 < n
+                            && bytes[i + 1] == ch
+                        {
+                            i += 2;
+                        } else if ch == b'{' {
+                            brace_depth = 1;
+                            i += 1;
+                        } else if ch == b'"' {
+                            return i + 1;
+                        } else {
+                            i += 1;
+                        }
+                    } else if ch == b'{' {
+                        brace_depth += 1;
+                        i += 1;
+                    } else if ch == b'}' {
+                        brace_depth -= 1;
+                        i += 1;
+                    } else if ch == b'$' && i + 1 < n && bytes[i + 1] == b'"' && depth < 32 {
+                        i = scan_template(bytes, i, depth + 1);
+                    } else if ch == b'"' {
+                        i += 1;
+                        while i < n {
+                            if bytes[i] == b'\\' && i + 1 < n {
+                                i += 2;
+                            } else if bytes[i] == b'"' {
+                                i += 1;
+                                break;
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    } else if ch == b'\'' {
+                        i += 1;
+                        while i < n {
+                            if bytes[i] == b'\\' && i + 1 < n {
+                                i += 2;
+                            } else if bytes[i] == b'\'' {
+                                i += 1;
+                                break;
+                            } else {
+                                i += 1;
+                            }
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                i
+            }
+            i = scan_template(bytes, start, 0);
             out.push(Token {
                 text: line[start..i].to_string(),
                 start,
@@ -2872,7 +2944,7 @@ mod tests {
 
     #[test]
     fn keeps_string_pattern_prefix_attached() {
-        let source = "func operand value => case value of\n  s\"*{n}\" => n\n  _ => \"\"\n";
+        let source = "func operand value => case value of\n  $\"*{n}\" => $\"got {n}\"\n  _ => f $ \"\"\n";
         assert_eq!(format_source(source), source);
     }
 

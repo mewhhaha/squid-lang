@@ -1,0 +1,5 @@
+// rejects: non_exhaustive_match
+func bad (s: String): U32 =>
+  let $"{a}-{b}" = s
+  return a.length + b.length
+io main (): U32 => bad "a-b"

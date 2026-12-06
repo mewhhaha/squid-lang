@@ -102,6 +102,20 @@ context accepts only ASCII. For example, `"é"` is two bytes in `#[U8]` and one
 scalar in `#[Rune]`. Byte-string literals such as `b"\xff"` produce arbitrary
 `#[U8]` data. A string literal can also inhabit a matching string domain.
 
+Template strings (`$"..."`, with no space after `$`) work symmetrically in
+both directions:
+- **Interpolation (expressions):** `$"hello {name}, sum = {a + b}"` formats
+  arbitrary expressions via `Display` (unquoted for `String`, `StringView`,
+  `Text`, `&[U32]`, `&[U8]`, `#[U8]`; decimal for numbers; custom types may
+  implement `Display` from `std/fmt`). The result defaults to `String` and
+  adapts contextually to `Text` (`#[U32]`) or `#[U8]`. Escape literal braces
+  as `{{` and `}}`.
+- **Pattern matching (`case`, `if let`, `else let`, `let ... else:`):**
+  `$"{left}->{right}"` matches across `String`, `StringView`, `Text` (`#[U32]`),
+  `&[U32]` (such as lines from `text.lines`), `&[U8]` (such as `bytes.lines`),
+  and `#[U8]`, binding zero-copy views for view inputs and sliced owned values
+  for owned inputs. Space-separated `f $ "hello"` remains infix `$` application.
+
 Squid has no implicit numeric conversion. Integer arithmetic wraps at its
 bit width. `F32` rounds to binary32 (canonical quiet NaN `0x7fc00000`) and
 `F64` rounds to binary64 (canonical quiet NaN `0x7ff8000000000000`) on

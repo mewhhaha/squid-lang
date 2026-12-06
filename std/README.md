@@ -688,13 +688,13 @@ still apply.
 | [bytes.sq](bytes.sq) | `#[U8]` / `&[U8]` helpers: full LE/BE `U16`..`F64` readers (`read_*`, `try_read_*`) and writers (`append_*`), multi-byte search/split/replace, general decimal/scientific float formatting & parsing, radix 2..=36 integer formatting & parsing |
 | [string.sq](string.sq) | UTF-8 `String`, zero-copy `StringView`, `Builder`, `Chars`/`CharIndices`, ASCII case/checks, `trim*`/`strip*`/`split*`/`rsplit*`/`replace*`/`pad*`/`repeat`, full integer/float/radix parsing & formatting |
 | [text.sq](text.sq) | Unicode-scalar `Text` (`#[U32]`) operations, `Format` trait, number/collection formatting |
-| [fmt.sq](fmt.sq) | Template `format` (`{}`, `{0}`, `{{`, `}}`), `pad_left`/`pad_right`/`center`, `hex*`/`bin*`/`oct*`, `fixed_f64`, `sci_f64`, `decimal_f64`, `bytes_size` |
+| [fmt.sq](fmt.sq) | Template `format` (`{}`, `{0}`, `{{`, `}}`), `Display` trait re-export for `$"..."` interpolation, `pad_left`/`pad_right`/`center`, `hex*`/`bin*`/`oct*`, `fixed_f64`, `sci_f64`, `decimal_f64`, `bytes_size` |
 | [json.sq](json.sq) | Zero-GC flat-arena RFC 8259 JSON parser (`parse`, `parse_view`, `parse_text`) with lossless 64-bit integer storage (`as_i64_exact`), programmatic `JsonBuilder`, compact & pretty `stringify*`, and `#for`-based `JsonEncode` / `to_json_struct` |
 | [regex.sq](regex.sq) | Linear-time regex engine combining precompiled flat byte-DFA + `U8x16` SIMD prefiltering and PikeVM capturing groups (`captures`, `captures_all`, `replace_all_captures` with `$0`..`$9`/`${n}`/`$$`), counted quantifiers `{m,n}`, `\b`/`\B`, inline/scoped flags `(?i)`/`(?m)`/`(?s)`, `split`, `replace_first`, `replace_with`, lazy `FindIter` |
 | [csv.sq](csv.sq) | RFC 4180 CSV/TSV parser, serializer, and header-keyed record maps |
 | [encoding.sq](encoding.sq) | Hex, RFC 4648 Base64 & Base64URL (padded/unpadded), Base32, percent-encoding, and query-string codec |
 | [compress.sq](compress.sq) | Pure-Squid RFC 1951 DEFLATE (stored/fixed/dynamic Huffman), RFC 1950 Zlib, and RFC 1952 Gzip |
-| [string_pattern.sq](string_pattern.sq) | Compile-time string pattern matching helpers |
+| [string_pattern.sq](string_pattern.sq) | Runtime `PatternSource`, `Display`, and `TemplateOutput` helpers for symmetric `$"..."` template matching and interpolation across `String`, `StringView`, `Text`, `&[U32]`, `&[U8]`, and `#[U8]` |
 
 ### Utilities, cryptography, and testing
 

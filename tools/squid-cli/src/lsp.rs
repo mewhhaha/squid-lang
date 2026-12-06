@@ -9802,7 +9802,7 @@ func bump (arr: own Array U32): U32 =>
   let _ = @panic \"boom\"
   return acc
 func probe (value: String): String => case value of
-  s\"🚀{{escaped}}{n}\" => n
+  $\"🚀{{escaped}}{n}\" => n
   _ => \"\"
 ";
         let path = PathBuf::from("/tmp/squid_lsp_semtok_test.sq");
@@ -9882,7 +9882,7 @@ func probe (value: String): String => case value of
                 .any(|&(l, _, len, t, m)| l == 5 && len == 6 && t == 15 && (m & 8) != 0),
             "expected `@panic` macro token on line 5: {decoded:?}"
         );
-        let literal_prefix = "  s\"🚀{{escaped}}{".encode_utf16().count();
+        let literal_prefix = "  $\"🚀{{escaped}}{".encode_utf16().count();
         assert!(decoded.contains(&(8, 2, literal_prefix - 2, 12, 0)));
         assert!(decoded.contains(&(8, literal_prefix, 1, 4, 3)));
     }
