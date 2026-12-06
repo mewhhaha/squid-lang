@@ -1,0 +1,70 @@
+import * as io from "std/io"
+import * as sys_wire from "std/sys_wire"
+import * as test from "std/test"
+
+func io_checks (): Unit ! { test.Test } =>
+  // Cursor read / read_exact / read_line / seek / write
+  let c = io.cursor_from_bytes (@copy b"hello\r\nworld\n!")
+  let (c, l1) = c.read_line
+  use test.eq "cursor read_line 1" ($Ok ($Just "hello")) l1
+  let (c, l2) = c.read_line
+  use test.eq "cursor read_line 2" ($Ok ($Just "world")) l2
+  let (c, exact_err) = c.read_exact 5
+  use test.eq "cursor read_exact eof" ($Err $io.UnexpectedEof) exact_err
+  let (c, exact_ok) = c.read_exact 1
+  use test.eq "cursor read_exact 1" ($Ok (@copy b"!")) exact_ok
+  let (c, l3) = c.read_line
+  use test.eq "cursor read_line eof" ($Ok $Nothing) l3
+  let (c, pos) = c.seek ($io.Start 0)
+  use test.eq "cursor seek start" ($Ok 0u32) pos
+  let (c, wres) = c.write b"HELLO"
+  use test.eq "cursor overwrite" ($Ok 5u32) wres
+  let (c, _) = c.seek ($io.End 0)
+  let (c, _) = c.write b"?"
+  let inner = c.into_inner
+  use test.eq_bytes "cursor final buf" b"HELLO\r\nworld\n!?" (&inner[..])
+
+  // Pure in-memory Stdio handler
+  let (res, out_bytes, err_bytes) = io.with_memory_stdio (@copy b"line1\nline2") (func () =>
+    use _ <- io.println "hi stdout"
+    use _ <- io.eprintln "hi stderr"
+    use stdin_all <- io.read_all_stdin ()
+    return stdin_all)
+  use test.eq "stdio read_all_stdin" ($Ok (@copy b"line1\nline2")) res
+  use test.eq_bytes "stdio stdout" b"hi stdout\n" (&out_bytes[..])
+  use test.eq_bytes "stdio stderr" b"hi stderr\n" (&err_bytes[..])
+
+  // SSYS1 wire packet round-trip + with_sys mock handler
+  let req = sys_wire.pack_request sys_wire.op_stdio_write_stdout b"abcde"
+  use test.eq "ssys packet len" 6u32 req.length
+  if req.length >= 4:
+    use test.eq "ssys magic" sys_wire.magic req[0]
+    use test.eq "ssys version" sys_wire.version req[1]
+    use test.eq "ssys op" sys_wire.op_stdio_write_stdout req[2]
+    use test.eq "ssys byte_len" 5u32 req[3]
+  let $Just unpacked = sys_wire.unpack_bytes (&req[..]) 4 5 else:
+    use test.holds "unpack_bytes failed" false
+    return ()
+  use test.eq_bytes "ssys unpack_bytes" b"abcde" (&unpacked[..])
+
+  // Mock Sys handler driving io.with_sys
+  handler mock_sys: sys_wire.Sys =>
+    call packet =>
+      let op = if packet.length >= 3 then packet[2] else 0u32
+      if op == sys_wire.op_stdio_write_stdout:
+        let body = sys_wire.put_u32 4u32 #[]
+        return sys_wire.pack_response_raw sys_wire.status_ok (&body[..])
+      if op == sys_wire.op_stdio_read_stdin:
+        let body = sys_wire.put_bytes b"ok" #[]
+        return sys_wire.pack_response_raw sys_wire.status_ok (&body[..])
+      return sys_wire.pack_response_raw sys_wire.err_unsupported b"unsupported"
+  let (sys_w, sys_r) = ((func () =>
+    return use io.with_sys (func () =>
+      use w <- io.Stdio.write_stdout (@copy b"test")
+      use r <- io.Stdio.read_stdin 16
+      return (@copy w, @copy r))).handle mock_sys).run ()
+  use test.eq "with_sys write_stdout" ($Ok 4u32) sys_w
+  use test.eq "with_sys read_stdin" ($Ok (@copy b"ok")) sys_r
+  return ()
+
+io test_io (): test.Report => test.run io_checks

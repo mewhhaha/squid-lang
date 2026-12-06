@@ -1,0 +1,36 @@
+import * as dt from "std/datetime"
+import * as test from "std/test"
+import * as time from "std/time"
+
+func time_checks (): Unit ! { test.Test } =>
+  // Fixed clock
+  let unix_2025: I64 = 1735689600i64 * 1_000_000_000i64 // 2025-01-01T00:00:00Z
+  let (iso, mono1, mono2) = time.with_fixed_clock unix_2025 1000u64 (func () =>
+    use now <- time.now_utc ()
+    use m1 <- time.Clock.monotonic_nanos ()
+    use _ <- time.sleep (time.duration_from_millis 50i64)
+    use m2 <- time.Clock.monotonic_nanos ()
+    return (time.format_rfc3339 now, m1, m2))
+  use test.eq_string "fixed clock ISO" "2025-01-01T00:00:00Z" iso
+  use test.eq "fixed clock mono unchanged" mono1 mono2
+
+  // Stepping clock: advances on reads and sleep_nanos, measure captures elapsed duration
+  let ((val, elapsed), wall_after) = time.with_stepping_clock unix_2025 0u64 1_000_000u64 (func () =>
+    use measured <- time.measure (func () =>
+      use _ <- time.sleep (time.duration_from_millis 250i64)
+      return 42u32)
+    use now <- time.now_utc ()
+    return (measured, time.format_rfc3339 now))
+  use test.eq "measure return value" 42u32 val
+  // t0 advances mono by 1ms, sleep advances by 250ms => t1 - t0 == 251ms
+  use test.eq "measure elapsed millis" 251i64 elapsed.as_millis
+  use test.eq_string "stepping clock wall advanced" "2025-01-01T00:00:00.252Z" wall_after
+
+  // Re-exported duration helpers
+  let d = time.duration_from_secs 3i64
+  use test.eq "duration_from_secs millis" 3000i64 d.as_millis
+  let t0 = time.from_unix_secs 0i64
+  use test.eq "epoch date" (dt.date_new 1970i32 1u32 1u32) ($Just t0.date)
+  return ()
+
+io test_time (): test.Report => test.run time_checks

@@ -1,0 +1,145 @@
+//! Structured logging effect (`Log`) with severity filtering, in-memory capture,
+//! no-op suppression, and `@trace` bridge handlers.
+
+import { Eq } from "./equality"
+import { Ord, Ordering } from "./ord"
+import * as ord from "./ord"
+import * as string from "./string"
+import { Format } from "./text"
+
+/// Log severity level ordered from most verbose (`$Trace`) to most severe (`$Error`).
+pub type Level is data =
+  | $Trace
+  | $Debug
+  | $Info
+  | $Warn
+  | $Error
+
+pub func level_rank (l: Level): U32 =>
+  case l of
+    $Trace => 0
+    $Debug => 1
+    $Info => 2
+    $Warn => 3
+    $Error => 4
+
+pub func Level.eq (a: Level) -> (b: Level): Bool => level_rank a == level_rank b
+pub func Level.ne (a: Level) -> (b: Level): Bool => level_rank a != level_rank b
+pub const Level.Eq: Eq Level = { eq: Level.eq }
+
+pub func Level.cmp (a: Level) -> (b: Level): Ordering =>
+  ord.cmp (level_rank a) (level_rank b)
+
+pub const Level.Ord: Ord Level = { cmp: Level.cmp }
+
+pub func Level.name (l: Level): String =>
+  case l of
+    $Trace => "TRACE"
+    $Debug => "DEBUG"
+    $Info => "INFO"
+    $Warn => "WARN"
+    $Error => "ERROR"
+
+pub func Level.format (l: Level): Text => string.to_text (Level.name l)
+pub const Level.Format: Format Level = { format: Level.format }
+
+/// One structured log record.
+pub type LogEntry is data = $LogEntry {
+  level: Level,
+  target: String,
+  message: String,
+}
+
+pub func LogEntry.eq (a: LogEntry) -> (b: LogEntry): Bool =>
+  Level.eq a.level b.level and a.target == b.target and a.message == b.message
+
+pub func LogEntry.ne (a: LogEntry) -> (b: LogEntry): Bool => not (LogEntry.eq a b)
+pub const LogEntry.Eq: Eq LogEntry = { eq: LogEntry.eq }
+
+pub func format_entry (e: LogEntry): String =>
+  let b = string.builder ()
+  b := self.push_str "["
+  b := self.push_str (Level.name e.level)
+  if not e.target.is_empty:
+    b := self.push_str " "
+    b := self.push_str e.target
+  b := self.push_str "] "
+  b := self.push_str e.message
+  return b.finish
+
+/// Structured logging capability effect.
+pub type Log is effect = {
+  log: LogEntry -> Unit,
+  enabled: Level -> Bool,
+}
+
+/// Emit a log entry at `level` for `target`.
+pub func emit (level: Level) -> (target: String) -> (message: String): Unit ! { Log } =>
+  use ok <- Log.enabled level
+  if ok:
+    use Log.log ($LogEntry { level, target: target.copy, message: message.copy })
+  return ()
+
+pub func trace (target: String) -> (message: String): Unit ! { Log } =>
+  return use emit $Trace target message
+
+pub func debug (target: String) -> (message: String): Unit ! { Log } =>
+  return use emit $Debug target message
+
+pub func info (target: String) -> (message: String): Unit ! { Log } =>
+  return use emit $Info target message
+
+pub func warn (target: String) -> (message: String): Unit ! { Log } =>
+  return use emit $Warn target message
+
+pub func error (target: String) -> (message: String): Unit ! { Log } =>
+  return use emit $Error target message
+
+/// Capture all emitted log entries into an array, returning `(result, entries)`.
+pub func with_collector (min_level: Level) -> (body: Unit -> a ! { Log | e }): (a, #[LogEntry]) ! { | e } =>
+  let entries: #[LogEntry] = #[]
+  let min_rank = level_rank min_level
+  handler h_collect: Log =>
+    log entry =>
+      if level_rank entry.level >= min_rank:
+        let owned_entry = $LogEntry {
+          level: entry.level,
+          target: entry.target.copy,
+          message: entry.message.copy,
+        }
+        entries := @storage.push self owned_entry
+      return ()
+    enabled level =>
+      return level_rank level >= min_rank
+  let res = (body.handle h_collect).run ()
+  return (res, entries)
+
+/// Drop all log entries without performing any work.
+pub func with_noop (body: Unit -> a ! { Log | e }): a ! { | e } =>
+  handler h_noop: Log =>
+    log _ => return ()
+    enabled _ => return false
+  return (body.handle h_noop).run ()
+
+/// Filter log entries below `min_level` and forward qualifying entries to an outer `Log` handler.
+pub func with_min_level (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! { Log | e } =>
+  let (res, captured) = with_collector min_level body
+  for i in 0..captured.length:
+    let entry = captured[i]
+    use ok <- Log.enabled entry.level
+    if ok:
+      use Log.log ($LogEntry { level: entry.level, target: entry.target.copy, message: entry.message.copy })
+  return res
+
+/// Bridge `Log` to Squid's built-in `@trace` diagnostic channel for entries at or above `min_level`.
+pub func with_trace (min_level: Level) -> (body: Unit -> a ! { Log | e }): a ! { | e } =>
+  let min_rank = level_rank min_level
+  handler h_trace: Log =>
+    log entry =>
+      if level_rank entry.level >= min_rank:
+        let line = format_entry entry
+        @trace (string.to_text line)
+      return ()
+    enabled level =>
+      return level_rank level >= min_rank
+  return (body.handle h_trace).run ()

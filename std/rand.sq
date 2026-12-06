@@ -2,6 +2,7 @@
 //! shuffling, Box-Muller normal variates, and the `Entropy` host-capability effect.
 
 import * as math from "./math"
+import * as sys_wire from "./sys_wire"
 
 /// Pure deterministic Xoshiro256** pseudo-random number generator.
 pub type Rng is data = $Rng { s0: U64, s1: U64, s2: U64, s3: U64 }
@@ -236,3 +237,29 @@ pub func with_seed (seed: U64) -> (body: Unit -> a ! { Entropy | e }): a ! { | e
       state := next
       return buf
   return (body.handle h_entropy).run ()
+
+/// Handle `Entropy` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
+pub func with_sys (body: Unit -> a ! { Entropy, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
+  handler h_entropy_sys: Entropy =>
+    next_u64 () =>
+      use resp <- sys_wire.call sys_wire.op_entropy_u64 b""
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_u64 (&raw[..]) 0 of
+            $Just (v, _) => v
+            $Nothing => 0u64
+        $Err _ => 0u64
+    fill_bytes count =>
+      let req = sys_wire.put_u32 count #[]
+      use resp <- sys_wire.call sys_wire.op_entropy_bytes (&req[..])
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => @copy buf
+            $Nothing => #[]
+        $Err _ => #[]
+  return use @handle h_entropy_sys body
+
+/// Handle `Entropy` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Entropy, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>
+  return use sys_wire.with_host host (func () => return use with_sys body)

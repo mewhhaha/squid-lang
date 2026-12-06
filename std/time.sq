@@ -1,0 +1,104 @@
+//! Capability-scoped `Clock` effect (wall clock, monotonic timer, and sleep)
+//! with deterministic virtual-clock handlers for testing and `SSYS1` ABI-8 host providers.
+//!
+//! Pure calendar/duration types live in `std/datetime`; key constructors and
+//! formatting helpers are surfaced here for convenience.
+
+import * as dt from "./datetime"
+import * as sys_wire from "./sys_wire"
+
+// Convenience constructors delegating to `std/datetime`.
+pub func duration_from_secs (s: I64): dt.Duration => dt.from_secs s
+pub func duration_from_millis (ms: I64): dt.Duration => dt.from_millis ms
+pub func duration_from_micros (us: I64): dt.Duration => dt.from_micros us
+pub func duration_from_nanos (ns: I64): dt.Duration => dt.from_nanos ns
+pub func from_unix_secs (secs: I64): dt.DateTime => dt.from_unix_secs secs
+pub func from_unix_nanos (nanos: I64): dt.DateTime => dt.from_unix_nanos nanos
+pub func format_rfc3339 (t: dt.DateTime): String => t.format_rfc3339
+pub func parse_rfc3339 (s: String): Maybe dt.DateTime => dt.parse_rfc3339 s
+
+/// Capability effect for wall-clock time, monotonic elapsed time, and sleeping.
+pub type Clock is effect = {
+  now_unix_nanos: Unit -> I64,
+  monotonic_nanos: Unit -> U64,
+  sleep_nanos: U64 -> Unit,
+}
+
+/// Current UTC timestamp as a [`dt.DateTime`].
+pub func now_utc (): dt.DateTime ! { Clock } =>
+  use ns <- Clock.now_unix_nanos ()
+  return dt.from_unix_nanos ns
+
+/// Sleep for `d` (non-positive durations are a no-op).
+pub func sleep (d: dt.Duration): Unit ! { Clock } =>
+  let ns = d.as_nanos
+  if ns > 0i64:
+    use Clock.sleep_nanos ns.to_u64
+  return ()
+
+/// Measure the monotonic elapsed [`dt.Duration`] of running `body`.
+pub func measure (body: Unit -> a ! { Clock | e }): (a, dt.Duration) ! { Clock | e } =>
+  use t0 <- Clock.monotonic_nanos ()
+  use res <- body ()
+  use t1 <- Clock.monotonic_nanos ()
+  let elapsed = if t1 >= t0 then (t1 - t0).to_i64 else 0i64
+  return (res, dt.from_nanos elapsed)
+
+/// Pure fixed-clock handler: wall and monotonic clocks remain constant (sleeps are no-ops).
+pub func with_fixed_clock (unix_nanos: I64) -> (mono_nanos: U64) -> (body: Unit -> a ! { Clock | e }): a ! { | e } =>
+  handler h_clock: Clock =>
+    now_unix_nanos () => return unix_nanos
+    monotonic_nanos () => return mono_nanos
+    sleep_nanos _ => return ()
+  return (body.handle h_clock).run ()
+
+/// Pure virtual stepping clock: every `sleep_nanos n` advances both wall and monotonic
+/// clocks by `n`, and every clock read advances monotonic/wall time by `tick_nanos`.
+pub func with_stepping_clock (start_unix_nanos: I64) -> (start_mono_nanos: U64) -> (tick_nanos: U64) -> (body: Unit -> a ! { Clock | e }): a ! { | e } =>
+  let wall = start_unix_nanos
+  let mono = start_mono_nanos
+  handler h_clock_step: Clock =>
+    now_unix_nanos () =>
+      let out = wall
+      wall := self + tick_nanos.to_i64
+      mono := self + tick_nanos
+      return out
+    monotonic_nanos () =>
+      let out = mono
+      wall := self + tick_nanos.to_i64
+      mono := self + tick_nanos
+      return out
+    sleep_nanos ns =>
+      wall := self + ns.to_i64
+      mono := self + ns
+      return ()
+  return (body.handle h_clock_step).run ()
+
+/// Handle `Clock` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
+pub func with_sys (body: Unit -> a ! { Clock, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
+  handler h_clock_sys: Clock =>
+    now_unix_nanos () =>
+      use resp <- sys_wire.call sys_wire.op_clock_now_unix_nanos b""
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_i64 (&raw[..]) 0 of
+            $Just (v, _) => v
+            $Nothing => 0i64
+        $Err _ => 0i64
+    monotonic_nanos () =>
+      use resp <- sys_wire.call sys_wire.op_clock_monotonic_nanos b""
+      return case resp of
+        $Ok raw =>
+          case sys_wire.get_u64 (&raw[..]) 0 of
+            $Just (v, _) => v
+            $Nothing => 0u64
+        $Err _ => 0u64
+    sleep_nanos ns =>
+      let req = sys_wire.put_u64 ns #[]
+      use _ <- sys_wire.call sys_wire.op_clock_sleep_nanos (&req[..])
+      return ()
+  return use @handle h_clock_sys body
+
+/// Handle `Clock` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Clock, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>
+  return use sys_wire.with_host host (func () => return use with_sys body)

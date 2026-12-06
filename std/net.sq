@@ -1,0 +1,356 @@
+//! Capability-scoped networking effect (`Net`) for TCP sockets and HTTP requests,
+//! with pure mock handlers for deterministic testing and `SSYS1` ABI-8 host providers.
+
+import { Eq } from "./equality"
+import * as bytes from "./bytes"
+import * as map from "./map"
+import * as string from "./string"
+import * as sys_wire from "./sys_wire"
+import { Format } from "./text"
+
+/// Structured network error.
+pub type NetError is data =
+  | $ConnectionRefused
+  | $TimedOut
+  | $AddrInUse
+  | $InvalidAddr
+  | $Closed
+  | $DnsFailed
+  | $Other String
+
+pub func NetError.eq (a: NetError) -> (b: NetError): Bool =>
+  return case (a, b) of
+    ($ConnectionRefused, $ConnectionRefused) => true
+    ($TimedOut, $TimedOut) => true
+    ($AddrInUse, $AddrInUse) => true
+    ($InvalidAddr, $InvalidAddr) => true
+    ($Closed, $Closed) => true
+    ($DnsFailed, $DnsFailed) => true
+    ($Other x, $Other y) => x == y
+    _ => false
+
+pub func NetError.ne (a: NetError) -> (b: NetError): Bool => not (NetError.eq a b)
+pub const NetError.Eq: Eq NetError = { eq: NetError.eq }
+
+pub func NetError.format (e: NetError): Text =>
+  return case e of
+    $ConnectionRefused => "connection refused"
+    $TimedOut => "timed out"
+    $AddrInUse => "address in use"
+    $InvalidAddr => "invalid address"
+    $Closed => "connection closed"
+    $DnsFailed => "DNS lookup failed"
+    $Other msg => string.to_text msg
+
+pub const NetError.Format: Format NetError = { format: NetError.format }
+
+func decode_net_error (code: U32) -> (msg: String): NetError =>
+  if code == sys_wire.err_connection_refused:
+    return $ConnectionRefused
+  if code == sys_wire.err_timed_out:
+    return $TimedOut
+  if code == sys_wire.err_addr_in_use:
+    return $AddrInUse
+  if code == sys_wire.err_invalid_addr:
+    return $InvalidAddr
+  if code == sys_wire.err_closed:
+    return $Closed
+  if code == sys_wire.err_dns_failed:
+    return $DnsFailed
+  return $Other msg.copy
+
+/// Network endpoint (`host` + `port`).
+pub type SocketAddr is data = $SocketAddr {
+  host: String,
+  port: U32,
+}
+
+pub func addr (host: String) -> (port: U32): SocketAddr =>
+  $SocketAddr { host: host.copy, port }
+
+pub func SocketAddr.to_string (a: SocketAddr): String =>
+  let b = string.builder ()
+  b := self.push_str a.host
+  b := self.push_str ":"
+  b := self.push_str (string.from_u32 a.port)
+  return b.finish
+
+/// Opaque handle to an open host-managed TCP connection.
+pub type TcpHandle is data = $TcpHandle U32
+
+pub func TcpHandle.id (h: TcpHandle): U32 =>
+  let $TcpHandle v = h
+  return v
+
+pub func TcpHandle.eq (a: TcpHandle) -> (b: TcpHandle): Bool => a.id == b.id
+pub func TcpHandle.ne (a: TcpHandle) -> (b: TcpHandle): Bool => a.id != b.id
+pub const TcpHandle.Eq: Eq TcpHandle = { eq: TcpHandle.eq }
+pub func TcpHandle.format (h: TcpHandle): Text =>
+  string.to_text (string.concat "TcpHandle(" (string.concat (string.from_u32 h.id) ")"))
+pub const TcpHandle.Format: Format TcpHandle = { format: TcpHandle.format }
+
+/// Standard HTTP request methods.
+pub type HttpMethod is data =
+  | $Get
+  | $Post
+  | $Put
+  | $Delete
+  | $Patch
+  | $Head
+
+pub func HttpMethod.code (m: HttpMethod): U32 =>
+  case m of
+    $Get => 0
+    $Post => 1
+    $Put => 2
+    $Delete => 3
+    $Patch => 4
+    $Head => 5
+
+pub func HttpMethod.eq (a: HttpMethod) -> (b: HttpMethod): Bool =>
+  HttpMethod.code a == HttpMethod.code b
+
+pub func HttpMethod.ne (a: HttpMethod) -> (b: HttpMethod): Bool =>
+  not (HttpMethod.eq a b)
+
+pub const HttpMethod.Eq: Eq HttpMethod = { eq: HttpMethod.eq }
+
+/// Outbound HTTP request descriptor.
+pub type HttpRequest is data = $HttpRequest {
+  method: HttpMethod,
+  url: String,
+  headers: #[(String, String)],
+  body: #[U8],
+}
+
+/// Inbound HTTP response.
+pub type HttpResponse is data = $HttpResponse {
+  status: U32,
+  headers: #[(String, String)],
+  body: #[U8],
+}
+
+/// Capability effect for TCP connections and HTTP client requests.
+pub type Net is effect = {
+  tcp_connect: SocketAddr -> Result [TcpHandle, NetError],
+  tcp_read: (TcpHandle, U32) -> Result [#[U8], NetError],
+  tcp_write: (TcpHandle, #[U8]) -> Result [U32, NetError],
+  tcp_close: TcpHandle -> Result [Unit, NetError],
+  http_request: HttpRequest -> Result [HttpResponse, NetError],
+}
+
+func clone_http_result (res: Result [HttpResponse, NetError]): Result [HttpResponse, NetError] =>
+  return case res of
+    $Err e => $Err (@copy e)
+    $Ok r =>
+      let hdrs: #[(String, String)] = Array.with_capacity r.headers.length
+      for i in 0..r.headers.length:
+        let (k, v) = r.headers[i]
+        hdrs := @storage.push self (k.copy, v.copy)
+      return $Ok ($HttpResponse { status: r.status, headers: hdrs, body: @copy r.body })
+
+/// Convenience HTTP GET request.
+pub func http_get (url: String): Result [HttpResponse, NetError] ! { Net } =>
+  use res <- Net.http_request ($HttpRequest {
+    method: $Get,
+    url: url.copy,
+    headers: #[],
+    body: #[],
+  })
+  return clone_http_result res
+
+/// Convenience HTTP POST request with a raw byte payload.
+pub func http_post (url: String) -> (body: own #[U8]): Result [HttpResponse, NetError] ! { Net } =>
+  use res <- Net.http_request ($HttpRequest {
+    method: $Post,
+    url: url.copy,
+    headers: #[],
+    body,
+  })
+  return clone_http_result res
+
+/// Convenience HTTP response body decoded as UTF-8 `String`.
+pub func HttpResponse.body_string (resp: HttpResponse): Maybe String =>
+  case String.from_bytes resp.body of
+    $Just s => $Just s.copy
+    $Nothing => $Nothing
+
+// ---------------------------------------------------------------------------
+// Pure in-memory MockNet handler for zero-network testing
+// ---------------------------------------------------------------------------
+
+type MockTcpConn is data = $MockTcpConn {
+  inbox: #[U8],
+  read_pos: U32,
+  written: #[U8],
+  closed: Bool,
+}
+
+func mock_lookup_conn (hid: U32) -> (conns: map.Map [U32, MockTcpConn]): Maybe MockTcpConn =>
+  case conns.get hid of
+    $Just c => $Just ($MockTcpConn {
+      inbox: @copy c.inbox,
+      read_pos: c.read_pos,
+      written: @copy c.written,
+      closed: c.closed,
+    })
+    $Nothing => $Nothing
+
+/// Pure in-memory `Net` handler.
+/// - `tcp_replies`: map from `"host:port"` to canned inbound bytes for any connection to that endpoint.
+/// - `http_handler`: pure callback answering `HttpRequest`s.
+/// Returns `(result, written_by_handle)` where `written_by_handle` records all bytes written per `TcpHandle.id`.
+pub func with_mock_net (tcp_replies: own map.Map [String, #[U8]]) -> (http_handler: HttpRequest -> Result [HttpResponse, NetError]) -> (body: Unit -> a ! { Net | e }): (a, map.Map [U32, #[U8]]) ! { | e } =>
+  let endpoints: map.Map [String, #[U8]] = tcp_replies
+  let conns: map.Map [U32, MockTcpConn] = map.empty ()
+  let next_id: U32 = 1
+  handler h_net: Net =>
+    tcp_connect target =>
+      let key = target.to_string
+      let $Just reply = endpoints.get key else:
+        return $Err $ConnectionRefused
+      let hid = next_id
+      next_id := self + 1
+      let conn = $MockTcpConn {
+        inbox: @copy reply,
+        read_pos: 0,
+        written: #[],
+        closed: false,
+      }
+      conns := map.insert hid conn self
+      return $Ok ($TcpHandle hid)
+    tcp_read (handle, max_bytes) =>
+      let hid = handle.id
+      let $Just conn = mock_lookup_conn hid conns else:
+        return $Err $Closed
+      if conn.closed:
+        return $Err $Closed
+      let avail = if conn.read_pos >= conn.inbox.length then 0 else conn.inbox.length - conn.read_pos
+      let take = min max_bytes avail
+      let chunk: #[U8] = Array.with_capacity take
+      for i in 0..take:
+        chunk := @storage.push self conn.inbox[conn.read_pos + i]
+      let updated = $MockTcpConn {
+        inbox: @copy conn.inbox,
+        read_pos: conn.read_pos + take,
+        written: @copy conn.written,
+        closed: false,
+      }
+      conns := map.insert hid updated self
+      return $Ok chunk
+    tcp_write (handle, chunk) =>
+      let hid = handle.id
+      let $Just conn = mock_lookup_conn hid conns else:
+        return $Err $Closed
+      if conn.closed:
+        return $Err $Closed
+      let n = chunk.length
+      let next_written = bytes.extend_view (&chunk[..]) (@copy conn.written)
+      let updated = $MockTcpConn {
+        inbox: @copy conn.inbox,
+        read_pos: conn.read_pos,
+        written: next_written,
+        closed: false,
+      }
+      conns := map.insert hid updated self
+      return $Ok n
+    tcp_close handle =>
+      let hid = handle.id
+      let $Just conn = mock_lookup_conn hid conns else:
+        return $Err $Closed
+      let updated = $MockTcpConn {
+        inbox: @copy conn.inbox,
+        read_pos: conn.read_pos,
+        written: @copy conn.written,
+        closed: true,
+      }
+      conns := map.insert hid updated self
+      return $Ok ()
+    http_request req =>
+      return http_handler req
+  let res = (body.handle h_net).run ()
+  let written_map: map.Map [U32, #[U8]] = map.empty ()
+  for entry in conns.entries:
+    let (hid, conn) = entry
+    written_map := map.insert hid (@copy conn.written) self
+  return (res, written_map)
+
+// ---------------------------------------------------------------------------
+// SSYS1 host capability handler
+// ---------------------------------------------------------------------------
+
+func decode_http_response (raw: &[U8]): Result [HttpResponse, NetError] =>
+  let $Just (status, p1) = sys_wire.get_u32 raw 0 else:
+    return $Err ($Other "malformed http status")
+  let $Just (hcount, p2) = sys_wire.get_u32 raw p1 else:
+    return $Err ($Other "malformed http header count")
+  let headers: #[(String, String)] = Array.with_capacity hcount
+  let p = p2
+  for _ in 0..hcount:
+    let $Just (k, pa) = sys_wire.get_string raw p else:
+      return $Err ($Other "malformed http header key")
+    let $Just (v, pb) = sys_wire.get_string raw pa else:
+      return $Err ($Other "malformed http header value")
+    headers := @storage.push self (k, v)
+    p := pb
+  let $Just (body, _) = sys_wire.get_bytes raw p else:
+    return $Err ($Other "malformed http body")
+  return $Ok ($HttpResponse { status, headers, body })
+
+/// Handle `Net` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
+pub func with_sys (body: Unit -> a ! { Net, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
+  handler h_net_sys: Net =>
+    tcp_connect target =>
+      let req = sys_wire.put_string target.host #[]
+      req := sys_wire.put_u32 target.port self
+      use resp <- sys_wire.call sys_wire.op_net_tcp_connect (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_net_error code msg)
+        $Ok raw =>
+          case sys_wire.get_u32 (&raw[..]) 0 of
+            $Just (hid, _) => $Ok ($TcpHandle hid)
+            $Nothing => $Err ($Other "malformed tcp_connect response")
+    tcp_read (handle, max_bytes) =>
+      let req = sys_wire.put_u32 handle.id #[]
+      req := sys_wire.put_u32 max_bytes self
+      use resp <- sys_wire.call sys_wire.op_net_tcp_read (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_net_error code msg)
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => $Ok (@copy buf)
+            $Nothing => $Err ($Other "malformed tcp_read response")
+    tcp_write (handle, chunk) =>
+      let req = sys_wire.put_u32 handle.id #[]
+      req := sys_wire.put_bytes (&chunk[..]) self
+      use resp <- sys_wire.call sys_wire.op_net_tcp_write (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_net_error code msg)
+        $Ok raw =>
+          case sys_wire.get_u32 (&raw[..]) 0 of
+            $Just (n, _) => $Ok n
+            $Nothing => $Err ($Other "malformed tcp_write response")
+    tcp_close handle =>
+      let req = sys_wire.put_u32 handle.id #[]
+      use resp <- sys_wire.call sys_wire.op_net_tcp_close (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_net_error code msg)
+        $Ok _ => $Ok ()
+    http_request req_in =>
+      let req = sys_wire.put_u32 (HttpMethod.code req_in.method) #[]
+      req := sys_wire.put_string req_in.url self
+      req := sys_wire.put_u32 req_in.headers.length self
+      for i in 0..req_in.headers.length:
+        let (k, v) = req_in.headers[i]
+        req := sys_wire.put_string k self
+        req := sys_wire.put_string v self
+      req := sys_wire.put_bytes (&req_in.body[..]) self
+      use resp <- sys_wire.call sys_wire.op_net_http_request (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_net_error code msg)
+        $Ok raw => decode_http_response (&raw[..])
+  return use @handle h_net_sys body
+
+/// Handle `Net` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Net, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>
+  return use sys_wire.with_host host (func () => return use with_sys body)

@@ -1,0 +1,45 @@
+import * as log from "std/log"
+import * as test from "std/test"
+
+func log_checks (): Unit ! { test.Test } =>
+  // Level ordering & formatting
+  use test.holds "Trace < Error" (log.Level.cmp $log.Trace $log.Error).is_less
+  use test.eq_string "Level.name" "WARN" (log.Level.name $log.Warn)
+
+  // Collector with min_level filtering
+  let (val, entries) = log.with_collector $log.Info (func () =>
+    use log.trace "db" "skipped trace"
+    use log.debug "db" "skipped debug"
+    use log.info "app" "started"
+    use log.warn "app" "low disk"
+    use log.error "net" "timeout"
+    return 99u32)
+  use test.eq "collector return val" 99u32 val
+  use test.eq "collector filtered count" 3u32 entries.length
+  if entries.length == 3:
+    use test.eq "entry 0 level" $log.Info entries[0].level
+    use test.eq_string "entry 0 formatted" "[INFO app] started" (log.format_entry entries[0])
+    use test.eq_string "entry 2 formatted" "[ERROR net] timeout" (log.format_entry entries[2])
+
+  // Nested with_min_level tightening
+  let (_, filtered) = log.with_collector $log.Trace (func () =>
+    use log.info "outer" "kept"
+    use log.with_min_level $log.Error (func () =>
+      use log.warn "inner" "dropped"
+      use log.error "inner" "kept error"
+      return ())
+    return ())
+  use test.eq "nested min_level count" 2u32 filtered.length
+  if filtered.length == 2:
+    use test.eq_string "nested entry 0" "[INFO outer] kept" (log.format_entry filtered[0])
+    use test.eq_string "nested entry 1" "[ERROR inner] kept error" (log.format_entry filtered[1])
+
+  // with_noop disables logging cleanly
+  let enabled_in_noop = log.with_noop (func () =>
+    use log.error "x" "ignored"
+    use ok <- log.Log.enabled $log.Error
+    return ok)
+  use test.holds_not "with_noop disabled" enabled_in_noop
+  return ()
+
+io test_log (): test.Report => test.run log_checks

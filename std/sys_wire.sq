@@ -1,0 +1,227 @@
+//! Versioned `SSYS1` binary packet framing for host-capability effects over
+//! Squid's ABI-8 `#[U32] -> #[U32] ! {Foreign}` host-call contract.
+//!
+//! All system capability domains (`std/io`, `std/fs`, `std/time`, `std/env`,
+//! `std/net`, `std/rand.Entropy`) share the single [`Sys`] packet-exchange
+//! effect. Host embeddings opt in to capabilities explicitly by supplying a
+//! `#[U32] -> #[U32] ! {Foreign}` callback via [`provider`]; unit tests swap
+//! in pure in-memory handlers with zero host authority.
+
+import * as bytes from "./bytes"
+
+// Packet magic (`SSYS` = 0x53535953) and protocol version.
+pub const magic: U32 = 0x5353_5953
+pub const version: U32 = 1
+
+// Stdio opcodes (0x01xx)
+pub const op_stdio_read_stdin: U32 = 0x0101
+pub const op_stdio_write_stdout: U32 = 0x0102
+pub const op_stdio_write_stderr: U32 = 0x0103
+pub const op_stdio_flush_stdout: U32 = 0x0104
+
+// Filesystem opcodes (0x02xx)
+pub const op_fs_read_file: U32 = 0x0201
+pub const op_fs_write_file: U32 = 0x0202
+pub const op_fs_append_file: U32 = 0x0203
+pub const op_fs_exists: U32 = 0x0204
+pub const op_fs_is_file: U32 = 0x0205
+pub const op_fs_is_dir: U32 = 0x0206
+pub const op_fs_list_dir: U32 = 0x0207
+pub const op_fs_mkdir: U32 = 0x0208
+pub const op_fs_remove_file: U32 = 0x0209
+pub const op_fs_remove_dir: U32 = 0x020a
+pub const op_fs_metadata: U32 = 0x020b
+pub const op_fs_rename: U32 = 0x020c
+
+// Clock opcodes (0x03xx)
+pub const op_clock_now_unix_nanos: U32 = 0x0301
+pub const op_clock_monotonic_nanos: U32 = 0x0302
+pub const op_clock_sleep_nanos: U32 = 0x0303
+
+// Env opcodes (0x04xx)
+pub const op_env_args: U32 = 0x0401
+pub const op_env_get_var: U32 = 0x0402
+pub const op_env_set_var: U32 = 0x0403
+pub const op_env_remove_var: U32 = 0x0404
+pub const op_env_vars: U32 = 0x0405
+pub const op_env_current_dir: U32 = 0x0406
+pub const op_env_set_exit_code: U32 = 0x0407
+
+// Net opcodes (0x05xx)
+pub const op_net_tcp_connect: U32 = 0x0501
+pub const op_net_tcp_read: U32 = 0x0502
+pub const op_net_tcp_write: U32 = 0x0503
+pub const op_net_tcp_close: U32 = 0x0504
+pub const op_net_http_request: U32 = 0x0505
+
+// Entropy opcodes (0x06xx)
+pub const op_entropy_u64: U32 = 0x0601
+pub const op_entropy_bytes: U32 = 0x0602
+
+// Response status codes.
+pub const status_ok: U32 = 0
+pub const err_not_found: U32 = 1
+pub const err_already_exists: U32 = 2
+pub const err_permission_denied: U32 = 3
+pub const err_invalid_input: U32 = 4
+pub const err_unexpected_eof: U32 = 5
+pub const err_broken_pipe: U32 = 6
+pub const err_not_a_dir: U32 = 7
+pub const err_is_a_dir: U32 = 8
+pub const err_invalid_path: U32 = 9
+pub const err_connection_refused: U32 = 10
+pub const err_timed_out: U32 = 11
+pub const err_addr_in_use: U32 = 12
+pub const err_invalid_addr: U32 = 13
+pub const err_closed: U32 = 14
+pub const err_dns_failed: U32 = 15
+pub const err_unsupported: U32 = 16
+pub const err_other: U32 = 17
+
+/// Single ABI-8 packet-exchange effect shared by all host-capability stdlib modules.
+pub type Sys is effect = {
+  call: #[U32] -> #[U32],
+}
+
+/// Wrap an ABI-8 `#[U32] -> #[U32] ! {Foreign}` callback as a [`Sys`] effect provider.
+pub func provider (host: #[U32] -> #[U32] ! {Foreign}) =>
+  @effect.provider Sys.call host
+
+/// Run `body` handling [`Sys`] directly via an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host callback.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Sys, Foreign | e }): a ! { Foreign | e } =>
+  handler h_sys: Sys =>
+    call packet => return use host packet
+  return use @handle h_sys body
+
+/// Pack raw payload bytes into an `SSYS1` request packet `[magic, version, op, byte_len, words...]`.
+pub func pack_request (op: U32) -> (payload: &[U8]): #[U32] =>
+  let n = payload.length
+  let word_count = (n + 3) >> 2
+  let out: #[U32] = Array.with_capacity (4 + word_count)
+  out := @storage.push self magic
+  out := @storage.push self version
+  out := @storage.push self op
+  out := @storage.push self n
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return out
+    let b0 = payload[i].to_u32
+    let b1 = if i + 1 < n then payload[i + 1].to_u32 else 0u32
+    let b2 = if i + 2 < n then payload[i + 2].to_u32 else 0u32
+    let b3 = if i + 3 < n then payload[i + 3].to_u32 else 0u32
+    let w = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    out := @storage.push self w
+    i := self + 4
+
+/// Pack an `SSYS1` response packet `[magic, status, byte_len, words...]` (useful in mock `Sys` handlers).
+pub func pack_response (status: U32) -> (payload: &[U8]): #[U8] -> #[U32] =>
+  func _ => pack_response_raw status payload
+
+pub func pack_response_raw (status: U32) -> (payload: &[U8]): #[U32] =>
+  let n = payload.length
+  let word_count = (n + 3) >> 2
+  let out: #[U32] = Array.with_capacity (3 + word_count)
+  out := @storage.push self magic
+  out := @storage.push self status
+  out := @storage.push self n
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return out
+    let b0 = payload[i].to_u32
+    let b1 = if i + 1 < n then payload[i + 1].to_u32 else 0u32
+    let b2 = if i + 2 < n then payload[i + 2].to_u32 else 0u32
+    let b3 = if i + 3 < n then payload[i + 3].to_u32 else 0u32
+    let w = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    out := @storage.push self w
+    i := self + 4
+
+/// Unpack `byte_len` bytes packed little-endian starting at `words[word_offset..]`.
+pub func unpack_bytes (words: &[U32]) -> (word_offset: U32) -> (byte_len: U32): Maybe #[U8] =>
+  let needed_words = (byte_len + 3) >> 2
+  if word_offset > words.length or words.length - word_offset < needed_words:
+    return $Nothing
+  let out: #[U8] = Array.with_capacity byte_len
+  let i: U32 = 0
+  for ever:
+    if i >= byte_len:
+      return $Just out
+    let w = words[word_offset + (i >> 2)]
+    let shift = (i & 3u32) << 3
+    out := @storage.push self ((w >> shift) & 0xffu32).to_u8
+    i := self + 1
+
+/// Decode an `SSYS1` response packet into `$Ok payload_bytes` or `$Err (status_code, message)`.
+pub func unpack_response (resp: &[U32]): Result [#[U8], (U32, String)] =>
+  if resp.length < 3 or resp[0] != magic:
+    return $Err (err_other, "malformed SSYS1 response packet")
+  let status = resp[1]
+  let blen = resp[2]
+  let $Just body = unpack_bytes resp 3 blen else:
+    return $Err (err_other, "truncated SSYS1 response payload")
+  if status == status_ok:
+    return $Ok body
+  let msg = case String.from_bytes body of
+    $Just s => s.copy
+    $Nothing => "host error"
+  return $Err (status, msg)
+
+/// Send one `SSYS1` request over [`Sys`] and decode its response.
+pub func call (op: U32) -> (payload: &[U8]): Result [#[U8], (U32, String)] ! { Sys } =>
+  let req = pack_request op payload
+  use resp <- Sys.call req
+  return unpack_response (&resp[..])
+
+// ---------------------------------------------------------------------------
+// Length-prefixed little-endian binary payload helpers
+// ---------------------------------------------------------------------------
+
+pub func put_u32 (v: U32) -> (buf: own #[U8]): #[U8] => bytes.append_u32_le v buf
+pub func put_i32 (v: I32) -> (buf: own #[U8]): #[U8] => bytes.append_i32_le v buf
+pub func put_u64 (v: U64) -> (buf: own #[U8]): #[U8] => bytes.append_u64_le v buf
+pub func put_i64 (v: I64) -> (buf: own #[U8]): #[U8] => bytes.append_i64_le v buf
+
+pub func put_bytes (raw: &[U8]) -> (buf: own #[U8]): #[U8] =>
+  let out = bytes.append_u32_le raw.length buf
+  return bytes.extend_view raw out
+
+pub func put_string (s: String) -> (buf: own #[U8]): #[U8] =>
+  put_bytes s.as_bytes buf
+
+pub func get_u32 (buf: &[U8]) -> (pos: U32): Maybe (U32, U32) =>
+  case bytes.try_read_u32_le_view pos buf of
+    $Just v => $Just (v, pos + 4)
+    $Nothing => $Nothing
+
+pub func get_i32 (buf: &[U8]) -> (pos: U32): Maybe (I32, U32) =>
+  case bytes.try_read_i32_le_view pos buf of
+    $Just v => $Just (v, pos + 4)
+    $Nothing => $Nothing
+
+pub func get_u64 (buf: &[U8]) -> (pos: U32): Maybe (U64, U32) =>
+  case bytes.try_read_u64_le_view pos buf of
+    $Just v => $Just (v, pos + 8)
+    $Nothing => $Nothing
+
+pub func get_i64 (buf: &[U8]) -> (pos: U32): Maybe (I64, U32) =>
+  case bytes.try_read_i64_le_view pos buf of
+    $Just v => $Just (v, pos + 8)
+    $Nothing => $Nothing
+
+pub func get_bytes (buf: &[U8]) -> (pos: U32): Maybe (#[U8], U32) =>
+  let $Just (len, p1) = get_u32 buf pos else:
+    return $Nothing
+  if p1 > buf.length or buf.length - p1 < len:
+    return $Nothing
+  let out: #[U8] = Array.with_capacity len
+  for i in 0..len:
+    out := @storage.push self buf[p1 + i]
+  return $Just (out, p1 + len)
+
+pub func get_string (buf: &[U8]) -> (pos: U32): Maybe (String, U32) =>
+  let $Just (raw, next_pos) = get_bytes buf pos else:
+    return $Nothing
+  let $Just s = String.from_bytes raw else:
+    return $Nothing
+  return $Just (s.copy, next_pos)

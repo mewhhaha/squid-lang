@@ -1,0 +1,326 @@
+//! Byte streams (`Reader`, `Writer`, in-memory `Cursor`) and the capability-scoped
+//! `Stdio` effect with both pure in-memory testing handlers and `SSYS1` ABI-8 host providers.
+
+import { Eq } from "./equality"
+import * as bytes from "./bytes"
+import * as string from "./string"
+import * as sys_wire from "./sys_wire"
+import { Format } from "./text"
+
+/// Structured I/O error.
+pub type IoError is data =
+  | $UnexpectedEof
+  | $InvalidInput String
+  | $BrokenPipe
+  | $PermissionDenied
+  | $NotFound
+  | $Other String
+
+pub func IoError.eq (a: IoError) -> (b: IoError): Bool =>
+  return case (a, b) of
+    ($UnexpectedEof, $UnexpectedEof) => true
+    ($InvalidInput x, $InvalidInput y) => x == y
+    ($BrokenPipe, $BrokenPipe) => true
+    ($PermissionDenied, $PermissionDenied) => true
+    ($NotFound, $NotFound) => true
+    ($Other x, $Other y) => x == y
+    _ => false
+
+pub func IoError.ne (a: IoError) -> (b: IoError): Bool => not (IoError.eq a b)
+pub const IoError.Eq: Eq IoError = { eq: IoError.eq }
+
+pub func IoError.format (e: IoError): Text =>
+  return case e of
+    $UnexpectedEof => "unexpected EOF"
+    $InvalidInput msg => string.to_text (string.concat "invalid input: " msg)
+    $BrokenPipe => "broken pipe"
+    $PermissionDenied => "permission denied"
+    $NotFound => "not found"
+    $Other msg => string.to_text msg
+
+pub const IoError.Format: Format IoError = { format: IoError.format }
+
+func decode_io_error (code: U32) -> (msg: String): IoError =>
+  if code == sys_wire.err_unexpected_eof:
+    return $UnexpectedEof
+  if code == sys_wire.err_invalid_input:
+    return $InvalidInput msg.copy
+  if code == sys_wire.err_broken_pipe:
+    return $BrokenPipe
+  if code == sys_wire.err_permission_denied:
+    return $PermissionDenied
+  if code == sys_wire.err_not_found:
+    return $NotFound
+  return $Other msg.copy
+
+// ---------------------------------------------------------------------------
+// Reader / Writer traits
+// ---------------------------------------------------------------------------
+
+/// Trait for value-threading readable byte streams.
+pub type Reader r is trait = {
+  read_bytes: U32 -> own r -> (r, Result [#[U8], IoError]),
+}
+
+/// Trait for value-threading writable byte streams.
+pub type Writer w is trait = {
+  write_bytes: &[U8] -> own w -> (w, Result [U32, IoError]),
+  flush: own w -> (w, Result [Unit, IoError]),
+}
+
+/// Seek origin for [`Cursor.seek`].
+pub type SeekFrom is data =
+  | $Start U32
+  | $Current I32
+  | $End I32
+
+// ---------------------------------------------------------------------------
+// In-memory Cursor
+// ---------------------------------------------------------------------------
+
+/// In-memory readable, writable, and seekable byte cursor.
+pub type Cursor is data = $Cursor {
+  buf: #[U8],
+  pos: U32,
+}
+
+/// Create a cursor at position 0 wrapping `buf`.
+pub func cursor_from_bytes (buf: own #[U8]): Cursor =>
+  $Cursor { buf, pos: 0 }
+
+/// Create an empty writable cursor.
+pub func cursor_empty (): Cursor =>
+  $Cursor { buf: #[], pos: 0 }
+
+/// Current byte offset of `c`.
+pub func Cursor.position (c: Cursor): U32 => c.pos
+
+/// Total length of the underlying buffer.
+pub func Cursor.length (c: Cursor): U32 => c.buf.length
+
+/// Remaining unread bytes from `pos` to end.
+pub func Cursor.remaining (c: Cursor): U32 =>
+  if c.pos >= c.buf.length then 0 else c.buf.length - c.pos
+
+/// Consume the cursor and recover its underlying byte buffer.
+pub func Cursor.into_inner (c: own Cursor): #[U8] =>
+  let $Cursor { buf } = c
+  return buf
+
+/// Borrow the underlying byte buffer as a view.
+pub func Cursor.as_view (c: Cursor): &[U8] => &c.buf[..]
+
+/// Read up to `max_bytes` bytes from `c`, advancing its position.
+pub func Cursor.read (c: own Cursor) -> (max_bytes: U32): (Cursor, Result [#[U8], IoError]) =>
+  let $Cursor { buf, pos } = c
+  let avail = if pos >= buf.length then 0 else buf.length - pos
+  let take = min max_bytes avail
+  let out: #[U8] = Array.with_capacity take
+  for i in 0..take:
+    out := @storage.push self buf[pos + i]
+  return ($Cursor { buf, pos: pos + take }, $Ok out)
+
+/// Read exactly `count` bytes, or return `$Err $UnexpectedEof` without advancing past EOF.
+pub func Cursor.read_exact (c: own Cursor) -> (count: U32): (Cursor, Result [#[U8], IoError]) =>
+  let $Cursor { buf, pos } = c
+  let avail = if pos >= buf.length then 0 else buf.length - pos
+  if avail < count:
+    return ($Cursor { buf, pos }, $Err $UnexpectedEof)
+  let out: #[U8] = Array.with_capacity count
+  for i in 0..count:
+    out := @storage.push self buf[pos + i]
+  return ($Cursor { buf, pos: pos + count }, $Ok out)
+
+/// Read all remaining bytes from `pos` to end of buffer.
+pub func Cursor.read_to_end (c: own Cursor): (Cursor, #[U8]) =>
+  let $Cursor { buf, pos } = c
+  let end_pos = buf.length
+  let avail = if pos >= end_pos then 0 else end_pos - pos
+  let out: #[U8] = Array.with_capacity avail
+  for i in 0..avail:
+    out := @storage.push self buf[pos + i]
+  return ($Cursor { buf, pos: end_pos }, out)
+
+/// Read the next LF- or CRLF-delimited line (stripping the trailing line ending),
+/// returning `$Nothing` at EOF.
+pub func Cursor.read_line (c: own Cursor): (Cursor, Result [Maybe String, IoError]) =>
+  let $Cursor { buf, pos } = c
+  if pos >= buf.length:
+    return ($Cursor { buf, pos }, $Ok $Nothing)
+  let end = pos
+  for ever:
+    if end >= buf.length or buf[end] == '\n':
+      break
+    end := self + 1
+  let next_pos = if end < buf.length and buf[end] == '\n' then end + 1 else end
+  let line_end = if end > pos and buf[end - 1] == '\r' then end - 1 else end
+  let $Just line = String.from_bytes_view (&buf[pos..line_end]) else:
+    return ($Cursor { buf, pos: next_pos }, $Err ($InvalidInput "invalid UTF-8 line"))
+  return ($Cursor { buf, pos: next_pos }, $Ok ($Just line.copy))
+
+/// Write `chunk` at the cursor's current position, overwriting existing bytes and
+/// extending the buffer if `pos + chunk.length > buf.length`.
+pub func Cursor.write (c: own Cursor) -> (chunk: &[U8]): (Cursor, Result [U32, IoError]) =>
+  let $Cursor { buf, pos } = c
+  let cur = buf
+  let p = pos
+  if p > cur.length:
+    let pad = p - cur.length
+    for _ in 0..pad:
+      cur := @storage.push self 0u8
+  for i in 0..chunk.length:
+    let idx = p + i
+    if idx < cur.length:
+      cur[idx] := chunk[i]
+    else:
+      cur := @storage.push self chunk[i]
+  return ($Cursor { buf: cur, pos: p + chunk.length }, $Ok chunk.length)
+
+/// Seek to a new position relative to start, current position, or end.
+pub func Cursor.seek (c: own Cursor) -> (from: SeekFrom): (Cursor, Result [U32, IoError]) =>
+  let $Cursor { buf, pos } = c
+  let target: I64 = case from of
+    $Start off => off.to_i64
+    $Current delta => pos.to_i64 + delta.to_i64
+    $End delta => buf.length.to_i64 + delta.to_i64
+  if target < 0i64 or target > 0xffff_ffffi64:
+    return ($Cursor { buf, pos }, $Err ($InvalidInput "seek out of range"))
+  let next_pos = target.to_u32
+  return ($Cursor { buf, pos: next_pos }, $Ok next_pos)
+
+func cursor_read_bytes (n: U32) -> (c: own Cursor): (Cursor, Result [#[U8], IoError]) =>
+  Cursor.read c n
+
+func cursor_write_bytes (chunk: &[U8]) -> (c: own Cursor): (Cursor, Result [U32, IoError]) =>
+  Cursor.write c chunk
+
+func cursor_flush (c: own Cursor): (Cursor, Result [Unit, IoError]) =>
+  (c, $Ok ())
+
+pub const Cursor.Reader: Reader Cursor = {
+  read_bytes: cursor_read_bytes,
+}
+
+pub const Cursor.Writer: Writer Cursor = {
+  write_bytes: cursor_write_bytes,
+  flush: cursor_flush,
+}
+
+// ---------------------------------------------------------------------------
+// Stdio capability effect
+// ---------------------------------------------------------------------------
+
+/// Capability effect for standard input, output, and error byte streams.
+pub type Stdio is effect = {
+  read_stdin: U32 -> Result [#[U8], IoError],
+  write_stdout: #[U8] -> Result [U32, IoError],
+  write_stderr: #[U8] -> Result [U32, IoError],
+  flush_stdout: Unit -> Result [Unit, IoError],
+}
+
+/// Write a UTF-8 string to stdout.
+pub func print (s: String): Result [Unit, IoError] ! { Stdio } =>
+  use res <- Stdio.write_stdout s.to_bytes
+  return case res of
+    $Ok _ => $Ok ()
+    $Err e => $Err (@copy e)
+
+/// Write a UTF-8 string followed by `\n` to stdout.
+pub func println (s: String): Result [Unit, IoError] ! { Stdio } =>
+  let line = string.concat s "\n"
+  return use print line
+
+/// Write a UTF-8 string to stderr.
+pub func eprint (s: String): Result [Unit, IoError] ! { Stdio } =>
+  use res <- Stdio.write_stderr s.to_bytes
+  return case res of
+    $Ok _ => $Ok ()
+    $Err e => $Err (@copy e)
+
+/// Write a UTF-8 string followed by `\n` to stderr.
+pub func eprintln (s: String): Result [Unit, IoError] ! { Stdio } =>
+  let line = string.concat s "\n"
+  return use eprint line
+
+/// Read all bytes from stdin until EOF (0-byte chunk).
+pub func read_all_stdin (): Result [#[U8], IoError] ! { Stdio } =>
+  let out: #[U8] = #[]
+  for ever:
+    use res <- Stdio.read_stdin 4096
+    case res of
+      $Err e =>
+        return $Err (@copy e)
+      $Ok chunk =>
+        if chunk.length == 0:
+          return $Ok out
+        out := bytes.extend_view (&chunk[..]) self
+
+/// Pure in-memory `Stdio` handler for deterministic testing.
+/// Returns `(result, stdout_bytes, stderr_bytes)`.
+pub func with_memory_stdio (stdin_bytes: own #[U8]) -> (body: Unit -> a ! { Stdio | e }): (a, #[U8], #[U8]) ! { | e } =>
+  let in_buf: #[U8] = stdin_bytes
+  let in_pos: U32 = 0
+  let out_buf: #[U8] = #[]
+  let err_buf: #[U8] = #[]
+  handler h_stdio: Stdio =>
+    read_stdin max_n =>
+      let avail = if in_pos >= in_buf.length then 0 else in_buf.length - in_pos
+      let take = min max_n avail
+      let chunk: #[U8] = Array.with_capacity take
+      for i in 0..take:
+        chunk := @storage.push self in_buf[in_pos + i]
+      in_pos := self + take
+      return $Ok chunk
+    write_stdout chunk =>
+      let n = chunk.length
+      out_buf := bytes.extend_view (&chunk[..]) self
+      return $Ok n
+    write_stderr chunk =>
+      let n = chunk.length
+      err_buf := bytes.extend_view (&chunk[..]) self
+      return $Ok n
+    flush_stdout () =>
+      return $Ok ()
+  let result = (body.handle h_stdio).run ()
+  return (result, out_buf, err_buf)
+
+/// Handle `Stdio` over an ambient [`sys_wire.Sys`] `SSYS1` host channel.
+pub func with_sys (body: Unit -> a ! { Stdio, sys_wire.Sys | e }): a ! { sys_wire.Sys | e } =>
+  handler h_stdio_sys: Stdio =>
+    read_stdin max_n =>
+      let req = sys_wire.put_u32 max_n #[]
+      use resp <- sys_wire.call sys_wire.op_stdio_read_stdin (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_io_error code msg)
+        $Ok raw =>
+          case sys_wire.get_bytes (&raw[..]) 0 of
+            $Just (buf, _) => $Ok (@copy buf)
+            $Nothing => $Err ($Other "malformed stdio read response")
+    write_stdout chunk =>
+      let req = sys_wire.put_bytes (&chunk[..]) #[]
+      use resp <- sys_wire.call sys_wire.op_stdio_write_stdout (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_io_error code msg)
+        $Ok raw =>
+          case sys_wire.get_u32 (&raw[..]) 0 of
+            $Just (n, _) => $Ok n
+            $Nothing => $Err ($Other "malformed stdio write response")
+    write_stderr chunk =>
+      let req = sys_wire.put_bytes (&chunk[..]) #[]
+      use resp <- sys_wire.call sys_wire.op_stdio_write_stderr (&req[..])
+      return case resp of
+        $Err (code, msg) => $Err (decode_io_error code msg)
+        $Ok raw =>
+          case sys_wire.get_u32 (&raw[..]) 0 of
+            $Just (n, _) => $Ok n
+            $Nothing => $Err ($Other "malformed stdio write response")
+    flush_stdout () =>
+      use resp <- sys_wire.call sys_wire.op_stdio_flush_stdout b""
+      return case resp of
+        $Err (code, msg) => $Err (decode_io_error code msg)
+        $Ok _ => $Ok ()
+  return use @handle h_stdio_sys body
+
+/// Handle `Stdio` directly from an ABI-8 `#[U32] -> #[U32] ! {Foreign}` host capability.
+pub func with_host (host: #[U32] -> #[U32] ! {Foreign}) -> (body: Unit -> a ! { Stdio, sys_wire.Sys, Foreign | e }): a ! { Foreign | e } =>
+  return use sys_wire.with_host host (func () => return use with_sys body)

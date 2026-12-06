@@ -1,0 +1,49 @@
+import * as fs from "std/fs"
+import * as test from "std/test"
+
+func fs_checks (): Unit ! { test.Test } =>
+  let seed = fs.memory_fs_empty ()
+  seed := fs.memory_fs_with_file "/etc/config.txt" (@copy b"mode=dev") self
+  seed := fs.memory_fs_with_dir "/work" self
+
+  let ((cfg, list_len, fsize, after_rename, rm_err), _final_fs) = fs.with_memory_fs seed (func () =>
+    use cfg_res <- fs.read_string "/etc/config.txt"
+    use _ <- fs.Fs.mkdir "/work/sub"
+    use _ <- fs.write_string "/work/sub/a.txt" "hello"
+    use _ <- fs.append_string "/work/sub/a.txt" " world"
+    use meta <- fs.Fs.metadata "/work/sub/a.txt"
+    let sz = case meta of
+      $Ok m => m.size
+      $Err _ => 0u64
+    use _ <- fs.Fs.rename ("/work/sub/a.txt", "/work/sub/b.txt")
+    use renamed <- fs.read_string "/work/sub/b.txt"
+    use entries <- fs.Fs.list_dir "/work/sub"
+    let n_entries = case entries of
+      $Ok arr => arr.length
+      $Err _ => 0u32
+    // Non-empty dir cannot be removed
+    use rm_nonempty <- fs.Fs.remove_dir "/work/sub"
+    use _ <- fs.Fs.remove_file "/work/sub/b.txt"
+    use _ <- fs.Fs.remove_dir "/work/sub"
+    return (@copy cfg_res, n_entries, sz, @copy renamed, @copy rm_nonempty))
+
+  use test.eq "read seeded file" ($Ok "mode=dev") cfg
+  use test.eq "list_dir entry count" 1u32 list_len
+  use test.eq "metadata file size" 11u64 fsize
+  use test.eq "append + rename content" ($Ok "hello world") after_rename
+  use test.is_err "remove_dir non-empty fails" rm_err
+
+  // Error cases: missing file, write to directory
+  let ((missing_res, isdir_res, ex_root, isdir_root), _) = fs.with_memory_fs (fs.memory_fs_empty ()) (func () =>
+    use r1 <- fs.Fs.read_file "/nope.txt"
+    use r2 <- fs.Fs.read_file "/"
+    use e0 <- fs.Fs.path_exists "/"
+    use d0 <- fs.Fs.is_dir "/"
+    return (@copy r1, @copy r2, e0, d0))
+  use test.eq "missing file NotFound" ($Err $fs.NotFound) missing_res
+  use test.eq "read dir IsADirectory" ($Err $fs.IsADirectory) isdir_res
+  use test.holds "root exists" ex_root
+  use test.holds "root is_dir" isdir_root
+  return ()
+
+io test_fs (): test.Report => test.run fs_checks

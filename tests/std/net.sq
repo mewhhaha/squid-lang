@@ -1,0 +1,54 @@
+import * as map from "std/map"
+import * as net from "std/net"
+import * as test from "std/test"
+
+func net_checks (): Unit ! { test.Test } =>
+  let replies: map.Map [String, #[U8]] = map.empty ()
+  replies := map.insert "127.0.0.1:8080" (@copy b"PONG!") self
+
+  let mock_http = func (req: net.HttpRequest): Result [net.HttpResponse, net.NetError] =>
+    if req.url == "https://example.test/hello":
+      return $Ok ($net.HttpResponse {
+        status: 200,
+        headers: #[("content-type", "text/plain")],
+        body: @copy b"hello from mock",
+      })
+    return $Ok ($net.HttpResponse { status: 404, headers: #[], body: @copy b"not found" })
+
+  let ((refused, tcp_got, post_close_err, http_status, http_body, http_404), written) =
+    net.with_mock_net replies mock_http (func () =>
+      use bad <- net.Net.tcp_connect (net.addr "127.0.0.1" 9999)
+      use conn_res <- net.Net.tcp_connect (net.addr "127.0.0.1" 8080)
+      let got: #[U8] = #[]
+      let closed_err: Result [#[U8], net.NetError] = $Ok #[]
+      if let $Ok h = conn_res:
+        use _ <- net.Net.tcp_write (h, @copy b"PING")
+        use r1 <- net.Net.tcp_read (h, 16)
+        if let $Ok buf = r1:
+          got := buf
+        use _ <- net.Net.tcp_close h
+        use r2 <- net.Net.tcp_read (h, 16)
+        closed_err := r2
+      use resp1 <- net.http_get "https://example.test/hello"
+      let (st1, bd1) = case resp1 of
+        $Ok r => (r.status, r.body_string)
+        $Err _ => (0u32, $Nothing)
+      use resp2 <- net.http_post "https://example.test/missing" (@copy b"payload")
+      let st2 = case resp2 of
+        $Ok r => r.status
+        $Err _ => 0u32
+      return (@copy bad, @copy got, @copy closed_err, st1, @copy bd1, st2))
+
+  use test.eq "unknown endpoint ConnectionRefused" ($Err $net.ConnectionRefused) refused
+  use test.eq_bytes "tcp_read mock reply" b"PONG!" (&tcp_got[..])
+  use test.eq "tcp_read after close Closed" ($Err $net.Closed) post_close_err
+  use test.eq "http_get status 200" 200u32 http_status
+  use test.eq "http_get body" ($Just "hello from mock") http_body
+  use test.eq "http_post 404" 404u32 http_404
+  let $Just sent = written.get 1u32 else:
+    use test.holds "mock tcp recorded write" false
+    return ()
+  use test.eq_bytes "tcp_write recorded payload" b"PING" (&sent[..])
+  return ()
+
+io test_net (): test.Report => test.run net_checks
