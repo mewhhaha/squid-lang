@@ -1,0 +1,78 @@
+import { Eq } from "std/equality"
+import { Ord } from "std/ord"
+import { Format } from "std/text"
+import * as text from "std/text"
+import * as test from "std/test"
+
+@[derive(Eq, Ord, Format)]
+type Coord is data = $Coord { x: U32, y: U32 }
+
+@[derive(Eq, Ord, Format)]
+type Shape a is data =
+  | $Empty
+  | $UnitPayload ()
+  | $Single a
+  | $PairShape (a, U32)
+  | $Named { label: String, count: U32 }
+
+func generic_ne (a: t) -> (b: t): Bool where { Eq t } => a != b
+func generic_lt (a: t) -> (b: t): Bool where { Ord t } => a < b
+func generic_le (a: t) -> (b: t): Bool where { Ord t } => a <= b
+func generic_gt (a: t) -> (b: t): Bool where { Ord t } => a > b
+func generic_ge (a: t) -> (b: t): Bool where { Ord t } => a >= b
+
+func batch2_checks (): Unit ! { test.Test } =>
+  // Eq fallback for != on tuples, Maybe, Array, derived structs, and generics
+  let p1 = (1u32, 2u32)
+  let p2 = (1u32, 3u32)
+  use test.holds "pair ==" (p1 == (1u32, 2u32))
+  use test.holds "pair !=" (p1 != p2)
+  use test.holds_not "pair != same" (p1 != (1u32, 2u32))
+  use test.holds "maybe !=" (($Just 1u32) != ($Just 2u32))
+  use test.holds_not "maybe != same" (($Just 1u32) != ($Just 1u32))
+
+  let c1 = $Coord { x: 1, y: 2 }
+  let c2 = $Coord { x: 1, y: 5 }
+  let c3 = $Coord { x: 2, y: 0 }
+  use test.holds "derived !=" (c1 != c2)
+  use test.holds_not "derived != same" (c1 != ($Coord { x: 1, y: 2 }))
+  use test.holds "generic !=" (generic_ne c1 c2)
+  use test.holds_not "generic != same" (generic_ne c1 c1)
+
+  // Ord fallback for <, <=, >, >= on tuples, Maybe, derived structs, and generics
+  use test.holds "pair <" (p1 < p2)
+  use test.holds_not "pair < reverse" (p2 < p1)
+  use test.holds "pair <=" (p1 <= (1u32, 2u32))
+  use test.holds "pair >" (p2 > p1)
+  use test.holds "pair >=" (p2 >= p1)
+  use test.holds "maybe <" (($Just 1u32) < ($Just 2u32))
+  use test.holds "derived <" (c1 < c2 and c2 < c3)
+  use test.holds "derived <=" (c1 <= c1 and c1 <= c2)
+  use test.holds "derived >" (c3 > c2)
+  use test.holds "derived >=" (c3 >= c3 and c3 >= c1)
+  use test.holds "generic <" (generic_lt c1 c2)
+  use test.holds "generic <=" (generic_le c1 c1)
+  use test.holds "generic >" (generic_gt c3 c2)
+  use test.holds "generic >=" (generic_ge c2 c2)
+
+  // @[derive(Format)] + View/Pair/Triple.Format
+  use test.eq "derive Format record" (text.from_string "$Coord { x: 1, y: 2 }") (Format.format c1)
+  let s0: Shape U32 = $Empty
+  let s1: Shape U32 = $UnitPayload ()
+  let s2: Shape U32 = $Single 42u32
+  let s3: Shape U32 = $PairShape (7u32, 9u32)
+  let s4: Shape U32 = $Named { label: "hi", count: 3 }
+  use test.eq "derive Format unit" (text.from_string "$Empty") (Format.format s0)
+  use test.eq "derive Format unit payload" (text.from_string "$UnitPayload ()") (Format.format s1)
+  use test.eq "derive Format single" (text.from_string "$Single 42") (Format.format s2)
+  use test.eq "derive Format tuple" (text.from_string "$PairShape (7, 9)") (Format.format s3)
+  use test.eq "derive Format named" (text.from_string "$Named { label: \"hi\", count: 3 }") (Format.format s4)
+
+  let nums = #[10u32, 20, 30]
+  let view: &[U32] = nums.as_view
+  use test.eq "View.Format" (text.from_string "[10, 20, 30]") (Format.format view)
+  use test.eq "Pair.Format" (text.from_string "(1, 2)") (Format.format (1u32, 2u32))
+  use test.eq "Triple.Format" (text.from_string "(1, true, 3)") (Format.format (1u32, true, 3u32))
+  return ()
+
+io test_ergonomics_batch2 (): test.Report => test.run batch2_checks

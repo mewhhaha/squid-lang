@@ -25,24 +25,28 @@ func grid_paths (r: U32) -> (c: U32): U64 ! { memo.Memo [GridKey, U64] } =>
 
 func memo_checks (): Unit ! { test.Test } =>
   // Dense array-backed memoization
-  let f50_arr = memo.with_array (memo.array_cache 51) (func () => fib 50)
+  let f50_arr = memo.with_array 51 (func () => fib 50)
   use test.eq "fib(50) with_array" 12586269025u64 f50_arr
 
   // Hash-map-backed memoization on U32 keys
-  let f50_map = memo.with_map (map.empty ()) (func () => fib 50)
+  let f50_map = memo.with_map (func () => fib 50)
   use test.eq "fib(50) with_map" 12586269025u64 f50_map
 
   // Derived struct key memoization (C(20, 10) = 184756)
-  let paths = memo.with_map (map.empty ()) (func () => grid_paths 10 10)
+  let paths = memo.with_map (func () => grid_paths 10 10)
   use test.eq "grid_paths(10, 10)" 184756u64 paths
 
-  // Explicit get / set
+  // Explicit get / set (third distinct (k, v) monomorphization: (String, U32))
   let key: String = "answer"
-  let manual = memo.with_map (map.empty ()) (func () => do:
+  let manual = memo.with_map (func () => do:
     use _ <- memo.set key.copy 42u32
     use got <- memo.get key.copy
     return got)
   use test.eq "manual get/set" ($Just 42u32) manual
+
+  // Caller-supplied pre-sized map cache
+  let presized = memo.with_map_in (map.with_capacity 32) (func () => fib 20)
+  use test.eq "fib(20) with_map_in" 6765u64 presized
   return ()
 
 io test_memo (): test.Report => test.run memo_checks

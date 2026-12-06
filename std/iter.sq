@@ -257,6 +257,24 @@ pub func from_view (values: &[a])
         break
     return state
 
+/// Push strided elements `values[start], values[start + stride], ...` while `< values.length` (bounds-check-free).
+/// A zero stride produces no items.
+@[inline]
+pub func from_view_step (start: U32)
+  -> (stride: U32)
+  -> (values: &[a])
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    if stride == 0:
+      return continue_with init
+    let state = continue_with init
+    for i in (start..values.length).step stride:
+      use next <- step state.value values[i]
+      state := next
+      if not state.more:
+        break
+    return state
+
 /// Push every element of a packed collection `%[a]` in order.
 @[inline]
 pub func from_packed (values: %[a])
@@ -791,6 +809,28 @@ pub func product (source: (own a -> (a -> Step a ! { | e })) -> (own a -> Step a
 pub func count (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
   use out <- source (func (acc: own U32) -> _ => return continue_with (acc + 1)) 0
   return out.value
+
+/// Count the elements of `source` satisfying `pred`.
+@[inline]
+pub func count_where (pred: a -> Bool ! { | e })
+  -> (source: (own U32 -> (a -> Step U32 ! { | e })) -> (own U32 -> Step U32 ! { | e })): U32 ! { | e } =>
+    use out <- source (func (acc: own U32) -> x =>
+      use hit <- pred x
+      return continue_with (if hit then acc + 1 else acc)) 0
+    return out.value
+
+/// Return true iff all elements of `source` are equal (true for 0 or 1 elements),
+/// stopping on the first mismatch.
+@[inline]
+pub func all_equal (source: (own (Bool, Maybe a) -> (a -> Step (Bool, Maybe a) ! { | e })) -> (own (Bool, Maybe a) -> Step (Bool, Maybe a) ! { | e })): Bool ! { | e }
+  where { Eq a } =>
+    use out <- source (func (acc: own (Bool, Maybe a)) -> x =>
+      let (_, seen) = acc
+      return case seen of
+        $Nothing => continue_with (true, $Just x)
+        $Just first => if Eq.eq first x then continue_with (true, $Just first) else stop_with (false, $Just first)) (true, $Nothing)
+    let (ok, _) = out.value
+    return ok
 
 /// Return the least element according to `Ord`, or `$Nothing` if empty.
 @[inline]

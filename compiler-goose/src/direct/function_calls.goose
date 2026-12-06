@@ -517,7 +517,7 @@ recursive fn bindingCapturedInBody(m: const Module&, id: u32, binding: u32, left
 }
 
 recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool) -> Val, bool, Error {
-    if f.inline_depth >= 12 || f.evidence_context != 0 {
+    if f.inline_depth >= 20 {
         return neverVal(), false, squid_direct_types::Error.none;
     }
     if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
@@ -559,12 +559,12 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
         let unwrapped = forwardingRoot(lm, final_body);
         if lm.node(unwrapped).tag == squid_check_core::Tag.closure {
-            if peeled != (eval_args.len as i64) || f.inline_depth >= 10 {
+            if peeled != (eval_args.len as i64) || f.inline_depth >= 18 {
                 return neverVal(), false, squid_direct_types::Error.none;
             }
             is_partial_closure = true;
         } else {
-            var budget: i64 = 192;
+            var budget: i64 = 256;
             if !canInlineBody(g, lm, final_body, BindingRef { 0, 0 }, budget, true) {
                 return neverVal(), false, squid_direct_types::Error.none;
             }
@@ -673,6 +673,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_peel_force_leaf = f.peel_force_leaf;
     let saved_tag_peel_active = f.tag_peel_active;
     let saved_tag_peel_in_progress = f.tag_peel_in_progress;
+    let saved_inlining_targets_base = f.inlining_targets_base;
 
     let slot = g.newSlot();
     let made, merr = fresh(g, f, after_ty, id);
@@ -723,7 +724,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.checked_range = CheckedRange {};
     f.current_call = 0;
     f.field_value = false;
-    f.evidence_context = 0;
+    f.evidence_context = kc.evidence_context;
     f.direct_returns = false;
     f.worker_spec = -1;
     f.worker_scc_idx = -1;
@@ -731,6 +732,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.peel_force_leaf = false;
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
+    f.inlining_targets_base = f.inlining_targets_len;
     f.inline_depth += 1;
 
     if !is_partial_closure && peeled > 1 {
@@ -777,6 +779,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
 
     s.labels.resize(labels_mark);
     f.inline_depth -= 1;
+    f.inlining_targets_base = saved_inlining_targets_base;
     f.unit = saved_unit;
     f.env = saved_env;
     f.bindings = saved_bindings;
@@ -2847,6 +2850,86 @@ fn invalidateOwnCallArgs(g: const Generator&, f: Fn&, own_mask: u32, direct: Val
 
 // Applies a resolved module-level binding to evaluated arguments. `callee` is
 // its concrete (curried) function type at this site.
+fn siteCalleeCoreType(m: const Module&, id: u32) -> u32 {
+    if id == 0 { return 0; }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.call { return m.call(id).callee_type; }
+    if n.tag == squid_check_core::Tag.apply {
+        var cur = id;
+        for _ in 0..32 {
+            let cn = m.node(cur);
+            if cn.tag != squid_check_core::Tag.apply { break; }
+            cur = cn.a;
+        }
+        return m.typeOf(cur);
+    }
+    return 0;
+}
+
+fn hasUnboundSchemeVar(g: const Generator&, tm: const Module&, body: const squid_check_core::Body&, env: Env) -> bool {
+    for v in tm.types.list(body.scheme.variables) {
+        let _, present = g.types.envGet(env, tm.unit, v);
+        if !present { return true; }
+    }
+    return false;
+}
+
+recursive fn matchCoreEffectRows(g: Generator&, tm: const Module&, pat: u32, site: const Module&, act: u32, caller_env: Env, env: Env&, depth: i64) {
+    if pat <= squid_check_types::never || act <= squid_check_types::never || depth > 64 { return; }
+    var p = pat;
+    var pn = tm.types.node(p);
+    while pn.tag == squid_check_types::Tag.usage || pn.tag == squid_check_types::Tag.forall {
+        p = pn.a;
+        pn = tm.types.node(p);
+    }
+    var a = act;
+    var an = site.types.node(a);
+    while an.tag == squid_check_types::Tag.usage || an.tag == squid_check_types::Tag.forall {
+        a = an.a;
+        an = site.types.node(a);
+    }
+    if pn.tag == squid_check_types::Tag.function && an.tag == squid_check_types::Tag.function {
+        if pn.c != 0 && an.c != 0 {
+            for plbl in tm.types.rowLabels(pn.c) {
+                let pop = tm.types.operation(plbl);
+                let pargs = tm.types.operationArguments(plbl);
+                if pargs.len == 0 { continue; }
+                for albl in site.types.rowLabels(an.c) {
+                    let aop = site.types.operation(albl);
+                    if aop.identity.unit != pop.identity.unit || aop.identity.decl != pop.identity.decl { continue; }
+                    let aargs = site.types.operationArguments(albl);
+                    if aargs.len != pargs.len { continue; }
+                    for ai in 0..pargs.len {
+                        let arg_ty, aerr = g.types.lowerHoles(site, aargs[ai], caller_env);
+                        if aerr == squid_direct_types::Error.none && arg_ty != squid_direct_types::never {
+                            g.types.match_(tm, pargs[ai], arg_ty, env);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        matchCoreEffectRows(g, tm, pn.a, site, an.a, caller_env, env, depth + 1);
+        matchCoreEffectRows(g, tm, pn.b, site, an.b, caller_env, env, depth + 1);
+    } else if pn.tag == squid_check_types::Tag.product && an.tag == squid_check_types::Tag.product && pn.b == an.b {
+        let pitems = tm.types.list(squid_check_types::List { pn.a, pn.b });
+        let aitems = site.types.list(squid_check_types::List { an.a, an.b });
+        for idx in 0..pitems.len {
+            matchCoreEffectRows(g, tm, pitems[idx], site, aitems[idx], caller_env, env, depth + 1);
+        }
+    } else if pn.tag == squid_check_types::Tag.nominal && an.tag == squid_check_types::Tag.nominal && pn.a == an.a && pn.b == an.b {
+        let pargs = tm.types.nominalArguments(pn);
+        let aargs = site.types.nominalArguments(an);
+        if pargs.len == aargs.len {
+            for idx in 0..pargs.len {
+                matchCoreEffectRows(g, tm, pargs[idx], site, aargs[idx], caller_env, env, depth + 1);
+            }
+        }
+    } else if pn.tag == squid_check_types::Tag.array && an.tag == squid_check_types::Tag.array {
+        matchCoreEffectRows(g, tm, pn.a, site, an.a, caller_env, env, depth + 1);
+    }
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -2894,7 +2977,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             value = forwarded;
             has_value = was_forwarded;
         }
-        let max_inline_depth: u32 = if is_force_inline { 12 } else { 3 };
+        let max_inline_depth: u32 = if is_force_inline { 20 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
@@ -2912,12 +2995,35 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             let m .= g.units[f.unit - 1];
             var spec_id: u32 = 0;
             let caller_inferring = g.s.instances[f.instance_id].inferring;
+            var call_spec = squid_direct_emit::CallSpec { len: 0, depth: f.call_spec_depth };
+            var constants: ConstU32[4] = [ConstU32 {}; 4];
+            var any_comptime_u32 = false;
+            if body.scheme.variables.len != 0 {
+                var probe_env = Env {};
+                g.types.match_(tm, tm.binding(body.binding).ty, callee, probe_env);
+                if hasUnboundSchemeVar(g, tm, body, probe_env) {
+                    let site_core_ty = siteCalleeCoreType(m, id);
+                    if site_core_ty != 0 {
+                        var filled_env = probe_env;
+                        matchCoreEffectRows(g, tm, tm.binding(body.binding).ty, m, site_core_ty, f.env, filled_env, 0);
+                        for v in tm.types.list(body.scheme.variables) {
+                            let _, was_bound = g.types.envGet(probe_env, tm.unit, v);
+                            if !was_bound {
+                                let bound_ty, now_bound = g.types.envGet(filled_env, tm.unit, v);
+                                if now_bound && call_spec.effect_vars_len < 8 {
+                                    let slot = call_spec.effect_vars_len as i64;
+                                    call_spec.effect_var_ids[slot] = v;
+                                    call_spec.effect_var_tys[slot] = bound_ty;
+                                    call_spec.effect_vars_len += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if !body.exported && evidence_context == 0 &&
                 (f.const_u32_len > 0 || (!caller_inferring && (g.module.has_host_ro || (f.call_spec_depth < 3 && f.known_closures_len > 0)))) {
-                var call_spec = squid_direct_emit::CallSpec { len: 0, depth: f.call_spec_depth };
-                var constants: ConstU32[4] = [ConstU32 {}; 4];
                 var small_range = false;
-                var any_comptime_u32 = false;
                 let allow_cc = !caller_inferring && f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0);
                 for at in 0..(direct.len as i64) {
                     if at >= 32 { break; }
@@ -2956,7 +3062,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         let kci = findKnownClosure(f, w(g, arg_v, off), w(g, arg_v, off + 1));
                         if kci >= 0 {
                             let kc = f.known_closures[kci];
-                            var slot_ok = (kc.kind == 1 || kc.kind == 2 || kc.kind == 3) &&
+                            var slot_ok = kc.evidence_context == 0 && (kc.kind == 1 || kc.kind == 2 || kc.kind == 3) &&
                                 kc.cap_count <= 4 && g.types.concrete(kc.full_ty, 0);
                             var sl = squid_direct_emit::ClosureSpecSlot {
                                 param_idx: at as u8,
@@ -2993,35 +3099,42 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 if call_spec.len > 0 || call_spec.constants_len > 0 {
                     call_spec.depth = f.call_spec_depth + 1;
                 }
-                if call_spec.len > 0 || call_spec.constants_len > 0 || call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
-                    if g.s.parallel_readonly {
-                        g.s.parallel_aborted = true;
-                        return neverVal(), squid_direct_types::Error.unsupported;
+            }
+            if call_spec.len > 0 || call_spec.constants_len > 0 || call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 || call_spec.effect_vars_len > 0 {
+                if g.s.parallel_readonly {
+                    g.s.parallel_aborted = true;
+                    return neverVal(), squid_direct_types::Error.unsupported;
+                }
+                let existing_spec = g.findCallSpec(call_spec);
+                var reused_inst = false;
+                if existing_spec != 0 {
+                    let probe_key = squid_direct_emit::InstanceKey {
+                        squid_direct_emit::InstanceKind.named, target.unit, target.binding, callee, existing_spec, evidence_context
+                    };
+                    let _, found_inst = g.find(probe_key);
+                    if found_inst {
+                        spec_id = existing_spec;
+                        reused_inst = true;
                     }
-                    let existing_spec = g.findCallSpec(call_spec);
-                    var reused_inst = false;
-                    if existing_spec != 0 {
-                        let probe_key = squid_direct_emit::InstanceKey {
-                            squid_direct_emit::InstanceKind.named, target.unit, target.binding, callee, existing_spec, evidence_context
+                }
+                if !reused_inst {
+                    let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
+                    let cnt, _ = g.s.call_spec_counts.get(fn_key);
+                    let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else { 16 };
+                    if cnt < limit {
+                        spec_id = g.internCallSpec(call_spec);
+                        g.s.call_spec_counts.put(fn_key, cnt + 1);
+                    } else if call_spec.effect_vars_len > 0 {
+                        var min_spec = squid_direct_emit::CallSpec {
+                            effect_vars_len: call_spec.effect_vars_len,
+                            effect_var_ids: call_spec.effect_var_ids,
+                            effect_var_tys: call_spec.effect_var_tys,
                         };
-                        let _, found_inst = g.find(probe_key);
-                        if found_inst {
-                            spec_id = existing_spec;
-                            reused_inst = true;
-                        }
+                        spec_id = g.internCallSpec(min_spec);
                     }
-                    if !reused_inst {
-                        let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
-                        let cnt, _ = g.s.call_spec_counts.get(fn_key);
-                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else { 16 };
-                        if cnt < limit {
-                            spec_id = g.internCallSpec(call_spec);
-                            g.s.call_spec_counts.put(fn_key, cnt + 1);
-                        }
-                    }
-                    if spec_id != 0 {
-                        for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
-                    }
+                }
+                if spec_id != 0 {
+                    for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
                 }
             }
             let instance, error = g.namedWithSpec(target, callee, spec_id, false, m, id, evidence_context);
@@ -3436,44 +3549,44 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             return !(resolved == target);
         },
         scalar, logical, associated => {
-            return canInlineBodyMargin(g, tm, n.a, target, budget, margin) && canInlineBodyMargin(g, tm, n.b, target, budget, margin);
+            return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
         },
         if_value, if_stmt => {
-            return canInlineBodyMargin(g, tm, n.a, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, n.b, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, n.c, target, budget, margin);
+            return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, n.c, target, budget, margin, allow_closures);
         },
         block_, suite => {
             for child in tm.children(id) {
-                if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
         bind => {
             if n.c >= 2 || tm.binding(n.a).scheme.variables.len != 0 { return false; }
-            return canInlineBodyMargin(g, tm, n.b, target, budget, margin);
+            return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
         },
         pattern_bind => {
-            return canInlineBodyMargin(g, tm, n.b, target, budget, margin) && canInlineBodyMargin(g, tm, n.c, target, budget, margin);
+            return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.c, target, budget, margin, allow_closures);
         },
-        return_ => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin); },
+        return_ => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures); },
         product, record => {
             let children = tm.children(id);
             if children.len > 16 { return false; }
             for child in children {
-                if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
-        construct => { return canInlineBodyMargin(g, tm, n.b, target, budget, margin); },
-        project, result_associated => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin); },
+        construct => { return canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures); },
+        project, result_associated => { return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures); },
         match_ => {
             for inp in tm.matchInputs(id) {
-                if !canInlineBodyMargin(g, tm, inp, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, inp, target, budget, margin, allow_closures) { return false; }
             }
             for arm in tm.matchArms(id) {
-                if !canInlineBodyMargin(g, tm, arm.guard_, target, budget, margin) ||
-                    !canInlineBodyMargin(g, tm, arm.body, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, arm.guard_, target, budget, margin, allow_closures) ||
+                    !canInlineBodyMargin(g, tm, arm.body, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3489,7 +3602,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
                 op != squid_backend_collection_ops::Op.simd_load_u64x2 && op != squid_backend_collection_ops::Op.simd_store_u64x2 &&
                 op != squid_backend_collection_ops::Op.load_u32_le && op != squid_backend_collection_ops::Op.load_u64_le { return false; }
             for child in tm.children(id) {
-                if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3498,7 +3611,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if ok != squid_error::Error.none { return false; }
             if op_kind != squid_check_storage_ops::Op.length && op_kind != squid_check_storage_ops::Op.read && op_kind != squid_check_storage_ops::Op.push && op_kind != squid_check_storage_ops::Op.pop && op_kind != squid_check_storage_ops::Op.push_front && op_kind != squid_check_storage_ops::Op.pop_front && op_kind != squid_check_storage_ops::Op.insert && op_kind != squid_check_storage_ops::Op.remove && op_kind != squid_check_storage_ops::Op.truncate && op_kind != squid_check_storage_ops::Op.with_capacity && op_kind != squid_check_storage_ops::Op.reserve && op_kind != squid_check_storage_ops::Op.extend && op_kind != squid_check_storage_ops::Op.view && op_kind != squid_check_storage_ops::Op.full_view && op_kind != squid_check_storage_ops::Op.index && op_kind != squid_check_storage_ops::Op.index_value { return false; }
             for child in tm.children(id) {
-                if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3507,19 +3620,19 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             let callee_ref = g.resolve(tm, info.target);
             if callee_ref == target { return false; }
             for arg in info.arguments {
-                if !canInlineBodyMargin(g, tm, arg, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, arg, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
         apply => {
-            return canInlineBodyMargin(g, tm, n.a, target, budget, margin) && canInlineBodyMargin(g, tm, n.b, target, budget, margin);
+            return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
         },
         update => {
             let uinfo = tm.updateInfo(id);
-            if !canInlineBodyMargin(g, tm, uinfo.root, target, budget, margin) ||
-                !canInlineBodyMargin(g, tm, uinfo.value, target, budget, margin) { return false; }
+            if !canInlineBodyMargin(g, tm, uinfo.root, target, budget, margin, allow_closures) ||
+                !canInlineBodyMargin(g, tm, uinfo.value, target, budget, margin, allow_closures) { return false; }
             for sel in tm.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !canInlineBodyMargin(g, tm, sel.index, target, budget, margin) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !canInlineBodyMargin(g, tm, sel.index, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3528,13 +3641,13 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if budget - 8 < margin { margin = budget - 8; }
             budget -= 4;
             let linfo = tm.loopInfo(id);
-            return canInlineBodyMargin(g, tm, linfo.first, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, linfo.end, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, linfo.body, target, budget, margin);
+            return canInlineBodyMargin(g, tm, linfo.first, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, linfo.end, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, linfo.body, target, budget, margin, allow_closures);
         },
         break_ => {
             for child in tm.breakValues(id) {
-                if !canInlineBodyMargin(g, tm, child, target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3543,15 +3656,15 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if budget - 24 < margin { margin = budget - 24; }
             budget -= 16;
             let sinfo = tm.sparkInfo(id);
-            if !(canInlineBodyMargin(g, tm, sinfo.source, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, sinfo.end, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, sinfo.init, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, sinfo.combine, target, budget, margin) &&
-                canInlineBodyMargin(g, tm, sinfo.body, target, budget, margin)) { return false; }
+            if !(canInlineBodyMargin(g, tm, sinfo.source, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, sinfo.end, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, sinfo.init, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, sinfo.combine, target, budget, margin, allow_closures) &&
+                canInlineBodyMargin(g, tm, sinfo.body, target, budget, margin, allow_closures)) { return false; }
             let edims = tm.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !canInlineBodyMargin(g, tm, tm.sparkExtraDimStart(id, dim), target, budget, margin) ||
-                    !canInlineBodyMargin(g, tm, tm.sparkExtraDimEnd(id, dim), target, budget, margin) { return false; }
+                if !canInlineBodyMargin(g, tm, tm.sparkExtraDimStart(id, dim), target, budget, margin, allow_closures) ||
+                    !canInlineBodyMargin(g, tm, tm.sparkExtraDimEnd(id, dim), target, budget, margin, allow_closures) { return false; }
             }
             return true;
         },
@@ -3559,6 +3672,12 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             if !allow_closures || budget < 8 { return false; }
             let cinfo = tm.closure(id);
             return canInlineBodyMargin(g, tm, cinfo.body, target, budget, margin, allow_closures);
+        },
+        contract_method => {
+            for child in tm.children(id) {
+                if !canInlineBodyMargin(g, tm, child, target, budget, margin, allow_closures) { return false; }
+            }
+            return true;
         },
         _ => { return false; },
     }
@@ -3611,12 +3730,19 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if tagOf(g, after) == squid_direct_types::Tag.never {
         return neverVal(), false, squid_direct_types::Error.none;
     }
-    if f.inlining_targets_len >= 12 {
+    if f.inlining_targets_len >= 24 {
         return neverVal(), false, squid_direct_types::Error.none;
     }
+    var same_target_count: i64 = 0;
     for it in 0..f.inlining_targets_len {
         if f.inlining_targets[it] == target {
-            return neverVal(), false, squid_direct_types::Error.none;
+            if it >= f.inlining_targets_base || !force_inline {
+                return neverVal(), false, squid_direct_types::Error.none;
+            }
+            same_target_count += 1;
+            if same_target_count >= 3 {
+                return neverVal(), false, squid_direct_types::Error.none;
+            }
         }
     }
     if g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
@@ -3677,6 +3803,13 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if !body || !body.is_function || (!force_inline && body.exported) { return neverVal(), false, squid_direct_types::Error.none; }
         body_root = body.root;
         g.types.match_(tm, tm.binding(body.binding).ty, callee, env);
+        if body.scheme.variables.len != 0 && hasUnboundSchemeVar(g, tm, body, env) {
+            let cm .= g.units[f.unit - 1];
+            let site_core_ty = siteCalleeCoreType(cm, id);
+            if site_core_ty != 0 {
+                matchCoreEffectRows(g, tm, tm.binding(body.binding).ty, cm, site_core_ty, f.env, env, 0);
+            }
+        }
         obligations = body.scheme.obligations;
     }
     if obligations.len != 0 {
@@ -3801,6 +3934,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_peel_force_leaf = f.peel_force_leaf;
     let saved_tag_peel_active = f.tag_peel_active;
     let saved_tag_peel_in_progress = f.tag_peel_in_progress;
+    let saved_inlining_targets_base = f.inlining_targets_base;
     let saved_pfs = f.pending_flat_sum;
     let saved_pfs_node = f.pending_flat_sum_node;
     let saved_pfs_used = f.pending_flat_sum_used;
@@ -4010,6 +4144,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
 
     s.labels.resize(labels_mark);
     f.inline_depth -= 1;
+    f.inlining_targets_base = saved_inlining_targets_base;
     f.inlining_targets_len -= 1;
     f.unit = saved_unit;
     f.env = saved_env;
@@ -4483,6 +4618,9 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const squid
     // Lower the inner call's type under the wrapper's own instance types.
     var env = Env {};
     g.types.match_(tm, tm.binding(body.binding).ty, callee, env);
+    if body.scheme.variables.len != 0 && hasUnboundSchemeVar(g, tm, body, env) {
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
     let inner = tm.call(root);
     let target = g.resolve(tm, inner.target);
     if requiresEvidence(g, target) { return neverVal(), false, squid_direct_types::Error.none; }

@@ -266,6 +266,7 @@ struct KnownClosure {
     cap_bindings: u32[4] = [0; 4],
     lambda_env: Env = Env {},
     depth: u32 = 0,
+    evidence_context: u32 = 0,
 }
 // Flat local destination for an immediately-matched 2-variant sum (nullable-niche
 // or flat nominal with a unit variant), avoiding arena allocation, stores, reloads,
@@ -449,8 +450,9 @@ struct Fn {
     known_closures: KnownClosure[32] = [KnownClosure {}; 32],
     known_closures_len: i64 = 0,
     // Active targets currently being inlined by `inlineSmall` (cycle guard for `@[inline]`).
-    inlining_targets: BindingRef[12] = [BindingRef { 0, 0 }; 12],
+    inlining_targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
     inlining_targets_len: i64 = 0,
+    inlining_targets_base: i64 = 0,
     // Prevents recursive loop-specialization cloning.
     in_specialized_loop: bool = false,
     spec_loop_depth: u32 = 0,
@@ -3951,7 +3953,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     let res, merr = makeClosure(g, f, instance, ty, captures, id);
     if merr != squid_direct_types::Error.none { return res, merr; }
-    if capture_ids.len <= 4 && f.evidence_context == 0 {
+    if capture_ids.len <= 4 {
         var ok = true;
         var kc = KnownClosure {
             fn_local: w(g, res, 0),
@@ -3964,6 +3966,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             cap_count: capture_ids.len as u8,
             lambda_env: f.env,
             depth: f.depth,
+            evidence_context: f.evidence_context,
         };
         for binding, at in capture_ids {
             let _, bound_here = bindGet(g, f, binding);

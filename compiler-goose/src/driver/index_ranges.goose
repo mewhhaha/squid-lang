@@ -389,6 +389,19 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         while fi > min_fi && budget > 0 {
             fi--;
             let current = facts[fi];
+            if current.exact_len_owner != 0 && keepsLength(m, definitions, binding, current.exact_len_owner) {
+                if current.exact_len_start == 0 {
+                    let bound = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);
+                    length = constrainInterval(length, bound, squid_check_core::Op.equal);
+                } else {
+                    let r_end = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);
+                    let r_start = numberRangeImpl(units, m, definitions, current.exact_len_start, facts[..fi], ArgumentRanges {}, budget);
+                    if r_end.lo >= r_start.hi {
+                        let span_iv = Interval { r_end.lo - r_start.hi, r_end.hi - r_start.lo };
+                        length = constrainInterval(length, span_iv, squid_check_core::Op.equal);
+                    }
+                }
+            }
             if current.comparison != squid_check_core::Op.none {
                 let left = lengthOwner(units, m, current.left);
                 let right = lengthOwner(units, m, current.right);

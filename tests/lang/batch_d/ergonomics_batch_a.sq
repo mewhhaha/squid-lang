@@ -108,4 +108,4 @@ func checks (): Unit ! { test.Test } =>
   use test.eq "bool narrowing and" 2 (safe_at_and arr 1 true)
   return ()
 
-io main (): test.Report => test.run checks
+io test_ergonomics_batch_a (): test.Report => test.run checks

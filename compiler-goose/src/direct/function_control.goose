@@ -18690,6 +18690,17 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range.base);
         if svec_err != squid_direct_types::Error.none { return neverVal(), svec_err; }
     }
+    if body_no_resize && info.kind == squid_check_core::LoopKind.array {
+        let is_ptr_u8 = ptr_view_step == 1;
+        let u8p_arr_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
+        if u8p_arr_err != squid_direct_types::Error.none { return neverVal(), u8p_arr_err; }
+        let u8c_arr_err = tryEmitU8CaseAndAdjacentLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, is_ptr_u8);
+        if u8c_arr_err != squid_direct_types::Error.none { return neverVal(), u8c_arr_err; }
+        let u8x_arr_err = tryEmitU8EarlyExitLoop(g, f, id, info, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
+        if u8x_arr_err != squid_direct_types::Error.none { return neverVal(), u8x_arr_err; }
+        let u8s_arr_err = tryEmitU8ViewStreamLoop(g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), is_ptr_u8);
+        if u8s_arr_err != squid_direct_types::Error.none { return neverVal(), u8s_arr_err; }
+    }
     if !copy_range_done && info.kind == squid_check_core::LoopKind.range {
         let rvec_err = tryEmitRangeStreamOrMaskedReduce(loop_plan, g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if rvec_err != squid_direct_types::Error.none { return neverVal(), rvec_err; }

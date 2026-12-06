@@ -506,6 +506,14 @@ pub func View.try_view (values: &[a]) -> (start: U32) -> (end: U32): Maybe &[a] 
   if start <= end and end <= values.length:
     return $Just (@storage.view values start end)
   return $Nothing
+pub func Array.try_slice (values: #[a]) -> (start: U32) -> (len: U32): Maybe &[a] =>
+  if start <= values.length and len <= values.length - start:
+    return $Just (@storage.view values start (start + len))
+  return $Nothing
+pub func View.try_slice (values: &[a]) -> (start: U32) -> (len: U32): Maybe &[a] =>
+  if start <= values.length and len <= values.length - start:
+    return $Just (@storage.view values start (start + len))
+  return $Nothing
 pub func Array.slice_clamped (values: #[a]) -> (start: U32) -> (end: U32): &[a] =>
   let n = values.length
   let e = if end < n then end else n

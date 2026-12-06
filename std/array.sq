@@ -170,6 +170,7 @@ pub func fold_left reduce -> initial -> values =>
     state := next
   return state
 
+@[inline]
 pub func any predicate -> values =>
   for index in 0..values.length:
     let value = values.at index
@@ -178,6 +179,7 @@ pub func any predicate -> values =>
       return true
   return false
 
+@[inline]
 pub func all predicate -> values =>
   for index in 0..values.length:
     let value = values.at index

@@ -1,0 +1,129 @@
+import * as test from "std/test"
+
+func classify (x: U32): U32 =>
+  if x == 0:
+    return 100
+  else x < 5:
+    return 10
+  else x < 10:
+    return 20
+  else if x == 10:
+    return 30
+  else:
+    return 40
+
+func pick_maybe (a: Maybe U32) -> (b: Maybe U32): U32 =>
+  if let $Just x = a:
+    return x + 1
+  else let $Just y = b:
+    return y + 10
+  else:
+    return 999
+
+func comptime_chain (x: a): U32 =>
+  #if :x == U8:
+    return 1
+  #else :x == U32:
+    return 2
+  #else :x == U64:
+    return 3
+  #else:
+    return 4
+
+func minimum_period_labeled (line: &[U8]): U32 =>
+  for[period] p in 1..line.length:
+    for col in 0..p:
+      let color = 0u8
+      for i in (col..line.length).step p:
+        let next = line[i]
+        if next == '?':
+          continue
+        if color != 0 and next != color:
+          continue[period]
+        color := next
+    return p
+  return line.length
+
+func find_first_pair (target: U32): (U32, U32) =>
+  let found_i = 99u32
+  let found_j = 99u32
+  for[outer] i in 1..10:
+    for j in 1..10:
+      if i * j == target:
+        found_i := i
+        found_j := j
+        break[outer]
+  return (found_i, found_j)
+
+func labeled_forever_and_iterator (): U32 =>
+  let total = 0u32
+  let rows = #[#[1u32, 2, 0, 4], #[5u32, 6, 7], #[8u32, 9]]
+  for[rows_loop] row in rows:
+    for v in row:
+      if v == 0:
+        continue[rows_loop]
+      if v == 7:
+        break[rows_loop]
+      total := self + v
+  let steps = 0u32
+  for[ev] ever:
+    for k in 0..5:
+      steps := self + 1
+      if steps == 7:
+        break[ev]
+  return total * 100 + steps
+
+const RUN_LABELED: U32 = #run (do:
+  let acc = 0u32
+  for[o] i in 0..5:
+    for j in 0..5:
+      if j == 2:
+        continue[o]
+      if i == 3 and j == 1:
+        break[o]
+      acc := self + 1
+  return acc)
+
+func checks (): Unit ! { test.Test } =>
+  // else cond / else if / else let / #else cond
+  use test.eq "else cond 0" 100u32 (classify 0)
+  use test.eq "else cond 3" 10u32 (classify 3)
+  use test.eq "else cond 7" 20u32 (classify 7)
+  use test.eq "else if 10" 30u32 (classify 10)
+  use test.eq "else fallback" 40u32 (classify 99)
+
+  use test.eq "else let first" 6u32 (pick_maybe ($Just 5) ($Just 8))
+  use test.eq "else let second" 18u32 (pick_maybe $Nothing ($Just 8))
+  use test.eq "else let none" 999u32 (pick_maybe $Nothing $Nothing)
+
+  use test.eq "#else U8" 1u32 (comptime_chain 0u8)
+  use test.eq "#else U32" 2u32 (comptime_chain 0u32)
+  use test.eq "#else U64" 3u32 (comptime_chain 0u64)
+  use test.eq "#else Bool" 4u32 (comptime_chain true)
+
+  // for[name] / break[name] / continue[name]
+  use test.eq "labeled continue minimum_period 1" 3u32 (minimum_period_labeled b"rgbrgbrgbr")
+  use test.eq "labeled continue minimum_period 2" 3u32 (minimum_period_labeled b"r?b")
+  use test.eq "labeled continue minimum_period 2b" 2u32 (minimum_period_labeled b"rb?")
+  use test.eq "labeled continue minimum_period 3" 1u32 (minimum_period_labeled b"???")
+  use test.eq "labeled continue minimum_period 4" 4u32 (minimum_period_labeled b"??bg?v??")
+
+  let ticks = 0u32
+  for[outer_range] 0..5:
+    for 0..5:
+      ticks := self + 1
+      if ticks == 7:
+        break[outer_range]
+  use test.eq "labeled patternless range break" 7u32 ticks
+
+  let (fi, fj) = find_first_pair 21
+  use test.eq "break[outer] i" 3u32 fi
+  use test.eq "break[outer] j" 7u32 fj
+
+  // row 0: 1+2=3 then continue[rows_loop] on 0; row 1: 5+6=11 then break[rows_loop] on 7 => total = 14, steps = 7
+  use test.eq "labeled array & forever" 1407u32 (labeled_forever_and_iterator ())
+  // #run: i=0 -> j=0,1 (2); i=1 -> j=0,1 (2); i=2 -> j=0,1 (2); i=3 -> j=0 (1), j=1 break[o] => 7
+  use test.eq "#run labeled break/continue" 7u32 RUN_LABELED
+  return ()
+
+io test_ergonomics_control_flow (): test.Report => test.run checks

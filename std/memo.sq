@@ -29,11 +29,20 @@ pub func memoize (key: k) -> (compute: Unit -> v ! { Memo [k, v] | e }): v ! { M
   use Memo.set (key, @copy value)
   return value
 
-/// Allocate an empty dense array cache of `size` slots for `with_array`.
+/// Allocate an empty dense array cache of `size` slots for `with_array_in`.
 pub func array_cache (size: U32): #[Maybe v] => @array.fill size $Nothing
 
-/// Run a memoized computation backed by a hash `Map [k, v]` (pass `map.empty ()` or `map.with_capacity n`).
-pub func with_map (initial: own map.Map [k, v]) -> (body: Unit -> r ! { Memo [k, v] | e }): r ! { | e } where { Hash k, Eq k } =>
+/// Run a memoized computation backed by a fresh hash `Map [k, v]`.
+pub func with_map (body: Unit -> r ! { Memo [k, v] | e }): r ! { | e } where { Hash k, Eq k } =>
+  let table: map.Map [k, v] = map.empty ()
+  handler h_memo: Memo [k, v] =>
+    get key => map.get key table
+    set (key, value) => table := map.insert key value self
+  return body.handle h_memo
+    .run ()
+
+/// Run a memoized computation backed by a caller-supplied hash `Map [k, v]` (e.g. `map.with_capacity n`).
+pub func with_map_in (initial: own map.Map [k, v]) -> (body: Unit -> r ! { Memo [k, v] | e }): r ! { | e } where { Hash k, Eq k } =>
   let table: map.Map [k, v] = initial
   handler h_memo: Memo [k, v] =>
     get key => map.get key table
@@ -41,9 +50,21 @@ pub func with_map (initial: own map.Map [k, v]) -> (body: Unit -> r ! { Memo [k,
   return body.handle h_memo
     .run ()
 
-/// Run a memoized computation backed by a dense `#[Maybe v]` table (pass `memo.array_cache size`).
+/// Run a memoized computation backed by a dense `#[Maybe v]` table of `size` slots.
+/// Keys `>= size` are treated as cache misses and are not stored.
+pub func with_array (size: U32) -> (body: Unit -> r ! { Memo [U32, v] | e }): r ! { | e } =>
+  let table: #[Maybe v] = @array.fill size $Nothing
+  handler h_memo: Memo [U32, v] =>
+    get key => if key < table.length then @copy table[key] else $Nothing
+    set (key, value) =>
+      if key < table.length:
+        table[key] := $Just value
+  return body.handle h_memo
+    .run ()
+
+/// Run a memoized computation backed by a caller-supplied dense `#[Maybe v]` table.
 /// Keys `>= table.length` are treated as cache misses and are not stored.
-pub func with_array (initial: own #[Maybe v]) -> (body: Unit -> r ! { Memo [U32, v] | e }): r ! { | e } =>
+pub func with_array_in (initial: own #[Maybe v]) -> (body: Unit -> r ! { Memo [U32, v] | e }): r ! { | e } =>
   let table: #[Maybe v] = initial
   handler h_memo: Memo [U32, v] =>
     get key => if key < table.length then @copy table[key] else $Nothing

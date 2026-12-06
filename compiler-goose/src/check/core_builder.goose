@@ -945,6 +945,56 @@ recursive fn expressionSyntax(self_:Builder&,source:u32,syntax:squid_parse_ast::
     if mop!=squid_check_core::Op.none && isScalarPair(self_,left,right) && !isMemberTemplate(self_,binding) {
      return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.scalar,op:mop,ty:ty,a:left,b:right,c:1, ..});
     }
+    let tmpl_name=memberTemplateName(self_,binding);
+    if mop==squid_check_core::Op.not_equal && tmpl_name=="eq" {
+     let eq_val,eq_err=self_.namedCall(source,binding,[left,right],squid_check_types::boolean);
+     if eq_err!=squid_error::Error.none {return 0,eq_err;}
+     return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.scalar,op:squid_check_core::Op.not_,ty:squid_check_types::boolean,a:eq_val,c:1, ..});
+    }
+    if (mop==squid_check_core::Op.less || mop==squid_check_core::Op.less_equal || mop==squid_check_core::Op.greater || mop==squid_check_core::Op.greater_equal) && tmpl_name=="cmp" && self_.scratch.signature_sources.len!=0 && self_.scratch.signature_sources[source]!=0 {
+     var sig_t=self_.source.checked.types.head(self_.scratch.signature_sources[source],0);
+     for _ in 0..2 {
+      while self_.source.checked.types.node(sig_t).tag==squid_check_types::Tag.usage || self_.source.checked.types.node(sig_t).tag==squid_check_types::Tag.forall {
+       sig_t=self_.source.checked.types.head(self_.source.checked.types.node(sig_t).a,0);
+      }
+      if self_.source.checked.types.node(sig_t).tag==squid_check_types::Tag.function {
+       sig_t=self_.source.checked.types.head(self_.source.checked.types.node(sig_t).b,0);
+      }
+     }
+     let ord_node=self_.source.checked.types.node(sig_t);
+     if ord_node.tag==squid_check_types::Tag.nominal {
+      let want_name=if mop==squid_check_core::Op.less || mop==squid_check_core::Op.greater_equal {"Less"} else {"Greater"};
+      let hit_bool:u32=if mop==squid_check_core::Op.less || mop==squid_check_core::Op.greater {1} else {0};
+      var ctor_idx:u32=0;
+      for nom in self_.source.checked.nominals {
+       if nom.identity.unit==ord_node.a && nom.identity.decl==ord_node.b {
+        for cid in self_.source.checked.types.list(nom.constructors) {
+         if self_.source.names.get(self_.source.checked.constructors[cid].name)==want_name {ctor_idx=cid;break;}
+        }
+        break;
+       }
+      }
+      if ctor_idx!=0 {
+       let ord_ty,oerr=self_.projectType(sig_t,0);if oerr!=squid_error::Error.none {return 0,oerr;}
+       let cmp_val,cerr=self_.namedCall(source,binding,[left,right],ord_ty);if cerr!=squid_error::Error.none {return 0,cerr;}
+       let input_range,ierr=self_.save([cmp_val]);if ierr!=squid_error::Error.none {return 0,ierr;}
+       let ctor_pat,perr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.constructor,ty:ord_ty,a:ctor_idx,b:0, ..});if perr!=squid_error::Error.none {return 0,perr;}
+       let row0,r0err=self_.addPatternRow([ctor_pat]);if r0err!=squid_error::Error.none {return 0,r0err;}
+       let wild_pat,werr=self_.addPattern(source,squid_check_core::Pattern{tag:squid_check_core::PatternTag.wildcard,ty:ord_ty, ..});if werr!=squid_error::Error.none {return 0,werr;}
+       let row1,r1err=self_.addPatternRow([wild_pat]);if r1err!=squid_error::Error.none {return 0,r1err;}
+       let hit_val,herr=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::boolean,a:hit_bool, ..});if herr!=squid_error::Error.none {return 0,herr;}
+       let miss_val,merr=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.constant,ty:squid_check_types::boolean,a:1-hit_bool, ..});if merr!=squid_error::Error.none {return 0,merr;}
+       let arm_start=self_.tables.match_arms.len as u32;
+       self_.tables.match_arms.append([
+        squid_check_core::MatchArm{rows:List{start:row0,len:1, ..},body:hit_val,span:self_.source.tree.span(source), ..},
+        squid_check_core::MatchArm{rows:List{start:row1,len:1, ..},body:miss_val,span:self_.source.tree.span(source), ..},
+       ]);
+       let mindex=self_.tables.matches.len as u32;
+       self_.tables.matches.push(squid_check_core::MatchInfo{inputs:input_range,arms:List{start:arm_start,len:2, ..},statement:false, ..});
+       return self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.match_,ty:squid_check_types::boolean,a:mindex, ..});
+      }
+     }
+    }
     return self_.namedCall(source,binding,[left,right],ty);
    }
    if mop!=squid_check_core::Op.none && isScalarPair(self_,left,right) {
@@ -1136,6 +1186,7 @@ fn patternBits(syntax:squid_parse_ast::Node)->u64 {
 fn scalarTag(self_:const Builder&,original:u32)->squid_check_types::Tag {var id=original;for step in 0..32 {let ic=coreIntDomainCarrier(self_,id);if ic!=0 {id=ic;continue;}if coreStrDomainRecord(self_,id)!=0 {return squid_check_types::Tag.unsigned32;}let node=self_.tables.type_nodes[id];if node.tag!=squid_check_types::Tag.usage {return node.tag;}id=node.a;}return squid_check_types::Tag.never;}
 fn isScalarPair(self_:const Builder&,left:u32,right:u32)->bool {let lt=scalarTag(self_,self_.tables.nodes[left].ty);let rt=scalarTag(self_,self_.tables.nodes[right].ty);return lt==rt && (squid_check_types::isNumeric(lt) || lt==squid_check_types::Tag.boolean);}
 fn isMemberTemplate(self_:const Builder&,binding:u32)->bool {for template in self_.source.checked.member_templates {if template.binding==binding {return true;}}return false;}
+fn memberTemplateName(self_:const Builder&,binding:u32)->const u8[:] {for template in self_.source.checked.member_templates {if template.binding==binding {return self_.source.names.get(template.name);}}return "";}
 fn directArity(self_:const Builder&,original:u32)->squid_support::Option<i64> {var binding=original;for iteration in 0..256 {let metadata=self_.source.checked.bindings[binding];if metadata.kind==squid_reuse_principal_interface::Kind.external {return squid_support::none<i64>();}if metadata.kind!=squid_reuse_principal_interface::Kind.global {return squid_support::some(0 as i64);}for template in self_.source.checked.member_templates {if template.binding==binding {return squid_support::none<i64>();}}var raw_body:u32=0;let dtag=self_.source.tree.node(metadata.declaration).tag;if dtag==squid_parse_ast::tag_field {raw_body=self_.source.tree.node(metadata.declaration).b;}else if dtag==squid_parse_ast::tag_entry_kernel_decl {let decl=self_.source.tree.entry_kernel_decl(metadata.declaration);if metadata.named_function && decl.stateless {raw_body=decl.first;}else {return squid_support::some(0 as i64);}}else if dtag==squid_parse_ast::tag_entry_process_decl {return squid_support::some(0 as i64);}else {raw_body=self_.source.tree.value_decl(metadata.declaration).body;}if raw_body==0 {return squid_support::some(0 as i64);}
 if self_.scratch.binding_map.len!=0 && self_.source.checked.expr_types[raw_body]==0 {
  let body=self_.tables.bodies[self_.tables.bindings[binding].body_id];

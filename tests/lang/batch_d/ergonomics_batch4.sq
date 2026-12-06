@@ -1,0 +1,96 @@
+import { Eq } from "std/equality"
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+func color_pos (c: U8): U32 => case c of
+  'o' => 1
+  'y' => 2
+  'g' => 3
+  'b' => 4
+  'v' => 5
+  'r' => 6
+  _ => @panic "unexpected color"
+
+func minimum_period_functional (line: &[U8]): U32 =>
+  return iter.range 1 line.length
+    |> iter.find (func p =>
+      iter.range 0 p |> iter.all (func col =>
+        iter.from_view_step col p line
+          |> iter.filter (func c => c != '?')
+          |> iter.all_equal))
+    |> Maybe.unwrap_or line.length
+
+func min_color_pos (s: &[U8]): U32 =>
+  return iter.from_view s |> iter.map color_pos |> iter.fold min 6u32
+
+func zip3_popcnt (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]): U64 =>
+  let total = 0u64
+  for (h, v, d) in zip (a, b, c):
+    total := self + (h & v & d).count_ones.to_u64
+  return total
+
+func batch4_checks (): Unit ! { test.Test } =>
+  // iter.from_view_step, iter.all_equal, iter.count_where
+  let sample = b"abcdefg"
+  let stepped = iter.from_view_step 1 2 sample |> iter.collect_array
+  use test.eq "from_view_step" #[b"b"[0], b"d"[0], b"f"[0]] stepped
+  let zero_step = iter.from_view_step 0 0 sample |> iter.collect_array
+  use test.eq "from_view_step zero stride" 0u32 zero_step.length
+
+  let empty_u32: #[U32] = #[]
+  use test.holds "all_equal empty" (iter.from_array empty_u32 |> iter.all_equal)
+  use test.holds "all_equal single" (iter.from_array #[7u32] |> iter.all_equal)
+  use test.holds "all_equal same" (iter.from_array #[5u32, 5, 5, 5] |> iter.all_equal)
+  use test.holds_not "all_equal diff" (iter.from_array #[5u32, 5, 6, 5] |> iter.all_equal)
+  use test.holds "all_equal with take" (iter.from_array #[5u32, 5, 6] |> iter.take 2 |> iter.all_equal)
+
+  // Functional minimum_period (3-deep nested iterators!)
+  use test.eq "func minimum_period 1" 3u32 (minimum_period_functional b"rgbrgbrgbr")
+  use test.eq "func minimum_period 2" 3u32 (minimum_period_functional b"r?b")
+  use test.eq "func minimum_period 3" 2u32 (minimum_period_functional b"rb?")
+  use test.eq "func minimum_period 4" 1u32 (minimum_period_functional b"???")
+  use test.eq "func minimum_period 5" 4u32 (minimum_period_functional b"??bg?v??")
+
+  // SIMD-vectorized 3-way zip popcnt-and across >= 64 bytes + tail
+  let a = Array.create 53 0x0fu8
+  let b = Array.create 53 0x33u8
+  let c = Array.create 53 0x55u8
+  // 0x0f & 0x33 & 0x55 == 0x01 (1 bit per byte) => 53
+  use test.eq "zip3 popcnt 53 bytes" 53u64 (zip3_popcnt a b c)
+  a[52] := 0xffu8
+  b[52] := 0xffu8
+  c[52] := 0xffu8
+  // 52*1 + 8 == 60
+  use test.eq "zip3 popcnt tail" 60u64 (zip3_popcnt a b c)
+
+  // SIMD-vectorized iter.from_view |> iter.any / iter.all / iter.count_where / iter.map |> iter.fold min
+  let clean = Array.create 70 'r'
+  clean[35] := 'g'
+  clean[69] := 'y'
+  use test.holds_not "iter.any no whitespace (70 bytes)" (iter.from_view clean |> iter.any (func x => x <= 32u8))
+  use test.holds "iter.all printable (70 bytes)" (iter.from_view clean |> iter.all (func x => x > 32u8))
+  use test.eq "iter.count_where 'r'" 68u32 (iter.from_view clean |> iter.count_where (func x => x == 'r'))
+  use test.eq "iter.map color_pos |> iter.fold min" 2u32 (min_color_pos clean)
+
+  // Put whitespace in tail (index 67) and in middle (index 20)
+  let with_ws = Array.create 70 'v'
+  with_ws[67] := ' '
+  use test.holds "iter.any whitespace in tail" (iter.from_view with_ws |> iter.any (func x => x <= 32u8))
+  use test.holds_not "iter.all fails on tail whitespace" (iter.from_view with_ws |> iter.all (func x => x > 32u8))
+  with_ws[20] := '\n'
+  use test.holds "iter.any whitespace in SIMD body" (iter.from_view with_ws |> iter.any (func x => x <= 32u8))
+
+  // Direct `for c in view:` min/max + early exit on >= 64 bytes
+  let lo = 255u8
+  for c in clean:
+    lo := min self c
+  use test.eq "for c in view min U8" 'g' lo
+
+  // N-ary zip inside iter.from_iterable
+  let zip_sum = iter.from_iterable (zip (&a[0..5], &b[0..5], &c[0..5]))
+    |> iter.map (func (h, v, d) => (h & v & d).count_ones)
+    |> iter.sum
+  use test.eq "iter.from_iterable zip3" 5u32 zip_sum
+  return ()
+
+io test_ergonomics_batch4 (): test.Report => test.run batch4_checks

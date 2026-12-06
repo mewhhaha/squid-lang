@@ -2110,6 +2110,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
         if local(self_, n.a) {
             self_.blame[n.a] = n.b;
+            if borrows && !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
             if self_.in_fork != 0 { setForkTaint(self_, n.a, nodeTaint(self_, m, n.b, 0)); }
             if closureNonFreezable(self_, m, n.b) { setNonFreezable(self_, n.a, true); }
         }
@@ -2232,6 +2233,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
             }
         }
+        if result.exits {
+            return Value { exits: true, .. };
+        }
         var at = self_.blocks.len;
         while at != 0 {
             at -= 1;
@@ -2312,12 +2316,23 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // runs once with what the outer one took: it keeps the fact.
         let link = self_.chain == id;
         let is_with_handler = self_.with_handler_node == id;
+        let closure_holder: u32 = if !self_.dry && lends_to != 0 && local(self_, lends_to) { lends_to } else { 0 };
         for captured in m.closureCaptures(id) {
             read(self_, captured, id);
             var carried = false;
             if link { for outer in self_.chained { if outer == captured { carried = true; } } }
             if is_with_handler { for wc in self_.with_cells { if wc == captured { carried = true; } } }
-            if carried { self_.home[captured] = body; } else { kill(self_, captured); }
+            if carried {
+                self_.home[captured] = body;
+            } else if closure_holder != 0 && local(self_, captured) && self_.facts[captured] != spent && !isWithCell(self_, captured) {
+                var already_held = false;
+                for loan in self_.loans {
+                    if loan.live && loan.holder == closure_holder && loan.source == captured && loan.field == 0 { already_held = true; break; }
+                }
+                if !already_held { borrow(self_, closure_holder, captured, 0); }
+            } else {
+                kill(self_, captured);
+            }
         }
         if local(self_, parameter) {
             self_.home[parameter] = body;
@@ -2331,6 +2346,10 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             self_.with_handler_node = inner_closure;
         } else {
             self_.with_handler_node = 0;
+        }
+        if closure_holder != 0 && m.node(inner_closure).tag == squid_check_core::Tag.closure {
+            self_.let_node = inner_closure;
+            self_.let_holder = closure_holder;
         }
         let chained_mark = self_.chained.len;
         if !link { self_.chained_base.push(chained_mark); }

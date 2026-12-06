@@ -242,6 +242,9 @@ struct CallSpec {
     constants: ConstantArgument[4] = [ConstantArgument {}; 4],
     host_ro_mask: u32 = 0,
     guest_view_mask: u32 = 0,
+    effect_vars_len: u8 = 0,
+    effect_var_ids: u32[8] = [0; 8],
+    effect_var_tys: Ty[8] = [0; 8],
 }
 // Four consecutive scalar locals start at w0. A tagged word indexes this
 // entry and encodes its lane in the low two bits.
@@ -1294,8 +1297,14 @@ recursive fn namedWith(g: Generator&, target: BindingRef, ty: Ty, unused_holes: 
 }
 fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
     if a.len != b.len || a.constants_len != b.constants_len ||
-        a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask {
+        a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask ||
+        a.effect_vars_len != b.effect_vars_len {
         return false;
+    }
+    for i in 0..(a.effect_vars_len as i64) {
+        if a.effect_var_ids[i] != b.effect_var_ids[i] || a.effect_var_tys[i] != b.effect_var_tys[i] {
+            return false;
+        }
     }
     for i in 0..(a.constants_len as i64) {
         let ca = a.constants[i];
@@ -1341,6 +1350,12 @@ recursive fn namedWithSpec(g: Generator&, target: BindingRef, ty: Ty, spec_id: u
     let binding = m.binding(target.binding);
     var env = Env {};
     g.types.match_(m, binding.ty, ty, env);
+    if spec_id != 0 && ((spec_id - 1) as i64) < g.s.call_specs.len {
+        let cspec = g.s.call_specs[(spec_id - 1) as i64];
+        for ei in 0..(cspec.effect_vars_len as i64) {
+            g.types.match_(m, cspec.effect_var_ids[ei], cspec.effect_var_tys[ei], env);
+        }
+    }
     let solved = solveObligations(g, m, body.scheme.obligations, env);
     if solved != squid_direct_types::Error.none { return 0, solved; }
     let parameters = m.bodyParameters(body);

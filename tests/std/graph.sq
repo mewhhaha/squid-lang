@@ -3,14 +3,11 @@ import * as graph from "std/graph"
 import * as grid from "std/grid"
 import * as test from "std/test"
 
-func open_neighbors (maze: *(grid.Grid U8)) -> (p: (U32, U32)): #[(U32, U32)] =>
-  let (r, c) = p
-  return #[(nr, nc) | (nr, nc) <- maze.neighbors4 r c, if maze.at nr nc != '#']
-
 func graph_checks (): Unit ! { test.Test } =>
-  // Grid maze BFS using std/grid + std/graph!
-  let maze: *(grid.Grid U8) = @freeze (grid.from_bytes b"S.#.\n..#.\n.#..\n...E\n")
-  let maze_neighbors = func (p: (U32, U32)): #[(U32, U32)] => open_neighbors maze p
+  // Grid maze BFS using std/grid + std/graph with direct borrowed closure capture!
+  let maze = grid.from_bytes b"S.#.\n..#.\n.#..\n...E\n"
+  let maze_neighbors = func ((r, c): (U32, U32)): #[(U32, U32)] =>
+    return #[(nr, nc) | (nr, nc) <- maze.neighbors4 r c, if maze.at nr nc != '#']
 
   let reach = graph.bfs_reachable (0u32, 0u32) maze_neighbors
   use test.holds "goal reachable" (reach.contains (3u32, 3u32))

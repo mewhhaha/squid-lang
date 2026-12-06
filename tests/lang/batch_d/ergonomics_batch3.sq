@@ -1,0 +1,79 @@
+import * as bytes from "std/bytes"
+import * as test from "std/test"
+
+func apply_fn (f: U32 -> U32) -> (x: U32): U32 => f x
+func apply_fn2 (f: U32 -> U32 -> U32) -> (a: U32) -> (b: U32): U32 => f a b
+
+func destructured_closure_suite (): #[U32] =>
+  let make = func ((a, b): (U32, U32)): #[U32] =>
+    return #[a, b, a + b]
+  return make (3u32, 4u32)
+
+func named_borrowed_closure_then_mutate (): U32 =>
+  let arr = #[10u32, 20, 30]
+  let reader = func (i: U32): U32 => if i < arr.length then arr[i] else 0
+  let sum1 = apply_fn reader 0 + apply_fn reader 2
+  // `reader` had its last read above, so `arr` is unique again and can be mutated in place!
+  arr[0] := 100
+  let curried = func (i: U32) -> (k: U32): U32 => if i < arr.length then arr[i] + k else 0
+  let sum2 = apply_fn2 curried 0 5
+  arr[1] := 200
+  return sum1 + sum2 + arr[1]
+
+func sized_array_histogram (input: &[U8]): U32 =>
+  let counts: #[1024; U32] = Array.create 1024 0u32
+  let $Just hist = bytes.fold_u32_lines input counts (func h -> id =>
+    if id < 1000:
+      h[id] := self + 1
+    else:
+      h[1000] := 1
+    return h) else:
+      return 0
+  return hist[1] * 100 + hist[2] * 10 + hist[1000]
+
+func sum_try_slice_single (values: &[U8]) -> (start: U32) -> (len: U32): U32 =>
+  let $Just s = values.try_slice start len else:
+    return 0
+  let total = 0u32
+  for i in 0..len:
+    total := self + s[i].to_u32
+  return total
+
+func sum_try_slice_triple (a: #[U8]) -> (b: #[U8]) -> (c: #[U8]) -> (off: U32) -> (span: U32): U32 =>
+  let total = 0u32
+  if let ($Just ha, $Just hb, $Just hc) = (a.try_slice off span, b.try_slice off span, c.try_slice off span):
+    for i in 0..span:
+      total := self + (ha[i] & hb[i] & hc[i]).count_ones
+  return total
+
+func const_try_slice_16 (values: &[U8]) -> (off: U32): U32 =>
+  if let $Just w = values.try_slice off 16:
+    return w[0].to_u32 + w[15].to_u32
+  return 0
+
+func batch3_checks (): Unit ! { test.Test } =>
+  use test.eq "destructured closure suite" #[3u32, 4, 7] (destructured_closure_suite ())
+  // sum1 = 10 + 30 = 40; sum2 = 100 + 5 = 105; arr[1] = 200 => 345
+  use test.eq "named borrowed closure then mutate" 345u32 (named_borrowed_closure_then_mutate ())
+  use test.eq "sized array histogram" 211u32 (sized_array_histogram b"1\n2\n1\n5000\n")
+
+  let xs = #[1u8, 2, 3, 4, 5, 6]
+  use test.eq "try_slice valid" 12u32 (sum_try_slice_single xs 2 3)
+  use test.eq "try_slice out of bounds" 0u32 (sum_try_slice_single xs 4 5)
+  use test.eq "try_slice overflow safe" 0u32 (sum_try_slice_single xs 0xffff_fff0u32 32u32)
+
+  let a = #[0x0fu8, 0xff, 0x03, 0xaa]
+  let b = #[0x07u8, 0x0f, 0x01, 0x55]
+  let c = #[0x03u8, 0x05, 0x01, 0xff]
+  // i=0: 0x03 -> 2 bits; i=1: 0x05 -> 2 bits; i=2: 0x01 -> 1 bit => 5
+  use test.eq "try_slice triple tuple match" 5u32 (sum_try_slice_triple a b c 0 3)
+  use test.eq "try_slice triple OOB" 0u32 (sum_try_slice_triple a b c 2 3)
+
+  let buf = Array.create 20 1u8
+  buf[2] := 7u8
+  buf[17] := 9u8
+  use test.eq "try_slice const 16" 16u32 (const_try_slice_16 buf 2)
+  use test.eq "try_slice const 16 OOB" 0u32 (const_try_slice_16 buf 10)
+  return ()
+
+io test_ergonomics_batch3 (): test.Report => test.run batch3_checks

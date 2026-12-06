@@ -267,3 +267,18 @@ test "batch 3 sources, transformers, and consumers":
   let grouped = iter.from_array #[1u32, 2, 3, 4, 5] |> iter.group_by (func x => x % 2u32)
   use test.eq "iter.group_by odd" ($Just #[1u32, 3, 5]) (grouped.get 1u32)
   use test.eq "iter.group_by even" ($Just #[2u32, 4]) (grouped.get 0u32)
+
+@[test.suite]
+test "from_view_step, all_equal, count_where, and n-ary zip":
+  let vals = #[10u32, 20, 30, 40, 50, 60]
+  use test.eq "from_view_step" #[20u32, 40, 60] (iter.from_view_step 1 2 vals |> iter.collect_array)
+  let empty_u32: #[U32] = #[]
+  use test.holds "all_equal empty" (iter.from_array empty_u32 |> iter.all_equal)
+  use test.holds "all_equal equal" (iter.from_array #[9u32, 9, 9] |> iter.all_equal)
+  use test.holds_not "all_equal diff" (iter.from_array #[9u32, 8, 9] |> iter.all_equal)
+  use test.eq "count_where" 3u32 (iter.from_array vals |> iter.count_where (func x => x >= 40))
+  let a = #[1u32, 2, 3]
+  let b = #[10u32, 20, 30]
+  let c = #[100u32, 200, 300]
+  let z3 = iter.from_iterable (zip (&a[0..3], &b[0..3], &c[0..3])) |> iter.map (func (x, y, z) => x + y + z) |> iter.collect_array
+  use test.eq "from_iterable n-ary zip" #[111u32, 222, 333] z3

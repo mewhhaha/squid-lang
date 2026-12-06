@@ -1532,11 +1532,16 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
         },
         break_ => {
             let bvals = m.breakValues(id);
+            if bvals.len > 64 { return stopStage(s, "#run break carries too many values"); }
+            var evaled: StageValue[64] = [StageValue {}; 64];
+            for bv, bi in bvals {
+                let val = evaluateStage(g, f, s, m, bv, frame, depth + 1);
+                if s.failure.len != 0 || val.returning_to != 0 { return val; }
+                evaled[bi] = val;
+            }
             let start = s.parts.items.len as u32;
-            for bv in bvals {
-                let val, ok = stageBinding(s, frame, bv);
-                if !ok { return stopStage(s, "#run break value missing"); }
-                squid_support_pooled_buffer::push(s.parts, StagePart { bv, val }, part_runs);
+            for bv, bi in bvals {
+                squid_support_pooled_buffer::push(s.parts, StagePart { bv, evaled[bi] }, part_runs);
             }
             s.break_target = n.a;
             s.break_continue = n.op == squid_check_core::Op.continue_;

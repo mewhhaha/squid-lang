@@ -77,9 +77,10 @@ fn assert_budget(source: &str, nodes: u64, allocated: u64, allocation_percent: u
     // cursor, 390 for Char and Rune, 64 for the U32/U64 bit methods, 260 for
     // Array/View try_view and slice_clamped, 720 for Range/RevRange/StepRange
     // and BitMask32/BitMask64 cursors, 3010 for Maybe/Result/Array/String
-    // receiver helpers, and 900 for Char/Rune ordering operators and Unicode
-    // String.split_whitespace. Keep the entry source budget fixed.
-    let type_limit = (nodes * 150).div_ceil(100) + 262 + 390 + 64 + 260 + 720 + 3010 + 900;
+    // receiver helpers, 900 for Char/Rune ordering operators and Unicode
+    // String.split_whitespace, and 221 for Array/View try_slice. Keep the entry
+    // source budget fixed.
+    let type_limit = (nodes * 150).div_ceil(100) + 262 + 390 + 64 + 260 + 720 + 3010 + 900 + 221;
     assert!(
         type_nodes <= type_limit,
         "type_nodes: {type_nodes}, limit {type_limit}"

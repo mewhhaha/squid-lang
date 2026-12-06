@@ -1598,7 +1598,7 @@ fn loop_pattern_guard(p: Parser&, source: const u8[:], tokens: const Token[:], p
  let fallback=list_node(p,source,tokens,a_block,[skip],start);
  return add(p,source,tokens,a_let_stmt,pat,item,extra(p,source,tokens,[0 as u32,0,0,fallback,0]),start);
 }
-fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32) -> Id {
+fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32,label: Symbol=0) -> Id {
  if p.failure!=squid_error::Error.none { return 0; }
  var expansion: Id=0;
  let filters=loop_pattern_can_fail(p.tree,pat);
@@ -1629,9 +1629,9 @@ fn collection_loop(p: Parser&,source: const u8[:],tokens: const Token[:],pat: Id
   if filters { bind=loop_pattern_guard(p,source,tokens,pat,item_ref,p.tree.span(pat).start); }
   else { bind=add(p,source,tokens,a_let_stmt,pat,item_ref,extra(p,source,tokens,[0 as u32,0,0,0,0]),start); }
   if p.failure!=squid_error::Error.none { return 0; } var statements=ScratchIdBuffer {};  statements.append([next_step,unpack,update,bind]); for child in p.tree.children(body) { statements.push(child); }
-  let iteration_body=list_node(p,source,tokens,a_block,statements.items,start); let iteration=add(p,source,tokens,a_forever_stmt,iteration_body,0,0,start); expansion=list_node(p,source,tokens,a_block,[initialize,iteration],start);
+  let iteration_body=list_node(p,source,tokens,a_block,statements.items,start); let iteration=add(p,source,tokens,a_forever_stmt,iteration_body,label,0,start); expansion=list_node(p,source,tokens,a_block,[initialize,iteration],start);
   statements.deinit(); }
- var explicit_flag: u32=0; if explicit { explicit_flag=1; } return add(p,source,tokens,a_for_stmt,native_pattern,value,extra(p,source,tokens,[end,native_body,explicit_flag,expansion]),start);
+ var explicit_flag: u32=0; if explicit { explicit_flag=1; } return add(p,source,tokens,a_for_stmt,native_pattern,value,extra(p,source,tokens,[end,native_body,explicit_flag,expansion,label]),start);
 }
 recursive fn collection(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32,collection_kind: u32=0) -> Id {
  expect(p,source,tokens,t_l_bracket); var values=ScratchIdBuffer {};  var spread: i64=-1;
@@ -2064,11 +2064,17 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   if binding!=0 {return list_node(p,source,tokens,a_block,[binding,ret],start);}
   return ret;
  }
- if eat(p,source,tokens,t_kw_break) {
-  if at(p,source,tokens,t_newline)||at(p,source,tokens,t_dedent)||at(p,source,tokens,t_eof) { return add(p,source,tokens,a_break_stmt,0,0,0,start); }
+ if at(p,source,tokens,t_kw_break) {
+  let token=advance(p,source,tokens);
+  let target=return_target(p,source,tokens,token.end);
+  if target!=0 || at(p,source,tokens,t_newline)||at(p,source,tokens,t_dedent)||at(p,source,tokens,t_eof) { return add(p,source,tokens,a_break_stmt,target,0,0,start); }
   var forwarding: u32=0; if eat(p,source,tokens,t_dollar) { forwarding=1; } let value=expression(p,source,tokens); return add(p,source,tokens,a_return_stmt,value,forwarding,0,start);
  }
- if eat(p,source,tokens,t_kw_continue) { return add(p,source,tokens,a_continue_stmt,0,0,0,start); }
+ if at(p,source,tokens,t_kw_continue) {
+  let token=advance(p,source,tokens);
+  let target=return_target(p,source,tokens,token.end);
+  return add(p,source,tokens,a_continue_stmt,target,0,0,start);
+ }
  if at(p,source,tokens,t_kw_if) { return if_statement(p,source,tokens); } if at(p,source,tokens,t_kw_for) { return for_statement(p,source,tokens); } if handler_statement_ahead(p,source,tokens) { return handler_statement(p,source,tokens); }
  if at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#" {
   if peek(p,tokens,1)==t_kw_for { return comptime_for(p,source,tokens,false); }
@@ -2216,7 +2222,15 @@ recursive fn handler_statement(p: Parser&,source: const u8[:],tokens: const Toke
 recursive fn trailing_comptime_else(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let saved=p.index; newlines(p,source,tokens);
  if !(at(p,source,tokens,t_hash)&&text(p,source,current(p,source,tokens))=="#"&&peek(p,tokens,1)==t_kw_else) { p.index=saved; return 0; }
- advance(p,source,tokens); advance(p,source,tokens); expect(p,source,tokens,t_colon); return suite(p,source,tokens);
+ let else_start=advance(p,source,tokens).start; advance(p,source,tokens);
+ if at(p,source,tokens,t_colon)&&(peek(p,tokens,1)==t_newline||peek(p,tokens,1)==t_eof||peek(p,tokens,1)==t_dedent) { advance(p,source,tokens); return suite(p,source,tokens); }
+ let _=eat(p,source,tokens,t_kw_if);
+ let condition=expression(p,source,tokens);
+ expect(p,source,tokens,t_colon);
+ let body=suite(p,source,tokens);
+ let fallback=trailing_comptime_else(p,source,tokens);
+ let nested=add(p,source,tokens,a_comptime_if,condition,body,fallback,else_start);
+ return list_node(p,source,tokens,a_block,[nested],else_start);
 }
 recursive fn comptime_for(p: Parser&,source: const u8[:],tokens: const Token[:],builder: bool) -> Id {
  let start=advance(p,source,tokens).start; expect(p,source,tokens,t_kw_for);
@@ -2253,7 +2267,28 @@ recursive fn comptime_if_statement(p: Parser&,source: const u8[:],tokens: const 
  let fallback=trailing_comptime_else(p,source,tokens);
  return add(p,source,tokens,a_comptime_if,condition,body,fallback,start);
 }
-recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id { let saved=p.index; newlines(p,source,tokens); if !eat(p,source,tokens,t_kw_else) { p.index=saved; return 0; } expect(p,source,tokens,t_colon); return suite(p,source,tokens); }
+recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let saved=p.index; newlines(p,source,tokens);
+ if !eat(p,source,tokens,t_kw_else) { p.index=saved; return 0; }
+ let else_start=tokens[p.index-1].start;
+ if at(p,source,tokens,t_colon)&&(peek(p,tokens,1)==t_newline||peek(p,tokens,1)==t_eof||peek(p,tokens,1)==t_dedent) { advance(p,source,tokens); return suite(p,source,tokens); }
+ if at(p,source,tokens,t_kw_if) {
+  let nested=if_statement(p,source,tokens);
+  return list_node(p,source,tokens,a_block,[nested],else_start);
+ }
+ if eat(p,source,tokens,t_kw_let) {
+  let pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens);
+  expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
+  let nested=add(p,source,tokens,a_if_let_stmt,pat,value,extra(p,source,tokens,[body,fallback]),else_start);
+  return list_node(p,source,tokens,a_block,[nested],else_start);
+ }
+ let condition=expression(p,source,tokens);
+ expect(p,source,tokens,t_colon);
+ let body=suite(p,source,tokens);
+ let fallback=trailing_else(p,source,tokens);
+ let nested=add(p,source,tokens,a_if_stmt,condition,body,fallback,else_start);
+ return list_node(p,source,tokens,a_block,[nested],else_start);
+}
 recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=expect(p,source,tokens,t_kw_if).start;
  if eat(p,source,tokens,t_kw_let) { let pat=pattern(p,source,tokens); expect(p,source,tokens,t_equal); let value=expression(p,source,tokens); expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_let_stmt,pat,value,extra(p,source,tokens,[body,fallback]),start); }
@@ -2262,12 +2297,19 @@ recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:])
  expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,source,tokens,a_if_stmt,condition,body,fallback,start);
 }
 recursive fn for_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
- let start=expect(p,source,tokens,t_kw_for).start;
- if eat(p,source,tokens,t_kw_ever) { expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); return add(p,source,tokens,a_forever_stmt,body,0,0,start); }
+ let for_tok=expect(p,source,tokens,t_kw_for);
+ let start=for_tok.start;
+ let label=return_target(p,source,tokens,for_tok.end);
+ if eat(p,source,tokens,t_kw_ever) { expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); return add(p,source,tokens,a_forever_stmt,body,label,0,start); }
  let explicit=eat(p,source,tokens,t_kw_let); var has_in=explicit; var i=p.index; var nesting=0;
  while i<tokens.len { let t=tokens[i].tag; if nesting==0&&(t==t_colon||t==t_newline||t==t_eof) { break; } if nesting==0&&t==t_kw_in { has_in=true; break; } if t==t_l_paren||t==t_l_bracket||t==t_l_brace { nesting++; } if (t==t_r_paren||t==t_r_bracket||t==t_r_brace)&&nesting!=0 { nesting--; } i++; }
- if has_in { let pat=pattern(p,source,tokens); expect(p,source,tokens,t_kw_in); let value=expression(p,source,tokens); var end: Id=0; if eat(p,source,tokens,t_dot_dot) { end=expression(p,source,tokens); } expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); return collection_loop(p,source,tokens,pat,value,end,body,explicit,start); }
- let first=expression(p,source,tokens); expect(p,source,tokens,t_dot_dot); let end=expression(p,source,tokens); expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); return add(p,source,tokens,a_range_stmt,first,end,body,start);
+ if has_in { let pat=pattern(p,source,tokens); expect(p,source,tokens,t_kw_in); let value=expression(p,source,tokens); var end: Id=0; if eat(p,source,tokens,t_dot_dot) { end=expression(p,source,tokens); } expect(p,source,tokens,t_colon); let body=suite(p,source,tokens); return collection_loop(p,source,tokens,pat,value,end,body,explicit,start,label); }
+ let first=expression(p,source,tokens); expect(p,source,tokens,t_dot_dot); let end=expression(p,source,tokens); expect(p,source,tokens,t_colon); let body=suite(p,source,tokens);
+ if label!=0 {
+  let wild=add(p,source,tokens,a_pattern_name,intern(p,source,tokens,"_"),0,0,start);
+  return collection_loop(p,source,tokens,wild,first,end,body,false,start,label);
+ }
+ return add(p,source,tokens,a_range_stmt,first,end,body,start);
 }
 recursive fn constructor_fields(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if !enter(p,source,tokens) { return 0; }
@@ -3161,6 +3203,95 @@ fn emit_derive_codec(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid
  append_u32_decimal(buf, root);
  buf.append(" }\n");
 }
+fn emit_derive_format(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:]) {
+ buf.append("func __derive_format_");
+ append_u32_decimal(buf, root);
+ buf.append(" (__v: ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, false);
+ buf.append("): #[U32]");
+ append_derive_where(buf, pool, prefix, "Format", data_params);
+ buf.append(" =>\n  return case __v of\n");
+ for cid in ctors {
+  let cn = tree.node(cid);
+  let cname = pool.get(cn.a);
+  let arity, kind = derive_ctor_arity(tree, cid);
+  buf.append("    ");
+  append_derive_ctor_pattern(buf, tree, pool, cid, "__f", false);
+  buf.append(" => ");
+  if kind == 0 {
+   buf.append("\"$");
+   buf.append(cname);
+   buf.append("\"\n");
+  } else if kind == 4 {
+   buf.append("\"$");
+   buf.append(cname);
+   buf.append(" ()\"\n");
+  } else if kind == 1 && arity == 0 {
+   buf.append("\"$");
+   buf.append(cname);
+   buf.append(" {}\"\n");
+  } else if kind == 1 {
+   let flds = tree.children(cn.b);
+   buf.append("do:\n      let __out: #[U32] = \"$");
+   buf.append(cname);
+   buf.append(" { ");
+   buf.append(pool.get(tree.node(flds[0]).a));
+   buf.append(": \"\n");
+   for fld, fi in flds {
+    if fi > 0 {
+     buf.append("      let __s");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(": #[U32] = \", ");
+     buf.append(pool.get(tree.node(fld).a));
+     buf.append(": \"\n      __out := @storage.extend self __s");
+     append_u32_decimal(buf, fi as u32);
+     buf.push('\n');
+    }
+    buf.append("      __out := @storage.extend self (");
+    buf.append(prefix);
+    buf.append("Format.format __f");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(")\n");
+   }
+   buf.append("      let __end: #[U32] = \" }\"\n      __out := @storage.extend self __end\n      break __out\n");
+  } else if kind == 2 {
+   buf.append("do:\n      let __out: #[U32] = \"$");
+   buf.append(cname);
+   buf.append(" (\"\n");
+   for fi in 0..arity {
+    if fi > 0 {
+     buf.append("      let __s");
+     append_u32_decimal(buf, fi as u32);
+     buf.append(": #[U32] = \", \"\n      __out := @storage.extend self __s");
+     append_u32_decimal(buf, fi as u32);
+     buf.push('\n');
+    }
+    buf.append("      __out := @storage.extend self (");
+    buf.append(prefix);
+    buf.append("Format.format __f");
+    append_u32_decimal(buf, fi as u32);
+    buf.append(")\n");
+   }
+   buf.append("      let __end: #[U32] = \")\"\n      __out := @storage.extend self __end\n      break __out\n");
+  } else {
+   buf.append("do:\n      let __out: #[U32] = \"$");
+   buf.append(cname);
+   buf.append(" \"\n      __out := @storage.extend self (");
+   buf.append(prefix);
+   buf.append("Format.format __f0)\n      break __out\n");
+  }
+ }
+ buf.append("const ");
+ buf.append(type_name);
+ buf.append(".Format: ");
+ buf.append(prefix);
+ buf.append("Format ");
+ append_derive_type_sig(buf, tree, pool, type_name, params, true);
+ append_derive_where(buf, pool, prefix, "Format", data_params);
+ buf.append(" = { format: __derive_format_");
+ append_u32_decimal(buf, root);
+ buf.append(" }\n");
+}
 fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tree: Tree&, root: Id) -> Error {
  let dn = tree.node(root);
  if dn.tag != a_data_decl { return squid_error::Error.none; }
@@ -3210,6 +3341,7 @@ fn synthesize_derives_for_decl(p: Parser&, pool: squid_parse_symbols::Pool&, tre
   else if base == "Hash" { emit_derive_hash(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_opaque); }
   else if base == "Ord" { emit_derive_ord(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix); }
   else if base == "Codec" { emit_derive_codec(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix, is_opaque); }
+  else if base == "Format" { emit_derive_format(buf, tree, pool, root, type_name, params, ctors, data_params.items, prefix); }
  }
  data_params.deinit();
  trait_syms.deinit();

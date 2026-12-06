@@ -32,6 +32,9 @@ struct Fact {
     right: u32 = 0,
     invalidated: u32 = 0,
     invalidated_by: u32 = 0,
+    exact_len_owner: u32 = 0,
+    exact_len_node: u32 = 0,
+    exact_len_start: u32 = 0,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -2428,16 +2431,39 @@ fn viewLengthMatches(units: const Module[:], m: const Module&, definitions: cons
     let c, constant = sameConstU32(m, definitions, start);
     if constant && c == 0 && sameTerm(units, m, definitions, end, bound) { return true; }
     let node = m.node(source);
-    return node.ty == squid_check_types::u32_type &&
+    if node.ty == squid_check_types::u32_type &&
         (node.tag == squid_check_core::Tag.scalar || node.tag == squid_check_core::Tag.associated) &&
         scalarOperator(units, m, node) == squid_check_core::Op.sub &&
         sameTerm(units, m, definitions, end, node.a) &&
-        sameTerm(units, m, definitions, start, node.b);
+        sameTerm(units, m, definitions, start, node.b) { return true; }
+    let end_node = m.node(origin(m, definitions, end));
+    if end_node.ty == squid_check_types::u32_type &&
+        (end_node.tag == squid_check_core::Tag.scalar || end_node.tag == squid_check_core::Tag.associated) &&
+        scalarOperator(units, m, end_node) == squid_check_core::Op.add {
+        if sameTerm(units, m, definitions, start, end_node.a) && sameTerm(units, m, definitions, bound, end_node.b) { return true; }
+        if sameTerm(units, m, definitions, start, end_node.b) && sameTerm(units, m, definitions, bound, end_node.a) { return true; }
+    }
+    return false;
 }
 
 fn provenViewSpan(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
     let start, end = viewEndpoints(m, definitions, owner);
-    if start == 0 { return false; }
+    let owner_b = local(m, owner);
+    var exact_len: u32 = 0;
+    var exact_start: u32 = 0;
+    if owner_b != 0 {
+        var efi: i64 = facts.len;
+        while efi > 0 {
+            efi--;
+            let ef = facts[efi];
+            if ef.exact_len_owner != 0 && keepsLength(m, definitions, owner_b, ef.exact_len_owner) {
+                exact_len = ef.exact_len_node;
+                exact_start = ef.exact_len_start;
+                break;
+            }
+        }
+    }
+    if start == 0 && exact_len == 0 { return false; }
     for fact in facts {
         var bound: u32 = 0;
         if fact.loop_end != 0 && fact.index != 0 && !fact.upper_only && local(m, index) == fact.index {
@@ -2447,7 +2473,27 @@ fn provenViewSpan(units: const Module[:], m: const Module&, definitions: const u
         } else if fact.comparison == squid_check_core::Op.greater && sameTerm(units, m, definitions, index, fact.right) {
             bound = fact.left;
         }
-        if bound != 0 && viewLengthMatches(units, m, definitions, start, end, bound) { return true; }
+        if bound != 0 {
+            if start != 0 && viewLengthMatches(units, m, definitions, start, end, bound) { return true; }
+            if exact_len != 0 {
+                if exact_start == 0 {
+                    if sameTerm(units, m, definitions, exact_len, bound) { return true; }
+                    let bo = lengthTargetNode(units, m, origin(m, definitions, bound));
+                    let bo_b = local(m, bo);
+                    if bo_b != 0 {
+                        for ef2 in facts {
+                            if ef2.exact_len_owner != 0 && ef2.exact_len_start == 0 &&
+                                keepsLength(m, definitions, bo_b, ef2.exact_len_owner) &&
+                                sameTerm(units, m, definitions, exact_len, ef2.exact_len_node) {
+                                return true;
+                            }
+                        }
+                    }
+                } else if viewLengthMatches(units, m, definitions, exact_start, exact_len, bound) {
+                    return true;
+                }
+            }
+        }
     }
     return false;
 }
@@ -2665,6 +2711,31 @@ fn viewAccess(units: const Module[:], m: const Module&, definitions: const u32[:
                             if lo != 0 && keepsLength(m, definitions, owner_binding, lo) {
                                 end_ok = true;
                                 start_le_end = true;
+                            }
+                        }
+                    }
+                }
+                if !end_ok || !start_le_end {
+                    for f in active {
+                        var rem_node: u32 = 0;
+                        if (f.comparison == squid_check_core::Op.less || f.comparison == squid_check_core::Op.less_equal || f.comparison == squid_check_core::Op.equal) &&
+                            sameTerm(units, m, definitions, addend, f.left) {
+                            rem_node = f.right;
+                        } else if (f.comparison == squid_check_core::Op.greater || f.comparison == squid_check_core::Op.greater_equal || f.comparison == squid_check_core::Op.equal) &&
+                            sameTerm(units, m, definitions, addend, f.right) {
+                            rem_node = f.left;
+                        }
+                        if rem_node != 0 {
+                            let rn = m.node(origin(m, definitions, rem_node));
+                            if (rn.tag == squid_check_core::Tag.scalar || rn.tag == squid_check_core::Tag.associated) &&
+                                scalarOperator(units, m, rn) == squid_check_core::Op.sub &&
+                                sameTerm(units, m, definitions, start, rn.b) {
+                                let lo = lengthOwner(units, m, origin(m, definitions, rn.a));
+                                if lo != 0 && keepsLength(m, definitions, owner_binding, lo) {
+                                    end_ok = true;
+                                    start_le_end = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -2998,6 +3069,8 @@ fn preludeDeclName(units: const Module[:], m: const Module&, id: u32, args_out: 
         let rnode = m.types.node(rty);
         if rnode.tag == squid_check_types::Tag.nominal {
             target = methodTarget(units, m, rnode.b, fsym, squid_check_types::Operator.none, rnode.a);
+        } else if rnode.tag == squid_check_types::Tag.array {
+            target = methodTarget(units, m, 0xffffffff, fsym, squid_check_types::Operator.none, 0);
         } else {
             target = methodTarget(units, m, rty, fsym, squid_check_types::Operator.none, 0);
         }
@@ -3227,6 +3300,44 @@ fn collectForeverLoopFacts(
     }
 }
 
+recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&, definitions: const u32[:], pat_id: u32, val_id: u32, out: Fact[:], count: i64&) {
+    if pat_id == 0 || val_id == 0 || count >= out.len { return; }
+    let pat = m.pattern(pat_id);
+    if pat.tag == squid_check_core::PatternTag.product {
+        let pchildren = m.patternChildren(pat_id);
+        let vn = m.node(origin(m, definitions, val_id));
+        if vn.tag == squid_check_core::Tag.product {
+            let vchildren = m.children(origin(m, definitions, val_id));
+            if pchildren.len == vchildren.len {
+                for pi in 0..pchildren.len {
+                    collectPatternLengthFacts(units, m, definitions, pchildren[pi], vchildren[pi], out, count);
+                }
+            }
+        }
+        return;
+    }
+    if pat.tag == squid_check_core::PatternTag.constructor && pat.b != 0 {
+        let inner = m.pattern(pat.b);
+        if inner.tag != squid_check_core::PatternTag.bind { return; }
+        let src = origin(m, definitions, val_id);
+        var cargs: u32[8] = [0; 8];
+        var cargc: i64 = 0;
+        let pname, pok = preludeDeclName(units, m, src, cargs[..], cargc);
+        if pok && cargc == 3 {
+            if pname == "Array.try_slice" || pname == "View.try_slice" {
+                out[count] = Fact { owner: 0, index: 0, exact_len_owner: inner.a, exact_len_node: cargs[2], exact_len_start: 0, .. };
+                count++;
+                return;
+            }
+            if pname == "Array.try_view" || pname == "View.try_view" {
+                out[count] = Fact { owner: 0, index: 0, exact_len_owner: inner.a, exact_len_node: cargs[2], exact_len_start: cargs[1], .. };
+                count++;
+                return;
+            }
+        }
+    }
+}
+
 recursive fn visitSuite(units: const Module[:], graph: const Graph&, definitions: const u32[:], statements: const u32[:], facts: Fact[>..<]&, depth: u32) -> Failure {
     let m .= graph.m;
     let entry_saved = facts.len;
@@ -3241,6 +3352,26 @@ recursive fn visitSuite(units: const Module[:], graph: const Graph&, definitions
             if out_count != 0 {
                 let saved = facts.len;
                 for oi in 0..out_count { facts.push(out_added[oi]); }
+                let res = visitSuite(units, graph, definitions, statements[ordinal+1..], facts, depth+1);
+                var kept: Fact[16] = [Fact {0, 0, ..}; 16];
+                var kcount: i64 = 0;
+                var scan = entry_saved;
+                while scan < facts.len && kcount < 16 {
+                    if facts[scan].invalidated != 0 { kept[kcount] = facts[scan]; kcount++; }
+                    scan++;
+                }
+                facts.resize(entry_saved, Fact {0, 0, ..});
+                for ki in 0..kcount { facts.push(kept[ki]); }
+                return res;
+            }
+            continue;
+        }
+        if n.tag == squid_check_core::Tag.pattern_bind && leavesSuite(m, n.c) {
+            var p_added: Fact[16] = [Fact {0, 0, ..}; 16];
+            var p_count: i64 = 0;
+            collectPatternLengthFacts(units, m, definitions, n.a, n.b, p_added[..], p_count);
+            if p_count != 0 {
+                for ai in 0..p_count { facts.push(p_added[ai]); }
                 let res = visitSuite(units, graph, definitions, statements[ordinal+1..], facts, depth+1);
                 var kept: Fact[16] = [Fact {0, 0, ..}; 16];
                 var kcount: i64 = 0;
@@ -3460,6 +3591,43 @@ recursive fn visit(units: const Module[:], graph: const Graph&, definitions: con
                 let saved = facts.len;
                 for ai in 0..count { facts.push(added[ai]); }
                 let failure = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
+                var scan = saved;
+                while scan < facts.len && bi_count < 16 {
+                    if facts[scan].invalidated != 0 {
+                        branch_invs[bi_count] = facts[scan];
+                        bi_count++;
+                    }
+                    scan++;
+                }
+                facts.resize(saved, Fact {0, 0, ..});
+                if failure.node != 0 { return failure; }
+            }
+            for bi in 0..bi_count { facts.push(branch_invs[bi]); }
+            return Failure {..};
+        }
+        if n.tag == squid_check_core::Tag.match_ {
+            let inputs = m.matchInputs(id);
+            for inp in inputs {
+                let failed = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, inp), facts, depth + 1);
+                if failed.node != 0 { return failed; }
+            }
+            var branch_invs: Fact[16] = [Fact {0, 0, ..}; 16];
+            var bi_count: i64 = 0;
+            for arm in m.matchArms(id) {
+                var added: Fact[16] = [Fact {0, 0, ..}; 16];
+                var count: i64 = 0;
+                let rows = m.armRows(arm);
+                if rows.len == 1 {
+                    let pats = m.rowPatterns(rows[0]);
+                    if pats.len == inputs.len {
+                        for pi in 0..pats.len {
+                            collectPatternLengthFacts(units, m, definitions, pats[pi], inputs[pi], added[..], count);
+                        }
+                    }
+                }
+                let saved = facts.len;
+                for ai in 0..count { facts.push(added[ai]); }
+                let failure = visit(units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);
                 var scan = saved;
                 while scan < facts.len && bi_count < 16 {
                     if facts[scan].invalidated != 0 {
