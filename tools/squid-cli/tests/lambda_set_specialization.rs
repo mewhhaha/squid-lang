@@ -1,0 +1,154 @@
+use squid_cli::project_client::{BuildOptions, ProjectClient};
+use squid_cli::test_harness::{
+    AbiValue, CompilerMode, GuestInstance, TempProject, compile_source_with, squidc_bin,
+    validate_wasm,
+};
+
+fn disassemble(wasm: &[u8]) -> String {
+    let project = TempProject::new().unwrap();
+    let wasm = project.write("module.wasm", wasm).unwrap();
+    let output = std::process::Command::new("wasm2wat")
+        .arg("--enable-all")
+        .arg(wasm)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn call_u32(wasm: &[u8], export: &str, arg: u32) -> u32 {
+    validate_wasm(wasm).unwrap();
+    let mut guest = GuestInstance::new(wasm).unwrap();
+    match guest.call(export, AbiValue::U32(arg)).unwrap() {
+        AbiValue::U32(v) => v,
+        other => panic!("expected U32 from {export}, got {other:?}"),
+    }
+}
+
+#[test]
+fn lss_eliminates_call_indirect_across_consts_records_joins_arrays_and_frozen_closures() {
+    let source = r#"
+type Grid is data = $Grid { inner: U32, width: U32 }
+const grid: Grid = $Grid { inner: 2, width: 3 }
+func plot_center (g: Grid) => func (ring: U32) => g.inner + g.width * ring
+const center = plot_center grid
+
+type Codec is data = $Codec { key: U32, encode: U32 -> U32 }
+func enc_a (v: U32): U32 => return v + 1
+func enc_b (v: U32): U32 => return v * 3
+const codec_a: Codec = $Codec { key: 1, encode: enc_a }
+const codec_b: Codec = $Codec { key: 2, encode: enc_b }
+func write (c: Codec) -> (v: U32): U32 => return c.key + c.encode v
+
+func pick_closure (flag: Bool) -> (a: U32) -> (b: U32): U32 -> U32 =>
+  return if flag then (func x => x + a) else (func x => x * b)
+
+func make_adder (k: U32): U32 -> U32 => return func x => x + k
+func make_scaler (k: U32): U32 -> U32 => return func x => x * k
+
+func run_pipeline (k: U32) -> (x: U32): U32 =>
+  let fs: #[U32 -> U32] = #[]
+  fs := @storage.push self (make_adder k)
+  fs := @storage.push self (make_scaler (k + 1))
+  fs := @storage.push self enc_a
+  let acc = x
+  for f in fs:
+    acc := f acc
+  return acc
+
+func make_frozen (k: U32): *(U32 -> U32) => return @freeze (func x => x + k * 2)
+func run_frozen (f: *(U32 -> U32)) -> (x: U32): U32 => return f x
+
+io run (x: U32): U32 =>
+  let r0 = center x
+  let r1 = write codec_a x + write codec_b x
+  let c = pick_closure (x > 3) 10 4
+  let r2 = c x
+  let r3 = run_pipeline 3 x
+  let r4 = run_frozen (make_frozen 7) x
+  return r0 + r1 + r2 + r3 + r4
+"#;
+
+    let built = compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    let wasm = built.wasm();
+    let wat = disassemble(wasm);
+    assert!(
+        !wat.contains("call_indirect"),
+        "expected zero call_indirect in LSS output:\n{wat}"
+    );
+    // x = 2: r0=8, r1=(1+3)+(2+6)=12, r2=8, r3=((2+3)*4)+1=21, r4=16 => 65
+    assert_eq!(call_u32(wasm, "run", 2), 65);
+    // x = 5: r0=17, r1=(1+6)+(2+15)=24, r2=15, r3=((5+3)*4)+1=33, r4=19 => 108
+    assert_eq!(call_u32(wasm, "run", 5), 108);
+}
+
+#[test]
+fn lss_type_filters_polymorphic_higher_order_functions_without_indirect_calls() {
+    let source = r#"
+func apply_twice (f: a -> a) -> (x: a): a => return f (f x)
+func inc32 (x: U32): U32 => return x + 1
+func inc64 (x: U64): U64 => return x + 10u64
+
+io run (x: U32): U32 =>
+  let a = apply_twice inc32 x
+  let b = apply_twice inc64 x.to_u64
+  return a + b.to_u32
+"#;
+
+    let built = compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    let wasm = built.wasm();
+    let wat = disassemble(wasm);
+    assert!(
+        !wat.contains("call_indirect"),
+        "expected zero call_indirect after type-filtered LSS:\n{wat}"
+    );
+    // x = 5: a = 7, b = 25 => 32
+    assert_eq!(call_u32(wasm, "run", 5), 32);
+}
+
+#[test]
+fn lss_session_replay_updates_edited_closure_soundly() {
+    let project = TempProject::new().unwrap();
+    let main_src = r#"
+import * as helper from "./helper"
+io run (x: U32): U32 => return helper.apply_picked (x > 3) x
+"#;
+    let helper_v1 = r#"
+pub func pick (flag: Bool): U32 -> U32 =>
+  return if flag then (func v => v + 10) else (func v => v * 2)
+pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
+  let f = pick flag
+  return f x
+"#;
+    let helper_v2 = r#"
+pub func pick (flag: Bool): U32 -> U32 =>
+  return if flag then (func v => v + 100) else (func v => v * 5)
+pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
+  let f = pick flag
+  return f x
+"#;
+    let entry = project.write("main.sq", main_src).unwrap();
+    project.write("helper.sq", helper_v1).unwrap();
+    let mut client =
+        ProjectClient::open_with_compiler(squidc_bin(), &entry, BuildOptions::default()).unwrap();
+
+    let b1 = client.build().unwrap();
+    b1.assert_ok();
+    assert!(!disassemble(b1.wasm()).contains("call_indirect"));
+    assert_eq!(call_u32(b1.wasm(), "run", 2), 4);
+    assert_eq!(call_u32(b1.wasm(), "run", 5), 15);
+
+    // Edit helper.sq and trigger incremental replay; results must reflect v2.
+    client.update("helper.sq", helper_v2);
+    let b2 = client.build().unwrap();
+    b2.assert_ok();
+    assert_eq!(call_u32(b2.wasm(), "run", 2), 10);
+    assert_eq!(call_u32(b2.wasm(), "run", 5), 105);
+    client.close().unwrap();
+}

@@ -63,6 +63,7 @@ io main (): U32 =>
 - Pattern matching must be exhaustive. Collection patterns `[...]` destructure `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) with prefix, optional `...` / `...rest`, and suffix:
   - `...rest` binds zero-copy `&[T]` on `#[T]`/`#[n; T]`/`&[T]`/`*#[T]` (`O(1)`), owned CoW `~[T]` on `~[T]`/`*~[T]` (`O(log_16 m)`), and is anonymous-only (`...` / `..._`) on `%[T]` (`O(1)` prefix/suffix, no hidden `O(n)` copy).
   - Literal fixed-length `#[N; T]` checks length statically and supports irrefutable `let [x, y, z] = vec3`.
+- Higher-order functions, module-`const` partials, function-bearing records/tuples (`Codec`, `Reducer`), `@freeze` closures, and small `if`/`case`/array closure sets (`<= 8`) devirtualize automatically via whole-program lambda-set specialization (direct calls/inlines for singletons, branch dispatch for `2..=8`; prefer `func a -> b =>` over deeply nested `func a => func b =>` beyond 4 captures).
 
 ```squid
 type Event is data = $Tick U32 | $Reset

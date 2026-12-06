@@ -1,0 +1,113 @@
+import * as test from "std/test"
+
+// 1. Module constant holding a returned capturing closure (the polar.plot_center idiom)
+type Grid is data = $Grid { inner: U32, width: U32 }
+const grid: Grid = $Grid { inner: 10, width: 4 }
+func offset_of (g: Grid) => func (ring: U32) => g.inner + g.width * ring
+const grid_offset = offset_of grid
+
+// 2. Module constant holding a partial application
+func scale_add (k: U32) -> (bias: U32) -> (x: U32): U32 => return k * x + bias
+const affine = scale_add 3 5
+
+// 3. Record holding function fields (the Codec idiom) + UFCS method
+type Codec a is data = $Codec { key: U32, encode: a -> U32, decode: U32 -> a }
+func enc_a (v: U32): U32 => return v + 1
+func dec_a (w: U32): U32 => return w - 1
+func enc_b (v: U32): U32 => return v * 3
+func dec_b (w: U32): U32 => return w / 3
+const codec_a: Codec U32 = $Codec { key: 1, encode: enc_a, decode: dec_a }
+const codec_b: Codec U32 = $Codec { key: 2, encode: enc_b, decode: dec_b }
+func Codec.roundtrip (self: Codec U32) -> (x: U32): U32 => return self.key + self.decode (self.encode x)
+
+// 4. Control-flow joins of named functions, capturing closures, and mixed sets
+func pick_named (flag: Bool): U32 -> U32 => return if flag then enc_a else enc_b
+func make_adder (k: U32): U32 -> U32 => return func x => x + k
+func make_scaler (k: U32): U32 -> U32 => return func x => x * k
+func pick_closures (flag: Bool) -> (a: U32) -> (b: U32): U32 -> U32 =>
+  return if flag then (func x => x + a) else (func x => x * b)
+func pick_mixed (tag: U32) -> (k: U32): U32 -> U32 =>
+  if tag == 0:
+    return enc_a
+  if tag == 1:
+    return func x => x + k
+  return enc_b
+
+// 5. Arrays of functions (literal and dynamically pushed via @storage.push)
+func apply_pipeline (fs: #[U32 -> U32]) -> (x: U32): U32 =>
+  let acc = x
+  for f in fs:
+    acc := f acc
+  return acc
+
+func run_pushed_closures (k: U32) -> (x: U32): U32 =>
+  let fs: #[U32 -> U32] = #[]
+  fs := @storage.push self (make_adder k)
+  fs := @storage.push self (make_scaler (k + 1))
+  fs := @storage.push self enc_a
+  return apply_pipeline fs x
+
+// 6. Frozen storable closures *(A -> B)
+func make_frozen (k: U32): *(U32 -> U32) => return @freeze (func x => x + k * 2)
+func run_frozen (f: *(U32 -> U32)) -> (x: U32): U32 => return f x
+
+// 7. Polymorphic higher-order function called at distinct concrete types
+//    (verifies type-context filtering keeps each monomorphization sound)
+func apply_poly (f: a -> b) -> (x: a): b => return f x
+func double_u32 (x: U32): U32 => return x * 2
+func add_u64 (x: U64): U64 => return x + 100u64
+
+// 8. Multi-arg curried joins
+func add2 (a: U32) -> (b: U32): U32 => return a + b
+func mul2 (a: U32) -> (b: U32): U32 => return a * b
+func pick_binop (flag: Bool): U32 -> U32 -> U32 => return if flag then add2 else mul2
+
+// 9. Soundness guard: closures capturing mutable `with` handler cells must stay sound
+type Accum is effect = { add: U32 -> Unit }
+func run_accum (n: U32): Unit ! { Accum.add } =>
+  for i in 0..n:
+    use Accum.add (i + 1)
+  return ()
+func with_cell_soundness (n: U32): U32 =>
+  let total = 0u32
+  handler acc: Accum =>
+    add delta =>
+      total := total + delta
+      return ()
+  (run_accum).handle acc
+    .run n
+  return total
+
+// 10. Loop-carried rebound function local
+func loop_carry_fn (n: U32) -> (x: U32): U32 =>
+  let f: U32 -> U32 = enc_a
+  let acc = x
+  for i in 0..n:
+    acc := f acc
+    f := if i % 2 == 0 then enc_b else enc_a
+  return acc
+
+@[test.suite]
+test "lambda set specialization preserves semantics across all callable forms":
+  use test.eq "const returned closure 0" 10 (grid_offset 0)
+  use test.eq "const returned closure 5" 30 (grid_offset 5)
+  use test.eq "const partial application" 26 (affine 7)
+  use test.eq "codec a roundtrip" 11 (codec_a.roundtrip 10)
+  use test.eq "codec b roundtrip" 12 (codec_b.roundtrip 10)
+  use test.eq "pick named true" 6 ((pick_named true) 5)
+  use test.eq "pick named false" 15 ((pick_named false) 5)
+  use test.eq "pick closures true" 15 ((pick_closures true 10 4) 5)
+  use test.eq "pick closures false" 20 ((pick_closures false 10 4) 5)
+  use test.eq "pick mixed 0" 6 ((pick_mixed 0 10) 5)
+  use test.eq "pick mixed 1" 15 ((pick_mixed 1 10) 5)
+  use test.eq "pick mixed 2" 15 ((pick_mixed 2 10) 5)
+  // ((2 + 3) * 4) + 1 = 21
+  use test.eq "pushed closure pipeline" 21 (run_pushed_closures 3 2)
+  use test.eq "frozen closure" 19 (run_frozen (make_frozen 7) 5)
+  use test.eq "poly u32" 14 (apply_poly double_u32 7)
+  use test.eq "poly u64" 107u64 (apply_poly add_u64 7u64)
+  use test.eq "binop add" 11 ((pick_binop true) 4 7)
+  use test.eq "binop mul" 28 ((pick_binop false) 4 7)
+  use test.eq "with cell soundness" 15 (with_cell_soundness 5)
+  // i=0: f=enc_a => 2+1=3, f:=enc_b; i=1: 3*3=9, f:=enc_a; i=2: 9+1=10
+  use test.eq "loop carry fn" 10 (loop_carry_fn 3 2)

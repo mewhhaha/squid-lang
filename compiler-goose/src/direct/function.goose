@@ -37,6 +37,7 @@ import .function_staging;
 import .function_spark;
 import .function_persist;
 import .function_kernels;
+import .function_lambda_sets;
 
 type Ty = u32;
 type Error = squid_direct_types::Error;
@@ -273,6 +274,8 @@ struct KnownClosure {
     site_unit: u32 = 0,
     parent_instance: u32 = 0,
     closure_ty: Ty = 0,
+    caps_from_env: bool = false,
+    cap_tys: Ty[4] = [0; 4],
 }
 // Flat local destination for an immediately-matched 2-variant sum (nullable-niche
 // or flat nominal with a unit variant), avoiding arena allocation, stores, reloads,
@@ -1963,7 +1966,10 @@ fn enclosingBody(g: const Generator&, f: const Fn&) -> const squid_check_core::B
     var key = g.s.instances[f.instance_id].key;
     for step in 0..64 {
         if key.unit != f.unit { return null; }
-        if key.kind == squid_direct_emit::InstanceKind.lambda { key = g.s.instances[key.parent].key; }
+        if key.kind == squid_direct_emit::InstanceKind.lambda {
+            if key.parent == 0xffffffff { return null; }
+            key = g.s.instances[key.parent].key;
+        }
         else if key.kind == squid_direct_emit::InstanceKind.named { return g.units[f.unit - 1].body(key.id); }
         else { return null; }
     }
@@ -2160,6 +2166,7 @@ recursive fn stmt(g: Generator&, f: Fn&, id: u32, first_statement_done: bool = f
     if value.ty != squid_direct_types::never && id != 0 {
         let rty = m.typeOf(id);
         if rty > squid_check_types::never { refine(g, f, rty, value.ty); }
+        if value.len >= 2 && value.len <= 16 && squid_direct_lambda_sets::active(g) { noteLambdaSet(g, f, id, value); }
     }
     f.field_value = field_value;
     return value, squid_direct_types::Error.none;
@@ -3768,13 +3775,21 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
         } else {
             let m .= g.units[kc.unit - 1];
             let arrow = g.types.node(kc.closure_ty);
-            let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, kc.unit, kc.id, kc.closure_ty, kc.parent_instance, kc.evidence_context };
+            var lambda_parent = kc.parent_instance;
+            var lambda_env = kc.lambda_env;
+            if !g.s.replaying && kc.evidence_context == 0 &&
+                squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) &&
+                canonicalKnownClosureMatches(g, kc) {
+                lambda_parent = 0xffffffff;
+                lambda_env = Env {};
+            }
+            let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, kc.unit, kc.id, kc.closure_ty, lambda_parent, kc.evidence_context };
             var found, present = g.find(key);
             if !present {
                 let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
                 for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
                 let parameters = g.saveTys([arrow.a]);
-                let made, err = g.addInstanceWith(key, kc.lambda_env, parameters, arrow.b, true, capture_types, m, kc.site_id);
+                let made, err = g.addInstanceWith(key, lambda_env, parameters, arrow.b, true, capture_types, m, kc.site_id);
                 if err != squid_direct_types::Error.none { return err; }
                 found = made;
             }
@@ -4124,7 +4139,15 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return res, squid_direct_types::Error.none;
         }
     }
-    let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, m.unit, id, ty, f.instance_id, f.evidence_context };
+    var lambda_parent = f.instance_id;
+    var lambda_env = f.env;
+    if !g.s.replaying && f.evidence_context == 0 &&
+        squid_direct_lambda_sets::isCanonicalClosure(g, m.unit, id) &&
+        canonicalClosureCapturesMatch(g, f, m, id, ty, capture_ids, captures) {
+        lambda_parent = 0xffffffff;
+        lambda_env = Env {};
+    }
+    let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, m.unit, id, ty, lambda_parent, f.evidence_context };
     var instance: u32 = 0;
     var present = false;
     if g.s.replaying {
@@ -4152,9 +4175,10 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 g.s.parallel_aborted = true;
                 return neverVal(), squid_direct_types::Error.unsupported;
             }
-            instance = g.addParallelLambda(key, f.env, g.s.instances[f.instance_id].env.head, parameters, arrow.b, capture_types, m.unit);
+            let orig_head = if lambda_parent == 0xffffffff { 0 } else { g.s.instances[f.instance_id].env.head };
+            instance = g.addParallelLambda(key, lambda_env, orig_head, parameters, arrow.b, capture_types, m.unit);
         } else {
-            let made, error = g.addInstanceWith(key, f.env, parameters, arrow.b, true, capture_types, m, id);
+            let made, error = g.addInstanceWith(key, lambda_env, parameters, arrow.b, true, capture_types, m, id);
             if error != squid_direct_types::Error.none { return neverVal(), error; }
             instance = made;
         }

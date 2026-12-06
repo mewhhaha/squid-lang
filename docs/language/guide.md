@@ -185,6 +185,20 @@ written result type; wrappers may change inferred effects.
 value. The current implementation admits one declaration per name; see
 [spec.md](spec.md) for the full function and module rules. Use `let f = func ...` for local closures.
 
+**Lambda-set specialization (automatic devirtualization).** Whole-program
+lambda-set specialization ([LAMBDA_SETS.md](../compiler/LAMBDA_SETS.md)) tracks
+which named functions, partial applications, and closure literals can reach
+every function-typed value—including module `const` partial applications
+(`const plus_two = add 2`), function-bearing records and tuples (such as
+`Codec` or `Reducer`), arrays of functions, `if`/`case` joins, `@freeze`
+closures, and polymorphic higher-order functions. Singleton sets (including
+polymorphic sets narrowed to one type-compatible member per monomorphization)
+compile to direct Wasm calls or inlined code; small sets of `2..=8` members
+compile to a defunctionalized `if`/`else` dispatch chain with zero
+`call_indirect`. Prefer `func a -> b -> c =>` over deeply nested
+`func a => func b => func c =>` chains so closures stay within the 4-capture
+specialization cap.
+
 Static associated functions use qualified names, for example
 `func Vec2.add (left: Vec2) -> (right: Vec2): Vec2 => ...`.
 Bare function names start with a lowercase letter or underscore.

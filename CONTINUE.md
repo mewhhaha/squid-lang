@@ -11,7 +11,15 @@
   --expected-wasm-sha256 HASH`, using the reviewed artifact's SHA-256, and
   inspect the frame PNG.
 
-## Current frontier (3 December 2026)
+## Current frontier (6 December 2026)
+
+- **Whole-Program Lambda-Set Specialization (PLDI 2023 LSS — `direct/{lambda_sets,function_lambda_sets,direct,emit,function,function_calls}.goose`, `docs/compiler/LAMBDA_SETS.md`, `tests/lang/batch_d/lambda_set_specialization.sq`, `tools/squid-cli/tests/lambda_set_specialization.rs`, and updated guides/spec/idioms/cheatsheet/skill/LSP hover docs):**
+  - Added whole-program SCC-generalized lambda-set inference (`direct/lambda_sets.goose`) stored read-only on `State` (`emit.goose`, invalidated on Track 5 replay) and direct-backend specialization (`direct/function_lambda_sets.goose`): type-context filtering per monomorphization, zero-Wasm lazy `KnownClosure` singletons across module constants, unboxed composite fields (`Codec`, `Reducer`), `@freeze` closures, and over-applied calls, canonical `parent = 0xffffffff` direct-call fallback, unit-parameter closure inlining, and small-set (`2..=8`) defunctionalized branch dispatch (`if fn == slot_i ... else`). Controlled by `SQUID_NO_LSS=1` and `SQUID_LSS_TRACE=1`.
+  - Updated `compiler-goose/tests/fixtures/expected.json` (12 reviewed fixture improvements: 4 unit-parameter closure inlinings dropping 1 function each; 10 fixtures strictly reducing `call_indirect` from `28 → 17` total, 4 down to `0`).
+  - **Full `just test` gate (`compiler-goose/build/squidc-goose` release SHA-256 `d8abc5251daa227e38606855b4b8f173d10f026c11467366633bc1df04466db9`, source identity `defe14ebe051ece13ba065adf02668a7abe736e79f8a665f04bce3799cdf35d4`):** `harness`, `release-build`, `verify_{goosehash_constants,lexer_pow10,bytes_pow10}`, `reference-direct` (`runtime` 9,231 B, `writer` 354 B), `reference-uniqueness` (`206/206`), `reference-fixtures` (`114/114`), `cli-test` (all Rust CLI + integration + `lambda_set_specialization` 3/3 zero-`call_indirect` tests), `cli-build`, `guests-std` (`53/53` modules, `126/126` tests, `2,021/2,021` assertions), and `guests-lang` (`207/207` modules, `274/274` tests, `8,326/8,326` assertions) all passed.
+  - **Remaining downstream qualification:** Re-qualify `../gdev` (`build_gdev.py` + `run_pen.py --launch --hardware` frame PNG + measure actual Gdev `call_indirect` drop) once the unrelated WIP check error in `../gdev/src/world/colony_paths.sq` clears.
+
+### Earlier frontier (3 December 2026)
 
 - **Long-Term Type System & Language Wave — Checkpoints 1–5 (`37e46461`, `e743080f`, `250cd9d8`, `ba816386`, and this commit):**
   - **Checkpoint 1 (`37e46461`):** Added `I8`, `U16`, `I16` scalars (full lexer/parser/checker/core/direct/ABI-8 support) and `@[packed]` / `@[packed(U8|U16|U32|U64)]` zero-overhead bitfield records over `Bool`, integer, flat enum, and range-typed (`0..=15`) fields.

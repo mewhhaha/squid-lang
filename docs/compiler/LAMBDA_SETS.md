@@ -1,0 +1,160 @@
+# Lambda set specialization in Squid
+
+Status: implemented and verified (December 2026).
+
+Reference: William Brandon, Benjamin Driscoll, Frank Dai, Wilson Berkow and
+Mae Milano, *Better Defunctionalization through Lambda Set Specialization*,
+PLDI 2023 (<https://www.languagesforsyste.ms/publication/lss/>).
+
+## The idea
+
+LSS annotates every function type with a *lambda set*: the finite set of
+lambdas (closure literals, named functions and their partial applications)
+that values of that type may be. Lambda sets are inferred by unification and
+generalized like type variables, so a polymorphic higher-order function is
+polymorphic in the lambda sets of its function-typed parameters. Specializing
+a higher-order function with respect to its arguments then becomes ordinary
+monomorphization over lambda sets: every call to a function value whose
+lambda set is `{f}` is a direct call to `f`, and a set `{f, g}` is a `match`
+over the two. Unlike earlier specializing defunctionalization, LSS puts no
+restrictions on how function values are used: they may be stored in data,
+returned, joined and passed through polymorphic code.
+
+## Where Squid stands
+
+Squid's callable model (spec §6.4) already avoids most indirect calls by
+restricting closures:
+
+- downward closures and partial applications are templated into their
+  callee (`KnownClosure` facts plus `CallSpec` instances in `direct/`);
+- storable values are `A -> B` table indices and `*(A -> B)` fat pointers,
+  called with `call_indirect`.
+
+The templating only works while the closure's identity is visible as a
+local fact in the emitting function. It is lost as soon as a function value
+flows through a module `const`, a record field, an array element, a function
+result, or an `if`/`case` join. The reviewed Gdev build (`main.wasm` of
+4 December 2026) still has **1,606 `call_indirect` sites**. The largest
+group is a single idiom: `const plot_center = polar.plot_center grid`,
+where `polar.plot_center grid = func plot => ...` returns a closure literal.
+Each of its 262 call sites performs `call_indirect` although only one lambda
+can ever reach them.
+
+## Design
+
+LSS in Squid has two halves.
+
+### 1. Lambda-set inference (`direct/lambda_sets.goose`)
+
+A whole-program pass over the typed Core of every unit runs once before
+emission, next to `squid_check_wire_schema::analyze`.
+
+- **Abstract values.** A union-find graph of value classes. Each class has
+  a lambda set, a `top` flag (unknown lambdas may be present) and lazily
+  created structural children keyed by selector: record field symbol,
+  product index, array element, and function parameter / result.
+  Constructors are transparent: a nominal value's class is its payload's.
+- **Lambdas.** A member is a closure literal `(unit, node)`, a named
+  function partially applied to `k` arguments `(unit, binding, k)`, a
+  primitive alias, or a constructor function. Adding member `L` to class `C`
+  unifies `C.param` / `C.result` with `L`'s parameter and result classes.
+- **Flow.** Each Core form unifies the classes it connects: `bind` and
+  references, `apply` (callee `param` with the argument, callee `result`
+  with the node), `call` (instantiated callee summary), records, products,
+  projections (including statically resolved UFCS methods via `dispatchTarget`),
+  `update`, patterns in `case` / `let` / loops, array literals, indexing and
+  element-preserving `array_op` and `storage` operations (including `@freeze`,
+  `@copy`, `@storage.push`, `@storage.read`, `@storage.length`, views and
+  `with_indices`), `if` / `case` joins, block `break` values, `return`, loop
+  carries and branch merges.
+- **Type filter.** Only values whose type may hold a function (functions,
+  type variables, and nominals or structures that contain them) get
+  classes. Everything else is skipped, which keeps the pass linear and
+  cheap. All temporary union-find and Tarjan state lives in a local
+  `root struct Analyzer` freed when `analyze` returns; compact extracted
+  tables (`ls_nodes`, `ls_globals`, `ls_global_results`, `ls_node_fields`,
+  `ls_canonical_closures`, `ls_sets`, `ls_lam_*`) live read-only on
+  `squid_direct_emit::State` (inherited by parallel `fork()` workers and
+  invalidated on Track 5 replay cache resets).
+- **Polymorphism (the LSS part).** Named functions are solved in
+  strongly connected components of the call graph. A solved function's
+  parameter and result classes, with everything reachable from them, form
+  its summary. Each `call` or reference instantiates a fresh copy of the
+  summary, exactly like HM instantiation of generalized lambda-set
+  variables; calls inside one component unify monomorphically. Classes
+  reachable from module constants are shared (not generalized), like the
+  value restriction.
+- **Escapes.** Values that reach forms the pass does not model (host
+  calls, exports, effect handlers, staging, unmodeled storage ops,
+  unresolved dynamic dispatch) are marked `top`. A lambda in a `top` class
+  has unknown callers, so its parameters become `top` as well. Exported,
+  test, kernel/process, and unresolved-dispatch targets start `top`.
+- **Result.** For each node, global constant, function return, and
+  function-bearing composite field, the union of its class's set over every
+  instantiation (copies are merged across `unify` via a circular ring), or
+  *unknown* when any contributing class is `top`, cyclic, empty, or larger
+  than `SET_LIMIT` (8).
+
+The result is sound for every backend instance, because a node's set is the
+union over all of its contexts.
+
+### 2. Specialization in the direct backend (`direct/function_lambda_sets.goose`)
+
+The backend keeps its 2-word closure representation `(table index, env)`.
+Lambda sets supply facts the backend could not derive locally:
+
+- **Type-context filtering.** When resolving a lambda set at a concrete
+  monomorphized call site of type `ty`, members whose declared type is
+  provably incompatible with `ty` (up to `Tag.domain` refinements) are
+  filtered out. A polymorphic higher-order function called at distinct
+  concrete types (`U32 -> U32` vs `U64 -> U64`) narrows to a singleton at
+  each monomorphization.
+- **Singleton sets (lazy `KnownClosure`).** When a function value — or an
+  unboxed record/tuple/single-constructor nominal such as `Codec` — resolves
+  to a singleton `{L}` (directly or after type filtering), `noteLambdaSet`
+  records a lazy `KnownClosure` (`caps_from_env = true`) with **zero Wasm
+  instructions emitted** at the producer. Captures are loaded from `env`
+  only when a call site actually consumes the `KnownClosure`, and `CallSpec`
+  passes `cap_tys` straight through to specialize callees per lambda.
+  Inlining (`tryInlineKnownLambda`, extended to wildcard/`Unit` parameters)
+  runs first, with a direct-call fallback (`call` to a canonical
+  `parent = 0xffffffff` lambda instance) when a closure body declines to
+  inline.
+- **Small sets (`2..=8`).** `tryDispatchLambdaSet` in `applyChain` /
+  `applyEvaluatedChain` (and `callTarget` for function-valued module
+  constants and over-applied calls) emits a defunctionalized `if / else if
+  / else` chain comparing `fn_local` against each member's deterministic
+  adapter or canonical `parent = 0xffffffff` lambda table slot, calling or
+  inlining each arm directly (with up to one non-canonical closure placed
+  in the unconditional `else` arm).
+- **Fallback & controls.** Anything else keeps `call_indirect`, so
+  imprecision costs performance, never correctness. `SQUID_NO_LSS=1`
+  disables the pass; `SQUID_LSS_TRACE=1` prints summary counts to stderr.
+
+A member is only used when the backend can rebuild it without the context
+that created it: its concrete type matches the call site's type, it needs
+no trait evidence context, and none of its captures is a `with` handler
+cell, a host-RO `view`, a recursive nominal, or a deferred polymorphic
+local closure.
+
+## Verified evidence
+
+- **Language tests (`tests/lang/batch_d/lambda_set_specialization.sq`):**
+  20/20 assertions passing across module-const returned closures, partial
+  constants, `Codec`-style records + UFCS methods, named/closure/mixed
+  control-flow joins, literal and `@storage.push` function arrays, `@freeze`
+  closures, type-filtered polymorphic HOFs, multi-arg curried joins, `with`
+  handler cells, and loop-carried function rebindings.
+- **Executed-Wasm & disassembly laws
+  (`tools/squid-cli/tests/lambda_set_specialization.rs`):** 3/3 passing,
+  verifying exact results, **zero `call_indirect`** in `wasm2wat` output,
+  and sound Track 5 incremental session replay after editing closure bodies.
+- **Full `just test` release gate (`squidc-goose` release SHA-256 `d8abc5251daa227e38606855b4b8f173d10f026c11467366633bc1df04466db9`):**
+  - `harness`, `release-build`, `verify_{goosehash_constants,lexer_pow10,bytes_pow10}`: all exit 0.
+  - `test_direct.py`: `runtime` 9,231 B, `writer` 354 B.
+  - `test_uniqueness.py`: 206/206.
+  - `test_fixtures.py`: 114/114 (recording 12 reviewed improvements: 4 unit-param closure inlinings dropping 1 function each; 10 fixtures strictly reducing `call_indirect` `28 → 17`, 4 down to 0, with 19/19 export runtime parity checks passing).
+  - `cli-test` + `cli-build` (`tools/squid-cli`, Rust 1.99.1): all unit and integration suites passing.
+  - `guests-std`: 53/53 modules, 126/126 tests, 2,021/2,021 assertions.
+  - `guests-lang`: 207/207 modules, 274/274 tests, 8,326/8,326 assertions.
+  - Note: sibling `../gdev` currently has an unrelated WIP frontend error in `src/world/colony_paths.sq` (`unknown value: Some`) from another session; Gdev full-frame re-qualification awaits that session landing.

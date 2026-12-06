@@ -483,6 +483,16 @@ forms with explicit cost and zero lifetime annotations:
    inline values or `*T`—never borrowed locals or unshared linear values—so no
    lifetime checker is ever required.
 
+To eliminate `call_indirect` beyond purely local downward calls, the direct
+backend also runs whole-program **lambda-set specialization (LSS)**
+([LAMBDA_SETS.md](../compiler/LAMBDA_SETS.md)): function values flowing through
+module constants, unboxed records/tuples, arrays, `if`/`case` joins, `@freeze`
+closures, and polymorphic higher-order functions specialize to direct calls or
+inlines when their (type-filtered) lambda set is a singleton, and to a
+defunctionalized branch chain for small sets (`2..=8`), falling back to
+`call_indirect` only when a set is open, larger than 8, captures `> 4`
+bindings, or escapes across an unmodeled boundary.
+
 ### 6.5 Structural Records & Tuples
 
 - Structural records `{ x: U32, y: F32 }` are **closed** (no row polymorphism

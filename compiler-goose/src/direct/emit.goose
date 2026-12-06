@@ -256,6 +256,9 @@ struct V128Shadow {
     is_wide: bool = false,
     depth: u32,
     materialized_at: u64 = 0,
+    has_const: bool = false,
+    const_lo: u64 = 0,
+    const_hi: u64 = 0,
 }
 // Outlined pure chunk worker queued for a `par_spark` or `par_reduce`.
 struct ParWorkerTask {
@@ -437,6 +440,23 @@ root struct State {
     // (no `from_bits`, no host float ABI, no variable `neg`/`abs`, no `v128` `.bits`),
     // so NaN canonicalization can run once at `.to_bits` instead of after every float op.
     float_bits_canon_at_bits: bool = false,
+    // Whole-program lambda-set inference results (populated before emission,
+    // read-only during emission and parallel workers, invalidated on cache reset).
+    ls_ready: bool = false,
+    ls_nodes: U64Map = U64Map {},
+    ls_globals: U64Map = U64Map {},
+    ls_global_results: U64Map = U64Map {},
+    ls_node_fields: U64Map = U64Map {},
+    ls_canonical_closures: U64Map = U64Map {},
+    ls_sets: u32[>..] = [],
+    ls_field_entries: u32[>..] = [],
+    ls_lam_kind: u8[>..] = [],
+    ls_lam_flags: u8[>..] = [],
+    ls_lam_unit: u32[>..] = [],
+    ls_lam_id: u32[>..] = [],
+    ls_lam_k: u32[>..] = [],
+    ls_lam_owner_unit: u32[>..] = [],
+    ls_lam_owner: u32[>..] = [],
     // Speculative parallel wave emission flags (never serialized).
     parallel_readonly: bool = false,
     parallel_aborted: bool = false,
@@ -497,6 +517,7 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     if idx < s.local_refs_base.len { s.local_refs_base[idx] = 0xffffffff; }
     if idx < s.proj_field_base.len { s.proj_field_base[idx] = 0xffffffff; }
     s.dispatch_cache.clear();
+    s.ls_ready = false;
 }
 
 fn resetAllCaches(s: State&) {
@@ -507,6 +528,7 @@ fn resetAllCaches(s: State&) {
     for i in 0..s.local_refs_base.len { s.local_refs_base[i] = 0xffffffff; }
     for i in 0..s.proj_field_base.len { s.proj_field_base[i] = 0xffffffff; }
     s.dispatch_cache.clear();
+    s.ls_ready = false;
 }
 
 // `units` is the caller's slice. Emitter code reads modules as
@@ -2390,7 +2412,7 @@ fn addParallelLambda(g: Generator&, key: InstanceKey, env: Env, orig_head: u32, 
     packU32Grow(par_ev_bytes, key.unit);
     packU32Grow(par_ev_bytes, key.id);
     packTyGrow(g.types, key.ty, par_ev_bytes);
-    packU32Grow(par_ev_bytes, workerToParentInst(key.parent));
+    packU32Grow(par_ev_bytes, if key.parent == 0xffffffff { 0xffffffff } else { workerToParentInst(key.parent) });
     packU32Grow(par_ev_bytes, key.evidence_context);
     packU32Grow(par_ev_bytes, site_unit);
     var full_env: u8 = 0;
@@ -2731,7 +2753,7 @@ fn applySyncDelta(
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 25 > sync.len { return false; }
         var parent = binary::u32le(sync, pos);
-        if kind == InstanceKind.lambda { parent = parentToWorkerInst(parent); }
+        if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
         let ev_ctx = binary::u32le(sync, pos + 4);
         let fn_id = binary::u32le(sync, pos + 8);
         let slot = binary::u32le(sync, pos + 12);
@@ -2817,7 +2839,7 @@ fn applySyncDelta(
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 12 > sync.len { return false; }
         var parent = binary::u32le(sync, pos);
-        if kind == InstanceKind.lambda { parent = parentToWorkerInst(parent); }
+        if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
         let ev_ctx = binary::u32le(sync, pos + 4);
         let val = parentToWorkerInst(binary::u32le(sync, pos + 8));
         pos += 12;
@@ -3274,7 +3296,7 @@ fn replayParallelEvents(
             var real_id, present = find(g, key);
             if !present {
                 var env = Env {};
-                if full_env == 0 { env = g.s.instances[parent_id].env; }
+                if full_env == 0 && parent_id != 0xffffffff { env = g.s.instances[parent_id].env; }
                 var ei2 = env_len;
                 while ei2 > 0 {
                     ei2 -= 1;

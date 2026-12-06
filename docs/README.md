@@ -31,7 +31,8 @@ for active task tracks.
   [The specification draft](language/spec.md) states the full Squid vNext
   specification.
 - [Compiler](compiler/VNEXT_ROADMAP.md): vNext compiler architecture and
-  pruning roadmap. Protocol and tooling contracts live in
+  pruning roadmap. Whole-program closure devirtualization is documented in
+  [LAMBDA_SETS.md](compiler/LAMBDA_SETS.md). Protocol and tooling contracts live in
   [PROJECT_CLIENT.md](compiler/PROJECT_CLIENT.md),
   [PROJECT_PROTOCOL.md](compiler/PROJECT_PROTOCOL.md),
   [NATIVE_ASSETS.md](compiler/NATIVE_ASSETS.md), and

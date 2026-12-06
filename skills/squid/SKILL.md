@@ -37,6 +37,11 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 - Invoke with `use res <- Eff.op arg` (never `let res = Eff.op arg`).
 - Handle locally with `handler h: Eff => op arg => ...` and `eff.handle h .run value` (or `@handle h thunk` / `layer h1 h2`) before returning from any `io`, `#kernel`, or `spark` comprehension.
 
+## Callables & Specialization
+
+- Whole-program lambda-set specialization (LSS) devirtualizes module-`const` partial applications, function-bearing records/tuples (`Codec`, `Reducer`, policy structs), `@freeze` closures, small `if`/`case` joins, function arrays (`2..=8`), and polymorphic HOFs into direct calls/inlines or compact branch chains with zero `call_indirect`.
+- Prefer flat curried `func a -> b -> c =>` over deeply nested `func a => func b =>` closures so captures stay within LSS's 4-capture specialization cap.
+
 ## Fast Verification Loop
 
 ```sh

@@ -266,12 +266,12 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             f.tail_call_node = 0;
             return res_v, res_err;
         }
-        return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail);
+        return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor);
     }
     if chain_len > 0 && m.node(cursor).tag != squid_check_core::Tag.operation_value {
         let head_val, herr = expr(g, f, cursor);
         if herr != squid_direct_types::Error.none { return head_val, herr; }
-        return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail);
+        return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor);
     }
     let n = m.node(id);
     let callee, error = expr(g, f, n.a);
@@ -292,12 +292,12 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // Applies an evaluated function value `head_val` to an unwound chain of
 // arguments (stored in reverse in `chain_args[0..chain_len]`), specializing
 // and inlining statically known closures and partials without `call_indirect`.
-recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool) -> Val, Error {
+recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, head_node: u32 = 0) -> Val, Error {
     let kc_idx = if head_val.len == 2 && tagOf(g, head_val.ty) == squid_direct_types::Tag.function {
         findKnownClosure(f, w(g, head_val, 0), w(g, head_val, 1))
     } else { -1 };
     if kc_idx >= 0 {
-        let kc = f.known_closures[kc_idx];
+        var kc = f.known_closures[kc_idx];
         let eval_args = g.reserveVals(chain_len);
         for step in 0..chain_len {
             let arg_node = chain_args[chain_len - 1 - step];
@@ -307,23 +307,27 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
         }
         if kc.kind == 1 {
             let cap_n = kc.cap_count as i64;
-            let all_args = g.reserveVals(cap_n + chain_len);
-            for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-            for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-            let rest, rerr = restType(g, f, kc.full_ty, all_args.len as i64, id);
+            let rest, rerr = restType(g, f, kc.full_ty, cap_n + chain_len, id);
             if rerr == squid_direct_types::Error.none {
-                if is_tail { f.tail_call_node = id; }
-                let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
-                f.tail_call_node = 0;
-                return res_v, res_err;
+                var caps_ok = true;
+                if kc.caps_from_env && cap_n > 0 {
+                    caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
+                }
+                if caps_ok {
+                    let all_args = g.reserveVals(cap_n + chain_len);
+                    for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
+                    for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
+                    if is_tail { f.tail_call_node = id; }
+                    let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
+                    f.tail_call_node = 0;
+                    return res_v, res_err;
+                }
+            } else {
+                g.dropFailure();
             }
-            g.dropFailure();
         } else if kc.kind == 3 {
             let cap_n = kc.cap_count as i64;
-            let all_args = g.reserveVals(cap_n + chain_len);
-            for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-            for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-            let rest, rerr = restType(g, f, kc.full_ty, all_args.len as i64, id);
+            let rest, rerr = restType(g, f, kc.full_ty, cap_n + chain_len, id);
             if rerr == squid_direct_types::Error.none {
                 let tm .= g.units[kc.unit - 1];
                 var primitive = squid_check_core::Primitive { kind: squid_check_core::PrimitiveKind.scalar, arity: 0 };
@@ -335,8 +339,17 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
                     let alias, has_alias = primitiveAlias(tm, kc.id);
                     if has_alias { primitive = tm.primitive(alias); has_prim = true; }
                 }
-                if has_prim && primitive.kind == squid_check_core::PrimitiveKind.scalar && (all_args.len as u32) <= primitive.arity {
-                    return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
+                if has_prim && primitive.kind == squid_check_core::PrimitiveKind.scalar && ((cap_n + chain_len) as u32) <= primitive.arity {
+                    var caps_ok = true;
+                    if kc.caps_from_env && cap_n > 0 {
+                        caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
+                    }
+                    if caps_ok {
+                        let all_args = g.reserveVals(cap_n + chain_len);
+                        for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
+                        for si in 0..chain_len { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
+                        return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
+                    }
                 }
             } else {
                 g.dropFailure();
@@ -345,6 +358,9 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
             let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, chain_args, chain_len, id, is_tail);
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
             if did_inline { return inlined, squid_direct_types::Error.none; }
+            let direct_v, did_direct, derr = tryDirectCallCanonicalClosure(g, f, head_val, kc, eval_args, id, is_tail);
+            if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+            if did_direct { return direct_v, squid_direct_types::Error.none; }
         }
         // Fallback: arguments are already evaluated; apply them via closure dispatch.
         var cur = head_val;
@@ -354,6 +370,41 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
             cur = applied;
         }
         return cur, squid_direct_types::Error.none;
+    }
+    if head_node != 0 && head_val.len == 2 && tagOf(g, head_val.ty) == squid_direct_types::Tag.function &&
+        squid_direct_lambda_sets::active(g) && !g.s.replaying {
+        let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, head_node);
+        if set_len >= 2 {
+            let dispatch_n = if lambdaSetCanTakeAllArgs(g, set_off, set_len, chain_len) { chain_len } else { 1 };
+            let eval_args = g.reserveVals(dispatch_n);
+            for step in 0..dispatch_n {
+                let arg_node = chain_args[chain_len - 1 - step];
+                let arg_val, aerr = expr(g, f, arg_node);
+                if aerr != squid_direct_types::Error.none { return arg_val, aerr; }
+                g.s.vals[eval_args.start + step] = arg_val;
+            }
+            let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, set_off, set_len, id, is_tail && dispatch_n == chain_len);
+            if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+            if did_dispatch {
+                if dispatch_n == chain_len { return dispatched, squid_direct_types::Error.none; }
+                return applyChain(g, f, dispatched, chain_args, chain_len - dispatch_n, id, is_tail, 0);
+            }
+            var cur = head_val;
+            for step in 0..dispatch_n {
+                let applied, aerr = applyClosure(g, f, cur, g.s.vals[eval_args.start + step], id, is_tail && step + 1 == chain_len);
+                if aerr != squid_direct_types::Error.none { return applied, aerr; }
+                cur = applied;
+            }
+            for step in dispatch_n..chain_len {
+                let arg_node = chain_args[chain_len - 1 - step];
+                let arg_val, error = expr(g, f, arg_node);
+                if error != squid_direct_types::Error.none { return arg_val, error; }
+                let applied, error = applyClosure(g, f, cur, arg_val, id, is_tail && step + 1 == chain_len);
+                if error != squid_direct_types::Error.none { return applied, error; }
+                cur = applied;
+            }
+            return cur, squid_direct_types::Error.none;
+        }
     }
     var current = head_val;
     for step in 0..chain_len {
@@ -369,32 +420,36 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
 
 // Applies an evaluated function value `head_val` to already-evaluated arguments,
 // dispatching statically known closures without `call_indirect`.
-recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool) -> Val, Error {
+recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool, set_off: u32 = 0, set_len: u32 = 0) -> Val, Error {
     let kc_idx = if head_val.len == 2 && tagOf(g, head_val.ty) == squid_direct_types::Tag.function {
         findKnownClosure(f, w(g, head_val, 0), w(g, head_val, 1))
     } else { -1 };
     if kc_idx >= 0 {
-        let kc = f.known_closures[kc_idx];
+        var kc = f.known_closures[kc_idx];
         let arg_n = eval_args.len as i64;
         if kc.kind == 1 {
             let cap_n = kc.cap_count as i64;
-            let all_args = g.reserveVals(cap_n + arg_n);
-            for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-            for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-            let rest, rerr = restType(g, f, kc.full_ty, all_args.len as i64, id);
+            let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
             if rerr == squid_direct_types::Error.none {
-                if is_tail { f.tail_call_node = id; }
-                let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
-                f.tail_call_node = 0;
-                return res_v, res_err;
+                var caps_ok = true;
+                if kc.caps_from_env && cap_n > 0 {
+                    caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
+                }
+                if caps_ok {
+                    let all_args = g.reserveVals(cap_n + arg_n);
+                    for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
+                    for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
+                    if is_tail { f.tail_call_node = id; }
+                    let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
+                    f.tail_call_node = 0;
+                    return res_v, res_err;
+                }
+            } else {
+                g.dropFailure();
             }
-            g.dropFailure();
         } else if kc.kind == 3 {
             let cap_n = kc.cap_count as i64;
-            let all_args = g.reserveVals(cap_n + arg_n);
-            for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
-            for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-            let rest, rerr = restType(g, f, kc.full_ty, all_args.len as i64, id);
+            let rest, rerr = restType(g, f, kc.full_ty, cap_n + arg_n, id);
             if rerr == squid_direct_types::Error.none {
                 let tm .= g.units[kc.unit - 1];
                 var primitive = squid_check_core::Primitive { kind: squid_check_core::PrimitiveKind.scalar, arity: 0 };
@@ -406,8 +461,17 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
                     let alias, has_alias = primitiveAlias(tm, kc.id);
                     if has_alias { primitive = tm.primitive(alias); has_prim = true; }
                 }
-                if has_prim && primitive.kind == squid_check_core::PrimitiveKind.scalar && (all_args.len as u32) <= primitive.arity {
-                    return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
+                if has_prim && primitive.kind == squid_check_core::PrimitiveKind.scalar && ((cap_n + arg_n) as u32) <= primitive.arity {
+                    var caps_ok = true;
+                    if kc.caps_from_env && cap_n > 0 {
+                        caps_ok = lambdaLoadCaptures(g, f, kc.env_local, kc.cap_tys, cap_n, kc);
+                    }
+                    if caps_ok {
+                        let all_args = g.reserveVals(cap_n + arg_n);
+                        for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
+                        for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
+                        return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
+                    }
                 }
             } else {
                 g.dropFailure();
@@ -417,7 +481,14 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
             let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, empty_chain, 0, id, is_tail);
             if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
             if did_inline { return inlined, squid_direct_types::Error.none; }
+            let direct_v, did_direct, derr = tryDirectCallCanonicalClosure(g, f, head_val, kc, eval_args, id, is_tail);
+            if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+            if did_direct { return direct_v, squid_direct_types::Error.none; }
         }
+    } else if set_len >= 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
+        let dispatched, did_dispatch, derr = tryDispatchLambdaSet(g, f, head_val, eval_args, set_off, set_len, id, is_tail);
+        if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+        if did_dispatch { return dispatched, squid_direct_types::Error.none; }
     }
     var cur = head_val;
     for step in 0..(eval_args.len as i64) {
@@ -543,7 +614,6 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         while peeled < (eval_args.len as i64) && peeled < 8 {
             if lm.node(cur).tag != squid_check_core::Tag.closure { break; }
             let cinfo = lm.closure(cur);
-            if cinfo.parameter.binding == 0 { break; }
             if tagOf(g, after_ty) != squid_direct_types::Tag.function { break; }
             param_bs[peeled] = cinfo.parameter.binding;
             param_tys[peeled] = cinfo.parameter.ty;
@@ -612,8 +682,12 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
                 if pj != pi && arg_bs[pj] == ab { dup = true; break; }
             }
             if !dup {
-                for ci in 0..(kc.cap_count as i64) {
-                    if sameWords(g, aval, kc.caps[ci]) { dup = true; break; }
+                if kc.caps_from_env && kc.cap_count > 0 {
+                    dup = true;
+                } else {
+                    for ci in 0..(kc.cap_count as i64) {
+                        if sameWords(g, aval, kc.caps[ci]) { dup = true; break; }
+                    }
                 }
             }
             if dup || bindingCaptured(g, f, ab) { continue; }
@@ -742,6 +816,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     if !is_partial_closure && peeled > 1 {
         let lm .= g.units[kc.unit - 1];
         for pi in 0..(peeled - 1) {
+            if param_bs[pi] == 0 { continue; }
             var cbud: i64 = 512;
             if !bindingCapturedInBody(lm, final_body, param_bs[pi], cbud) && f.inlined_uncaptured_len < 8 {
                 f.inlined_uncaptured[f.inlined_uncaptured_len] = param_bs[pi];
@@ -749,10 +824,16 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             }
         }
     }
-    for ci in 0..(kc.cap_count as i64) {
-        bindPut(g, f, kc.cap_bindings[ci], kc.caps[ci]);
+    var loaded_kc = kc;
+    if loaded_kc.caps_from_env && loaded_kc.cap_count > 0 {
+        let ok_load = lambdaLoadCaptures(g, f, loaded_kc.env_local, loaded_kc.cap_tys, loaded_kc.cap_count as i64, loaded_kc);
+        assert(ok_load);
+    }
+    for ci in 0..(loaded_kc.cap_count as i64) {
+        bindPut(g, f, loaded_kc.cap_bindings[ci], loaded_kc.caps[ci]);
     }
     for pi in 0..peeled {
+        if param_bs[pi] == 0 { continue; }
         bindPut(g, f, param_bs[pi], g.s.vals[eval_args.start + pi]);
         if (unique_arg_mask & ((1 as u32) << (pi as u32))) != 0 {
             squid_support_intmap::put(g.s.map_pool, f.unique_owned, param_bs[pi], 1);
@@ -837,6 +918,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     if !is_partial_closure && peeled == (eval_args.len as i64) && isMutableOwnerTag(tagOf(g, ret_val.ty)) {
         let lm .= g.units[kc.unit - 1];
         for pi in 0..peeled {
+            if param_bs[pi] == 0 { continue; }
             let aval = g.s.vals[eval_args.start + pi];
             if isMutableOwnerTag(tagOf(g, aval.ty)) && calleeReturnsParamHandle(g, lm, final_body, param_bs[pi], 0) {
                 propagateArrayFacts(g, f, aval, ret_val);
@@ -3087,7 +3169,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                             };
                             if slot_ok {
                                 for ci in 0..(kc.cap_count as i64) {
-                                    let cty = kc.caps[ci].ty;
+                                    let cty = if kc.caps_from_env { kc.cap_tys[ci] } else { kc.caps[ci].ty };
                                     if !g.types.concrete(cty, 0) || tagOf(g, cty) == squid_direct_types::Tag.cell {
                                         slot_ok = false;
                                         break;
@@ -3417,7 +3499,15 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         }
         if param_count < (arguments.len as i64) {
             let rem_args = Vals { arguments.start + (param_count as u32), ((arguments.len as i64) - param_count) as u32 };
-            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here);
+            var set_off: u32 = 0;
+            var set_len: u32 = 0;
+            if value.len == 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
+                set_off, set_len = squid_direct_lambda_sets::setOfGlobalResult(g, target.unit, target.binding);
+                if set_len > 0 {
+                    recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
+                }
+            }
+            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here, set_off, set_len);
             if error != squid_direct_types::Error.none { return applied, error; }
             value = applied;
         }
@@ -3442,15 +3532,18 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         g.recordInlined(target.unit, target.binding);
         return applyPrimitive(g, f, tm.primitive(node), arguments, callee, result, target, id, elide_nan);
     }
-    // A constant holding a function value: apply it one argument at a time.
+    // A constant holding a function value: apply via known closures / lambda sets.
     var value, error = namedValue(g, f, target, callee, id);
     if error != squid_direct_types::Error.none { return value, error; }
-    for at in 0..(arguments.len as i64) {
-        let applied, error = applyClosure(g, f, value, g.s.vals[arguments.start + at], id, tail_const && at + 1 == (arguments.len as i64));
-        if error != squid_direct_types::Error.none { return applied, error; }
-        value = applied;
+    var set_off: u32 = 0;
+    var set_len: u32 = 0;
+    if value.len == 2 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
+        set_off, set_len = squid_direct_lambda_sets::setOfGlobal(g, target.unit, target.binding);
+        if set_len > 0 {
+            recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
+        }
     }
-    return value, squid_direct_types::Error.none;
+    return applyEvaluatedChain(g, f, value, arguments, id, tail_const, set_off, set_len);
 }
 fn namedValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
     let instance, error = g.namedWith(target, ty, false, g.units[f.unit - 1], id, evidenceContext(g, f, target, id));

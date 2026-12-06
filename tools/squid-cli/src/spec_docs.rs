@@ -8,8 +8,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         // --- Keywords (Reserved & Contextual) ---
         "func" => Some((
             "func name (a: T) -> (b: U): R => body",
-            "Declares a named function or anonymous lambda (`func x => expr`). Module-level functions use curried `->` parameter separators and either a single expression or an indented suite with explicit `return`.",
-            "Squid Spec §5.1 — Functions",
+            "Declares a named function or anonymous lambda (`func x => expr`). Module-level functions use curried `->` parameter separators and either a single expression or an indented suite with explicit `return`. Whole-program lambda-set specialization (LSS) devirtualizes singletons and small closure sets (`2..=8`) across constants, records/tuples, arrays, joins, and polymorphic higher-order functions.",
+            "Squid Spec §5.1, §6.4 — Functions & Callables",
         )),
         "io" => Some((
             "io main (arg: T): R => body",
@@ -562,7 +562,7 @@ pub const INTRINSIC_DOCS: &[(&str, &str, &str)] = &[
     ("@panic", "@panic (msg: Text): Never", "Immediately traps the guest invocation with `msg`."),
     ("@todo", "@todo: Never", "Placeholder that traps if reached and emits a lint warning."),
     ("@copy", "@copy value", "Creates an independent owned copy."),
-    ("@freeze", "@freeze (value: own T): *T", "Consumes the owner and makes its value immutable and shareable without copying."),
+    ("@freeze", "@freeze (value: own T): *T", "Consumes the owner and makes its value immutable and shareable without copying. Frozen closures (`*(A -> B)`) participate in whole-program lambda-set specialization."),
     ("@spark", "@spark #[expr | i <- 0..n]", "Vectorizes a pure array comprehension."),
     ("@par_spark", "@par_spark #[expr | i <- 0..n]", "Runs a deterministic parallel array comprehension."),
     ("@par_reduce", "@par_reduce init combine #[expr | i <- 0..n]", "Runs a deterministic parallel map-reduce."),

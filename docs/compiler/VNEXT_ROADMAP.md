@@ -140,9 +140,15 @@ With the dead weight gone, build the small, fast vNext semantic pipeline:
 
 `direct/` is already lean (~10k LOC) and maps cleanly onto vNext:
 
-1. **2A Templated Callables (`direct/function_calls.goose`):**
+1. **2A Templated Callables & Lambda-Set Specialization (`direct/lambda_sets.goose`, `direct/function_lambda_sets.goose`, `direct/function_calls.goose`):**
    - Specialize/inline downward partial applications and capturing lambdas into
      direct Wasm loops—zero closure heap allocations, zero `call_indirect`.
+   - Whole-program lambda-set specialization ([LAMBDA_SETS.md](LAMBDA_SETS.md))
+     extends devirtualization across module constants, function-bearing
+     records/tuples (`Codec`, `Reducer`), arrays, `if`/`case` joins, `@freeze`
+     closures, and polymorphic higher-order functions (singleton direct
+     calls/inlines, type-filtered monomorphizations, and `2..=8`
+     defunctionalized dispatch).
 2. **2B Frozen Closures & `*T` Runtime (`direct/runtime.goose`, `direct/function_storage.goose`):**
    - `A -> B` emits a single `i32` Wasm table index.
    - `*(A -> B)` emits a 2-word `(fn_idx: i32, env_ptr: i32)` fat pointer using

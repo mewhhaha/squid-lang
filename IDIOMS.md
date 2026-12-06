@@ -162,6 +162,7 @@ io main (): F32 => sum_f32 (saxpy 2.0 #[1.0, 2.0, 3.0, 4.0] #[0.5, 0.5, 0.5, 0.5
 - **Chain left-to-right transformations with `|>`.** Application binds tighter than `|>`, so partial applications read cleanly without nested parentheses.
 - **Name custom operators in parentheses** (`func (++) a -> b => ...`) and pass any operator as a first-class function (`(+)`, `(*)`).
 - **Use backticks to apply any 2-argument function infix** (``x `F32.min` y``, ``xs `concat_u32` ys``). Backtick infix binds at precedence `80` (tighter than `**`, looser than function application) and is left-associative.
+- **Rely on whole-program lambda-set specialization (LSS) for first-class functions.** Module-`const` partial applications (`const scale = mul 2`), function-bearing records/tuples (`Codec`, `Reducer`, policy structs), small `if`/`case` function joins (`2..=8`), function arrays, `@freeze` closures, and polymorphic higher-order functions devirtualize automatically to direct calls/inlines or compact branch chains with zero `call_indirect`. Write multi-argument functions with `func a -> b -> c =>` rather than deeply nested `func a => func b =>` chains so closures stay within the 4-capture specialization cap.
 
 ```squid
 func (+*) (a: U32) -> (b: U32): U32 => a * b + 1
@@ -274,3 +275,5 @@ io main (): U32 =>
 | `std/iter`, `std/ring`, `std/pool` | Ad-hoc intermediate arrays / modulo queues | Zero-alloc push streams, power-of-two masked rings, dense generational handles |
 | ``x `F32.min` y`` or `|>` chains | Deeply nested right-leaning parens | Clear left-to-right data flow |
 | Small `handler`s composed with `layer` | Monolithic effect records | Easier deterministic testing and local reuse |
+| Module-`const` partials, function records, & small closure joins (`<= 8`) | Hand-rolled integer dispatch enums | Whole-program lambda-set specialization (LSS) emits direct calls/branches with zero `call_indirect` |
+| Multi-parameter `func a -> b -> c =>` | Deeply nested `func a => func b =>` (`> 4` captures) | Keeps arity flat and within LSS's 4-capture closure specialization cap |
