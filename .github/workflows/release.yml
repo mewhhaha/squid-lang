@@ -397,14 +397,18 @@ jobs:
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
-          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.8.1
-          - Added Gdev frame and compiler profiles and Ink library measurements, with pinned source revisions, replay hashes and experiments that trace costs to source and generated Wasm. [Profiling report](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-11-30-gdev-ink-profile/README.md)
+          ### Changes since 0.8.2
+          - **Language ergonomics:** added `while` loops, `else cond:` chains, single-line clause syntax, labeled loops and jumps (`for[lbl]`, `while[lbl]`, `break[lbl]`, `continue[lbl]`, `return[name]`, `return[do]`), zero-overhead `do try:` propagation, symmetric `$"..."` template interpolation and pattern matching across `String`/`StringView`/`Text`/`&[U8]`, `>>>`/`<<<` function composition, operator sections (`(+ 1)`, `(10 -)`), auto-borrow views, comprehension `if let`, bool narrowing, `@freeze`, comptime `#run` tables/loops, and integer-range `#for` unrolling.
+          - **Batteries-included standard library & host capabilities:** added `std/math`, `std/linalg`, `std/deque`, `std/heap`, `std/btree`, `std/dsu`, `std/memo`, `std/grid`, `std/graph`, `std/set`, `std/fmt`, `std/rand`, `std/encoding`, `std/crypto` (with `@crypto.barrier_*`/`@crypto.zeroize`), `std/csv`, `std/compress`, `std/path`, `std/args`, `std/datetime`, `std/char`, unified `std/ord`, and capability-scoped host effects (`SSYS1` protocol, pure handlers, opt-in Rust `SysHost`).
+          - **Wasm SIMD 1.0, `std/simd` & static bounds prover:** expanded `std/simd` with `U16x8`, `u8_*`/`u16_*` bitwise/comparisons/predicates/`extract`/`u8_slide_right_1`, `u32_extadd_pairwise_u16`, `i32_dot_i16`, `u16_bitmask`/`u32_bitmask`, constant `*_splat` -> `v128.const` folding, and zero-spill `V128` propagation across `@[inline]` returns; strengthened static index and SIMD chunk bounds proofs (offset chunk loads/stores, unified inductive loop carries across `for`/`while`/nested loops, branch-guarded merge intervals, `min`/`max`, `U32x4` lane bounds) plus narrow-mask elision on direct `U8`/`I8`/`U16`/`I16` writes.
+          - **Whole-program lambda-set specialization (LSS) & codegen:** devirtualized module-`const` partials, function-bearing records/tuples, `@freeze` closures, small closure joins (`2..=8`), function arrays, and polymorphic HOFs into direct calls/inlines or compact branch chains with zero `call_indirect`, alongside deferred closure materialization, flat `U32`/`U64` maps & sets, and 16-wide `U8` SIMD auto-vectorization.
+          - **Editor, LSP & CLI tooling:** updated Tree-sitter grammar, Helix highlights/rainbows, website syntax highlighting, `squid lsp` semantic tokens/coalesced checks/quick-fixes, `squid fmt`, `squid lint`, and `squid test` ergonomics.
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

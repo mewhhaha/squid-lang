@@ -1,5 +1,5 @@
 /** The release the site advertises. Bump it when a new Squid ships. */
-export const VERSION = "0.8.2";
+export const VERSION = "0.9.0";
 
 /**
  * The median time Squid takes to build a 69,000-line 3D game from scratch, in
