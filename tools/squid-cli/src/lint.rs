@@ -2640,6 +2640,65 @@ fn loop_capacity_fix(
     })
 }
 
+fn is_known_std_type_without_is_empty(name: &str) -> bool {
+    matches!(
+        name,
+        "View" | "Vec2" | "Vec3" | "Vec4" | "Quat" | "Dsu" | "Cursor" | "SecretBytes"
+    )
+}
+
+fn type_annotation_lacks_is_empty(
+    tokens: &[Tok],
+    start: usize,
+    local_data_types_without_is_empty: &BTreeSet<&str>,
+) -> bool {
+    let mut i = start;
+    if i < tokens.len() && tokens[i].kind == TokKind::Ident && tokens[i].text == "own" {
+        i += 1;
+    }
+    if i >= tokens.len() {
+        return false;
+    }
+    // Borrowed array/storage view: `&[T]`
+    if tokens[i].kind == TokKind::Symbol
+        && (tokens[i].text == "&["
+            || (tokens[i].text == "&"
+                && i + 1 < tokens.len()
+                && tokens[i + 1].kind == TokKind::Symbol
+                && tokens[i + 1].text == "["))
+    {
+        return true;
+    }
+    if tokens[i].kind == TokKind::Ident {
+        let mut type_name = tokens[i].text.as_str();
+        // Allow module-qualified type names like `vector.Vec2`
+        if i + 2 < tokens.len()
+            && tokens[i + 1].kind == TokKind::Symbol
+            && tokens[i + 1].text == "."
+            && tokens[i + 2].kind == TokKind::Ident
+        {
+            type_name = tokens[i + 2].text.as_str();
+        }
+        return is_known_std_type_without_is_empty(type_name)
+            || local_data_types_without_is_empty.contains(type_name);
+    }
+    false
+}
+
+fn is_text_view_iterator_call(tokens: &[Tok], start: usize) -> bool {
+    // Matches `text.lines ...` / `text.words ...` / `lines ...` / `words ...`
+    if start + 2 < tokens.len()
+        && tokens[start].kind == TokKind::Ident
+        && tokens[start + 1].kind == TokKind::Symbol
+        && tokens[start + 1].text == "."
+        && tokens[start + 2].kind == TokKind::Ident
+        && matches!(tokens[start + 2].text.as_str(), "lines" | "words")
+    {
+        return true;
+    }
+    false
+}
+
 fn lint_statements_and_idioms(
     source: &str,
     tokens: &[Tok],
@@ -2647,6 +2706,31 @@ fn lint_statements_and_idioms(
     out: &mut Vec<LintDiagnostic>,
 ) {
     let lines = split_token_lines(tokens);
+
+    let mut types_with_local_is_empty: BTreeSet<&str> = BTreeSet::new();
+    for d in decls {
+        if (d.kind == "func" || d.kind == "const")
+            && let Some(owner) = d.name.strip_suffix(".is_empty")
+        {
+            types_with_local_is_empty.insert(owner);
+        }
+    }
+    let mut local_data_types_without_is_empty: BTreeSet<&str> = BTreeSet::new();
+    let mut local_ctors_without_is_empty: BTreeSet<&str> = BTreeSet::new();
+    for d in decls {
+        if d.kind == "type"
+            && !d.constructors.is_empty()
+            && !types_with_local_is_empty.contains(d.name.as_str())
+        {
+            let decl_src = &source[d.decl_start..d.decl_end];
+            if !decl_src.contains("is_empty:") && !decl_src.contains("is_empty :") {
+                local_data_types_without_is_empty.insert(d.name.as_str());
+                for c in &d.constructors {
+                    local_ctors_without_is_empty.insert(c.name.as_str());
+                }
+            }
+        }
+    }
 
     for decl in decls {
         if decl.kind != "func" && decl.kind != "test" {
@@ -2664,23 +2748,79 @@ fn lint_statements_and_idioms(
 
         // Track explicitly scalar-typed bindings in this function for `UNNECESSARY_COPY`
         let mut scalar_vars: BTreeSet<String> = BTreeSet::new();
+        // Track bindings known to have `.length` without `.is_empty` (e.g. `&[T]`, `Vec2`, data structs)
+        let mut no_is_empty_vars: BTreeSet<&str> = BTreeSet::new();
+        // Track local iterators known to yield borrowed views (e.g. `let ls = text.lines input`)
+        let mut view_iter_vars: BTreeSet<&str> = BTreeSet::new();
         // Track `let arr = #[]` declarations for `LOOP_PUSH_WITHOUT_CAPACITY`
         let mut empty_arrays: BTreeMap<&str, EmptyArray> = BTreeMap::new();
 
-        // Scan header for explicitly scalar-typed params `(x: U32)`
+        // Scan header for explicitly typed params `(x: U32)`, `(view: &[U32])`, etc.
         let hdr = decl_lines[0];
         for idx in 0..hdr.len() {
             if hdr[idx].kind == TokKind::Ident
                 && idx + 2 < hdr.len()
                 && hdr[idx + 1].kind == TokKind::Symbol
                 && hdr[idx + 1].text == ":"
-                && hdr[idx + 2].kind == TokKind::Ident
-                && is_scalar_type_name(&hdr[idx + 2].text)
-                && (idx + 3 >= hdr.len()
-                    || hdr[idx + 3].kind != TokKind::Symbol
-                    || hdr[idx + 3].text != "->")
             {
-                scalar_vars.insert(hdr[idx].text.clone());
+                if hdr[idx + 2].kind == TokKind::Ident
+                    && is_scalar_type_name(&hdr[idx + 2].text)
+                    && (idx + 3 >= hdr.len()
+                        || hdr[idx + 3].kind != TokKind::Symbol
+                        || hdr[idx + 3].text != "->")
+                {
+                    scalar_vars.insert(hdr[idx].text.clone());
+                }
+                if type_annotation_lacks_is_empty(hdr, idx + 2, &local_data_types_without_is_empty)
+                {
+                    no_is_empty_vars.insert(hdr[idx].text.as_str());
+                }
+            }
+        }
+
+        // Scan body bindings for borrowed views, view iterators, and local data types without `is_empty`
+        for line in &decl_lines[1..] {
+            if line.len() >= 4 && line[0].kind == TokKind::Ident && line[0].text == "let" {
+                if line[1].kind == TokKind::Ident {
+                    let var = line[1].text.as_str();
+                    if line[2].kind == TokKind::Symbol && line[2].text == ":" {
+                        if type_annotation_lacks_is_empty(
+                            line,
+                            3,
+                            &local_data_types_without_is_empty,
+                        ) {
+                            no_is_empty_vars.insert(var);
+                        }
+                    } else if line[2].kind == TokKind::Symbol && line[2].text == "=" {
+                        let rhs = 3;
+                        if line[rhs].kind == TokKind::Symbol && line[rhs].text == "&" {
+                            no_is_empty_vars.insert(var);
+                        } else if line[rhs].kind == TokKind::Symbol
+                            && line[rhs].text == "$"
+                            && rhs + 1 < line.len()
+                            && line[rhs + 1].kind == TokKind::Ident
+                            && local_ctors_without_is_empty.contains(line[rhs + 1].text.as_str())
+                        {
+                            no_is_empty_vars.insert(var);
+                        } else if is_text_view_iterator_call(line, rhs) {
+                            view_iter_vars.insert(var);
+                        }
+                    }
+                }
+            } else if line.len() >= 4
+                && line[0].kind == TokKind::Ident
+                && line[0].text == "for"
+                && line[1].kind == TokKind::Ident
+                && line[2].kind == TokKind::Ident
+                && line[2].text == "in"
+            {
+                let elem = line[1].text.as_str();
+                if is_text_view_iterator_call(line, 3)
+                    || (line[3].kind == TokKind::Ident
+                        && view_iter_vars.contains(line[3].text.as_str()))
+                {
+                    no_is_empty_vars.insert(elem);
+                }
             }
         }
 
@@ -2691,6 +2831,7 @@ fn lint_statements_and_idioms(
                 for k in 0..ln {
                     if line[k].kind == TokKind::Ident
                         && !is_keyword_or_builtin_ident(&line[k].text)
+                        && !no_is_empty_vars.contains(line[k].text.as_str())
                         && k + 4 < ln
                         && line[k + 1].kind == TokKind::Symbol
                         && line[k + 1].text == "."
@@ -6063,5 +6204,51 @@ func low_level (a: U32) -> (b: U32) -> (f: F32): U64 =>
             !lib_diags.iter().any(|d| d.code == "RAW_INTRINSIC"),
             "std/ library code should not emit RAW_INTRINSIC: {lib_diags:?}"
         );
+    }
+
+    #[test]
+    fn length_check_hint_skips_views_vectors_and_structs_without_is_empty() {
+        let src = "\
+import * as text from \"std/text\"
+
+type Span is data = $Span { length: U32 }
+type WithEmpty is data = $WithEmpty { length: U32 }
+func WithEmpty.is_empty (w: WithEmpty): Bool => w.length == 0
+
+func check_all (input: Text) -> (view: &[U32]) -> (v: Vec2) -> (sp: Span) -> (we: WithEmpty) -> (xs: #[U32]): Bool =>
+  let ls = text.lines input
+  for line in ls:
+    if line.length == 0: continue
+  let sub = &xs[0..xs.length]
+  let local_span = $Span { length: 0 }
+  return view.length == 0 or sub.length == 0 or v.length == 0 or sp.length == 0 or local_span.length == 0 or we.length == 0 or xs.length == 0
+";
+        let diags = lint_source(src);
+        let msgs: Vec<&str> = diags
+            .iter()
+            .filter(|d| d.code == "INEFFICIENT_LENGTH_CHECK")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(
+            msgs.iter().any(|m| m.contains("xs.is_empty")),
+            "expected xs.is_empty hint, got: {msgs:?}"
+        );
+        assert!(
+            msgs.iter().any(|m| m.contains("we.is_empty")),
+            "expected we.is_empty hint, got: {msgs:?}"
+        );
+        for forbidden in [
+            "line.is_empty",
+            "view.is_empty",
+            "sub.is_empty",
+            "v.is_empty",
+            "sp.is_empty",
+            "local_span.is_empty",
+        ] {
+            assert!(
+                !msgs.iter().any(|m| m.contains(forbidden)),
+                "unexpected {forbidden} hint in: {msgs:?}"
+            );
+        }
     }
 }

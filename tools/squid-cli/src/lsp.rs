@@ -2582,12 +2582,112 @@ fn format_lint_diagnostic(source: &str, ld: &LintDiagnostic) -> String {
     )
 }
 
-fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
-    doc.last_compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
-    diagnostic_items(doc)
+fn strip_forall_prefix(s: &str) -> &str {
+    let trimmed = s.trim();
+    if let Some(rest) = trimmed.strip_prefix("forall")
+        && let Some(idx) = rest.find("=>")
+    {
+        return rest[idx + 2..].trim();
+    }
+    trimmed
 }
 
-fn diagnostic_items(doc: &OpenDoc) -> Vec<String> {
+fn member_return_type_after_receiver(ty: &str) -> Option<&str> {
+    let mut s = strip_forall_prefix(ty);
+    if let Some(where_idx) = s.find(" where ") {
+        s = s[..where_idx].trim();
+    }
+    s = strip_outer_parens(s);
+    let bytes = s.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = (depth - 1).max(0),
+            b'-' if depth == 0 && bytes[i + 1] == b'>' => {
+                return Some(strip_outer_parens(&s[i + 2..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_empty_member_matches(item: &NativeCompletionItem) -> bool {
+    if item.label != "is_empty" {
+        return false;
+    }
+    match item.detail.as_deref() {
+        Some("ambiguous field/member") => false,
+        Some(detail) => {
+            if item.kind == "field" {
+                let mut ty = detail.trim();
+                if let Some(where_idx) = ty.find(" where ") {
+                    ty = ty[..where_idx].trim();
+                }
+                strip_outer_parens(ty) == "Bool"
+            } else if item.kind == "member" {
+                member_return_type_after_receiver(detail) == Some("Bool")
+            } else {
+                false
+            }
+        }
+        None => item.kind == "field" || item.kind == "member",
+    }
+}
+
+fn is_valid_length_check_hint(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    ld: &LintDiagnostic,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> bool {
+    if ld.code != "INEFFICIENT_LENGTH_CHECK" {
+        return true;
+    }
+    if tc.squidc.is_none() {
+        return true;
+    }
+    let Some(dot) = doc.text[ld.start..ld.end].find('.') else {
+        return false;
+    };
+    let Some(members) = query_native_completion(
+        tc,
+        doc,
+        open_docs,
+        ld.start + dot + 1,
+        Some(&doc.text),
+        extra_opts,
+        serve,
+    ) else {
+        return false;
+    };
+    members.items.iter().any(is_empty_member_matches)
+}
+
+#[cfg(test)]
+fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec<String> {
+    let open_docs = BTreeMap::new();
+    let mut serve = None;
+    diagnose_doc_with_serve(tc, doc, &open_docs, extra_opts, &mut serve)
+}
+
+fn diagnose_doc_with_serve(
+    tc: &Toolchain,
+    doc: &mut OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Vec<String> {
+    doc.last_compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
+    diagnostic_items_with_serve(tc, doc, open_docs, extra_opts, serve)
+}
+
+fn format_compiler_diagnostic_items(doc: &OpenDoc) -> Vec<String> {
     let mut out = Vec::new();
     for d in &doc.last_compiler_diags {
         let (eff_start, eff_end) = effective_diag_span(&doc.text, d);
@@ -2599,13 +2699,34 @@ fn diagnostic_items(doc: &OpenDoc) -> Vec<String> {
             json_escape(&d.message)
         ));
     }
+    out
+}
 
+fn diagnostic_items_with_serve(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Vec<String> {
+    let mut out = format_compiler_diagnostic_items(doc);
+    for ld in lint_source_with_path(&doc.text, Some(&doc.path)) {
+        if !is_valid_length_check_hint(tc, doc, open_docs, &ld, extra_opts, serve) {
+            continue;
+        }
+        out.push(format_lint_diagnostic(&doc.text, &ld));
+    }
+    out
+}
+
+fn diagnostic_items_fast(doc: &OpenDoc, defer_type_checked_hints: bool) -> Vec<String> {
+    let mut out = format_compiler_diagnostic_items(doc);
     out.extend(
         lint_source_with_path(&doc.text, Some(&doc.path))
             .iter()
+            .filter(|ld| !defer_type_checked_hints || ld.code != "INEFFICIENT_LENGTH_CHECK")
             .map(|ld| format_lint_diagnostic(&doc.text, ld)),
     );
-
     out
 }
 
@@ -5954,17 +6075,9 @@ fn build_code_actions_json(
         if !matches_range {
             continue;
         }
-        // The text lint also matches receivers such as borrowed views, whose
-        // `length` member has no corresponding `is_empty` method.
-        if ld.code == "INEFFICIENT_LENGTH_CHECK"
-            && let Some(dot) = doc.text[ld.start..ld.end].find('.')
-            && let Some(members) = query_native_completion(
-                tc, doc, open_docs, ld.start + dot + 1, None, extra_opts, serve,
-            )
-            && !members.truncated
-            && members.items.iter().any(|item| item.label == "length")
-            && !members.items.iter().any(|item| item.label == "is_empty")
-        {
+        // Only offer `x.is_empty` when the receiver actually exposes a
+        // compatible `Bool`-valued `is_empty` member or field.
+        if !is_valid_length_check_hint(tc, doc, open_docs, ld, extra_opts, serve) {
             continue;
         }
         seen_titles.insert(fix.title.clone());
@@ -7576,12 +7689,18 @@ fn run_lsp_events<W: Write>(
             LspEvent::Checked(items) => {
                 if let Some(check) = diagnostics.running.take()
                     && !check.obsolete
-                    && let Some(doc) = docs.get_mut(&check.uri)
+                    && docs.contains_key(&check.uri)
                 {
-                    doc.last_compiler_diags = items;
-                    let items = diagnostic_items(doc);
-                    publish_diagnostics(writer, doc, &items);
-                    diagnostics.reply_to_pulls(writer, &check.uri, &items);
+                    if let Some(doc) = docs.get_mut(&check.uri) {
+                        doc.last_compiler_diags = items;
+                    }
+                    if let Some(doc) = docs.get(&check.uri) {
+                        let items = diagnostic_items_with_serve(
+                            tc, doc, &docs, extra_opts, &mut serve,
+                        );
+                        publish_diagnostics(writer, doc, &items);
+                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
+                    }
                 }
                 continue;
             }
@@ -7648,7 +7767,7 @@ fn run_lsp_events<W: Write>(
                         last_compiler_diags: Vec::new(),
                     };
                     diagnostics.cancel(uri);
-                    let diags = diagnose_doc(tc, &mut doc, extra_opts);
+                    let diags = diagnose_doc_with_serve(tc, &mut doc, &docs, extra_opts, &mut serve);
                     publish_diagnostics(writer, &doc, &diags);
                     diagnostics.reply_to_pulls(writer, uri, &diags);
                     docs.insert(uri.to_string(), doc);
@@ -7669,7 +7788,11 @@ fn run_lsp_events<W: Write>(
                         doc.version = ver as i64;
                     }
                     doc.last_compiler_diags.clear();
-                    publish_diagnostics(writer, doc, &diagnostic_items(doc));
+                    publish_diagnostics(
+                        writer,
+                        doc,
+                        &diagnostic_items_fast(doc, tc.squidc.is_some()),
+                    );
                     diagnostics.schedule(uri, DIAGNOSTIC_DEBOUNCE);
                 }
             }
@@ -7985,7 +8108,7 @@ fn run_lsp_events<W: Write>(
                             .push(id);
                         continue;
                     }
-                    diagnostic_items(doc)
+                    diagnostic_items_with_serve(tc, doc, &docs, extra_opts, &mut serve)
                 } else {
                     Vec::new()
                 };
@@ -8692,6 +8815,8 @@ func view_empty (view: &[U32]): Bool => view.length == 0
         assert!(diag_notif.contains("UNUSED_PARAMETER"));
         assert!(diag_notif.contains("REDUNDANT_BOOL"));
         assert!(diag_notif.contains("\"tags\":[1]"));
+        assert_eq!(diag_notif.matches("`xs.is_empty`").count(), 2);
+        assert!(!diag_notif.contains("`view.is_empty`"));
 
         let actions_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(actions_resp.contains("Remove unused import `bytes`"));
@@ -8711,6 +8836,99 @@ func view_empty (view: &[U32]): Bool => view.length == 0
 
         let syms_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
         assert!(syms_resp.contains("\"name\":\"f\""));
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_length_check_hint_requires_compatible_is_empty_member() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_is_empty_accuracy.sq");
+        let uri = path_to_uri(&tmp_path);
+        let src = "\
+import * as text from \"std/text\"
+import * as map from \"std/map\"
+
+type Span is data = $Span { length: U32 }
+type MultiArg is data = $MultiArg { length: U32 }
+func MultiArg.is_empty (m: MultiArg) -> (n: U32): Bool => m.length == n
+
+type BadField is data = $BadField { length: U32, is_empty: U32 }
+type GoodField is data = $GoodField { length: U32, is_empty: Bool }
+
+func check_inferred_view v => v.length == 0
+func check_inferred_span s => s.length == 0
+
+func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
+  let ls = text.lines input
+  for line in ls:
+    if line.length == 0: continue
+  let view_flag = check_inferred_view &xs[0..xs.length]
+  let span_flag = check_inferred_span ($Span { length: 0 })
+  let multi = $MultiArg { length: 0 }
+  let bad = $BadField { length: 0, is_empty: 1 }
+  let good = $GoodField { length: 0, is_empty: true }
+  if multi.length == 0 or bad.length == 0 or good.length == 0 or m.length == 0 or xs.length == 0 or view_flag or span_flag:
+    return 1
+  return 0
+";
+        fs::write(&tmp_path, src).unwrap();
+
+        let mut input = Vec::new();
+        let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#;
+        let req_open = format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":{},\"languageId\":\"squid\",\"version\":1,\"text\":{}}}}}}}",
+            json_escape(&uri),
+            json_escape(src)
+        );
+        let req_diag = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/diagnostic\",\"params\":{{\"textDocument\":{{\"uri\":{}}}}}}}",
+            json_escape(&uri)
+        );
+        let req_action = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/codeAction\",\"params\":{{\"textDocument\":{{\"uri\":{}}},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{},\"character\":0}}}},\"context\":{{\"diagnostics\":[]}}}}}}",
+            json_escape(&uri),
+            src.lines().count()
+        );
+        let req_shut = r#"{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}"#;
+        let req_exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+
+        for r in [
+            req_init.to_string(),
+            req_open,
+            req_diag,
+            req_action,
+            req_shut.to_string(),
+            req_exit.to_string(),
+        ] {
+            write_lsp_message(&mut input, &r).unwrap();
+        }
+
+        let reader = Cursor::new(input);
+        let mut output = Vec::new();
+        let code = run_lsp_loop(&tc, &[], reader, &mut output);
+        assert_eq!(code, 0);
+
+        let mut out_reader = Cursor::new(output);
+        let _init = read_lsp_message(&mut out_reader).unwrap().unwrap();
+        let pub_diag = read_lsp_message(&mut out_reader).unwrap().unwrap();
+        let pull_diag = read_lsp_message(&mut out_reader).unwrap().unwrap();
+        let actions = read_lsp_message(&mut out_reader).unwrap().unwrap();
+
+        for resp in [&pub_diag, &pull_diag, &actions] {
+            // Receivers WITHOUT a compatible Bool `is_empty` must not be hinted or offered.
+            assert!(!resp.contains("`line.is_empty`"), "unexpected line.is_empty in {resp}");
+            assert!(!resp.contains("`v.is_empty`"), "unexpected v.is_empty in {resp}");
+            assert!(!resp.contains("`s.is_empty`"), "unexpected s.is_empty in {resp}");
+            assert!(!resp.contains("`multi.is_empty`"), "unexpected multi.is_empty in {resp}");
+            assert!(!resp.contains("`bad.is_empty`"), "unexpected bad.is_empty in {resp}");
+            // Receivers WITH a compatible Bool `is_empty` must still be hinted and offered.
+            assert!(resp.contains("`good.is_empty`"), "missing good.is_empty in {resp}");
+            assert!(resp.contains("`m.is_empty`"), "missing m.is_empty in {resp}");
+            assert!(resp.contains("`xs.is_empty`"), "missing xs.is_empty in {resp}");
+        }
         let _ = fs::remove_file(&tmp_path);
     }
 
