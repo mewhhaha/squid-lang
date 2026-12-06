@@ -1183,7 +1183,8 @@ fn lexical_fixity(spelling: const u8[:]) -> u32, u32, bool {
  if spelling.len>=2&&spelling[0]=='|'&&spelling[1]=='>' { return 5,0,true; }
  if spelling.len>=2&&spelling[0]=='<'&&spelling[1]=='|' { return 5,1,true; }
  if spelling[0]=='$' { return 10,1,true; }
- if spelling=="<<"||spelling==">>"||spelling=="<<<"||spelling==">>>" { return 55,0,true; }
+ if spelling=="<<"||spelling==">>"||spelling==">>>" { return 55,0,true; }
+ if spelling=="<<<" { return 55,1,true; }
  if spelling=="=="||spelling=="!="||spelling=="<"||spelling=="<="||spelling==">"||spelling==">=" { return 30,2,true; }
  if spelling.len>=2&&spelling[0]=='*'&&spelling[1]=='*' { return 75,1,true; }
  match spelling[0] {
@@ -1540,7 +1541,30 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
    let op_id: Id = add(p,source,tokens,a_name,op_sym,0,0,start);
    p.depth--; return op_id;
   }
-  advance(p,source,tokens); var values=ScratchIdBuffer {};  var tuple=false;
+  advance(p,source,tokens);
+  if right_section_ahead(p,source,tokens) {
+   let op=read_operator(p,source,tokens);
+   let rhs=expression(p,source,tokens);
+   let close=expect(p,source,tokens,t_r_paren);
+   if p.failure!=squid_error::Error.none { p.depth--; return 0; }
+   let sec=make_section_lambda(p,source,tokens,op,rhs,true,start,close.end);
+   p.depth--; return sec;
+  }
+  let left_op_idx=find_left_section_op(p,source,tokens);
+  if left_op_idx>=0 {
+   let saved_end=p.expression_end;
+   p.expression_end=left_op_idx;
+   let lhs=expression(p,source,tokens);
+   p.expression_end=saved_end;
+   if p.failure!=squid_error::Error.none { p.depth--; return 0; }
+   if p.index!=left_op_idx { let err_id=fail(p,source,tokens,c_expected_token); p.depth--; return err_id; }
+   let op=read_operator(p,source,tokens);
+   let close=expect(p,source,tokens,t_r_paren);
+   if p.failure!=squid_error::Error.none { p.depth--; return 0; }
+   let sec=make_section_lambda(p,source,tokens,op,lhs,false,start,close.end);
+   p.depth--; return sec;
+  }
+  var values=ScratchIdBuffer {};  var tuple=false;
   while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) {
    let item=expression(p,source,tokens);
    if !tuple&&values.len==0&&eat(p,source,tokens,t_dot_dot) {
@@ -1560,6 +1584,66 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
   values.deinit(); }
  if t.tag==t_private_from||t.tag==t_private_where { let __cleanup_result_62_0: Id = fail(p,source,tokens,c_private_marker); { p.depth--; } return __cleanup_result_62_0; } let __cleanup_result_63_0: Id = fail(p,source,tokens,c_expected_expression); { p.depth--; } return __cleanup_result_63_0;
  { p.depth--; } }
+fn right_section_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
+ let t=current(p,source,tokens);
+ if !operator_tag(t.tag) || collection_bracket_at(p,source,tokens,0) { return false; }
+ if t.tag==t_backtick { return true; }
+ let s=text(p,source,t);
+ if s=="-" || s=="~" { return false; }
+ if s=="&" && p.index+1<tokens.len && t.end==tokens[p.index+1].start { return false; }
+ if t.tag==t_caret && p.index+1<tokens.len && t.end==tokens[p.index+1].start &&
+    (peek(p,tokens,1)==t_identifier || peek(p,tokens,1)==t_type_identifier) { return false; }
+ return true;
+}
+fn find_left_section_op(p: Parser&,source: const u8[:],tokens: const Token[:]) -> i64 {
+ var depth: i64=0;
+ let limit=if p.expression_end<tokens.len { p.expression_end } else { tokens.len };
+ var idx=p.index;
+ var close_idx: i64=-1;
+ while idx<limit {
+  let tag=tokens[idx].tag;
+  if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { depth++; }
+  else if tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace {
+   if depth==0 {
+    if tag==t_r_paren { close_idx=idx; }
+    break;
+   }
+   depth--;
+  } else if depth==0 {
+   if tag==t_comma||tag==t_dot_dot||tag==t_newline||tag==t_dedent||tag==t_eof { return -1; }
+  }
+  idx++;
+ }
+ if close_idx<=p.index+1 { return -1; }
+ let last=close_idx-1;
+ let last_tag=tokens[last].tag;
+ if last_tag==t_backtick {
+  var bt=last-1;
+  while bt>p.index {
+   let btag=tokens[bt].tag;
+   if btag==t_backtick { return bt; }
+   if btag!=t_identifier&&btag!=t_type_identifier&&btag!=t_dot { return -1; }
+   bt--;
+  }
+  return -1;
+ }
+ if operator_tag(last_tag) { return last; }
+ return -1;
+}
+fn make_section_lambda(p: Parser&,source: const u8[:],tokens: const Token[:],op: Operator,operand: Id,is_right: bool,start: u32,end_pos: u32) -> Id {
+ let param_sym=collection_name(p,source,tokens,start);
+ let param_node=add(p,source,tokens,a_parameter,param_sym,0,extra(p,source,tokens,[0 as u32,0,0,0]),start);
+ let param_ref=add(p,source,tokens,a_name,param_sym,0,0,start);
+ let lhs=if is_right { param_ref } else { operand };
+ let rhs=if is_right { operand } else { param_ref };
+ var body: Id=0;
+ if op.known { body=reduce_pair(p,source,tokens,lhs,rhs,op); }
+ else { body=infix_chain(p,source,tokens,lhs,[op],[rhs],start); }
+ if p.failure!=squid_error::Error.none { return 0; }
+ let lam=add(p,source,tokens,a_lambda,param_node,body,0,start);
+ p.tree.spans.items[lam].end=end_pos;
+ return lam;
+}
 fn collection_separator(p: Parser&,tokens: const Token[:],separator: Tag,start: i64=-1) -> i64 {
  var nesting=0;
  let limit=if p.expression_end<tokens.len { p.expression_end } else { tokens.len };

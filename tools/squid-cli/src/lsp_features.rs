@@ -1401,7 +1401,31 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
                 raw.push((tok.start, tok.end, 12, 0));
             }
             TokKind::Number => {
-                raw.push((tok.start, tok.end, 13, 0));
+                let s = tok.text.as_str();
+                let is_hex = s.starts_with("0x") || s.starts_with("0X");
+                let suffix_len = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "f32", "f64"]
+                    .iter()
+                    .find(|&&suf| {
+                        if is_hex && matches!(suf, "f32" | "f64") {
+                            return false;
+                        }
+                        s.len() > suf.len() && s.ends_with(suf)
+                    })
+                    .map(|suf| {
+                        let base_len = s.len() - suf.len();
+                        if base_len > 1 && s.as_bytes()[base_len - 1] == b'_' {
+                            suf.len() + 1
+                        } else {
+                            suf.len()
+                        }
+                    });
+                if let Some(slen) = suffix_len {
+                    let split = tok.end - slen;
+                    raw.push((tok.start, split, 13, 0));
+                    raw.push((split, tok.end, 1, 8));
+                } else {
+                    raw.push((tok.start, tok.end, 13, 0));
+                }
             }
             TokKind::Symbol => {
                 // `@intrinsic` / `@ns.op` -> macro (15)

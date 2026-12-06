@@ -48,6 +48,8 @@ optimization guarantees and remaining work.
 | `apply function value`      | `function value`, also `function $ value` |
 | `always value ignored`      | `value`                                   |
 | `compose outer inner value` | `outer (inner value)`                     |
+| `first >>> second`          | Left-to-right composition `func x => second (first x)` |
+| `outer <<< inner`           | Right-to-left composition `func x => outer (inner x)`  |
 | `flip combine right left`   | `combine left right`                      |
 | `on combine project a b`    | `combine (project a) (project b)`         |
 | `Bool.not value`            | Exchanges `true` and `false`              |
@@ -579,7 +581,7 @@ For a complete small program, see
 From low to high, lexical infix precedences are `$` (0, right), `|>` (5, left) /
 `<|` (5, right), `$`… (10, right), `or` (20, right), `and` (25, right), comparisons
 `== != < <= > >=` (30, non-associative) and other `= ! < >`-prefixed (30, left),
-`|`… (40, left), `^`… (45, left), `&`… (50, left), shifts `<< >> <<< >>>` (55, left),
+`|`… (40, left), `^`… (45, left), `&`… (50, left), shifts `<< >>` and `>>>` (55, left), `<<<` (55, right),
 `+ - ~ ?`-prefixed (60, left), `* / %`-prefixed (70, left), and `**`… (75, right).
 
 `from` is ordinary source. Its body uses the general result-directed intrinsic

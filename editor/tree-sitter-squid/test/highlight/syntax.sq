@@ -354,6 +354,18 @@ const seed: U32 = 0xC0FFEE
 const epsilon: F32 = 1e-5
 //                   ^ constant.numeric.float
 
+const wide_num = 123u64
+//               ^^^ constant.numeric.integer
+//                  ^^^ type.builtin
+
+const byte_hex = 0xffu8
+//               ^^^^ constant.numeric.integer
+//                   ^^ type.builtin
+
+const half_f32 = 1.5f32
+//               ^^^ constant.numeric.float
+//                  ^^^ type.builtin
+
 effect Random.next: Unit -> U32
 // <- keyword.storage.type
 //     ^ type

@@ -648,7 +648,7 @@ Precedence and associativity are determined lexically by each operator's spellin
 - `$`… (10, right) — multi-character `$`-prefixed operators (`$>`, `$$`)
 - `or` (20, right), `and` (25, right) — short-circuit boolean words, built into the language
 - `==`, `!=`, `<`, `<=`, `>`, `>=` (30, non-associative) — comparisons; other `=`, `!`, `<`, `>`-prefixed operators (`<>`, `<+>`, `<*>`, `===`, `==>`) (30, left)
-- `|`… (40, left), `^`… (45, left), `&`… (50, left), shifts `<<`, `>>`, `<<<`, `>>>` (55, left)
+- `|`… (40, left), `^`… (45, left), `&`… (50, left), shifts `<<`, `>>` (55, left), composition `>>>` (55, left) and `<<<` (55, right)
 - `+`, `-`, `~`, `?`-prefixed (60, left) — e.g. `+`, `-`, `++`, `~>`, `??`
 - `*`, `/`, `%`-prefixed (70, left) — e.g. `*`, `/`, `%`, `/=`
 - `**`… (75, right) — exponentiation and power-like operators
@@ -665,7 +665,11 @@ let sum = fold (+) 0 xs
 
 Parenthesized operator names work in `func`, `const`, `let`, `import`/`export`, first-class value references (`(+)`), and module-qualified lookups (`ops.(++)`).
 
-The standard operators (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`) are ordinary Squid definitions in `std/prelude.sq`, implemented with `@type.call` and `@pipe`. For example, `func (+) left -> right => @type.call "add" left right` and `func (|>) value -> function => @pipe value function`. User-defined operators written the same way get the same compile-time associated/trait dispatch and zero-overhead lowering.
+Parenthesized **operator sections** partially apply either side of a binary operator (or backtick infix call) into a single-argument function:
+- Right sections `(op rhs)` desugar to `func x => x op rhs`, e.g. `(== ',')`, `(< 10)`, `(+ 1)`, `(* 2)`, `(& 0xff)`, `(>>> g)`, ``(`F32.min` 10.0)``. Unary prefix forms `(-x)` / `(-5)`, `(~mask)`, attached `(&x)`, and attached `(^xs[i])` remain prefix expressions rather than sections.
+- Left sections `(lhs op)` desugar to `func x => lhs op x`, e.g. `(10 -)`, `(',' ==)`, `(f >>>)`, ``(10.0 `F32.min`)``.
+
+The standard operators (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`) are ordinary Squid definitions in `std/prelude.sq`, implemented with `@type.call`, `@pipe`, and function composition (`f >>> g` applies `f` then `g`; `g <<< f` applies `f` then `g`). For example, `func (+) left -> right => @type.call "add" left right` and `func (|>) value -> function => @pipe value function`. User-defined operators written the same way get the same compile-time associated/trait dispatch and zero-overhead lowering.
 
 With `@type.call "member" left right`, the left operand's type supplies `member` (either via a trait implementation or an associated function in the type's defining module); its signature determines which right operand it accepts. Use an explicit qualified call for other operand orders. A compatible left implementation wins even if its result conflicts with an annotation. `@type.call` accepts any literal member name.
 

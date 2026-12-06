@@ -9804,6 +9804,7 @@ func bump (arr: own Array U32): U32 =>
 func probe (value: String): String => case value of
   $\"🚀{{escaped}}{n}\" => n
   _ => \"\"
+const wide = 123u64
 ";
         let path = PathBuf::from("/tmp/squid_lsp_semtok_test.sq");
         let doc = OpenDoc {
@@ -9885,6 +9886,9 @@ func probe (value: String): String => case value of
         let literal_prefix = "  $\"🚀{{escaped}}{".encode_utf16().count();
         assert!(decoded.contains(&(8, 2, literal_prefix - 2, 12, 0)));
         assert!(decoded.contains(&(8, literal_prefix, 1, 4, 3)));
+        // `123u64` splits into number `123` (col 13, len 3, type 13) + suffix `u64` (col 16, len 3, type 1, mod 8)
+        assert!(decoded.contains(&(10, 13, 3, 13, 0)));
+        assert!(decoded.contains(&(10, 16, 3, 1, 8)));
     }
 
     #[test]

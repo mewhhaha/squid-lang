@@ -79,10 +79,11 @@ fn assert_budget(source: &str, nodes: u64, allocated: u64, allocation_percent: u
     // and BitMask32/BitMask64 cursors, 3010 for Maybe/Result/Array/String
     // receiver helpers, 900 for Char/Rune ordering operators and Unicode
     // String.split_whitespace, 221 for Array/View try_slice, 316 for
-    // U32/U64 checked_add/checked_mul and Array/View has_slice, and 102 for
-    // Maybe.try, Result.try, and try. Keep the entry source budget fixed.
+    // U32/U64 checked_add/checked_mul and Array/View has_slice, 102 for
+    // Maybe.try, Result.try, and try, and 82 for (>>>) and (<<<). Keep the
+    // entry source budget fixed.
     let type_limit =
-        (nodes * 150).div_ceil(100) + 262 + 390 + 64 + 260 + 720 + 3010 + 900 + 221 + 316 + 102;
+        (nodes * 150).div_ceil(100) + 262 + 390 + 64 + 260 + 720 + 3010 + 900 + 221 + 316 + 102 + 82;
     assert!(
         type_nodes <= type_limit,
         "type_nodes: {type_nodes}, limit {type_limit}"

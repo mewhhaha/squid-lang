@@ -547,7 +547,7 @@ Expressions are pure. Calls with effects appear only in `use` statements (or
 | 5 | `\|` | left |
 | 6 | `^` | left |
 | 7 | `&` | left |
-| 8 | `<<` `>>` | left |
+| 8 | `<<` `>>` `>>>` (left), `<<<` (right) | shifts & function composition |
 | 9 | `+` `-` | left |
 | 10 | `*` `/` `%` | left |
 | 11 | `-` | prefix |
@@ -556,7 +556,11 @@ Expressions are pure. Calls with effects appear only in `use` statements (or
 
 Custom fixity declarations do not exist; custom operators are ordinary
 parenthesized functions (`func (++) a -> b => ...`) with lexical precedence,
-and any 2-argument function can be used infix in backticks. Standard binary
+and any 2-argument function can be used infix in backticks. Parenthesized
+operator sections partially apply either side of a binary operator or backtick
+infix call (`(== ',')`, `(+ 1)`, `(10 -)`, ``(`F32.min` 10.0)``); unary prefix
+forms `(-x)`, `(~x)`, attached `(&x)`, and attached `(^xs[i])` remain prefix
+expressions. Standard binary
 operators (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`) dispatch
 statically in order:
 1. Left-operand associated member (`Vec2.mul`),

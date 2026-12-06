@@ -405,7 +405,7 @@ fn binary_op_prec(tok: &Token, prev: Option<&Token>) -> Option<u8> {
 }
 
 fn is_bitwise_or_shift_op(text: &str) -> bool {
-    matches!(text, "|" | "^" | "&" | "<<" | ">>" | "<<<" | ">>>")
+    matches!(text, "|" | "^" | "&" | "<<" | ">>")
 }
 
 fn is_left_expr_boundary(tok: Option<&Token>, in_braces: bool) -> bool {
@@ -903,8 +903,26 @@ fn remove_redundant_parens_pass(
 
         let inner = &tokens[open + 1..close];
 
-        // Operator-as-value `(+)` / `(==)` — never strip
+        // Operator-as-value `(+)` / `(==)` and operator sections `(op rhs)` / `(lhs op)` — never strip
         if inner.len() == 1 && inner[0].kind == TokKind::Symbol {
+            continue;
+        }
+        let starts_with_section_op = (inner[0].kind == TokKind::Symbol
+            && !matches!(
+                inner[0].text.as_str(),
+                "(" | "[" | "{" | "-" | "~" | "$" | "@" | "#" | "%" | ":" | "."
+            )
+            && !(matches!(inner[0].text.as_str(), "&" | "^")
+                && inner.get(1).is_some_and(|n| inner[0].end == n.start)))
+            || (inner[0].text == "$" && inner.get(1).is_some_and(|n| inner[0].end < n.start))
+            || inner[0].text == "`"
+            || matches!(inner[0].text.as_str(), "and" | "or");
+        let ends_with_section_op = inner.last().is_some_and(|last| {
+            (last.kind == TokKind::Symbol
+                && !matches!(last.text.as_str(), ")" | "]" | "}" | "." | ","))
+                || matches!(last.text.as_str(), "and" | "or" | "`")
+        });
+        if starts_with_section_op || ends_with_section_op {
             continue;
         }
 
@@ -1267,8 +1285,8 @@ fn insert_clarity_parens_slice(tokens: &[Token]) -> Vec<Token> {
     }
 
     // Apply clarity paren rules from tightest to loosest:
-    // 1. Shift (`<<`, `>>`, `<<<`, `>>>`, prec 55) mixed with binary `+`/`-` (prec 60)
-    items = wrap_mixed_ops_in_items(items, &["<<", ">>", "<<<", ">>>"], &["+", "-"], 55);
+    // 1. Shift (`<<`, `>>`, prec 55) mixed with binary `+`/`-` (prec 60)
+    items = wrap_mixed_ops_in_items(items, &["<<", ">>"], &["+", "-"], 55);
     // 2. Bitwise XOR `^` (prec 45) mixed with `&` (prec 50)
     items = wrap_mixed_ops_in_items(items, &["^"], &["&"], 45);
     // 3. Bitwise OR `|` (prec 40) mixed with `^` / `&` (prec 45 / 50)
@@ -2945,6 +2963,12 @@ mod tests {
     #[test]
     fn keeps_string_pattern_prefix_attached() {
         let source = "func operand value => case value of\n  $\"*{n}\" => $\"got {n}\"\n  _ => f $ \"\"\n";
+        assert_eq!(format_source(source), source);
+    }
+
+    #[test]
+    fn preserves_operator_sections_and_composition() {
+        let source = "func demo xs =>\n  let a = array.split_by (== ',') xs\n  let b = array.map ((+ 1) >>> (* 2)) xs\n  let c = array.map ((10 -) <<< (& 0xff)) xs\n  let d = F32.abs (-2.0)\n  let e = (&xs[0..1]).length\n  let f = (& 0xff)\n  return (a, b, c, d, e, f)\n";
         assert_eq!(format_source(source), source);
     }
 

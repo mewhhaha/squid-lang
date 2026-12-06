@@ -551,14 +551,20 @@ export default grammar({
     text_fragment: (_) => token.immediate(prec(1, /[^"\\\r\n]+/)),
     escape_sequence: (_) => token.immediate(/\\[ntr"\\]/),
 
-    float: (_) =>
-      token(
-        /[0-9](_?[0-9])*((\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[eE][+-]?[0-9](_?[0-9])*)(_?(f32|f64))?|_?(f32|f64))/,
+    float: ($) =>
+      seq(
+        token(
+          /[0-9](_?[0-9])*(\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[eE][+-]?[0-9](_?[0-9])*)/,
+        ),
+        optional($.numeric_suffix),
       ),
-    integer: (_) =>
-      token(
-        /(0[xX][0-9A-Fa-f](_?[0-9A-Fa-f])*|[0-9](_?[0-9])*)(_?(u8|u32|i32|u64|i64))?/,
+    integer: ($) =>
+      seq(
+        token(/0[xX][0-9A-Fa-f](_?[0-9A-Fa-f])*|[0-9](_?[0-9])*/),
+        optional($.numeric_suffix),
       ),
+    numeric_suffix: (_) =>
+      token.immediate(/_?(u8|i8|u16|i16|u32|i32|u64|i64|f32|f64)/),
     boolean: (_) => choice("true", "false"),
     self: (_) => "self",
     named_return_target: ($) => seq(

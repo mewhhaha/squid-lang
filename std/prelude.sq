@@ -20,6 +20,8 @@ pub func (>) left -> right => @type.call "gt" left right
 pub func (>=) left -> right => @type.call "ge" left right
 pub func (|>) value -> function => @pipe value function
 pub func (<|) function -> value => @pipe value function
+pub func (>>>) first -> second -> value => second (first value)
+pub func (<<<) outer -> inner -> value => outer (inner value)
 
 pub func add left -> right => @type.call "add" left right
 pub func sub left -> right => @type.call "sub" left right

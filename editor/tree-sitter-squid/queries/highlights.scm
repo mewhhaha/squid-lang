@@ -53,6 +53,7 @@
   (#eq? @keyword.control "where"))
 (integer) @constant.numeric.integer
 (float) @constant.numeric.float
+(numeric_suffix) @type.builtin
 (operator) @operator
 ["=" "=>" "->"] @operator
 [(separator) ":" ","] @punctuation.delimiter
