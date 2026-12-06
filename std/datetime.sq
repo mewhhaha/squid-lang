@@ -1,0 +1,417 @@
+//! Pure calendar date, UTC date-time, and signed nanosecond duration types.
+//! Uses Howard Hinnant's exact O(1) civil calendar algorithms, with ISO-8601
+//! and RFC 3339 parsing and formatting.
+
+import { Default } from "./default"
+import { Eq } from "./equality"
+import { Ord } from "./ord"
+import * as ord from "./ord"
+import { Format } from "./text"
+import * as bytes from "./bytes"
+import * as string from "./string"
+import * as text from "./text"
+
+pub const NANOS_PER_MICRO: I64 = 1000i64
+pub const NANOS_PER_MILLI: I64 = 1_000_000i64
+pub const NANOS_PER_SEC: I64 = 1_000_000_000i64
+pub const SECS_PER_MIN: I64 = 60i64
+pub const SECS_PER_HOUR: I64 = 3600i64
+pub const SECS_PER_DAY: I64 = 86400i64
+
+// ---------------------------------------------------------------------------
+// Duration (signed 64-bit nanoseconds; range ~ +/- 292 years)
+// ---------------------------------------------------------------------------
+
+pub type Duration is data = $Duration { nanos: I64 }
+
+pub func duration_zero (): Duration => $Duration { nanos: 0i64 }
+pub func from_nanos (n: I64): Duration => $Duration { nanos: n }
+pub func from_micros (us: I64): Duration => $Duration { nanos: us * NANOS_PER_MICRO }
+pub func from_millis (ms: I64): Duration => $Duration { nanos: ms * NANOS_PER_MILLI }
+pub func from_secs (s: I64): Duration => $Duration { nanos: s * NANOS_PER_SEC }
+pub func from_mins (m: I64): Duration => $Duration { nanos: m * SECS_PER_MIN * NANOS_PER_SEC }
+pub func from_hours (h: I64): Duration => $Duration { nanos: h * SECS_PER_HOUR * NANOS_PER_SEC }
+pub func from_days (d: I64): Duration => $Duration { nanos: d * SECS_PER_DAY * NANOS_PER_SEC }
+pub func from_secs_f64 (s: F64): Duration => $Duration { nanos: F64.to_i64 (s * 1e9f64) }
+
+pub func Duration.as_nanos (d: Duration): I64 => d.nanos
+pub func Duration.as_micros (d: Duration): I64 => d.nanos / NANOS_PER_MICRO
+pub func Duration.as_millis (d: Duration): I64 => d.nanos / NANOS_PER_MILLI
+pub func Duration.as_secs (d: Duration): I64 => d.nanos / NANOS_PER_SEC
+pub func Duration.as_secs_f64 (d: Duration): F64 => d.nanos.to_f64 / 1e9f64
+pub func Duration.is_zero (d: Duration): Bool => d.nanos == 0i64
+pub func Duration.is_negative (d: Duration): Bool => d.nanos < 0i64
+pub func Duration.abs (d: Duration): Duration => $Duration { nanos: if d.nanos < 0i64 then 0i64 - d.nanos else d.nanos }
+pub func Duration.neg (d: Duration): Duration => $Duration { nanos: 0i64 - d.nanos }
+pub func Duration.add (a: Duration) -> (b: Duration): Duration => $Duration { nanos: a.nanos + b.nanos }
+pub func Duration.sub (a: Duration) -> (b: Duration): Duration => $Duration { nanos: a.nanos - b.nanos }
+pub func Duration.mul_i64 (d: Duration) -> (k: I64): Duration => $Duration { nanos: d.nanos * k }
+pub func Duration.div_i64 (d: Duration) -> (k: I64): Duration => $Duration { nanos: d.nanos / k }
+
+pub func Duration.eq (a: Duration) -> (b: Duration): Bool => a.nanos == b.nanos
+pub func Duration.ne (a: Duration) -> (b: Duration): Bool => a.nanos != b.nanos
+pub func Duration.lt (a: Duration) -> (b: Duration): Bool => a.nanos < b.nanos
+pub func Duration.le (a: Duration) -> (b: Duration): Bool => a.nanos <= b.nanos
+pub func Duration.gt (a: Duration) -> (b: Duration): Bool => a.nanos > b.nanos
+pub func Duration.ge (a: Duration) -> (b: Duration): Bool => a.nanos >= b.nanos
+
+func duration_cmp (a: Duration) -> (b: Duration): ord.Ordering => Ord.cmp a.nanos b.nanos
+
+pub func Duration.to_string (d: Duration): String =>
+  let a = if d.nanos < 0i64 then 0i64 - d.nanos else d.nanos
+  let sign = if d.nanos < 0i64 then "-" else ""
+  if a == 0i64:
+    return "0s"
+  if a < NANOS_PER_MICRO:
+    return string.concat sign (string.concat (string.from_i64 a) "ns")
+  if a < NANOS_PER_MILLI:
+    return string.concat sign (string.concat (string.from_f64 (a.to_f64 / 1e3f64)) "us")
+  if a < NANOS_PER_SEC:
+    return string.concat sign (string.concat (string.from_f64 (a.to_f64 / 1e6f64)) "ms")
+  return string.concat sign (string.concat (string.from_f64 (a.to_f64 / 1e9f64)) "s")
+
+func duration_format (d: Duration): Text => text.from_string d.to_string
+
+pub const Duration.Eq: Eq Duration = { eq: Duration.eq }
+pub const Duration.Ord: Ord Duration = { cmp: duration_cmp }
+pub const Duration.Default: Default Duration = { default: duration_zero }
+pub const Duration.Format: Format Duration = { format: duration_format }
+
+// ---------------------------------------------------------------------------
+// Civil Calendar (Date)
+// ---------------------------------------------------------------------------
+
+pub type Date is data = $Date { year: I32, month: U32, day: U32 }
+
+pub func is_leap_year (year: I32): Bool =>
+  (year % 4i32 == 0i32 and year % 100i32 != 0i32) or (year % 400i32 == 0i32)
+
+pub func days_in_month (year: I32) -> (month: U32): U32 =>
+  if month == 1 or month == 3 or month == 5 or month == 7 or month == 8 or month == 10 or month == 12:
+    return 31u32
+  if month == 4 or month == 6 or month == 9 or month == 11:
+    return 30u32
+  if month == 2:
+    return if is_leap_year year then 29u32 else 28u32
+  return 0u32
+
+pub func date_new (year: I32) -> (month: U32) -> (day: U32): Maybe Date =>
+  if month < 1 or month > 12:
+    return $Nothing
+  let dim = days_in_month year month
+  if day < 1 or day > dim:
+    return $Nothing
+  return $Just ($Date { year, month, day })
+
+// Euclidean floor division & modulo for signed I64 (divisor > 0)
+func div_floor_i64 (a: I64) -> (b: I64): I64 =>
+  let q = a / b
+  let r = a % b
+  return if r < 0i64 then q - 1i64 else q
+
+func rem_floor_i64 (a: I64) -> (b: I64): I64 =>
+  let r = a % b
+  return if r < 0i64 then r + b else r
+
+/// Convert a civil `Date` to days since Unix epoch `1970-01-01` (Howard Hinnant algorithm).
+pub func Date.to_unix_days (d: Date): I64 =>
+  let y = d.year.to_i64 - (if d.month <= 2 then 1i64 else 0i64)
+  let era = div_floor_i64 y 400i64
+  let yoe = y - era * 400i64
+  let m = d.month.to_i64
+  let mp = if m > 2i64 then m - 3i64 else m + 9i64
+  let doy = (153i64 * mp + 2i64) / 5i64 + d.day.to_i64 - 1i64
+  let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+  return era * 146097i64 + doe - 719468i64
+
+/// Convert days since Unix epoch `1970-01-01` to a civil `Date` (Howard Hinnant algorithm).
+pub func date_from_unix_days (days: I64): Date =>
+  let z = days + 719468i64
+  let era = div_floor_i64 z 146097i64
+  let doe = z - era * 146097i64
+  let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+  let y = yoe + era * 400i64
+  let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+  let mp = (5i64 * doy + 2i64) / 153i64
+  let day = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+  let month = if mp < 10i64 then mp + 3i64 else mp - 9i64
+  let final_y = y + (if month <= 2i64 then 1i64 else 0i64)
+  return $Date { year: final_y.to_i32, month: month.to_u32, day: day.to_u32 }
+
+/// ISO weekday: 1 = Monday, ..., 7 = Sunday.
+pub func Date.weekday_iso (d: Date): U32 =>
+  // 1970-01-01 was Thursday (ISO 4)
+  let w = rem_floor_i64 (d.to_unix_days + 3i64) 7i64
+  return (w + 1i64).to_u32
+
+pub func Date.weekday_name (d: Date): String =>
+  let names = #["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  let idx = d.weekday_iso - 1
+  return if idx < names.length then names[idx].copy else ""
+
+/// 1-based day of year (`1..=366`).
+pub func Date.day_of_year (d: Date): U32 =>
+  let jan1 = $Date { year: d.year, month: 1u32, day: 1u32 }
+  return (d.to_unix_days - jan1.to_unix_days + 1i64).to_u32
+
+pub func Date.add_days (d: Date) -> (days: I64): Date =>
+  date_from_unix_days (d.to_unix_days + days)
+
+func push_pad2 (v: U32) -> (out: own #[U8]): #[U8] =>
+  out := self.push (48u32 + (v / 10) % 10).to_u8
+  return out.push (48u32 + (v % 10)).to_u8
+
+func push_pad4 (v: I32) -> (out: own #[U8]): #[U8] =>
+  let y = v
+  if y < 0i32:
+    out := self.push '-'
+    y := 0i32 - y
+  let yu = y.to_u32
+  if yu < 1000:
+    out := self.push '0'
+  if yu < 100:
+    out := self.push '0'
+  if yu < 10:
+    out := self.push '0'
+  return bytes.append_u32 yu out
+
+/// Format `d` as ISO-8601 `"YYYY-MM-DD"`.
+pub func Date.format_iso (d: Date): String =>
+  let out: #[U8] = Array.with_capacity 12
+  out := push_pad4 d.year self
+  out := self.push '-'
+  out := push_pad2 d.month self
+  out := self.push '-'
+  out := push_pad2 d.day self
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func Date.eq (a: Date) -> (b: Date): Bool =>
+  a.year == b.year and a.month == b.month and a.day == b.day
+
+pub func Date.ne (a: Date) -> (b: Date): Bool => not (Date.eq a b)
+
+func date_cmp (a: Date) -> (b: Date): ord.Ordering =>
+  let cy = Ord.cmp a.year b.year
+  if not cy.is_equal:
+    return cy
+  let cm = Ord.cmp a.month b.month
+  if not cm.is_equal:
+    return cm
+  return Ord.cmp a.day b.day
+
+func date_format (d: Date): Text => text.from_string d.format_iso
+
+pub const Date.Eq: Eq Date = { eq: Date.eq }
+pub const Date.Ord: Ord Date = { cmp: date_cmp }
+pub const Date.Format: Format Date = { format: date_format }
+
+/// Parse ISO-8601 `"YYYY-MM-DD"`.
+pub func parse_date_iso (s: String): Maybe Date =>
+  let raw = s.as_bytes
+  if raw.length != 10 or raw[4] != '-' or raw[7] != '-':
+    return $Nothing
+  let $Just y = bytes.parse_u32_view (raw.slice_clamped 0 4) else:
+    return $Nothing
+  let $Just m = bytes.parse_u32_view (raw.slice_clamped 5 7) else:
+    return $Nothing
+  let $Just d = bytes.parse_u32_view (raw.slice_clamped 8 10) else:
+    return $Nothing
+  return date_new y.to_i32 m d
+
+// ---------------------------------------------------------------------------
+// UTC DateTime (nanosecond resolution)
+// ---------------------------------------------------------------------------
+
+pub type DateTime is data = $DateTime {
+  year: I32,
+  month: U32,
+  day: U32,
+  hour: U32,
+  minute: U32,
+  second: U32,
+  nanosecond: U32,
+}
+
+pub func datetime_new (year: I32) -> (month: U32) -> (day: U32) -> (hour: U32) -> (minute: U32) -> (second: U32) -> (nanosecond: U32): Maybe DateTime =>
+  let $Just _ = date_new year month day else:
+    return $Nothing
+  if hour > 23 or minute > 59 or second > 59 or nanosecond >= 1_000_000_000u32:
+    return $Nothing
+  return $Just ($DateTime { year, month, day, hour, minute, second, nanosecond })
+
+pub func DateTime.date (dt: DateTime): Date =>
+  $Date { year: dt.year, month: dt.month, day: dt.day }
+
+pub func DateTime.to_unix_secs (dt: DateTime): I64 =>
+  let days = dt.date.to_unix_days
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR + dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+
+pub func DateTime.to_unix_millis (dt: DateTime): I64 =>
+  dt.to_unix_secs * 1000i64 + (dt.nanosecond / 1_000_000u32).to_i64
+
+pub func DateTime.to_unix_nanos (dt: DateTime): I64 =>
+  dt.to_unix_secs * NANOS_PER_SEC + dt.nanosecond.to_i64
+
+pub func from_unix_secs (secs: I64): DateTime =>
+  let days = div_floor_i64 secs SECS_PER_DAY
+  let rem = rem_floor_i64 secs SECS_PER_DAY
+  let d = date_from_unix_days days
+  let hour = (rem / SECS_PER_HOUR).to_u32
+  let minute = ((rem % SECS_PER_HOUR) / SECS_PER_MIN).to_u32
+  let second = (rem % SECS_PER_MIN).to_u32
+  return $DateTime { year: d.year, month: d.month, day: d.day, hour, minute, second, nanosecond: 0u32 }
+
+pub func from_unix_nanos (nanos: I64): DateTime =>
+  let secs = div_floor_i64 nanos NANOS_PER_SEC
+  let ns = rem_floor_i64 nanos NANOS_PER_SEC
+  let dt = from_unix_secs secs
+  return $DateTime {
+    year: dt.year, month: dt.month, day: dt.day,
+    hour: dt.hour, minute: dt.minute, second: dt.second,
+    nanosecond: ns.to_u32,
+  }
+
+pub func from_unix_millis (millis: I64): DateTime =>
+  let secs = div_floor_i64 millis 1000i64
+  let ms = rem_floor_i64 millis 1000i64
+  let dt = from_unix_secs secs
+  return $DateTime {
+    year: dt.year, month: dt.month, day: dt.day,
+    hour: dt.hour, minute: dt.minute, second: dt.second,
+    nanosecond: (ms * NANOS_PER_MILLI).to_u32,
+  }
+
+pub func DateTime.add_duration (dt: DateTime) -> (dur: Duration): DateTime =>
+  from_unix_nanos (dt.to_unix_nanos + dur.nanos)
+
+pub func DateTime.sub_duration (dt: DateTime) -> (dur: Duration): DateTime =>
+  from_unix_nanos (dt.to_unix_nanos - dur.nanos)
+
+pub func DateTime.diff (a: DateTime) -> (b: DateTime): Duration =>
+  $Duration { nanos: a.to_unix_nanos - b.to_unix_nanos }
+
+/// Format `dt` as UTC RFC 3339 (`"YYYY-MM-DDTHH:MM:SSZ"`, or with `.frac` if `nanosecond != 0`).
+pub func DateTime.format_rfc3339 (dt: DateTime): String =>
+  let out: #[U8] = Array.with_capacity 32
+  out := push_pad4 dt.year self
+  out := self.push '-'
+  out := push_pad2 dt.month self
+  out := self.push '-'
+  out := push_pad2 dt.day self
+  out := self.push 'T'
+  out := push_pad2 dt.hour self
+  out := self.push ':'
+  out := push_pad2 dt.minute self
+  out := self.push ':'
+  out := push_pad2 dt.second self
+  if dt.nanosecond != 0:
+    out := self.push '.'
+    let frac: #[U8] = @array.fill 9 '0'
+    let v = dt.nanosecond
+    let k: U32 = 9
+    for ever:
+      if k == 0:
+        break
+      k := self - 1
+      frac[k] := (48u32 + (v % 10)).to_u8
+      v := self / 10
+    let end: U32 = 9
+    for ever:
+      if end <= 1 or frac[end - 1] != '0':
+        break
+      end := self - 1
+    out := Array.extend_view self (&frac[0..end])
+  out := self.push 'Z'
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+/// Parse RFC 3339 timestamp (e.g. `"2026-04-12T15:30:45.123Z"` or `"...+02:00"`) into UTC `DateTime`.
+pub func parse_rfc3339 (s: String): Maybe DateTime =>
+  let raw = s.as_bytes
+  let n = raw.length
+  if n < 20:
+    return $Nothing
+  if raw[4] != '-' or raw[7] != '-' or (raw[10] != 'T' and raw[10] != 't' and raw[10] != ' ') or raw[13] != ':' or raw[16] != ':':
+    return $Nothing
+  let $Just year = bytes.parse_u32_view (raw.slice_clamped 0 4) else:
+    return $Nothing
+  let $Just month = bytes.parse_u32_view (raw.slice_clamped 5 7) else:
+    return $Nothing
+  let $Just day = bytes.parse_u32_view (raw.slice_clamped 8 10) else:
+    return $Nothing
+  let $Just hour = bytes.parse_u32_view (raw.slice_clamped 11 13) else:
+    return $Nothing
+  let $Just minute = bytes.parse_u32_view (raw.slice_clamped 14 16) else:
+    return $Nothing
+  let $Just second = bytes.parse_u32_view (raw.slice_clamped 17 19) else:
+    return $Nothing
+  let pos: U32 = 19
+  let nanos: U32 = 0
+  if pos < n and raw[pos] == '.':
+    pos := self + 1
+    let start_f = pos
+    let scale: U32 = 100_000_000u32
+    for ever:
+      if pos >= n or raw[pos] < '0' or raw[pos] > '9':
+        break
+      if scale > 0:
+        nanos := self + (raw[pos] - '0').to_u32 * scale
+        scale := self / 10
+      pos := self + 1
+    if pos == start_f:
+      return $Nothing
+  if pos >= n:
+    return $Nothing
+  let offset_secs: I64 = 0i64
+  let tz = raw[pos]
+  if tz == 'Z' or tz == 'z':
+    if pos + 1 != n:
+      return $Nothing
+  else:
+    if (tz == '+' or tz == '-') and pos + 6 == n and raw[pos + 3] == ':':
+      let $Just oh = bytes.parse_u32_view (raw.slice_clamped (pos + 1) (pos + 3)) else:
+        return $Nothing
+      let $Just om = bytes.parse_u32_view (raw.slice_clamped (pos + 4) (pos + 6)) else:
+        return $Nothing
+      if oh > 23 or om > 59:
+        return $Nothing
+      let mag = oh.to_i64 * SECS_PER_HOUR + om.to_i64 * SECS_PER_MIN
+      offset_secs := if tz == '+' then mag else 0i64 - mag
+    else:
+      return $Nothing
+  let $Just dt = datetime_new year.to_i32 month day hour minute second nanos else:
+    return $Nothing
+  if offset_secs == 0i64:
+    return $Just dt
+  return $Just (from_unix_nanos (dt.to_unix_nanos - offset_secs * NANOS_PER_SEC))
+
+pub func DateTime.eq (a: DateTime) -> (b: DateTime): Bool =>
+  a.year == b.year and a.month == b.month and a.day == b.day
+    and a.hour == b.hour and a.minute == b.minute and a.second == b.second
+    and a.nanosecond == b.nanosecond
+
+pub func DateTime.ne (a: DateTime) -> (b: DateTime): Bool => not (DateTime.eq a b)
+
+func datetime_cmp (a: DateTime) -> (b: DateTime): ord.Ordering =>
+  let cd = date_cmp a.date b.date
+  if not cd.is_equal:
+    return cd
+  let ch = Ord.cmp a.hour b.hour
+  if not ch.is_equal:
+    return ch
+  let cm = Ord.cmp a.minute b.minute
+  if not cm.is_equal:
+    return cm
+  let cs = Ord.cmp a.second b.second
+  if not cs.is_equal:
+    return cs
+  return Ord.cmp a.nanosecond b.nanosecond
+
+func datetime_format (dt: DateTime): Text => text.from_string dt.format_rfc3339
+
+pub const DateTime.Eq: Eq DateTime = { eq: DateTime.eq }
+pub const DateTime.Ord: Ord DateTime = { cmp: datetime_cmp }
+pub const DateTime.Format: Format DateTime = { format: datetime_format }

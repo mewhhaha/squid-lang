@@ -1,0 +1,39 @@
+import * as path from "std/path"
+import * as test from "std/test"
+
+func path_checks (): Unit ! { test.Test } =>
+  use test.holds "is_absolute true" (path.is_absolute "/usr/bin")
+  use test.holds "is_relative true" (path.is_relative "src/main.sq")
+
+  use test.eq_string "join basic" "/usr/local/bin" (path.join "/usr/local" "bin")
+  use test.eq_string "join trailing slash" "/usr/bin" (path.join "/usr/" "bin")
+  use test.eq_string "join abs overrides" "/etc/hosts" (path.join "/usr/bin" "/etc/hosts")
+  use test.eq_string "join_all" "a/b/c.sq" (path.join_all #["a", "b", "c.sq"])
+
+  use test.eq_string "normalize abs" "/a/d" (path.normalize "/a/b/../c/./../d/")
+  use test.eq_string "normalize root clamp" "/" (path.normalize "/../../..")
+  use test.eq_string "normalize rel" "../b/c" (path.normalize "a/../../b/./c")
+  use test.eq_string "normalize dot" "." (path.normalize "a/..")
+
+  use test.eq "parent file" ($Just "/usr/local") (path.parent "/usr/local/bin")
+  use test.eq "parent root child" ($Just "/") (path.parent "/usr")
+  use test.is_nothing "parent root" (path.parent "/")
+
+  use test.eq "file_name" ($Just "archive.tar.gz") (path.file_name "/tmp/archive.tar.gz")
+  use test.eq "file_stem" ($Just "archive.tar") (path.file_stem "/tmp/archive.tar.gz")
+  use test.eq "extension" ($Just "gz") (path.extension "/tmp/archive.tar.gz")
+  use test.eq "dotfile stem" ($Just ".bashrc") (path.file_stem "/home/u/.bashrc")
+  use test.is_nothing "dotfile no ext" (path.extension "/home/u/.bashrc")
+
+  use test.eq_string "with_file_name" "/tmp/new.txt" (path.with_file_name "new.txt" "/tmp/old.txt")
+  use test.eq_string "with_extension replace" "/tmp/foo.wasm" (path.with_extension "wasm" "/tmp/foo.sq")
+  use test.eq_string "with_extension clear" "/tmp/foo" (path.with_extension "" "/tmp/foo.sq")
+
+  use test.eq "components" #["/", "usr", "bin"] (path.components "/usr//bin/")
+  use test.holds "starts_with component" (path.starts_with "/usr" "/usr/bin/squid")
+  use test.holds_not "starts_with rejects partial component" (path.starts_with "/usr" "/usr2/bin")
+  use test.eq "strip_prefix" ($Just "bin/squid") (path.strip_prefix "/usr" "/usr/bin/squid")
+  use test.eq "relative_to" ($Just "../lib/std.sq") (path.relative_to "/a/b/src" "/a/b/lib/std.sq")
+  return ()
+
+io test_path (): test.Report => test.run path_checks

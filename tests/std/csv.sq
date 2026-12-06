@@ -1,0 +1,37 @@
+import * as csv from "std/csv"
+import * as test from "std/test"
+
+func csv_checks (): Unit ! { test.Test } =>
+  let input = "name,role,note\r\nAlice,admin,\"hello, \"\"world\"\"\"\r\nBob,user,\"line1\nline2\"\n"
+  let $Ok rows = csv.parse input else:
+    @panic "expected valid CSV"
+  use test.eq "row count" 3u32 rows.length
+  use test.eq "header row" #["name", "role", "note"] (rows.at 0)
+  use test.eq "alice row" #["Alice", "admin", "hello, \"world\""] (rows.at 1)
+  use test.eq "bob row with embedded newline" #["Bob", "user", "line1\nline2"] (rows.at 2)
+
+  // Header-keyed record parsing
+  let $Ok recs = csv.parse_headers input else:
+    @panic "expected header records"
+  use test.eq "record count" 2u32 recs.length
+  use test.eq "rec[0].name" ($Just "Alice") ((recs.at 0).get "name")
+  use test.eq "rec[0].note" ($Just "hello, \"world\"") ((recs.at 0).get "note")
+
+  // Round-trip serialization
+  let written = csv.write rows
+  let $Ok reparsed = csv.parse written else:
+    @panic "expected roundtrip CSV"
+  use test.eq "CSV roundtrip" rows reparsed
+
+  // TSV
+  let $Ok tsv_rows = csv.parse_tsv "a\tb\tc\n1\t2\t3" else:
+    @panic "expected valid TSV"
+  use test.eq "TSV row 1" #["1", "2", "3"] (tsv_rows.at 1)
+  use test.eq_string "write_tsv" "a\tb\tc\n1\t2\t3" (csv.write_tsv tsv_rows)
+
+  // Reject malformed CSV
+  use test.is_err "reject unterminated quote" (csv.parse "a,\"unterminated")
+  use test.is_err "reject quote in unquoted" (csv.parse "a,b\"c,d")
+  return ()
+
+io test_csv (): test.Report => test.run csv_checks

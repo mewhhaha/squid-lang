@@ -1,0 +1,238 @@
+//! Deterministic Xoshiro256** PRNG (seeded via SplitMix64), sampling,
+//! shuffling, Box-Muller normal variates, and the `Entropy` host-capability effect.
+
+import * as math from "./math"
+
+/// Pure deterministic Xoshiro256** pseudo-random number generator.
+pub type Rng is data = $Rng { s0: U64, s1: U64, s2: U64, s3: U64 }
+
+func splitmix64 (state: U64): (U64, U64) =>
+  let next = state + 0x9e3779b97f4a7c15u64
+  let z = next
+  z := (self ^ (self >> 30u64)) * 0xbf58476d1ce4e5b9u64
+  z := (self ^ (self >> 27u64)) * 0x94d049bb133111ebu64
+  z := self ^ (self >> 31u64)
+  return (next, z)
+
+/// Seed an `Rng` from any 64-bit seed (including `0`) via SplitMix64 expansion.
+pub func from_seed (seed: U64): Rng =>
+  let (st1, s0) = splitmix64 seed
+  let (st2, s1) = splitmix64 st1
+  let (st3, s2) = splitmix64 st2
+  let (_, s3) = splitmix64 st3
+  return $Rng { s0, s1, s2, s3 }
+
+func rotl64 (x: U64) -> (k: U64): U64 =>
+  (x << k) | (x >> (64u64 - k))
+
+/// Advance the generator and return `(next_rng, random_u64)`.
+pub func next_u64 (rng: Rng): (Rng, U64) =>
+  let $Rng { s0, s1, s2, s3 } = rng
+  let res = rotl64 (s1 * 5u64) 7u64 * 9u64
+  let t = s1 << 17u64
+  let n2 = s2 ^ s0
+  let n3 = s3 ^ s1
+  let n1 = s1 ^ n2
+  let n0 = s0 ^ n3
+  let n2b = n2 ^ t
+  let n3b = rotl64 n3 45u64
+  return ($Rng { s0: n0, s1: n1, s2: n2b, s3: n3b }, res)
+
+/// Advance the generator and return `(next_rng, random_u32)`.
+pub func next_u32 (rng: Rng): (Rng, U32) =>
+  let (r, v) = next_u64 rng
+  return (r, (v >> 32u64).to_u32)
+
+/// Uniform `F64` in `[0.0, 1.0)` with full 53-bit significand precision.
+pub func next_f64 (rng: Rng): (Rng, F64) =>
+  let (r, v) = next_u64 rng
+  let frac = (v >> 11u64).to_f64 * (1.0f64 / 9007199254740992.0f64)
+  return (r, frac)
+
+/// Uniform `F32` in `[0.0, 1.0)` with full 24-bit significand precision.
+pub func next_f32 (rng: Rng): (Rng, F32) =>
+  let (r, v) = next_u32 rng
+  let frac = (v >> 8u32).to_f32 * (1.0f32 / 16777216.0f32)
+  return (r, frac)
+
+/// Uniform random `Bool`.
+pub func next_bool (rng: Rng): (Rng, Bool) =>
+  let (r, v) = next_u64 rng
+  return (r, (v >> 63u64) != 0u64)
+
+/// Return `true` with probability `p` (`0.0 <= p <= 1.0`).
+pub func next_bernoulli (p: F64) -> (rng: Rng): (Rng, Bool) =>
+  if p <= 0.0f64:
+    return (rng, false)
+  if p >= 1.0f64:
+    return (rng, true)
+  let (r, u) = next_f64 rng
+  return (r, u < p)
+
+/// Unbiased uniform `U64` in `[lo, hi)` using rejection sampling. Traps if `lo >= hi`.
+pub func next_range_u64 (lo: U64) -> (hi: U64) -> (rng: Rng): (Rng, U64) =>
+  if lo >= hi:
+    @panic "rand.next_range_u64 requires lo < hi"
+  let span = hi - lo
+  let threshold = (0u64 - span) % span
+  let cur = rng
+  for ever:
+    let (next, v) = next_u64 cur
+    cur := next
+    if v >= threshold:
+      return (cur, lo + (v % span))
+
+/// Unbiased uniform `U32` in `[lo, hi)`. Traps if `lo >= hi`.
+pub func next_range_u32 (lo: U32) -> (hi: U32) -> (rng: Rng): (Rng, U32) =>
+  if lo >= hi:
+    @panic "rand.next_range_u32 requires lo < hi"
+  let (r, v) = next_range_u64 lo.to_u64 hi.to_u64 rng
+  return (r, v.to_u32)
+
+/// Unbiased uniform `I64` in `[lo, hi)`. Traps if `lo >= hi`.
+pub func next_range_i64 (lo: I64) -> (hi: I64) -> (rng: Rng): (Rng, I64) =>
+  if lo >= hi:
+    @panic "rand.next_range_i64 requires lo < hi"
+  let span = hi.to_u64 - lo.to_u64
+  let (r, off) = next_range_u64 0u64 span rng
+  return (r, (lo.to_u64 + off).to_i64)
+
+/// Uniform `F64` in `[lo, hi)`. Traps if `lo >= hi`.
+pub func next_range_f64 (lo: F64) -> (hi: F64) -> (rng: Rng): (Rng, F64) =>
+  if not (lo < hi):
+    @panic "rand.next_range_f64 requires lo < hi"
+  let (r, u) = next_f64 rng
+  return (r, lo + u * (hi - lo))
+
+/// Standard normal variate N(0, 1) via Box-Muller transform.
+pub func next_normal (rng: Rng): (Rng, F64) =>
+  let cur = rng
+  let u1 = 0.0f64
+  for ever:
+    let (r1, v) = next_f64 cur
+    cur := r1
+    if v > 0.0f64:
+      u1 := v
+      break
+  let (r2, u2) = next_f64 cur
+  let mag = F64.sqrt (-2.0f64 * math.ln_f64 u1)
+  let theta = math.TAU_F64 * u2
+  return (r2, mag * F64.cos theta)
+
+/// Fill `count` random bytes into a fresh byte array.
+pub func fill_bytes (count: U32) -> (rng: Rng): (Rng, #[U8]) =>
+  let out: #[U8] = Array.with_capacity count
+  let cur = rng
+  let i: U32 = 0
+  for ever:
+    if i >= count:
+      return (cur, out)
+    let (next, w) = next_u64 cur
+    cur := next
+    let rem = min 8u32 (count - i)
+    for k in 0..rem:
+      out := self.push ((w >> (k << 3).to_u64) & 0xffu64).to_u8
+    i := self + rem
+
+/// Fisher-Yates in-place unbiased shuffle of `items`.
+pub func shuffle (items: own #[a]) -> (rng: Rng): (Rng, #[a]) =>
+  let n = items.length
+  if n <= 1:
+    return (rng, items)
+  let cur = rng
+  let out = items
+  let i = n
+  for ever:
+    if i <= 1:
+      return (cur, out)
+    i := self - 1
+    let (next, j) = next_range_u32 0u32 (i + 1) cur
+    cur := next
+    if j != i:
+      out := Array.swap self i j
+
+/// Pick one uniformly random element from `items`, or `$Nothing` if empty.
+pub func choose (items: &[a]) -> (rng: Rng): (Rng, Maybe a) =>
+  if items.length == 0:
+    return (rng, $Nothing)
+  let (r, idx) = next_range_u32 0u32 items.length rng
+  return (r, $Just (@copy items[idx]))
+
+/// Sample `k` distinct elements without replacement using reservoir/partial Fisher-Yates.
+pub func sample (k: U32) -> (items: &[a]) -> (rng: Rng): (Rng, #[a]) =>
+  let n = items.length
+  let take_n = min k n
+  let pool: #[a] = Array.with_capacity n
+  for i in 0..n:
+    pool := @storage.push self (@copy items[i])
+  let cur = rng
+  for i in 0..take_n:
+    let (next, j) = next_range_u32 i n cur
+    cur := next
+    if j != i:
+      pool := Array.swap self i j
+  return (cur, Array.truncate pool take_n)
+
+/// Pick an index `0..weights.length` with probability proportional to `weights[i]`.
+/// Returns `$Nothing` if `weights` is empty or total positive weight is 0.
+pub func weighted_index (weights: &[F64]) -> (rng: Rng): (Rng, Maybe U32) =>
+  let total = 0.0f64
+  for i in 0..weights.length:
+    let w = weights[i]
+    if w > 0.0f64:
+      total := self + w
+  if total <= 0.0f64:
+    return (rng, $Nothing)
+  let (r, u) = next_f64 rng
+  let target = u * total
+  let acc = 0.0f64
+  let last_pos = 0u32
+  for i in 0..weights.length:
+    let w = weights[i]
+    if w > 0.0f64:
+      last_pos := i
+      acc := self + w
+      if target < acc:
+        return (r, $Just i)
+  return (r, $Just last_pos)
+
+// Receiver methods for Rng.
+pub func Rng.next_u64 (r: Rng): (Rng, U64) => next_u64 r
+pub func Rng.next_u32 (r: Rng): (Rng, U32) => next_u32 r
+pub func Rng.next_f64 (r: Rng): (Rng, F64) => next_f64 r
+pub func Rng.next_f32 (r: Rng): (Rng, F32) => next_f32 r
+pub func Rng.next_bool (r: Rng): (Rng, Bool) => next_bool r
+pub func Rng.next_bernoulli (r: Rng) -> (p: F64): (Rng, Bool) => next_bernoulli p r
+pub func Rng.next_range_u64 (r: Rng) -> (lo: U64) -> (hi: U64): (Rng, U64) => next_range_u64 lo hi r
+pub func Rng.next_range_u32 (r: Rng) -> (lo: U32) -> (hi: U32): (Rng, U32) => next_range_u32 lo hi r
+pub func Rng.next_range_i64 (r: Rng) -> (lo: I64) -> (hi: I64): (Rng, I64) => next_range_i64 lo hi r
+pub func Rng.next_range_f64 (r: Rng) -> (lo: F64) -> (hi: F64): (Rng, F64) => next_range_f64 lo hi r
+pub func Rng.next_normal (r: Rng): (Rng, F64) => next_normal r
+pub func Rng.fill_bytes (r: Rng) -> (count: U32): (Rng, #[U8]) => fill_bytes count r
+pub func Rng.shuffle (r: Rng) -> (items: own #[a]): (Rng, #[a]) => shuffle items r
+pub func Rng.choose (r: Rng) -> (items: &[a]): (Rng, Maybe a) => choose items r
+pub func Rng.sample (r: Rng) -> (k: U32) -> (items: &[a]): (Rng, #[a]) => sample k items r
+pub func Rng.weighted_index (r: Rng) -> (weights: &[F64]): (Rng, Maybe U32) => weighted_index weights r
+
+// ---------------------------------------------------------------------------
+// Entropy capability effect (for OS entropy in production or deterministic seed in tests)
+// ---------------------------------------------------------------------------
+
+pub type Entropy is effect = {
+  next_u64: Unit -> U64,
+  fill_bytes: U32 -> #[U8],
+}
+
+/// Handle `Entropy` deterministically using an internal `Rng` initialized from `seed`.
+pub func with_seed (seed: U64) -> (body: Unit -> a ! { Entropy | e }): a ! { | e } =>
+  let state = from_seed seed
+  handler h_entropy: Entropy =>
+    next_u64 () =>
+      let (next, v) = next_u64 state
+      state := next
+      return v
+    fill_bytes count =>
+      let (next, buf) = fill_bytes count state
+      state := next
+      return buf
+  return (body.handle h_entropy).run ()

@@ -1,0 +1,301 @@
+//! Pure command-line argument parser supporting long flags (`--verbose`),
+//! short & bundled flags (`-v`, `-abc`), options (`--out=file`, `--out file`,
+//! `-o file`, `-ofile`), repeated options, `--` terminator, positional args,
+//! typed getters, and `--help` generation.
+
+import * as map from "./map"
+import * as string from "./string"
+
+pub type OptionSpec is data = $OptionSpec {
+  long: String,
+  short: Maybe Char,
+  takes_value: Bool,
+  default_value: Maybe String,
+  help: String,
+}
+
+pub type ArgsSpec is data = $ArgsSpec {
+  program: String,
+  description: String,
+  options: #[OptionSpec],
+}
+
+pub type ParsedArgs is data = $ParsedArgs {
+  flags: map.Map [String, Bool],
+  values: map.Map [String, #[String]],
+  positionals: #[String],
+}
+
+/// Start a CLI specification for `program`.
+pub func spec (program: String) -> (description: String): ArgsSpec =>
+  $ArgsSpec { program: program.copy, description: description.copy, options: #[] }
+
+/// Add a boolean flag (e.g. `--verbose` / `-v`).
+pub func add_flag (long: String) -> (short: Maybe Char) -> (help: String) -> (s: own ArgsSpec): ArgsSpec =>
+  let $ArgsSpec { program, description, options } = s
+  let opt = $OptionSpec { long: long.copy, short, takes_value: false, default_value: $Nothing, help: help.copy }
+  return $ArgsSpec { program, description, options: @storage.push options opt }
+
+/// Add a value-taking option (e.g. `--output` / `-o`) without a default value.
+pub func add_option (long: String) -> (short: Maybe Char) -> (help: String) -> (s: own ArgsSpec): ArgsSpec =>
+  let $ArgsSpec { program, description, options } = s
+  let opt = $OptionSpec { long: long.copy, short, takes_value: true, default_value: $Nothing, help: help.copy }
+  return $ArgsSpec { program, description, options: @storage.push options opt }
+
+/// Add a value-taking option with a default value.
+pub func add_option_default (long: String) -> (short: Maybe Char) -> (default_value: String) -> (help: String) -> (s: own ArgsSpec): ArgsSpec =>
+  let $ArgsSpec { program, description, options } = s
+  let opt = $OptionSpec { long: long.copy, short, takes_value: true, default_value: $Just default_value.copy, help: help.copy }
+  return $ArgsSpec { program, description, options: @storage.push options opt }
+
+pub func ArgsSpec.flag (s: own ArgsSpec) -> (long: String) -> (short: Maybe Char) -> (help: String): ArgsSpec =>
+  add_flag long short help s
+
+pub func ArgsSpec.option (s: own ArgsSpec) -> (long: String) -> (short: Maybe Char) -> (help: String): ArgsSpec =>
+  add_option long short help s
+
+pub func ArgsSpec.option_default (s: own ArgsSpec) -> (long: String) -> (short: Maybe Char) -> (default_value: String) -> (help: String): ArgsSpec =>
+  add_option_default long short default_value help s
+
+func find_long (specs: &[OptionSpec]) -> (name: String): Maybe U32 =>
+  for i in 0..specs.length:
+    if specs[i].long == name:
+      return $Just i
+  return $Nothing
+
+func find_short (specs: &[OptionSpec]) -> (ch: U8): Maybe U32 =>
+  for i in 0..specs.length:
+    if let $Just sc = specs[i].short:
+      if sc.to_u8 == ch:
+        return $Just i
+  return $Nothing
+
+type ParseState is data = $ParseState {
+  flags: map.Map [String, Bool],
+  values: map.Map [String, #[String]],
+  positionals: #[String],
+  index: U32,
+  after_dd: Bool,
+  err: Maybe String,
+}
+
+func push_value_entry (key: String) -> (val: String) -> (values: own map.Map [String, #[String]]): map.Map [String, #[String]] =>
+  let (rest, prev_opt) = map.remove_entry key values
+  let existing: #[String] = case prev_opt of
+    $Just prev => @copy prev
+    $Nothing => #[]
+  let next_vals = @storage.push existing val.copy
+  return map.insert key.copy next_vals rest
+
+func step_arg (specs: &[OptionSpec]) -> (argv: &[String]) -> (st: own ParseState): ParseState =>
+  let $ParseState { flags, values, positionals, index, after_dd, err } = st
+  let arg = argv[index]
+  if after_dd:
+    return $ParseState {
+      flags, values, positionals: @storage.push positionals arg.copy,
+      index: index + 1, after_dd: true, err,
+    }
+  if arg == "--":
+    return $ParseState {
+      flags, values, positionals, index: index + 1, after_dd: true, err,
+    }
+  if string.starts_with "--" arg:
+    let rest = case String.slice_bytes arg 2 arg.length of
+      $Just r => r.copy
+      $Nothing => ""
+    let name = rest.copy
+    let inline_val: Maybe String = $Nothing
+    if let $Just (lhs, rhs) = string.split_once "=" rest:
+      name := lhs
+      inline_val := $Just rhs
+    let $Just idx = find_long specs name else:
+      return $ParseState {
+        flags, values, positionals, index: argv.length, after_dd,
+        err: $Just (string.concat "unknown option: --" name),
+      }
+    let opt = specs[idx]
+    if opt.takes_value:
+      let val = ""
+      let next_i = index + 1
+      if let $Just iv = inline_val:
+        val := iv.copy
+      else:
+        if index + 1 >= argv.length:
+          return $ParseState {
+            flags, values, positionals, index: argv.length, after_dd,
+            err: $Just (string.concat "missing value for option: --" name),
+          }
+        val := argv[index + 1].copy
+        next_i := index + 2
+      return $ParseState {
+        flags, values: push_value_entry opt.long val values, positionals,
+        index: next_i, after_dd, err,
+      }
+    else:
+      if Maybe.is_some inline_val:
+        return $ParseState {
+          flags, values, positionals, index: argv.length, after_dd,
+          err: $Just (string.concat "flag does not accept a value: --" name),
+        }
+      return $ParseState {
+        flags: map.insert opt.long.copy true flags, values, positionals,
+        index: index + 1, after_dd, err,
+      }
+  let raw = arg.as_bytes
+  if raw.length >= 2 and raw[0] == '-':
+    let cur_flags = flags
+    let cur_values = values
+    let j: U32 = 1
+    for ever:
+      if j >= raw.length:
+        return $ParseState {
+          flags: cur_flags, values: cur_values, positionals,
+          index: index + 1, after_dd, err,
+        }
+      let ch = raw[j]
+      let $Just idx = find_short specs ch else:
+        let cname = case Char.try_from ch of
+          $Just c => string.from_char c
+          $Nothing => "?"
+        return $ParseState {
+          flags: cur_flags, values: cur_values, positionals,
+          index: argv.length, after_dd,
+          err: $Just (string.concat "unknown short option: -" cname),
+        }
+      let opt = specs[idx]
+      if opt.takes_value:
+        let val = ""
+        let next_i = index + 1
+        if j + 1 < raw.length:
+          val := case String.slice_bytes arg (j + 1) raw.length of
+            $Just r => r.copy
+            $Nothing => ""
+        else:
+          if index + 1 >= argv.length:
+            return $ParseState {
+              flags: cur_flags, values: cur_values, positionals,
+              index: argv.length, after_dd,
+              err: $Just (string.concat "missing value for option: --" opt.long),
+            }
+          val := argv[index + 1].copy
+          next_i := index + 2
+        cur_values := push_value_entry opt.long val self
+        return $ParseState {
+          flags: cur_flags, values: cur_values,
+          positionals, index: next_i, after_dd, err,
+        }
+      else:
+        cur_flags := map.insert opt.long.copy true self
+        j := self + 1
+  return $ParseState {
+    flags, values, positionals: @storage.push positionals arg.copy,
+    index: index + 1, after_dd, err,
+  }
+
+/// Parse argument slice `argv` (excluding argv[0] program name) according to `s`.
+pub func parse (s: ArgsSpec) -> (argv: &[String]): Result [ParsedArgs, String] =>
+  let flags: map.Map [String, Bool] = map.empty ()
+  let values: map.Map [String, #[String]] = map.empty ()
+  let specs = &s.options[..]
+
+  // Seed defaults
+  for i in 0..specs.length:
+    let opt = specs[i]
+    if opt.takes_value:
+      if let $Just def = opt.default_value:
+        values := map.insert opt.long.copy #[def.copy] self
+    else:
+      flags := map.insert opt.long.copy false self
+
+  let state = $ParseState {
+    flags, values, positionals: #[], index: 0, after_dd: false, err: $Nothing,
+  }
+  for ever:
+    if state.index >= argv.length or Maybe.is_some state.err:
+      break
+    state := step_arg specs argv self
+  let $ParseState { flags: out_flags, values: out_values, positionals: out_pos, err } = state
+  return case err of
+    $Just msg => $Err msg.copy
+    $Nothing => $Ok ($ParsedArgs { flags: out_flags, values: out_values, positionals: out_pos })
+
+/// Render formatted `--help` usage text for `s`.
+pub func help_text (s: ArgsSpec): String =>
+  let b = string.builder ()
+  b := self.push_str "Usage: "
+  b := self.push_str s.program
+  if s.options.length > 0:
+    b := self.push_str " [OPTIONS]"
+  b := self.push_str " [ARGS...]\n"
+  if not s.description.is_empty:
+    b := self.push_str "\n"
+    b := self.push_str s.description
+    b := self.push_str "\n"
+  if s.options.length > 0:
+    b := self.push_str "\nOptions:\n"
+    for i in 0..s.options.length:
+      let opt = s.options[i]
+      b := self.push_str "  "
+      if let $Just sc = opt.short:
+        b := self.push_str "-"
+        b := self.push_char sc
+        b := self.push_str ", "
+      else:
+        b := self.push_str "    "
+      b := self.push_str "--"
+      b := self.push_str opt.long
+      if opt.takes_value:
+        b := self.push_str " <VALUE>"
+      if not opt.help.is_empty:
+        b := self.push_str "  "
+        b := self.push_str opt.help
+      if let $Just def = opt.default_value:
+        b := self.push_str " [default: "
+        b := self.push_str def
+        b := self.push_str "]"
+      b := self.push_str "\n"
+  return b.finish
+
+pub func ArgsSpec.parse (s: ArgsSpec) -> (argv: &[String]): Result [ParsedArgs, String] => parse s argv
+pub func ArgsSpec.help_text (s: ArgsSpec): String => help_text s
+
+// Typed getters on ParsedArgs
+pub func ParsedArgs.has_flag (p: ParsedArgs) -> (name: String): Bool =>
+  p.flags.get_or name false
+
+pub func ParsedArgs.get_all (p: ParsedArgs) -> (name: String): #[String] =>
+  let out: #[String] = #[]
+  if let $Just arr = p.values.get name:
+    for i in 0..arr.length:
+      out := @storage.push self arr[i].copy
+  return out
+
+pub func ParsedArgs.get_str (p: ParsedArgs) -> (name: String): Maybe String =>
+  case p.values.get name of
+    $Just arr => if arr.length > 0 then $Just arr[arr.length - 1].copy else $Nothing
+    $Nothing => $Nothing
+
+pub func ParsedArgs.get_u32 (p: ParsedArgs) -> (name: String): Maybe U32 =>
+  case p.get_str name of
+    $Just s => string.parse_u32 s
+    $Nothing => $Nothing
+
+pub func ParsedArgs.get_i32 (p: ParsedArgs) -> (name: String): Maybe I32 =>
+  case p.get_str name of
+    $Just s => string.parse_i32 s
+    $Nothing => $Nothing
+
+pub func ParsedArgs.get_u64 (p: ParsedArgs) -> (name: String): Maybe U64 =>
+  case p.get_str name of
+    $Just s => string.parse_u64 s
+    $Nothing => $Nothing
+
+pub func ParsedArgs.get_i64 (p: ParsedArgs) -> (name: String): Maybe I64 =>
+  case p.get_str name of
+    $Just s => string.parse_i64 s
+    $Nothing => $Nothing
+
+pub func ParsedArgs.get_f64 (p: ParsedArgs) -> (name: String): Maybe F64 =>
+  case p.get_str name of
+    $Just s => string.parse_f64 s
+    $Nothing => $Nothing

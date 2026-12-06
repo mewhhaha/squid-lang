@@ -1,0 +1,52 @@
+import * as compress from "std/compress"
+import * as test from "std/test"
+
+func compress_checks (): Unit ! { test.Test } =>
+  // RLE round-trip on repetitive, mixed, and empty inputs
+  let empty: #[U8] = #[]
+  let rle_e = compress.rle_encode empty
+  let $Ok dec_e = compress.rle_decode 1024 rle_e else:
+    @panic "rle empty decode"
+  use test.eq_bytes "rle empty roundtrip" empty dec_e
+
+  let rep = b"AAAAAAAAAAAAAAAABBBCDDDDDDDDDDxyz"
+  let rle_r = compress.rle_encode rep
+  use test.lt "rle shrinks runs" rle_r.length rep.length
+  let $Ok dec_r = compress.rle_decode 1024 rle_r else:
+    @panic "rle rep decode"
+  use test.eq_bytes "rle rep roundtrip" rep dec_r
+  use test.is_err "rle max_output guard" (compress.rle_decode 10 rle_r)
+
+  // LZ4 block round-trip on empty, short, repetitive, overlapping-run, and structured data
+  let lz_e = compress.lz4_compress empty
+  let $Ok lzd_e = compress.lz4_decompress 1024 lz_e else:
+    @panic "lz4 empty"
+  use test.eq_bytes "lz4 empty roundtrip" empty lzd_e
+
+  let short_buf = b"hi!"
+  let lz_s = compress.lz4_compress short_buf
+  let $Ok lzd_s = compress.lz4_decompress 1024 lz_s else:
+    @panic "lz4 short"
+  use test.eq_bytes "lz4 short roundtrip" short_buf lzd_s
+
+  let text_buf = b"the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog. the quick brown fox jumps over the lazy dog!"
+  let lz_t = compress.lz4_compress text_buf
+  use test.lt "lz4 compresses repeated prose" lz_t.length text_buf.length
+  let $Ok lzd_t = compress.lz4_decompress 4096 lz_t else:
+    @panic "lz4 prose decode"
+  use test.eq_bytes "lz4 prose roundtrip" text_buf lzd_t
+
+  // Overlapping RLE-style LZ4 match (`offset < match_len`, e.g. 500 identical bytes)
+  let big_run: #[U8] = @array.fill 500 'Z'
+  let lz_run = compress.lz4_compress big_run
+  use test.lt "lz4 compresses 500-byte run dramatically" lz_run.length 32u32
+  let $Ok lzd_run = compress.lz4_decompress 4096 lz_run else:
+    @panic "lz4 run decode"
+  use test.eq_bytes "lz4 overlapping run roundtrip" big_run lzd_run
+
+  // Guard against bombs and malformed input
+  use test.is_err "lz4 max_output guard" (compress.lz4_decompress 100 lz_run)
+  use test.is_err "lz4 rejects zero offset" (compress.lz4_decompress 1024 #[0x10u8, 'a', 0u8, 0u8])
+  return ()
+
+io test_compress (): test.Report => test.run compress_checks

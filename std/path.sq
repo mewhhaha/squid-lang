@@ -1,0 +1,223 @@
+//! Pure POSIX path manipulation (`/` separator): join, normalize, parent,
+//! file_name, file_stem, extension, components, prefix checks, and relative_to.
+
+import * as string from "./string"
+
+/// Return `true` if `path` starts with `/`.
+pub func is_absolute (path: String): Bool =>
+  let b = path.as_bytes
+  return b.length > 0 and b[0] == '/'
+
+/// Return `true` if `path` does not start with `/`.
+pub func is_relative (path: String): Bool => not (is_absolute path)
+
+/// Split `path` into normalized path components (leading `"/"` is kept as the first component for absolute paths).
+pub func components (path: String): #[String] =>
+  let out: #[String] = #[]
+  if path.is_empty:
+    return out
+  let abs = is_absolute path
+  if abs:
+    out := @storage.push self "/"
+  let raw = path.as_bytes
+  let n = raw.length
+  let i: U32 = 0
+  for ever:
+    for ever:
+      if i >= n or raw[i] != '/':
+        break
+      i := self + 1
+    if i >= n:
+      return out
+    let start = i
+    for ever:
+      if i >= n or raw[i] == '/':
+        break
+      i := self + 1
+    let seg = case String.from_bytes_view (raw.slice_clamped start i) of
+      $Just s => s.copy
+      $Nothing => ""
+    if not seg.is_empty:
+      out := @storage.push self seg
+
+/// Lexically normalize `path` by collapsing duplicate `/`, removing `.`, and resolving `..`.
+pub func normalize (path: String): String =>
+  if path.is_empty:
+    return ""
+  let abs = is_absolute path
+  let parts = components path
+  let stack: #[String] = #[]
+  let start_idx: U32 = if abs then 1 else 0
+  for i in start_idx..parts.length:
+    let seg = parts[i]
+    if seg == ".":
+      ()
+    else:
+      if seg == "..":
+        if stack.length > 0 and stack[stack.length - 1] != "..":
+          let (next_st, _) = stack.pop
+          stack := next_st
+        else:
+          if not abs:
+            stack := @storage.push self ".."
+      else:
+        stack := @storage.push self seg.copy
+  if abs:
+    if stack.length == 0:
+      return "/"
+    return string.concat "/" (string.join "/" stack)
+  if stack.length == 0:
+    return "."
+  return string.join "/" stack
+
+/// Join `base` and `child`. If `child` is absolute, returns `child`.
+pub func join (base: String) -> (child: String): String =>
+  if child.is_empty:
+    return base.copy
+  if is_absolute child or base.is_empty:
+    return child.copy
+  let b = base.as_bytes
+  if b[b.length - 1] == '/':
+    return string.concat base child
+  return string.concat base (string.concat "/" child)
+
+/// Join an array of path segments in order.
+pub func join_all (parts: &[String]): String =>
+  let acc = ""
+  for i in 0..parts.length:
+    acc := join self parts[i]
+  return acc
+
+func trim_trailing_slashes (path: String): String =>
+  let raw = path.as_bytes
+  let end = raw.length
+  for ever:
+    if end <= 1 or raw[end - 1] != '/':
+      break
+    end := self - 1
+  return case String.from_bytes_view (raw.slice_clamped 0 end) of
+    $Just s => s.copy
+    $Nothing => ""
+
+/// Return the final component of `path`, or `$Nothing` if `path` is empty or `"/"`.
+pub func file_name (path: String): Maybe String =>
+  if path.is_empty:
+    return $Nothing
+  let clean = trim_trailing_slashes path
+  if clean == "/":
+    return $Nothing
+  case string.last_index_of "/" clean of
+    $Just idx =>
+      return case String.slice_bytes clean (idx + 1) clean.length of
+        $Just s => if s.is_empty then $Nothing else $Just s.copy
+        $Nothing => $Nothing
+    $Nothing =>
+      return $Just clean
+
+/// Return the parent directory of `path`, or `$Nothing` for `"/"` or empty paths.
+pub func parent (path: String): Maybe String =>
+  if path.is_empty:
+    return $Nothing
+  let clean = trim_trailing_slashes path
+  if clean == "/":
+    return $Nothing
+  case string.last_index_of "/" clean of
+    $Just idx =>
+      if idx == 0:
+        return $Just "/"
+      return case String.slice_bytes clean 0 idx of
+        $Just s => $Just s.copy
+        $Nothing => $Nothing
+    $Nothing =>
+      return $Just ""
+
+func split_name_ext (name: String): (String, Maybe String) =>
+  case string.last_index_of "." name of
+    $Just dot =>
+      if dot == 0:
+        // Hidden dotfile like ".bashrc" has no extension
+        return (name.copy, $Nothing)
+      let stem = case String.slice_bytes name 0 dot of
+        $Just s => s.copy
+        $Nothing => ""
+      let ext = case String.slice_bytes name (dot + 1) name.length of
+        $Just s => s.copy
+        $Nothing => ""
+      return (stem, $Just ext)
+    $Nothing =>
+      return (name.copy, $Nothing)
+
+/// Return the file name without its final `.extension`, or `$Nothing` if there is no file name.
+pub func file_stem (path: String): Maybe String =>
+  let $Just name = file_name path else:
+    return $Nothing
+  let (stem, _) = split_name_ext name
+  return $Just stem
+
+/// Return the file extension (without the leading `.`), or `$Nothing` if absent.
+pub func extension (path: String): Maybe String =>
+  let $Just name = file_name path else:
+    return $Nothing
+  let (_, ext) = split_name_ext name
+  return ext
+
+/// Replace the final file name of `path` with `name`.
+pub func with_file_name (name: String) -> (path: String): String =>
+  case parent path of
+    $Just p => if p.is_empty then name.copy else join p name
+    $Nothing => name.copy
+
+/// Replace (or remove, if `ext` is empty) the file extension of `path`.
+pub func with_extension (ext: String) -> (path: String): String =>
+  let $Just stem = file_stem path else:
+    return path.copy
+  let new_name = if ext.is_empty then stem else string.concat stem (string.concat "." ext)
+  return with_file_name new_name path
+
+/// Component-wise prefix check (`"/a/b"` starts with `"/a"`, but `"/ab"` does NOT).
+pub func starts_with (prefix: String) -> (path: String): Bool =>
+  let pc = components (normalize prefix)
+  let xc = components (normalize path)
+  if pc.length > xc.length:
+    return false
+  for i in 0..pc.length:
+    if pc[i] != xc[i]:
+      return false
+  return true
+
+/// Remove component-wise `prefix` from `path`, returning the relative remainder or `$Nothing`.
+pub func strip_prefix (prefix: String) -> (path: String): Maybe String =>
+  let pc = components (normalize prefix)
+  let xc = components (normalize path)
+  if pc.length > xc.length:
+    return $Nothing
+  for i in 0..pc.length:
+    if pc[i] != xc[i]:
+      return $Nothing
+  if pc.length == xc.length:
+    return $Just ""
+  let rest: #[String] = Array.with_capacity (xc.length - pc.length)
+  for i in pc.length..xc.length:
+    rest := @storage.push self xc[i].copy
+  return $Just (string.join "/" rest)
+
+/// Compute a relative path from `base` to `target` (both must be absolute or both relative).
+pub func relative_to (base: String) -> (target: String): Maybe String =>
+  if is_absolute base != is_absolute target:
+    return $Nothing
+  let bc = components (normalize base)
+  let tc = components (normalize target)
+  let common: U32 = 0
+  let limit = min bc.length tc.length
+  for i in 0..limit:
+    if bc[i] != tc[i]:
+      break
+    common := self + 1
+  let out: #[String] = #[]
+  for _ in common..bc.length:
+    out := @storage.push self ".."
+  for i in common..tc.length:
+    out := @storage.push self tc[i].copy
+  if out.length == 0:
+    return $Just "."
+  return $Just (string.join "/" out)

@@ -1,0 +1,231 @@
+//! Lossless pure-Squid compression codecs:
+//! - Control-byte RLE (`rle_encode`, `rle_decode`)
+//! - Standard LZ4 block compression (`lz4_compress`, `lz4_decompress`)
+
+import * as bytes from "./bytes"
+
+// ---------------------------------------------------------------------------
+// RLE (control byte 0..=127 => n+1 literals; 128..=255 => (b-128+3) repeats)
+// ---------------------------------------------------------------------------
+
+/// Compress `input` with run-length encoding (runs of >= 3 identical bytes collapse to 2 bytes).
+pub func rle_encode (input: &[U8]): #[U8] =>
+  let n = input.length
+  let out: #[U8] = Array.with_capacity n
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return out
+    // Check for a run of >= 3 identical bytes
+    let run_len: U32 = 1
+    let b = input[i]
+    for ever:
+      if i + run_len >= n or run_len >= 130 or input[i + run_len] != b:
+        break
+      run_len := self + 1
+    if run_len >= 3:
+      out := self.push (128u32 + (run_len - 3)).to_u8
+      out := self.push b
+      i := self + run_len
+    else:
+      // Accumulate up to 128 literal bytes until a run of >= 3 starts
+      let lit_start = i
+      let lit_len: U32 = 0
+      for ever:
+        if i >= n or lit_len >= 128:
+          break
+        if i + 2 < n and input[i] == input[i + 1] and input[i] == input[i + 2]:
+          break
+        i := self + 1
+        lit_len := self + 1
+      out := self.push (lit_len - 1).to_u8
+      out := Array.extend_view self (input.slice_clamped lit_start (lit_start + lit_len))
+
+/// Decompress RLE bytes, enforcing `max_output` to guard against oversized payloads.
+pub func rle_decode (max_output: U32) -> (input: &[U8]): Result [#[U8], Text] =>
+  let n = input.length
+  let out: #[U8] = Array.with_capacity (min max_output (n * 2))
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return $Ok out
+    let ctrl = input[i].to_u32
+    i := self + 1
+    if ctrl < 128:
+      let count = ctrl + 1
+      if n - i < count:
+        return $Err "truncated RLE literal run"
+      if out.length > max_output or count > max_output - out.length:
+        return $Err "RLE output exceeds max_output limit"
+      out := Array.extend_view self (input.slice_clamped i (i + count))
+      i := self + count
+    else:
+      let count = (ctrl - 128) + 3
+      if i >= n:
+        return $Err "truncated RLE repeat byte"
+      if out.length > max_output or count > max_output - out.length:
+        return $Err "RLE output exceeds max_output limit"
+      let val = input[i]
+      i := self + 1
+      out := Array.reserve self count
+      for _ in 0..count:
+        out := self.push val
+
+// ---------------------------------------------------------------------------
+// Standard LZ4 Block Format (4096-slot hash table compressor + checked decoder)
+// ---------------------------------------------------------------------------
+
+const LZ4_HASH_BITS: U32 = 12
+const LZ4_HASH_SIZE: U32 = 4096
+const LZ4_MIN_MATCH: U32 = 4
+const LZ4_MAX_DIST: U32 = 65535
+const LZ4_MFLIMIT: U32 = 12
+const LZ4_LAST_LITERALS: U32 = 5
+
+func lz4_hash4 (v: U32): U32 =>
+  (v * 2654435761u32) >> (32 - LZ4_HASH_BITS)
+
+func lz4_push_ext_len (rem: U32) -> (out: own #[U8]): #[U8] =>
+  let r = rem
+  for ever:
+    if r < 255:
+      return out.push r.to_u8
+    out := self.push 255u8
+    r := self - 255
+
+/// Compress `input` into the standard LZ4 block format.
+pub func lz4_compress (input: &[U8]): #[U8] =>
+  let n = input.length
+  if n == 0:
+    return #[]
+  let out: #[U8] = Array.with_capacity (n + (n >> 8) + 16)
+  if n < LZ4_MFLIMIT:
+    let tok: U8 = (if n >= 15 then 15u32 else n).to_u8 << 4u8
+    out := self.push tok
+    if n >= 15:
+      out := lz4_push_ext_len (n - 15) self
+    return Array.extend_view out input
+
+  let table: #[U32] = @array.fill LZ4_HASH_SIZE 0xffff_ffffu32
+  let ip: U32 = 0
+  let anchor: U32 = 0
+  let match_limit = n - LZ4_LAST_LITERALS
+  let mflimit = n - LZ4_MFLIMIT
+
+  // Seed hash table with first position and start scanning at ip = 1
+  table[lz4_hash4 (bytes.read_u32_le_view 0 input)] := 0
+  ip := 1
+
+  for ever:
+    if ip > mflimit:
+      break
+    let h = lz4_hash4 (bytes.read_u32_le_view ip input)
+    let cand = table[h]
+    table[h] := ip
+    let found = false
+    if cand != 0xffff_ffffu32 and ip > cand and ip - cand <= LZ4_MAX_DIST:
+      if bytes.read_u32_le_view cand input == bytes.read_u32_le_view ip input:
+        found := true
+    if not found:
+      ip := self + 1
+    else:
+      // Extend match length as far as match_limit
+      let mlen: U32 = LZ4_MIN_MATCH
+      for ever:
+        if ip + mlen >= match_limit:
+          break
+        if input[cand + mlen] != input[ip + mlen]:
+          break
+        mlen := self + 1
+      let lit_len = ip - anchor
+      let lit_nib = if lit_len >= 15 then 15u32 else lit_len
+      let match_extra = mlen - LZ4_MIN_MATCH
+      let match_nib = if match_extra >= 15 then 15u32 else match_extra
+      out := self.push ((lit_nib << 4) | match_nib).to_u8
+      if lit_len >= 15:
+        out := lz4_push_ext_len (lit_len - 15) self
+      if lit_len > 0:
+        out := Array.extend_view self (input.slice_clamped anchor ip)
+      let dist = ip - cand
+      out := self.push (dist & 0xff).to_u8
+      out := self.push ((dist >> 8) & 0xff).to_u8
+      if match_extra >= 15:
+        out := lz4_push_ext_len (match_extra - 15) self
+      ip := self + mlen
+      anchor := ip
+      if ip <= mflimit and ip >= 2:
+        table[lz4_hash4 (bytes.read_u32_le_view (ip - 2) input)] := ip - 2
+
+  // Emit final literal sequence (no offset or match follows)
+  let tail_len = n - anchor
+  let tail_nib = if tail_len >= 15 then 15u32 else tail_len
+  out := self.push (tail_nib << 4).to_u8
+  if tail_len >= 15:
+    out := lz4_push_ext_len (tail_len - 15) self
+  if tail_len > 0:
+    out := Array.extend_view self (input.slice_clamped anchor n)
+  return out
+
+/// Decompress a standard LZ4 block, enforcing `max_output` to prevent decompression bombs.
+pub func lz4_decompress (max_output: U32) -> (input: &[U8]): Result [#[U8], Text] =>
+  let n = input.length
+  if n == 0:
+    return $Ok #[]
+  let out: #[U8] = Array.with_capacity (min max_output (n * 2))
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return $Ok out
+    let token = input[i].to_u32
+    i := self + 1
+    // 1. Literal length
+    let lit_len = token >> 4
+    if lit_len == 15:
+      for ever:
+        if i >= n:
+          return $Err "truncated LZ4 literal length"
+        let b = input[i].to_u32
+        i := self + 1
+        lit_len := self + b
+        if lit_len > max_output:
+          return $Err "LZ4 literal length exceeds max_output"
+        if b != 255:
+          break
+    if n - i < lit_len:
+      return $Err "truncated LZ4 literals"
+    if out.length > max_output or lit_len > max_output - out.length:
+      return $Err "LZ4 output exceeds max_output"
+    if lit_len > 0:
+      out := Array.extend_view self (input.slice_clamped i (i + lit_len))
+      i := self + lit_len
+    // Last sequence ends right after literals
+    if i >= n:
+      return $Ok out
+    // 2. 16-bit LE match offset
+    if n - i < 2:
+      return $Err "truncated LZ4 match offset"
+    let offset = input[i].to_u32 | (input[i + 1].to_u32 << 8)
+    i := self + 2
+    if offset == 0 or offset > out.length:
+      return $Err "invalid LZ4 match offset"
+    // 3. Match length
+    let match_len = (token & 15) + LZ4_MIN_MATCH
+    if (token & 15) == 15:
+      for ever:
+        if i >= n:
+          return $Err "truncated LZ4 match length"
+        let b = input[i].to_u32
+        i := self + 1
+        match_len := self + b
+        if match_len > max_output:
+          return $Err "LZ4 match length exceeds max_output"
+        if b != 255:
+          break
+    if out.length > max_output or match_len > max_output - out.length:
+      return $Err "LZ4 output exceeds max_output"
+    // Copy byte-by-byte to handle overlapping RLE-style matches (`offset < match_len`)
+    out := Array.reserve self match_len
+    for _ in 0..match_len:
+      let src_idx = out.length - offset
+      let byte = out[src_idx]
+      out := self.push byte

@@ -1,0 +1,219 @@
+//! Binary-to-text and percent encodings: Hex, Base64 (RFC 4648 standard and
+//! URL-safe), and RFC 3986 URL percent-encoding.
+
+const HEX_LOWER: #[U8] = b"0123456789abcdef"
+const HEX_UPPER: #[U8] = b"0123456789ABCDEF"
+const B64_STD: #[U8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const B64_URL: #[U8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+func bytes_to_string_own (raw: own #[U8]): String =>
+  case String.from_bytes_own raw of
+    $Just s => s.copy
+    $Nothing => ""
+
+// ---------------------------------------------------------------------------
+// Hexadecimal (RFC 4648 Section 8)
+// ---------------------------------------------------------------------------
+
+func hex_encode_table (table: #[U8]) -> (input: &[U8]): String =>
+  let out: #[U8] = Array.with_capacity (input.length * 2)
+  for i in 0..input.length:
+    let b = input[i]
+    out := self.push table[(b >> 4u8).to_u32]
+    out := self.push table[(b & 0x0fu8).to_u32]
+  return bytes_to_string_own out
+
+pub func hex_encode (input: &[U8]): String => hex_encode_table HEX_LOWER input
+pub func hex_encode_upper (input: &[U8]): String => hex_encode_table HEX_UPPER input
+
+func hex_nibble (b: U8): U32 =>
+  if b >= '0' and b <= '9':
+    return (b - '0').to_u32
+  if b >= 'a' and b <= 'f':
+    return (b - 'a').to_u32 + 10u32
+  if b >= 'A' and b <= 'F':
+    return (b - 'A').to_u32 + 10u32
+  return 255u32
+
+pub func hex_decode_bytes (raw: &[U8]): Maybe #[U8] =>
+  if (raw.length & 1u32) != 0u32:
+    return $Nothing
+  let out: #[U8] = Array.with_capacity (raw.length >> 1)
+  let i: U32 = 0
+  for ever:
+    if i >= raw.length:
+      return $Just out
+    let hi = hex_nibble raw[i]
+    let lo = hex_nibble raw[i + 1]
+    if hi > 15 or lo > 15:
+      return $Nothing
+    out := self.push ((hi << 4) | lo).to_u8
+    i := self + 2
+
+pub func hex_decode (s: String): Maybe #[U8] => hex_decode_bytes s.as_bytes
+
+// ---------------------------------------------------------------------------
+// Base64 & Base64URL (RFC 4648 Sections 4 & 5)
+// ---------------------------------------------------------------------------
+
+func base64_encode_impl (table: #[U8]) -> (pad: Bool) -> (input: &[U8]): String =>
+  let n = input.length
+  let out: #[U8] = Array.with_capacity (((n + 2) / 3) * 4)
+  let i: U32 = 0
+  for ever:
+    if n - i < 3:
+      break
+    let triple = (input[i].to_u32 << 16) | (input[i + 1].to_u32 << 8) | input[i + 2].to_u32
+    out := self.push table[(triple >> 18) & 63]
+    out := self.push table[(triple >> 12) & 63]
+    out := self.push table[(triple >> 6) & 63]
+    out := self.push table[triple & 63]
+    i := self + 3
+  let rem = n - i
+  if rem == 1:
+    let b0 = input[i].to_u32
+    out := self.push table[(b0 >> 2) & 63]
+    out := self.push table[(b0 << 4) & 63]
+    if pad:
+      out := self.push '='
+      out := self.push '='
+  else:
+    if rem == 2:
+      let pair = (input[i].to_u32 << 8) | input[i + 1].to_u32
+      out := self.push table[(pair >> 10) & 63]
+      out := self.push table[(pair >> 4) & 63]
+      out := self.push table[(pair << 2) & 63]
+      if pad:
+        out := self.push '='
+  return bytes_to_string_own out
+
+pub func base64_encode (input: &[U8]): String => base64_encode_impl B64_STD true input
+pub func base64_encode_no_pad (input: &[U8]): String => base64_encode_impl B64_STD false input
+pub func base64url_encode (input: &[U8]): String => base64_encode_impl B64_URL false input
+pub func base64url_encode_padded (input: &[U8]): String => base64_encode_impl B64_URL true input
+
+func b64_val (url_safe: Bool) -> (b: U8): U32 =>
+  if b >= 'A' and b <= 'Z':
+    return (b - 'A').to_u32
+  if b >= 'a' and b <= 'z':
+    return (b - 'a').to_u32 + 26u32
+  if b >= '0' and b <= '9':
+    return (b - '0').to_u32 + 52u32
+  if url_safe:
+    if b == '-':
+      return 62u32
+    if b == '_':
+      return 63u32
+  else:
+    if b == '+':
+      return 62u32
+    if b == '/':
+      return 63u32
+  return 255u32
+
+func base64_decode_impl (url_safe: Bool) -> (raw: &[U8]): Maybe #[U8] =>
+  let n = raw.length
+  if n == 0:
+    return $Just #[]
+  // Strip up to 2 trailing '=' padding chars (validating total length if padded).
+  let pad: U32 = 0
+  if raw[n - 1] == '=':
+    pad := 1
+    if n >= 2 and raw[n - 2] == '=':
+      pad := 2
+  if pad > 0 and (n & 3u32) != 0u32:
+    return $Nothing
+  let end = n - pad
+  if (end & 3u32) == 1u32:
+    return $Nothing
+  let out: #[U8] = Array.with_capacity ((end * 3) >> 2)
+  let i: U32 = 0
+  for ever:
+    if end - i < 4:
+      break
+    let v0 = b64_val url_safe raw[i]
+    let v1 = b64_val url_safe raw[i + 1]
+    let v2 = b64_val url_safe raw[i + 2]
+    let v3 = b64_val url_safe raw[i + 3]
+    if (v0 | v1 | v2 | v3) > 63:
+      return $Nothing
+    let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3
+    out := self.push ((triple >> 16) & 0xff).to_u8
+    out := self.push ((triple >> 8) & 0xff).to_u8
+    out := self.push (triple & 0xff).to_u8
+    i := self + 4
+  let rem = end - i
+  if rem == 2:
+    let v0 = b64_val url_safe raw[i]
+    let v1 = b64_val url_safe raw[i + 1]
+    if (v0 | v1) > 63 or (v1 & 0x0f) != 0:
+      return $Nothing
+    out := self.push ((v0 << 2) | (v1 >> 4)).to_u8
+  else:
+    if rem == 3:
+      let v0 = b64_val url_safe raw[i]
+      let v1 = b64_val url_safe raw[i + 1]
+      let v2 = b64_val url_safe raw[i + 2]
+      if (v0 | v1 | v2) > 63 or (v2 & 0x03) != 0:
+        return $Nothing
+      let pair = (v0 << 12) | (v1 << 6) | v2
+      out := self.push ((pair >> 10) & 0xff).to_u8
+      out := self.push ((pair >> 2) & 0xff).to_u8
+  return $Just out
+
+pub func base64_decode_bytes (raw: &[U8]): Maybe #[U8] => base64_decode_impl false raw
+pub func base64_decode (s: String): Maybe #[U8] => base64_decode_impl false s.as_bytes
+pub func base64url_decode_bytes (raw: &[U8]): Maybe #[U8] => base64_decode_impl true raw
+pub func base64url_decode (s: String): Maybe #[U8] => base64_decode_impl true s.as_bytes
+
+// ---------------------------------------------------------------------------
+// RFC 3986 Percent-Encoding (URL encoding)
+// ---------------------------------------------------------------------------
+
+func is_unreserved (b: U8): Bool =>
+  (b >= 'A' and b <= 'Z')
+    or (b >= 'a' and b <= 'z')
+    or (b >= '0' and b <= '9')
+    or b == '-' or b == '.' or b == '_' or b == '~'
+
+pub func url_encode_bytes (input: &[U8]): String =>
+  let out: #[U8] = Array.with_capacity input.length
+  for i in 0..input.length:
+    let b = input[i]
+    if is_unreserved b:
+      out := self.push b
+    else:
+      out := self.push '%'
+      out := self.push HEX_UPPER[(b >> 4u8).to_u32]
+      out := self.push HEX_UPPER[(b & 0x0fu8).to_u32]
+  return bytes_to_string_own out
+
+pub func url_encode (s: String): String => url_encode_bytes s.as_bytes
+
+pub func url_decode_bytes (raw: &[U8]): Maybe #[U8] =>
+  let n = raw.length
+  let out: #[U8] = Array.with_capacity n
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return $Just out
+    let b = raw[i]
+    if b == '%':
+      if n - i < 3:
+        return $Nothing
+      let hi = hex_nibble raw[i + 1]
+      let lo = hex_nibble raw[i + 2]
+      if hi > 15 or lo > 15:
+        return $Nothing
+      out := self.push ((hi << 4) | lo).to_u8
+      i := self + 3
+    else:
+      out := self.push b
+      i := self + 1
+
+pub func url_decode (s: String): Maybe String =>
+  let $Just decoded = url_decode_bytes s.as_bytes else:
+    return $Nothing
+  return case String.from_bytes_own decoded of
+    $Just res => $Just res.copy
+    $Nothing => $Nothing

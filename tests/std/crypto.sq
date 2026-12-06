@@ -1,0 +1,61 @@
+import * as crypto from "std/crypto"
+import * as enc from "std/encoding"
+import * as test from "std/test"
+
+func crypto_checks (): Unit ! { test.Test } =>
+  // Constant-time equality
+  use test.holds "ct_eq equal" (crypto.constant_time_eq b"secret" b"secret")
+  use test.holds_not "ct_eq diff" (crypto.constant_time_eq b"secret" b"secrex")
+  use test.holds_not "ct_eq len" (crypto.constant_time_eq b"secret" b"sec")
+
+  // CRC-32 (IEEE 802.3 official vector)
+  use test.eq "crc32 123456789" 0xcbf4_3926u32 (crypto.crc32 b"123456789")
+  let c_inc = crypto.crc32_update (crypto.crc32 b"1234") b"56789"
+  use test.eq "crc32 incremental" 0xcbf4_3926u32 c_inc
+
+  // Adler-32 (RFC 1950 official vector)
+  use test.eq "adler32 Wikipedia" 0x11e6_0398u32 (crypto.adler32 b"Wikipedia")
+
+  // FNV-1a 64-bit official vectors
+  use test.eq "fnv1a empty" 0xcbf2_9ce4_8422_2325u64 (crypto.fnv1a_64 b"")
+  use test.eq "fnv1a foobar" 0x8594_4171_f739_67e8u64 (crypto.fnv1a_64 b"foobar")
+
+  // SHA-256 (FIPS 180-4 NIST test vectors)
+  use test.eq_string "sha256 empty"
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    (enc.hex_encode (crypto.sha256 b""))
+  use test.eq_string "sha256 abc"
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    (enc.hex_encode (crypto.sha256 b"abc"))
+  use test.eq_string "sha256 2-block"
+    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    (enc.hex_encode (crypto.sha256 b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+
+  // HMAC-SHA256 (RFC 4231 Test Case 2)
+  use test.eq_string "hmac_sha256 RFC4231 TC2"
+    "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    (enc.hex_encode (crypto.hmac_sha256 b"Jefe" b"what do ya want for nothing?"))
+
+  // BLAKE3 official test vectors (empty, "abc", and 2049-byte multi-chunk Merkle tree!)
+  use test.eq_string "blake3 empty"
+    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    (enc.hex_encode (crypto.blake3 b""))
+  use test.eq_string "blake3 abc"
+    "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    (enc.hex_encode (crypto.blake3 b"abc"))
+  // BLAKE3 multi-chunk Merkle tree vectors (`[i % 251 for i in 0..N]`)
+  let b3_2048: #[U8] = @array.generate 2048 (func i => (i % 251).to_u8)
+  use test.eq_string "blake3 2048 bytes (2 chunks)"
+    "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
+    (enc.hex_encode (crypto.blake3 (&b3_2048[..])))
+  let b3_2500: #[U8] = @array.generate 2500 (func i => (i % 251).to_u8)
+  use test.eq_string "blake3 2500 bytes (3 chunks)"
+    "95e809954ebdd862debeb347d5715c09e73d150cd0704d4bbd834993a730e2ff"
+    (enc.hex_encode (crypto.blake3 (&b3_2500[..])))
+  let b3_3073: #[U8] = @array.generate 3073 (func i => (i % 251).to_u8)
+  use test.eq_string "blake3 3073 bytes (4 chunks)"
+    "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"
+    (enc.hex_encode (crypto.blake3 (&b3_3073[..])))
+  return ()
+
+io test_crypto (): test.Report => test.run crypto_checks

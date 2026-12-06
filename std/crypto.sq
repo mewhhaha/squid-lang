@@ -1,0 +1,328 @@
+//! Pure-Squid checksums and cryptographic primitives:
+//! CRC-32 (IEEE), Adler-32, FNV-1a 64-bit, SHA-256 (FIPS 180-4),
+//! HMAC-SHA256 (RFC 2104), BLAKE3, and constant-time equality.
+
+import * as bytes from "./bytes"
+
+// ---------------------------------------------------------------------------
+// Constant-time byte comparison
+// ---------------------------------------------------------------------------
+
+/// Compare two byte slices in constant time (with respect to contents; returns
+/// `false` immediately only when lengths differ).
+pub func constant_time_eq (a: &[U8]) -> (b: &[U8]): Bool =>
+  if a.length != b.length:
+    return false
+  let diff: U32 = 0
+  for i in 0..a.length:
+    diff := self | (a[i].to_u32 ^ b[i].to_u32)
+  return diff == 0u32
+
+// ---------------------------------------------------------------------------
+// Checksums: CRC-32 (IEEE 802.3), Adler-32 (RFC 1950), FNV-1a 64-bit
+// ---------------------------------------------------------------------------
+
+/// Incrementally update an IEEE CRC-32 checksum (pass `0u32` as initial crc).
+pub func crc32_update (crc: U32) -> (input: &[U8]): U32 =>
+  let c = ~crc
+  for i in 0..input.length:
+    c := self ^ input[i].to_u32
+    for _ in 0..8:
+      let mask = 0u32 - (c & 1u32)
+      c := (self >> 1) ^ (0xedb8_8320u32 & mask)
+  return ~c
+
+/// Compute the IEEE 802.3 CRC-32 checksum of `input`.
+pub func crc32 (input: &[U8]): U32 => crc32_update 0u32 input
+
+/// Incrementally update an Adler-32 checksum (pass `1u32` as initial value).
+pub func adler32_update (state: U32) -> (input: &[U8]): U32 =>
+  let a = state & 0xffffu32
+  let b = (state >> 16) & 0xffffu32
+  for i in 0..input.length:
+    a := (self + input[i].to_u32) % 65521u32
+    b := (self + a) % 65521u32
+  return (b << 16) | a
+
+/// Compute the RFC 1950 Adler-32 checksum of `input`.
+pub func adler32 (input: &[U8]): U32 => adler32_update 1u32 input
+
+/// Compute the 64-bit FNV-1a non-cryptographic hash of `input`.
+pub func fnv1a_64 (input: &[U8]): U64 =>
+  let h = 0xcbf2_9ce4_8422_2325u64
+  for i in 0..input.length:
+    h := (self ^ input[i].to_u64) * 0x0000_0100_0000_01b3u64
+  return h
+
+// ---------------------------------------------------------------------------
+// SHA-256 (FIPS 180-4) & HMAC-SHA256 (RFC 2104)
+// ---------------------------------------------------------------------------
+
+const SHA256_K: #[U32] = #[
+  0x428a2f98u32, 0x71374491u32, 0xb5c0fbcfu32, 0xe9b5dba5u32,
+  0x3956c25bu32, 0x59f111f1u32, 0x923f82a4u32, 0xab1c5ed5u32,
+  0xd807aa98u32, 0x12835b01u32, 0x243185beu32, 0x550c7dc3u32,
+  0x72be5d74u32, 0x80deb1feu32, 0x9bdc06a7u32, 0xc19bf174u32,
+  0xe49b69c1u32, 0xefbe4786u32, 0x0fc19dc6u32, 0x240ca1ccu32,
+  0x2de92c6fu32, 0x4a7484aau32, 0x5cb0a9dcu32, 0x76f988dau32,
+  0x983e5152u32, 0xa831c66du32, 0xb00327c8u32, 0xbf597fc7u32,
+  0xc6e00bf3u32, 0xd5a79147u32, 0x06ca6351u32, 0x14292967u32,
+  0x27b70a85u32, 0x2e1b2138u32, 0x4d2c6dfcu32, 0x53380d13u32,
+  0x650a7354u32, 0x766a0abbu32, 0x81c2c92eu32, 0x92722c85u32,
+  0xa2bfe8a1u32, 0xa81a664bu32, 0xc24b8b70u32, 0xc76c51a3u32,
+  0xd192e819u32, 0xd6990624u32, 0xf40e3585u32, 0x106aa070u32,
+  0x19a4c116u32, 0x1e376c08u32, 0x2748774cu32, 0x34b0bcb5u32,
+  0x391c0cb3u32, 0x4ed8aa4au32, 0x5b9cca4fu32, 0x682e6ff3u32,
+  0x748f82eeu32, 0x78a5636fu32, 0x84c87814u32, 0x8cc70208u32,
+  0x90befffau32, 0xa4506cebu32, 0xbef9a3f7u32, 0xc67178f2u32,
+]
+
+@[inline]
+func rotr32 (x: U32) -> (k: U32): U32 => (x >> k) | (x << (32 - k))
+
+func sha256_compress (h: own #[U32]) -> (block: &[U8]) -> (offset: U32): #[U32] =>
+  let w: #[U32] = @array.fill 64 0u32
+  for i in 0..16:
+    let off = offset + (i << 2)
+    w[i] := (block[off].to_u32 << 24)
+      | (block[off + 1].to_u32 << 16)
+      | (block[off + 2].to_u32 << 8)
+      | block[off + 3].to_u32
+  for i in 16..64:
+    let wm15 = w[i - 15]
+    let wm2 = w[i - 2]
+    let s0 = rotr32 wm15 7 ^ rotr32 wm15 18 ^ (wm15 >> 3)
+    let s1 = rotr32 wm2 17 ^ rotr32 wm2 19 ^ (wm2 >> 10)
+    w[i] := w[i - 16] + s0 + w[i - 7] + s1
+  let a = h[0]
+  let b = h[1]
+  let c = h[2]
+  let d = h[3]
+  let e = h[4]
+  let f = h[5]
+  let g = h[6]
+  let hh = h[7]
+  for i in 0..64:
+    let s1 = rotr32 e 6 ^ rotr32 e 11 ^ rotr32 e 25
+    let ch = (e & f) ^ ((~e) & g)
+    let temp1 = hh + s1 + ch + SHA256_K[i] + w[i]
+    let s0 = rotr32 a 2 ^ rotr32 a 13 ^ rotr32 a 22
+    let maj = (a & b) ^ (a & c) ^ (b & c)
+    let temp2 = s0 + maj
+    hh := g
+    g := f
+    f := e
+    e := d + temp1
+    d := c
+    c := b
+    b := a
+    a := temp1 + temp2
+  h[0] := h[0] + a
+  h[1] := h[1] + b
+  h[2] := h[2] + c
+  h[3] := h[3] + d
+  h[4] := h[4] + e
+  h[5] := h[5] + f
+  h[6] := h[6] + g
+  h[7] := h[7] + hh
+  return h
+
+/// Compute the 32-byte SHA-256 digest of `input`.
+pub func sha256 (input: &[U8]): #[U8] =>
+  let h: #[U32] = #[
+    0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
+    0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32,
+  ]
+  let n = input.length
+  let full_blocks = n >> 6
+  for blk in 0..full_blocks:
+    h := sha256_compress self input (blk << 6)
+  let rem_start = full_blocks << 6
+  let rem = n - rem_start
+  let tail: #[U8] = @array.fill 128 0u8
+  for i in 0..rem:
+    tail[i] := input[rem_start + i]
+  tail[rem] := 0x80u8
+  let total_tail: U32 = if rem < 56 then 64 else 128
+  let bit_len = n.to_u64 << 3u64
+  for i in 0..8:
+    tail[total_tail - 8 + i] := ((bit_len >> ((7 - i) << 3).to_u64) & 0xffu64).to_u8
+  h := sha256_compress self (&tail[..]) 0
+  if total_tail == 128:
+    h := sha256_compress self (&tail[..]) 64
+  let out: #[U8] = Array.with_capacity 32
+  for i in 0..8:
+    out := bytes.append_u32_be h[i] self
+  return out
+
+/// Compute the 32-byte HMAC-SHA256 authentication tag for `message` under `key`.
+pub func hmac_sha256 (key: &[U8]) -> (message: &[U8]): #[U8] =>
+  let k_block: #[U8] = @array.fill 64 0u8
+  if key.length > 64:
+    let hashed = sha256 key
+    for i in 0..32:
+      k_block[i] := hashed[i]
+  else:
+    for i in 0..key.length:
+      k_block[i] := key[i]
+  let inner: #[U8] = Array.with_capacity (64 + message.length)
+  for i in 0..64:
+    inner := self.push (k_block[i] ^ 0x36u8)
+  inner := Array.extend_view self message
+  let inner_hash = sha256 (&inner[..])
+  let outer: #[U8] = Array.with_capacity 96
+  for i in 0..64:
+    outer := self.push (k_block[i] ^ 0x5cu8)
+  outer := Array.extend_view self (&inner_hash[..])
+  return sha256 (&outer[..])
+
+// ---------------------------------------------------------------------------
+// BLAKE3 (32-byte output, full Merkle tree for arbitrary-length inputs)
+// ---------------------------------------------------------------------------
+
+const B3_IV: #[U32] = #[
+  0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
+  0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32,
+]
+
+const B3_PERM: #[U32] = #[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+
+const B3_CHUNK_START: U32 = 1
+const B3_CHUNK_END: U32 = 2
+const B3_PARENT: U32 = 4
+const B3_ROOT: U32 = 8
+
+func b3_g (st: own #[U32]) -> (a: U32) -> (b: U32) -> (c: U32) -> (d: U32) -> (mx: U32) -> (my: U32): #[U32] =>
+  let va = st[a] + st[b] + mx
+  let vd = rotr32 (st[d] ^ va) 16
+  let vc = st[c] + vd
+  let vb = rotr32 (st[b] ^ vc) 12
+  va := self + vb + my
+  vd := rotr32 (self ^ va) 8
+  vc := self + vd
+  vb := rotr32 (self ^ vc) 7
+  st[a] := va
+  st[b] := vb
+  st[c] := vc
+  st[d] := vd
+  return st
+
+func b3_round (st: own #[U32]) -> (m: &[U32]): #[U32] =>
+  st := b3_g self 0 4 8 12 m[0] m[1]
+  st := b3_g self 1 5 9 13 m[2] m[3]
+  st := b3_g self 2 6 10 14 m[4] m[5]
+  st := b3_g self 3 7 11 15 m[6] m[7]
+  st := b3_g self 0 5 10 15 m[8] m[9]
+  st := b3_g self 1 6 11 12 m[10] m[11]
+  st := b3_g self 2 7 8 13 m[12] m[13]
+  st := b3_g self 3 4 9 14 m[14] m[15]
+  return st
+
+func b3_compress (cv: &[U32]) -> (m_in: &[U32]) -> (counter: U64) -> (block_len: U32) -> (flags: U32): #[U32] =>
+  let st: #[U32] = #[
+    cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+    B3_IV[0], B3_IV[1], B3_IV[2], B3_IV[3],
+    counter.to_u32, (counter >> 32u64).to_u32, block_len, flags,
+  ]
+  let m: #[U32] = Array.with_capacity 16
+  for i in 0..16:
+    m := self.push m_in[i]
+  for r in 0..7:
+    st := b3_round self (&m[..])
+    if r < 6:
+      let next_m: #[U32] = Array.with_capacity 16
+      for i in 0..16:
+        next_m := self.push m[B3_PERM[i]]
+      m := next_m
+  for i in 0..8:
+    st[i] := st[i] ^ st[i + 8]
+    st[i + 8] := st[i + 8] ^ cv[i]
+  return st
+
+func b3_words_from_slice (input: &[U8]) -> (start: U32) -> (len: U32): #[U32] =>
+  let block: #[U8] = @array.fill 64 0u8
+  for i in 0..len:
+    block[i] := input[start + i]
+  let words: #[U32] = Array.with_capacity 16
+  let bv = &block[..]
+  for i in 0..16:
+    words := self.push (bytes.read_u32_le_view (i << 2) bv)
+  return words
+
+func b3_first8 (st: &[U32]): #[U32] =>
+  #[st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]]
+
+func b3_parent_cv (left: &[U32]) -> (right: &[U32]) -> (is_root: Bool): #[U32] =>
+  let m: #[U32] = Array.with_capacity 16
+  for i in 0..8:
+    m := self.push left[i]
+  for i in 0..8:
+    m := self.push right[i]
+  let flags = if is_root then B3_PARENT | B3_ROOT else B3_PARENT
+  let st = b3_compress (&B3_IV[..]) (&m[..]) 0u64 64u32 flags
+  return b3_first8 (&st[..])
+
+func b3_chunk_cv (input: &[U8]) -> (start: U32) -> (chunk_len: U32) -> (chunk_idx: U64) -> (is_root: Bool): #[U32] =>
+  let cv: #[U32] = #[B3_IV[0], B3_IV[1], B3_IV[2], B3_IV[3], B3_IV[4], B3_IV[5], B3_IV[6], B3_IV[7]]
+  if chunk_len == 0:
+    let zero_m: #[U32] = @array.fill 16 0u32
+    let flags = B3_CHUNK_START | B3_CHUNK_END | (if is_root then B3_ROOT else 0u32)
+    let st = b3_compress (&cv[..]) (&zero_m[..]) chunk_idx 0u32 flags
+    return b3_first8 (&st[..])
+  let offset: U32 = 0
+  let blocks = (chunk_len + 63) >> 6
+  for b in 0..blocks:
+    let blen = min 64u32 (chunk_len - offset)
+    let m = b3_words_from_slice input (start + offset) blen
+    let flags = (if b == 0 then B3_CHUNK_START else 0u32)
+      | (if b + 1 == blocks then B3_CHUNK_END else 0u32)
+      | (if is_root and b + 1 == blocks then B3_ROOT else 0u32)
+    let st = b3_compress (&cv[..]) (&m[..]) chunk_idx blen flags
+    cv := b3_first8 (&st[..])
+    offset := self + blen
+  return cv
+
+/// Compute the 32-byte BLAKE3 cryptographic digest of `input`.
+pub func blake3 (input: &[U8]): #[U8] =>
+  let n = input.length
+  let root_cv: #[U32] = #[]
+  if n <= 1024:
+    root_cv := b3_chunk_cv input 0 n 0u64 true
+  else:
+    // Flat stack of up to 64 chaining values (8 U32 words each)
+    let stack: #[U32] = @array.fill 512 0u32
+    let depth: U32 = 0
+    let total_chunks = (n + 1023) >> 10
+    for c in 0..total_chunks:
+      let start = c << 10
+      let clen = min 1024u32 (n - start)
+      let cv = b3_chunk_cv input start clen c.to_u64 false
+      if c + 1 < total_chunks:
+        let total = c + 1
+        let cur = cv
+        for ever:
+          if (total & 1u32) != 0u32 or depth == 0:
+            break
+          depth := self - 1
+          let off = depth << 3
+          cur := b3_parent_cv (&stack[off..off + 8]) (&cur[..]) false
+          total := self >> 1
+        let dst = depth << 3
+        for k in 0..8:
+          stack[dst + k] := cur[k]
+        depth := self + 1
+      else:
+        // Final chunk: fold remaining stack entries into root
+        let cur = cv
+        for ever:
+          if depth == 0:
+            root_cv := cur
+            break
+          depth := self - 1
+          let off = depth << 3
+          let is_root = depth == 0
+          cur := b3_parent_cv (&stack[off..off + 8]) (&cur[..]) is_root
+  let out: #[U8] = Array.with_capacity 32
+  for i in 0..8:
+    out := bytes.append_u32_le root_cv[i] self
+  return out

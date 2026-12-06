@@ -1,0 +1,55 @@
+import * as dt from "std/datetime"
+import * as test from "std/test"
+
+func datetime_checks (): Unit ! { test.Test } =>
+  // Duration arithmetic & formatting
+  let d1 = dt.from_millis 1500i64
+  let d2 = dt.from_secs 2i64
+  let sum = d1.add d2
+  use test.eq "duration millis" 3500i64 sum.as_millis
+  use test.eq_string "duration format s" "3.5s" sum.to_string
+  use test.eq_string "duration format ms" "250ms" (dt.from_millis 250i64).to_string
+  use test.holds "duration ordering" (d1 < d2)
+
+  // Leap years & civil calendar validation
+  use test.holds "2000 leap" (dt.is_leap_year 2000i32)
+  use test.holds_not "1900 not leap" (dt.is_leap_year 1900i32)
+  use test.holds "2024 leap" (dt.is_leap_year 2024i32)
+  use test.is_some "2024-02-29 valid" (dt.date_new 2024i32 2u32 29u32)
+  use test.is_nothing "2023-02-29 invalid" (dt.date_new 2023i32 2u32 29u32)
+
+  // Unix epoch & Howard Hinnant round-trip across centuries (including negative pre-1970 dates)
+  let $Just epoch = dt.date_new 1970i32 1u32 1u32 else:
+    @panic "epoch"
+  use test.eq "epoch unix days" 0i64 epoch.to_unix_days
+  use test.eq "epoch weekday Thu (4)" 4u32 epoch.weekday_iso
+  use test.eq_string "epoch weekday name" "Thu" epoch.weekday_name
+
+  let $Just y2k = dt.date_new 2000i32 2u32 29u32 else:
+    @panic "y2k"
+  use test.eq "2000-02-29 roundtrip" y2k (dt.date_from_unix_days y2k.to_unix_days)
+  use test.eq "2000-02-29 day_of_year" 60u32 y2k.day_of_year
+  use test.eq_string "2000-02-29 iso" "2000-02-29" y2k.format_iso
+  use test.eq "parse_date_iso" ($Just y2k) (dt.parse_date_iso "2000-02-29")
+
+  let $Just moon = dt.date_new 1969i32 7u32 20u32 else:
+    @panic "moon"
+  use test.eq "pre-1970 roundtrip" moon (dt.date_from_unix_days moon.to_unix_days)
+  use test.eq_string "moon landing Sunday" "Sun" moon.weekday_name
+
+  // DateTime unix secs/nanos & RFC 3339 parse/format with timezone offsets
+  let $Just parsed_z = dt.parse_rfc3339 "2026-04-12T15:30:45.125Z" else:
+    @panic "parse rfc3339 Z"
+  use test.eq_string "format_rfc3339 roundtrip" "2026-04-12T15:30:45.125Z" parsed_z.format_rfc3339
+
+  let $Just parsed_tz = dt.parse_rfc3339 "2026-04-12T17:30:45.125+02:00" else:
+    @panic "parse rfc3339 offset"
+  use test.holds "RFC3339 +02:00 normalizes to UTC" (parsed_z == parsed_tz)
+
+  let later = parsed_z.add_duration (dt.from_hours 2i64)
+  use test.eq "DateTime.diff" 7200i64 (later.diff parsed_z).as_secs
+  use test.eq "unix_nanos roundtrip" parsed_z (dt.from_unix_nanos parsed_z.to_unix_nanos)
+  use test.is_nothing "reject invalid rfc3339" (dt.parse_rfc3339 "2026-13-01T00:00:00Z")
+  return ()
+
+io test_datetime (): test.Report => test.run datetime_checks

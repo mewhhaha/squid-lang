@@ -1,0 +1,164 @@
+//! RFC 4180 CSV / TSV parser and serializer with quoted fields, escaped quotes,
+//! CRLF/LF line handling, and header-keyed record extraction.
+
+import * as map from "./map"
+
+func parse_quoted_field (raw: &[U8]) -> (start: U32): Result [(String, U32), Text] =>
+  let n = raw.length
+  let i = start + 1
+  let field_bytes: #[U8] = #[]
+  for ever:
+    if i >= n:
+      return $Err "unterminated quoted CSV field"
+    let b = raw[i]
+    if b == '"':
+      if i + 1 < n and raw[i + 1] == '"':
+        field_bytes := @storage.push self '"'
+        i := self + 2
+      else:
+        i := self + 1
+        let s = case String.from_bytes field_bytes of
+          $Just str => str.copy
+          $Nothing => ""
+        return $Ok (s, i)
+    else:
+      field_bytes := @storage.push self b
+      i := self + 1
+
+/// Parse RFC 4180 delimiter-separated records using delimiter byte `delim` (e.g. `','` or `'\t'`).
+pub func parse_with (delim: U8) -> (input: String): Result [#[#[String]], Text] =>
+  let raw = input.as_bytes
+  let n = raw.length
+  if n == 0:
+    return $Ok #[]
+  let rows: #[#[String]] = #[]
+  let i: U32 = 0
+  for ever:
+    if i >= n:
+      return $Ok rows
+    let row: #[String] = #[]
+    for ever:
+      if i < n and raw[i] == '"':
+        let $Ok (s, next_i) = parse_quoted_field raw i else:
+          return $Err "unterminated quoted CSV field"
+        i := next_i
+        row := @storage.push self s
+        if i >= n:
+          break
+        let next_b = raw[i]
+        if next_b == delim:
+          i := self + 1
+        else:
+          if next_b == '\r':
+            i := self + 1
+            if i < n and raw[i] == '\n':
+              i := self + 1
+            break
+          else:
+            if next_b == '\n':
+              i := self + 1
+              break
+            return $Err "unexpected character after closing CSV quote"
+      else:
+        // Unquoted field
+        let start = i
+        for ever:
+          if i >= n:
+            break
+          let b = raw[i]
+          if b == delim or b == '\n' or b == '\r':
+            break
+          if b == '"':
+            return $Err "unexpected quote inside unquoted CSV field"
+          i := self + 1
+        let s = case String.from_bytes_view (raw.slice_clamped start i) of
+          $Just str => str.copy
+          $Nothing => ""
+        row := @storage.push self s
+        if i >= n:
+          break
+        let next_b = raw[i]
+        if next_b == delim:
+          i := self + 1
+        else:
+          if next_b == '\r':
+            i := self + 1
+            if i < n and raw[i] == '\n':
+              i := self + 1
+            break
+          else:
+            i := self + 1
+            break
+    rows := @storage.push self row
+
+/// Parse comma-separated RFC 4180 CSV text into rows of fields.
+pub func parse (input: String): Result [#[#[String]], Text] => parse_with ',' input
+
+/// Parse tab-separated TSV text into rows of fields.
+pub func parse_tsv (input: String): Result [#[#[String]], Text] => parse_with '\t' input
+
+/// Parse CSV with a header row into an array of `Map [String, String]` records.
+pub func parse_headers (input: String): Result [#[map.Map [String, String]], Text] =>
+  let $Ok rows = parse input else:
+    return $Err "invalid CSV input"
+  if rows.length == 0:
+    return $Ok #[]
+  let headers = rows[0]
+  let out: #[map.Map [String, String]] = Array.with_capacity (rows.length - 1)
+  for r in 1..rows.length:
+    let rec: map.Map [String, String] = map.with_capacity headers.length
+    let row = rows[r]
+    for c in 0..headers.length:
+      let val = if c < row.length then row[c].copy else ""
+      rec := self.insert headers[c].copy val
+    out := @storage.push self rec
+  return $Ok out
+
+func append_csv_field (delim: U8) -> (field: String) -> (out: own #[U8]): #[U8] =>
+  let raw = field.as_bytes
+  let needs_quote = false
+  for i in 0..raw.length:
+    let b = raw[i]
+    if b == delim or b == '"' or b == '\n' or b == '\r':
+      needs_quote := true
+      break
+  if not needs_quote:
+    return Array.extend_view out raw
+  out := self.push '"'
+  for i in 0..raw.length:
+    let b = raw[i]
+    if b == '"':
+      out := self.push '"'
+    out := self.push b
+  return out.push '"'
+
+/// Serialize a single row of fields using delimiter byte `delim`.
+pub func write_row_with (delim: U8) -> (row: &[String]): String =>
+  let out: #[U8] = Array.with_capacity 64
+  for c in 0..row.length:
+    if c > 0:
+      out := self.push delim
+    out := append_csv_field delim row[c] self
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func write_row (row: &[String]): String => write_row_with ',' row
+
+/// Serialize rows into RFC 4180 CSV text with delimiter `delim` and `\n` line endings.
+pub func write_with (delim: U8) -> (rows: &[#[String]]): String =>
+  let out: #[U8] = Array.with_capacity 128
+  for r in 0..rows.length:
+    if r > 0:
+      out := self.push '\n'
+    let row = rows[r]
+    for c in 0..row.length:
+      if c > 0:
+        out := self.push delim
+      out := append_csv_field delim row[c] self
+  return case String.from_bytes_own out of
+    $Just s => s.copy
+    $Nothing => ""
+
+pub func write (rows: &[#[String]]): String => write_with ',' rows
+pub func write_tsv (rows: &[#[String]]): String => write_with '\t' rows

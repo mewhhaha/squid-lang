@@ -1,0 +1,40 @@
+import * as args from "std/args"
+import * as test from "std/test"
+
+func args_checks (): Unit ! { test.Test } =>
+  let spec = args.spec "squidc" "Squid compiler CLI"
+  spec := self.flag "verbose" ($Just (Char.from 'v')) "Enable verbose logs"
+  spec := self.flag "quiet" ($Just (Char.from 'q')) "Silence output"
+  spec := self.option "output" ($Just (Char.from 'o')) "Output file path"
+  spec := self.option_default "jobs" ($Just (Char.from 'j')) "4" "Worker thread count"
+  spec := self.option "include" ($Just (Char.from 'I')) "Include search directory"
+
+  let argv = #["-vq", "--output=out.wasm", "-j", "8", "-Isrc", "--include", "std", "main.sq", "--", "--not-a-flag"]
+  let $Ok parsed = spec.parse argv else:
+    @panic "expected valid args"
+  use test.holds "verbose flag" (parsed.has_flag "verbose")
+  use test.holds "quiet flag (bundled)" (parsed.has_flag "quiet")
+  use test.eq "output opt" ($Just "out.wasm") (parsed.get_str "output")
+  use test.eq "jobs u32" ($Just 8u32) (parsed.get_u32 "jobs")
+  use test.eq "repeated include" #["src", "std"] (parsed.get_all "include")
+  use test.eq "positionals incl after --" #["main.sq", "--not-a-flag"] parsed.positionals
+
+  // Default option kicks in when omitted
+  let $Ok def_parsed = spec.parse #[] else:
+    @panic "expected empty args ok"
+  use test.holds_not "verbose default false" (def_parsed.has_flag "verbose")
+  use test.eq "jobs default 4" ($Just 4u32) (def_parsed.get_u32 "jobs")
+
+  // Error diagnostics
+  use test.is_err "unknown long option" (spec.parse #["--bogus"])
+  use test.is_err "unknown short option" (spec.parse #["-z"])
+  use test.is_err "missing option value" (spec.parse #["--output"])
+  use test.is_err "value passed to flag" (spec.parse #["--verbose=1"])
+
+  // Help generation
+  let help = spec.help_text
+  use test.contains_string "help contains usage" "Usage: squidc" help
+  use test.contains_string "help contains default" "[default: 4]" help
+  return ()
+
+io test_args (): test.Report => test.run args_checks
