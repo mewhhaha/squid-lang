@@ -1389,6 +1389,28 @@ fn find_receive_bar_indices(tokens: &[Token]) -> Vec<bool> {
     is_recv
 }
 
+/// Returns true when `[` at `open_idx` (adjacent to `return` / `for` / `break` / `continue`)
+/// is an attached control-flow label or target such as `return[do]`, `for[outer] i in xs:`,
+/// `break[outer]`, or `continue[outer]` — rather than a collection destructuring pattern like
+/// `for[x, y] in rows:` or `for[x] in rows:`.
+fn is_attached_control_flow_label(tokens: &[Token], open_idx: usize, kw: &str) -> bool {
+    let mut i = open_idx + 1;
+    if i >= tokens.len() || tokens[i].kind != TokKind::Ident {
+        return false;
+    }
+    i += 1;
+    while i + 1 < tokens.len() && tokens[i].text == "." && tokens[i + 1].kind == TokKind::Ident {
+        i += 2;
+    }
+    if i >= tokens.len() || tokens[i].text != "]" {
+        return false;
+    }
+    if kw == "for" && tokens.get(i + 1).is_some_and(|t| t.text == "in") {
+        return false;
+    }
+    true
+}
+
 fn format_tokens_spacing(tokens: &[Token]) -> String {
     let recv_bars = find_receive_bar_indices(tokens);
     let mut line_out = String::new();
@@ -1464,7 +1486,7 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                 false
             } else if pval == "!" && val == "{" && adjacent {
                 false
-            } else if pval == "-" && adjacent && is_unary_context(prev_prev) {
+            } else if matches!(pval, "-" | "~") && adjacent && is_unary_context(prev_prev) {
                 false
             } else if pval == "&"
                 && adjacent
@@ -1475,7 +1497,11 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
             } else if matches!(val, ".." | "..=") || matches!(pval, ".." | "..=") {
                 // Canonical tight range syntax: `0..n`, `0..=255`, `'a'..='z'`, `-10..=-1`.
                 false
-            } else if pval == "return" && val == "[" && adjacent {
+            } else if matches!(pval, "return" | "for" | "break" | "continue")
+                && val == "["
+                && adjacent
+                && is_attached_control_flow_label(tokens, idx, pval)
+            {
                 false
             } else if matches!(val, "(" | "[") {
                 !adjacent
@@ -3152,8 +3178,40 @@ func prec (a: U32) -> (b: U32) -> (c: U32) -> (p: Bool) -> (q: Bool) -> (r: Bool
 
     #[test]
     fn keeps_named_return_target_attached() {
-        let src = "func f (x: U32): U32 =>\n  return[f]    @copy x\n";
-        let expected = "func f (x: U32): U32 =>\n  return[f] @copy x\n";
+        let src = "\
+func f (x: U32) -> (xs: #[U32]) -> (pairs: #[#[U32]]): U32 =>
+  for[outer] i in xs:
+    for[inner] 0..i:
+      continue[outer]
+  for[ev] ever:
+    break[ev]
+  for[labeled_pat] [a, b] in pairs:
+    let _ = a + b
+  for[single] in pairs:
+    let _ = single
+  for [a, b] in pairs:
+    let _ = a + b
+  let _ = do:
+    return[do]   $Nothing
+  return[f]    @copy x
+";
+        let expected = "\
+func f (x: U32) -> (xs: #[U32]) -> (pairs: #[#[U32]]): U32 =>
+  for[outer] i in xs:
+    for[inner] 0..i:
+      continue[outer]
+  for[ev] ever:
+    break[ev]
+  for[labeled_pat] [a, b] in pairs:
+    let _ = a + b
+  for [single] in pairs:
+    let _ = single
+  for [a, b] in pairs:
+    let _ = a + b
+  let _ = do:
+    return[do] $Nothing
+  return[f] @copy x
+";
         assert_eq!(format_source(src), expected);
         assert_eq!(format_source(expected), expected);
     }
