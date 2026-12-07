@@ -126,8 +126,8 @@ fn saveList(self_: Store&, values: const Id[:]) -> List, Error {
     return List { start, values.len as u32 , ..}, squid_error::Error.none;
 }
 fn tick(self_: Store&) { if self_.mutation_epoch != 0xffffffffffffffff { self_.mutation_epoch += 1; } }
-fn invalidateClosedGraphs(self_: Store&) { if self_.closed_generation != 0xffff { self_.closed_generation += 1; } }
-fn synchronizeClosedGraphs(self_: Store&) {
+inline fn invalidateClosedGraphs(self_: Store&) { if self_.closed_generation != 0xffff { self_.closed_generation += 1; } }
+inline fn synchronizeClosedGraphs(self_: Store&) {
     if self_.closed_effect_physical_epoch == self_.effects.physical_epoch { return; }
     invalidateClosedGraphs(self_); self_.closed_effect_physical_epoch = self_.effects.physical_epoch;
 }
@@ -302,31 +302,64 @@ fn closedRowHeight(self_: Store&, id: squid_check_effects::Id) -> u8 {
     saveClosedRow(self_, id, height, has_arguments);
     if height == 255 { return 0; } return height + 1;
 }
+inline fn childClosedHeight(nodes: const Node[:], active: bool, gen: u16, id: Id) -> u8 {
+    if !active { return 0; }
+    if id <= never {
+        if id == absent { return 0; }
+        return 1;
+    }
+    let n .= nodes[id];
+    if n.closed_generation != gen { return 0; }
+    return n.closed_height;
+}
 fn closedNodeHeight(self_: Store&, value: Node) -> u8 {
-    var height: u8 = 0;
     match value.tag {
-        absent, variable, forall, existential, bound, rigid => { return 0; },
+        absent, variable, forall, existential, bound, rigid, projection => { return 0; },
+        _ => {},
+    }
+    var height: u8 = 0;
+    let gen = self_.closed_generation;
+    let epoch = self_.effects.physical_epoch;
+    let active = self_.use_closed_graphs && gen != 0xffff && epoch != 0xffffffffffffffff && self_.closed_effect_physical_epoch == epoch;
+    let nodes = self_.nodes.items;
+    match value.tag {
         function, provider => {
-            let row_height = if value.c == 0 { 1 as u8 } else { closedRowHeight(self_, value.c) }; if row_height == 0 { return 0; }
-            height = closedHeight(self_, value.a); if height == 0 { return 0; } height = max(height, row_height);
-            if value.tag == Tag.function { let result = closedHeight(self_, value.b); if result == 0 { return 0; } height = max(height, result); }
+            var row_height: u8 = 1;
+            if value.c != 0 {
+                let r .= self_.effects.rows.items[value.c];
+                if r.tail != squid_check_effects::Tail.closed { return 0; }
+                if r.labels.len != 0 {
+                    row_height = closedRowHeight(self_, value.c);
+                    if row_height == 0 { return 0; }
+                }
+            }
+            height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; } height = max(height, row_height);
+            if value.tag == Tag.function { let result = childClosedHeight(nodes, active, gen, value.b); if result == 0 { return 0; } height = max(height, result); }
         },
         usage, scoped, array, list, cursor, resolver => {
             if (value.tag == Tag.scoped && value.b == 0) || (value.tag == Tag.usage && value.c != 0) { return 0; }
-            height = closedHeight(self_, value.a); if height == 0 { return 0; }
+            height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; }
         },
         state_provider => {
-            for child in [value.a, value.b, value.c] { let child_height = closedHeight(self_, child); if child_height == 0 { return 0; } height = max(height, child_height); }
+            let h0 = childClosedHeight(nodes, active, gen, value.a); if h0 == 0 { return 0; }
+            let h1 = childClosedHeight(nodes, active, gen, value.b); if h1 == 0 { return 0; }
+            let h2 = childClosedHeight(nodes, active, gen, value.c); if h2 == 0 { return 0; }
+            height = max(max(h0, h1), h2);
         },
         product => {
-            for child in list(self_, List { value.a, value.b , ..}) { let child_height = closedHeight(self_, child); if child_height == 0 { return 0; } height = max(height, child_height); }
+            let extra = self_.extra.items;
+            for child in extra[value.a..value.a + value.b] { let child_height = childClosedHeight(nodes, active, gen, child); if child_height == 0 { return 0; } height = max(height, child_height); }
         },
         record => {
-            for index in value.b { let child_height = closedHeight(self_, recordField(self_, value, index).ty); if child_height == 0 { return 0; } height = max(height, child_height); }
+            let extra = self_.extra.items;
+            let base = value.a as i64;
+            for index in 0..(value.b as i64) { let child_height = childClosedHeight(nodes, active, gen, extra[base + index * 2 + 1]); if child_height == 0 { return 0; } height = max(height, child_height); }
         },
-        projection => { return 0; },
         nominal, instance_selection => {
-            for child in nominalArguments(self_, value) { let child_height = closedHeight(self_, child); if child_height == 0 { return 0; } height = max(height, child_height); }
+            let extra = self_.extra.items;
+            let base = value.c as i64;
+            let count = extra[base] as i64;
+            for child in extra[base + 1..base + 1 + count] { let child_height = childClosedHeight(nodes, active, gen, child); if child_height == 0 { return 0; } height = max(height, child_height); }
         },
         _ => {},
     }

@@ -2202,19 +2202,123 @@ fn squid_support_pooled_buffer::deinit(self_:squid_check_check::TypeEnvironment&
 fn squid_support_pooled_buffer::deinit(self_:squid_check_check::RowEnvironment&) {squid_support_pooled_buffer::deinit(self_,squid_check_check::row_environment_values);}
 struct OrderEntry {index:u32,path:squid_support::Option<const u8[:]>   = squid_support::none<const u8[:]>()}
 struct ImplementationOrderContext {engine:Engine&}
-fn byteOrder(left:const u8[:],right:const u8[:])->i32 {for index in 0..min(left.len,right.len) {if left[index]<right[index] {return -1;}if left[index]>right[index] {return 1;}}if left.len<right.len {return -1;}if left.len>right.len {return 1;}return 0;}
-fn lessThan(self_:ImplementationOrderContext,a:i64,b:i64)->bool {let left=self_.engine.order_entries[a];let right=self_.engine.order_entries[b];let err=self_.engine.types.chargeProjection();if err!=squid_error::Error.none {return left.index<right.index;}let first=self_.engine.implementations[left.index];let second=self_.engine.implementations[right.index];if left.path.present && right.path.present {let order=byteOrder(left.path.value,right.path.value);if order!=0 {return order<0;}}if first.identity.unit!=second.identity.unit {return first.identity.unit<second.identity.unit;}if first.origin_span.present && second.origin_span.present {if first.origin_span.value.start!=second.origin_span.value.start {return first.origin_span.value.start<second.origin_span.value.start;}}return byteOrder(self_.engine.pool.get(first.name),self_.engine.pool.get(second.name))<0;}
+inline fn byteOrder(left:const u8[:],right:const u8[:])->i32 {for index in 0..min(left.len,right.len) {if left[index]<right[index] {return -1;}if left[index]>right[index] {return 1;}}if left.len<right.len {return -1;}if left.len>right.len {return 1;}return 0;}
+fn lessThan(self_:ImplementationOrderContext,a:i64,b:i64)->bool {
+    let left=self_.engine.order_entries[a];
+    let right=self_.engine.order_entries[b];
+    let err=self_.engine.types.chargeProjection();
+    if err!=squid_error::Error.none {return left.index<right.index;}
+    let first .= self_.engine.implementations[left.index];
+    let second .= self_.engine.implementations[right.index];
+    if first.identity.unit!=second.identity.unit {
+        if left.path.present && right.path.present {
+            let order=byteOrder(left.path.value,right.path.value);
+            if order!=0 {return order<0;}
+        }
+        return first.identity.unit<second.identity.unit;
+    }
+    if first.origin_span.present && second.origin_span.present {
+        if first.origin_span.value.start!=second.origin_span.value.start {return first.origin_span.value.start<second.origin_span.value.start;}
+    }
+    return byteOrder(self_.engine.pool.get(first.name),self_.engine.pool.get(second.name))<0;
+}
 fn swap(self_:ImplementationOrderContext,a:i64,b:i64) {let value=self_.engine.order_entries[a];self_.engine.order_entries[a]=self_.engine.order_entries[b];self_.engine.order_entries[b]=value;}
-fn implementationOrder(self_:Engine&)->squid_error::Error {self_.order_entries.clear();for index in 0..self_.implementations.len {self_.order_entries.push(OrderEntry{index:index as u32, ..});}for &entry in self_.order_entries {let allowed,err=self_.associatedStep(0);if err!=squid_error::Error.none || !allowed {return err;}let path,err=self_.purity_origins.name(self_.implementations[entry.index].identity.unit,self_.unit);if err==squid_error::Error.out_of_memory {return err;}if err==squid_error::Error.none {entry.path=squid_support::some<const u8[:]>(path);}}
+fn implementationOrder(self_:Engine&)->squid_error::Error {
+    self_.order_entries.clear();
+    for index in 0..self_.implementations.len {self_.order_entries.push(OrderEntry{index:index as u32, ..});}
+    var have_last=false;
+    var last_unit:u32=0;
+    var last_path=squid_support::none<const u8[:]>();
+    for &entry in self_.order_entries {
+        let allowed,err=self_.associatedStep(0);
+        if err!=squid_error::Error.none || !allowed {return err;}
+        let unit=self_.implementations[entry.index].identity.unit;
+        if have_last && unit==last_unit {
+            entry.path=last_path;
+        } else {
+            let path,err=self_.purity_origins.name(unit,self_.unit);
+            if err==squid_error::Error.out_of_memory {return err;}
+            if err==squid_error::Error.none {last_path=squid_support::some<const u8[:]>(path);}
+            else {last_path=squid_support::none<const u8[:]>();}
+            last_unit=unit;
+            have_last=true;
+            entry.path=last_path;
+        }
+    }
     let old_projection_exhausted:bool=self_.types.projection_exhausted;
     self_.types.projection_exhausted=false;
     let context=makeImplementationOrderContext(self_);
     squid_check_source_sort::sortContext(0,self_.order_entries.len,context);
     let sort_exhausted:bool=self_.types.projection_exhausted;
     self_.types.projection_exhausted=old_projection_exhausted || sort_exhausted;
-    if sort_exhausted {return self_.diagnostic(Code.associated_limit,0);}for entry in self_.order_entries {self_.implementation_order.push(entry.index);}return squid_error::Error.none;
+    if sort_exhausted {return self_.diagnostic(Code.associated_limit,0);}
+    for entry in self_.order_entries {self_.implementation_order.push(entry.index);}
+    return squid_error::Error.none;
 }
-fn implementationCoherence(self_:Engine&)->squid_error::Error {let err=self_.implementationOrder();if err!=squid_error::Error.none {return err;}for later_index,ordinal in self_.implementation_order {let later=self_.implementations[later_index];for earlier_index in self_.implementation_order[..ordinal] {let earlier=self_.implementations[earlier_index];if later.contract!=earlier.contract || later.head.len!=earlier.head.len {continue;}if earlier.identity.unit!=self_.unit && later.identity.unit==earlier.identity.unit {continue;}if later.private && earlier.private && later.identity.unit!=earlier.identity.unit {continue;}let overlap,err=squid_check_trait_patterns::overlap(self_.types,earlier,later);if err!=squid_error::Error.none {return err;}if !overlap {continue;}var origin=later.declaration;if later.identity.unit!=self_.unit {origin=0;}let err=self_.diagnostic(Code.overlapping_implementation,origin);if err!=squid_error::Error.none {return err;}if later.identity.unit!=self_.unit {let issue .= self_.diagnostics[self_.diagnostics.len-1];issue.origin_unit=later.identity.unit;if self_.purity_origins.has_source_available && self_.purity_origins.sourceAvailable(later.identity.unit) && later.origin_span.present {issue.span=later.origin_span.value;}}return squid_error::Error.none;}}return squid_error::Error.none;}
+fn checkImplementationOverlap(self_:Engine&,earlier:const Implementation&,later:const Implementation&)->bool,squid_error::Error {
+    if later.contract!=earlier.contract || later.head.len!=earlier.head.len {return false,squid_error::Error.none;}
+    if earlier.identity.unit!=self_.unit && later.identity.unit==earlier.identity.unit {return false,squid_error::Error.none;}
+    if later.private && earlier.private && later.identity.unit!=earlier.identity.unit {return false,squid_error::Error.none;}
+    let overlap,err=squid_check_trait_patterns::overlap(self_.types,earlier,later);
+    if err!=squid_error::Error.none {return false,err;}
+    if !overlap {return false,squid_error::Error.none;}
+    var origin=later.declaration;
+    if later.identity.unit!=self_.unit {origin=0;}
+    let derr=self_.diagnostic(Code.overlapping_implementation,origin);
+    if derr!=squid_error::Error.none {return false,derr;}
+    if later.identity.unit!=self_.unit {
+        let issue .= self_.diagnostics[self_.diagnostics.len-1];
+        issue.origin_unit=later.identity.unit;
+        if self_.purity_origins.has_source_available && self_.purity_origins.sourceAvailable(later.identity.unit) && later.origin_span.present {issue.span=later.origin_span.value;}
+    }
+    return true,squid_error::Error.none;
+}
+fn implementationCoherenceBuckets(self_:Engine&,heads:u32[:],tails:u32[:],next:u32[:])->squid_error::Error {
+    let order=self_.implementation_order;
+    for later_index,ordinal in order {
+        let later .= self_.implementations[later_index];
+        let cid .= self_.catalogs.contract_identities.get(later.contract);
+        if cid && (cid as i64)<heads.len {
+            let bucket=cid as i64;
+            var cur=heads[bucket];
+            while cur!=0 {
+                let earlier_ord=(cur-1) as i64;
+                cur=next[earlier_ord];
+                let earlier .= self_.implementations[order[earlier_ord]];
+                let found,err=checkImplementationOverlap(self_,earlier,later);
+                if err!=squid_error::Error.none {return err;}
+                if found {return squid_error::Error.none;}
+            }
+            let link=(ordinal+1) as u32;
+            if heads[bucket]==0 {heads[bucket]=link;}
+            else {next[(tails[bucket]-1) as i64]=link;}
+            tails[bucket]=link;
+        } else {
+            for earlier_index in order[..ordinal] {
+                let earlier .= self_.implementations[earlier_index];
+                let found,err=checkImplementationOverlap(self_,earlier,later);
+                if err!=squid_error::Error.none {return err;}
+                if found {return squid_error::Error.none;}
+            }
+        }
+    }
+    return squid_error::Error.none;
+}
+fn implementationCoherence(self_:Engine&)->squid_error::Error {
+    let err=self_.implementationOrder();
+    if err!=squid_error::Error.none {return err;}
+    let count=self_.implementation_order.len;
+    if count<=1 {return squid_error::Error.none;}
+    let contract_count=self_.contracts.len;
+    let heads=equation_type_ids.alloc_slice(contract_count);
+    let tails=equation_type_ids.alloc_slice(contract_count);
+    let next=equation_type_ids.alloc_slice(count);
+    let cerr=implementationCoherenceBuckets(self_,heads,tails,next);
+    equation_type_ids.free_slice(next);
+    equation_type_ids.free_slice(tails);
+    equation_type_ids.free_slice(heads);
+    return cerr;
+}
 fn implementationIndexForMember(self_:const Engine&,member:u32)->squid_support::Option<u32> {for declaration,index in self_.implementations {if member>=declaration.members.start && member-declaration.members.start<declaration.members.len {return squid_support::some(index as u32);}}return squid_support::none<u32>();}
 fn implementationMemberIndex(self_:const Engine&,declaration:Implementation,name:u32)->squid_support::Option<u32> {for ordinal in declaration.members.start..declaration.members.start+declaration.members.len {if self_.implementation_members[ordinal].name==name {return squid_support::some(ordinal as u32);}}return squid_support::none<u32>();}
 fn activeImplementation(self_:const Engine&)->squid_support::Option<u32> {if self_.checking_implementation.present {return self_.checking_implementation;}let scalar_lookup_32 .= self_.implementation_bindings.get(self_.current);if scalar_lookup_32 {let value:u32=scalar_lookup_32;return squid_support::some(value);}return squid_support::none<u32>();}
@@ -11356,7 +11460,7 @@ recursive fn solveFields(self_:Engine&)->squid_error::Error {return self_.solveF
 recursive fn solveFieldsFrom(self_:Engine&,start:i64)->squid_error::Error {var progress=true;while progress {progress=false;var cursor=start;loop {if self_.selected_globals.len!=0 {return squid_error::Error.none;}let err=self_.syncPendingQueue();if err!=squid_error::Error.none {return err;}let selected=self_.pending_queue.take(cursor);if !selected.present {break;}let index=selected.value;cursor=index+1;let pending=self_.pending[index];if pending.solved {self_.pending_queue.complete(index);continue;}if pending.suspended {self_.pending_queue.requeue(index);continue;}if pending.wait_target!=0 {let state .= self_.global_states.get(pending.wait_target);assert(state);if state.state!=State.complete {self_.pending_queue.requeue(index);continue;}self_.pending[index].wait_target=0;}let made,err=self_.attemptPending(index,pending);if err!=squid_error::Error.none {return err;}progress=progress || made;let err=self_.syncPendingQueue();if err!=squid_error::Error.none {return err;}if index>=self_.pending.len {continue;}let after=self_.pending[index];if after.solved {self_.pending_queue.complete(index);}else if after.value.kind==squid_check_types::ObligationKind.effect_operation && !after.suspended {let err=self_.pending_queue.watch(self_.types,index,[after.value.other,after.value.signature],false,false);if err!=squid_error::Error.none {return err;}}else if after.value.kind==squid_check_types::ObligationKind.callee_use && !after.suspended && self_.calleeSettled(after.value.identity.decl) {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty],false,false);if err!=squid_error::Error.none {return err;}}else if after.value.kind==squid_check_types::ObligationKind.dispatch && !after.suspended && (self_.pendingLiteralKind(after.value.ty)!=0 || self_.pendingLiteralKind(after.value.other)!=0) {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty,after.value.other,after.value.result],false,false);if err!=squid_error::Error.none {return err;}}else {let input,err=self_.pendingSelectionInput(after);if err!=squid_error::Error.none {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if err!=squid_error::Error.none {return err;}}else {self_.pending_queue.requeue(index);}}}}return squid_error::Error.none;}
 fn pendingSelectionInput(self_:Engine&,pending:PendingObligation)->squid_support::Option<u32>,squid_error::Error {if pending.suspended {return squid_support::none<u32>(),squid_error::Error.none;}var input:u32=0;match pending.value.kind {field,writable_field,dispatch=>{input=pending.value.ty;},result_dispatch=>{input=pending.value.result;},_=>{return squid_support::none<u32>(),squid_error::Error.none;},}let root,err=self_.types.resolve(input,0);if err!=squid_error::Error.none {return squid_support::none<u32>(),err;}if self_.types.node(root).tag!=squid_check_types::Tag.variable {return squid_support::none<u32>(),squid_error::Error.none;}return squid_support::some(input),squid_error::Error.none;}
 fn calleeSettled(self_:const Engine&,binding:u32)->bool {if binding>=self_.bindings.len {return false;}if self_.bindings[binding].kind==squid_reuse_principal_interface::Kind.external {return true;}let state .= self_.global_states.get(binding);if !state {return false;}return state.state==State.complete && !state.on_stack;}
-fn syncPendingQueue(self_:Engine&)->squid_error::Error {
+inline fn syncPendingQueue(self_:Engine&)->squid_error::Error {
     let queue .= self_.pending_queue;
     let length = self_.pending.len;
     if queue.entries.len > length { queue.truncate(length); }

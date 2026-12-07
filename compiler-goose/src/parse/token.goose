@@ -1,6 +1,6 @@
 // Source contract: token definitions. Stable public ordinals.
 namespace squid_parse_token;
-import binary;
+import support.bytes;
 
 type Tag = u32;
 let eof: Tag = 0;
@@ -86,7 +86,7 @@ fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.
 fn keyword(value: const u8[:]) -> Tag {
     match value.len {
         2 => {
-            match binary::u16le(value,0) {
+            match squid_bytes::get_u16(value,0) {
                 0x7361 => { return kw_as; }, // as
                 0x6f64 => { return kw_do; }, // do
                 0x6e69 => { return kw_in; }, // in
@@ -98,7 +98,7 @@ fn keyword(value: const u8[:]) -> Tag {
             }
         },
         3 => {
-            match binary::u16le(value,0) | (value[2] as u32 << 16) {
+            match (squid_bytes::get_u16(value,0) as u32) | (value[2] as u32 << 16) {
                 0x646e61 => { return kw_and; }, // and
                 0x726f66 => { return kw_for; }, // for
                 0x74656c => { return kw_let; }, // let
@@ -108,7 +108,7 @@ fn keyword(value: const u8[:]) -> Tag {
             }
         },
         4 => {
-            match binary::u32le(value,0) {
+            match squid_bytes::get_u32(value,0) {
                 0x65736163 => { return kw_case; }, // case
                 0x61746164 => { return kw_data; }, // data
                 0x65736c65 => { return kw_else; }, // else

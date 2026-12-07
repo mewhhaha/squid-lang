@@ -1,6 +1,6 @@
 // Concrete data domains for the same-executable copied worker protocol.
 namespace squid_project_packet;
-import binary;
+import .bytes;
 import backend.collection_ops;
 import backend.opaque_storage;
 import check.capability_flow;
@@ -32,17 +32,17 @@ fn get<PacketReader>(receiver:PacketReader&,value:u8&) {if !receiver.available(1
 fn put<PacketWriter>(receiver:PacketWriter&,value:i8) {if !receiver.room(1) {return;}receiver.output.push(value as! u8);}
 fn get<PacketReader>(receiver:PacketReader&,value:i8&) {if !receiver.available(1) {return;}value=receiver.bytes[receiver.at] as! i8;receiver.at+=1;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:u16) {if !receiver.room(2) {return;}let bits=value as! u16;var buf:u8[2]=[bits as! u8,(bits>>8) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:u16&) {if !receiver.available(2) {return;}value=binary::u16le(receiver.bytes,receiver.at) as! u16;receiver.at+=2;}
+fn get<PacketReader>(receiver:PacketReader&,value:u16&) {if !receiver.available(2) {return;}value=squid_bytes::get_u16(receiver.bytes,receiver.at) as! u16;receiver.at+=2;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:i16) {if !receiver.room(2) {return;}let bits=value as! u16;var buf:u8[2]=[bits as! u8,(bits>>8) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:i16&) {if !receiver.available(2) {return;}value=binary::u16le(receiver.bytes,receiver.at) as! i16;receiver.at+=2;}
+fn get<PacketReader>(receiver:PacketReader&,value:i16&) {if !receiver.available(2) {return;}value=squid_bytes::get_u16(receiver.bytes,receiver.at) as! i16;receiver.at+=2;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:u32) {if !receiver.room(4) {return;}let bits=value as! u32;var buf:u8[4]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:u32&) {if !receiver.available(4) {return;}value=binary::u32le(receiver.bytes,receiver.at) as! u32;receiver.at+=4;}
+fn get<PacketReader>(receiver:PacketReader&,value:u32&) {if !receiver.available(4) {return;}value=squid_bytes::get_u32(receiver.bytes,receiver.at) as! u32;receiver.at+=4;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:i32) {if !receiver.room(4) {return;}let bits=value as! u32;var buf:u8[4]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:i32&) {if !receiver.available(4) {return;}value=binary::u32le(receiver.bytes,receiver.at) as! i32;receiver.at+=4;}
+fn get<PacketReader>(receiver:PacketReader&,value:i32&) {if !receiver.available(4) {return;}value=squid_bytes::get_u32(receiver.bytes,receiver.at) as! i32;receiver.at+=4;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:u64) {if !receiver.room(8) {return;}let bits=value as! u64;var buf:u8[8]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8,(bits>>32) as! u8,(bits>>40) as! u8,(bits>>48) as! u8,(bits>>56) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:u64&) {if !receiver.available(8) {return;}value=binary::u64le(receiver.bytes,receiver.at) as! u64;receiver.at+=8;}
+fn get<PacketReader>(receiver:PacketReader&,value:u64&) {if !receiver.available(8) {return;}value=squid_bytes::get_u64(receiver.bytes,receiver.at) as! u64;receiver.at+=8;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:i64) {if !receiver.room(8) {return;}let bits=value as! u64;var buf:u8[8]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8,(bits>>32) as! u8,(bits>>40) as! u8,(bits>>48) as! u8,(bits>>56) as! u8];receiver.output.append(buf);}
-fn get<PacketReader>(receiver:PacketReader&,value:i64&) {if !receiver.available(8) {return;}value=binary::u64le(receiver.bytes,receiver.at) as! i64;receiver.at+=8;}
+fn get<PacketReader>(receiver:PacketReader&,value:i64&) {if !receiver.available(8) {return;}value=squid_bytes::get_u64(receiver.bytes,receiver.at) as! i64;receiver.at+=8;}
 fn put<PacketWriter>(receiver:PacketWriter&,value:f32) {put(receiver,squid_native::f32_bits(value));}
 fn get<PacketReader>(receiver:PacketReader&,value:f32&) {var bits:u32=0;get(receiver,bits);value=squid_native::f32_from_bits(bits);}
 fn put<PacketWriter>(receiver:PacketWriter&,value:f64) {put(receiver,squid_native::f64_bits(value));}

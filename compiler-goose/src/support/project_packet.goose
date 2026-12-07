@@ -1,7 +1,6 @@
 // Process-local project/check/lower wire images. Only typed data crosses this
 // boundary; owner leases, callbacks and references are rebuilt in the child.
 namespace squid_project_packet;
-import binary;
 import support.error;
 import support.native;
 import support.option;
@@ -21,10 +20,10 @@ let element_limit:i64=67108864;
 let depth_limit:i64=128;
 struct Writer {output:u8[>..<]&,failure:Error=squid_error::Error.none,depth:i64=0}
 struct Reader {bytes:const u8[:],owner:Owner,at:i64=0,failure:Error=squid_error::Error.none,remaining:i64=element_limit,depth:i64=0}
-fn room(receiver:Writer&,amount:i64)->bool {if receiver.failure!=squid_error::Error.none {return false;}if amount<0||receiver.output.len>limit||amount>limit-receiver.output.len {receiver.failure=squid_error::Error.artifact_limit;return false;}return true;}
-fn available(receiver:Reader&,amount:i64)->bool {if receiver.failure!=squid_error::Error.none {return false;}if amount<0||receiver.at>receiver.bytes.len||amount>receiver.bytes.len-receiver.at {receiver.failure=squid_error::Error.invalid_artifact;return false;}return true;}
-fn enter(receiver:Writer&)->bool {if receiver.failure!=squid_error::Error.none {return false;}if receiver.depth>=depth_limit {receiver.failure=squid_error::Error.artifact_limit;return false;}receiver.depth++;return true;}
-fn enter(receiver:Reader&)->bool {if receiver.failure!=squid_error::Error.none {return false;}if receiver.depth>=depth_limit {receiver.failure=squid_error::Error.artifact_limit;return false;}receiver.depth++;return true;}
+inline fn room(receiver:Writer&,amount:i64)->bool {if receiver.failure!=squid_error::Error.none {return false;}if amount<0||receiver.output.len>limit||amount>limit-receiver.output.len {receiver.failure=squid_error::Error.artifact_limit;return false;}return true;}
+inline fn available(receiver:Reader&,amount:i64)->bool {if receiver.failure!=squid_error::Error.none {return false;}if amount<0||receiver.at>receiver.bytes.len||amount>receiver.bytes.len-receiver.at {receiver.failure=squid_error::Error.invalid_artifact;return false;}return true;}
+inline fn enter(receiver:Writer&)->bool {if receiver.failure!=squid_error::Error.none {return false;}if receiver.depth>=depth_limit {receiver.failure=squid_error::Error.artifact_limit;return false;}receiver.depth++;return true;}
+inline fn enter(receiver:Reader&)->bool {if receiver.failure!=squid_error::Error.none {return false;}if receiver.depth>=depth_limit {receiver.failure=squid_error::Error.artifact_limit;return false;}receiver.depth++;return true;}
 fn put(receiver:Writer&,value:bool) {var bit:u8=0;if value {bit=1;}put(receiver,bit);}
 fn get(receiver:Reader&,value:bool&) {var bit:u8=0;get(receiver,bit);if bit>1 {receiver.failure=squid_error::Error.invalid_artifact;return;}value=bit==1;}
 fn count(receiver:Writer&,length:i64) {if length<0||length>element_limit {receiver.failure=squid_error::Error.artifact_limit;return;}put(receiver,length as u64);}
@@ -57,7 +56,7 @@ fn put(writer: Writer&, value: squid_check_types::List) {
 fn get(reader: Reader&, value: squid_check_types::List&) {
     if !reader.enter() { return; }
     if reader.at <= reader.bytes.len - 8 {
-        let words = binary::u64le(reader.bytes, reader.at);
+        let words = squid_bytes::get_u64(reader.bytes, reader.at);
         value.start = words as! u32;
         value.len = (words >> 32) as u32;
         reader.at += 8;
@@ -517,12 +516,12 @@ fn getExecutionCoreHeader(reader:Reader&,module:squid_check_core::Module&) {
         c=default<squid_check_core::Constructor>();
         if !reader.available(24) {return;}
         let at=reader.at;
-        c.identity.unit=binary::u32le(reader.bytes,at);
-        c.identity.decl=binary::u32le(reader.bytes,at+4);
-        c.nominal=binary::u32le(reader.bytes,at+8);
-        c.tag=binary::u32le(reader.bytes,at+12);
-        c.payload=binary::u32le(reader.bytes,at+16);
-        c.name=binary::u32le(reader.bytes,at+20);
+        c.identity.unit=squid_bytes::get_u32(reader.bytes,at);
+        c.identity.decl=squid_bytes::get_u32(reader.bytes,at+4);
+        c.nominal=squid_bytes::get_u32(reader.bytes,at+8);
+        c.tag=squid_bytes::get_u32(reader.bytes,at+12);
+        c.payload=squid_bytes::get_u32(reader.bytes,at+16);
+        c.name=squid_bytes::get_u32(reader.bytes,at+20);
         reader.at=at+24;
         if c.identity.unit==module.unit {
             get(reader,c.scheme);
@@ -687,11 +686,11 @@ fn getPersistentInterface(reader:Reader&,iface:squid_reuse_principal_interface::
             n.closed_storage=(flags&4)!=0;
             n.private=(flags&8)!=0;
             n.packed_width=pw;
-            n.identity.unit=binary::u32le(reader.bytes,at+2);
-            n.identity.decl=binary::u32le(reader.bytes,at+6);
-            n.name=binary::u32le(reader.bytes,at+10);
-            n.constructors.start=binary::u32le(reader.bytes,at+14);
-            n.constructors.len=binary::u32le(reader.bytes,at+18);
+            n.identity.unit=squid_bytes::get_u32(reader.bytes,at+2);
+            n.identity.decl=squid_bytes::get_u32(reader.bytes,at+6);
+            n.name=squid_bytes::get_u32(reader.bytes,at+10);
+            n.constructors.start=squid_bytes::get_u32(reader.bytes,at+14);
+            n.constructors.len=squid_bytes::get_u32(reader.bytes,at+18);
             reader.at=at+22;
             if (flags&16)!=0 {
                 get(reader,n.storage);
@@ -720,11 +719,11 @@ fn getPersistentInterface(reader:Reader&,iface:squid_reuse_principal_interface::
             c=default<squid_reuse_principal_interface::Constructor>();
             c.private=(flags&1)!=0;
             c.declared_record=(flags&2)!=0;
-            c.identity.unit=binary::u32le(reader.bytes,at+1);
-            c.identity.decl=binary::u32le(reader.bytes,at+5);
-            c.nominal=binary::u32le(reader.bytes,at+9);
-            c.tag=binary::u32le(reader.bytes,at+13);
-            c.name=binary::u32le(reader.bytes,at+17);
+            c.identity.unit=squid_bytes::get_u32(reader.bytes,at+1);
+            c.identity.decl=squid_bytes::get_u32(reader.bytes,at+5);
+            c.nominal=squid_bytes::get_u32(reader.bytes,at+9);
+            c.tag=squid_bytes::get_u32(reader.bytes,at+13);
+            c.name=squid_bytes::get_u32(reader.bytes,at+17);
             c.scheme=squid_check_types::Scheme{root:squid_reuse_principal_interface::forwarded_constructor,..};
             reader.at=at+21;
         } else if kind==0 {
@@ -751,9 +750,9 @@ fn getPersistentInterface(reader:Reader&,iface:squid_reuse_principal_interface::
             c.declaration=squid_reuse_principal_interface::forwarded_constructor;
             c.private=(flags&1)!=0;
             c.requires_implementation=(flags&2)!=0;
-            c.identity.unit=binary::u32le(reader.bytes,at+1);
-            c.identity.decl=binary::u32le(reader.bytes,at+5);
-            c.name=binary::u32le(reader.bytes,at+9);
+            c.identity.unit=squid_bytes::get_u32(reader.bytes,at+1);
+            c.identity.decl=squid_bytes::get_u32(reader.bytes,at+5);
+            c.name=squid_bytes::get_u32(reader.bytes,at+9);
             reader.at=at+13;
         } else if kind==0 {
             get(reader,c);
@@ -778,16 +777,16 @@ fn getPersistentInterface(reader:Reader&,iface:squid_reuse_principal_interface::
             im=default<squid_reuse_principal_interface::Implementation>();
             im.declaration=squid_reuse_principal_interface::forwarded_constructor;
             im.private=(flags&1)!=0;
-            im.identity.unit=binary::u32le(reader.bytes,at+1);
-            im.identity.decl=binary::u32le(reader.bytes,at+5);
-            im.name=binary::u32le(reader.bytes,at+9);
-            im.contract.unit=binary::u32le(reader.bytes,at+13);
-            im.contract.decl=binary::u32le(reader.bytes,at+17);
+            im.identity.unit=squid_bytes::get_u32(reader.bytes,at+1);
+            im.identity.decl=squid_bytes::get_u32(reader.bytes,at+5);
+            im.name=squid_bytes::get_u32(reader.bytes,at+9);
+            im.contract.unit=squid_bytes::get_u32(reader.bytes,at+13);
+            im.contract.decl=squid_bytes::get_u32(reader.bytes,at+17);
             reader.at=at+21;
             if (flags&2)!=0 {
                 if !reader.available(8) {return;}
                 let sat=reader.at;
-                im.origin_span=squid_support::some(squid_parse_ast::Span{binary::u32le(reader.bytes,sat),binary::u32le(reader.bytes,sat+4)});
+                im.origin_span=squid_support::some(squid_parse_ast::Span{squid_bytes::get_u32(reader.bytes,sat),squid_bytes::get_u32(reader.bytes,sat+4)});
                 reader.at=sat+8;
             }
         } else if kind==0 {

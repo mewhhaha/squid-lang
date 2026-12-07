@@ -3,7 +3,7 @@ namespace squid_reuse_partial_dependency;
 import .partial_dependency;
 import reuse.persistent_names;
 import reuse.persistent_unit;
-import binary;
+import support.bytes;
 import support.native;
 import support.project_packet;
 import inference_limits;
@@ -198,11 +198,11 @@ fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scrat
  if total_size<hdr_len {return squid_error::Error.invalid_artifact;}
  var hdr:u8[64]=[0;64];
  if !squid_native::persist_read_at(handle,unit,2,0,hdr[0],hdr_len as u64) {return squid_error::Error.invalid_artifact;}
- let prefix_len=binary::u32le(hdr[..],0) as i64;
+ let prefix_len=squid_bytes::get_u32(hdr[..],0) as i64;
  var lens:i64[15]=[0;15];
  var table_total:i64=0;
  for i in 0..15 {
-  let l=binary::u32le(hdr[..],4+i*4) as i64;
+  let l=squid_bytes::get_u32(hdr[..],4+i*4) as i64;
   lens[i]=l;
   table_total+=l;
  }

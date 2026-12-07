@@ -1,6 +1,6 @@
 // Source contract: lexer. Byte spans and layout are public.
 namespace squid_parse_lexer;
-import binary;
+import support.bytes;
 import .token;
 import support.error;
 extern fn leading_zeros(x:u64) -> i64 = "gs_clz";
@@ -1101,8 +1101,8 @@ fn decode_point(bytes: const u8[:]) -> u32,Error {
  return point,squid_error::Error.none;
 }
 // A fixed-size slice lets the backend fold eight byte checks into a word load.
-fn word_at(source:const u8[:], at:i64)->u64 {
- return binary::u64le(source[at..at+8],0);
+inline fn word_at(source:const u8[:], at:i64)->u64 {
+ return squid_bytes::get_u64(source, at);
 }
 // For ASCII lanes both additions stay below 256. Reject all other words.
 fn all_lower(word:u64)->bool {

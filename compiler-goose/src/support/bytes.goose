@@ -41,9 +41,16 @@ inline fn put_u64(bytes: u8[:], at: i64, value: u64) {
     dest[6] = (value >> 48) as! u8;
     dest[7] = (value >> 56) as! u8;
 }
+inline fn get_u16(bytes: const u8[:], at: i64) -> u16 {
+    let word = bytes[at..at+2];
+    return (word[0] as u16) | ((word[1] as u16) << 8);
+}
 inline fn get_u32(bytes: const u8[:], at: i64) -> u32 {
-    bytes[at] as u32 | (bytes[at + 1] as u32 << 8) |
-        (bytes[at + 2] as u32 << 16) | (bytes[at + 3] as u32 << 24)
+    let word = bytes[at..at+4];
+    return (word[0] as u32) |
+        (word[1] as u32 << 8) |
+        (word[2] as u32 << 16) |
+        (word[3] as u32 << 24);
 }
 inline fn get_u64(bytes: const u8[:], at: i64) -> u64 {
     let word = bytes[at..at+8];

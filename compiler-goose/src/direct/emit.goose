@@ -11,7 +11,7 @@
 // stacks in State that each body truncates to its own mark.
 namespace squid_direct_emit;
 import std;
-import binary;
+import support.bytes;
 import support.native;
 import check.core;
 import check.types;
@@ -2502,7 +2502,7 @@ recursive fn unpackTy(
     pos += 1;
     if tag_b == 0 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let id = binary::u32le(pkt, pos);
+        let id = squid_bytes::get_u32(pkt, pos);
         pos += 4;
         return id;
     }
@@ -2512,13 +2512,13 @@ recursive fn unpackTy(
     if code == 28 { return squid_direct_types::i16_; }
     if code == 25 {
         if pos + 28 > pkt.len { ok = false; return 0; }
-        let w0 = binary::u32le(pkt, pos);
-        let w1 = binary::u32le(pkt, pos + 4);
-        let w2 = binary::u32le(pkt, pos + 8);
-        let w3 = binary::u32le(pkt, pos + 12);
-        let w4 = binary::u32le(pkt, pos + 16);
-        let w5 = binary::u32le(pkt, pos + 20);
-        let w6 = binary::u32le(pkt, pos + 24);
+        let w0 = squid_bytes::get_u32(pkt, pos);
+        let w1 = squid_bytes::get_u32(pkt, pos + 4);
+        let w2 = squid_bytes::get_u32(pkt, pos + 8);
+        let w3 = squid_bytes::get_u32(pkt, pos + 12);
+        let w4 = squid_bytes::get_u32(pkt, pos + 16);
+        let w5 = squid_bytes::get_u32(pkt, pos + 20);
+        let w6 = squid_bytes::get_u32(pkt, pos + 24);
         pos += 28;
         let res, err = types.intern(squid_direct_types::Tag.domain, [w0, w1, w2, w3, w4, w5, w6]);
         if err != squid_direct_types::Error.none { ok = false; return 0; }
@@ -2549,7 +2549,7 @@ recursive fn unpackTy(
     }
     if code == 5 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let count = binary::u32le(pkt, pos) as i64;
+        let count = squid_bytes::get_u32(pkt, pos) as i64;
         pos += 4;
         let mark = u32_len;
         for i in 0..count { pushUnpackU32(u32_buf, u32_len, 0); }
@@ -2574,9 +2574,9 @@ recursive fn unpackTy(
     }
     if code == 7 {
         if pos + 12 > pkt.len { ok = false; return 0; }
-        let u = binary::u32le(pkt, pos);
-        let d = binary::u32le(pkt, pos + 4);
-        let count = binary::u32le(pkt, pos + 8) as i64;
+        let u = squid_bytes::get_u32(pkt, pos);
+        let d = squid_bytes::get_u32(pkt, pos + 4);
+        let count = squid_bytes::get_u32(pkt, pos + 8) as i64;
         pos += 12;
         let mark = u32_len;
         pushUnpackU32(u32_buf, u32_len, u);
@@ -2594,7 +2594,7 @@ recursive fn unpackTy(
     }
     if code == 6 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let count = binary::u32le(pkt, pos) as i64;
+        let count = squid_bytes::get_u32(pkt, pos) as i64;
         pos += 4;
         let mark = fld_len;
         for i in 0..count { pushUnpackField(fld_buf, fld_len, squid_direct_types::Field { 0, 0 }); }
@@ -2605,11 +2605,11 @@ recursive fn unpackTy(
             var name_id: u32 = 0;
             if nmode == 0 {
                 if pos + 4 > pkt.len { fld_len = mark; ok = false; return 0; }
-                name_id = binary::u32le(pkt, pos);
+                name_id = squid_bytes::get_u32(pkt, pos);
                 pos += 4;
             } else {
                 if pos + 4 > pkt.len { fld_len = mark; ok = false; return 0; }
-                let slen = binary::u32le(pkt, pos) as i64;
+                let slen = squid_bytes::get_u32(pkt, pos) as i64;
                 pos += 4;
                 if pos + slen > pkt.len { fld_len = mark; ok = false; return 0; }
                 name_id = types.fieldName(pkt[pos..pos + slen]);
@@ -2844,8 +2844,8 @@ fn unpackCallSpec(
     cs.depth = pkt[pos + 1];
     cs.constants_len = pkt[pos + 2];
     cs.effect_vars_len = pkt[pos + 3];
-    cs.host_ro_mask = binary::u32le(pkt, pos + 4);
-    cs.guest_view_mask = binary::u32le(pkt, pos + 8);
+    cs.host_ro_mask = squid_bytes::get_u32(pkt, pos + 4);
+    cs.guest_view_mask = squid_bytes::get_u32(pkt, pos + 8);
     pos += 12;
     if cs.len > 4 || cs.constants_len > 4 || cs.effect_vars_len > 8 { ok = false; return cs; }
     for si in 0..(cs.len as i64) {
@@ -2855,8 +2855,8 @@ fn unpackCallSpec(
             word_off: pkt[pos + 1],
             kind: pkt[pos + 2],
             cap_count: pkt[pos + 3],
-            unit: binary::u32le(pkt, pos + 4),
-            id: binary::u32le(pkt, pos + 8),
+            unit: squid_bytes::get_u32(pkt, pos + 4),
+            id: squid_bytes::get_u32(pkt, pos + 8),
         };
         pos += 12;
         if sl.cap_count > 4 { ok = false; return cs; }
@@ -2865,19 +2865,19 @@ fn unpackCallSpec(
         for ci in 0..(sl.cap_count as i64) {
             sl.cap_tys[ci] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 4 > pkt.len { ok = false; return cs; }
-            sl.cap_bindings[ci] = binary::u32le(pkt, pos);
+            sl.cap_bindings[ci] = squid_bytes::get_u32(pkt, pos);
             pos += 4;
         }
         if pos + 4 > pkt.len { ok = false; return cs; }
-        let elen = binary::u32le(pkt, pos) as i64;
+        let elen = squid_bytes::get_u32(pkt, pos) as i64;
         pos += 4;
         eu.clear();
         et.clear();
         ev.clear();
         for ei in 0..elen {
             if pos + 8 > pkt.len { ok = false; return cs; }
-            eu.push(binary::u32le(pkt, pos));
-            et.push(binary::u32le(pkt, pos + 4));
+            eu.push(squid_bytes::get_u32(pkt, pos));
+            et.push(squid_bytes::get_u32(pkt, pos + 4));
             pos += 8;
             let v = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok { return cs; }
@@ -2894,12 +2894,12 @@ fn unpackCallSpec(
     }
     for ci in 0..(cs.constants_len as i64) {
         if pos + 5 > pkt.len { ok = false; return cs; }
-        cs.constants[ci] = ConstantArgument { param_idx: pkt[pos], value: binary::u32le(pkt, pos + 1) };
+        cs.constants[ci] = ConstantArgument { param_idx: pkt[pos], value: squid_bytes::get_u32(pkt, pos + 1) };
         pos += 5;
     }
     for ei in 0..(cs.effect_vars_len as i64) {
         if pos + 4 > pkt.len { ok = false; return cs; }
-        cs.effect_var_ids[ei] = binary::u32le(pkt, pos);
+        cs.effect_var_ids[ei] = squid_bytes::get_u32(pkt, pos);
         pos += 4;
         cs.effect_var_tys[ei] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok { return cs; }
@@ -3377,16 +3377,16 @@ fn applySyncDelta(
     var fld_len: i64 = 0;
     // 1. New signatures.
     if pos + 4 > sync.len { return false; }
-    let sig_count = binary::u32le(sync, pos) as i64;
+    let sig_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for si in 0..sig_count {
         if pos + 4 > sync.len { return false; }
-        let plen = binary::u32le(sync, pos) as i64;
+        let plen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         if pos + plen + 4 > sync.len { return false; }
         let pstart = pos;
         pos += plen;
-        let rlen = binary::u32le(sync, pos) as i64;
+        let rlen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         if pos + rlen > sync.len { return false; }
         let rstart = pos;
@@ -3395,39 +3395,39 @@ fn applySyncDelta(
     }
     // 2. New pool_words.
     if pos + 4 > sync.len { return false; }
-    let pw_count = binary::u32le(sync, pos) as i64;
+    let pw_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + pw_count * 4 > sync.len { return false; }
     for pi in 0..pw_count {
-        g.s.pool_words.push(binary::u32le(sync, pos));
+        g.s.pool_words.push(squid_bytes::get_u32(sync, pos));
         pos += 4;
     }
     // 3. New instances.
     if pos + 4 > sync.len { return false; }
-    let inst_count = binary::u32le(sync, pos) as i64;
+    let inst_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ii in 0..inst_count {
         if pos + 9 > sync.len { return false; }
         let kcode = sync[pos];
-        let unit = binary::u32le(sync, pos + 1);
-        let item_id = binary::u32le(sync, pos + 5);
+        let unit = squid_bytes::get_u32(sync, pos + 1);
+        let item_id = squid_bytes::get_u32(sync, pos + 5);
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 25 > sync.len { return false; }
-        var parent = binary::u32le(sync, pos);
+        var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
-        let ev_ctx = binary::u32le(sync, pos + 4);
-        let fn_id = binary::u32le(sync, pos + 8);
-        let slot = binary::u32le(sync, pos + 12);
-        let site = binary::u32le(sync, pos + 16);
-        let pool_off = binary::u32le(sync, pos + 20);
+        let ev_ctx = squid_bytes::get_u32(sync, pos + 4);
+        let fn_id = squid_bytes::get_u32(sync, pos + 8);
+        let slot = squid_bytes::get_u32(sync, pos + 12);
+        let site = squid_bytes::get_u32(sync, pos + 16);
+        let pool_off = squid_bytes::get_u32(sync, pos + 20);
         let flags = sync[pos + 24];
         pos += 25;
         let res_ty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 4 > sync.len { return false; }
-        let plen = binary::u32le(sync, pos) as i64;
+        let plen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         let pstart = g.s.tys.len as u32;
         for ti in 0..plen {
@@ -3436,7 +3436,7 @@ fn applySyncDelta(
             g.s.tys.push(pt);
         }
         if pos + 4 > sync.len { return false; }
-        let clen = binary::u32le(sync, pos) as i64;
+        let clen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         let cstart = g.s.tys.len as u32;
         for ci in 0..clen {
@@ -3445,15 +3445,15 @@ fn applySyncDelta(
             g.s.tys.push(ct);
         }
         if pos + 4 > sync.len { return false; }
-        let elen = binary::u32le(sync, pos) as i64;
+        let elen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         eu.clear();
         et.clear();
         ev.clear();
         for ei in 0..elen {
             if pos + 8 > sync.len { return false; }
-            eu.push(binary::u32le(sync, pos));
-            et.push(binary::u32le(sync, pos + 4));
+            eu.push(squid_bytes::get_u32(sync, pos));
+            et.push(squid_bytes::get_u32(sync, pos + 4));
             pos += 8;
             let v = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok { return false; }
@@ -3490,28 +3490,28 @@ fn applySyncDelta(
     }
     // 4. Extra alias index_nodes.
     if pos + 4 > sync.len { return false; }
-    let alias_count = binary::u32le(sync, pos) as i64;
+    let alias_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ai in 0..alias_count {
         if pos + 9 > sync.len { return false; }
         let kcode = sync[pos];
-        let unit = binary::u32le(sync, pos + 1);
-        let item_id = binary::u32le(sync, pos + 5);
+        let unit = squid_bytes::get_u32(sync, pos + 1);
+        let item_id = squid_bytes::get_u32(sync, pos + 5);
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 12 > sync.len { return false; }
-        var parent = binary::u32le(sync, pos);
+        var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
-        let ev_ctx = binary::u32le(sync, pos + 4);
-        let val = parentToWorkerInst(binary::u32le(sync, pos + 8));
+        let ev_ctx = squid_bytes::get_u32(sync, pos + 4);
+        let val = parentToWorkerInst(squid_bytes::get_u32(sync, pos + 8));
         pos += 12;
         indexPut(g, InstanceKey { kind, unit, item_id, kty, parent, ev_ctx }, val);
     }
     // 5. Aux maps.
     if pos + 4 > sync.len { return false; }
-    let aux_count = binary::u32le(sync, pos) as i64;
+    let aux_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ai in 0..aux_count {
         if pos >= sync.len { return false; }
@@ -3519,7 +3519,7 @@ fn applySyncDelta(
         pos += 1;
         let aty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 4 > sync.len { return false; }
-        let aval = binary::u32le(sync, pos);
+        let aval = squid_bytes::get_u32(sync, pos);
         pos += 4;
         if akind == 1 { g.s.operation_ids.put(aty, aval); }
         else if akind == 2 { g.s.deep_copy_helpers.put(key64(aty, 1), aval); }
@@ -3527,19 +3527,19 @@ fn applySyncDelta(
     }
     // 6. Poly captures.
     if pos + 4 > sync.len { return false; }
-    let poly_count = binary::u32le(sync, pos) as i64;
+    let poly_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + poly_count * 12 > sync.len { return false; }
     for pi in 0..poly_count {
-        let target_inst = parentToWorkerInst(binary::u32le(sync, pos));
-        let binding = binary::u32le(sync, pos + 4);
-        let init_node = binary::u32le(sync, pos + 8);
+        let target_inst = parentToWorkerInst(squid_bytes::get_u32(sync, pos));
+        let binding = squid_bytes::get_u32(sync, pos + 4);
+        let init_node = squid_bytes::get_u32(sync, pos + 8);
         pos += 12;
         g.s.polymorphic.put(key64(0x80000000 | target_inst, binding), init_node);
     }
     // 7. New CallSpecs.
     if pos + 4 > sync.len { return false; }
-    let cs_count = binary::u32le(sync, pos) as i64;
+    let cs_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ci in 0..cs_count {
         let cs = unpackCallSpec(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
@@ -3548,52 +3548,52 @@ fn applySyncDelta(
     }
     // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
     if pos + 4 > sync.len { return false; }
-    let ro_count = binary::u32le(sync, pos) as i64;
+    let ro_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ri in 0..ro_count {
         if pos + 12 > sync.len { return false; }
-        let r_addr = binary::u32le(sync, pos);
-        let r_cnt = binary::u32le(sync, pos + 4);
-        let r_blen = binary::u32le(sync, pos + 8);
+        let r_addr = squid_bytes::get_u32(sync, pos);
+        let r_cnt = squid_bytes::get_u32(sync, pos + 4);
+        let r_blen = squid_bytes::get_u32(sync, pos + 8);
         pos += 12;
         let r_ety = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 4 > sync.len { return false; }
-        let r_step = binary::u32le(sync, pos);
+        let r_step = squid_bytes::get_u32(sync, pos);
         pos += 4;
         g.s.rodata_entries.push(RodataEntry { addr: r_addr, count: r_cnt, byte_len: r_blen, elem_ty: r_ety, step: r_step });
     }
     if pos + 4 > sync.len { return false; }
-    let rm_count = binary::u32le(sync, pos) as i64;
+    let rm_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + rm_count * 12 > sync.len { return false; }
     for rmi in 0..rm_count {
-        let rk = binary::u64le(sync, pos);
-        let rv = binary::u32le(sync, pos + 8);
+        let rk = squid_bytes::get_u64(sync, pos);
+        let rv = squid_bytes::get_u32(sync, pos + 8);
         pos += 12;
         g.s.rodata_map.put(rk, rv);
     }
     if pos + 4 > sync.len { return false; }
-    let rf_count = binary::u32le(sync, pos) as i64;
+    let rf_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + rf_count * 16 > sync.len { return false; }
     for rfi in 0..rf_count {
-        let rf_u = binary::u32le(sync, pos);
-        let rf_b = binary::u32le(sync, pos + 4);
-        let rf_f = binary::u32le(sync, pos + 8);
-        let rf_e = binary::u32le(sync, pos + 12);
+        let rf_u = squid_bytes::get_u32(sync, pos);
+        let rf_b = squid_bytes::get_u32(sync, pos + 4);
+        let rf_f = squid_bytes::get_u32(sync, pos + 8);
+        let rf_e = squid_bytes::get_u32(sync, pos + 12);
         pos += 16;
         g.s.rodata_fields.push(RodataFieldEntry { unit: rf_u, binding: rf_b, field_name: rf_f, entry_idx: rf_e });
     }
     // 9. Wave job (queue_offset, parent_inst_id) pairs.
     if pos + 4 > sync.len { return false; }
-    let wcount = binary::u32le(sync, pos) as i64;
+    let wcount = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + wcount * 8 != sync.len { return false; }
     wave_qidx.clear();
     wave_ids.clear();
     for wi in 0..wcount {
-        wave_qidx.push(binary::u32le(sync, pos));
-        wave_ids.push(binary::u32le(sync, pos + 4));
+        wave_qidx.push(squid_bytes::get_u32(sync, pos));
+        wave_ids.push(squid_bytes::get_u32(sync, pos + 4));
         pos += 8;
     }
     return true;
@@ -3859,10 +3859,10 @@ fn replayParallelEvents(
         if tag == PAR_EV_TRAP {
             if pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let kind = ev_slice[pos];
-            let unit = binary::u32le(ev_slice, pos + 1);
-            let sp_start = binary::u32le(ev_slice, pos + 5);
-            let sp_end = binary::u32le(ev_slice, pos + 9);
-            let mlen = binary::u32le(ev_slice, pos + 13) as i64;
+            let unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let sp_start = squid_bytes::get_u32(ev_slice, pos + 5);
+            let sp_end = squid_bytes::get_u32(ev_slice, pos + 9);
+            let mlen = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
             pos += 17;
             if pos + mlen > ev_slice.len { return false, squid_direct_types::Error.none; }
             let msg_start = g.s.trap_text.len as u32;
@@ -3874,32 +3874,32 @@ fn replayParallelEvents(
             ev_insts.push(0);
         } else if tag == PAR_EV_NAMED {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let binding = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let unused_holes = ev_slice[pos] != 0;
-            let site_unit = binary::u32le(ev_slice, pos + 1);
-            let parent_spec = binary::u32le(ev_slice, pos + 5);
-            let ev_ctx = binary::u32le(ev_slice, pos + 9);
-            let env_len = binary::u32le(ev_slice, pos + 13) as i64;
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let parent_spec = squid_bytes::get_u32(ev_slice, pos + 5);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 9);
+            let env_len = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
             pos += 17;
             eu.clear();
             et.clear();
             ev.clear();
             for i in 0..env_len {
                 if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-                eu.push(binary::u32le(ev_slice, pos));
-                et.push(binary::u32le(ev_slice, pos + 4));
+                eu.push(squid_bytes::get_u32(ev_slice, pos));
+                et.push(squid_bytes::get_u32(ev_slice, pos + 4));
                 pos += 8;
                 let v = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
                 if !ok { return false, squid_direct_types::Error.none; }
                 ev.push(v);
             }
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let param_len = binary::u32le(ev_slice, pos) as i64;
+            let param_len = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             ptmp.clear();
             for i in 0..param_len {
@@ -3929,16 +3929,16 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_NAMED_SPEC {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let binding = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 10 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let unused_holes = ev_slice[pos] != 0;
             let any_comptime_u32 = ev_slice[pos + 1] != 0;
-            let site_unit = binary::u32le(ev_slice, pos + 2);
-            let ev_ctx = binary::u32le(ev_slice, pos + 6);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 2);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 6);
             pos += 10;
             let call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
             if !ok { return false, squid_direct_types::Error.none; }
@@ -3975,12 +3975,12 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_SIG {
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let plen = binary::u32le(ev_slice, pos) as i64;
+            let plen = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             if pos + plen + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let pstart = pos;
             pos += plen;
-            let rlen = binary::u32le(ev_slice, pos) as i64;
+            let rlen = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             if pos + rlen > ev_slice.len { return false, squid_direct_types::Error.none; }
             let rstart = pos;
@@ -3991,17 +3991,17 @@ fn replayParallelEvents(
         } else if tag == PAR_EV_PARTIAL {
             if pos + 9 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let kcode = ev_slice[pos];
-            let unit = binary::u32le(ev_slice, pos + 1);
-            let item_id = binary::u32le(ev_slice, pos + 5);
+            let unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let item_id = squid_bytes::get_u32(ev_slice, pos + 5);
             pos += 9;
             let kind, kok = kindFromCode(kcode);
             if !kok { return false, squid_direct_types::Error.none; }
             var ok = true;
             let full_ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 12 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let count = binary::u32le(ev_slice, pos);
-            let ev_ctx = binary::u32le(ev_slice, pos + 4);
-            let site_unit = binary::u32le(ev_slice, pos + 8);
+            let count = squid_bytes::get_u32(ev_slice, pos);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 4);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 8);
             pos += 12;
             let key = InstanceKey { kind, unit, item_id, full_ty, count, ev_ctx };
             var real_id, present = find(g, key);
@@ -4023,13 +4023,13 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_POOL {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let binding = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let site_unit = binary::u32le(ev_slice, pos);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos);
             pos += 4;
             let key = InstanceKey { InstanceKind.pool, unit, binding, ty, 0, 0 };
             var real_id, present = find(g, key);
@@ -4051,32 +4051,32 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_LAMBDA {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let node_id = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let node_id = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let parent_id = binary::u32le(ev_slice, pos);
-            let ev_ctx = binary::u32le(ev_slice, pos + 4);
-            let site_unit = binary::u32le(ev_slice, pos + 8);
+            let parent_id = squid_bytes::get_u32(ev_slice, pos);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 4);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 8);
             let full_env = ev_slice[pos + 12];
-            let env_len = binary::u32le(ev_slice, pos + 13) as i64;
+            let env_len = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
             pos += 17;
             eu.clear();
             et.clear();
             ev.clear();
             for i in 0..env_len {
                 if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-                eu.push(binary::u32le(ev_slice, pos));
-                et.push(binary::u32le(ev_slice, pos + 4));
+                eu.push(squid_bytes::get_u32(ev_slice, pos));
+                et.push(squid_bytes::get_u32(ev_slice, pos + 4));
                 pos += 8;
                 let v = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
                 if !ok { return false, squid_direct_types::Error.none; }
                 ev.push(v);
             }
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let cap_len = binary::u32le(ev_slice, pos) as i64;
+            let cap_len = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             ptmp.clear();
             for i in 0..cap_len {
@@ -4166,15 +4166,15 @@ fn emitWavePool(
         // workers took their snapshot. Emit its wrapper on the parent.
         if size >= 45 && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
             let pkt = packet[..size];
-            let sv = binary::u64le(pkt, 1) as! i64;
-            let sf = binary::u64le(pkt, 9) as! i64;
-            let body_len = binary::u32le(pkt, 17) as i64;
-            let deps_len = binary::u32le(pkt, 21) as i64;
-            let inl_len = binary::u32le(pkt, 25) as i64;
-            let sites_len = binary::u32le(pkt, 29) as i64;
-            let ev_count = binary::u32le(pkt, 33) as i64;
-            let ev_bytes_len = binary::u32le(pkt, 37) as i64;
-            let patches_len = binary::u32le(pkt, 41) as i64;
+            let sv = squid_bytes::get_u64(pkt, 1) as! i64;
+            let sf = squid_bytes::get_u64(pkt, 9) as! i64;
+            let body_len = squid_bytes::get_u32(pkt, 17) as i64;
+            let deps_len = squid_bytes::get_u32(pkt, 21) as i64;
+            let inl_len = squid_bytes::get_u32(pkt, 25) as i64;
+            let sites_len = squid_bytes::get_u32(pkt, 29) as i64;
+            let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
+            let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
+            let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
             let expected = 45 + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
             if expected == size {
                 let body_pos: i64 = 45;
@@ -4205,8 +4205,8 @@ fn emitWavePool(
                         for pi in 0..patches_len {
                             let pbase = patches_pos + pi * 9;
                             let pkind = pkt[pbase];
-                            let poff = binary::u32le(pkt, pbase + 1) as i64;
-                            let pev = binary::u32le(pkt, pbase + 5) as i64;
+                            let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
+                            let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
                             if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
                             let pval = ev_vals[pev];
                             enc.clear();
@@ -4232,7 +4232,7 @@ fn emitWavePool(
                         let dep_start = g.s.dep_list.len as u32;
                         var dpos = deps_pos;
                         for di in 0..deps_len {
-                            var dep_id = binary::u32le(pkt, dpos);
+                            var dep_id = squid_bytes::get_u32(pkt, dpos);
                             dpos += 4;
                             if (dep_id & 0x80000000) != 0 {
                                 dep_id = ev_insts[(dep_id & 0x7fffffff) as i64];
@@ -4243,7 +4243,7 @@ fn emitWavePool(
                         g.s.instances[id].deps_len = deps_len as u32;
                         var ipos = inl_pos;
                         for ii in 0..inl_len {
-                            let ck = binary::u64le(pkt, ipos);
+                            let ck = squid_bytes::get_u64(pkt, ipos);
                             recordInlineEdge(g.s, ck, id as u32);
                             ipos += 8;
                         }
@@ -4251,9 +4251,9 @@ fn emitWavePool(
                     if recording {
                         var spos = sites_pos;
                         for si in 0..sites_len {
-                            let sunit = binary::u32le(pkt, spos);
-                            let snode = binary::u32le(pkt, spos + 4);
-                            var soff = binary::u64le(pkt, spos + 8) as! i64;
+                            let sunit = squid_bytes::get_u32(pkt, spos);
+                            let snode = squid_bytes::get_u32(pkt, spos + 4);
+                            var soff = squid_bytes::get_u64(pkt, spos + 8) as! i64;
                             spos += 16;
                             if soff >= 0 && patch_offs.len != 0 {
                                 var adj: i64 = 0;
