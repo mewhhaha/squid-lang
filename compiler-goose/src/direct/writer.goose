@@ -302,7 +302,11 @@ struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 struct FunctionName { present: bool = false, text: Range }
 
 // These readers scan instructions the direct emitter has just written.
-fn codeU32(code: const u8[:], at: i64&) -> u32, bool {
+inline fn codeU32(code: const u8[:], at: i64&) -> u32, bool {
+    if at < code.len {
+        let b0 = code[at];
+        if b0 < 128 { at += 1; return b0 as u32, true; }
+    }
     var value: u32 = 0;
     for i in 0..5 {
         if at >= code.len { return 0, false; }
@@ -315,7 +319,8 @@ fn codeU32(code: const u8[:], at: i64&) -> u32, bool {
     return 0, false;
 }
 
-fn skipCodeLeb(code: const u8[:], at: i64&) -> bool {
+inline fn skipCodeLeb(code: const u8[:], at: i64&) -> bool {
+    if at < code.len && code[at] < 128 { at += 1; return true; }
     for _ in 0..10 {
         if at >= code.len { return false; }
         let b = code[at];
@@ -325,7 +330,7 @@ fn skipCodeLeb(code: const u8[:], at: i64&) -> bool {
     return false;
 }
 
-fn skipCodeMemarg(code: const u8[:], at: i64&) -> bool {
+inline fn skipCodeMemarg(code: const u8[:], at: i64&) -> bool {
     let align, valid = codeU32(code, at);
     if !valid { return false; }
     if (align & 64) != 0 && !skipCodeLeb(code, at) { return false; }

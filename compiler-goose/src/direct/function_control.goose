@@ -1863,19 +1863,23 @@ fn projectionFieldId(g: Generator&, m: const Module&, proj_idx: u32) -> u32, boo
     if variants.len > 1 { return 0, false; }
     var name_sym = proj.field;
     if variants.len == 1 && proj.nominal.decl != 0 {
-        for nom, ni in m.nominals {
+        let om_unit = if proj.nominal.unit != 0 && g.hasUnit(proj.nominal.unit) { proj.nominal.unit } else { m.unit };
+        let om .= g.units[om_unit - 1];
+        for nom, ni in om.nominals {
             if !sameNominal(nom.identity, proj.nominal) { continue; }
-            for ci in m.nominalConstructors(ni as u32) {
-                let ctor = m.constructors[ci];
+            for ci in om.nominalConstructors(ni as u32) {
+                let ctor = om.constructors[ci];
                 if ctor.tag != variants[0].tag { continue; }
-                let payload = m.types.node(ctor.payload);
+                let payload = om.types.node(ctor.payload);
                 if payload.tag == squid_check_types::Tag.record && variants[0].field < payload.b {
-                    name_sym = m.types.recordField(payload, variants[0].field).name;
+                    name_sym = om.types.recordField(payload, variants[0].field).name;
                 }
                 break;
             }
             break;
         }
+        if name_sym == 0 { return 0, false; }
+        return g.types.fieldNameOf(om, name_sym, true);
     }
     if name_sym == 0 { return 0, false; }
     return g.types.fieldNameOf(m, name_sym, true);
@@ -13963,7 +13967,7 @@ recursive fn bodyValidDeferF32Nan(
                 if vn.tag != squid_check_core::Tag.construct { return false; }
                 let rc = m.constructor(required_ctor);
                 let vc = m.constructor(vn.a);
-                if vc.nominal != rc.nominal || vc.tag != rc.tag { return false; }
+                if vc.identity != rc.identity || vc.tag != rc.tag { return false; }
             }
             if tyHasF32(m, m.typeOf(uinfo.value)) { has_f32_write = true; }
             if !bodyValidDeferF32Nan(g, m, ctx, uinfo.root, required_ctor, false, false, has_f32_write, budget, inline_depth) ||
@@ -14021,7 +14025,7 @@ recursive fn bodyValidDeferF32Nan(
                     } else {
                         let rc = m.constructor(arm_req);
                         let pc = m.constructor(pat.a);
-                        if pc.nominal != rc.nominal || pc.tag != rc.tag { return false; }
+                        if pc.identity != rc.identity || pc.tag != rc.tag { return false; }
                     }
                     if !bodyValidDeferF32Nan(g, m, ctx, arm.body, arm_req, false, false, has_f32_write, budget, inline_depth) { return false; }
                 } else {

@@ -50,8 +50,8 @@ fn executeProjectJob(parent:Engine&,unit:u32,job:ParallelJob&)->Error {
 }
 fn checkParallel<E>(self_:Engine&,executor:E&)->bool,Error {
  let requested=self_.source.checking.workers;var editor=false;match self_.editor {query=>{editor=true;},_=>{}}
- if requested<=1 || !self_.source.checking.io || self_.source_validation || editor || self_.execution.observe!=null || self_.execution.stats!=null || self_.source.input_mode!=squid_reuse_project::InputMode.project {return false,squid_error::Error.none;}
- var nodes:i64=0;var remaining:i64=0;for unit in self_.source.order.items {let count=self_.source.unit(unit).tree.nodes.len;nodes+=min(0x7fffffffffffffff-nodes,count);remaining+=1;}if remaining<2 || nodes<self_.execution.parallel_min_nodes {return false,squid_error::Error.none;}
+ if requested<=1 || !self_.source.checking.io || self_.source_validation || editor || self_.source.input_mode!=squid_reuse_project::InputMode.project {return false,squid_error::Error.none;}
+ var nodes:i64=0;var remaining:i64=0;for unit in self_.source.order.items {let count=self_.source.unit(unit).tree.nodes.len;nodes+=min(0x7fffffffffffffff-nodes,count);remaining+=1;}if remaining<2 || nodes<4096 {return false,squid_error::Error.none;}
  let resolution=self_.resolution_remaining;let associated=self_.associated_remaining;let done=owned_bool.alloc_slice(self_.source.units.len);for &value in done {value=false;}let jobs=project_jobs.alloc_slice(done.len);for &job in jobs {job=ParallelJob{..};}
  let accepted,error=parallelBatches(self_,executor,remaining,resolution,associated,done,jobs);for &job in jobs {job.deinit();}project_jobs.free_slice(jobs);owned_bool.free_slice(done);return accepted,error;
 }

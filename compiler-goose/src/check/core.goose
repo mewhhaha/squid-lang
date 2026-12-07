@@ -453,7 +453,6 @@ struct Types {
     effects: EffectRows = EffectRows {..},
     operations: const squid_check_types::Operation[:] = default<const squid_check_types::Operation[:]>(),
 }
-fn emptyTypes()->Types {return Types{nodes:default<const squid_check_types::Node[:]>(),extra:default<const squid_check_types::Id[:]>(), ..};}
 struct Module {
     owner_id: u64 = 0,
     field_names: FieldName[:] = default<FieldName[:]>(),
@@ -536,12 +535,12 @@ fn message(self_: Diagnostic) -> const u8[:] {
         parallel_mutable_capture => { return "A parallel spark or par_reduce can only capture frozen (*T), borrowed view (&[T]), or scalar values, not mutable owners"; },
     }
 }
-fn node(self_: const EffectRows&, id: squid_check_effects::Id) -> squid_check_effects::Row {
+inline fn node(self_: const EffectRows&, id: squid_check_effects::Id) -> squid_check_effects::Row {
     if id == 0 && self_.rows.len == 0 { return squid_check_effects::Row {..}; }
     return self_.rows[id];
 }
-fn list(self_: const EffectRows&, span: squid_check_effects::List) -> const squid_check_effects::Label[:] { return self_.labels[span.start..span.start + span.len]; }
-fn node(self_: const Types&, id: squid_check_types::Id) -> squid_check_types::Node { return self_.nodes[id]; }
+inline fn list(self_: const EffectRows&, span: squid_check_effects::List) -> const squid_check_effects::Label[:] { return self_.labels[span.start..span.start + span.len]; }
+inline fn node(self_: const Types&, id: squid_check_types::Id) -> squid_check_types::Node { return self_.nodes[id]; }
 fn withoutForall(self_: const Types&, id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
     var current = id; var depth: i64 = 0;
     while self_.node(current).tag == squid_check_types::Tag.forall || self_.node(current).tag == squid_check_types::Tag.usage {
@@ -550,63 +549,29 @@ fn withoutForall(self_: const Types&, id: squid_check_types::Id) -> squid_check_
     }
     return current, squid_error::Error.none;
 }
-fn head(self_: const Types&, id: squid_check_types::Id, at: squid_check_types::Cursor) -> squid_check_types::Id { return id; }
-fn list(self_: const Types&, span: squid_check_types::List) -> const squid_check_types::Id[:] { return self_.extra[span.start..span.start + span.len]; }
-fn projectionMember(self_: const Types&, value: squid_check_types::Node) -> u32 { return self_.extra[value.c + 1 + self_.extra[value.c]]; }
-fn nominalArguments(self_: const Types&, value: squid_check_types::Node) -> const squid_check_types::Id[:] {
+inline fn head(self_: const Types&, id: squid_check_types::Id, at: squid_check_types::Cursor) -> squid_check_types::Id { return id; }
+inline fn list(self_: const Types&, span: squid_check_types::List) -> const squid_check_types::Id[:] { return self_.extra[span.start..span.start + span.len]; }
+inline fn projectionMember(self_: const Types&, value: squid_check_types::Node) -> u32 { return self_.extra[value.c + 1 + self_.extra[value.c]]; }
+inline fn nominalArguments(self_: const Types&, value: squid_check_types::Node) -> const squid_check_types::Id[:] {
     assert(value.tag == squid_check_types::Tag.nominal || value.tag == squid_check_types::Tag.projection || value.tag == squid_check_types::Tag.instance_selection);
     return self_.extra[value.c + 1..value.c + 1 + self_.extra[value.c]];
 }
-fn recordField(self_: const Types&, value: squid_check_types::Node, index: i64) -> squid_check_types::Field {
+inline fn recordField(self_: const Types&, value: squid_check_types::Node, index: i64) -> squid_check_types::Field {
     assert(value.tag == squid_check_types::Tag.record && index < value.b);
     return squid_check_types::Field { self_.extra[value.a + index * 2], self_.extra[value.a + index * 2 + 1] , ..};
 }
-fn row(self_: const Types&, id: squid_check_effects::Id) -> squid_check_effects::Row { return self_.effects.node(id); }
-fn rowLabels(self_: const Types&, id: squid_check_effects::Id) -> const squid_check_effects::Label[:] { return self_.effects.list(self_.row(id).labels); }
-fn operation(self_: const Types&, label: squid_check_effects::Label) -> squid_check_types::Operation { return self_.operations[label]; }
-fn operationArguments(self_: const Types&, label: squid_check_effects::Label) -> const squid_check_types::Id[:] { return self_.list(self_.operation(label).arguments); }
-fn node(self_: const Module&, id: Id) -> Node { return self_.nodes[id]; }
-fn span(self_: const Module&, id: Id) -> Span { return self_.spans[id]; }
-fn namePoint(values: const RuntimeName[:], id: BindingId) -> u32, bool {
-    var low: i64 = 0; var high = values.len;
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let value = values[middle];
-        if value.binding < id { low = middle + 1; }
-        else if value.binding > id { high = middle; }
-        else { return value.point, true; }
-    }
-    return 0, false;
-}
-fn sourceNamePoint(self_: const Module&, binding_id: BindingId) -> u32 {
-    let point, found = namePoint(self_.source_names, binding_id);
-    if found { return point; }
-    return self_.binding(binding_id).span.start;
-}
-fn runtimeNamePoint(self_: const Module&, binding_id: BindingId) -> u32 {
-    let point, found = namePoint(self_.runtime_names, binding_id);
-    if found { return point; }
-    return self_.binding(binding_id).span.start;
-}
-fn isTagCall(self_: const Module&, id: Id) -> bool {
-    var low: i64 = 0; var high = self_.tag_calls.len;
-    while low < high {
-        let middle = low + (high - low) / 2; let value = self_.tag_calls[middle];
-        if value < id { low = middle + 1; } else if value > id { high = middle; } else { return true; }
-    }
-    return false;
-}
-fn typeOf(self_: const Module&, id: Id) -> squid_check_types::Id { return self_.nodes[id].ty; }
-fn operationValue(self_: const Module&, id: Id) -> OperationValue {
+inline fn row(self_: const Types&, id: squid_check_effects::Id) -> squid_check_effects::Row { return self_.effects.node(id); }
+inline fn rowLabels(self_: const Types&, id: squid_check_effects::Id) -> const squid_check_effects::Label[:] { return self_.effects.list(self_.row(id).labels); }
+inline fn operation(self_: const Types&, label: squid_check_effects::Label) -> squid_check_types::Operation { return self_.operations[label]; }
+inline fn operationArguments(self_: const Types&, label: squid_check_effects::Label) -> const squid_check_types::Id[:] { return self_.list(self_.operation(label).arguments); }
+inline fn node(self_: const Module&, id: Id) -> Node { return self_.nodes[id]; }
+inline fn span(self_: const Module&, id: Id) -> Span { return self_.spans[id]; }
+inline fn typeOf(self_: const Module&, id: Id) -> squid_check_types::Id { return self_.nodes[id].ty; }
+inline fn operationValue(self_: const Module&, id: Id) -> OperationValue {
     assert(self_.node(id).tag == Tag.operation_value); return self_.operation_values[self_.node(id).a];
 }
-fn operationValueArguments(self_: const Module&, id: Id) -> const squid_check_types::Id[:] { return self_.types.list(self_.operationValue(id).arguments); }
-fn handleEffects(self_: const Module&, id: Id) -> squid_support::Option<HandleEffects> {
-    let value = self_.node(id); assert(value.tag == Tag.handle);
-    if value.c == 0 { return squid_support::Option<HandleEffects> { false, default<HandleEffects>() , ..}; }
-    return squid_support::Option<HandleEffects> { true, self_.handle_effects[value.c - 1] , ..};
-}
-fn dispatchSignature(self_: const Module&, id: Id) -> squid_check_types::Id {
+inline fn operationValueArguments(self_: const Module&, id: Id) -> const squid_check_types::Id[:] { return self_.types.list(self_.operationValue(id).arguments); }
+inline fn dispatchSignature(self_: const Module&, id: Id) -> squid_check_types::Id {
     if self_.dispatch_signatures.len == 0 { return 0; } return self_.dispatch_signatures[id];
 }
 fn children(self_: const Module&, id: Id) -> const Id[:] {
@@ -621,13 +586,13 @@ fn call(self_: const Module&, id: Id) -> Call {
     let value = self_.node(id); assert(value.tag == Tag.call); let target = self_.calls[value.a];
     return Call { target.target, target.callee_type, self_.children(id), target.own, ..};
 }
-fn reference(self_: const Module&, id: Id) -> BindingRef { assert(self_.node(id).tag == Tag.reference); return self_.references[self_.node(id).a]; }
-fn binding(self_: const Module&, id: BindingId) -> Binding { return self_.bindings[id]; }
-fn body(self_: const Module&, id: BindingId) -> const Body? {
+inline fn reference(self_: const Module&, id: Id) -> BindingRef { assert(self_.node(id).tag == Tag.reference); return self_.references[self_.node(id).a]; }
+inline fn binding(self_: const Module&, id: BindingId) -> Binding { return self_.bindings[id]; }
+inline fn body(self_: const Module&, id: BindingId) -> const Body? {
     let body_id = self_.bindings[id].body_id; if body_id == 0 { return null; } return self_.bodies[body_id];
 }
-fn bodyParameters(self_: const Module&, value: const Body&) -> const Parameter[:] { return self_.parameters[value.parameters.start..value.parameters.start + value.parameters.len]; }
-fn branchMerges(self_: const Module&, id: Id) -> const Merge[:] {
+inline fn bodyParameters(self_: const Module&, value: const Body&) -> const Parameter[:] { return self_.parameters[value.parameters.start..value.parameters.start + value.parameters.len]; }
+inline fn branchMerges(self_: const Module&, id: Id) -> const Merge[:] {
     if self_.merge_ranges.len == 0 { return self_.merges[..0]; }
     let range = self_.merge_ranges[id];
     return self_.merges[range.start..range.start + range.len];
@@ -641,7 +606,7 @@ fn sparkExtraDimEnd(self_: const Module&, id: Id, dim: i64) -> Id { let value = 
 fn sparkExtraDimPattern(self_: const Module&, id: Id, dim: i64) -> PatternId { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.extra[value.b + (dim as u32) * 3 + 2]; }
 fn sparkCaptures(self_: const Module&, id: Id) -> const BindingId[:] { let range = self_.sparkInfo(id).captures; return self_.extra[range.start..range.start + range.len]; }
 fn breakValues(self_: const Module&, id: Id) -> const Id[:] { assert(self_.node(id).tag == Tag.break_); return self_.children(id); }
-fn name(self_: const Module&, range: Name) -> const u8[:] { return self_.names[range.start..range.start + range.len]; }
+inline fn name(self_: const Module&, range: Name) -> const u8[:] { return self_.names[range.start..range.start + range.len]; }
 fn fieldSpelling(self_: const Module&, symbol: u32) -> squid_support::Option<const u8[:]> {
     var low: i64 = 0; var high = self_.field_names.len;
     while low < high {
@@ -651,13 +616,13 @@ fn fieldSpelling(self_: const Module&, symbol: u32) -> squid_support::Option<con
     }
     return squid_support::none<const u8[:]>();
 }
-fn nominal(self_: const Module&, index: u32) -> Nominal { return self_.nominals[index]; }
-fn nominalConstructors(self_: const Module&, index: u32) -> const u32[:] { let range = self_.nominals[index].constructors; return self_.extra[range.start..range.start + range.len]; }
-fn constructor(self_: const Module&, index: u32) -> Constructor { return self_.constructors[index]; }
-fn recordDestinations(self_: const Module&, id: Id) -> const u32[:] { let value = self_.node(id); assert(value.tag == Tag.record); return self_.extra[value.c..value.c + value.b]; }
-fn projection(self_: const Module&, index: u32) -> Projection { return self_.projections[index]; }
-fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }
-fn pattern(self_: const Module&, id: PatternId) -> Pattern { return self_.patterns[id]; }
+inline fn nominal(self_: const Module&, index: u32) -> Nominal { return self_.nominals[index]; }
+inline fn nominalConstructors(self_: const Module&, index: u32) -> const u32[:] { let range = self_.nominals[index].constructors; return self_.extra[range.start..range.start + range.len]; }
+inline fn constructor(self_: const Module&, index: u32) -> Constructor { return self_.constructors[index]; }
+inline fn recordDestinations(self_: const Module&, id: Id) -> const u32[:] { let value = self_.node(id); assert(value.tag == Tag.record); return self_.extra[value.c..value.c + value.b]; }
+inline fn projection(self_: const Module&, index: u32) -> Projection { return self_.projections[index]; }
+inline fn projectionVariants(self_: const Module&, index: u32) -> const ProjectionVariant[:] { let range = self_.projections[index].variants; return self_.projection_variants[range.start..range.start + range.len]; }
+inline fn pattern(self_: const Module&, id: PatternId) -> Pattern { return self_.patterns[id]; }
 fn patternChildren(self_: const Module&, id: PatternId) -> const PatternId[:] { let value = self_.pattern(id); assert(value.tag == PatternTag.product || value.tag == PatternTag.collection); return self_.extra[value.a..value.a + value.b]; }
 fn matchInfo(self_: const Module&, id: Id) -> MatchInfo { let value = self_.node(id); assert(value.tag == Tag.match_); return self_.matches[value.a]; }
 fn matchInputs(self_: const Module&, id: Id) -> const Id[:] { let range = self_.matchInfo(id).inputs; return self_.extra[range.start..range.start + range.len]; }
@@ -672,8 +637,8 @@ fn arrayOperation(self_: const Module&, id: Id) -> ArrayOp {
     let operation, error = squid_backend_collection_ops::opFromCode(value.c);
     assert(error == squid_error::Error.none); return operation;
 }
-fn closure(self_: const Module&, id: Id) -> ClosureInfo { let value = self_.node(id); assert(value.tag == Tag.closure); return self_.closures[value.a]; }
-fn closureCaptures(self_: const Module&, id: Id) -> const BindingId[:] { let range = self_.closure(id).captures; return self_.extra[range.start..range.start + range.len]; }
+inline fn closure(self_: const Module&, id: Id) -> ClosureInfo { let value = self_.node(id); assert(value.tag == Tag.closure); return self_.closures[value.a]; }
+inline fn closureCaptures(self_: const Module&, id: Id) -> const BindingId[:] { let range = self_.closure(id).captures; return self_.extra[range.start..range.start + range.len]; }
 fn primitive(self_: const Module&, id: Id) -> Primitive { let value = self_.node(id); assert(value.tag == Tag.primitive_function); return self_.primitives[value.a]; }
 fn panicMessage(self_: const Module&, id: Id) -> const u8[:] { let value = self_.node(id); assert(value.tag == Tag.panic); return self_.name(Name { value.a, value.b , ..}); }
 
@@ -1018,32 +983,11 @@ fn patternTagCode(value: PatternTag) -> u32 {
         collection => { return 8; },
     }
 }
-fn patternTagFromCode(code: u32) -> PatternTag, squid_error::Error {
-    match code {
-        0 => { return PatternTag.invalid, squid_error::Error.none; },
-        1 => { return PatternTag.wildcard, squid_error::Error.none; },
-        2 => { return PatternTag.bind, squid_error::Error.none; },
-        3 => { return PatternTag.constant, squid_error::Error.none; },
-        4 => { return PatternTag.value, squid_error::Error.none; },
-        5 => { return PatternTag.product, squid_error::Error.none; },
-        6 => { return PatternTag.constructor, squid_error::Error.none; },
-        7 => { return PatternTag.record_payload, squid_error::Error.none; },
-        8 => { return PatternTag.collection, squid_error::Error.none; },
-        _ => { return PatternTag.invalid, squid_error::Error.core_limit; },
-    }
-}
 
 fn primitiveKindCode(value: PrimitiveKind) -> u32 {
     match value {
         scalar => { return 0; },
         array => { return 1; },
-    }
-}
-fn primitiveKindFromCode(code: u32) -> PrimitiveKind, squid_error::Error {
-    match code {
-        0 => { return PrimitiveKind.scalar, squid_error::Error.none; },
-        1 => { return PrimitiveKind.array, squid_error::Error.none; },
-        _ => { return PrimitiveKind.scalar, squid_error::Error.core_limit; },
     }
 }
 
@@ -1054,14 +998,6 @@ fn updateKindCode(value: UpdateKind) -> u32 {
         comptime_field => { return 2; },
     }
 }
-fn updateKindFromCode(code: u32) -> UpdateKind, squid_error::Error {
-    match code {
-        0 => { return UpdateKind.field, squid_error::Error.none; },
-        1 => { return UpdateKind.index, squid_error::Error.none; },
-        2 => { return UpdateKind.comptime_field, squid_error::Error.none; },
-        _ => { return UpdateKind.field, squid_error::Error.core_limit; },
-    }
-}
 
 fn loopKindCode(value: LoopKind) -> u32 {
     match value {
@@ -1069,15 +1005,6 @@ fn loopKindCode(value: LoopKind) -> u32 {
         range => { return 1; },
         array => { return 2; },
         update_ => { return 3; },
-    }
-}
-fn loopKindFromCode(code: u32) -> LoopKind, squid_error::Error {
-    match code {
-        0 => { return LoopKind.forever, squid_error::Error.none; },
-        1 => { return LoopKind.range, squid_error::Error.none; },
-        2 => { return LoopKind.array, squid_error::Error.none; },
-        3 => { return LoopKind.update_, squid_error::Error.none; },
-        _ => { return LoopKind.forever, squid_error::Error.core_limit; },
     }
 }
 
@@ -1096,24 +1023,6 @@ fn codeCode(value: Code) -> u32 {
         lent_result_value => { return 10; },
         kept_value => { return 11; },
         parallel_mutable_capture => { return 12; },
-    }
-}
-fn codeFromCode(code: u32) -> Code, squid_error::Error {
-    match code {
-        0 => { return Code.unchecked, squid_error::Error.none; },
-        1 => { return Code.unsupported, squid_error::Error.none; },
-        2 => { return Code.unresolved_binding, squid_error::Error.none; },
-        3 => { return Code.invalid_call, squid_error::Error.none; },
-        4 => { return Code.complexity, squid_error::Error.none; },
-        5 => { return Code.aliased_update, squid_error::Error.none; },
-        6 => { return Code.spent_value, squid_error::Error.none; },
-        7 => { return Code.own_argument, squid_error::Error.none; },
-        8 => { return Code.own_function_value, squid_error::Error.none; },
-        9 => { return Code.result_not_owned, squid_error::Error.none; },
-        10 => { return Code.lent_result_value, squid_error::Error.none; },
-        11 => { return Code.kept_value, squid_error::Error.none; },
-        12 => { return Code.parallel_mutable_capture, squid_error::Error.none; },
-        _ => { return Code.unchecked, squid_error::Error.core_limit; },
     }
 }
 

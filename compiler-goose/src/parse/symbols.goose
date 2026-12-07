@@ -50,7 +50,7 @@ fn canonical(pool:const Pool&)->Pool {
  return Pool{visible:pool.visible,read_only:pool.read_only,missing_name:pool.missing_name,owner_id:pool.owner_id,bytes:state.bytes,entries:state.entries,buckets:state.buckets,lease:pool.lease,generation:pool.generation};
 }
 fn deinit(pool: Pool&) { if pool.lease==0 { return; } assert(!pool.read_only&&valid(pool)); pool.bytes.deinit(); pool.entries.deinit(); pool.buckets.deinit(); let at=pool.lease-1; states[at].live=false; states.free(at); pool=Pool {}; }
-fn get(pool: const Pool&, symbol: Symbol) -> const u8[:] {
+inline fn get(pool: const Pool&, symbol: Symbol) -> const u8[:] {
  if symbol == absent { return pool.bytes.items[..0]; }
  if symbol>pool.visible {states[pool.lease-1].outside_view=true;}
  let e = pool.entries.items[symbol-1]; return pool.bytes.items[e.offset..e.offset+e.len];
@@ -105,10 +105,10 @@ inline fn probe(pool:const Pool&,text:const u8[:],hash:u64)->i64 {
   slot=(slot+1)&mask;
  }
 }
-fn find(pool:const Pool&,text:const u8[:],hash:u64)->Symbol,bool {
+inline fn find(pool:const Pool&,text:const u8[:],hash:u64)->Symbol,bool {
  let id=probe(pool,text,hash);if id<0 {return absent,false;}return id as Symbol,true;
 }
-fn lookup(pool:const Pool&,text:const u8[:])->Symbol,bool {return find(pool,text,hashBytes(text));}
+inline fn lookup(pool:const Pool&,text:const u8[:])->Symbol,bool {return find(pool,text,hashBytes(text));}
 fn zeroBuckets(slice:Symbol[:]) {
  if slice.len==0 {return;}
  slice[0]=0;var n:i64=1;

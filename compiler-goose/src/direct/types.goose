@@ -224,8 +224,8 @@ root struct Types {
     field_id_len: u32[>..] = [],
     field_ids: u32[>..] = [],
     // Direct-mapped cache for fieldNameOf: key64(unit, symbol) -> field_id.
-    fn_cache_keys: u64[256] = [0; 256],
-    fn_cache_vals: u32[256] = [0; 256],
+    fn_cache_keys: u64[4096] = [0; 4096],
+    fn_cache_vals: u32[4096] = [0; 4096],
     nominal_positions: U64Map = U64Map {},
     in_layout: bool[>..] = [],
     // Nominal types that contain themselves: always one pointer to an
@@ -277,16 +277,16 @@ fn isNoVars(self_: const Types&, unit_id: u32, ty: TId) -> bool {
     return self_.closed_vals[idx] != 0xffffffff || self_.no_vars_vals[idx] == 2;
 }
 
-let fill_ffffffff: u32[256] = [0xffffffff; 256];
-let fill_zeros_u8: u8[256] = [0; 256];
+let fill_ffffffff: u32[1024] = [0xffffffff; 1024];
+let fill_zeros_u8: u8[4096] = [0; 4096];
 fn growFill(buf: u32[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(fill_ffffffff[..]); rem -= 256; }
+    while rem >= 1024 { buf.append(fill_ffffffff[..]); rem -= 1024; }
     if rem > 0 { buf.append(fill_ffffffff[..rem]); }
 }
 fn growZerosU8(buf: u8[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(fill_zeros_u8[..]); rem -= 256; }
+    while rem >= 4096 { buf.append(fill_zeros_u8[..]); rem -= 4096; }
     if rem > 0 { buf.append(fill_zeros_u8[..rem]); }
 }
 fn initUnitTables(self_: Types&) {
@@ -331,12 +331,9 @@ fn resetClosedUnit(self_: Types&, unit_id: u32) {
         self_.field_id_len[idx] = fneed as u32;
         growFill(self_.field_ids, fneed);
     }
-    for ci in 0..256 { self_.fn_cache_keys[ci] = 0; }
+    for ci in 0..4096 { self_.fn_cache_keys[ci] = 0; }
 }
 
-fn resetClosed(self_: Types&) {
-    for idx in 0..self_.units.len { resetClosedUnit(self_, (idx + 1) as u32); }
-}
 
 fn init(self_: Types&) {
     // Pre-seed canonical layout patterns:
@@ -431,16 +428,19 @@ fn envPut(self_: Types&, env: Env&, unit_id: u32, ty: TId, value: Ty) {
 
 // --- Interning ----------------------------------------------------------
 
-fn hashEncoding(tag: u32, payload: const u32[:]) -> u64 {
-    var h = ::hash(tag);
-    for word in payload { h = ::hash_combine(h, ::hash(word)); }
-    return h;
+inline fn hashEncoding(tag: u32, payload: const u32[:]) -> u64 {
+    var h: u64 = ((tag as u64) + 1) * 0x9e3779b97f4a7c15;
+    for word in payload {
+        h = (h ^ ((word as u64) + 0x9e3779b97f4a7c15)) * 0xbf58476d1ce4e5b9;
+    }
+    return h ^ (h >> 31);
 }
-fn sameEncoding(self_: const Types&, id: Ty, tag: u32, payload: const u32[:]) -> bool {
+inline fn sameEncoding(self_: const Types&, id: Ty, tag: u32, payload: const u32[:]) -> bool {
     let span = self_.keys[id];
     if span.len != payload.len + 1 { return false; }
-    if self_.encodings[span.start] != tag { return false; }
-    for word, at in payload { if self_.encodings[span.start + 1 + at] != word { return false; } }
+    let base = span.start as i64;
+    if self_.encodings[base] != tag { return false; }
+    for word, at in payload { if self_.encodings[base + 1 + at] != word { return false; } }
     return true;
 }
 fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
@@ -942,7 +942,7 @@ fn fieldName(self_: Types&, text: Text) -> u32 {
 }
 fn fieldNameOf(self_: Types&, m: const Module&, symbol: u32, intern_missing: bool) -> u32, bool {
     let fkey = key64(m.unit, symbol);
-    let fslot = (((m.unit * 2654435761) ^ (symbol * 2246822507)) & 255) as i64;
+    let fslot = (((m.unit * 2654435761) ^ (symbol * 2246822507)) & 4095) as i64;
     if self_.fn_cache_keys[fslot] == fkey { return self_.fn_cache_vals[fslot], true; }
     var low: i64 = 0;
     var high = m.field_names.len;
@@ -1235,24 +1235,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             var found = false;
             var found_ty: Ty = 0;
             let unit_count = self_.units.len;
+            let proj_sp = m.fieldSpelling(proj_member);
             for unit_idx in 0..unit_count {
-                var want_name = proj_member;
-                if self_.units[unit_idx].unit != m.unit {
-                    want_name = 0;
-                    for declared in m.contracts {
-                        if declared.identity != contract_id { continue; }
-                        for member, mi in m.contract_members[declared.members.start..declared.members.start + declared.members.len] {
-                            if member.name != proj_member { continue; }
-                            for observed in self_.units[unit_idx].contracts {
-                                if observed.identity == contract_id && mi < observed.members.len {
-                                    want_name = self_.units[unit_idx].contract_members[observed.members.start + mi].name;
-                                }
-                            }
-                        }
-                    }
-                }
-                if want_name == 0 { continue; }
                 let impl_count = self_.units[unit_idx].implementations.len;
+                if impl_count == 0 { continue; }
+                let same_unit = self_.units[unit_idx].unit == m.unit;
+                if !same_unit && !proj_sp.present { continue; }
                 for impl_idx in 0..impl_count {
                     let impl_ = self_.units[unit_idx].implementations[impl_idx];
                     if impl_.contract != contract_id { continue; }
@@ -1278,7 +1266,13 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let mem_end = mem_start + (impl_.members.len as i64);
                     for mi in mem_start..mem_end {
                         let member = self_.units[unit_idx].implementation_members[mi];
-                        if member.kind == squid_reuse_principal_interface::ImplementationMemberKind.type_ && member.name == want_name {
+                        if member.kind != squid_reuse_principal_interface::ImplementationMemberKind.type_ { continue; }
+                        var name_match = same_unit && member.name == proj_member;
+                        if !name_match && proj_sp.present {
+                            let msp = self_.units[unit_idx].fieldSpelling(member.name);
+                            name_match = msp.present && msp.value == proj_sp.value;
+                        }
+                        if name_match {
                             mem_root = member.root;
                             has_mem = true;
                             break;
@@ -2300,12 +2294,6 @@ fn flatBytes(self_: Types&, ty: Ty) -> u32, Error {
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
     return self_.flat_bytes_vals[ty], Error.none;
-}
-fn flatAlign(self_: Types&, ty: Ty) -> u32, Error {
-    if self_.flat_align_vals[ty] != 0 { return self_.flat_align_vals[ty] as u32, Error.none; }
-    let err = computeMemLayout(self_, ty);
-    if err != Error.none { return 1, err; }
-    return self_.flat_align_vals[ty] as u32, Error.none;
 }
 fn isPlainMem(self_: Types&, ty: Ty) -> bool, Error {
     if self_.plain_mem_vals[ty] != 0 { return self_.plain_mem_vals[ty] == 2, Error.none; }

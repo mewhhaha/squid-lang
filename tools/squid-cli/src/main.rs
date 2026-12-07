@@ -740,25 +740,13 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     } else {
         run_squidc(tc, &compiler_args)
     };
-    let mut res = match compile {
+    let res = match compile {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    // Backwards-compatible fallback when pairing a newer `squid` CLI with an older `squidc`
-    // binary that has not yet been rebuilt with `--single-shot`.
-    if wasi && !res.success && res.stdout.trim().is_empty() && res.stderr.trim().is_empty() {
-        compiler_args.retain(|a| a != "--single-shot");
-        res = match run_squidc(tc, &compiler_args) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("{e}");
-                return 1;
-            }
-        };
-    }
 
     if json && ((!wasi && !wasm_opt) || !res.success) {
         if !res.stdout.is_empty() {

@@ -1,6 +1,6 @@
 // Source contract: token definitions. Stable public ordinals.
 namespace squid_parse_token;
-import binary;
+import support.bytes;
 
 type Tag = u32;
 let eof: Tag = 0;
@@ -45,9 +45,6 @@ let kw_type: Tag = 38;
 let kw_is: Tag = 39;
 let kw_data: Tag = 40;
 let kw_effect: Tag = 41;
-let kw_infixl: Tag = 42;
-let kw_infixr: Tag = 43;
-let kw_infix: Tag = 44;
 let kw_func: Tag = 45;
 let kw_if: Tag = 46;
 let kw_then: Tag = 47;
@@ -60,10 +57,8 @@ let kw_in: Tag = 53;
 let kw_ever: Tag = 54;
 let kw_use: Tag = 55;
 let kw_return: Tag = 56;
-let kw_yield: Tag = 57;
 let kw_break: Tag = 58;
 let kw_continue: Tag = 59;
-let kw_complete: Tag = 60;
 let kw_true: Tag = 61;
 let kw_false: Tag = 62;
 let kw_and: Tag = 63;
@@ -76,7 +71,6 @@ let newline: Tag = 69;
 let indent: Tag = 70;
 let dedent: Tag = 71;
 let kw_not: Tag = 72;
-let kw_fork: Tag = 74;
 let semicolon: Tag = 75;
 let kw_spark: Tag = 76;
 let char_literal: Tag = 77;
@@ -92,7 +86,7 @@ fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.
 fn keyword(value: const u8[:]) -> Tag {
     match value.len {
         2 => {
-            match binary::u16le(value,0) {
+            match squid_bytes::get_u16(value,0) {
                 0x7361 => { return kw_as; }, // as
                 0x6f64 => { return kw_do; }, // do
                 0x6e69 => { return kw_in; }, // in
@@ -104,7 +98,7 @@ fn keyword(value: const u8[:]) -> Tag {
             }
         },
         3 => {
-            match binary::u16le(value,0) | (value[2] as u32 << 16) {
+            match (squid_bytes::get_u16(value,0) as u32) | (value[2] as u32 << 16) {
                 0x646e61 => { return kw_and; }, // and
                 0x726f66 => { return kw_for; }, // for
                 0x74656c => { return kw_let; }, // let
@@ -114,7 +108,7 @@ fn keyword(value: const u8[:]) -> Tag {
             }
         },
         4 => {
-            match binary::u32le(value,0) {
+            match squid_bytes::get_u32(value,0) {
                 0x65736163 => { return kw_case; }, // case
                 0x61746164 => { return kw_data; }, // data
                 0x65736c65 => { return kw_else; }, // else

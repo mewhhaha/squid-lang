@@ -455,10 +455,6 @@ fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn
     }
 }
 
-fn noteLambdaSetLambda(g: Generator&, f: Fn&, lambda: u32, value: Val, id: u32) {
-    if value.len != 2 { return; }
-    recordSingletonLambda(g, f, lambda, w(g, value, 0), w(g, value, 1), value.ty, id);
-}
 
 // Records singleton (or type-filtered singleton) lambda-set facts for `value`
 // of node `id` (both direct function values and functions embedded in unboxed

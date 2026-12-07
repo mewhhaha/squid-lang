@@ -16,8 +16,8 @@ struct Field { name: u32, pattern: Id }
 struct Store {lease:u32=0,generation:u64=0}
 
 
-fn node(self_: Store, id: Id) -> Node { return self_.nodes().items[id]; }
-fn list(self_: Store, span: List) -> const Id[:] { return self_.extra().items[span.start..span.start + span.len]; }
+inline fn node(self_: Store, id: Id) -> Node { return self_.nodes().items[id]; }
+inline fn list(self_: Store, span: List) -> const Id[:] { return self_.extra().items[span.start..span.start + span.len]; }
 fn saveList(self_: Store&, values: const Id[:]) -> List, squid_error::Error {
     if values.len > 0xffffffff - self_.extra().len { return List {..}, squid_error::Error.type_limit; }
     let start = self_.extra().len as u32;
@@ -42,7 +42,7 @@ fn record(self_: Store&, fields: const Field[:]) -> Id, squid_error::Error {
     for item in fields {self_.extra().push(item.name);self_.extra().push(item.pattern);if self_.extra().failure!=squid_error::Error.none {return 0,self_.extra().failure;}}
     return add(self_, Node { Kind.record, start, fields.len as u32 , ..});
 }
-fn field(self_: Store, value: Node, index: i64) -> Field {
+inline fn field(self_: Store, value: Node, index: i64) -> Field {
     assert(value.kind == Kind.record && index < value.b);
     return Field { self_.extra().items[value.a + index * 2], self_.extra().items[value.a + index * 2 + 1] , ..};
 }
@@ -100,11 +100,11 @@ fn restore(self_:Words&,values:const u32[:])->Error {self_.clear();self_.append(
 
 struct OwnerState {nodes:Nodes=Nodes{..},extra:Words=Words{..},generation:u64=0,live:bool=false}
 reusable var owners:OwnerState[>..]=[];
-fn validLease(lease:u32,generation:u64)->bool {return lease!=0 && lease-1<owners.len && owners[lease-1].live && owners[lease-1].generation==generation;}
-fn valid(self_:Store)->bool {return validLease(self_.lease,self_.generation);}
-fn nodes(self_:Store)->Nodes& {assert(valid(self_));return owners[self_.lease-1].nodes;}
-fn extra(self_:Store)->Words& {assert(valid(self_));return owners[self_.lease-1].extra;}
-fn canonical(lease:u32,generation:u64)->Store {assert(validLease(lease,generation));return Store{lease:lease,generation:generation};}
+inline fn validLease(lease:u32,generation:u64)->bool {return lease!=0 && lease-1<owners.len && owners[lease-1].live && owners[lease-1].generation==generation;}
+inline fn valid(self_:Store)->bool {return validLease(self_.lease,self_.generation);}
+inline fn nodes(self_:Store)->Nodes& {assert(valid(self_));return owners[self_.lease-1].nodes;}
+inline fn extra(self_:Store)->Words& {assert(valid(self_));return owners[self_.lease-1].extra;}
+inline fn canonical(lease:u32,generation:u64)->Store {assert(validLease(lease,generation));return Store{lease:lease,generation:generation};}
 fn checkedView(store:Store)->Store {return canonical(store.lease,store.generation);}
 fn initPooled()->Store,Error {if owners.len>=0xffffffff {return Store{..},squid_error::Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let index=owners.alloc_index(OwnerState{generation:generation,live:true, ..});return Store{lease:(index+1) as u32,generation:generation},squid_error::Error.none;}
 fn init()->Store,Error {return initPooled();}

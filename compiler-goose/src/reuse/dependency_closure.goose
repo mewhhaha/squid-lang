@@ -18,7 +18,6 @@ import check.core_builder;
 import check.check;
 import check.types;
 import check.frozen_core_validation;
-import check.parallel_lowering;
 import support.option;
 import support.error;
 import support.native;
@@ -60,7 +59,6 @@ fn checkInterfaceUnits(owner: const Interface&,units: const u32[:]) -> Error {
  for operation in owner.effect_templates { let ignored,error=mapped(units,operation.identity.unit); if error!=squid_error::Error.none { return error; } }
  for member in owner.associated { let ignored,error=mapped(units,member.identity.unit); if error!=squid_error::Error.none { return error; } } return squid_error::Error.none;
 }
-fn copyCore(value: const Core&) -> squid_reuse_dependency_payload::Owned<Core>,Error { return squid_reuse_dependency_payload::clone(value); }
 fn copyModule(value: const Module&) -> OwnedModule,Error { return squid_reuse_dependency_payload::clone(value); }
 fn external(value: const Frozen&,current: i64,target: squid_reuse_principal_interface::ExternalTarget) -> Error { var unit=target.unit; if unit==0 { unit=(current+1) as u32; } if unit==0||unit>value.modules.len { return squid_error::Error.invalid_artifact; } if target.binding==0||target.binding>=value.modules[unit-1].interface.bindings.len { return squid_error::Error.invalid_artifact; } return squid_error::Error.none; }
 // Complete owner validation of a decoded closure before numeric relocation.

@@ -1,8 +1,7 @@
-// A variable's principal and historical views must survive rollback and
-// suspension with the same node IDs and the same cursor semantics.
+// A variable's principal and historical views must survive rollback
+// with the same node IDs and the same cursor semantics.
 import check.types;
 import check.effects;
-import check.type_store_snapshot;
 import support.error;
 
 fn effectHistory() {
@@ -121,11 +120,6 @@ fn sparseResolutionEpochs() {
             let start=store.projection_steps;
             let value,error=store.resolveDepth(changed,0,1);
             assert(error==ok && value==squid_check_types::boolean && store.projection_steps==start+2);
-            if i==63 {
-                var snapshot,se=squid_check_type_store_snapshot::suspendStore(store);
-                assert(se==ok && squid_check_type_store_snapshot::restoreStore(snapshot,store)==ok);
-                assert(snapshot.deinit()==ok);
-            }
             let cached,ce=store.resolveDepth(changed,0,1);
             assert(ce==ok && cached==value && store.projection_steps==start+3);
         }
@@ -201,9 +195,6 @@ fn main() {
     let shape=store.node(resolved);
     assert(store.recordField(shape,0).ty==squid_check_types::u32_type && store.recordField(shape,1).ty==future);
 
-    var snapshot,se=squid_check_type_store_snapshot::suspendStore(store);assert(se==ok);
-    assert(squid_check_type_store_snapshot::restoreStore(snapshot,store)==ok);
-    assert(snapshot.deinit()==ok);
     let resumed,e5=store.variableView(index,0);assert(e5==ok && resumed==root);
     let resumed_later,e6=store.variableView(index,clock+1);assert(e6==ok && resumed_later==future);
     store.rollback(original);

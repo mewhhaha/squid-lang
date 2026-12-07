@@ -206,13 +206,4 @@ fn operation(op: squid_check_core::Op, lane: Lane) -> squid_support::Option<Intr
     }
     return squid_support::none<Intrinsic>();
 }
-fn vectorOnly(op: squid_check_core::Op) -> bool {
-    return op == squid_check_core::Op.shift_right_signed || op == squid_check_core::Op.min || op == squid_check_core::Op.max ||
-        op == squid_check_core::Op.bit_not || op == squid_check_core::Op.bit_andnot || op == squid_check_core::Op.any_true || op == squid_check_core::Op.all_true ||
-        op == squid_check_core::Op.select || op == squid_check_core::Op.shuffle || op == squid_check_core::Op.swizzle || op == squid_check_core::Op.broadcast ||
-        op == squid_check_core::Op.bits || op == squid_check_core::Op.from_bits || op == squid_check_core::Op.relaxed_madd || op == squid_check_core::Op.relaxed_nmadd ||
-        op == squid_check_core::Op.convert_i32_f32 || op == squid_check_core::Op.convert_f32_i32;
-}
 fn pairs(op: squid_check_core::Op) -> bool { op == squid_check_core::Op.select || op == squid_check_core::Op.relaxed_madd || op == squid_check_core::Op.relaxed_nmadd || op == squid_check_core::Op.shuffle }
-fn literalLanes(op: squid_check_core::Op) -> bool { op == squid_check_core::Op.shuffle || op == squid_check_core::Op.swizzle || op == squid_check_core::Op.broadcast }
-fn laneLimit(op: squid_check_core::Op) -> u32 { if op == squid_check_core::Op.shuffle { return 8; } return 4; }

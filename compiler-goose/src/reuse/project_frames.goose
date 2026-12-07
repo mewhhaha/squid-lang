@@ -36,26 +36,6 @@ fn readRequestFrame(reader: squid_io::Reader, bytes: u8[>..]&) -> RequestFrame, 
     }
     return RequestFrame { bytes[..length], metadata , ..}, true, squid_error::Error.none;
 }
-fn readRequest(reader: squid_io::Reader, bytes: u8[>..<]&) -> bool, Error {
-    var header: u8[8] = default<u8[8]>();
-    let count, error = squid_io::read_short(reader, header);
-    if error != squid_error::Error.none { return false, error; }
-    if count == 0 { return false, squid_error::Error.none; }
-    if count != 8 { return false, squid_error::Error.truncated_frame; }
-    let metadata = squid_bytes::get_u32(header, 0) as i64;
-    let payload = squid_bytes::get_u32(header, 4) as i64;
-    let checked = checkLengths(metadata, payload);
-    if checked != squid_error::Error.none { return false, checked; }
-    if payload != 0 { return false, squid_error::Error.request_payload_unsupported; }
-    bytes.clear(); bytes.resize(metadata, 0);
-    let read = squid_io::read_all(reader, bytes);
-    if read != squid_error::Error.none {
-        bytes.clear();
-        if read == squid_error::Error.end_of_stream { return false, squid_error::Error.truncated_frame; }
-        return false, read;
-    }
-    return true, squid_error::Error.none;
-}
 fn writeParts(writer: squid_io::Writer, metadata: const u8[:], parts: const u8[:][:]) -> Error {
     var size: i64 = 0;
     for part in parts {

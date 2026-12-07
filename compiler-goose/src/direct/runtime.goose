@@ -494,9 +494,6 @@ fn emitOpen(module: squid_direct_writer::Module&, r: const Runtime&, function: u
 fn emit(module: squid_direct_writer::Module&, budgets: Budgets) -> Runtime {
     return emitWithOptions(module, budgets, false, false);
 }
-fn emitWithFork(module: squid_direct_writer::Module&, budgets: Budgets, has_fork: bool) -> Runtime {
-    return emitWithOptions(module, budgets, has_fork, false);
-}
 fn emitWithOptions(module: squid_direct_writer::Module&, budgets: Budgets, has_fork: bool, has_persistent_state: bool) -> Runtime {
     let layout = initWithFork(budgets, has_fork);
     let i32t = squid_direct_writer::VT_i32;

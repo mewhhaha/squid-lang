@@ -2,7 +2,6 @@
 // in parser order, then relocate only symbol fields in the packed syntax.
 namespace squid_reuse_parse_packet;
 import std;
-import binary;
 import parse.ast;
 import parse.lexer;
 import parse.parser;
@@ -21,14 +20,15 @@ let ok = squid_error::Error.none;
 let header_bytes: i64 = 53;
 
 // Per-AST-tag relocation kind for tags 0..=112 (tag_lazy_use_stmt):
-// 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b, 5 = node.a + extra[node.c + 1].
+// 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b,
+// 5 = node.a + extra[node.c + 1], 6 = extra[node.c + 4] if in bounds.
 let reloc_kind: u8[113] = [
     0, 5, 5, 5, 4, 1, 1, 1, 1, 1,
     1, 1, 1, 0, 0, 4, 0, 0, 0, 1,
     1, 1, 0, 0, 1, 0, 0, 0, 1, 0,
     0, 1, 1, 0, 1, 0, 0, 0, 1, 1,
     1, 1, 0, 2, 0, 0, 0, 0, 1, 1,
-    0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
+    2, 0, 0, 1, 1, 0, 0, 0, 6, 0,
     2, 0, 0, 0, 0, 0, 1, 0, 0, 0,
     1, 0, 1, 1, 1, 0, 0, 0, 0, 0,
     0, 1, 0, 0, 1, 3, 0, 0, 0, 0,
@@ -82,15 +82,7 @@ fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
     return true;
 }
 
-fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
-    packet.clear();
-    tokens.clear();
-    comments.clear();
-    diagnostics.clear();
-    var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);
-    if squid_parse_lexer::lex(source,lexed)!=ok || diagnostics.len!=0 {return false;}
-
-    // Reset worker symbol pool to exactly the seed prefix without re-allocating.
+fn seedLocalPool(local: Pool&, seed: const Pool&) -> bool {
     local.bytes.resize(0);
     local.entries.resize(0);
     if seed.entries.len != 0 {
@@ -105,7 +97,31 @@ fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse
         local.buckets.resize(0);
         local.buckets.append(seed.buckets.items);
     }
-    if local.bytes.failure!=ok || local.entries.failure!=ok || local.buckets.failure!=ok {return false;}
+    return local.bytes.failure == ok && local.entries.failure == ok && local.buckets.failure == ok;
+}
+
+fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+    packet.clear();
+    tokens.clear();
+    comments.clear();
+    diagnostics.clear();
+    var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);
+    if squid_parse_lexer::lex(source,lexed)!=ok || diagnostics.len!=0 {return false;}
+
+    // Reset only the suffix added past the seed prefix without re-copying seed bytes/entries.
+    if local.entries.len != seed.entries.len || local.bytes.len != seed.bytes.len {
+        local.bytes.resize(seed.bytes.len);
+        local.entries.resize(seed.entries.len);
+        if seed.buckets.len == 0 {
+            if local.buckets.len != 0 { squid_parse_symbols::zeroBuckets(local.buckets.items); }
+        } else if local.buckets.len == seed.buckets.len {
+            local.buckets.items.move_from(seed.buckets.items);
+        } else {
+            local.buckets.resize(0);
+            local.buckets.append(seed.buckets.items);
+        }
+        if local.bytes.failure!=ok || local.entries.failure!=ok || local.buckets.failure!=ok {return false;}
+    }
     if squid_parse_ast::resetPooled(tree)!=ok {return false;}
     let parsed=squid_parse_parser::parse(source,tokens,local,tree);
     if parsed!=ok || tree.diagnostics.len!=0 {return false;}
@@ -123,6 +139,11 @@ fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse
         writer.write(local.bytes.items[entry.offset..entry.offset+entry.len]);
     }
     return true;
+}
+
+fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+    if !seedLocalPool(local, seed) { return false; }
+    return encodeWithSeededScratch(source, seed, tokens, comments, diagnostics, local, tree, packet);
 }
 
 fn encode(source: const u8[:], seed: const Pool&, packet: u8[>..<]&) -> bool {
@@ -175,34 +196,31 @@ fn read_table_persist<T,B>(shared: u64, id: u32, kind: u32, at: i64&, total: i64
     return true;
 }
 
-fn relocate(prefix:u32, names:const u32[:], symbol: u32&) -> bool {
-    if symbol<=prefix {return true;}
-    let index=symbol-prefix-1;
-    if index>=names.len {return false;}
-    symbol=names[index];
-    return symbol!=0;
+inline fn relocate(prefix:u32, names:const u32[:], symbol: u32&) -> bool {
+    let sym = symbol;
+    if sym <= prefix { return true; }
+    let index = (sym - prefix - 1) as i64;
+    if index >= names.len { return false; }
+    let mapped = names[index];
+    if mapped == 0 { return false; }
+    symbol = mapped;
+    return true;
 }
 
 fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
+    let nodes = tree.nodes.items;
+    let extra = tree.extra.items;
+    let elen = extra.len;
     let nlen = names.len;
-    for &node in tree.nodes.items {
+    for &node in nodes {
         let tag = node.tag;
-        if tag > squid_parse_ast::tag_while_stmt { return false; }
-        if tag==squid_parse_ast::tag_function_return_stmt {
-            if !relocate(prefix, names, node.b) {return false;}
-            continue;
-        }
-        if tag==squid_parse_ast::tag_for_stmt {
-            let slot = node.c as i64 + 4;
-            if slot < tree.extra.len && !relocate(prefix, names, tree.extra.items[slot]) { return false; }
-            continue;
-        }
+        if tag > squid_parse_ast::tag_lazy_use_stmt { return false; }
         let kind = reloc_kind[tag];
         if kind == 0 { continue; }
         if kind == 1 {
             let sym = node.a;
             if sym > prefix {
-                let index = sym - prefix - 1;
+                let index = (sym - prefix - 1) as i64;
                 if index >= nlen { return false; }
                 let mapped = names[index];
                 if mapped == 0 { return false; }
@@ -210,9 +228,13 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
             }
             continue;
         }
+        if kind == 2 {
+            if !relocate(prefix, names, node.b) { return false; }
+            continue;
+        }
         if kind == 5 {
             let slot = node.c as i64 + 1;
-            if slot >= tree.extra.len || !relocate(prefix, names, tree.extra.items[slot]) { return false; }
+            if slot >= elen || !relocate(prefix, names, extra[slot]) { return false; }
             if !relocate(prefix, names, node.a) { return false; }
             continue;
         }
@@ -220,14 +242,17 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
             if !relocate(prefix, names, node.a) || !relocate(prefix, names, node.b) { return false; }
             continue;
         }
-        if kind == 2 {
-            if !relocate(prefix, names, node.b) { return false; }
+        if kind == 6 {
+            let slot = node.c as i64 + 4;
+            if slot < elen && !relocate(prefix, names, extra[slot]) { return false; }
             continue;
         }
         if !relocate(prefix, names, node.c) { return false; }
     }
-    for &meta in tree.test_meta.items {if !relocate(prefix,names,meta.display_name) {return false;}}
-    for &origin in tree.operator_origins.items {if !relocate(prefix,names,origin.member) {return false;}}
+    let metas = tree.test_meta.items;
+    for &meta in metas { if !relocate(prefix, names, meta.display_name) { return false; } }
+    let origins = tree.operator_origins.items;
+    for &origin in origins { if !relocate(prefix, names, origin.member) { return false; } }
     return true;
 }
 

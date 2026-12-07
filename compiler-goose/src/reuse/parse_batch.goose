@@ -18,9 +18,20 @@ struct ParseBatch {
     scratch:u8[:]=default<u8[:]>(),
     total:i64=0,
     shared:u64=0,
+    pids:i64[16]=[0;16],
+    pid_count:i64=0,
 }
 fn deinit(batch:ParseBatch&) {
-    if batch.shared!=0 {squid_native::persist_close(batch.shared);}
+    if batch.shared!=0 {
+        if batch.pid_count!=0 {
+            squid_native::persist_fail(batch.shared);
+            for i in 0..batch.pid_count {
+                if batch.pids[i]>0 {squid_native::wait_success(batch.pids[i] as u32);}
+            }
+            batch.pid_count=0;
+        }
+        squid_native::persist_close(batch.shared);
+    }
     if batch.scratch.len!=0 {owned_source.free_slice(batch.scratch);batch.scratch=default<u8[:]>();}
     batch.paths.deinit(parse_paths);
     batch.raw_paths.deinit(parse_paths);
@@ -70,7 +81,7 @@ fn adopt(batch:ParseBatch&,path:const u8[:],source:const u8[:],symbols:squid_par
     let expected=batch.inputs.items[index].source;
     if !squid_support::same_slice_identity(expected,source) && expected!=source {return false;}
     let id=index+1;
-    let size=squid_native::persist_size(batch.shared,id,2);
+    let size=squid_native::persist_wait_core(batch.shared,id);
     if size<=1 {return false;}
     return squid_reuse_parse_packet::decodeFromPersist(batch.shared,id,2,size,symbols,tree,recorded);
 }
@@ -141,6 +152,7 @@ fn runParseLane<P>(loader:Loader<P>&)->bool {
     var diagnostics:squid_parse_lexer::Diagnostic[>..<]=[];
     var local,pool_err=squid_parse_symbols::initPooled();
     if pool_err!=squid_error::Error.none {return false;}
+    if !squid_reuse_parse_packet::seedLocalPool(local,loader.project.symbols) {local.deinit();return false;}
     var tree,tree_err=squid_parse_ast::initPooled();
     if tree_err!=squid_error::Error.none {local.deinit();return false;}
     var bytes:u8[>..<]=[];
@@ -148,7 +160,7 @@ fn runParseLane<P>(loader:Loader<P>&)->bool {
         let job=squid_native::persist_claim(batch.shared);
         if job==0 {tree.deinit();local.deinit();return true;}
         if job<0 {tree.deinit();local.deinit();return false;}
-        let ok=squid_reuse_parse_packet::encodeWithScratch(batch.inputs.items[job-1].source,loader.project.symbols,tokens,comments,diagnostics,local,tree,bytes);
+        let ok=squid_reuse_parse_packet::encodeWithSeededScratch(batch.inputs.items[job-1].source,loader.project.symbols,tokens,comments,diagnostics,local,tree,bytes);
         if !ok || bytes.len==0 {bytes.clear();bytes.push(0);}
         let id=job as u32;
         if !squid_native::persist_publish(batch.shared,id,2,bytes[0],bytes.len as u64) {tree.deinit();local.deinit();return false;}
@@ -192,19 +204,23 @@ fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
     if shared==0 {return;}
     batch.shared=shared;
     for item,index in batch.inputs.items {
-        if !squid_native::persist_node(shared,(index+1) as u32,item.source.len as u32) {squid_native::persist_close(shared);batch.shared=0;return;}
+        // Prioritize the earliest DFS inputs so the parent starts adopting
+        // immediately while workers finish the remaining files concurrently.
+        let priority = if index < 16 { (1000000000 - index) as u32 } else { item.source.len as u32 };
+        if !squid_native::persist_node(shared,(index+1) as u32,priority) {squid_native::persist_close(shared);batch.shared=0;return;}
     }
-    var pids:i64[16]=[0;16];
-    for lane in 1..(width as i64) {
+    var spawned:i64=0;
+    for lane in 0..(width as i64) {
         let pid=squid_native::fork_process();
         if pid==0 {
             if !runParseLane(loader) {squid_native::persist_fail(shared);squid_native::job_exit(1);}
             squid_native::job_exit(0);
         }
-        if pid>0 {pids[lane]=pid;}
+        if pid>0 {batch.pids[spawned]=pid;spawned+=1;}
     }
-    var ok=runParseLane(loader);
-    if !ok {squid_native::persist_fail(shared);}
-    for pid in pids {if pid>0 && !squid_native::wait_success(pid as u32) {ok=false;}}
-    if !ok {squid_native::persist_close(shared);batch.shared=0;}
+    batch.pid_count=spawned;
+    if spawned==0 {
+        squid_native::persist_close(shared);
+        batch.shared=0;
+    }
 }

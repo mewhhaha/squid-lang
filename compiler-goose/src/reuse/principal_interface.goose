@@ -31,7 +31,7 @@ struct Constructor {
     // The result of this pure monomorphic constructor is its family.
     deferred_result: bool = false,
 }
-struct Associated { identity: Identity, member: u32, operator: squid_check_types::Operator, binding: u32 }
+struct Associated { identity: Identity, member: u32, operator: squid_check_types::Operator, binding: u32, target: ExternalTarget = ExternalTarget { 0, 0 , ..} }
 struct EffectFamily {
     private: bool = false, identity: Identity, name: u32, callable: bool = false,
     parameters: List = List {..}, variables: List = List {..}, patterns: List = List {..},

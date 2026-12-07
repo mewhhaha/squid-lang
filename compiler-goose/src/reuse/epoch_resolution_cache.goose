@@ -33,13 +33,15 @@ fn initPooled()->Cache,Error {
 }
 fn valid(cache:const Cache&)->bool {return cache.lease!=0&&cache.lease-1<states.len&&states[cache.lease-1].live&&states[cache.lease-1].owner==cache.lease_generation;}
 fn deinit(cache:Cache&) {if cache.lease==0 {return;}assert(valid(cache));cache.entries.clear();let at=cache.lease-1;states[at].live=false;states.free(at);cache=Cache {..};}
-fn activate(cache: Cache&, mutation: u32, other: u32) -> bool {
-    assert(valid(cache));
-    if cache.generation == 4294967295 { return false; }
-    if cache.generation != 0 && cache.mutation == mutation && cache.other == other { return true; }
-    cache.entries.restored=false;
-    cache.generation++; cache.mutation = mutation; cache.other = other; cache.count = 0;
-    return cache.generation != 4294967295;
+inline fn activate(cache: Cache&, mutation: u32, other: u32) -> bool {
+    assert(cache.lease != 0 && cache.lease - 1 < states.len);
+    let st: State& = states[cache.lease - 1];
+    assert(st.live && st.owner == cache.lease_generation);
+    if st.generation == 4294967295 { return false; }
+    if st.generation != 0 && st.mutation == mutation && st.other == other { return true; }
+    st.entries.restored = false;
+    st.generation++; st.mutation = mutation; st.other = other; st.count = 0;
+    return st.generation != 4294967295;
 }
 // The physical home is part of the type-store snapshot layout.
 inline fn index(root:u32,mask:i64)->i64 {
@@ -93,21 +95,28 @@ fn put(cache: Cache&, root: u32, result: u32) -> Error {
     assert(cache.lease!=0);
     let st:State& =states[cache.lease-1];
     assert(st.live && st.owner==cache.lease_generation);
-    if st.generation == 0 || st.generation == 4294967295 { abort("inactive resolution cache"); }
+    let gen = st.generation;
+    if gen == 0 || gen == 4294967295 { abort("inactive resolution cache"); }
     if st.entries.len == 0 {
         let error = grow(cache); if error != squid_error::Error.none { return error; }
     }
-    var slot = index(root, st.entries.len - 1);
-    while st.entries.items[slot].generation == st.generation {
-        if st.entries.items[slot].root == root { st.entries.items[slot].result = result; return squid_error::Error.none; }
-        slot = (slot + 1) & (st.entries.len - 1);
+    var entries = st.entries.items;
+    var mask = entries.len - 1;
+    var slot = index(root, mask);
+    loop {
+        let e .= entries[slot];
+        if e.generation != gen { break; }
+        if e.root == root { e.result = result; return squid_error::Error.none; }
+        slot = (slot + 1) & mask;
     }
-    if st.count >= st.entries.len - st.entries.len / 4 {
+    if st.count >= entries.len - entries.len / 4 {
         let error = grow(cache); if error != squid_error::Error.none { return error; }
-        slot = index(root, st.entries.len - 1);
-        while st.entries.items[slot].generation == st.generation { slot = (slot + 1) & (st.entries.len - 1); }
+        entries = st.entries.items;
+        mask = entries.len - 1;
+        slot = index(root, mask);
+        while entries[slot].generation == gen { slot = (slot + 1) & mask; }
     }
-    st.entries.items[slot] = Entry { st.generation, root, result , ..};
+    entries[slot] = Entry { gen, root, result , ..};
     st.count++; let high_water:i64=st.high_water; st.high_water = max(high_water, root as i64 + 1);
     return squid_error::Error.none;
 }

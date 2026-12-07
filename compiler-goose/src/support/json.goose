@@ -223,7 +223,6 @@ fn unionValue<T>(writer: Writer&,value: T) -> squid_error::Error {
     }
 }
 
-fn objectField(writer: Writer&,name: const u8[:]) -> squid_error::Error { return key(writer,name); }
 
 fn write<JsonWriter,T>(writer:JsonWriter&,value:T)->squid_error::Error {return value.squidJsonWrite(writer);}
 fn write(writer:Writer&,value:const u8[:])->squid_error::Error {return squidJsonWrite(value,writer);}

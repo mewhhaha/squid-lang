@@ -11,7 +11,7 @@
 // stacks in State that each body truncates to its own mark.
 namespace squid_direct_emit;
 import std;
-import binary;
+import support.bytes;
 import support.native;
 import check.core;
 import check.types;
@@ -140,6 +140,17 @@ struct Instance {
 }
 struct IndexNode { key: InstanceKey, value: u32, next: u32 }
 struct DispatchNode { unit: u32, identity: NominalIdentity, member: u32, operator: Operator, found: bool, target: BindingRef, next: u32 }
+struct AssocEntry {
+    catalog_unit: u32 = 0,
+    identity_unit: u32 = 0,
+    identity_decl: u32 = 0,
+    key_part: u32 = 0,
+    has_member: bool = false,
+    defining_unit: u32 = 0,
+    is_private: bool = false,
+    target: BindingRef = BindingRef { 0, 0 },
+    next: u32 = 0,
+}
 struct Recorded { failure: Failure, count: u32 = 1, sample_starts: u32[48] = [0; 48], sample_units: u32[48] = [0; 48] }
 
 // A Core block or loop that `return_`/`break_` can leave, at a Wasm depth.
@@ -343,6 +354,12 @@ root struct State {
     // `dispatchTarget` results by catalog unit, receiver and member.
     dispatch_cache: U64Map = U64Map {},
     dispatch_nodes: DispatchNode[>..] = [],
+    // O(1) index of all `catalog.associated` entries by `(catalog_unit?, identity, member/op)`.
+    assoc_indexed: bool = false,
+    assoc_unit_heads: U64Map = U64Map {},
+    assoc_unit_entries: AssocEntry[>..] = [],
+    assoc_global_heads: U64Map = U64Map {},
+    assoc_global_entries: AssocEntry[>..] = [],
     // 0 = unknown, 1 = false, 2 = true, indexed by Ty.
     contents_memory: u8[>..] = [],
     // Effect operations (lowered operation types) and their frame ids.
@@ -439,6 +456,9 @@ root struct State {
     dep_list: u32[>..] = [],
     dep_scratch: DepEntry[>..<] = [],
     dep_frame_mark: i64 = 0,
+    dep_seen_epoch: u32[>..] = [],
+    dep_epoch: u32 = 0,
+    dep_epoch_next: u32 = 0,
     dep_match: bool = true,
     inlined_callees: U64Map = U64Map {},
     inline_edge_pairs: U64Map = U64Map {},
@@ -490,6 +510,8 @@ root struct State {
     worker_specs: WorkerSpec[>..] = [],
     // Cross-function argument specializations (1-based index stored in InstanceKey.parent).
     call_specs: CallSpec[>..] = [],
+    call_spec_heads: U64Map = U64Map {},
+    call_spec_next: u32[>..] = [],
     call_spec_counts: U64Map = U64Map {},
     // Whole-program proof: false iff no NaN payload or NaN sign bit is observable
     // (no F32/F64/v128 `.bits`, no `@flat.*`, no float-bearing export/host/kernel ABI).
@@ -536,9 +558,10 @@ fn mixStagedDigest(g: Generator&, v: u64) {
 
 fn recordDep(g: Generator&, id: u32) {
     if !g.s.track_deps || g.s.active_instance == 0xffffffff { return; }
-    for at in g.s.dep_frame_mark..g.s.dep_scratch.len {
-        if g.s.dep_scratch[at].id == id { return; }
-    }
+    let idx = id as i64;
+    while g.s.dep_seen_epoch.len <= idx { g.s.dep_seen_epoch.push(0); }
+    if g.s.dep_seen_epoch[idx] == g.s.dep_epoch { return; }
+    g.s.dep_seen_epoch[idx] = g.s.dep_epoch;
     g.s.dep_scratch.push(DepEntry { id });
 }
 struct InlineEdge { callee: u64, caller_inst: u32, next: u32 = 0 }
@@ -575,21 +598,13 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     if idx < s.local_refs_base.len { s.local_refs_base[idx] = 0xffffffff; }
     if idx < s.proj_field_base.len { s.proj_field_base[idx] = 0xffffffff; }
     s.dispatch_cache.clear();
+    s.assoc_indexed = false;
+    s.assoc_unit_heads.clear();
+    s.assoc_global_heads.clear();
     s.ls_ready = false;
     s.sys_split_cache.clear();
 }
 
-fn resetAllCaches(s: State&) {
-    for i in 0..s.use_count_base.len { s.use_count_base[i] = 0xffffffff; }
-    for i in 0..s.quantified_base.len { s.quantified_base[i] = 0xffffffff; }
-    for i in 0..s.captured_base.len { s.captured_base[i] = 0xffffffff; }
-    for i in 0..s.inline_ok_base.len { s.inline_ok_base[i] = 0xffffffff; }
-    for i in 0..s.local_refs_base.len { s.local_refs_base[i] = 0xffffffff; }
-    for i in 0..s.proj_field_base.len { s.proj_field_base[i] = 0xffffffff; }
-    s.dispatch_cache.clear();
-    s.ls_ready = false;
-    s.sys_split_cache.clear();
-}
 
 // `units` is the caller's slice. Emitter code reads modules as
 // `g.units[unit - 1]` in place: a module reference returned by a helper is
@@ -597,27 +612,24 @@ fn resetAllCaches(s: State&) {
 // stack truncation (Goose spec 5.2).
 struct Generator { types: squid_direct_types::Types&, module: squid_direct_writer::Module&, s: State&, units: const Module[:], build_inputs:i64 = -1 }
 
-fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide << 32) | low; }
+inline fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide << 32) | low; }
 
 // --- Pools --------------------------------------------------------------
 
-fn wordsOf(g: const Generator&, value: Val) -> const u32[:] { return g.s.words[value.start..value.start + value.len]; }
-fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
-fn valsOf(g: const Generator&, values: Vals) -> const Val[:] { return g.s.vals[values.start..values.start + values.len]; }
-fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
-fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
-fn textOf(g: const Generator&, value: Text) -> Chars { return g.s.text[value.start..value.start + value.len]; }
+inline fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
+inline fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
+inline fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
 // `count` default values, to be filled in.
-let emit_zeros_u8: u8[256] = [0; 256];
-let emit_zeros_u32: u32[64] = [0; 64];
+let emit_zeros_u8: u8[4096] = [0; 4096];
+let emit_zeros_u32: u32[1024] = [0; 1024];
 fn growZerosU8(buf: u8[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(emit_zeros_u8[..]); rem -= 256; }
+    while rem >= 4096 { buf.append(emit_zeros_u8[..]); rem -= 4096; }
     if rem > 0 { buf.append(emit_zeros_u8[..rem]); }
 }
 fn growZerosU32(buf: u32[>..]&, count: i64) {
     var rem = count;
-    while rem >= 64 { buf.append(emit_zeros_u32[..]); rem -= 64; }
+    while rem >= 1024 { buf.append(emit_zeros_u32[..]); rem -= 1024; }
     if rem > 0 { buf.append(emit_zeros_u32[..rem]); }
 }
 fn reserveVals(g: Generator&, count: i64) -> Vals {
@@ -920,27 +932,215 @@ fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowe
     }
     return BindingRef { 0, 0 }, false, true;
 }
-fn findDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
-    var owner_unit = m.unit;
-    if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-    for index in 0..2 {
-        if index == 1 && owner_unit == m.unit { continue; }
-        var catalog_unit = m.unit;
-        if index == 1 { catalog_unit = owner_unit; }
-        let catalog .= unitModule(g, catalog_unit);
+inline fn assocGlobalKey(id_u: u32, id_d: u32, kp: u32) -> u64 {
+    var h: u64 = ((id_u as u64) << 32) | (id_d as u64);
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9;
+    h ^= ((kp as u64) + 1) * 0x9e3779b97f4a7c15;
+    return h ^ (h >> 31);
+}
+inline fn assocUnitKey(cu: u32, id_u: u32, id_d: u32, kp: u32) -> u64 {
+    var h: u64 = ((cu as u64) << 32) | (kp as u64);
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9;
+    h ^= ((id_u as u64) << 32) | (id_d as u64);
+    h = (h ^ (h >> 27)) * 0x94d049bb133111eb;
+    return h ^ (h >> 31);
+}
+fn recordAssocGlobal(g: Generator&, conflict_keys: U64Map&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
+    let gk = assocGlobalKey(id_u, id_d, kp);
+    if is_private { conflict_keys.put(gk, 1); }
+    var gat, _ = g.s.assoc_global_heads.get(gk);
+    var g_skip = false;
+    var g_tail: u32 = 0;
+    while gat != 0 {
+        let ge = g.s.assoc_global_entries[gat - 1];
+        if ge.identity_unit == id_u && ge.identity_decl == id_d && ge.key_part == kp {
+            if ge.is_private || ge.target.unit != resolved.unit || ge.target.binding != resolved.binding || ge.has_member != has_member {
+                conflict_keys.put(gk, 1);
+            }
+            if !ge.is_private || (is_private && ge.defining_unit == def_u) { g_skip = true; break; }
+        }
+        g_tail = gat;
+        gat = ge.next;
+    }
+    if !g_skip {
+        let gidx = (g.s.assoc_global_entries.len as u32) + 1;
+        g.s.assoc_global_entries.push(AssocEntry {
+            catalog_unit: cu,
+            identity_unit: id_u,
+            identity_decl: id_d,
+            key_part: kp,
+            has_member: has_member,
+            defining_unit: def_u,
+            is_private: is_private,
+            target: resolved,
+            next: 0,
+        });
+        if g_tail == 0 { g.s.assoc_global_heads.put(gk, gidx); }
+        else { g.s.assoc_global_entries[g_tail - 1].next = gidx; }
+    }
+}
+fn insertAssocUnit(g: Generator&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
+    let uk = assocUnitKey(cu, id_u, id_d, kp);
+    var uat, _ = g.s.assoc_unit_heads.get(uk);
+    var u_skip = false;
+    var u_tail: u32 = 0;
+    while uat != 0 {
+        let ue = g.s.assoc_unit_entries[uat - 1];
+        if ue.catalog_unit == cu && ue.identity_unit == id_u && ue.identity_decl == id_d && ue.key_part == kp {
+            if !ue.is_private || (is_private && ue.defining_unit == def_u) { u_skip = true; break; }
+        }
+        u_tail = uat;
+        uat = ue.next;
+    }
+    if !u_skip {
+        let uidx = (g.s.assoc_unit_entries.len as u32) + 1;
+        g.s.assoc_unit_entries.push(AssocEntry {
+            catalog_unit: cu,
+            identity_unit: id_u,
+            identity_decl: id_d,
+            key_part: kp,
+            has_member: has_member,
+            defining_unit: def_u,
+            is_private: is_private,
+            target: resolved,
+            next: 0,
+        });
+        if u_tail == 0 { g.s.assoc_unit_heads.put(uk, uidx); }
+        else { g.s.assoc_unit_entries[u_tail - 1].next = uidx; }
+    }
+}
+fn ensureAssociatedIndex(g: Generator&) {
+    if g.s.assoc_indexed { return; }
+    g.s.assoc_indexed = true;
+    g.s.assoc_unit_heads.clear();
+    g.s.assoc_global_heads.clear();
+    // Pass 1: build the global index and detect keys that are private or have
+    // unit-dependent targets. Uniform public keys resolve straight from the
+    // global table without duplicating ~100k per-unit entries.
+    var conflict_keys = U64Map {};
+    for u_idx in 0..g.units.len {
+        let catalog .= g.units[u_idx];
+        let cu = catalog.unit;
         for method in catalog.associated {
-            // Unit zero names built-in receivers; nominals carry their unit.
-            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-            if member != 0 { if method.member != member { continue; } } else if method.operator != operator { continue; }
             var target = method.target;
-            if target.unit == 0 { target.unit = catalog.unit; }
+            if target.unit == 0 { target.unit = cu; }
             if !hasUnit(g, target.unit) { continue; }
             let defining .= unitModule(g, target.unit);
-            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-            return resolve(g, catalog, target), true;
+            let def_bind = defining.binding(target.binding);
+            let is_private = def_bind.private;
+            let resolved = if def_bind.kind == squid_reuse_principal_interface::Kind.external {
+                resolve(g, catalog, target)
+            } else {
+                target
+            };
+            let id_u = method.identity.unit;
+            let id_d = method.identity.decl;
+            let def_u = defining.unit;
+            if method.member != 0 {
+                let fid, ok = g.types.fieldNameOf(catalog, method.member, true);
+                let mkp = if ok { fid } else { 0x40000000 | method.member };
+                recordAssocGlobal(g, conflict_keys, cu, id_u, id_d, mkp, true, def_u, is_private, resolved);
+            }
+            if method.operator != squid_check_types::Operator.none || method.member == 0 {
+                let okp = 0x80000000 | operatorCode(method.operator);
+                recordAssocGlobal(g, conflict_keys, cu, id_u, id_d, okp, false, def_u, is_private, resolved);
+            }
         }
     }
+    // Pass 2: populate per-unit entries only for keys that actually need
+    // caller/owner precedence or visibility filtering.
+    if conflict_keys.count != 0 {
+        for u_idx in 0..g.units.len {
+            let catalog .= g.units[u_idx];
+            let cu = catalog.unit;
+            for method in catalog.associated {
+                let id_u = method.identity.unit;
+                let id_d = method.identity.decl;
+                var mkp: u32 = 0;
+                var need_m = false;
+                if method.member != 0 {
+                    let fid, ok = g.types.fieldNameOf(catalog, method.member, true);
+                    mkp = if ok { fid } else { 0x40000000 | method.member };
+                    need_m = conflict_keys.contains(assocGlobalKey(id_u, id_d, mkp));
+                }
+                var okp: u32 = 0;
+                var need_o = false;
+                if method.operator != squid_check_types::Operator.none || method.member == 0 {
+                    okp = 0x80000000 | operatorCode(method.operator);
+                    need_o = conflict_keys.contains(assocGlobalKey(id_u, id_d, okp));
+                }
+                if !need_m && !need_o { continue; }
+                var target = method.target;
+                if target.unit == 0 { target.unit = cu; }
+                if !hasUnit(g, target.unit) { continue; }
+                let defining .= unitModule(g, target.unit);
+                let def_bind = defining.binding(target.binding);
+                let is_private = def_bind.private;
+                let resolved = if def_bind.kind == squid_reuse_principal_interface::Kind.external {
+                    resolve(g, catalog, target)
+                } else {
+                    target
+                };
+                let def_u = defining.unit;
+                if need_m { insertAssocUnit(g, cu, id_u, id_d, mkp, true, def_u, is_private, resolved); }
+                if need_o { insertAssocUnit(g, cu, id_u, id_d, okp, false, def_u, is_private, resolved); }
+            }
+        }
+    }
+}
+inline fn lookupAssocUnit(g: const Generator&, caller_unit: u32, catalog_unit: u32, id_u: u32, id_d: u32, kp: u32, require_member: bool) -> BindingRef, bool {
+    var at, has = g.s.assoc_unit_heads.get(assocUnitKey(catalog_unit, id_u, id_d, kp));
+    if !has { return BindingRef { 0, 0 }, false; }
+    while at != 0 {
+        let entry = g.s.assoc_unit_entries[at - 1];
+        if entry.catalog_unit == catalog_unit && entry.identity_unit == id_u && entry.identity_decl == id_d && entry.key_part == kp {
+            if (!require_member || entry.has_member) && (!entry.is_private || entry.defining_unit == caller_unit) {
+                return entry.target, true;
+            }
+        }
+        at = entry.next;
+    }
     return BindingRef { 0, 0 }, false;
+}
+inline fn lookupAssocGlobal(g: const Generator&, caller_unit: u32, id_u: u32, id_d: u32, kp: u32, require_member: bool) -> BindingRef, bool {
+    var at, has = g.s.assoc_global_heads.get(assocGlobalKey(id_u, id_d, kp));
+    if !has { return BindingRef { 0, 0 }, false; }
+    while at != 0 {
+        let entry = g.s.assoc_global_entries[at - 1];
+        if entry.identity_unit == id_u && entry.identity_decl == id_d && entry.key_part == kp {
+            if (!require_member || entry.has_member) && (!entry.is_private || entry.defining_unit == caller_unit) {
+                return entry.target, true;
+            }
+        }
+        at = entry.next;
+    }
+    return BindingRef { 0, 0 }, false;
+}
+fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
+    if !g.s.assoc_indexed {
+        assert(!g.s.parallel_readonly);
+        ensureAssociatedIndex(g);
+    }
+    var kp: u32 = 0;
+    if member != 0 {
+        let fid, ok = g.types.fieldNameOf(m, member, false);
+        kp = if ok { fid } else { 0x40000000 | member };
+    } else {
+        kp = 0x80000000 | operatorCode(operator);
+    }
+    let id_u = identity.unit;
+    let id_d = identity.decl;
+    if g.s.assoc_unit_heads.count != 0 {
+        let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, kp, false);
+        if ok0 { return t0, true; }
+        var owner_unit = m.unit;
+        if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
+        if owner_unit != m.unit {
+            let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, kp, false);
+            if ok1 { return t1, true; }
+        }
+    }
+    return lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
 }
 fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
     match op {
@@ -952,30 +1152,28 @@ fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
         _ => { return ""; },
     }
 }
-fn findReverseDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
+fn findReverseDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
     let rname = reverseOpMethodName(op);
     if rname.len == 0 { return BindingRef { 0, 0 }, false; }
-    var owner_unit = m.unit;
-    if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-    for index in 0..2 {
-        if index == 1 && owner_unit == m.unit { continue; }
-        var catalog_unit = m.unit;
-        if index == 1 { catalog_unit = owner_unit; }
-        let catalog .= unitModule(g, catalog_unit);
-        for method in catalog.associated {
-            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-            if method.member == 0 { continue; }
-            let sp = catalog.fieldSpelling(method.member);
-            if !sp.present || sp.value != rname { continue; }
-            var target = method.target;
-            if target.unit == 0 { target.unit = catalog.unit; }
-            if !hasUnit(g, target.unit) { continue; }
-            let defining .= unitModule(g, target.unit);
-            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-            return resolve(g, catalog, target), true;
+    if !g.s.assoc_indexed {
+        assert(!g.s.parallel_readonly);
+        ensureAssociatedIndex(g);
+    }
+    let want_id, known = g.types.findName(rname);
+    if !known { return BindingRef { 0, 0 }, false; }
+    let id_u = identity.unit;
+    let id_d = identity.decl;
+    if g.s.assoc_unit_heads.count != 0 {
+        let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, want_id, true);
+        if ok0 { return t0, true; }
+        var owner_unit = m.unit;
+        if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
+        if owner_unit != m.unit {
+            let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, want_id, true);
+            if ok1 { return t1, true; }
         }
     }
-    return BindingRef { 0, 0 }, false;
+    return lookupAssocGlobal(g, m.unit, id_u, id_d, want_id, true);
 }
 
 // `(env, parameter words) -> result words`, the call_indirect type of every
@@ -1195,7 +1393,7 @@ fn signatureOf(g: Generator&, parameters: const Ty[:], result: Ty) -> u32, Error
 fn operationId(g: Generator&, operation: Ty) -> u32 {
     let found, present = g.s.operation_ids.get(operation);
     if present { return found; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0; }
+    if g.s.parallel_readonly { abortParallel(g, 7); return 0; }
     let id = g.s.operation_ids.count + 1;
     g.s.operation_ids.put(operation, id);
     recordParentAux(1, operation, id);
@@ -1384,7 +1582,20 @@ recursive fn named(g: Generator&, target: BindingRef, ty: Ty, site: const Module
 recursive fn namedWith(g: Generator&, target: BindingRef, ty: Ty, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
     return namedWithSpec(g, target, ty, 0, unused_holes, site, site_id, evidence_context);
 }
-fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
+fn sameEnv(types: const squid_direct_types::Types&, a: u32, b: u32) -> bool {
+    var ca = a;
+    var cb = b;
+    while ca != cb {
+        if ca == 0 || cb == 0 { return false; }
+        let na = types.env_nodes[ca];
+        let nb = types.env_nodes[cb];
+        if na.unit != nb.unit || na.ty != nb.ty || na.value != nb.value { return false; }
+        ca = na.next;
+        cb = nb.next;
+    }
+    return true;
+}
+fn sameCallSpec(types: const squid_direct_types::Types&, a: CallSpec, b: CallSpec) -> bool {
     if a.len != b.len || a.constants_len != b.constants_len ||
         a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask ||
         a.effect_vars_len != b.effect_vars_len {
@@ -1406,7 +1617,7 @@ fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
         if sa.param_idx != sb.param_idx || sa.word_off != sb.word_off ||
             sa.kind != sb.kind || sa.cap_count != sb.cap_count ||
             sa.unit != sb.unit || sa.id != sb.id ||
-            sa.full_ty != sb.full_ty || sa.lambda_env.head != sb.lambda_env.head {
+            sa.full_ty != sb.full_ty || !sameEnv(types, sa.lambda_env.head, sb.lambda_env.head) {
             return false;
         }
         for ci in 0..(sa.cap_count as i64) {
@@ -1417,17 +1628,108 @@ fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
     }
     return true;
 }
+fn hashCallSpec(types: const squid_direct_types::Types&, a: CallSpec) -> u64 {
+    var h: u64 = 0xcbf29ce484222325;
+    h = (h ^ (a.len as u64)) * 0x100000001b3;
+    h = (h ^ (a.constants_len as u64)) * 0x100000001b3;
+    h = (h ^ (a.host_ro_mask as u64)) * 0x100000001b3;
+    h = (h ^ (a.guest_view_mask as u64)) * 0x100000001b3;
+    h = (h ^ (a.effect_vars_len as u64)) * 0x100000001b3;
+    for i in 0..(a.effect_vars_len as i64) {
+        h = (h ^ (a.effect_var_ids[i] as u64)) * 0x100000001b3;
+        h = (h ^ (a.effect_var_tys[i] as u64)) * 0x100000001b3;
+    }
+    for i in 0..(a.constants_len as i64) {
+        let c = a.constants[i];
+        h = (h ^ (c.param_idx as u64)) * 0x100000001b3;
+        h = (h ^ c.value) * 0x100000001b3;
+    }
+    for i in 0..(a.len as i64) {
+        let s = a.slots[i];
+        h = (h ^ ((s.param_idx as u64) | ((s.word_off as u64) << 8) | ((s.kind as u64) << 16) | ((s.cap_count as u64) << 24))) * 0x100000001b3;
+        h = (h ^ (((s.unit as u64) << 32) | (s.id as u64))) * 0x100000001b3;
+        h = (h ^ (s.full_ty as u64)) * 0x100000001b3;
+        var cur_e = s.lambda_env.head;
+        while cur_e != 0 {
+            let en = types.env_nodes[cur_e];
+            h = (h ^ (((en.unit as u64) << 32) | (en.ty as u64))) * 0x100000001b3;
+            h = (h ^ (en.value as u64)) * 0x100000001b3;
+            cur_e = en.next;
+        }
+        for ci in 0..(s.cap_count as i64) {
+            h = (h ^ (((s.cap_tys[ci] as u64) << 32) | (s.cap_bindings[ci] as u64))) * 0x100000001b3;
+        }
+    }
+    if h == 0 { h = 1; }
+    return h;
+}
 fn findCallSpec(g: const Generator&, spec: CallSpec) -> u32 {
-    for i in 0..g.s.call_specs.len {
-        if sameCallSpec(g.s.call_specs[i], spec) { return (i as u32) + 1; }
+    let h = hashCallSpec(g.types, spec);
+    var cur, found = g.s.call_spec_heads.get(h);
+    if !found { return 0; }
+    while cur != 0 {
+        let idx = (cur - 1) as i64;
+        if sameCallSpec(g.types, g.s.call_specs[idx], spec) { return cur; }
+        cur = g.s.call_spec_next[idx];
     }
     return 0;
 }
 fn internCallSpec(g: Generator&, spec: CallSpec) -> u32 {
-    let existing = findCallSpec(g, spec);
-    if existing != 0 { return existing; }
+    let h = hashCallSpec(g.types, spec);
+    var cur, found = g.s.call_spec_heads.get(h);
+    let head = if found { cur } else { 0 as u32 };
+    while cur != 0 {
+        let idx = (cur - 1) as i64;
+        if sameCallSpec(g.types, g.s.call_specs[idx], spec) { return cur; }
+        cur = g.s.call_spec_next[idx];
+    }
     g.s.call_specs.push(spec);
-    return g.s.call_specs.len as u32;
+    g.s.call_spec_next.push(head);
+    let id = g.s.call_specs.len as u32;
+    g.s.call_spec_heads.put(h, id);
+    return id;
+}
+fn appendSyncedCallSpec(g: Generator&, spec: CallSpec) {
+    let h = hashCallSpec(g.types, spec);
+    let cur, found = g.s.call_spec_heads.get(h);
+    let head = if found { cur } else { 0 as u32 };
+    g.s.call_specs.push(spec);
+    g.s.call_spec_next.push(head);
+    let id = g.s.call_specs.len as u32;
+    g.s.call_spec_heads.put(h, id);
+}
+recursive fn namedWithParallelSpec(g: Generator&, target: BindingRef, ty: Ty, call_spec: CallSpec, any_comptime_u32: bool, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
+    let m .= unitModule(g, target.unit);
+    let body .= m.body(target.binding);
+    if !body { return 0, fail(g, site, site_id, "call target has no body"); }
+    let binding = m.binding(target.binding);
+    var env = Env {};
+    g.types.match_(m, binding.ty, ty, env);
+    for ei in 0..(call_spec.effect_vars_len as i64) {
+        g.types.match_(m, call_spec.effect_var_ids[ei], call_spec.effect_var_tys[ei], env);
+    }
+    let solved = solveObligations(g, m, body.scheme.obligations, env);
+    if solved != squid_direct_types::Error.none { return 0, solved; }
+    let parameters = m.bodyParameters(body);
+    let lowered = Tys { g.s.tys.len as u32, parameters.len as u32 };
+    for parameter in parameters { g.s.tys.push(0); }
+    for parameter, at in parameters {
+        let parameter_ty, error = g.types.lower(m, parameter.ty, env);
+        if error != squid_direct_types::Error.none { return 0, typeFailure(g, site, site_id); }
+        g.s.tys[lowered.start + at] = parameter_ty;
+    }
+    let peeled, has_peeled = peeledResult(g, ty, parameters.len);
+    var result, error = g.types.lower(m, m.typeOf(body.root), env);
+    if error != squid_direct_types::Error.none {
+        if !has_peeled {
+            abortParallel(g, 8);
+            return 0, squid_direct_types::Error.unsupported;
+        }
+        result = peeled;
+    }
+    if result == squid_direct_types::never && has_peeled { result = peeled; }
+    let base_key = InstanceKey { InstanceKind.named, target.unit, target.binding, ty, 0, evidence_context };
+    return addParallelNamedSpec(g, base_key, call_spec, any_comptime_u32, env, lowered, result, unused_holes, site.unit), squid_direct_types::Error.none;
 }
 recursive fn namedWithSpec(g: Generator&, target: BindingRef, ty: Ty, spec_id: u32, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
     let key = InstanceKey { InstanceKind.named, target.unit, target.binding, ty, spec_id, evidence_context };
@@ -1490,7 +1792,7 @@ fn inferResult(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, site:
     return inferResultWith(g, key, env, parameters, false, site, site_id);
 }
 recursive fn inferResultWith(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, unused_holes: bool, site: const Module&, site_id: u32) -> u32, Error {
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if g.s.parallel_readonly { abortParallel(g, 8); return 0, squid_direct_types::Error.unsupported; }
     let function = g.module.addFunction(g.module.signature([], []));
     let id = g.s.instances.len as u32;
     g.s.instances.push(Instance { key: key, env: env, function: function, parameters: parameters, result: squid_direct_types::never, inferring: true, emitted: true, unused_holes: unused_holes, was_inferred: true });
@@ -1509,7 +1811,7 @@ fn addInstance(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, resul
     return addInstanceWith(g, key, env, parameters, result, false, Tys {}, site, site_id);
 }
 fn addInstanceWith(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty, closure: bool, captures: Tys, site: const Module&, site_id: u32) -> u32, Error {
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if g.s.parallel_readonly { abortParallel(g, 9); return 0, squid_direct_types::Error.unsupported; }
     var signature: u32 = 0;
     if closure {
         if parameters.len != 1 { return 0, fail(g, site, site_id, "closures take one parameter"); }
@@ -1925,6 +2227,7 @@ let PAR_EV_SIG: u8 = 3;
 let PAR_EV_PARTIAL: u8 = 4;
 let PAR_EV_POOL: u8 = 5;
 let PAR_EV_LAMBDA: u8 = 6;
+let PAR_EV_NAMED_SPEC: u8 = 7;
 
 let PAR_PATCH_CALL: u8 = 1;
 let PAR_PATCH_SIG: u8 = 2;
@@ -1966,12 +2269,29 @@ var par_prov_sig_ev: u32[>..] = [];
 var par_track_aux: bool = false;
 var par_parent_aux: ParAuxEntry[>..] = [];
 var par_parent_poly: ParPolyEntry[>..] = [];
+var par_parent_rodata_keys: u64[>..] = [];
+var par_parent_rodata_vals: u32[>..] = [];
 
+var par_abort_reason: u8 = 0;
+fn abortParallel(g: Generator&, reason: u8) {
+    g.s.parallel_aborted = true;
+    if par_abort_reason == 0 { par_abort_reason = reason; }
+}
+fn emitTracing() -> bool {
+    let name = "SQUID_EMIT_TRACE\0";
+    return squid_native::environment_size(name[0]) >= 0;
+}
 fn recordParentAux(kind: u8, ty: Ty, val: u32) {
     if par_track_aux { par_parent_aux.push(ParAuxEntry { kind: kind, ty: ty, val: val }); }
 }
 fn recordParentPoly(target_inst: u32, binding: u32, init_node: u32) {
     if par_track_aux { par_parent_poly.push(ParPolyEntry { target_inst: target_inst, binding: binding, init_node: init_node }); }
+}
+fn recordParentRodataMap(key: u64, val: u32) {
+    if par_track_aux {
+        par_parent_rodata_keys.push(key);
+        par_parent_rodata_vals.push(val);
+    }
 }
 
 fn workerToParentInst(w_id: u32) -> u32 {
@@ -2169,7 +2489,7 @@ recursive fn unpackTy(
     pos += 1;
     if tag_b == 0 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let id = binary::u32le(pkt, pos);
+        let id = squid_bytes::get_u32(pkt, pos);
         pos += 4;
         return id;
     }
@@ -2179,13 +2499,13 @@ recursive fn unpackTy(
     if code == 28 { return squid_direct_types::i16_; }
     if code == 25 {
         if pos + 28 > pkt.len { ok = false; return 0; }
-        let w0 = binary::u32le(pkt, pos);
-        let w1 = binary::u32le(pkt, pos + 4);
-        let w2 = binary::u32le(pkt, pos + 8);
-        let w3 = binary::u32le(pkt, pos + 12);
-        let w4 = binary::u32le(pkt, pos + 16);
-        let w5 = binary::u32le(pkt, pos + 20);
-        let w6 = binary::u32le(pkt, pos + 24);
+        let w0 = squid_bytes::get_u32(pkt, pos);
+        let w1 = squid_bytes::get_u32(pkt, pos + 4);
+        let w2 = squid_bytes::get_u32(pkt, pos + 8);
+        let w3 = squid_bytes::get_u32(pkt, pos + 12);
+        let w4 = squid_bytes::get_u32(pkt, pos + 16);
+        let w5 = squid_bytes::get_u32(pkt, pos + 20);
+        let w6 = squid_bytes::get_u32(pkt, pos + 24);
         pos += 28;
         let res, err = types.intern(squid_direct_types::Tag.domain, [w0, w1, w2, w3, w4, w5, w6]);
         if err != squid_direct_types::Error.none { ok = false; return 0; }
@@ -2216,7 +2536,7 @@ recursive fn unpackTy(
     }
     if code == 5 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let count = binary::u32le(pkt, pos) as i64;
+        let count = squid_bytes::get_u32(pkt, pos) as i64;
         pos += 4;
         let mark = u32_len;
         for i in 0..count { pushUnpackU32(u32_buf, u32_len, 0); }
@@ -2241,9 +2561,9 @@ recursive fn unpackTy(
     }
     if code == 7 {
         if pos + 12 > pkt.len { ok = false; return 0; }
-        let u = binary::u32le(pkt, pos);
-        let d = binary::u32le(pkt, pos + 4);
-        let count = binary::u32le(pkt, pos + 8) as i64;
+        let u = squid_bytes::get_u32(pkt, pos);
+        let d = squid_bytes::get_u32(pkt, pos + 4);
+        let count = squid_bytes::get_u32(pkt, pos + 8) as i64;
         pos += 12;
         let mark = u32_len;
         pushUnpackU32(u32_buf, u32_len, u);
@@ -2261,7 +2581,7 @@ recursive fn unpackTy(
     }
     if code == 6 {
         if pos + 4 > pkt.len { ok = false; return 0; }
-        let count = binary::u32le(pkt, pos) as i64;
+        let count = squid_bytes::get_u32(pkt, pos) as i64;
         pos += 4;
         let mark = fld_len;
         for i in 0..count { pushUnpackField(fld_buf, fld_len, squid_direct_types::Field { 0, 0 }); }
@@ -2272,11 +2592,11 @@ recursive fn unpackTy(
             var name_id: u32 = 0;
             if nmode == 0 {
                 if pos + 4 > pkt.len { fld_len = mark; ok = false; return 0; }
-                name_id = binary::u32le(pkt, pos);
+                name_id = squid_bytes::get_u32(pkt, pos);
                 pos += 4;
             } else {
                 if pos + 4 > pkt.len { fld_len = mark; ok = false; return 0; }
-                let slen = binary::u32le(pkt, pos) as i64;
+                let slen = squid_bytes::get_u32(pkt, pos) as i64;
                 pos += 4;
                 if pos + slen > pkt.len { fld_len = mark; ok = false; return 0; }
                 name_id = types.fieldName(pkt[pos..pos + slen]);
@@ -2426,6 +2746,154 @@ fn packEnvGrow(types: const squid_direct_types::Types&, head: u32, stop_head: u3
     }
 }
 
+fn packCallSpec(types: const squid_direct_types::Types&, cs: CallSpec, out: u8[>..<]&) {
+    out.push(cs.len);
+    out.push(cs.depth);
+    out.push(cs.constants_len);
+    out.push(cs.effect_vars_len);
+    packU32(out, cs.host_ro_mask);
+    packU32(out, cs.guest_view_mask);
+    for si in 0..(cs.len as i64) {
+        let sl = cs.slots[si];
+        out.push(sl.param_idx);
+        out.push(sl.word_off);
+        out.push(sl.kind);
+        out.push(sl.cap_count);
+        packU32(out, sl.unit);
+        packU32(out, sl.id);
+        packTy(types, sl.full_ty, out);
+        for ci in 0..(sl.cap_count as i64) {
+            packTy(types, sl.cap_tys[ci], out);
+            packU32(out, sl.cap_bindings[ci]);
+        }
+        var dummy_full: u8 = 0;
+        packEnv(types, sl.lambda_env.head, 0, out, dummy_full);
+    }
+    for ci in 0..(cs.constants_len as i64) {
+        out.push(cs.constants[ci].param_idx);
+        packU32(out, cs.constants[ci].value);
+    }
+    for ei in 0..(cs.effect_vars_len as i64) {
+        packU32(out, cs.effect_var_ids[ei]);
+        packTy(types, cs.effect_var_tys[ei], out);
+    }
+}
+
+fn packCallSpecGrow(types: const squid_direct_types::Types&, cs: CallSpec, out: u8[>..]&) {
+    out.push(cs.len);
+    out.push(cs.depth);
+    out.push(cs.constants_len);
+    out.push(cs.effect_vars_len);
+    packU32Grow(out, cs.host_ro_mask);
+    packU32Grow(out, cs.guest_view_mask);
+    for si in 0..(cs.len as i64) {
+        let sl = cs.slots[si];
+        out.push(sl.param_idx);
+        out.push(sl.word_off);
+        out.push(sl.kind);
+        out.push(sl.cap_count);
+        packU32Grow(out, sl.unit);
+        packU32Grow(out, sl.id);
+        packTyGrow(types, sl.full_ty, out);
+        for ci in 0..(sl.cap_count as i64) {
+            packTyGrow(types, sl.cap_tys[ci], out);
+            packU32Grow(out, sl.cap_bindings[ci]);
+        }
+        var dummy_full: u8 = 0;
+        packEnvGrow(types, sl.lambda_env.head, 0, out, dummy_full);
+    }
+    for ci in 0..(cs.constants_len as i64) {
+        out.push(cs.constants[ci].param_idx);
+        packU32Grow(out, cs.constants[ci].value);
+    }
+    for ei in 0..(cs.effect_vars_len as i64) {
+        packU32Grow(out, cs.effect_var_ids[ei]);
+        packTyGrow(types, cs.effect_var_tys[ei], out);
+    }
+}
+
+fn unpackCallSpec(
+    types: squid_direct_types::Types&,
+    pkt: const u8[:],
+    pos: i64&,
+    ok: bool&,
+    u32_buf: u32[>..]&,
+    u32_len: i64&,
+    fld_buf: squid_direct_types::Field[>..]&,
+    fld_len: i64&,
+    eu: u32[>..<]&,
+    et: u32[>..<]&,
+    ev: Ty[>..<]&,
+) -> CallSpec {
+    var cs = CallSpec {};
+    if pos + 12 > pkt.len { ok = false; return cs; }
+    cs.len = pkt[pos];
+    cs.depth = pkt[pos + 1];
+    cs.constants_len = pkt[pos + 2];
+    cs.effect_vars_len = pkt[pos + 3];
+    cs.host_ro_mask = squid_bytes::get_u32(pkt, pos + 4);
+    cs.guest_view_mask = squid_bytes::get_u32(pkt, pos + 8);
+    pos += 12;
+    if cs.len > 4 || cs.constants_len > 4 || cs.effect_vars_len > 8 { ok = false; return cs; }
+    for si in 0..(cs.len as i64) {
+        if pos + 12 > pkt.len { ok = false; return cs; }
+        var sl = ClosureSpecSlot {
+            param_idx: pkt[pos],
+            word_off: pkt[pos + 1],
+            kind: pkt[pos + 2],
+            cap_count: pkt[pos + 3],
+            unit: squid_bytes::get_u32(pkt, pos + 4),
+            id: squid_bytes::get_u32(pkt, pos + 8),
+        };
+        pos += 12;
+        if sl.cap_count > 4 { ok = false; return cs; }
+        sl.full_ty = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        if !ok { return cs; }
+        for ci in 0..(sl.cap_count as i64) {
+            sl.cap_tys[ci] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok || pos + 4 > pkt.len { ok = false; return cs; }
+            sl.cap_bindings[ci] = squid_bytes::get_u32(pkt, pos);
+            pos += 4;
+        }
+        if pos + 4 > pkt.len { ok = false; return cs; }
+        let elen = squid_bytes::get_u32(pkt, pos) as i64;
+        pos += 4;
+        eu.clear();
+        et.clear();
+        ev.clear();
+        for ei in 0..elen {
+            if pos + 8 > pkt.len { ok = false; return cs; }
+            eu.push(squid_bytes::get_u32(pkt, pos));
+            et.push(squid_bytes::get_u32(pkt, pos + 4));
+            pos += 8;
+            let v = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok { return cs; }
+            ev.push(v);
+        }
+        var lenv = Env {};
+        var ri = elen;
+        while ri > 0 {
+            ri -= 1;
+            types.envPut(lenv, eu[ri], et[ri], ev[ri]);
+        }
+        sl.lambda_env = lenv;
+        cs.slots[si] = sl;
+    }
+    for ci in 0..(cs.constants_len as i64) {
+        if pos + 5 > pkt.len { ok = false; return cs; }
+        cs.constants[ci] = ConstantArgument { param_idx: pkt[pos], value: squid_bytes::get_u32(pkt, pos + 1) };
+        pos += 5;
+    }
+    for ei in 0..(cs.effect_vars_len as i64) {
+        if pos + 4 > pkt.len { ok = false; return cs; }
+        cs.effect_var_ids[ei] = squid_bytes::get_u32(pkt, pos);
+        pos += 4;
+        cs.effect_var_tys[ei] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        if !ok { return cs; }
+    }
+    return cs;
+}
+
 fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
@@ -2435,6 +2903,7 @@ fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, 
     packTyGrow(g.types, key.ty, par_ev_bytes);
     par_ev_bytes.push(if unused_holes { 1 } else { 0 });
     packU32Grow(par_ev_bytes, site_unit);
+    packU32Grow(par_ev_bytes, key.parent);
     packU32Grow(par_ev_bytes, key.evidence_context);
     var dummy_full: u8 = 0;
     packEnvGrow(g.types, env.head, 0, par_ev_bytes, dummy_full);
@@ -2444,6 +2913,22 @@ fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, 
     }
     packTyGrow(g.types, result, par_ev_bytes);
     return pushProvisionalInstance(g, key, env, parameters, result, false, Tys {}, unused_holes, site_unit, ev_idx);
+}
+
+fn addParallelNamedSpec(g: Generator&, base_key: InstanceKey, call_spec: CallSpec, any_comptime_u32: bool, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
+    let ev_idx = par_job_ev_count;
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_NAMED_SPEC);
+    packU32Grow(par_ev_bytes, base_key.unit);
+    packU32Grow(par_ev_bytes, base_key.id);
+    packTyGrow(g.types, base_key.ty, par_ev_bytes);
+    par_ev_bytes.push(if unused_holes { 1 } else { 0 });
+    par_ev_bytes.push(if any_comptime_u32 { 1 } else { 0 });
+    packU32Grow(par_ev_bytes, site_unit);
+    packU32Grow(par_ev_bytes, base_key.evidence_context);
+    packCallSpecGrow(g.types, call_spec, par_ev_bytes);
+    let prov_key = InstanceKey { InstanceKind.named, base_key.unit, base_key.id, base_key.ty, 0x80000000 | ev_idx, base_key.evidence_context };
+    return pushProvisionalInstance(g, prov_key, env, parameters, result, false, Tys {}, unused_holes, site_unit, ev_idx);
 }
 
 fn addParallelPartial(g: Generator&, key: InstanceKey, parameters: Tys, result: Ty, captures: Tys, site_unit: u32) -> u32 {
@@ -2639,6 +3124,10 @@ struct EmitPool {
     synced_index_nodes: i64 = 0,
     synced_aux: i64 = 0,
     synced_poly: i64 = 0,
+    synced_call_specs: i64 = 0,
+    synced_rodata_entries: i64 = 0,
+    synced_rodata_map: i64 = 0,
+    synced_rodata_fields: i64 = 0,
     has_rt: bool = false,
     has_memory: bool = false,
     host_slots: u32 = 0,
@@ -2764,14 +3253,104 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         packU32(out, p.init_node);
     }
     pool.synced_poly = par_parent_poly.len;
-    // 7. Wave job parent instance IDs.
-    packU32(out, (wave_end - wave_start) as u32);
-    for at in wave_start..wave_end { packU32(out, g.s.queue[at]); }
+    // 7. New CallSpecs.
+    let cs_count = g.s.call_specs.len - pool.synced_call_specs;
+    packU32(out, cs_count as u32);
+    for ci in pool.synced_call_specs..g.s.call_specs.len {
+        packCallSpec(g.types, g.s.call_specs[ci], out);
+    }
+    pool.synced_call_specs = g.s.call_specs.len;
+    // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
+    let ro_count = g.s.rodata_entries.len - pool.synced_rodata_entries;
+    packU32(out, ro_count as u32);
+    for ri in pool.synced_rodata_entries..g.s.rodata_entries.len {
+        let re = g.s.rodata_entries[ri];
+        packU32(out, re.addr);
+        packU32(out, re.count);
+        packU32(out, re.byte_len);
+        packTy(g.types, re.elem_ty, out);
+        packU32(out, re.step);
+    }
+    pool.synced_rodata_entries = g.s.rodata_entries.len;
+    let rm_count = par_parent_rodata_keys.len - pool.synced_rodata_map;
+    packU32(out, rm_count as u32);
+    for rmi in pool.synced_rodata_map..par_parent_rodata_keys.len {
+        packU64(out, par_parent_rodata_keys[rmi]);
+        packU32(out, par_parent_rodata_vals[rmi]);
+    }
+    pool.synced_rodata_map = par_parent_rodata_keys.len;
+    let rf_count = g.s.rodata_fields.len - pool.synced_rodata_fields;
+    packU32(out, rf_count as u32);
+    for rfi in pool.synced_rodata_fields..g.s.rodata_fields.len {
+        let rf = g.s.rodata_fields[rfi];
+        packU32(out, rf.unit);
+        packU32(out, rf.binding);
+        packU32(out, rf.field_name);
+        packU32(out, rf.entry_idx);
+    }
+    pool.synced_rodata_fields = g.s.rodata_fields.len;
+    // 9. Wave job (queue_offset, parent_inst_id) pairs: dispatch heavy outliers
+    // first so no single large body becomes a tail straggler, then the rest in
+    // queue order so the parent overlaps replay/fallbacks with worker execution.
+    let wcount = wave_end - wave_start;
+    let heavy_cap = min(32, min(wcount, pool.width * 2));
+    var heavy_q: u32[32] = [0; 32];
+    var heavy_w: u32[32] = [0; 32];
+    var heavy_n: i64 = 0;
+    if heavy_cap > 0 && wcount > pool.width {
+        for wi in 0..wcount {
+            let w = bodyWeight(g, g.s.queue[wave_start + wi]);
+            if w < 1024 { continue; }
+            if heavy_n < heavy_cap || w > heavy_w[heavy_n - 1] {
+                var pos = if heavy_n < heavy_cap { heavy_n } else { heavy_n - 1 };
+                if heavy_n < heavy_cap { heavy_n += 1; }
+                while pos > 0 && w > heavy_w[pos - 1] {
+                    heavy_w[pos] = heavy_w[pos - 1];
+                    heavy_q[pos] = heavy_q[pos - 1];
+                    pos -= 1;
+                }
+                heavy_w[pos] = w;
+                heavy_q[pos] = wi as u32;
+            }
+        }
+    }
+    var is_heavy: bool[>..<] = [];
+    if heavy_n > 0 {
+        is_heavy.resize(wcount, false);
+        for hi in 0..heavy_n { is_heavy[heavy_q[hi] as i64] = true; }
+    }
+    packU32(out, wcount as u32);
+    for hi in 0..heavy_n {
+        let q_off = heavy_q[hi];
+        packU32(out, q_off);
+        packU32(out, g.s.queue[wave_start + (q_off as i64)]);
+    }
+    for wi in 0..wcount {
+        if heavy_n > 0 && is_heavy[wi] { continue; }
+        let q_off = wi as u32;
+        packU32(out, q_off);
+        packU32(out, g.s.queue[wave_start + wi]);
+    }
+}
+
+fn bodyWeight(g: const Generator&, id: u32) -> u32 {
+    let inst = g.s.instances[id];
+    if !g.hasUnit(inst.key.unit) { return 1; }
+    let m .= g.units[inst.key.unit - 1];
+    if inst.key.kind == InstanceKind.named {
+        let body .= m.body(inst.key.id);
+        if body && body.span.end > body.span.start { return body.span.end - body.span.start; }
+    } else if inst.key.kind == InstanceKind.lambda {
+        let sp = m.span(inst.key.id);
+        if sp.end > sp.start { return sp.end - sp.start; }
+    }
+    return 1;
 }
 
 fn applySyncDelta(
     g: Generator&,
     sync: const u8[:],
+    wave_qidx: u32[>..<]&,
     wave_ids: u32[>..<]&,
     u32_buf: u32[>..]&,
     fld_buf: squid_direct_types::Field[>..]&,
@@ -2785,16 +3364,16 @@ fn applySyncDelta(
     var fld_len: i64 = 0;
     // 1. New signatures.
     if pos + 4 > sync.len { return false; }
-    let sig_count = binary::u32le(sync, pos) as i64;
+    let sig_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for si in 0..sig_count {
         if pos + 4 > sync.len { return false; }
-        let plen = binary::u32le(sync, pos) as i64;
+        let plen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         if pos + plen + 4 > sync.len { return false; }
         let pstart = pos;
         pos += plen;
-        let rlen = binary::u32le(sync, pos) as i64;
+        let rlen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         if pos + rlen > sync.len { return false; }
         let rstart = pos;
@@ -2803,39 +3382,39 @@ fn applySyncDelta(
     }
     // 2. New pool_words.
     if pos + 4 > sync.len { return false; }
-    let pw_count = binary::u32le(sync, pos) as i64;
+    let pw_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + pw_count * 4 > sync.len { return false; }
     for pi in 0..pw_count {
-        g.s.pool_words.push(binary::u32le(sync, pos));
+        g.s.pool_words.push(squid_bytes::get_u32(sync, pos));
         pos += 4;
     }
     // 3. New instances.
     if pos + 4 > sync.len { return false; }
-    let inst_count = binary::u32le(sync, pos) as i64;
+    let inst_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ii in 0..inst_count {
         if pos + 9 > sync.len { return false; }
         let kcode = sync[pos];
-        let unit = binary::u32le(sync, pos + 1);
-        let item_id = binary::u32le(sync, pos + 5);
+        let unit = squid_bytes::get_u32(sync, pos + 1);
+        let item_id = squid_bytes::get_u32(sync, pos + 5);
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 25 > sync.len { return false; }
-        var parent = binary::u32le(sync, pos);
+        var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
-        let ev_ctx = binary::u32le(sync, pos + 4);
-        let fn_id = binary::u32le(sync, pos + 8);
-        let slot = binary::u32le(sync, pos + 12);
-        let site = binary::u32le(sync, pos + 16);
-        let pool_off = binary::u32le(sync, pos + 20);
+        let ev_ctx = squid_bytes::get_u32(sync, pos + 4);
+        let fn_id = squid_bytes::get_u32(sync, pos + 8);
+        let slot = squid_bytes::get_u32(sync, pos + 12);
+        let site = squid_bytes::get_u32(sync, pos + 16);
+        let pool_off = squid_bytes::get_u32(sync, pos + 20);
         let flags = sync[pos + 24];
         pos += 25;
         let res_ty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 4 > sync.len { return false; }
-        let plen = binary::u32le(sync, pos) as i64;
+        let plen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         let pstart = g.s.tys.len as u32;
         for ti in 0..plen {
@@ -2844,7 +3423,7 @@ fn applySyncDelta(
             g.s.tys.push(pt);
         }
         if pos + 4 > sync.len { return false; }
-        let clen = binary::u32le(sync, pos) as i64;
+        let clen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         let cstart = g.s.tys.len as u32;
         for ci in 0..clen {
@@ -2853,15 +3432,15 @@ fn applySyncDelta(
             g.s.tys.push(ct);
         }
         if pos + 4 > sync.len { return false; }
-        let elen = binary::u32le(sync, pos) as i64;
+        let elen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         eu.clear();
         et.clear();
         ev.clear();
         for ei in 0..elen {
             if pos + 8 > sync.len { return false; }
-            eu.push(binary::u32le(sync, pos));
-            et.push(binary::u32le(sync, pos + 4));
+            eu.push(squid_bytes::get_u32(sync, pos));
+            et.push(squid_bytes::get_u32(sync, pos + 4));
             pos += 8;
             let v = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok { return false; }
@@ -2898,28 +3477,28 @@ fn applySyncDelta(
     }
     // 4. Extra alias index_nodes.
     if pos + 4 > sync.len { return false; }
-    let alias_count = binary::u32le(sync, pos) as i64;
+    let alias_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ai in 0..alias_count {
         if pos + 9 > sync.len { return false; }
         let kcode = sync[pos];
-        let unit = binary::u32le(sync, pos + 1);
-        let item_id = binary::u32le(sync, pos + 5);
+        let unit = squid_bytes::get_u32(sync, pos + 1);
+        let item_id = squid_bytes::get_u32(sync, pos + 5);
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
         let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 12 > sync.len { return false; }
-        var parent = binary::u32le(sync, pos);
+        var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
-        let ev_ctx = binary::u32le(sync, pos + 4);
-        let val = parentToWorkerInst(binary::u32le(sync, pos + 8));
+        let ev_ctx = squid_bytes::get_u32(sync, pos + 4);
+        let val = parentToWorkerInst(squid_bytes::get_u32(sync, pos + 8));
         pos += 12;
         indexPut(g, InstanceKey { kind, unit, item_id, kty, parent, ev_ctx }, val);
     }
     // 5. Aux maps.
     if pos + 4 > sync.len { return false; }
-    let aux_count = binary::u32le(sync, pos) as i64;
+    let aux_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ai in 0..aux_count {
         if pos >= sync.len { return false; }
@@ -2927,7 +3506,7 @@ fn applySyncDelta(
         pos += 1;
         let aty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok || pos + 4 > sync.len { return false; }
-        let aval = binary::u32le(sync, pos);
+        let aval = squid_bytes::get_u32(sync, pos);
         pos += 4;
         if akind == 1 { g.s.operation_ids.put(aty, aval); }
         else if akind == 2 { g.s.deep_copy_helpers.put(key64(aty, 1), aval); }
@@ -2935,25 +3514,74 @@ fn applySyncDelta(
     }
     // 6. Poly captures.
     if pos + 4 > sync.len { return false; }
-    let poly_count = binary::u32le(sync, pos) as i64;
+    let poly_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     if pos + poly_count * 12 > sync.len { return false; }
     for pi in 0..poly_count {
-        let target_inst = parentToWorkerInst(binary::u32le(sync, pos));
-        let binding = binary::u32le(sync, pos + 4);
-        let init_node = binary::u32le(sync, pos + 8);
+        let target_inst = parentToWorkerInst(squid_bytes::get_u32(sync, pos));
+        let binding = squid_bytes::get_u32(sync, pos + 4);
+        let init_node = squid_bytes::get_u32(sync, pos + 8);
         pos += 12;
         g.s.polymorphic.put(key64(0x80000000 | target_inst, binding), init_node);
     }
-    // 7. Wave job parent instance IDs.
+    // 7. New CallSpecs.
     if pos + 4 > sync.len { return false; }
-    let wcount = binary::u32le(sync, pos) as i64;
+    let cs_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
-    if pos + wcount * 4 != sync.len { return false; }
+    for ci in 0..cs_count {
+        let cs = unpackCallSpec(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
+        if !ok { return false; }
+        appendSyncedCallSpec(g, cs);
+    }
+    // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
+    if pos + 4 > sync.len { return false; }
+    let ro_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    for ri in 0..ro_count {
+        if pos + 12 > sync.len { return false; }
+        let r_addr = squid_bytes::get_u32(sync, pos);
+        let r_cnt = squid_bytes::get_u32(sync, pos + 4);
+        let r_blen = squid_bytes::get_u32(sync, pos + 8);
+        pos += 12;
+        let r_ety = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        if !ok || pos + 4 > sync.len { return false; }
+        let r_step = squid_bytes::get_u32(sync, pos);
+        pos += 4;
+        g.s.rodata_entries.push(RodataEntry { addr: r_addr, count: r_cnt, byte_len: r_blen, elem_ty: r_ety, step: r_step });
+    }
+    if pos + 4 > sync.len { return false; }
+    let rm_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    if pos + rm_count * 12 > sync.len { return false; }
+    for rmi in 0..rm_count {
+        let rk = squid_bytes::get_u64(sync, pos);
+        let rv = squid_bytes::get_u32(sync, pos + 8);
+        pos += 12;
+        g.s.rodata_map.put(rk, rv);
+    }
+    if pos + 4 > sync.len { return false; }
+    let rf_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    if pos + rf_count * 16 > sync.len { return false; }
+    for rfi in 0..rf_count {
+        let rf_u = squid_bytes::get_u32(sync, pos);
+        let rf_b = squid_bytes::get_u32(sync, pos + 4);
+        let rf_f = squid_bytes::get_u32(sync, pos + 8);
+        let rf_e = squid_bytes::get_u32(sync, pos + 12);
+        pos += 16;
+        g.s.rodata_fields.push(RodataFieldEntry { unit: rf_u, binding: rf_b, field_name: rf_f, entry_idx: rf_e });
+    }
+    // 9. Wave job (queue_offset, parent_inst_id) pairs.
+    if pos + 4 > sync.len { return false; }
+    let wcount = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    if pos + wcount * 8 != sync.len { return false; }
+    wave_qidx.clear();
     wave_ids.clear();
     for wi in 0..wcount {
-        wave_ids.push(binary::u32le(sync, pos));
-        pos += 4;
+        wave_qidx.push(squid_bytes::get_u32(sync, pos));
+        wave_ids.push(squid_bytes::get_u32(sync, pos + 4));
+        pos += 8;
     }
     return true;
 }
@@ -2964,7 +3592,9 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
     par_base_insts = g.s.instances.len;
     par_job_epoch = 0;
     let recording = squid_direct_relocations::isRecording();
+    let do_trace = emitTracing();
     var sync_buf: u8[>..<] = [];
+    var wave_qidx: u32[>..<] = [];
     var wave_ids: u32[>..<] = [];
     var pkt: u8[>..<] = [];
     var u32_buf: u32[>..] = [];
@@ -2985,7 +3615,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
         }
         g.s.parallel_readonly = false;
         g.module.readonly = false;
-        if !applySyncDelta(g, sync_buf[..slen], wave_ids, u32_buf, fld_buf, eu, et, ev) {
+        if !applySyncDelta(g, sync_buf[..slen], wave_qidx, wave_ids, u32_buf, fld_buf, eu, et, ev) {
             squid_native::emit_pool_worker_done(handle, false);
             return;
         }
@@ -2996,11 +3626,18 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
         loop {
             let idx = squid_native::emit_pool_claim_job(handle);
             if idx < 0 { break; }
+            let q_idx = wave_qidx[idx];
             let p_id = wave_ids[idx];
             let w_id = parentToWorkerInst(p_id);
             let empty:u8[1]=[0];
             if g.s.instances[w_id].emitted || poisoned {
-                squid_native::emit_pool_publish_job(handle,lane,idx as u32,empty[0],0);
+                if do_trace {
+                    let tag_p: u8 = if poisoned { 16 } else { 17 };
+                    let fail_p: u8[2] = [0, tag_p];
+                    squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_p[0], 2);
+                } else {
+                    squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+                }
                 continue;
             }
             par_job_epoch += 1;
@@ -3015,6 +3652,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             par_job_sig_base = par_prov_sigs.len;
             let before_inl = parallel_inlined.len;
             g.s.parallel_aborted = false;
+            par_abort_reason = 0;
             g.module.readonly_hit = false;
             g.s.has_failure = false;
             g.s.composing = false;
@@ -3031,10 +3669,12 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             let save_stypes = g.s.scratch_types.len;
             let save_depscratch = g.s.dep_scratch.len;
             let save_reloc_mark = squid_direct_relocations::mark();
+            let save_staged_flag, save_sites_len, save_committed_len = squid_direct_relocations::stagedMark();
             let before_bodies = squid_direct_relocations::bodyCount();
             g.s.instances[w_id].emitted = true;
             let err = squid_direct_function::emitInstance(g, w_id);
-            let unchanged = sameSnapshot(base_snap, takeSnapshot(g));
+            let reloc_staged_hit = squid_direct_relocations::sitesCount() != save_sites_len;
+            let unchanged = sameSnapshot(base_snap, takeSnapshot(g)) && !reloc_staged_hit;
             let clean = err == squid_direct_types::Error.none && !g.s.parallel_aborted && !g.module.readonly_hit && !g.s.has_failure && unchanged;
             if clean {
                 pkt.clear();
@@ -3095,9 +3735,22 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
                         packU32(pkt, p.ev_idx);
                     }
                 }
-                squid_native::emit_pool_publish_job(handle, lane, idx as u32, pkt[0], pkt.len as u64);
+                squid_native::emit_pool_publish_job(handle, lane, q_idx, pkt[0], pkt.len as u64);
             } else {
-                squid_native::emit_pool_publish_job(handle,lane,idx as u32,empty[0],0);
+                if do_trace {
+                    var rcode: u8 = par_abort_reason;
+                    if rcode == 0 {
+                        if reloc_staged_hit { rcode = 19; }
+                        else if g.module.readonly_hit { rcode = 12; }
+                        else if !unchanged { rcode = 13; }
+                        else if g.s.parallel_aborted { rcode = 14; }
+                        else { rcode = 15; }
+                    }
+                    let fail_pkt: u8[2] = [0, rcode];
+                    squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_pkt[0], 2);
+                } else {
+                    squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+                }
             }
             g.s.sparks_vectorized = before_vec;
             g.s.sparks_scalar_fallback = before_fb;
@@ -3112,7 +3765,10 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             g.s.dep_scratch.resize(save_depscratch);
             squid_direct_relocations::rewind(save_reloc_mark);
             squid_direct_relocations::rewindBodies(before_bodies);
-            if !unchanged { poisoned = true; }
+            if reloc_staged_hit {
+                squid_direct_relocations::rewindStaged(save_staged_flag, save_sites_len, save_committed_len);
+            }
+            if !sameSnapshot(base_snap, takeSnapshot(g)) { poisoned = true; }
         }
         squid_native::emit_pool_worker_done(handle, !poisoned);
         if poisoned { return; }
@@ -3133,6 +3789,10 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.synced_index_nodes = g.s.index_nodes.len;
     pool.synced_aux = par_parent_aux.len;
     pool.synced_poly = par_parent_poly.len;
+    pool.synced_call_specs = g.s.call_specs.len;
+    pool.synced_rodata_entries = g.s.rodata_entries.len;
+    pool.synced_rodata_map = par_parent_rodata_keys.len;
+    pool.synced_rodata_fields = g.s.rodata_fields.len;
     pool.has_rt = g.s.has_rt;
     pool.has_memory = g.module.has_memory;
     pool.host_slots = g.module.host_slots;
@@ -3186,10 +3846,10 @@ fn replayParallelEvents(
         if tag == PAR_EV_TRAP {
             if pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let kind = ev_slice[pos];
-            let unit = binary::u32le(ev_slice, pos + 1);
-            let sp_start = binary::u32le(ev_slice, pos + 5);
-            let sp_end = binary::u32le(ev_slice, pos + 9);
-            let mlen = binary::u32le(ev_slice, pos + 13) as i64;
+            let unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let sp_start = squid_bytes::get_u32(ev_slice, pos + 5);
+            let sp_end = squid_bytes::get_u32(ev_slice, pos + 9);
+            let mlen = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
             pos += 17;
             if pos + mlen > ev_slice.len { return false, squid_direct_types::Error.none; }
             let msg_start = g.s.trap_text.len as u32;
@@ -3201,31 +3861,32 @@ fn replayParallelEvents(
             ev_insts.push(0);
         } else if tag == PAR_EV_NAMED {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let binding = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
-            if !ok || pos + 13 > ev_slice.len { return false, squid_direct_types::Error.none; }
+            if !ok || pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let unused_holes = ev_slice[pos] != 0;
-            let site_unit = binary::u32le(ev_slice, pos + 1);
-            let ev_ctx = binary::u32le(ev_slice, pos + 5);
-            let env_len = binary::u32le(ev_slice, pos + 9) as i64;
-            pos += 13;
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let parent_spec = squid_bytes::get_u32(ev_slice, pos + 5);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 9);
+            let env_len = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
+            pos += 17;
             eu.clear();
             et.clear();
             ev.clear();
             for i in 0..env_len {
                 if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-                eu.push(binary::u32le(ev_slice, pos));
-                et.push(binary::u32le(ev_slice, pos + 4));
+                eu.push(squid_bytes::get_u32(ev_slice, pos));
+                et.push(squid_bytes::get_u32(ev_slice, pos + 4));
                 pos += 8;
                 let v = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
                 if !ok { return false, squid_direct_types::Error.none; }
                 ev.push(v);
             }
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let param_len = binary::u32le(ev_slice, pos) as i64;
+            let param_len = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             ptmp.clear();
             for i in 0..param_len {
@@ -3235,7 +3896,7 @@ fn replayParallelEvents(
             }
             let result_ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok { return false, squid_direct_types::Error.none; }
-            let key = InstanceKey { InstanceKind.named, unit, binding, ty, 0, ev_ctx };
+            let key = InstanceKey { InstanceKind.named, unit, binding, ty, parent_spec, ev_ctx };
             var real_id, present = find(g, key);
             if !present {
                 var env = Env {};
@@ -3253,14 +3914,60 @@ fn replayParallelEvents(
             }
             ev_vals.push(g.s.instances[real_id].function);
             ev_insts.push(real_id);
+        } else if tag == PAR_EV_NAMED_SPEC {
+            if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
+            pos += 8;
+            var ok = true;
+            let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok || pos + 10 > ev_slice.len { return false, squid_direct_types::Error.none; }
+            let unused_holes = ev_slice[pos] != 0;
+            let any_comptime_u32 = ev_slice[pos + 1] != 0;
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 2);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 6);
+            pos += 10;
+            let call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
+            if !ok { return false, squid_direct_types::Error.none; }
+            var spec_id: u32 = 0;
+            let existing_spec = findCallSpec(g, call_spec);
+            var reused_inst = false;
+            if existing_spec != 0 {
+                let probe_key = InstanceKey { InstanceKind.named, unit, binding, ty, existing_spec, ev_ctx };
+                let _, found_inst = find(g, probe_key);
+                if found_inst {
+                    spec_id = existing_spec;
+                    reused_inst = true;
+                }
+            }
+            if !reused_inst {
+                let fn_key = (((unit as u64) << 32) | (binding as u64));
+                let cnt, _ = g.s.call_spec_counts.get(fn_key);
+                let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else { 16 };
+                if cnt < limit {
+                    spec_id = internCallSpec(g, call_spec);
+                    g.s.call_spec_counts.put(fn_key, cnt + 1);
+                } else if call_spec.effect_vars_len > 0 {
+                    var min_spec = CallSpec {
+                        effect_vars_len: call_spec.effect_vars_len,
+                        effect_var_ids: call_spec.effect_var_ids,
+                        effect_var_tys: call_spec.effect_var_tys,
+                    };
+                    spec_id = internCallSpec(g, min_spec);
+                }
+            }
+            let real_id, err = namedWithSpec(g, BindingRef { unit, binding }, ty, spec_id, unused_holes, g.units[site_unit - 1], 0, ev_ctx);
+            if err != squid_direct_types::Error.none { return false, err; }
+            ev_vals.push(g.s.instances[real_id].function);
+            ev_insts.push(real_id);
         } else if tag == PAR_EV_SIG {
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let plen = binary::u32le(ev_slice, pos) as i64;
+            let plen = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             if pos + plen + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let pstart = pos;
             pos += plen;
-            let rlen = binary::u32le(ev_slice, pos) as i64;
+            let rlen = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             if pos + rlen > ev_slice.len { return false, squid_direct_types::Error.none; }
             let rstart = pos;
@@ -3271,17 +3978,17 @@ fn replayParallelEvents(
         } else if tag == PAR_EV_PARTIAL {
             if pos + 9 > ev_slice.len { return false, squid_direct_types::Error.none; }
             let kcode = ev_slice[pos];
-            let unit = binary::u32le(ev_slice, pos + 1);
-            let item_id = binary::u32le(ev_slice, pos + 5);
+            let unit = squid_bytes::get_u32(ev_slice, pos + 1);
+            let item_id = squid_bytes::get_u32(ev_slice, pos + 5);
             pos += 9;
             let kind, kok = kindFromCode(kcode);
             if !kok { return false, squid_direct_types::Error.none; }
             var ok = true;
             let full_ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 12 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let count = binary::u32le(ev_slice, pos);
-            let ev_ctx = binary::u32le(ev_slice, pos + 4);
-            let site_unit = binary::u32le(ev_slice, pos + 8);
+            let count = squid_bytes::get_u32(ev_slice, pos);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 4);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 8);
             pos += 12;
             let key = InstanceKey { kind, unit, item_id, full_ty, count, ev_ctx };
             var real_id, present = find(g, key);
@@ -3303,13 +4010,13 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_POOL {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let binding = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let site_unit = binary::u32le(ev_slice, pos);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos);
             pos += 4;
             let key = InstanceKey { InstanceKind.pool, unit, binding, ty, 0, 0 };
             var real_id, present = find(g, key);
@@ -3331,32 +4038,32 @@ fn replayParallelEvents(
             ev_insts.push(real_id);
         } else if tag == PAR_EV_LAMBDA {
             if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let unit = binary::u32le(ev_slice, pos);
-            let node_id = binary::u32le(ev_slice, pos + 4);
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let node_id = squid_bytes::get_u32(ev_slice, pos + 4);
             pos += 8;
             var ok = true;
             let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
             if !ok || pos + 17 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let parent_id = binary::u32le(ev_slice, pos);
-            let ev_ctx = binary::u32le(ev_slice, pos + 4);
-            let site_unit = binary::u32le(ev_slice, pos + 8);
+            let parent_id = squid_bytes::get_u32(ev_slice, pos);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 4);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 8);
             let full_env = ev_slice[pos + 12];
-            let env_len = binary::u32le(ev_slice, pos + 13) as i64;
+            let env_len = squid_bytes::get_u32(ev_slice, pos + 13) as i64;
             pos += 17;
             eu.clear();
             et.clear();
             ev.clear();
             for i in 0..env_len {
                 if pos + 8 > ev_slice.len { return false, squid_direct_types::Error.none; }
-                eu.push(binary::u32le(ev_slice, pos));
-                et.push(binary::u32le(ev_slice, pos + 4));
+                eu.push(squid_bytes::get_u32(ev_slice, pos));
+                et.push(squid_bytes::get_u32(ev_slice, pos + 4));
                 pos += 8;
                 let v = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
                 if !ok { return false, squid_direct_types::Error.none; }
                 ev.push(v);
             }
             if pos + 4 > ev_slice.len { return false, squid_direct_types::Error.none; }
-            let cap_len = binary::u32le(ev_slice, pos) as i64;
+            let cap_len = squid_bytes::get_u32(ev_slice, pos) as i64;
             pos += 4;
             ptmp.clear();
             for i in 0..cap_len {
@@ -3408,7 +4115,7 @@ fn emitWavePool(
     ptmp: Ty[>..<]&,
     patch_offs: i64[>..<]&,
     patch_deltas: i64[>..<]&,
-    enc: u8[>..<]&,
+    tr_reasons: u64[:],
 ) -> Error, i64 {
     let count = wave_end - wave_start;
     // Give the longest bodies to workers first. Replies retain their
@@ -3432,9 +4139,8 @@ fn emitWavePool(
             closeEmitPool(pool);
             return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
         }
-        packet.clear();
         if size > 0 {
-            packet.resize(size, 0);
+            if size > packet.len { packet.resize(max(size, packet.len * 2), 0); }
             if !squid_native::emit_pool_read_job(pool.handle, job, packet[0], size as u64) {
                 closeEmitPool(pool);
                 return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
@@ -3445,15 +4151,15 @@ fn emitWavePool(
         // workers took their snapshot. Emit its wrapper on the parent.
         if size >= 45 && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
             let pkt = packet[..size];
-            let sv = binary::u64le(pkt, 1) as! i64;
-            let sf = binary::u64le(pkt, 9) as! i64;
-            let body_len = binary::u32le(pkt, 17) as i64;
-            let deps_len = binary::u32le(pkt, 21) as i64;
-            let inl_len = binary::u32le(pkt, 25) as i64;
-            let sites_len = binary::u32le(pkt, 29) as i64;
-            let ev_count = binary::u32le(pkt, 33) as i64;
-            let ev_bytes_len = binary::u32le(pkt, 37) as i64;
-            let patches_len = binary::u32le(pkt, 41) as i64;
+            let sv = squid_bytes::get_u64(pkt, 1) as! i64;
+            let sf = squid_bytes::get_u64(pkt, 9) as! i64;
+            let body_len = squid_bytes::get_u32(pkt, 17) as i64;
+            let deps_len = squid_bytes::get_u32(pkt, 21) as i64;
+            let inl_len = squid_bytes::get_u32(pkt, 25) as i64;
+            let sites_len = squid_bytes::get_u32(pkt, 29) as i64;
+            let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
+            let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
+            let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
             let expected = 45 + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
             if expected == size {
                 let body_pos: i64 = 45;
@@ -3484,18 +4190,23 @@ fn emitWavePool(
                         for pi in 0..patches_len {
                             let pbase = patches_pos + pi * 9;
                             let pkind = pkt[pbase];
-                            let poff = binary::u32le(pkt, pbase + 1) as i64;
-                            let pev = binary::u32le(pkt, pbase + 5) as i64;
+                            let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
+                            let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
                             if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
                             let pval = ev_vals[pev];
-                            enc.clear();
+                            var ebuf: u8[8] = [0; 8];
+                            var elen: i64 = 0;
                             if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {
-                                squid_direct_writer::uleb(enc, pval as u64);
+                                var v = pval as u64;
+                                while v >= 128 { ebuf[elen] = (v as! u8) | 128; elen += 1; v >>= 7; }
+                                ebuf[elen] = v as u8; elen += 1;
                             } else {
-                                squid_direct_writer::sleb(enc, pval as! i32);
+                                var rest = (pval as! i32) as i64;
+                                while rest < -64 || rest >= 64 { ebuf[elen] = (rest as! u8) | 128; elen += 1; rest >>= 7; }
+                                ebuf[elen] = (rest as! u8) & 127; elen += 1;
                             }
-                            g.module.text.append(enc[..]);
-                            let d = enc.len - 1;
+                            g.module.text.append(ebuf[..elen]);
+                            let d = elen - 1;
                             if d != 0 {
                                 patch_offs.push(poff);
                                 patch_deltas.push(d);
@@ -3511,7 +4222,7 @@ fn emitWavePool(
                         let dep_start = g.s.dep_list.len as u32;
                         var dpos = deps_pos;
                         for di in 0..deps_len {
-                            var dep_id = binary::u32le(pkt, dpos);
+                            var dep_id = squid_bytes::get_u32(pkt, dpos);
                             dpos += 4;
                             if (dep_id & 0x80000000) != 0 {
                                 dep_id = ev_insts[(dep_id & 0x7fffffff) as i64];
@@ -3522,7 +4233,7 @@ fn emitWavePool(
                         g.s.instances[id].deps_len = deps_len as u32;
                         var ipos = inl_pos;
                         for ii in 0..inl_len {
-                            let ck = binary::u64le(pkt, ipos);
+                            let ck = squid_bytes::get_u64(pkt, ipos);
                             recordInlineEdge(g.s, ck, id as u32);
                             ipos += 8;
                         }
@@ -3530,9 +4241,9 @@ fn emitWavePool(
                     if recording {
                         var spos = sites_pos;
                         for si in 0..sites_len {
-                            let sunit = binary::u32le(pkt, spos);
-                            let snode = binary::u32le(pkt, spos + 4);
-                            var soff = binary::u64le(pkt, spos + 8) as! i64;
+                            let sunit = squid_bytes::get_u32(pkt, spos);
+                            let snode = squid_bytes::get_u32(pkt, spos + 4);
+                            var soff = squid_bytes::get_u64(pkt, spos + 8) as! i64;
                             spos += 16;
                             if soff >= 0 && patch_offs.len != 0 {
                                 var adj: i64 = 0;
@@ -3552,6 +4263,15 @@ fn emitWavePool(
             }
         }
         if !applied {
+            if size == 2 && packet[0] == 0 && (packet[1] as i64) < 20 {
+                tr_reasons[packet[1] as i64] += 1;
+            } else if g.s.worker_map.contains(id as u64) {
+                tr_reasons[1] += 1;
+            } else if size >= 45 && packet[0] == 1 {
+                tr_reasons[18] += 1;
+            } else {
+                tr_reasons[0] += 1;
+            }
             g.s.instances[id].emitted = true;
             let error = squid_direct_function::emitInstance(g, id);
             if error != squid_direct_types::Error.none { wave_err = error; break; }
@@ -3575,7 +4295,7 @@ fn emitAll(g: Generator&) -> Error {
         if total_core_nodes < 250000 {
             allow_parallel = false;
         } else {
-            pool_width = min(workers as i64, min(12, max(6, total_core_nodes / 80000)));
+            pool_width = min(workers as i64, min(12, max(8, total_core_nodes / 60000)));
             if pool_width <= 1 { allow_parallel = false; }
         }
     }
@@ -3592,9 +4312,16 @@ fn emitAll(g: Generator&) -> Error {
     var ptmp: Ty[>..<] = [];
     var patch_offs: i64[>..<] = [];
     var patch_deltas: i64[>..<] = [];
-    var enc: u8[>..<] = [];
     var failed_waves: i64 = 0;
     var result_err = squid_direct_types::Error.none;
+    var tr_serial_pre: u64 = 0;
+    var tr_serial_between: u64 = 0;
+    var tr_waves: u64 = 0;
+    var tr_pool_opens: u64 = 0;
+    var tr_applied: u64 = 0;
+    var tr_fallback: u64 = 0;
+    var tr_reasons: u64[20] = [0; 20];
+    let do_trace = emitTracing();
     var next_par: i64 = 0;
     var next_par_batch: i64 = 0;
     var next_sys_split: i64 = 0;
@@ -3622,7 +4349,7 @@ fn emitAll(g: Generator&) -> Error {
         }
         if allow_parallel {
             let pending = g.s.queue.len - next;
-            let need = if pool.handle != 0 { max(12, pool_width * 2) } else { 64 };
+            let need = if pool.handle != 0 { max(12, pool_width * 2) } else { 24 };
             if pending >= need {
                 if pool.handle != 0 && (
                     pool.has_rt != g.s.has_rt ||
@@ -3633,20 +4360,26 @@ fn emitAll(g: Generator&) -> Error {
                     closeEmitPool(pool);
                 }
                 if pool.handle == 0 {
+                    ensureAssociatedIndex(g);
                     if !openEmitPool(g, pool, pool_width) {
                         allow_parallel = false;
+                    } else {
+                        tr_pool_opens += 1;
                     }
                 }
                 if pool.handle != 0 {
                     let take = min(pending, 16384);
                     let wave_start = next;
                     next += take;
+                    tr_waves += 1;
                     let werr, applied = emitWavePool(
                         g, pool, wave_start, next, sync_buf, packet,
                         ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
-                        patch_offs, patch_deltas, enc
+                        patch_offs, patch_deltas, tr_reasons
                     );
                     if werr != squid_direct_types::Error.none { result_err = werr; break; }
+                    tr_applied += applied as u64;
+                    tr_fallback += (take - applied) as u64;
                     if applied == 0 {
                         failed_waves += 1;
                         if failed_waves >= 2 {
@@ -3663,10 +4396,28 @@ fn emitAll(g: Generator&) -> Error {
         let id = g.s.queue[next];
         next += 1;
         if g.s.instances[id].emitted { continue; }
+        if tr_pool_opens == 0 { tr_serial_pre += 1; } else { tr_serial_between += 1; }
         g.s.instances[id].emitted = true;
         let error = squid_direct_function::emitInstance(g, id);
         if error != squid_direct_types::Error.none { result_err = error; break; }
     }
     closeEmitPool(pool);
+    if do_trace {
+        var line: u8[>..] = [];
+        line.append("emit_trace: total_q="); putInt(line, g.s.queue.len as u64);
+        line.append(" opens="); putInt(line, tr_pool_opens);
+        line.append(" waves="); putInt(line, tr_waves);
+        line.append(" pre="); putInt(line, tr_serial_pre);
+        line.append(" between="); putInt(line, tr_serial_between);
+        line.append(" applied="); putInt(line, tr_applied);
+        line.append(" fallback="); putInt(line, tr_fallback);
+        line.append(" reasons=[");
+        for ri in 0..20 {
+            if ri != 0 { line.push(','); }
+            putInt(line, tr_reasons[ri]);
+        }
+        line.append("]\n");
+        squid_native::debug_write(line[..]);
+    }
     return result_err;
 }

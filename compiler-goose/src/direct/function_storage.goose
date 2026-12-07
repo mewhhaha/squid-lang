@@ -844,7 +844,6 @@ fn elementOf(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> Ty, Error {
         },
     }
 }
-fn boolWord(value: bool) -> u32 { if value { return 1; } return 0; }
 fn memoryFillOp(g: Generator&) {
     op(g, OP_prefix_fc);
     uleb(g, 11);
@@ -2457,20 +2456,25 @@ fn projectFieldNameId(g: Generator&, m: const Module&, proj_node_id: u32) -> u32
     var name_sym = projection.field;
     if variants.len == 1 && projection.nominal.decl != 0 {
         var found = false;
-        for nom, ni in m.nominals {
+        let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+        let om .= g.units[om_unit - 1];
+        for nom, ni in om.nominals {
             if !sameNominal(nom.identity, projection.nominal) { continue; }
-            for ci in m.nominalConstructors(ni as u32) {
-                let ctor = m.constructors[ci];
+            for ci in om.nominalConstructors(ni as u32) {
+                let ctor = om.constructors[ci];
                 if ctor.tag != variants[0].tag { continue; }
-                let payload = m.types.node(ctor.payload);
+                let payload = om.types.node(ctor.payload);
                 if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return 0, false; }
-                name_sym = m.types.recordField(payload, variants[0].field).name;
+                name_sym = om.types.recordField(payload, variants[0].field).name;
                 found = true;
                 break;
             }
             break;
         }
         if !found { return 0, false; }
+        let want_sp = om.fieldSpelling(name_sym);
+        if !want_sp.present { return 0, false; }
+        return g.types.fieldName(want_sp.value), true;
     }
     let want_sp = m.fieldSpelling(name_sym);
     if !want_sp.present { return 0, false; }
@@ -2518,7 +2522,7 @@ fn tryResolveRodataField(g: Generator&, f: const Fn&, base_node: u32, field_name
         _ => { return squid_direct_emit::RodataEntry {}, false; },
     }
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        squid_direct_emit::abortParallel(g, 5);
         return squid_direct_emit::RodataEntry {}, false;
     }
     let entry, ready = stagedRodataField(g, tm, root, field_name, elem_ty, step);
@@ -2595,7 +2599,7 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         }
     }
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        squid_direct_emit::abortParallel(g, 6);
         return squid_direct_emit::RodataEntry {}, false;
     }
     var entry = squid_direct_emit::RodataEntry {};
@@ -2611,7 +2615,9 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         }
     }
     g.s.rodata_entries.push(entry);
-    g.s.rodata_map.put(key, g.s.rodata_entries.len as u32);
+    let ro_val = g.s.rodata_entries.len as u32;
+    g.s.rodata_map.put(key, ro_val);
+    squid_direct_emit::recordParentRodataMap(key, ro_val);
     g.recordInlined(target.unit, target.binding);
     squid_direct_relocations::unpatchableOperand(target.unit, root);
     return entry, true;

@@ -51,7 +51,7 @@ fn interfaceWith<M>(storage:Owner&,owner:Interface&,map:M) {
  for &constructor in storage.mutable(owner.constructors) {identity(map,constructor.identity);constructor.name=map.symbol(constructor.name);}
  for &family in storage.mutable(owner.effect_families) {identity(map,family.identity);family.name=map.symbol(family.name);}
  for &operation in storage.mutable(owner.effect_templates) {identity(map,operation.identity);operation.name=map.symbol(operation.name);}
- for &method in storage.mutable(owner.associated) {identity(map,method.identity);method.member=map.symbol(method.member);}
+ for &method in storage.mutable(owner.associated) {identity(map,method.identity);method.member=map.symbol(method.member);if method.target.unit!=0 {target(map,method.target);}}
 }
 struct FieldOrder {values:squid_check_core::FieldName[:]}
 fn lessThan(self_:FieldOrder,left:i64,right:i64)->bool {return self_.values[left].symbol<self_.values[right].symbol;}

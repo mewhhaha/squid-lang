@@ -2,8 +2,6 @@
 namespace squid_work_counters;
 import std;
 
-enum InferenceStage { general, specialization, preparation, lowering }
-
 fn saturating_add(left: u64, right: u64) -> u64 {
     if right > 18446744073709551615 - left { return 18446744073709551615; }
     return left + right;
@@ -15,7 +13,6 @@ struct Frontend {
     parallel_retries: u64 = 0,
     parallel_prepare_us: u64 = 0,
     parallel_batch_us: u64 = 0,
-    parallel_capacity_us: u64 = 0,
     parallel_worker_us: u64 = 0,
     parallel_worker_cpu_us: u64 = 0,
     parallel_worker_cpu_samples: u64 = 0,
@@ -46,7 +43,6 @@ fn merge(self_: Frontend&, other: Frontend) {
     self_.parallel_retries = saturating_add(self_.parallel_retries, other.parallel_retries);
     self_.parallel_prepare_us = saturating_add(self_.parallel_prepare_us, other.parallel_prepare_us);
     self_.parallel_batch_us = saturating_add(self_.parallel_batch_us, other.parallel_batch_us);
-    self_.parallel_capacity_us = saturating_add(self_.parallel_capacity_us, other.parallel_capacity_us);
     self_.parallel_worker_us = saturating_add(self_.parallel_worker_us, other.parallel_worker_us);
     self_.parallel_worker_cpu_us = saturating_add(self_.parallel_worker_cpu_us, other.parallel_worker_cpu_us);
     self_.parallel_worker_cpu_samples = saturating_add(self_.parallel_worker_cpu_samples, other.parallel_worker_cpu_samples);

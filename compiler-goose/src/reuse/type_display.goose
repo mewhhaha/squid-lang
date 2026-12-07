@@ -8,7 +8,6 @@ type Error = squid_error::Error;
 type Tag = squid_check_types::Tag;
 fn append<C>(context: C&, bytes: u8[>..<]&, ty: u32) -> Error { var budget: i64 = 256; return appendBounded(context, bytes, ty, budget); }
 fn appendBounded<C>(context: C&, bytes: u8[>..<]&, ty: u32, budget: i64&) -> Error { return render(context, bytes, ty, 0, budget, false); }
-fn appendStable<C>(context: C&, bytes: u8[>..<]&, ty: u32) -> Error { var budget: i64 = 256; return render(context, bytes, ty, 0, budget, true); }
 fn text<C>(context: C&, bytes: u8[>..<]&, value: const u8[:]) -> Error {
     let limit: i64 = 8192;
     if bytes.len >= limit { return squid_error::Error.none; }

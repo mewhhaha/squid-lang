@@ -556,7 +556,6 @@ fn is_keyword_ident(text: &str) -> bool {
             | "do"
             | "break"
             | "continue"
-            | "yield"
             | "defer"
             | "test"
     )

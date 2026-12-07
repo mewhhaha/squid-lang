@@ -273,8 +273,8 @@ fn bounded_array(value: Option<&JsonValue>, max: usize) -> Option<&[JsonValue]> 
 }
 
 fn typed_hole(value: Option<&JsonValue>) -> Result<(), String> {
-    const NODE_KINDS: &str = "truncated absent unit boolean u32 f32 never variable function product record nominal projection array list cursor type_constructor resolver provider state_provider effects operation row_variable row_parameter";
-    const PREDICATES: &str = "arithmetic ordered equality integer field writable_field dispatch result_dispatch monad_factory resolver_dispatch resolver_shape effect_operation effect_handler receiver update type_rep effect_rep type_head collection record_merge task_receive type_eq contract";
+    const NODE_KINDS: &str = "truncated absent unit boolean u32 f32 never variable function product record nominal projection array type_constructor resolver provider state_provider effects operation row_variable row_parameter";
+    const PREDICATES: &str = "field writable_field dispatch result_dispatch effect_operation effect_handler receiver update type_rep effect_rep type_head collection type_eq contract";
     fn validate(hole: &JsonValue) -> Option<()> {
         let nodes = bounded_array(hole.get("nodes"), 1025)?;
         let edges = bounded_array(hole.get("edges"), 4096)?;

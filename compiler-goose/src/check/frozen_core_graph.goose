@@ -90,7 +90,6 @@ fn scratchRequirements(module: const Module&) -> Requirements,Error {
     let stage,stage_error=sum(extras,stagingBindingCount(module)); if stage_error != squid_error::Error.none { return Requirements{0,0, ..},stage_error; }
     let colors,color_error=sum(graph.count(),stage); if color_error != squid_error::Error.none { return Requirements{0,0, ..},color_error; } return Requirements{colors,graph.count(), ..},squid_error::Error.none;
 }
-fn scratchSize(module: const Module&) -> i64,Error { let needed,error=scratchRequirements(module); if error != squid_error::Error.none { return 0,error; } return max(needed.colors,needed.path),squid_error::Error.none; }
 fn cycles(graph: Graph,scratch: Scratch) -> Error {
     let count=graph.count(); { let propagated_error = require(scratch.colors.len >= count && scratch.path.len >= count); if propagated_error != squid_error::Error.none { return propagated_error; } } for &color in scratch.colors[..count] { color=0; }
     for root in count { if scratch.colors[root] != 0 { continue; } var depth: i64=1; scratch.path[0]=Frame{root, ..}; scratch.colors[root]=1;

@@ -740,7 +740,6 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     }
     return container, squid_direct_types::Error.none;
 }
-fn byteWidth(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> u32, Error { return flatBytes(g, f, ty, id); }
 // A boxed record (or one-constructor wrapper of one) with field `name`
 // replaced: a fresh copy of the block, then the field written.
 recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, at: i64) -> Val, Error {
@@ -2178,50 +2177,62 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     let nominal_field = variants.len != 0 && projection.nominal.decl != 0;
     let cached = cachedProjectionFieldName(g, m, n.b);
     if nominal_field && variants.len > 1 {
-        var sym = cached;
-        if sym == 0xffffffff {
+        var name = cached;
+        if name == 0xffffffff {
             var found = false;
-            for nom, ni in m.nominals {
+            var sym: u32 = 0;
+            let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+            let om .= g.units[om_unit - 1];
+            for nom, ni in om.nominals {
                 if !sameNominal(nom.identity, projection.nominal) { continue; }
-                for ci in m.nominalConstructors(ni as u32) {
-                    let constructor = m.constructors[ci];
+                for ci in om.nominalConstructors(ni as u32) {
+                    let constructor = om.constructors[ci];
                     if constructor.tag != variants[0].tag { continue; }
-                    let payload = m.types.node(constructor.payload);
+                    let payload = om.types.node(constructor.payload);
                     if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "constructor field projection"); }
-                    sym = m.types.recordField(payload, variants[0].field).name;
+                    sym = om.types.recordField(payload, variants[0].field).name;
                     found = true;
                     break;
                 }
                 break;
             }
             if !found { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected constructor missing from the catalog"); }
-            cacheProjectionFieldName(g, m, n.b, sym);
+            let resolved_name, has_name = g.types.fieldNameOf(om, sym, true);
+            if !has_name { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field without a spelling"); }
+            name = resolved_name;
+            cacheProjectionFieldName(g, m, n.b, name);
         }
-        let field_val, error = sharedField(g, f, value, n.b, sym, id);
+        let field_val, error = sharedField(g, f, value, n.b, name, id);
         return field_val, BindingRef { 0, 0 }, false, error;
     }
     var name: u32 = cached;
     if name == 0xffffffff {
         if nominal_field {
             var found = false;
-            for nom, ni in m.nominals {
+            let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+            let om .= g.units[om_unit - 1];
+            for nom, ni in om.nominals {
                 if !sameNominal(nom.identity, projection.nominal) { continue; }
-                for ci in m.nominalConstructors(ni as u32) {
-                    let constructor = m.constructors[ci];
+                for ci in om.nominalConstructors(ni as u32) {
+                    let constructor = om.constructors[ci];
                     if constructor.tag != variants[0].tag { continue; }
-                    let payload = m.types.node(constructor.payload);
+                    let payload = om.types.node(constructor.payload);
                     if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "constructor field projection"); }
-                    name_symbol = m.types.recordField(payload, variants[0].field).name;
+                    name_symbol = om.types.recordField(payload, variants[0].field).name;
                     found = true;
                     break;
                 }
                 break;
             }
             if !found { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected constructor missing from the catalog"); }
+            let resolved_name, has_name = g.types.fieldNameOf(om, name_symbol, true);
+            if !has_name { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field without a spelling"); }
+            name = resolved_name;
+        } else {
+            let resolved_name, has_name = g.types.fieldNameOf(m, name_symbol, true);
+            if !has_name { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field without a spelling"); }
+            name = resolved_name;
         }
-        let resolved_name, has_name = g.types.fieldNameOf(m, name_symbol, true);
-        if !has_name { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "projected field without a spelling"); }
-        name = resolved_name;
         cacheProjectionFieldName(g, m, n.b, name);
     }
     var record = value;
@@ -2422,24 +2433,32 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
         }
         if tagOf(g, record_ty) != squid_direct_types::Tag.record { return neverVal(), false, squid_direct_types::Error.none; }
         var name_sym = projection.field;
+        var field_name: u32 = 0;
+        var has_name = false;
         if variants.len == 1 && projection.nominal.decl != 0 {
             var found = false;
-            for nom, ni in m.nominals {
+            let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+            let om .= g.units[om_unit - 1];
+            for nom, ni in om.nominals {
                 if !sameNominal(nom.identity, projection.nominal) { continue; }
-                for ci in m.nominalConstructors(ni as u32) {
-                    let ctor = m.constructors[ci];
+                for ci in om.nominalConstructors(ni as u32) {
+                    let ctor = om.constructors[ci];
                     if ctor.tag != variants[0].tag { continue; }
-                    let payload = m.types.node(ctor.payload);
+                    let payload = om.types.node(ctor.payload);
                     if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return neverVal(), false, squid_direct_types::Error.none; }
-                    name_sym = m.types.recordField(payload, variants[0].field).name;
+                    name_sym = om.types.recordField(payload, variants[0].field).name;
                     found = true;
                     break;
                 }
                 break;
             }
             if !found { return neverVal(), false, squid_direct_types::Error.none; }
+            let fn_id, fn_ok = g.types.fieldNameOf(om, name_sym, true);
+            field_name = fn_id; has_name = fn_ok;
+        } else {
+            let fn_id, fn_ok = g.types.fieldNameOf(m, name_sym, true);
+            field_name = fn_id; has_name = fn_ok;
         }
-        let field_name, has_name = g.types.fieldNameOf(m, name_sym, true);
         if !has_name { return neverVal(), false, squid_direct_types::Error.none; }
         let pos = g.types.findField(record_ty, field_name);
         if pos < 0 { return neverVal(), false, squid_direct_types::Error.none; }
@@ -2633,24 +2652,29 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         if variants.len > 1 { return neverVal(), false, squid_direct_types::Error.none; }
         if variants.len == 1 && projection.nominal.decl == 0 { return neverVal(), false, squid_direct_types::Error.none; }
         var name_sym = projection.field;
+        var want_sp = squid_support::none<const u8[:]>();
         if variants.len == 1 && projection.nominal.decl != 0 {
             var found = false;
-            for nom, ni in m.nominals {
+            let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+            let om .= g.units[om_unit - 1];
+            for nom, ni in om.nominals {
                 if !sameNominal(nom.identity, projection.nominal) { continue; }
-                for ci in m.nominalConstructors(ni as u32) {
-                    let ctor = m.constructors[ci];
+                for ci in om.nominalConstructors(ni as u32) {
+                    let ctor = om.constructors[ci];
                     if ctor.tag != variants[0].tag { continue; }
-                    let payload = m.types.node(ctor.payload);
+                    let payload = om.types.node(ctor.payload);
                     if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return neverVal(), false, squid_direct_types::Error.none; }
-                    name_sym = m.types.recordField(payload, variants[0].field).name;
+                    name_sym = om.types.recordField(payload, variants[0].field).name;
                     found = true;
                     break;
                 }
                 break;
             }
             if !found { return neverVal(), false, squid_direct_types::Error.none; }
+            want_sp = om.fieldSpelling(name_sym);
+        } else {
+            want_sp = m.fieldSpelling(name_sym);
         }
-        let want_sp = m.fieldSpelling(name_sym);
         if !want_sp.present { return neverVal(), false, squid_direct_types::Error.none; }
         let want_name = want_sp.value;
         let ctm .= g.units[cur_unit - 1];
@@ -2851,12 +2875,9 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
 
 // A field several constructors declare: select the variant by its tag and
 // read the field from its payload. Other constructors trap.
-fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, field: u32, id: u32) -> Val, Error {
+fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, name: u32, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let variants = m.projectionVariants(projection);
-    let spelling = m.fieldSpelling(field);
-    if !spelling.present { return neverVal(), g.fail(m, id, "projected field without a spelling"); }
-    let name = g.types.fieldName(spelling.value);
     let tag = local32(g, f);
     let terr = emitValueTag(g, f, value, id);
     if terr != squid_direct_types::Error.none { return neverVal(), terr; }

@@ -19,6 +19,7 @@ int64_t squid_persist_claim(uint64_t h);
 bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
                           const uint8_t *bytes, uint64_t len);
 int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind);
+int64_t squid_persist_wait_any_core(uint64_t h, uint32_t *out_id);
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind, uint8_t *bytes, uint64_t len);
 void squid_persist_fail(uint64_t h);
 void squid_persist_close(uint64_t h);
@@ -229,6 +230,37 @@ static void bulk_forks(unsigned width) {
     squid_persist_close(h);
 }
 
+static void wait_any_core_completion_order(void) {
+    uint64_t h = squid_persist_open(3);
+    assert(h);
+    assert(squid_persist_node(h, 1, 10) && squid_persist_node(h, 2, 20) && squid_persist_node(h, 3, 30));
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        int64_t item;
+        uint8_t buf[16];
+        while ((item = squid_persist_claim(h)) > 0) {
+            uint32_t id = (uint32_t)item;
+            memset(buf, (int)id, id + 4);
+            assert(squid_persist_publish(h, id, 2, buf, id + 4));
+        }
+        assert(item == 0);
+        _exit(0);
+    }
+    uint32_t seen[4] = {0};
+    for (int i = 0; i < 3; ++i) {
+        uint32_t id = 0;
+        int64_t sz = squid_persist_wait_any_core(h, &id);
+        assert(id >= 1 && id <= 3 && !seen[id]);
+        assert(sz == (int64_t)(id + 4));
+        seen[id] = 1;
+    }
+    uint32_t done_id = 99;
+    assert(squid_persist_wait_any_core(h, &done_id) == 0 && done_id == 0);
+    wait_exit(child, 0);
+    squid_persist_close(h);
+}
+
 static void deadline(void) {
     uint64_t h = squid_persist_open(2);
     assert(h && squid_persist_node(h, 1, 0) && squid_persist_node(h, 2, 0));
@@ -273,6 +305,7 @@ int main(int argc, char **argv) {
         worker_dies_in_metadata();
 #endif
         release_on_abort();
+        wait_any_core_completion_order();
         bulk_forks(1);
         bulk_forks(4);
         bulk_forks(8);

@@ -57,15 +57,6 @@ fn canonicalizeF32Stack(g: Generator&, f: const Fn&) {
     if !g.s.float_bits_observable { return; }
     canonicalizeF32StackAlways(g, f);
 }
-fn isF32CoreExpr(g: Generator&, f: const Fn&, m: const Module&, expr_id: u32) -> bool {
-    if expr_id == 0 { return false; }
-    let raw = m.typeOf(expr_id);
-    if raw == squid_check_types::f32_type { return true; }
-    if raw <= squid_check_types::never { return false; }
-    let ty, err = g.types.lower(m, raw, f.env);
-    if err != squid_direct_types::Error.none { g.dropFailure(); return false; }
-    return tagOf(g, ty) == squid_direct_types::Tag.f32_;
-}
 fn isFloatCoreExpr(g: Generator&, f: const Fn&, m: const Module&, expr_id: u32) -> bool {
     if expr_id == 0 { return false; }
     let raw = m.typeOf(expr_id);

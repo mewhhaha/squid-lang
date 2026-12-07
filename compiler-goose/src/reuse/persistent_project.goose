@@ -3,7 +3,7 @@ namespace squid_reuse_partial_dependency;
 import .partial_dependency;
 import reuse.persistent_names;
 import reuse.persistent_unit;
-import binary;
+import support.bytes;
 import support.native;
 import support.project_packet;
 import inference_limits;
@@ -141,19 +141,30 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
  var stored=default<(const u8[:])[:]>();
  if packets.len!=0 {stored=retained_packet_tables.realloc_slice(packets,packets.len);}
  var counts=squid_work_counters::Frontend{parallel_batches:1,parallel_worker_slots:children,parallel_worker_processes:children,..};
- for unit in source.order.items {
-  let path,error=ready.catalog_owner.copy(source.filename(unit));
-  if error!=squid_error::Error.none {return error;}
-  ready.paths[unit-1]=path;
-  let size=squid_native::persist_wait_core(handle,unit);
-  if size<squid_project_packet::execution_core_header_bytes {return squid_error::Error.invalid_artifact;}
+ let unit_count=source.units.len;
+ var unit_debit:i64[>..]=[];
+ unit_debit.resize(unit_count,0);
+ var unit_candidates:i64[>..]=[];
+ unit_candidates.resize(unit_count,0);
+ var unit_seen:u8[>..]=[];
+ unit_seen.resize(unit_count,0);
+ // Decode completed Core packets in completion order so the coordinator overlaps
+ // deserialization with worker execution, then apply deterministic source-order
+ // budget checks and retained-packet publication.
+ for _ in 0..unit_count {
+  var unit:u32=0;
+  let size=squid_native::persist_wait_any_core(handle,unit);
+  if size<squid_project_packet::execution_core_header_bytes || unit==0 || (unit as i64)>unit_count || unit_seen[unit-1]!=0 {return squid_error::Error.invalid_artifact;}
+  unit_seen[unit-1]=1;
   counts.parallel_worker_reply_bytes+=size as u64;
   let interface_size=squid_native::persist_size(handle,unit,1);
   if interface_size>0 {counts.parallel_worker_reply_bytes+=interface_size as u64;}
-  let before=resolution;
-  let before_associated=associated;
-  let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,resolution,associated,counts);
+  var debit:i64=0;
+  var candidates:i64=0;
+  let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,debit,candidates,counts);
   if failure!=squid_error::Error.none {return failure;}
+  unit_debit[unit-1]=debit;
+  unit_candidates[unit-1]=candidates;
   if stored.len!=0 {
    if interface_size<=0 {return squid_error::Error.invalid_artifact;}
    let packet=squid_reuse_project_check::owned_u8.alloc_slice(interface_size);
@@ -162,7 +173,19 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
     return squid_error::Error.invalid_artifact;
    }
    stored[unit-1]=packet;
-   debits[unit-1]=ModuleDebit{before-resolution,before_associated-associated,source.symbols.entries.len};
+  }
+ }
+ for unit in source.order.items {
+  let path,error=ready.catalog_owner.copy(source.filename(unit));
+  if error!=squid_error::Error.none {return error;}
+  ready.paths[unit-1]=path;
+  let debit=unit_debit[unit-1];
+  let candidates=unit_candidates[unit-1];
+  if unit_seen[unit-1]==0 || debit>resolution || candidates>associated {return squid_error::Error.invalid_artifact;}
+  resolution-=debit;
+  associated-=candidates;
+  if stored.len!=0 {
+   debits[unit-1]=ModuleDebit{debit,candidates,source.symbols.entries.len};
   }
   ready.stats.syntax_nodes+=source.unit(unit).tree.nodes.len-1;
  }
@@ -170,16 +193,16 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
  return squid_error::Error.none;
 }
 
-fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scratch:u8[>..]&,ready:Prepared&,resolution:i64&,associated:i64&,counts:squid_work_counters::Frontend&)->Error {
+fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scratch:u8[>..]&,ready:Prepared&,out_debit:i64&,out_candidates:i64&,counts:squid_work_counters::Frontend&)->Error {
  let hdr_len=squid_project_packet::execution_core_header_bytes;
  if total_size<hdr_len {return squid_error::Error.invalid_artifact;}
  var hdr:u8[64]=[0;64];
  if !squid_native::persist_read_at(handle,unit,2,0,hdr[0],hdr_len as u64) {return squid_error::Error.invalid_artifact;}
- let prefix_len=binary::u32le(hdr[..],0) as i64;
+ let prefix_len=squid_bytes::get_u32(hdr[..],0) as i64;
  var lens:i64[15]=[0;15];
  var table_total:i64=0;
  for i in 0..15 {
-  let l=binary::u32le(hdr[..],4+i*4) as i64;
+  let l=squid_bytes::get_u32(hdr[..],4+i*4) as i64;
   lens[i]=l;
   table_total+=l;
  }
@@ -206,7 +229,7 @@ fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scrat
  squid_project_packet::get(reader,freeze_cpu);
  squid_project_packet::get(reader,lower_cpu);
  squid_project_packet::get(reader,has_fork_byte);
- if reader.failure!=squid_error::Error.none || reader.at!=reader.bytes.len || unit!=id || core.unit!=unit || core.diagnostics.len!=0 || bodies<0 || schemes<0 || debit<0 || candidates<0 || debit>resolution || candidates>associated {return squid_error::Error.invalid_artifact;}
+ if reader.failure!=squid_error::Error.none || reader.at!=reader.bytes.len || unit!=id || core.unit!=unit || core.diagnostics.len!=0 || bodies<0 || schemes<0 || debit<0 || candidates<0 {return squid_error::Error.invalid_artifact;}
  var at:i64=hdr_len+prefix_len;
  let terr=squid_project_packet::getExecutionCoreTablesFromPersist(handle,unit,2,at,total_size,lens[..],ready.wire_owner,core);
  if terr!=squid_error::Error.none {return terr;}
@@ -220,6 +243,7 @@ fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scrat
  counts.parallel_worker_jobs++;
  counts.parallel_worker_cpu_samples++;
  counts.parallel_worker_cpu_us+=check_cpu+freeze_cpu+lower_cpu;
- resolution-=debit;associated-=candidates;
+ out_debit=debit;
+ out_candidates=candidates;
  return squid_error::Error.none;
 }

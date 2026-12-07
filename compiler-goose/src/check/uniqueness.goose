@@ -584,23 +584,38 @@ fn analyzeSelected(module: const Module&, out: squid_check_core::Diagnostic[>..<
         }
     }
     if has_candidate_param {
-        for _ in 0..8 {
+        var body_cand_masks: u32[>..] = [];
+        body_cand_masks.resize(module.bodies.len, 0);
+        var body_has_local_call: bool[>..] = [];
+        body_has_local_call.resize(module.bodies.len, true);
+        for body, bi in module.bodies {
+            if bi == 0 || body.root == 0 || !body.is_function || body.binding >= analyzer.non_escaping_params.len { continue; }
+            if selective && !needed_callee[bi] { continue; }
+            let params = module.bodyParameters(body);
+            if params.len == 0 || params.len > 32 { continue; }
+            var cmask: u32 = 0;
+            for p, pos in params {
+                if pos >= 32 { break; }
+                if p.ty > squid_check_types::never { cmask |= (1 as u32) << (pos as! u32); }
+            }
+            body_cand_masks[bi] = cmask;
+        }
+        var pbindings: u32[32] = [0; 32];
+        for iter in 0..8 {
             var changed = false;
             for body, bi in module.bodies {
-                if bi == 0 || body.root == 0 || !body.is_function || body.binding >= analyzer.non_escaping_params.len { continue; }
-                if selective && !needed_callee[bi] { continue; }
-                let params = module.bodyParameters(body);
-                if params.len == 0 || params.len > 32 { continue; }
+                let all_cand = body_cand_masks[bi];
+                if all_cand == 0 { continue; }
+                if iter > 0 && !body_has_local_call[bi] { continue; }
                 let prev_mask = analyzer.non_escaping_params[body.binding];
-                var next_mask = prev_mask;
-                for p, pos in params {
-                    if pos >= 32 { break; }
-                    let bit = (1 as u32) << (pos as! u32);
-                    if (prev_mask & bit) != 0 || p.ty <= squid_check_types::never { continue; }
-                    if paramNonEscaping(analyzer, module, body.root, p.binding, 0) {
-                        next_mask |= bit;
-                    }
-                }
+                let remaining = all_cand & ~prev_mask;
+                if remaining == 0 { continue; }
+                let params = module.bodyParameters(body);
+                for p, pos in params { pbindings[pos] = p.binding; }
+                var saw_local = false;
+                let kept = paramNonEscapingMask(analyzer, module, body.root, pbindings[..params.len], remaining, 0, false, saw_local);
+                if iter == 0 { body_has_local_call[bi] = saw_local; }
+                let next_mask = prev_mask | kept;
                 if next_mask != prev_mask {
                     analyzer.non_escaping_params[body.binding] = next_mask;
                     changed = true;
@@ -1853,17 +1868,6 @@ fn sharedIntoPlace(self_: Analyzer&, target: Place) {
 }
 // After a value that may be shared is stored into the storage that `id` and
 // the field steps of `selectors` before their first index select.
-fn sharedInto(self_: Analyzer&, m: const Module&, id: u32, selectors: const UpdateStep[:]) {
-    var target, found = place(self_, m, id);
-    if !found || !local(self_, target.binding) { return; }
-    for step in selectors {
-        if step.kind != squid_check_core::UpdateKind.field { break; }
-        if target.len == 8 { kill(self_, target.binding); return; }
-        target.fields[target.len] = m.projection(step.projection).field;
-        target.len += 1;
-    }
-    sharedIntoPlace(self_, target);
-}
 
 // ---- Visits ------------------------------------------------------------
 
@@ -2874,18 +2878,17 @@ fn trusted(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
 }
 // Whether the storage `node` names is a local's own: nothing else holds
 // it, so writing it in place is the local's business alone.
-fn storageOwned(self_: const Analyzer&, m: const Module&, node: u32) -> bool {
-    let target, found = place(self_, m, node);
-    if !found || !local(self_, target.binding) { return false; }
-    var fact = self_.facts[target.binding];
-    if fact == spent { return false; }
-    for at in 0..target.len { fact = field(self_, fact, target.fields[at]); }
-    return unique(fact);
+fn paramBitOfBinding(pbindings: const u32[:], binding: u32) -> u32 {
+    for pb, pos in pbindings {
+        if pb == binding { return (1 as u32) << (pos as! u32); }
+    }
+    return 0;
 }
-fn isExactParamRef(m: const Module&, node: u32, param_binding: u32) -> bool {
-    if node == 0 || node >= m.nodes.len || m.node(node).tag != squid_check_core::Tag.reference { return false; }
+fn paramBitOfRef(m: const Module&, node: u32, pbindings: const u32[:]) -> u32 {
+    if node == 0 || node >= m.nodes.len || m.node(node).tag != squid_check_core::Tag.reference { return 0; }
     let target = m.reference(node);
-    return (target.unit == 0 || target.unit == m.unit) && target.binding == param_binding;
+    if target.unit != 0 && target.unit != m.unit { return 0; }
+    return paramBitOfBinding(pbindings, target.binding);
 }
 fn arrowsHaveNoConcreteEffects(m: const Module&, fn_ty: u32, count: i64) -> bool {
     var cur = fn_ty;
@@ -2926,59 +2929,78 @@ fn callDownwardSafe(self_: Analyzer&, m: const Module&, call_id: u32, callee: u3
     }
     return true;
 }
-// Whether every occurrence of `param_binding` inside `id` is strictly in-place
-// (growable push/truncate/length, a proven non-escaping callee parameter, or a
-// pure downward closure whose call returns a scalar/Unit with no mutable or
-// callable sibling arguments). Any bare reference or escaping capture returns false.
-recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param_binding: u32, depth: i64, discarded: bool = false) -> bool {
-    if id == 0 || id >= m.nodes.len { return true; }
-    if depth > 64 { return false; }
+// Single-pass bitmask version of parameter non-escape analysis. Each bit in
+// `cand_mask` represents a parameter in `pbindings`; a bit remains set in the
+// returned mask iff every occurrence of that parameter inside `id` is strictly
+// in-place (growable push/truncate/length, proven non-escaping callee param, or
+// pure downward closure). Sets `saw_local_call` if any call/apply targets a
+// local candidate function whose mask could improve in a subsequent iteration.
+recursive fn paramNonEscapingMask(
+    self_: Analyzer&,
+    m: const Module&,
+    id: u32,
+    pbindings: const u32[:],
+    cand_mask: u32,
+    depth: i64,
+    discarded: bool,
+    saw_local_call: bool&
+) -> u32 {
+    var mask = cand_mask;
+    if mask == 0 || id == 0 || id >= m.nodes.len { return mask; }
+    if depth > 64 { return 0; }
     let n = m.node(id);
     if n.tag == squid_check_core::Tag.reference {
-        return !isExactParamRef(m, id, param_binding);
+        let bit = paramBitOfRef(m, id, pbindings);
+        if bit != 0 { return mask & ~bit; }
+        return mask;
     }
     if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.use_batch || n.tag == squid_check_core::Tag.block_ {
         for child in m.children(id) {
-            if !paramNonEscaping(self_, m, child, param_binding, depth + 1, true) { return false; }
+            mask = paramNonEscapingMask(self_, m, child, pbindings, mask, depth + 1, true, saw_local_call);
+            if mask == 0 { return 0; }
         }
-        return true;
+        return mask;
     }
-    if n.tag == squid_check_core::Tag.fork_ || n.tag == squid_check_core::Tag.operation_value || n.tag == squid_check_core::Tag.handle || n.tag == squid_check_core::Tag.with_handle { return false; }
+    if n.tag == squid_check_core::Tag.fork_ || n.tag == squid_check_core::Tag.operation_value || n.tag == squid_check_core::Tag.handle || n.tag == squid_check_core::Tag.with_handle { return 0; }
     if n.tag == squid_check_core::Tag.closure {
         for cap in m.closureCaptures(id) {
-            if cap == param_binding { return false; }
+            let bit = paramBitOfBinding(pbindings, cap);
+            if bit != 0 { mask &= ~bit; if mask == 0 { return 0; } }
         }
-        return true;
+        return mask;
     }
     if n.tag == squid_check_core::Tag.storage {
         let op, err = squid_check_storage_ops::opFromCode(n.c);
         let safe_first = err == squid_error::Error.none && ((discarded && op == squid_check_storage_ops::Op.push) || op == squid_check_storage_ops::Op.truncate || op == squid_check_storage_ops::Op.length);
         for child, at in m.children(id) {
-            if at == 0 && safe_first && isExactParamRef(m, child, param_binding) { continue; }
-            if !paramNonEscaping(self_, m, child, param_binding, depth + 1) { return false; }
+            if at == 0 && safe_first && paramBitOfRef(m, child, pbindings) != 0 { continue; }
+            mask = paramNonEscapingMask(self_, m, child, pbindings, mask, depth + 1, false, saw_local_call);
+            if mask == 0 { return 0; }
         }
-        return true;
+        return mask;
     }
     if n.tag == squid_check_core::Tag.call {
         let target = m.call(id).target;
         let args = m.call(id).arguments;
         let callee = bindingIndex(self_, target);
-        var mask: u32 = 0;
+        var callee_mask: u32 = 0;
         if callee != 0 && callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] != 0 && args.len >= (self_.non_escaping_arity[callee] as i64) {
-            mask = self_.non_escaping_params[callee];
+            callee_mask = self_.non_escaping_params[callee];
+            saw_local_call = true;
         }
         var has_closure = false;
         for arg in args { if m.node(arg).tag == squid_check_core::Tag.closure { has_closure = true; break; } }
         let downward = has_closure && callDownwardSafe(self_, m, id, callee, m.call(id).callee_type, 0, args);
         for arg, pos in args {
-            if pos < 32 && ((mask >> (pos as! u32)) & 1) != 0 && isExactParamRef(m, arg, param_binding) { continue; }
+            if pos < 32 && ((callee_mask >> (pos as! u32)) & 1) != 0 && paramBitOfRef(m, arg, pbindings) != 0 { continue; }
             if downward && m.node(arg).tag == squid_check_core::Tag.closure {
-                if !paramNonEscaping(self_, m, m.closure(arg).body, param_binding, depth + 1) { return false; }
-                continue;
+                mask = paramNonEscapingMask(self_, m, m.closure(arg).body, pbindings, mask, depth + 1, false, saw_local_call);
+            } else {
+                mask = paramNonEscapingMask(self_, m, arg, pbindings, mask, depth + 1, false, saw_local_call);
             }
-            if !paramNonEscaping(self_, m, arg, param_binding, depth + 1) { return false; }
+            if mask == 0 { return 0; }
         }
-        return true;
+        return mask;
     }
     if n.tag == squid_check_core::Tag.apply {
         var rev: u32[32] = [0; 32];
@@ -2989,7 +3011,7 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
             given += 1;
             head = m.node(head).a;
         }
-        if m.node(head).tag == squid_check_core::Tag.apply { return false; }
+        if m.node(head).tag == squid_check_core::Tag.apply { return 0; }
         var args: u32[32] = [0; 32];
         for at in 0..given { args[at] = rev[given - 1 - at]; }
         let head_tag = m.node(head).tag;
@@ -3000,16 +3022,19 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
             recv = m.node(head).a;
             offset = 1;
         }
-        var mask: u32 = 0;
+        var callee_mask: u32 = 0;
         if callee != 0 && callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] != 0 && (given + offset) >= (self_.non_escaping_arity[callee] as i64) {
-            mask = self_.non_escaping_params[callee];
+            callee_mask = self_.non_escaping_params[callee];
+            saw_local_call = true;
         }
         if head_tag == squid_check_core::Tag.project {
-            if !((mask & 1) != 0 && isExactParamRef(m, recv, param_binding)) {
-                if !paramNonEscaping(self_, m, recv, param_binding, depth + 1) { return false; }
+            if !((callee_mask & 1) != 0 && paramBitOfRef(m, recv, pbindings) != 0) {
+                mask = paramNonEscapingMask(self_, m, recv, pbindings, mask, depth + 1, false, saw_local_call);
+                if mask == 0 { return 0; }
             }
         } else {
-            if !paramNonEscaping(self_, m, head, param_binding, depth + 1) { return false; }
+            mask = paramNonEscapingMask(self_, m, head, pbindings, mask, depth + 1, false, saw_local_call);
+            if mask == 0 { return 0; }
         }
         var has_closure = false;
         for at in 0..given { if m.node(args[at]).tag == squid_check_core::Tag.closure { has_closure = true; break; } }
@@ -3017,14 +3042,15 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
         for at in 0..given {
             let arg = args[at];
             let pos = offset + at;
-            if pos < 32 && ((mask >> (pos as! u32)) & 1) != 0 && isExactParamRef(m, arg, param_binding) { continue; }
+            if pos < 32 && ((callee_mask >> (pos as! u32)) & 1) != 0 && paramBitOfRef(m, arg, pbindings) != 0 { continue; }
             if downward && m.node(arg).tag == squid_check_core::Tag.closure {
-                if !paramNonEscaping(self_, m, m.closure(arg).body, param_binding, depth + 1) { return false; }
-                continue;
+                mask = paramNonEscapingMask(self_, m, m.closure(arg).body, pbindings, mask, depth + 1, false, saw_local_call);
+            } else {
+                mask = paramNonEscapingMask(self_, m, arg, pbindings, mask, depth + 1, false, saw_local_call);
             }
-            if !paramNonEscaping(self_, m, arg, param_binding, depth + 1) { return false; }
+            if mask == 0 { return 0; }
         }
-        return true;
+        return mask;
     }
     let start = self_.children.len;
     appendChildren(self_.children, m, id);
@@ -3033,13 +3059,14 @@ recursive fn paramNonEscaping(self_: Analyzer&, m: const Module&, id: u32, param
     while at < end {
         let child = self_.children[at];
         at += 1;
-        if !paramNonEscaping(self_, m, child, param_binding, depth + 1) {
+        mask = paramNonEscapingMask(self_, m, child, pbindings, mask, depth + 1, false, saw_local_call);
+        if mask == 0 {
             self_.children.resize(start);
-            return false;
+            return 0;
         }
     }
     self_.children.resize(start);
-    return true;
+    return mask;
 }
 fn placesOverlap(a: Place, b: Place) -> bool {
     if a.binding != b.binding { return false; }

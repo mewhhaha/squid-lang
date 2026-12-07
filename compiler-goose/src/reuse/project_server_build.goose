@@ -30,7 +30,7 @@ fn build(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_ima
     var trace=squid_phase_profile::Trace{..};if opened.profile_trace {trace=squid_phase_profile::initTrace(id);}var trace_ref:squid_phase_profile::Trace?=null;if trace.key.slot!=0 {trace_ref .= trace;}let trace_installation=squid_phase_profile::installTrace(trace_ref);
     var profile=squid_phase_profile::Profile{..};if opened.profile_backend {profile=squid_phase_profile::initProfile();}var installation=squid_support::none<squid_phase_profile::Installation>();if profile.key.slot!=0 {installation=squid_support::some(squid_phase_profile::install(profile));}
     let error=buildAssets(writer,opened,replay,id,sources,asset_sources,profile);
-    if installation.present {installation.value.restore();}profile.deinit();if trace.key.slot!=0 {trace.flushPasses();}trace_installation.restore();trace.deinit();return error;
+    if installation.present {installation.value.restore();}profile.deinit();trace_installation.restore();trace.deinit();return error;
 }
 fn buildAssets(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,sources:const Source[:],asset_sources:const Source[:],profile:squid_phase_profile::Profile&)->Error {
     var assets:squid_backend_native_assets::Candidate?=null;

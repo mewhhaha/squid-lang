@@ -50,7 +50,6 @@ SPECIAL={
  'squid_check_parameter_patterns::Store':None,
  'squid_parse_ast::Tree':None,
  'squid_parse_symbols::Pool':None,
- 'squid_check_type_store_snapshot::Snapshot':{'lease_index','generation'},
  'squid_check_type_store_snapshot::State':{'store_owner_id'},
 }
 ROOTS=[
@@ -59,7 +58,7 @@ ROOTS=[
  'squid_reuse_project::Range','squid_reuse_project::Import','squid_reuse_project::Diagnostic','squid_reuse_project::Lowering','squid_reuse_project::InputMode',
  'squid_reuse_frozen_dependency::Module',
  'squid_check_type_store_snapshot::Snapshot','squid_check_parameter_patterns::Node',
- 'squid_work_counters::Frontend','squid_phase_profile::WorkerContext','squid_phase_profile::WorkerSnapshot',
+ 'squid_work_counters::Frontend',
 ]
 CUSTOM_CHILDREN={
  'squid_parse_ast::Tree':[],
@@ -121,19 +120,19 @@ for t in list(SLICES):visit(t)
 # Concrete code below is emitted after the contexts file has defined all roots.
 def ident(t):return re.sub(r'[^A-Za-z0-9_]','_',t)
 imports='\n'.join('import '+x+';' for x in sorted(IMPORTS))
-code=['// Concrete data domains for the same-executable copied worker protocol.','namespace squid_project_packet;','import binary;',imports,'import .project_packet;']
+code=['// Concrete data domains for the same-executable copied worker protocol.','namespace squid_project_packet;','import .bytes;',imports,'import .project_packet;']
 for typ in ['u8','i8']:
  code.append(f'fn put(self:Writer&,value:{typ}) {{if !self.room(1) {{return;}}self.output.push(value as! u8);}}')
  code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(1) {{return;}}value=self.bytes[self.at] as! {typ};self.at+=1;}}')
 for typ in ['u16','i16']:
  code.append(f'fn put(self:Writer&,value:{typ}) {{if !self.room(2) {{return;}}let bits=value as! u16;var buf:u8[2]=[bits as! u8,(bits>>8) as! u8];self.output.append(buf);}}')
- code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(2) {{return;}}value=binary::u16le(self.bytes,self.at) as! {typ};self.at+=2;}}')
+ code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(2) {{return;}}value=squid_bytes::get_u16(self.bytes,self.at) as! {typ};self.at+=2;}}')
 for typ in ['u32','i32']:
  code.append(f'fn put(self:Writer&,value:{typ}) {{if !self.room(4) {{return;}}let bits=value as! u32;var buf:u8[4]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8];self.output.append(buf);}}')
- code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(4) {{return;}}value=binary::u32le(self.bytes,self.at) as! {typ};self.at+=4;}}')
+ code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(4) {{return;}}value=squid_bytes::get_u32(self.bytes,self.at) as! {typ};self.at+=4;}}')
 for typ in ['u64','i64']:
  code.append(f'fn put(self:Writer&,value:{typ}) {{if !self.room(8) {{return;}}let bits=value as! u64;var buf:u8[8]=[bits as! u8,(bits>>8) as! u8,(bits>>16) as! u8,(bits>>24) as! u8,(bits>>32) as! u8,(bits>>40) as! u8,(bits>>48) as! u8,(bits>>56) as! u8];self.output.append(buf);}}')
- code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(8) {{return;}}value=binary::u64le(self.bytes,self.at) as! {typ};self.at+=8;}}')
+ code.append(f'fn get(self:Reader&,value:{typ}&) {{if !self.available(8) {{return;}}value=squid_bytes::get_u64(self.bytes,self.at) as! {typ};self.at+=8;}}')
 for typ,bits in [('f32','u32'),('f64','u64')]:
  code.append(f'fn put(self:Writer&,value:{typ}) {{put(self,squid_native::{typ}_bits(value));}}')
  code.append(f'fn get(self:Reader&,value:{typ}&) {{var bits:{bits}=0;get(self,bits);value=squid_native::{typ}_from_bits(bits);}}')
@@ -159,7 +158,7 @@ for t,n in sorted(ARRAYS):
  code.append(f'fn put(self:Writer&,value:{t}[{n}]) {{for item in value {{put(self,item);}}}}')
  code.append(f'fn get(self:Reader&,value:{t}[{n}]&) {{for &item in value {{get(self,item);}}}}')
 # Core private IDs/derived child lane do not cross the process protocol.
-for t,skip in [('squid_check_core::Module',{'owner_id'}),('squid_check_core::Types',{'owner_id'}),('squid_check_frozen_types::Graph',{'owner_id'}),('squid_check_type_store_snapshot::Snapshot',{'lease_index','generation'}),('squid_check_type_store_snapshot::State',{'store_owner_id'})]:
+for t,skip in [('squid_check_core::Module',{'owner_id'}),('squid_check_core::Types',{'owner_id'}),('squid_check_frozen_types::Graph',{'owner_id'}),('squid_check_type_store_snapshot::State',{'store_owner_id'})]:
  if t not in SEEN:continue
  data=D[t][2];owner=D[t][3]
  code.append('fn put(self:Writer&,value:'+t+') {if !self.enter() {return;}'+''.join(('putOptional' if ty.endswith('?') else 'put')+'(self,value.'+f+');' for f,ty in data if f not in skip)+'self.depth--;}')

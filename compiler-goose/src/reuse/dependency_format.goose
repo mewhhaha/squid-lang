@@ -66,4 +66,3 @@ fn schema<T>(value:T)->Digest {var hasher=squid_support_goosehash::init256();des
 fn decodeWithOwner<T>(owner:Owner&,bytes:const u8[:],expected:Key,limits:Limits=Limits{})->T,Error {return decodeInto<T,Owner>(owner,bytes,expected,limits);}
 fn decodeWithOwner<T>(owner:squid_reuse_dependency_payload::Owner&,bytes:const u8[:],expected:Key,limits:Limits=Limits{})->T,Error {return decodeInto<T,squid_reuse_dependency_payload::Owner>(owner,bytes,expected,limits);}
 fn decodeWithOwner<T,O>(owner:O&,bytes:const u8[:],expected:Key,limits:Limits=Limits{})->T,Error {return decodeInto<T,O>(owner,bytes,expected,limits);}
-fn encodeFrozen(key:Key,value:squid_reuse_frozen_dependency::FrozenDependency)->u8[:],Error {return encode(key,value);}

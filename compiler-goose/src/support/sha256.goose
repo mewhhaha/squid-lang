@@ -12,7 +12,6 @@ let constants:u32[64]=[
 0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
 struct State {words:u32[8]=initial,block_:u8[64]=[0;64],used:i64=0,bytes:u64=0}
 fn init()->State {return State{..};}
-inline fn rotate(value:u32,bits:u32)->u32 {return rotr(value,bits);}
 
 inline fn bigWord(data: const u8[:], at: i64) -> u32 {
     return (data[at] as u32 << 24) | (data[at+1] as u32 << 16) |

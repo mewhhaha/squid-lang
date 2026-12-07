@@ -227,7 +227,6 @@ fn spliceDependencies(previous: const Module&, result: const Module&, edited: co
     return true, squid_error::Error.none;
 }
 struct Selection { body: squid_check_core::Body, output: Member[>..<]& }
-fn selectionMembers(module: const Module&, body: squid_check_core::Body, output: Member[>..<]&) -> Error { return withCapture(module, Selection { body, output , ..}, true, 0, select); }
 fn select(scan: Capture&, context: Selection) -> Error { let recipe, error = scan.scan(context.body); if error != squid_error::Error.none { return error; } context.output.append(scan.members[..]); return squid_error::Error.none; }
 reusable[] var owned_references: BindingRef[>..] = [];
 reusable[] var owned_locations: u32[>..] = [];
@@ -239,10 +238,6 @@ struct Expression { references: BindingRef[:] = default<BindingRef[:]>(), locati
 fn deinit(self_: Expression&) { releaseReferences(self_.references); releaseLocations(self_.locations); self_ = Expression {..}; }
 fn expression(module: const Module&, root: u32) -> Expression, Error { return withCapture(module, root, false, 0, captureExpression); }
 fn captureExpression(scan: Capture&, root: u32) -> Expression, Error { let recipe, error = scan.scan(squid_check_core::Body { root: root , ..}); if error != squid_error::Error.none { return Expression {..}, error; } return Expression { copyReferences(scan.references[..]), copyLocations(scan.locations[..]), recipe.runtime_metadata , ..}, squid_error::Error.none; }
-fn expressionReferences(module: const Module&, root: u32) -> BindingRef[:], Error { return withCapture(module, root, false, 0, captureReferences); }
-fn captureReferences(scan: Capture&, root: u32) -> BindingRef[:], Error { let recipe, error = scan.scan(squid_check_core::Body { root: root , ..}); if error != squid_error::Error.none { return default<BindingRef[:]>(), error; } return copyReferences(scan.references[..]), squid_error::Error.none; }
-fn usesBinding(module: const Module&, root: u32, binding: u32) -> bool, Error { return withCapture(module, root, false, binding, checkBinding); }
-fn checkBinding(scan: Capture&, root: u32) -> bool, Error { let recipe, error = scan.scan(squid_check_core::Body { root: root , ..}); return scan.watched_used, error; }
 
 // A successful check with frozen principals is insufficient when the old
 // or new body participates in recursion with another global. Cold checking

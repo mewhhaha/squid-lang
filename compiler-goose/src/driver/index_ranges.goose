@@ -45,11 +45,6 @@ fn unsignedLimit(ty: u32) -> u64 {
         _ => { return 0; },
     }
 }
-fn unsignedLimitIn(types, ty: u32) -> u64 {
-    let ok, _, lo, hi, signed = squid_check_storage_types::intDomainBounds(types, ty);
-    if ok && (!signed || (lo as! i64) >= 0) { return hi; }
-    return unsignedLimit(ty);
-}
 
 fn isUnsignedTypeIn(types, ty: u32) -> bool {
     let ok, _, lo, _, signed = squid_check_storage_types::intDomainBounds(types, ty);

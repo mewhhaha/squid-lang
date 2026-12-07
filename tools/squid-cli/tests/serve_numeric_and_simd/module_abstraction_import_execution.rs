@@ -231,7 +231,7 @@ func make (n: U32): Point => return $Point { other: 90, x: n }
         &project,
         "import * as bridge from \"./bridge\"\ntype Marker = bridge.Identity.item U32\nfunc read (n: U32): U32 => return (bridge.carry n).x\n",
     );
-    for budget in [4077, 4078] {
+    for budget in [3557, 3558] {
         let mut outputs = Vec::new();
         for workers in [1, 8] {
             let mut client = project
@@ -245,7 +245,7 @@ func make (n: U32): Point => return $Point { other: 90, x: n }
                 )
                 .unwrap();
             let result = client.build().unwrap();
-            assert_eq!(result.ok, budget == 4078, "{:?}", result.diagnostics);
+            assert_eq!(result.ok, budget == 3558, "{:?}", result.diagnostics);
             if result.ok {
                 assert_eq!(call(&mut guest(&result), "answer", U32(7)), U32(112));
             } else {

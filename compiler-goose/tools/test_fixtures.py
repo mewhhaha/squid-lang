@@ -500,6 +500,34 @@ arithmetic offsets and SIMD chunk bounds-check elision, and streamed WASI
 JSON frontend work counters updated on the 7 fixtures that import `std/simd.sq`
 (+3 stdlib bodies).
 
+Checker & Uniqueness Hot-Loop Optimization (7 December 2026) extended
+`check/types.goose` `unifyMode` fast paths to projected stores and closed types,
+replaced redundant deep `resolveUnification` in `unifyWalk` with shallow
+structural head-chasing and hybrid `UnificationSeen`, skipped redundant
+`occursUnify` re-resolution, enabled closed-subtree reuse in `resolveDepth` and
+`substituteDepth`, pruned `closeCovariantDepth` on closed/protected subtrees,
+disabled the 0.39%-hit `composite_cache` in `check_factory.goose`, added
+closed/simple fast exits in `check/check.goose` `normalizeAssociated` /
+`constrainEquationRoot` / `rewriteGiven` / `summarizePublic`, and replaced
+per-parameter `paramNonEscaping` AST walks in `check/uniqueness.goose` with a
+single-pass multi-param bitmask scan. Re-recorded `expected.json`: 0 exit-code
+diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA diffs across all 114 fixtures;
+only JSON frontend work counters (`type_nodes`, `associated_steps`,
+`inference_steps`, `check_occurs_steps`) updated.
+
+Checker Hot Paths Round 2 (7 December 2026) preserved non-variable closed-graph
+certificates across `types.goose::rollback` (while scoping `Tag.variable`
+shortcuts to `effects.physical_epoch + 1`), added unchanged-node reuse and lazy
+scratch allocation in `substitute*`, generalized `openCovariant` fast paths to
+<=16-arg curried chains, added stack-buffered `nominal`/`record`/`product` and
+primitive fast paths in `check_scheme_import.goose`, added cross-contract and
+same-imported-producer skips in `check.goose::implementationCoherence`, and
+added concrete rigid-head disjointness fast-rejects and stack-buffered
+instantiation/charging in `check/trait_patterns.goose`. Re-recorded
+`expected.json`: 0 exit-code diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA
+diffs across all 114 fixtures; only `associated_steps`/`inference_steps`
+(strictly lower on 113 fixtures) and `type_nodes` (-24 on 3 fixtures) updated.
+
 Static `.bss` Streaming, Lean RMW, Domain Refinement, Prover Upgrades, Tuple
 Destructuring Rebinding, and Surgical Cold Outlining (7 December 2026) enabled
 static `.bss` scratch for streaming `read_at` entries, added stack-clean scalar
@@ -528,7 +556,8 @@ diagnostic metadata in `core_builder.goose` for retained units). Re-recorded
 `expected.json`: 0 exit-code diffs, 0 semantic diagnostic diffs (2 type-var
 IDs `?t110->?t111` / `?t116->?t117` from prelude additions), and 113/114
 byte-identical Wasm hashes (`direct/storage.sq` 8396 -> 8392); frontend work
-counters updated for the expanded `std/prelude.sq` (+34 bodies).
+counters updated for the expanded `std/prelude.sq` (+34 bodies) combined with
+Round 1-3 checker optimizations.
 
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.

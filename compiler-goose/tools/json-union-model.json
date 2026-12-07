@@ -30,11 +30,6 @@
    "value": "u32"
   }
  },
- "reuse/dependency_closure": {
-  "Cores": {
-   "lowered": "*parallel_lowering.Batch"
-  }
- },
  "reuse/global_references": {
   "Event": {
    "bind": "symbols.Symbol",

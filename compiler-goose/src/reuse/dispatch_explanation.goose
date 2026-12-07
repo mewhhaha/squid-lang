@@ -49,9 +49,6 @@ fn freeSteps(items: const Step[:]) {
 fn freeContexts(items: const Context[:]) {
     if items.len == 0 { return; } context_runs.free_slice(items);
 }
-fn copyContexts(items: const Context[:]) -> Context[:] {
-    if items.len == 0 { return default<Context[:]>(); } let out = context_runs.alloc_slice(items.len); for value, index in items { out[index] = canonicalContext(value); } return out;
-}
 fn deinit(self_: Explanation&) {
     for &candidate in self_.candidates { candidate.deinit(); } for &step in self_.steps { step.deinit(); } for &context in self_.contexts { context.deinit(); }
     freeCandidates(self_.candidates); freeSteps(self_.steps); freeContexts(self_.contexts); freeText(self_.operation); freeText(self_.member);
@@ -122,29 +119,6 @@ fn deinit(self_: Builder&) {
 fn add(self_: Builder&, side: Side, operand: Text, outcome: Outcome) {
     if self_.len == max_candidates { freeText(operand); self_.truncated = true; return; }
     self_.candidates[self_.len] = canonicalCandidate(Candidate { side: side, operand: operand, outcome: outcome , ..}); self_.len++;
-}
-fn ownText(self_: Builder&, value: const u8[:]) -> const u8[:], Error {
-    if value.len > max_text { self_.truncated = true; } return copyText(value[..boundary(value, max_text)]), squid_error::Error.none;
-}
-fn makeOrigin(self_: Builder&, name: const u8[:], path: Text, span: squid_support::Option<squid_parse_ast::Span>) -> Origin, Error {
-    let owned, error = self_.ownText(name); if error != squid_error::Error.none { return Origin {..}, error; }
-    var result = Origin { name: squid_support::some<const u8[:]>(owned), span: span , ..};
-    if path.present {
-        let owned, error = self_.ownText(path.value); if error != squid_error::Error.none { result.deinit(); return Origin {..}, error; } result.path = squid_support::some<const u8[:]>(owned);
-    }
-    return result, squid_error::Error.none;
-}
-fn addOrigin(self_: Builder&, operand: Text, outcome: Outcome, value: Origin) {
-    if self_.len == max_candidates { freeText(operand); var origin = value; origin.deinit(); self_.truncated = true; return; }
-    self_.candidates[self_.len] = canonicalCandidate(Candidate { Side.implementation, squid_support::Option<Origin>{true,value}, operand, outcome , ..}); self_.len++;
-}
-fn addStep(self_: Builder&, member: Text, ty: Text, outcome: Outcome) -> Error {
-    var value = Step { ty: ty, outcome: outcome , ..};
-    if self_.step_len == max_steps { value.deinit(); self_.truncated = true; return squid_error::Error.none; }
-    if member.present {
-        let text, error = self_.ownText(member.value); if error != squid_error::Error.none { value.deinit(); return error; } value.member = squid_support::some<const u8[:]>(text);
-    }
-    self_.steps[self_.step_len] = canonicalStep(value); self_.step_len++; return squid_error::Error.none;
 }
 fn own(self_: Builder&, bytes: u8[>..<]&) -> const u8[:], Error {
     if bytes.len > max_text { bytes.resize(boundary(bytes, max_text)); self_.truncated = true; }

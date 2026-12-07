@@ -71,9 +71,9 @@ fn add(self_: Queue, required: bool) -> squid_error::Error {
     if index / 64 == self_.ready.len { self_.ready.push(0); } if index / 64 == self_.pending.len { self_.pending.push(0); }
     self_.pending.items[index / 64] |= (1 as u64) << (index % 64); self_.remaining += 1; if required { self_.required += 1; } enqueue(self_, index); return squid_error::Error.none;
 }
-fn enqueue(self_: Queue, index: i64) { if !self_.entries.items[index].done { self_.ready.items[index / 64] |= (1 as u64) << (index % 64); } }
-fn requeue(self_: Queue, index: i64) { enqueue(self_, index); }
-fn takeIndex(self_: Queue, index: i64) -> bool { let mask = (1 as u64) << (index % 64); let dirty = self_.ready.items[index / 64] & mask != 0; self_.ready.items[index / 64] &= ~mask; return dirty; }
+inline fn enqueue(self_: Queue, index: i64) { if !self_.entries.items[index].done { self_.ready.items[index / 64] |= (1 as u64) << (index % 64); } }
+inline fn requeue(self_: Queue, index: i64) { enqueue(self_, index); }
+inline fn takeIndex(self_: Queue, index: i64) -> bool { let mask = (1 as u64) << (index % 64); let dirty = self_.ready.items[index / 64] & mask != 0; self_.ready.items[index / 64] &= ~mask; return dirty; }
 fn truncate(self_: Queue, len: i64) {
     if len >= self_.entries.len { return; }
     for index in len..self_.entries.len {
@@ -91,7 +91,7 @@ fn take(self_: Queue, start: i64) -> squid_support::Option<i64> {
     while bits == 0 { self_.ready_word_scans += 1; word += 1; if word >= self_.ready.len { return squid_support::Option<i64> { false, 0 }; } bits = self_.ready.items[word]; }
     let offset = ctz(bits); self_.ready.items[word] &= ~((1 as u64) << offset); return squid_support::Option<i64> { true, word * 64 + offset };
 }
-fn setWaiting(self_: Queue, index: i64, waiting: bool) {
+inline fn setWaiting(self_: Queue, index: i64, waiting: bool) {
     if self_.entries.items[index].waiting == waiting { return; } if waiting { self_.waiting += 1; } else { self_.waiting -= 1; } self_.entries.items[index].waiting = waiting;
 }
 fn complete(self_: Queue, index: i64) {
@@ -102,7 +102,6 @@ fn wake(self_: Queue, key: u64) {
     var cursor = none; block { let head = self_.heads.get(key); if head { cursor = head; } }
     while cursor != none { self_.subscriber_visits += 1; let link = self_.links.items[cursor]; enqueue(self_, link.item); cursor = link.next; }
 }
-fn wakeExternal(self_: Queue) { wake(self_, external); }
 fn observe(self_: Queue, store: const squid_check_types::Store&) {
     if self_.remaining == 0 {
         self_.type_versions = store.versions.len; self_.row_versions = store.effects.versions.len; self_.type_generation = store.closed_generation; self_.row_generation = store.effects.physical_epoch; self_.clock = store.cursor();
