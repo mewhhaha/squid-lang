@@ -26,7 +26,7 @@ struct Engine {
  persistent_previous:const u8[:][:]=default<const u8[:][:]>(),
  persistent_candidate:const u8[:][:]=default<const u8[:][:]>(),
  persistent_changed:const bool[:]=default<const bool[:]>(),
- source_validation:bool=false,prepare_names:bool=false,execution:squid_check_check::PrivateExecution=squid_check_check::PrivateExecution{..},resolution_remaining:i64=1000000,associated_remaining:i64=1000000,editor:Editor=Editor.none,
+ source_validation:bool=false,prepare_names:bool=false,resolution_remaining:i64=1000000,associated_remaining:i64=1000000,editor:Editor=Editor.none,
  source_modules:squid_support::Option<SourceModule>[:]=default<squid_support::Option<SourceModule>[:]>(),compiled_catalogs:CompiledCatalog[:]=default<CompiledCatalog[:]>(),
 }
 reusable[] var source_module_runs:squid_support::Option<SourceModule>[>..]=[];
@@ -37,9 +37,9 @@ fn appendSourceDiagnostics(self_:Engine&)->Error {
  let count=self_.source.diagnostics.len;for index in 0..count {let diagnostic=squid_reuse_project::diagnosticAt(self_.source,index);let error=self_.diagnostics.push(Diagnostic{unit:diagnostic.unit,span:diagnostic.span,code:Code.source_validation,source:squid_support::Option<squid_reuse_project::Diagnostic>{true,diagnostic},..});if error!=squid_error::Error.none {return error;}}
  return squid_error::Error.none;
 }
-fn initEngine(source:Project,execution:squid_check_check::PrivateExecution,editor:Editor)->Engine,Error {
+fn initEngine(source:Project,editor:Editor)->Engine,Error {
  let result,error=initResult();if error!=squid_error::Error.none {return Engine{..},error;}
- return Engine{source:source,result:result,execution:execution,associated_remaining:min(squid_inference_limits::configured(),9223372036854775807 as u64) as i64,editor:editor,..},squid_error::Error.none;
+ return Engine{source:source,result:result,associated_remaining:min(squid_inference_limits::configured(),9223372036854775807 as u64) as i64,editor:editor,..},squid_error::Error.none;
 }
 fn deinitSourceModules(self_:Engine&) {
  for &item in self_.source_modules {if item.present {item.value.validation.deinit();releaseOwned(item.value.exports);}}
@@ -112,7 +112,7 @@ fn releaseModuleDebits(debits:const ModuleDebit[:]) {if debits.len!=0 {module_de
 // at exactly its original position, including for independent modules.
 fn checkRetainedModules(source:Project,retained:const CheckedProject&,changed:const bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
- var engine,error=initEngine(source,squid_check_check::PrivateExecution{..},Editor.none);
+ var engine,error=initEngine(source,Editor.none);
  if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
  engine.retained .= retained;
  let error=checkChangedModules(engine,changed,debits,candidate_debits,symbols);

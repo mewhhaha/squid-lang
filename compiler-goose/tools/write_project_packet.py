@@ -50,7 +50,6 @@ SPECIAL={
  'squid_check_parameter_patterns::Store':None,
  'squid_parse_ast::Tree':None,
  'squid_parse_symbols::Pool':None,
- 'squid_check_type_store_snapshot::Snapshot':{'lease_index','generation'},
  'squid_check_type_store_snapshot::State':{'store_owner_id'},
 }
 ROOTS=[
@@ -59,7 +58,7 @@ ROOTS=[
  'squid_reuse_project::Range','squid_reuse_project::Import','squid_reuse_project::Diagnostic','squid_reuse_project::Lowering','squid_reuse_project::InputMode',
  'squid_reuse_frozen_dependency::Module',
  'squid_check_type_store_snapshot::Snapshot','squid_check_parameter_patterns::Node',
- 'squid_work_counters::Frontend','squid_phase_profile::WorkerContext','squid_phase_profile::WorkerSnapshot',
+ 'squid_work_counters::Frontend',
 ]
 CUSTOM_CHILDREN={
  'squid_parse_ast::Tree':[],
@@ -159,7 +158,7 @@ for t,n in sorted(ARRAYS):
  code.append(f'fn put(self:Writer&,value:{t}[{n}]) {{for item in value {{put(self,item);}}}}')
  code.append(f'fn get(self:Reader&,value:{t}[{n}]&) {{for &item in value {{get(self,item);}}}}')
 # Core private IDs/derived child lane do not cross the process protocol.
-for t,skip in [('squid_check_core::Module',{'owner_id'}),('squid_check_core::Types',{'owner_id'}),('squid_check_frozen_types::Graph',{'owner_id'}),('squid_check_type_store_snapshot::Snapshot',{'lease_index','generation'}),('squid_check_type_store_snapshot::State',{'store_owner_id'})]:
+for t,skip in [('squid_check_core::Module',{'owner_id'}),('squid_check_core::Types',{'owner_id'}),('squid_check_frozen_types::Graph',{'owner_id'}),('squid_check_type_store_snapshot::State',{'store_owner_id'})]:
  if t not in SEEN:continue
  data=D[t][2];owner=D[t][3]
  code.append('fn put(self:Writer&,value:'+t+') {if !self.enter() {return;}'+''.join(('putOptional' if ty.endswith('?') else 'put')+'(self,value.'+f+');' for f,ty in data if f not in skip)+'self.depth--;}')

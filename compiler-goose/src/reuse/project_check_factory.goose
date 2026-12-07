@@ -1,25 +1,22 @@
 // Public constructors publish only complete ownership.
 namespace squid_reuse_project_check;
 import .project_check;
-fn checkProject<E>(executor:E&,source:Project)->CheckedProject,Error {return checkProjectWithPrivateExecution(executor,source,squid_check_check::PrivateExecution{..});}
-// PRIVATE execution-only project proof. Public callers remain default off;
-// the loader, semantic options and artifact identities receive no new flags.
-fn checkProjectWithPrivateExecution<E>(executor:E&,source:Project,execution:squid_check_check::PrivateExecution)->CheckedProject,Error {return checkProjectMode(executor,source,execution,Editor.none,false,default<ModuleDebit[:]>());}
+fn checkProject<E>(executor:E&,source:Project)->CheckedProject,Error {return checkProjectMode(executor,source,Editor.none,false,default<ModuleDebit[:]>());}
 // One request-local checker graph, with a shared work budget across modules.
-fn checkProjectForEditor<E>(executor:E&,source:Project,query:EditorQuery)->CheckedProject,Error {return checkProjectMode(executor,source,squid_check_check::PrivateExecution{..},Editor.query{query},false,default<ModuleDebit[:]>());}
+fn checkProjectForEditor<E>(executor:E&,source:Project,query:EditorQuery)->CheckedProject,Error {return checkProjectMode(executor,source,Editor.query{query},false,default<ModuleDebit[:]>());}
 // checkProject for callers that publish only the first diagnostic. Checking
 // stops after the first module that reports one, so `diagnostics` is a
 // non-empty prefix of the complete check's list exactly when that list is
 // non-empty, and later modules stay unchecked.
-fn checkProjectToFirstDiagnostic<E>(executor:E&,source:Project)->CheckedProject,Error {return checkProjectMode(executor,source,squid_check_check::PrivateExecution{..},Editor.none,true,default<ModuleDebit[:]>());}
+fn checkProjectToFirstDiagnostic<E>(executor:E&,source:Project)->CheckedProject,Error {return checkProjectMode(executor,source,Editor.none,true,default<ModuleDebit[:]>());}
 fn checkProjectToFirstDiagnosticTracked(source:Project,debits:ModuleDebit[:])->CheckedProject,Error {
  assert(source.checking.workers<=1 && debits.len==source.units.len);
  var executor=Workers{..};
- return checkProjectMode(executor,source,squid_check_check::PrivateExecution{..},Editor.none,true,debits);
+ return checkProjectMode(executor,source,Editor.none,true,debits);
 }
 fn finishProject(engine:Engine&)->CheckedProject {engine.result.diagnostics=copyDiagnostics(engine.diagnostics);engine.diagnostics.items=engine.diagnostics.storage[..0];let result=canonicalOwnedResult(engine.result);engine.result=CheckedProject{..};return result;}
-fn checkProjectMode<E>(executor:E&,source:Project,execution:squid_check_check::PrivateExecution,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:])->CheckedProject,Error {
- let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,execution,editor);if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
+fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:])->CheckedProject,Error {
+ let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
  let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=squid_error::Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,squid_error::Error.none;
 }
 fn checkProjectInto<E>(self_:Engine&,executor:E&,first_diagnostic:bool,debits:ModuleDebit[:])->Error {

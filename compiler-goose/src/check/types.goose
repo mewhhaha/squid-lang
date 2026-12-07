@@ -2756,14 +2756,6 @@ fn usageKindFromCode(code: u32) -> UsageKind, bool { if code > 8 { return 0, fal
 
 
 fn usageKindCode(kind: UsageKind) -> u32 { return usageCode(kind); }
-// Suspension transfers one live logical owner into typed reusable backing.
-type StoreSnapshot = squid_check_type_store_snapshot::Snapshot;
-fn suspendStore(store: Store&) -> StoreSnapshot, Error { return squid_check_type_store_snapshot::suspendStore(store); }
-fn restoreStore(snapshot: StoreSnapshot&, store: Store&) -> Error { return squid_check_type_store_snapshot::restoreStore(snapshot, store); }
-fn deinit(snapshot: StoreSnapshot&) -> Error { return squid_check_type_store_snapshot::deinit(snapshot); }
-fn cloneSnapshot(snapshot: const StoreSnapshot&) -> StoreSnapshot, Error { return squid_check_type_store_snapshot::cloneSnapshot(snapshot); }
-fn snapshotOwnedBytes(snapshot: const StoreSnapshot&) -> i64 { return squid_check_type_store_snapshot::snapshotOwnedBytes(snapshot); }
-fn snapshotMetadataBytes() -> i64 { return squid_check_type_store_snapshot::snapshotMetadataBytes(); }
 
 struct ScalarDefaults {
 owner_id:u64=default<u64>(),

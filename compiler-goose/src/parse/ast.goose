@@ -112,10 +112,6 @@ let tag_pattern_range: Tag = 109;
 let tag_adapted_use: Tag = 110;
 let tag_while_stmt: Tag = 111;
 let tag_lazy_use_stmt: Tag = 112;
-type BinderSort = u32;
-let bindersort_type_: BinderSort = 0;
-let bindersort_row: BinderSort = 1;
-let bindersort_region: BinderSort = 2;
 type UsageKind = u32;
 let usagekind_unique: UsageKind = 0;
 let usagekind_shared: UsageKind = 1;
@@ -540,7 +536,6 @@ fn children(tree: const Tree&, id: Id) -> const Id[:] {
  if n.tag == tag_product || n.tag == tag_array || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record || n.tag == tag_type_union { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
-fn quantifier_predicates(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+1]; }
 fn value_decl(tree: const Tree&, id: Id) -> ValueDecl {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+9];
  return ValueDecl {n.a,n.b,x[0],x[1],x[2]==1,(x[7]&1)!=0,(x[7]&2)!=0,List {x[3],x[4], ..},x[8],List {x[5],x[6], ..}, ..};

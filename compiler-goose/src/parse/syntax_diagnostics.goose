@@ -64,9 +64,6 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::kw_is { return "'is'"; }
  if tag==squid_parse_token::kw_data { return "'data'"; }
  if tag==squid_parse_token::kw_effect { return "'effect'"; }
- if tag==squid_parse_token::kw_infixl { return "'infixl'"; }
- if tag==squid_parse_token::kw_infixr { return "'infixr'"; }
- if tag==squid_parse_token::kw_infix { return "'infix'"; }
  if tag==squid_parse_token::kw_func { return "'func'"; }
  if tag==squid_parse_token::kw_if { return "'if'"; }
  if tag==squid_parse_token::kw_then { return "'then'"; }
@@ -80,10 +77,8 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::kw_while { return "'while'"; }
  if tag==squid_parse_token::kw_use { return "'use'"; }
  if tag==squid_parse_token::kw_return { return "'return'"; }
- if tag==squid_parse_token::kw_yield { return "'yield'"; }
  if tag==squid_parse_token::kw_break { return "'break'"; }
  if tag==squid_parse_token::kw_continue { return "'continue'"; }
- if tag==squid_parse_token::kw_complete { return "'complete'"; }
  if tag==squid_parse_token::kw_true { return "'true'"; }
  if tag==squid_parse_token::kw_false { return "'false'"; }
  if tag==squid_parse_token::kw_and { return "'and'"; }
@@ -96,7 +91,6 @@ fn surface_token_name(tag: squid_parse_token::Tag) -> const u8[:] {
  if tag==squid_parse_token::indent { return "an indented block"; }
  if tag==squid_parse_token::dedent { return "end of block"; }
  if tag==squid_parse_token::kw_not { return "'not'"; }
- if tag==squid_parse_token::kw_fork { return "'fork'"; }
  if tag==squid_parse_token::semicolon { return "';'"; }
  if tag==squid_parse_token::kw_spark { return "'@spark'"; }
  if tag==squid_parse_token::kw_par_spark { return "'@par_spark'"; }

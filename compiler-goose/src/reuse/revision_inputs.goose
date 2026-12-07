@@ -6,8 +6,6 @@ import reuse.project;
 import reuse.frozen_dependency;
 import reuse.dependency_closure;
 import reuse.source_overlays;
-import parse.lexer;
-import parse.token;
 import support.option;
 import support.error;
 import support.native;
@@ -262,36 +260,6 @@ fn recordProbedRead(self_:Provider&,canonical:const u8[:],bytes:const u8[:],limi
     return squid_error::Error.none;
 }
 fn cause(self_:const Provider&,error:Error)->const u8[:] {if self_.snapshot.state().last_cause.len!=0 {return self_.snapshot.state().last_cause;}return squid_error::error_name(error);}
-fn optionalTextEqual(left:Text,right:Text)->bool {if left.present!=right.present {return false;}if !left.present {return true;}return left.value==right.value;}
-fn entryPathEqualsPrevious(self_:Snapshot&,requested:const u8[:],old_canonical:const u8[:])->bool,Error {let path,error=self_.canonical(requested);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}return path==old_canonical,squid_error::Error.none;}
-fn entryEqualsPrevious(self_:Snapshot&,requested:const u8[:],old_canonical:const u8[:],previous:View)->bool,Error {
- let same,error=self_.entryPathEqualsPrevious(requested,old_canonical);if error!=squid_error::Error.none || !same {return false,error;}let captured=get(previous.files,old_canonical);if !captured.present {return false,squid_error::Error.none;}let expected=success(captured.value);if !expected.present {return false,squid_error::Error.none;}let actual,error=self_.read(old_canonical);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}return expected.value==actual,squid_error::Error.none;
-}
-fn equalsPrevious(self_:Snapshot&,previous:View)->bool,Error {return self_.matchesPrevious(previous,false);}
-fn triviaEqualsPrevious(self_:Snapshot&,previous:View)->bool,Error {return self_.matchesPrevious(previous,true);}
-fn matchesPrevious(self_:Snapshot&,previous:View,trivia:bool)->bool,Error {
- let left=self_.state().options;let right=previous.options;
- // Keep the source's exact option schema guard next to its explicit comparison.
- var option_fields:i64=0;const for <N,A> in fields<Options> {option_fields++;}var alias_fields:i64=0;const for <N,A> in fields<Alias> {alias_fields++;}assert(option_fields==7 && alias_fields==2);
- if left.input_mode!=right.input_mode || left.max_source_bytes!=right.max_source_bytes || left.max_total_source_bytes!=right.max_total_source_bytes || left.max_files!=right.max_files || !optionalTextEqual(left.prelude_path,right.prelude_path) || !optionalTextEqual(left.std_root,right.std_root) || left.aliases.len!=right.aliases.len {return false,squid_error::Error.none;}
- for actual,index in left.aliases {let old=right.aliases[index];if actual.prefix!=old.prefix || actual.root!=old.root {return false,squid_error::Error.none;}}
- if previous.files.len==0 {return false,squid_error::Error.none;}var total:i64=0;
- for entry in previous.paths {let expected=success(entry.result);if !expected.present {return false,squid_error::Error.none;}let actual,error=self_.canonical(entry.key);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none || expected.value!=actual {return false,squid_error::Error.none;}}
- for entry in previous.files {
-  let expected=success(entry.result);if !expected.present {return false,squid_error::Error.none;}let actual,error=self_.read(entry.key);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}
-  if expected.value!=actual {if !trivia || actual.len>self_.state().options.max_source_bytes {return false,squid_error::Error.none;}let same,error=sameTokens(expected.value,actual);if error!=squid_error::Error.none || !same {return false,error;}}
-  if actual.len>0x7fffffffffffffff-total {total=0x7fffffffffffffff;}else {total+=actual.len;}
- }
- if total>self_.state().options.max_total_source_bytes {return false,squid_error::Error.none;}
- for entry in previous.imports {let expected=success(entry.result);if !expected.present {return false,squid_error::Error.none;}let actual,error=self_.resolve(entry.source,entry.request);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none || expected.value!=actual {return false,squid_error::Error.none;}}return true,squid_error::Error.none;
-}
-fn sameTokens(left:const u8[:],right:const u8[:])->bool,Error {
- var old_tokens:squid_parse_token::Token[>..<]=[];var old_comments:squid_parse_token::Token[>..<]=[];var old_issues:squid_parse_lexer::Diagnostic[>..<]=[];var before=squid_parse_lexer::init(old_tokens,old_comments,old_issues);let error=squid_parse_lexer::lex(left,before);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}
- if right.len>0xffffffff {return false,squid_error::Error.none;}var right_snapshot:u8[>..]=[];right_snapshot.append(right);
- var new_tokens:squid_parse_token::Token[>..<]=[];var new_comments:squid_parse_token::Token[>..<]=[];var new_issues:squid_parse_lexer::Diagnostic[>..<]=[];var after=squid_parse_lexer::init(new_tokens,new_comments,new_issues);let error=squid_parse_lexer::lex(right_snapshot,after);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}
- if old_issues.len!=0 || new_issues.len!=0 || old_tokens.len!=new_tokens.len {return false,squid_error::Error.none;}
- for old,index in old_tokens {let new=new_tokens[index];if old.tag!=new.tag || squid_parse_token::text(old,left)!=squid_parse_token::text(new,right_snapshot) {return false,squid_error::Error.none;}if index!=0 && (old_tokens[index-1].end==old.start)!=(new_tokens[index-1].end==new.start) {return false,squid_error::Error.none;}}return true,squid_error::Error.none;
-}
 fn releaseMask(mask:bool[:]) {if mask.len!=0 {mask_pool.free_slice(mask);}}
 // The modules of `seed` whose sources and imports are unchanged in this
 // snapshot, or none when the bundle cannot be used at all.
@@ -320,28 +288,3 @@ fn admits(self_:Snapshot&,seed:const squid_reuse_frozen_dependency::FrozenDepend
   for request in module.source_imports {if request.target==0 || request.target>seed.modules.len {return false,squid_error::Error.none;}let resolved,error=self_.resolve(canonical_path,request.path);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none {return false,squid_error::Error.none;}let target,error=self_.canonical(resolved);if error==squid_error::Error.out_of_memory {return false,error;}if error!=squid_error::Error.none || target!=seed.modules[request.target-1].identity.normalized_path {return false,squid_error::Error.none;}}
  }return found_prelude==self_.state().options.prelude_path.present,squid_error::Error.none;
 }
-// Portable views borrow byte runs; only their three header arrays are owned.
-struct Pair {key:const u8[:]=default<const u8[:]>(),value:const u8[:]=default<const u8[:]>()}
-struct PersistedImport {source:const u8[:]=default<const u8[:]>(),request:const u8[:]=default<const u8[:]>(),value:const u8[:]=default<const u8[:]>()}
-struct Wire {options:Options,paths:const Pair[:],files:const Pair[:],imports:const PersistedImport[:]}
-reusable[] var pairs_pool:Pair[>..]=[];
-reusable[] var persisted_imports_pool:PersistedImport[>..]=[];
-// The frozen owner is the sole authority; portable header arrays are made only for encoding.
-struct Persisted {owner:Frozen=Frozen{}}
-fn capturePersisted(owner:const Frozen&)->squid_support::Option<Wire>,Error {
- let record=owner.view();
- let paths=pairs_pool.alloc_slice(record.paths.len);let files=pairs_pool.alloc_slice(record.files.len);let imports=persisted_imports_pool.alloc_slice(record.imports.len);var published=false;
- for entry,index in record.paths {let bytes=success(entry.result);if !bytes.present {let __cleanup_result_25_0: squid_support::Option<Wire> = squid_support::none<Wire>(); let __cleanup_result_25_1: Error = squid_error::Error.none; {if !published {releaseWire(Wire{record.options,paths,files,imports});}} return __cleanup_result_25_0, __cleanup_result_25_1;}paths[index]=Pair{ownedText(entry.key),ownedText(bytes.value)};}for entry,index in record.files {let bytes=success(entry.result);if !bytes.present {let __cleanup_result_26_0: squid_support::Option<Wire> = squid_support::none<Wire>(); let __cleanup_result_26_1: Error = squid_error::Error.none; {if !published {releaseWire(Wire{record.options,paths,files,imports});}} return __cleanup_result_26_0, __cleanup_result_26_1;}files[index]=Pair{ownedText(entry.key),ownedText(bytes.value)};}for entry,index in record.imports {let bytes=success(entry.result);if !bytes.present {let __cleanup_result_27_0: squid_support::Option<Wire> = squid_support::none<Wire>(); let __cleanup_result_27_1: Error = squid_error::Error.none; {if !published {releaseWire(Wire{record.options,paths,files,imports});}} return __cleanup_result_27_0, __cleanup_result_27_1;}imports[index]=PersistedImport{ownedText(entry.source),ownedText(entry.request),ownedText(bytes.value)};}published=true;let __cleanup_result_28_0: squid_support::Option<Wire> = squid_support::some(Wire{record.options,paths,files,imports}); let __cleanup_result_28_1: Error = squid_error::Error.none; {if !published {releaseWire(Wire{record.options,paths,files,imports});}} return __cleanup_result_28_0, __cleanup_result_28_1;
- {if !published {releaseWire(Wire{record.options,paths,files,imports});}} }
-fn releaseWire(wire:Wire) {if wire.paths.len!=0 {pairs_pool.free_slice(wire.paths);}if wire.files.len!=0 {pairs_pool.free_slice(wire.files);}if wire.imports.len!=0 {persisted_imports_pool.free_slice(wire.imports);}}
-fn cloneWire(wire:Wire)->Persisted,Error {
- let value,error=init(wire.options);if error!=squid_error::Error.none {return Persisted{},error;}var snapshot=value;var transferred=false;
- for pair in wire.paths {let outcome,error=snapshot.publish(snapshot.state().paths,snapshot.state().path_index,pair.key,Outcome.bytes{own(pair.value)});if error!=squid_error::Error.none {let __cleanup_result_29_0: Persisted = Persisted{}; let __cleanup_result_29_1: Error = error; {if !transferred {snapshot.deinit();}} return __cleanup_result_29_0, __cleanup_result_29_1;}}for pair in wire.files {let outcome,error=snapshot.publish(snapshot.state().files,snapshot.state().file_index,pair.key,Outcome.bytes{own(pair.value)});if error!=squid_error::Error.none {let __cleanup_result_30_0: Persisted = Persisted{}; let __cleanup_result_30_1: Error = error; {if !transferred {snapshot.deinit();}} return __cleanup_result_30_0, __cleanup_result_30_1;}}
- for entry in wire.imports {let result=Resolution{own(entry.source),own(entry.request),Outcome.bytes{own(entry.value)}};let error=pushResolution(snapshot.state().imports,result);if error!=squid_error::Error.none {result.deinit();let __cleanup_result_31_0: Persisted = Persisted{}; let __cleanup_result_31_1: Error = error; {if !transferred {snapshot.deinit();}} return __cleanup_result_31_0, __cleanup_result_31_1;}}
- let owner=snapshot.freeze();transferred=true;return Persisted{owner},squid_error::Error.none;
- {if !transferred {snapshot.deinit();}} }
-// Decoded wire always arrives with its typed decoder owner. Success consumes
-// that owner; failure leaves it intact. No const-cast or foreign-pool free occurs.
-fn adoptPersisted<W>(decoded:W&)->Persisted,Error {let result,error=cloneWire(decoded.value);if error!=squid_error::Error.none {return Persisted{},error;}decoded.deinit();return result,squid_error::Error.none;}
-fn deinit(self_:Persisted&) {self_.owner.deinit();self_=Persisted{};}
-fn view(self_:const Persisted&)->View {let record=self_.owner.view();return View{record.options,record.paths,record.files,record.imports,Counts{}};}

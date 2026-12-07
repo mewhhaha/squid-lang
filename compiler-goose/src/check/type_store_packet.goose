@@ -52,7 +52,6 @@ fn viewPacketStore(store: const squid_check_types::Store&) -> Snapshot, Error {
             store_associated_equations_count: store.associated_equations.count,
             store_projection_resolutions_count: store.projection_resolutions.count,
             store_operation_chains_count: store.operation_chains.count,
-            effects_resolved_count: 0,
             ..
         },
         store_nodes: store.nodes.items,

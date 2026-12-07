@@ -98,9 +98,6 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::kw_is {return "kw_is";}
  if tag==squid_parse_token::kw_data {return "kw_data";}
  if tag==squid_parse_token::kw_effect {return "kw_effect";}
- if tag==squid_parse_token::kw_infixl {return "kw_infixl";}
- if tag==squid_parse_token::kw_infixr {return "kw_infixr";}
- if tag==squid_parse_token::kw_infix {return "kw_infix";}
  if tag==squid_parse_token::kw_func {return "kw_func";}
  if tag==squid_parse_token::kw_if {return "kw_if";}
  if tag==squid_parse_token::kw_then {return "kw_then";}
@@ -114,10 +111,8 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::kw_while {return "kw_while";}
  if tag==squid_parse_token::kw_use {return "kw_use";}
  if tag==squid_parse_token::kw_return {return "kw_return";}
- if tag==squid_parse_token::kw_yield {return "kw_yield";}
  if tag==squid_parse_token::kw_break {return "kw_break";}
  if tag==squid_parse_token::kw_continue {return "kw_continue";}
- if tag==squid_parse_token::kw_complete {return "kw_complete";}
  if tag==squid_parse_token::kw_true {return "kw_true";}
  if tag==squid_parse_token::kw_false {return "kw_false";}
  if tag==squid_parse_token::kw_and {return "kw_and";}
@@ -130,7 +125,6 @@ fn tokenName(tag:squid_parse_token::Tag)->const u8[:] {
  if tag==squid_parse_token::indent {return "indent";}
  if tag==squid_parse_token::dedent {return "dedent";}
  if tag==squid_parse_token::kw_not {return "kw_not";}
- if tag==squid_parse_token::kw_fork {return "kw_fork";}
  if tag==squid_parse_token::semicolon {return "semicolon";}
  if tag==squid_parse_token::kw_spark {return "kw_spark";}
  if tag==squid_parse_token::char_literal {return "char_literal";}

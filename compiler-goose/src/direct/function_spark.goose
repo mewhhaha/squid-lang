@@ -841,17 +841,6 @@ fn emitSimdU32ConstDivRem(g: Generator&, f: const Fn&, d: u32, is_rem: bool) {
         simdOp(g, SIMD_i32x4_sub);
     }
 }
-fn matchSparkPow2ConstU32(m: const Module&, id: u32) -> bool, u32, u32 {
-    if id == 0 { return false, 0, 0; }
-    let n = m.node(id);
-    if n.tag != squid_check_core::Tag.constant { return false, 0, 0; }
-    let c = n.a;
-    if c == 0 || (c & (c - 1)) != 0 { return false, 0, 0; }
-    var shift: u32 = 0;
-    var v = c;
-    while v > 1 { v >>= 1; shift += 1; }
-    return true, c, shift;
-}
 fn supportedSimdMachineOp(op_: squid_check_core::Op, operand_tag: squid_direct_types::Tag) -> bool {
     if operand_tag == squid_direct_types::Tag.f32_ {
         match op_ {

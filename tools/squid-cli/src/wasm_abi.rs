@@ -61,14 +61,11 @@ pub enum ParamType {
         parameter: ValueType,
         result: ValueType,
     },
-    LegacyCallback,
-    Owner,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResultType {
     Value(ValueType),
-    Owner,
 }
 
 impl ArrayType {
@@ -161,8 +158,7 @@ impl fmt::Display for ParamType {
             ParamType::HostPair { meta, view } => {
                 write!(f, "({meta}, {})", ValueType::View(*view))
             }
-            ParamType::Callback { .. } | ParamType::LegacyCallback => f.write_str("Callback"),
-            ParamType::Owner => f.write_str("Owner"),
+            ParamType::Callback { .. } => f.write_str("Callback"),
         }
     }
 }
@@ -171,7 +167,6 @@ impl fmt::Display for ResultType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ResultType::Value(v) => write!(f, "{v}"),
-            ResultType::Owner => f.write_str("Owner"),
         }
     }
 }
@@ -561,23 +556,18 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     }
     let mut reader = Reader::new(sections[0]);
     let version = reader.u32_leb()?;
-    if !(2..=8).contains(&version) {
+    if version != 8 {
         return Err(format!("unsupported squid:abi version {version}"));
     }
-    let has_owners = version == 6 || version == 7;
-    let has_structured = version >= 5 && version <= 7;
-    let has_tasks = version == 7;
 
-    if version == 8 {
-        for legacy in [
-            "squid:ownership",
-            "squid:tasks",
-            "squid:cycles",
-            "squid:memory-profile",
-        ] {
-            if !extract_custom_sections(wasm, legacy)?.is_empty() {
-                return Err(format!("ABI 8 cannot declare legacy {legacy} metadata"));
-            }
+    for legacy in [
+        "squid:ownership",
+        "squid:tasks",
+        "squid:cycles",
+        "squid:memory-profile",
+    ] {
+        if !extract_custom_sections(wasm, legacy)?.is_empty() {
+            return Err(format!("ABI 8 cannot declare legacy {legacy} metadata"));
         }
     }
     let mut names = BTreeSet::new();
@@ -593,53 +583,26 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
     for _ in 0..fn_count {
         let name = export_name(&mut reader)?;
         let param_tag = reader.byte()?;
-        let parameter = if param_tag == 31 && version == 8 {
+        let parameter = if param_tag == 31 {
             let meta = value_from_tag(reader.byte()?)?;
             let view_val = value_from_tag(reader.byte()?)?;
             let ValueType::View(view) = view_val else {
                 return Err(format!("host_pair view must be &[T], got {view_val}"));
             };
             ParamType::HostPair { meta, view }
-        } else if (param_tag == 11 || (param_tag == 12 && has_owners)) && has_structured {
-            let _schema = reader.u32_leb()?;
-            ParamType::LegacyCallback
-        } else if param_tag == 4
-            || param_tag == 7
-            || (param_tag == 10 && has_owners)
-            || (param_tag == 13 && has_tasks)
-        {
+        } else if param_tag == 4 || param_tag == 7 {
             let parameter = value_from_tag(reader.byte()?)?;
             let result = value_from_tag(reader.byte()?)?;
-            if version == 8 {
-                if param_tag != 4 {
-                    return Err("ABI 8 only supports Foreign callbacks".into());
-                }
-                ParamType::Callback { parameter, result }
-            } else {
-                ParamType::LegacyCallback
+            if param_tag != 4 {
+                return Err("ABI 8 only supports Foreign callbacks".into());
             }
-        } else if (param_tag == 8 || param_tag == 9) && has_owners {
-            let _schema = reader.u32_leb()?;
-            let fresh = reader.byte()?;
-            if fresh != 255 {
-                let _ = value_from_tag(fresh)?;
-            }
-            ParamType::Owner
+            ParamType::Callback { parameter, result }
         } else {
             ParamType::Value(value_from_tag(param_tag)?)
         };
 
         let res_tag = reader.byte()?;
-        let result = if (res_tag == 8 || res_tag == 9) && has_owners {
-            let _schema = reader.u32_leb()?;
-            let fresh = reader.byte()?;
-            if fresh != 255 {
-                let _ = value_from_tag(fresh)?;
-            }
-            ResultType::Owner
-        } else {
-            ResultType::Value(value_from_tag(res_tag)?)
-        };
+        let result = ResultType::Value(value_from_tag(res_tag)?);
         functions.push(AbiFunction {
             name,
             parameter,
@@ -664,9 +627,7 @@ pub fn parse_abi_manifest(wasm: &[u8]) -> Result<Option<AbiManifest>, String> {
         functions,
         constants,
     };
-    if version == 8 {
-        validate_abi_exports(wasm, &abi)?;
-    }
+    validate_abi_exports(wasm, &abi)?;
     Ok(Some(abi))
 }
 
@@ -701,7 +662,6 @@ fn validate_abi_exports(wasm: &[u8], abi: &AbiManifest) -> Result<(), String> {
                 packets |= array(meta);
                 host_ro = true;
             }
-            _ => unreachable!("legacy parameter in ABI 8"),
         }
         packets |= matches!(function.result, ResultType::Value(ValueType::Array(_)));
     }
@@ -799,11 +759,8 @@ fn validate_abi_signatures(
             ParamType::Value(ty) => &[machine_type(ty)],
             ParamType::Callback { .. } => &[ValType::EXTERNREF],
             ParamType::HostPair { .. } => &[ValType::I64],
-            _ => unreachable!("legacy parameter in ABI 8"),
         };
-        let ResultType::Value(ty) = function.result else {
-            unreachable!("legacy result in ABI 8")
-        };
+        let ResultType::Value(ty) = function.result;
         check_function(&function.name, params, &[machine_type(ty)])?;
     }
     for constant in &abi.constants {
@@ -1455,11 +1412,7 @@ impl WtimeInstance {
         callback: Option<GuestCallback>,
     ) -> Result<GuestValue, GuestError> {
         let function = guest.function(name)?;
-        let ResultType::Value(result_type) = function.result else {
-            return Err(runtime(format!(
-                "export `{name}` returns an opaque owner handle"
-            )));
-        };
+        let ResultType::Value(result_type) = function.result;
         let scalar = |ty| matches!(ty, ValueType::Scalar(_));
         let scalar_boundary = match function.parameter {
             ParamType::Value(ty) => scalar(ty),

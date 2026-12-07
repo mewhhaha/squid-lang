@@ -18,7 +18,6 @@ import check.core_builder;
 import check.check;
 import check.types;
 import check.frozen_core_validation;
-import check.parallel_lowering;
 import support.option;
 import support.error;
 import support.native;

@@ -96,7 +96,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  }
  options.retained_core .= options_core;
  options.skip_root=skip_root;
- let value,error=squid_check_check::checkModuleWithPrivateExecution(tree,self_.source.symbols,imports[..],catalogs[..],unit,options,self_.execution);{ let propagated_error = error; if propagated_error != squid_error::Error.none { return propagated_error; } }var checked=value;
+ let value,error=squid_check_check::checkModuleWithOptions(tree,self_.source.symbols,imports[..],catalogs[..],unit,options);{ let propagated_error = error; if propagated_error != squid_error::Error.none { return propagated_error; } }var checked=value;
  let output .= selective;
  if output {
   if checked.diagnostics.len!=0 || checked.initializer_rejected {checked.deinit();return squid_error::Error.invalid_artifact;}

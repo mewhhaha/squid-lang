@@ -28,7 +28,7 @@ fn initPersistentWorker(source:Project)->Engine,Error {
     if source.input_mode!=squid_reuse_project::InputMode.project || source.diagnostics.len!=0 {
         return Engine{..},squid_error::Error.invalid_artifact;
     }
-    var engine,error=initEngine(source,squid_check_check::PrivateExecution{..},Editor.none);
+    var engine,error=initEngine(source,Editor.none);
     if error!=squid_error::Error.none {return Engine{..},error;}
     let error=engine.result.allocateModules(source.units.len);
     if error!=squid_error::Error.none {engine.deinit();return Engine{..},error;}

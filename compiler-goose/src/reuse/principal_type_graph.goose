@@ -1,7 +1,6 @@
 // Copy open graphs between owners, preserving aliases and freshening binders.
 namespace squid_reuse_principal_type_graph;
 import std;
-import dictionary;
 import check.types;
 import check.effects;
 import check.frozen_types;
@@ -17,122 +16,6 @@ type Tag = squid_check_types::Tag;
 type Store = squid_check_types::Store;
 type Source = squid_check_frozen_types::Source;
 type Tail = squid_check_effects::Tail;
-fn allUnknown(source: const Store&, root: Id, max_depth: i64) -> bool {
-    var cursor = root;
-    for depth in max_depth {
-        let node = source.node(cursor); if node.tag != squid_check_types::Tag.function { return node.tag == squid_check_types::Tag.variable; }
-        if source.node(node.a).tag != squid_check_types::Tag.variable { return false; }
-        let row = source.row(node.c);
-        if row.labels.len != 0 { return false; }
-        match row.tail { parameter => { return false; }, _ => {} }
-        cursor = node.b;
-    }
-    return false;
-}
-struct Pair { principal: Id, actual: Id, ambient: bool }
-fn hash(pair:Pair)->u64 {var value=(pair.principal as u64)<<32|pair.actual as u64;if pair.ambient {value^=0x9e3779b185ebca87;}return value;}
-struct Item { pair: Pair, depth: i64 }
-struct MatchedRow { variable: squid_support::Option<u32>, cursor: u32 }
-fn matchesOpen(source: const Store&, principal: Id, caller: const Store&, actual: Id, max_depth: i64, max_nodes: i64) -> bool, Error {
-    return matches(source, principal, caller, actual, max_depth, max_nodes, false);
-}
-fn sameOpen(source: const Store&, left: Id, right: Id, max_depth: i64, max_nodes: i64) -> bool, Error {
-    return matches(source, left, source, right, max_depth, max_nodes, true);
-}
-fn room(maximum: i64, used: i64, needed: i64) -> bool { used <= maximum && needed <= maximum - used }
-fn matches(source: const Store&, principal: Id, caller: const Store&, actual: Id,
-    max_depth: i64, max_nodes: i64, exact_binders: bool) -> bool, Error {
-    var pending: Item[>..<] = [];
-    var seen: dictionary<Pair,bool> = dictionary<Pair,bool> {};
-    var variables: dictionary<u32,Id> = dictionary<u32,Id> {};
-    var rows: dictionary<u32,MatchedRow> = dictionary<u32,MatchedRow> {};
-    pending.push(Item { Pair { principal, actual, true }, 0 , ..});
-    while pending.len != 0 {
-        let item = pending[pending.len - 1]; pending.resize(pending.len - 1);
-        if item.depth >= max_depth { return false, squid_error::Error.none; }
-        let original = source.head(item.pair.principal, 0); let live = caller.head(item.pair.actual, 0);
-        let key = Pair { original, live, item.pair.ambient , ..};
-        if ::contains(seen,key) { continue; }
-        if seen.count >= max_nodes { return false, squid_error::Error.none; } ::insert(seen,key, true);
-        let from = source.node(original); let to = caller.node(live);
-        if from.tag == squid_check_types::Tag.variable {
-            if to.tag != squid_check_types::Tag.variable || exact_binders && original != live { return false, squid_error::Error.none; }
-            { let optional_source_25 .= ::get(variables,from.a); if optional_source_25 { let known = optional_source_25; if known != live { return false, squid_error::Error.none; }  }
-            else { ::insert(variables,from.a, live); } }
-            continue;
-        }
-        if from.tag != to.tag { return false, squid_error::Error.none; }
-        let depth = item.depth + 1;
-        match from.tag {
-            usage => {
-                if from.b != to.b || (from.c == 0) != (to.c == 0) { return false, squid_error::Error.none; }
-                pending.push(Item { Pair { from.a, to.a, false }, depth , ..});
-                if from.c != 0 { pending.push(Item { Pair { from.c, to.c, false }, depth , ..}); }
-            },
-            scoped => {
-                if from.b != to.b { return false, squid_error::Error.none; }
-                if from.b == 0 { pending.push(Item { Pair { from.c, to.c, false }, depth , ..}); }
-                else if from.c != to.c { return false, squid_error::Error.none; }
-                pending.push(Item { Pair { from.a, to.a, false }, depth , ..});
-            },
-            function => {
-                let before = source.row(from.c); let after = caller.row(to.c);
-                if before.labels.len > max_nodes { return false, squid_error::Error.none; }
-                if exact_binders && (before.tail != after.tail || before.cursor != after.cursor) { return false, squid_error::Error.none; }
-                if before.labels.len != after.labels.len { return false, squid_error::Error.none; }
-                match before.tail { parameter => { return false, squid_error::Error.none; }, _ => {} }
-                match after.tail { parameter => { return false, squid_error::Error.none; }, _ => {} }
-                let left_labels = source.rowLabels(from.c); let right_labels = caller.rowLabels(to.c);
-                for left, index in left_labels {
-                    let right = right_labels[index]; let old = source.operation(left); let current = caller.operation(right);
-                    if old.identity != current.identity { return false, squid_error::Error.none; }
-                    if old.instance.unit == 0 && old.instance.decl != 0 && current.instance.unit == 0 && current.instance.decl != 0 {
-                        pending.push(Item { Pair { old.instance.decl, current.instance.decl, false }, depth , ..});
-                    } else if old.instance != current.instance { return false, squid_error::Error.none; }
-                    let arguments = source.operationArguments(left); let actuals = caller.operationArguments(right);
-                    if arguments.len != actuals.len || !room(max_nodes, pending.len, arguments.len) { return false, squid_error::Error.none; }
-                    for argument, i in arguments { pending.push(Item { Pair { argument, actuals[i], false }, depth , ..}); }
-                }
-                // Only the covariant ambient return spine may keep an open
-                // caller view of a pure source row. Callback inputs stay exact.
-                if before.tail == squid_check_effects::Tail.closed && (before.labels.len != 0 || !item.pair.ambient) && after.tail != squid_check_effects::Tail.closed {
-                    return false, squid_error::Error.none;
-                }
-                match before.tail {
-                    variable variable => {
-                        var row = MatchedRow { cursor: after.cursor , ..};
-                        match after.tail { variable value => { row.variable = squid_support::some(value.value); }, _ => {} }
-                        { let optional_source_24 .= ::get(rows,variable.value); if optional_source_24 { let known = optional_source_24; if known != row { return false, squid_error::Error.none; }  }
-                        else { ::insert(rows,variable.value, row); } }
-                    },
-                    _ => {},
-                }
-                pending.push(Item { Pair { from.a, to.a, false }, depth , ..});
-                pending.push(Item { Pair { from.b, to.b, item.pair.ambient }, depth , ..});
-            },
-            array, list, cursor => { pending.push(Item { Pair { from.a, to.a, false }, depth , ..}); },
-            product, nominal, instance_selection => {
-                let nominal = from.tag == squid_check_types::Tag.nominal || from.tag == squid_check_types::Tag.instance_selection;
-                if nominal && (from.a != to.a || from.b != to.b) { return false, squid_error::Error.none; }
-                let left=selectedTypeChildren(source,from);let right=selectedTypeChildren(caller,to);
-                if left.len != right.len || !room(max_nodes, pending.len, left.len) { return false, squid_error::Error.none; }
-                for child, index in left { pending.push(Item { Pair { child, right[index], false }, depth , ..}); }
-            },
-            record => {
-                if from.b != to.b || !room(max_nodes, pending.len, from.b) { return false, squid_error::Error.none; }
-                for index in from.b {
-                    let left = source.recordField(from, index); let right = caller.recordField(to, index);
-                    if left.name != right.name { return false, squid_error::Error.none; }
-                    pending.push(Item { Pair { left.ty, right.ty, false }, depth , ..});
-                }
-            },
-            instance_version => { if from.a != to.a || from.b != to.b || from.c != to.c { return false, squid_error::Error.none; } },
-            unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => {},
-            _ => { return false, squid_error::Error.none; },
-        }
-    }
-    return true, squid_error::Error.none;
-}
 
 struct WordMap { count: i64 = 0, slots: dictionary_slot<u32,u32>[:] = default<dictionary_slot<u32,u32>[:]>() }
 reusable[] var copy_map_slots:dictionary_slot<u32,u32>[>..]=[];
@@ -414,12 +297,6 @@ recursive fn copyChildren(self_:Copier&,node:squid_check_types::Node,depth:i64)-
         let result:Id=value;let failure:Error=error;
         copied.deinit();return result,failure;
     }
-}
-recursive fn withCopy<C,F>(source:Source,destination:Store&,max_depth:i64,max_nodes:i64,remaining:i64&,observed:i64&,context:C&)->Error {
- var copier,error=initPooled(source,destination,max_depth,max_nodes,false,remaining,observed);if error!=squid_error::Error.none {return error;}let result=F(context,copier);copier.deinit();return result;
-}
-fn withFrozenCopy<C,F>(source:Source,destination:Store&,max_depth:i64,max_nodes:i64,remaining:i64&,observed:i64&,context:C&)->Error {
- var copier,error=initPooled(source,destination,max_depth,max_nodes,true,remaining,observed);if error!=squid_error::Error.none {return error;}let result=F(context,copier);copier.deinit();return result;
 }
 
 fn selectedTypeChildren<S>(source:const S&,node:squid_check_types::Node)->const u32[:] {if node.tag==squid_check_types::Tag.product {return source.list(squid_check_types::List{node.a,node.b});}return source.nominalArguments(node);}
