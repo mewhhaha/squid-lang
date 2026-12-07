@@ -1,5 +1,6 @@
 //! Fixed-length sets of nonnegative integer indices and 2D bit grids, packed 64 bits per word.
 import { Eq } from "./equality"
+import * as bytes from "./bytes"
 import * as simd from "./simd"
 
 pub type BitSet is opaque = { size: U32, words: #[U64] }
@@ -353,6 +354,88 @@ pub func BitGrid.from_bytes (raw: &[U8]) -> (width: U32) -> (height: U32) -> (st
           if idx < words.length:
             words[idx] := words[idx] | (1u64 << (c & 63).to_u64)
   return $BitGrid { width, height, words_per_row: wpr, words }
+
+/// Parse a rectangular LF/CRLF byte grid from `raw`, marking bytes equal to `needle`.
+pub func BitGrid.from_lines (raw: &[U8]) -> (needle: U8): BitGrid =>
+  let width = 0u32
+  let height = 0u32
+  let wpr = 0u32
+  let words: #[U64] = Array.with_capacity 0
+  let first = true
+  let v_needle = simd.u8_splat needle
+  let blocks = 0u32
+  let tail_start = 0u32
+  for line in bytes.lines raw:
+    if first:
+      width := line.length
+      wpr := word_count width
+      blocks := width >> 4
+      tail_start := blocks << 4
+      let est_rows = raw.length / (width + 1) + 1
+      words := Array.with_capacity (est_rows * wpr)
+      first := false
+    else:
+      if line.length != width:
+        @panic "BitGrid.from_lines requires rectangular rows"
+    let out_base = words.length
+    for _ in 0..wpr:
+      words := self.push 0u64
+    for b in 0..blocks:
+      let c = b << 4
+      let idx = out_base + (c >> 6)
+      if idx < words.length:
+        let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 c line) v_needle)
+        words[idx] := words[idx] | (m.to_u64 << (c & 63).to_u64)
+    for c in tail_start..width:
+      if c < line.length and line[c] == needle:
+        let idx = out_base + (c >> 6)
+        if idx < words.length:
+          words[idx] := words[idx] | (1u64 << (c & 63).to_u64)
+    height := self + 1
+  return $BitGrid { width, height, words_per_row: wpr, words }
+
+/// Borrow a single row as a read-only `BitView`.
+@[inline]
+pub func BitGrid.row (grid: BitGrid) -> (row: U32): BitView =>
+  if row >= grid.height:
+    let empty_slice = &grid.words[0..0]
+    return $BitView { left: empty_slice, right: empty_slice, offset: 0, size: 0 }
+  let start = row * grid.words_per_row
+  let end = start + grid.words_per_row
+  let slice = &grid.words[start..end]
+  return $BitView { left: slice, right: slice, offset: 0, size: grid.width }
+
+/// Borrow the bitwise intersection of two rows as a read-only `BitView`.
+@[inline]
+pub func BitGrid.row_and (grid: BitGrid) -> (row_a: U32) -> (row_b: U32): BitView =>
+  if row_a >= grid.height or row_b >= grid.height:
+    let empty_slice = &grid.words[0..0]
+    return $BitView { left: empty_slice, right: empty_slice, offset: 0, size: 0 }
+  let wpr = grid.words_per_row
+  let start_a = row_a * wpr
+  let start_b = row_b * wpr
+  return $BitView {
+    left: &grid.words[start_a..(start_a + wpr)],
+    right: &grid.words[start_b..(start_b + wpr)],
+    offset: 0,
+    size: grid.width,
+  }
+
+/// Collect all set `(row, col)` coordinates in row-major order.
+pub func BitGrid.to_array (grid: BitGrid): #[(U32, U32)] =>
+  let out: #[(U32, U32)] = Array.with_capacity grid.count
+  let wpr = grid.words_per_row
+  for r in 0..grid.height:
+    let base = r * wpr
+    for w in 0..wpr:
+      let idx = base + w
+      if idx < grid.words.length:
+        let col_base = w << 6
+        for bit in grid.words[idx].ones:
+          let c = col_base + bit
+          if c < grid.width:
+            out := self.push (r, c)
+  return out
 
 @[inline]
 pub func BitGrid.get (grid: BitGrid) -> (row: U32) -> (col: U32): Bool =>

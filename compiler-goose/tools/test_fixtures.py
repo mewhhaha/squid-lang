@@ -500,6 +500,36 @@ arithmetic offsets and SIMD chunk bounds-check elision, and streamed WASI
 JSON frontend work counters updated on the 7 fixtures that import `std/simd.sq`
 (+3 stdlib bodies).
 
+Static `.bss` Streaming, Lean RMW, Domain Refinement, Prover Upgrades, Tuple
+Destructuring Rebinding, and Surgical Cold Outlining (7 December 2026) enabled
+static `.bss` scratch for streaming `read_at` entries, added stack-clean scalar
+RMW (`arr[i] := self <op> rhs`) for direct arrays, added checker interval
+refinement through `&`/`%`/`>>`/`|`/`^`/`if`/narrowed `.to_u*` and zero-node
+`let` interval flow narrowings, upgraded bilinear grid-bounds, `u8_any_gt`/
+`u8_max` SIMD lane-bound propagation, and `while pos + K <= n:` chunk provers,
+implemented simultaneous tuple destructuring rebinding `(a, b) := (x, y)`, and
+added surgical outlining of loop-containing flat-return helpers inside `@[cold]`
+callers. Re-recorded `expected.json`: 110 of 114 fixtures unchanged; 3 direct
+fixtures reduced `associated_steps`/`inference_steps` (-839 each) with
+byte-identical Wasm, and `direct/storage.sq` shrank by 4 bytes (8396 -> 8392).
+
+AoC Ergonomics & Performance Batch (8 December 2026) added compound assignment
+(`+=`/`-=`/`*=`/`/=`/`%=`/`&=`/`|=`/`^=`/`<<=`/`>>=`), bare `[...]` stream
+comprehensions, narrow-integer bit-ops (`U8`/`I8`/`U16`/`I16`/`I32`/`I64`
+`trailing_zeros`/`leading_zeros`/`count_ones`), mixed-width shifts (`int << U32`
+/ `int >> U32`), `std/simd` signed `i8` comparisons/predicates, multi-byte
+slides, unaligned `store_u32_le`/`store_u64_le`, `Array`/`View`/`SizedArray`
+`.{load,store}_{u8x16,u32_le,u64_le}` methods, `(u8_shr k x) & mask` ->
+`i16x8.shr_u` folding, `@[noinline]` + `wasm-opt` cold preservation, unified
+`.rodata`/`.bss` multi-segment layout with zero-copy `&CONST[..]` views and
+`--report-alloc`, raised `DirectArray` budgets/helper/view/method tracking,
+and method/constant-bound SIMD bounds proofs (plus unconditional nominal
+diagnostic metadata in `core_builder.goose` for retained units). Re-recorded
+`expected.json`: 0 exit-code diffs, 0 semantic diagnostic diffs (2 type-var
+IDs `?t110->?t111` / `?t116->?t117` from prelude additions), and 113/114
+byte-identical Wasm hashes (`direct/storage.sq` 8396 -> 8392); frontend work
+counters updated for the expanded `std/prelude.sq` (+34 bodies).
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

@@ -1,0 +1,190 @@
+import * as array from "std/array"
+import * as bytes from "std/bytes"
+import * as map from "std/map"
+import * as simd from "std/simd"
+import * as test from "std/test"
+
+func divmod_pair (a: U32) -> (b: U32): (U32, U32) =>
+  if b == 0: return (0, 0)
+  return (a / b, a % b)
+
+func tuple_rebind_swaps_and_loops (xs: &[U32]): (U32, U32, U32, U32) =>
+  let a = 10u32
+  let b = 20u32
+  (a, b) := (b, a)
+  let (q, r) = (0u32, 0u32)
+  (q, r) := divmod_pair (a + 3) 4
+  (q, _) := (q + 100, 999u32)
+
+  // Top-3 shift via 6-tuple simultaneous rebinding inside a loop
+  let c1 = 0u32
+  let c2 = 0u32
+  let c3 = 0u32
+  let id1 = 0u32
+  let id2 = 0u32
+  let id3 = 0u32
+  for i in 0..xs.length:
+    let v = xs[i]
+    if v > c3:
+      if v > c1:
+        (c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, i)
+      else v > c2:
+        (c3, id3, c2, id2) := (c2, id2, v, i)
+      else:
+        (c3, id3) := (v, i)
+  return (a * 100 + b, q * 10 + r, c1 * 100 + c2 * 10 + c3, id1 * 100 + id2 * 10 + id3)
+
+func owned_array_tuple_swap (): U32 =>
+  let xs: #[U32] = #[1, 2, 3]
+  let ys: #[U32] = #[10, 20]
+  (xs, ys) := (ys, xs)
+  xs := self.push 30
+  ys := self.push 4
+  return xs.length * 100 + ys.length + xs.at 2 + ys.at 3
+
+// Checker domain refinement: &, %, >>, |, ^, if-union, narrowed .to_u32, let flow narrowing, tuple rebind
+func domain_refinement_suite (raw: U64) -> (flag: Bool): U32 =>
+  let table: #[4096; U32] = Array.create 4096 0u32
+  let masked = raw & 0xfffu64
+  let idx_mask: 0..4096 = masked.to_u32
+  table[idx_mask] := 7
+
+  let mod_v = raw % 4096u64
+  let idx_mod: 0..4096 = mod_v.to_u32
+  table[idx_mod] := self + 3
+
+  let shifted_base = (raw & 0xfffu64).to_u32
+  let shifted = shifted_base >> 4
+  let idx_sh: 0..256 = shifted
+
+  let small_a: 0..16 = (raw & 15u64).to_u32
+  let small_b: 0..16 = ((raw >> 4u64) & 15u64).to_u32
+  let or_idx: 0..16 = small_a | small_b
+  let xor_idx: 0..16 = small_a ^ small_b
+
+  let picked = if flag then shifted_base else idx_mod
+  let idx_if: 0..4096 = picked
+
+  let cur: 0..4096 = 0
+  let step = 0u32
+  (cur, step) := ((raw & 0xfffu64).to_u32, step + 1)
+
+  if raw >= 4096u64:
+    return table[idx_mask] + table[idx_mod] + table[idx_if] + idx_sh + or_idx + xor_idx + cur + step
+  let narrow_u32 = raw.to_u32
+  let idx_guard: 0..4096 = narrow_u32
+  return table[idx_guard] + table[idx_mask] + idx_sh + or_idx + xor_idx + cur + step
+
+// SIMD u8_any_gt / u8_max lane-bound propagation without manual & 1023 mask
+@[inline]
+func parse_4x3digits_nomask (d: simd.U8x16): simd.U32x4 =>
+  let low_byte = simd.u16_splat 0x00ff
+  let w100_1 = simd.i16x8 #[100u16, 1u16, 100u16, 1u16, 100u16, 1u16, 100u16, 1u16]
+  let w10 = simd.u16x8 #[10u16, 0u16, 10u16, 0u16, 10u16, 0u16, 10u16, 0u16]
+  let ho = simd.i32_dot_i16 (simd.u16_and d low_byte) w100_1
+  let t10 = simd.u16x8_as_u32x4 (simd.u16_mul (simd.u16_shr 8 d) w10)
+  return simd.u32_add ho t10
+
+io streaming_simd_and_rmw (read_at: U32 -> &[U8]): U32 =>
+  let counts: #[1024; U16] = Array.create 1024 0u16
+  let sub_mask = simd.u8x16 #['0', '0', '0', '\n', '0', '0', '0', '\n', '0', '0', '0', '\n', '0', '0', '0', '\n']
+  let upper = simd.u8x16 #[9u8, 9u8, 9u8, 0u8, 9u8, 9u8, 9u8, 0u8, 9u8, 9u8, 9u8, 0u8, 9u8, 9u8, 9u8, 0u8]
+  let off = 0u32
+  let chunk = read_at off
+  while chunk.length > 0:
+    let n = chunk.length
+    off := self + n
+    let pos = 0u32
+    while pos + 32 <= n:
+      let d0 = simd.u8_sub (simd.load_u8x16 pos chunk) sub_mask
+      let d1 = simd.u8_sub (simd.load_u8x16 (pos + 16) chunk) sub_mask
+      if simd.u8_any_gt (simd.u8_max d0 d1) upper: break
+      let (k0, k1, k2, k3) = parse_4x3digits_nomask d0
+      counts[k0] := self + 1u16
+      counts[k1] := self + 1u16
+      counts[k2] := self + 1u16
+      counts[k3] := self + 1u16
+      let (k4, k5, k6, k7) = parse_4x3digits_nomask d1
+      counts[k4] := self + 1u16
+      counts[k5] := self + 1u16
+      counts[k6] := self + 1u16
+      counts[k7] := self + 1u16
+      pos := self + 32
+    chunk := read_at off
+  // Exercise scalar RMW operators on direct array
+  counts[0] := self + 5u16
+  counts[0] := self - 2u16
+  counts[0] := self | 8u16
+  counts[0] := self ^ 1u16
+  counts[0] := self & 15u16
+  return counts[0].to_u32 + counts[123].to_u32 * 10 + counts[999].to_u32 * 100
+
+// Bilinear grid bounds: computed height = (n + stride - 1) / stride with (height - 1) * stride + width <= n
+func bilinear_grid_hash_count (input: &[U8]): U32 =>
+  let n = input.length
+  if n < 64: return 0
+  let width = 64u32
+  let stride = 65u32
+  let height = (n + stride - 1) / stride
+  if height < 2 or height > 255 or (height - 1) * stride + width > n:
+    return 0
+  let vhash = simd.u8_splat '#'
+  let total = 0u32
+  for y in 0..height:
+    let row_base = y * stride
+    let m0 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 row_base input) vhash)
+    let m1 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + 16) input) vhash)
+    let m2 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + 32) input) vhash)
+    let m3 = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 (row_base + 48) input) vhash)
+    total := self + m0.count_ones + m1.count_ones + m2.count_ones + m3.count_ones
+  return total
+
+@[cold]
+func cold_fallback_helper (input: &[U8]): U64 =>
+  let m = map.u64_with_capacity 16
+  let sums = array.fill 4 0u32
+  let total = 0u64
+  for line in bytes.lines input:
+    if line.length == 0: continue
+    if let $Just (lhs, rhs) = bytes.split_once_byte_view '-' line:
+      if let $Just a = bytes.parse_u64_view lhs:
+        if let $Just b = bytes.parse_u64_view rhs:
+          m := map.u64_insert a b self
+          if let $Just v = map.u64_get a m:
+            total := self + v
+            sums[(a & 3u64).to_u32] := self + 1
+  return total + sums[0].to_u64 + sums[1].to_u64 + sums[2].to_u64 + sums[3].to_u64
+
+@[test.suite]
+test "tuple destructuring rebinding":
+  let xs: #[U32] = #[3, 9, 4, 7, 2]
+  let (r0, r1, r2, r3) = tuple_rebind_swaps_and_loops &xs[..]
+  use test.eq "swap ab" 2010u32 r0
+  use test.eq "divmod + wildcard" 1053u32 r1
+  use test.eq "top3 vals" 974u32 r2
+  use test.eq "top3 ids" 132u32 r3
+  use test.eq "owned swap" 338u32 (owned_array_tuple_swap ())
+
+@[test.suite]
+test "checker domain refinement":
+  use test.eq "small raw" 40u32 (domain_refinement_suite 17u64 true)
+  use test.eq "large raw" 50u32 (domain_refinement_suite 8209u64 false)
+
+@[test.suite]
+test "streaming simd nomask and rmw":
+  let s = b"123\n999\n123\n000\n999\n001\n002\n999\n"
+  let ans = streaming_simd_and_rmw (func off => if off < s.length then s.slice_clamped off s.length else &s[0..0])
+  use test.eq "histogram + rmw" 333u32 ans
+
+@[test.suite]
+test "bilinear grid bounds proof":
+  let grid: #[U8] = Array.with_capacity 130
+  for _r in 0..2:
+    for c in 0..64:
+      grid := self.push (if c == 0 or c == 63 then '#' else '.')
+    grid := self.push '\n'
+  use test.eq "4 hashes" 4u32 (bilinear_grid_hash_count &grid[..])
+
+@[test.suite]
+test "cold fallback helper":
+  use test.eq "cold parse" 32u64 (cold_fallback_helper b"1-10\n2-20\n")

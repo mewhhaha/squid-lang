@@ -1,0 +1,269 @@
+import * as test from "std/test"
+
+// 1. Packed avgr_u single-swizzle LUT (span 24 <= 31, distinct explicit values)
+func rank_color (c: U8): U8 =>
+  case c of
+    'r' => 0u8
+    'o' => 1u8
+    'y' => 2u8
+    'g' => 3u8
+    'b' => 4u8
+    'v' => 5u8
+    _ => 255u8
+
+// Mode 4: lag-1 carry comparison count with guard subsumption (`<=`, `>=`, `<`, `>`, `==`, `!=`)
+func lag_le_count (s: &[U8]) -> (init_last: U8): U32 =>
+  let last = init_last
+  let laps = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = rank_color c
+    if r <= last: laps := self + 1
+    last := r
+  return 6 * laps + last.to_u32
+
+func lag_lt_count (s: &[U8]) -> (init_last: U8): U32 =>
+  let last = init_last
+  let drops = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = rank_color c
+    if r < last: drops := self + 1
+    last := r
+  return drops * 100 + last.to_u32
+
+func lag_ge_count (s: &[U8]) -> (init_last: U8): U32 =>
+  let last = init_last
+  let ups = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = rank_color c
+    if r >= last: ups := self + 1
+    last := r
+  return ups * 100 + last.to_u32
+
+func lag_eq_count (s: &[U8]) -> (init_last: U8): U32 =>
+  let last = init_last
+  let eqs = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = rank_color c
+    if r == last: eqs := self + 1
+    last := r
+  return eqs * 100 + last.to_u32
+
+// Scalar reference (prevents vectorizer via side condition `i < 0xffff_ffff`)
+func lag_le_ref (s: &[U8]) -> (init_last: U8): U32 =>
+  let last = init_last
+  let laps = 0u32
+  let dummy = 0u32
+  for c in s:
+    dummy := self ^ c.to_u32
+    if c <= 32u8: continue
+    let r = rank_color c
+    if r <= last: laps := self + 1
+    last := r
+  if dummy == 0xffff_fffeu32: return 0
+  return 6 * laps + last.to_u32
+
+// 2. Wide-span (> 32) shift-mask verified hash LUT: brackets spanning 40..125 (span 86!)
+func bracket_code (c: U8): U8 =>
+  case c of
+    '(' => 1u8
+    ')' => 2u8
+    '[' => 3u8
+    ']' => 4u8
+    '{' => 5u8
+    '}' => 6u8
+    _ => 255u8
+
+func bracket_lag_gt (s: &[U8]): U32 =>
+  let last = 0u8
+  let ups = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = bracket_code c
+    if r > last: ups := self + 1
+    last := r
+  return ups * 10 + last.to_u32
+
+// Non-distinct values (forces 2-table sentinel instead of packed single-swizzle)
+func group_rank (c: U8): U8 =>
+  case c of
+    'r' => 1u8
+    'o' => 1u8
+    'y' => 2u8
+    'g' => 2u8
+    'b' => 3u8
+    'v' => 3u8
+    _ => 255u8
+
+func group_lag_le (s: &[U8]): U32 =>
+  let last = 0u8
+  let cnt = 0u32
+  for c in s:
+    if c <= 32u8: continue
+    let r = group_rank c
+    if r <= last: cnt := self + 1
+    last := r
+  return cnt * 10 + last.to_u32
+
+// 3. Mode 2 (min) + aux_count + skip guard (absorbing-key fast path + fallback when absent)
+func pos_color (c: U8): U8 =>
+  case c of
+    'o' => 1u8
+    'y' => 2u8
+    'g' => 3u8
+    'b' => 4u8
+    'v' => 5u8
+    'r' => 6u8
+    _ => 255u8
+
+func min_pos_and_count (s: &[U8]) -> (init_nearest: U8): U32 =>
+  let count = 0u32
+  let nearest = init_nearest
+  for c in s:
+    if c <= 32u8: continue
+    nearest := min self (pos_color c)
+    count := self + 1
+  if count == 0: return 0
+  return count * 10 + nearest.to_u32
+
+// Mode 1 (max) with unique absorbing key
+func score_max_color (c: U8): U8 =>
+  case c of
+    'o' => 1u8
+    'y' => 2u8
+    'g' => 3u8
+    'b' => 4u8
+    'v' => 5u8
+    'r' => 60u8
+    _ => 0u8
+
+func max_score_and_count (s: &[U8]): U32 =>
+  let count = 0u32
+  let best = 0u8
+  for c in s:
+    if c <= 32u8: continue
+    best := max self (score_max_color c)
+    count := self + 1
+  return count * 100 + best.to_u32
+
+// Mode 2 (min) general LUT (two keys share minimum -> no unique absorbing key)
+func min_group_and_count (s: &[U8]): U32 =>
+  let count = 0u32
+  let best = 255u8
+  for c in s:
+    if c <= 32u8: continue
+    best := min self (group_rank c)
+    count := self + 1
+  return count * 10 + best.to_u32
+
+// 4. Mode 3: arr[i] <cmp> arr[i - 1] with packed LUT
+func adj_le_count (s: &[U8]): U32 =>
+  let cnt = 0u32
+  for i in 1..s.length:
+    if rank_color s[i] <= rank_color s[i - 1]:
+      cnt := self + 1
+  return cnt
+
+// 5. Nested loop reuse check (verifies v_diff / v_valid reset cleanly across outer iterations!)
+func nested_lag_sum (a: &[U8]) -> (b: &[U8]): U32 =>
+  let total = 0u32
+  for round in 0..2:
+    let s = if round == 0 then a else b
+    let last = 0u8
+    let laps = 0u32
+    for c in s:
+      if c <= 32u8: continue
+      let r = rank_color c
+      if r <= last: laps := self + 1
+      last := r
+    total := self + 6 * laps + last.to_u32
+  return total
+
+@[test.suite]
+test "mode 4 packed avgr_u lag-1 comparisons and collision soundness":
+  let s36 = b"roygbvroygbvroygbvroygbvroygbvroygbv\n"
+  use test.eq "36B le init 0" 41u32 (lag_le_count s36 0u8)
+  use test.eq "36B le init 2" (lag_le_ref s36 2u8) (lag_le_count s36 2u8)
+  use test.eq "36B le init 5" (lag_le_ref s36 5u8) (lag_le_count s36 5u8)
+  use test.eq "36B le init 200" (lag_le_ref s36 200u8) (lag_le_count s36 200u8)
+  // Leading & embedded whitespace
+  let lead = b" roygbvroygbvroygbvroygbvroygbvroygbv\n"
+  use test.eq "leading ws" 41u32 (lag_le_count lead 0u8)
+  let mid = b"roygbvroygbvroygbv  roygbvroygbvroygbv\n"
+  use test.eq "embedded ws" 41u32 (lag_le_count mid 0u8)
+  // Colliding non-key 'c' (d=1, avgr_u slot 1 vs 'b'=0? Wait: 'f'=102 d=4 avgr_u=2, 'h'=104 d=6 avgr_u=3 == 'g' d=5!)
+  // 'h' (104) collides with 'g' (103) in avgr_u slot 3! 'p' (112) collides with 'o' (111) in slot 7! 'z' (122) is empty slot 12!
+  let col_h = b"roygbvroygbvroygbvhroygbvroygbvroygbv"
+  use test.eq "colliding non-key h" (lag_le_ref col_h 0u8) (lag_le_count col_h 0u8)
+  let col_p = b"roygbvroygbvroygbvproygbvroygbvroygbv"
+  use test.eq "colliding non-key p" (lag_le_ref col_p 0u8) (lag_le_count col_p 0u8)
+  let empty_z = b"roygbvroygbvroygbvzroygbvroygbvroygbv"
+  use test.eq "empty-slot non-key z" (lag_le_ref empty_z 0u8) (lag_le_count empty_z 0u8)
+  // High-bit byte 0xe0 / 0xff (must bail cleanly to scalar)
+  let hi_buf: #[40; U8] = Array.create 40 'r'
+  hi_buf[17] := 0xe0u8
+  hi_buf[35] := 0xffu8
+  use test.eq "high-bit bytes" (lag_le_ref &hi_buf[..] 0u8) (lag_le_count &hi_buf[..] 0u8)
+  // Other comparison operators (<, >=, ==)
+  use test.eq "lt init 2" 605u32 (lag_lt_count s36 2u8)
+  use test.eq "ge init 0" 3105u32 (lag_ge_count s36 0u8)
+  use test.eq "eq init 0" 105u32 (lag_eq_count s36 0u8)
+  let rep = b"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+  use test.eq "eq all v init 5" 3605u32 (lag_eq_count rep 5u8)
+
+@[test.suite]
+test "mode 4 multi-batch over 4064 bytes with rollback in second batch":
+  let big: #[5000; U8] = Array.create 5000 'r'
+  let pat = b"roygbv"
+  for i in 0..5000:
+    big[i] := pat[i % 6]
+  use test.eq "5000B clean" (lag_le_ref &big[..] 0u8) (lag_le_count &big[..] 0u8)
+  // Put whitespace in second batch (> 4064): Batch 1 commits, Batch 2 rolls back cleanly!
+  big[4100] := 10u8
+  big[4500] := 'h'
+  use test.eq "5000B batch2 rollback" (lag_le_ref &big[..] 0u8) (lag_le_count &big[..] 0u8)
+  // Put colliding byte right in Batch 1: Batch 1 rolls back from 0!
+  big[3000] := 'p'
+  use test.eq "5000B batch1 rollback" (lag_le_ref &big[..] 0u8) (lag_le_count &big[..] 0u8)
+
+@[test.suite]
+test "wide-span hash LUT and 2-table non-distinct LUT":
+  let br = b"()[]{}()[]{}()[]{}()[]{}()[]{}()[]{}()"
+  use test.eq "brackets clean" 322u32 (bracket_lag_gt br)
+  let br_bad = b"()[]{}()[]{}()[]{}X()[]{}()[]{}()[]{}"
+  use test.eq "brackets fallback" 326u32 (bracket_lag_gt br_bad)
+  let grp = b"roygbvroygbvroygbvroygbvroygbvroygbv"
+  use test.eq "group_rank le" 233u32 (group_lag_le grp)
+
+@[test.suite]
+test "mode 1 and mode 2 absorbing-key and general LUT min/max with aux count":
+  let s36 = b"roygbvroygbvroygbvroygbvroygbvroygbv\n"
+  use test.eq "min with o" 361u32 (min_pos_and_count s36 6u8)
+  use test.eq "min init below best" 360u32 (min_pos_and_count s36 0u8)
+  let no_o = b"rygbvrygbvrygbvrygbvrygbvrygbvrygbvry\n"
+  use test.eq "min without o fallback" 372u32 (min_pos_and_count no_o 6u8)
+  let with_z = b"roygbvroygbvroygbvzroygbvroygbvroygbv\n"
+  use test.eq "min with z and o" 371u32 (min_pos_and_count with_z 6u8)
+  let ws_only = b"                                        \n"
+  use test.eq "all whitespace" 0u32 (min_pos_and_count ws_only 6u8)
+  use test.eq "max with r" 3660u32 (max_score_and_count s36)
+  let no_r = b"oygbvoygbvoygbvoygbvoygbvoygbvoygbvoy\n"
+  use test.eq "max without r fallback" 3705u32 (max_score_and_count no_r)
+  use test.eq "general min non-unique" 361u32 (min_group_and_count s36)
+
+@[test.suite]
+test "mode 3 adjacent pair and nested loop v_diff reset":
+  let s36 = b"roygbvroygbvroygbvroygbvroygbvroygbv"
+  // In "roygbv" x 6 (36 bytes): 35 adjacent pairs, wraps at 5->0 (5 times)
+  use test.eq "mode 3 packed clean" 5u32 (adj_le_count s36)
+  // Invalid first byte (prev_ok_if must reject colliding 'h' at index 0!)
+  let bad0 = b"hoygbvroygbvroygbvroygbvroygbvroygbv"
+  // rank('h')=255, rank('o')=1 <= 255 (+1), plus 5 wraps = 6
+  use test.eq "mode 3 colliding index 0" 6u32 (adj_le_count bad0)
+  // Nested loop reuse: round 0 has colliding 'h' (dirties v_diff!), round 1 is clean!
+  let col_h = b"roygbvroygbvroygbvhroygbvroygbvroygbv"
+  let exp = lag_le_ref col_h 0u8 + lag_le_ref s36 0u8
+  use test.eq "nested v_diff reset" exp (nested_lag_sum col_h s36)

@@ -215,6 +215,10 @@ pub func u8_lt (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.lt left rig
 pub func u8_gt (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.gt left right
 pub func u8_le (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.le left right
 pub func u8_ge (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.ge left right
+pub func i8_lt (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.lt_s left right
+pub func i8_gt (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.gt_s left right
+pub func i8_le (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.le_s left right
+pub func i8_ge (left: U8x16) -> (right: U8x16): U8x16 => @simd.u8x16.ge_s left right
 pub func u8_and (left: U8x16) -> (right: U8x16): U8x16 => @simd.u64x2.bit_and left right
 pub func u8_or (left: U8x16) -> (right: U8x16): U8x16 => @simd.u64x2.bit_or left right
 pub func u8_xor (left: U8x16) -> (right: U8x16): U8x16 => @simd.u64x2.bit_xor left right
@@ -247,8 +251,40 @@ pub func u8_any_gt (left: U8x16) -> (right: U8x16): Bool => u8_any_true (u8_gt l
 @[inline]
 pub func u8_any_ge (left: U8x16) -> (right: U8x16): Bool => u8_any_true (u8_ge left right)
 @[inline]
+pub func i8_any_lt (left: U8x16) -> (right: U8x16): Bool => u8_any_true (i8_lt left right)
+@[inline]
+pub func i8_any_le (left: U8x16) -> (right: U8x16): Bool => u8_any_true (i8_le left right)
+@[inline]
+pub func i8_any_gt (left: U8x16) -> (right: U8x16): Bool => u8_any_true (i8_gt left right)
+@[inline]
+pub func i8_any_ge (left: U8x16) -> (right: U8x16): Bool => u8_any_true (i8_ge left right)
+// Contiguous cross-vector byte slides (lower to single-cycle `vpalignr` on x86-64).
+// `u8_slide_right_k prev cur` shifts bytes toward higher lane indices (filling low k bytes from `prev`).
+// `u8_slide_left_k cur next` shifts bytes toward lower lane indices (filling high k bytes from `next`).
+@[inline]
 pub func u8_slide_right_1 (prev: U8x16) -> (cur: U8x16): U8x16 =>
   u8_shuffle (u8x16 #[15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8]) prev cur
+@[inline]
+pub func u8_slide_right_2 (prev: U8x16) -> (cur: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8]) prev cur
+@[inline]
+pub func u8_slide_right_4 (prev: U8x16) -> (cur: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8]) prev cur
+@[inline]
+pub func u8_slide_right_8 (prev: U8x16) -> (cur: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8]) prev cur
+@[inline]
+pub func u8_slide_left_1 (cur: U8x16) -> (next: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8]) cur next
+@[inline]
+pub func u8_slide_left_2 (cur: U8x16) -> (next: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8]) cur next
+@[inline]
+pub func u8_slide_left_4 (cur: U8x16) -> (next: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8]) cur next
+@[inline]
+pub func u8_slide_left_8 (cur: U8x16) -> (next: U8x16): U8x16 =>
+  u8_shuffle (u8x16 #[8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8]) cur next
 
 pub func i16_splat (value: U32): I16x8 => @simd.i16x8.splat value
 pub func i16_extend_low_u (bytes: U8x16): I16x8 => @simd.i16x8.extend_low_u bytes
@@ -364,3 +400,7 @@ pub func load_u64x2 (index: U32) -> values: U64x2 => @simd.load_u64x2 values ind
 pub func store_u64x2 (index: U32) -> (lanes: U64x2) -> (values: own s): s => @simd.store_u64x2 values index lanes
 pub func load_f64x2 (index: U32) -> values: F64x2 => @simd.load_f64x2 values index
 pub func store_f64x2 (index: U32) -> (lanes: F64x2) -> (values: own s): s => @simd.store_f64x2 values index lanes
+pub func load_u32 (index: U32) -> values: U32 => @bytes.load_u32_le values index
+pub func load_u64 (index: U32) -> values: U64 => @bytes.load_u64_le values index
+pub func store_u32 (index: U32) -> (value: U32) -> (values: own s): s => @bytes.store_u32_le values index value
+pub func store_u64 (index: U32) -> (value: U64) -> (values: own s): s => @bytes.store_u64_le values index value

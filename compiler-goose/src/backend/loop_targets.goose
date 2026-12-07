@@ -50,6 +50,7 @@ fn target(self_:Collector&,id:u32)->Error {
   steps++;let value=self_.tree.node(root);
   match value.tag {
    squid_parse_ast::tag_name=>{if squid_support_pooled_map::contains(self_.shadowed,value.a)||squid_support_pooled_map::contains(self_.seen,value.a) {return squid_error::Error.none;}squid_support_pooled_map::insert(self_.seen,value.a,true,seen_slots);return squid_support_pooled_buffer::push(self_.targets,value.a,scratch_words);},
+   squid_parse_ast::tag_pattern_product=>{let count=self_.tree.children(root).len;for ci in 0..count {let child=self_.tree.node(self_.tree.children(root)[ci]);if child.tag==squid_parse_ast::tag_pattern_name && child.a!=0 && self_.pool.get(child.a)!="_" {if !squid_support_pooled_map::contains(self_.shadowed,child.a) && !squid_support_pooled_map::contains(self_.seen,child.a) {squid_support_pooled_map::insert(self_.seen,child.a,true,seen_slots);let perr=squid_support_pooled_buffer::push(self_.targets,child.a,scratch_words);if perr!=squid_error::Error.none {return perr;}}}}return squid_error::Error.none;},
    squid_parse_ast::tag_field_access,squid_parse_ast::tag_index_access,squid_parse_ast::tag_comptime_project=>{root=value.a;},
    _=>{return squid_error::Error.none;},
   }

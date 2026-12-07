@@ -13,6 +13,12 @@ fn isScalarTag(tag: squid_direct_types::Tag) -> bool {
         _ => { return false; },
     }
 }
+fn isIntegerTag(tag: squid_direct_types::Tag) -> bool {
+    match tag {
+        u8_, i8_, u16_, i16_, i32_, u32_, i64_, u64_ => { return true; },
+        _ => { return false; },
+    }
+}
 fn isComparisonOp(op_: Op) -> bool {
     return op_ == squid_check_core::Op.equal || op_ == squid_check_core::Op.not_equal || op_ == squid_check_core::Op.less || op_ == squid_check_core::Op.less_equal || op_ == squid_check_core::Op.greater || op_ == squid_check_core::Op.greater_equal;
 }
@@ -989,7 +995,9 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     // Machine operations take operands of one type; the checker should reject
     // a mix, so never emit one.
-    if has_right && g.types.carrier(right.ty) != g.types.carrier(left.ty) {
+    let mixed_shift = has_right && (n.op == squid_check_core::Op.shift_left || n.op == squid_check_core::Op.shift_right) &&
+        isIntegerTag(tagOf(g, left.ty)) && g.types.carrier(right.ty) == squid_direct_types::u32_;
+    if has_right && g.types.carrier(right.ty) != g.types.carrier(left.ty) && !mixed_shift {
         g.failOpenCode(m, id, squid_check_diagnostic_code::Code.type_mismatch);
         g.put(opName(n.op));
         g.put(" applied to a ");
@@ -1105,13 +1113,21 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         } else if machine == squid_check_core::Op.shift_right {
             pushScalarOperand(g, f, n.a, left);
             pushScalarOperand(g, f, n.b, right);
+            if rcar == squid_direct_types::u32_ { op(g, OP_i64_extend_i32_u); }
             op(g, OP_i64_shr_u);
             if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
             return pop(g, f, result, id);
         }
     }
     pushScalarOperand(g, f, n.a, left);
-    if has_right { pushScalarOperand(g, f, n.b, right); }
+    if has_right {
+        pushScalarOperand(g, f, n.b, right);
+        if (machine == squid_check_core::Op.shift_left || machine == squid_check_core::Op.shift_right) &&
+            (lcar == squid_direct_types::u64_ || lcar == squid_direct_types::i64_) &&
+            rcar == squid_direct_types::u32_ {
+            op(g, OP_i64_extend_i32_u);
+        }
+    }
     let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result, elide_narrow);
     if emitted != squid_direct_types::Error.none { return neverVal(), emitted; }
     if stack_result { return Val { ty: result }, squid_direct_types::Error.none; }
@@ -1418,6 +1434,10 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         i8x16_gt_u => { return SIMD_i8x16_gt_u; },
         i8x16_le_u => { return SIMD_i8x16_le_u; },
         i8x16_ge_u => { return SIMD_i8x16_ge_u; },
+        i8x16_lt_s => { return SIMD_i8x16_lt_s; },
+        i8x16_gt_s => { return SIMD_i8x16_gt_s; },
+        i8x16_le_s => { return SIMD_i8x16_le_s; },
+        i8x16_ge_s => { return SIMD_i8x16_ge_s; },
         i8x16_swizzle => { return SIMD_i8x16_swizzle; },
         i8x16_popcnt => { return SIMD_i8x16_popcnt; },
         i8x16_avgr_u => { return SIMD_i8x16_avgr_u; },

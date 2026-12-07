@@ -185,6 +185,36 @@ fn hasTrace(unit: const Module&) -> bool {
     }
     return false;
 }
+fn hasSingleShotRodataView(g: const Generator&) -> bool {
+    if !squid_direct_writer::singleShotEnabled() { return false; }
+    for unit in g.units {
+        for nid in 1..unit.nodes.len {
+            let n = unit.nodes[nid];
+            if n.tag != squid_check_core::Tag.storage { continue; }
+            let sop, sok = squid_check_storage_ops::opFromCode(n.c);
+            if sok != squid_error::Error.none { continue; }
+            if sop != squid_check_storage_ops::Op.full_view && sop != squid_check_storage_ops::Op.view { continue; }
+            let ch = unit.children(nid as u32);
+            if ch.len == 0 { continue; }
+            let base_n = unit.node(ch[0]);
+            var ref_node: u32 = 0;
+            if base_n.tag == squid_check_core::Tag.reference {
+                ref_node = ch[0];
+            } else if base_n.tag == squid_check_core::Tag.project && unit.node(base_n.a).tag == squid_check_core::Tag.reference {
+                ref_node = base_n.a;
+            }
+            if ref_node != 0 {
+                let target = g.resolve(unit, unit.reference(ref_node));
+                if g.hasUnit(target.unit) {
+                    let tm .= g.units[target.unit - 1];
+                    let body .= tm.body(target.binding);
+                    if body && !body.is_function && body.scheme.variables.len == 0 { return true; }
+                }
+            }
+        }
+    }
+    return false;
+}
 fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&) -> Error {
     if !g.hasUnit(entry) { return squid_direct_types::Error.unsupported; }
     g.s.rt_flags_known = true;
@@ -244,6 +274,9 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
                 squid_direct_function::ensureHostRoExport(g);
             }
         }
+    }
+    if hasSingleShotRodataView(g) {
+        squid_direct_function::ensureHostRoExport(g);
     }
     // A staged packet must be private until export return. Callback imports
     // could expose or relocate the input bank, and state/fork can outlive it.
@@ -348,14 +381,19 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         g.s.staged_dep_units[sj] = key;
     }
     g.s.staged_dep_units_valid = true;
-    var ss_rodata_end: u32 = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
-    if g.module.data.len != 0 {
-        let rbase = if g.s.rodata_started { g.s.rodata_base } else { squid_direct_runtime::arena_start + g.s.ss_bss_bytes };
+    var ss_rodata_end: u32 = squid_direct_runtime::arena_start;
+    if g.s.ss_static_cursor > ss_rodata_end {
+        ss_rodata_end = (g.s.ss_static_cursor + 15) & 0xfffffff0;
+    } else if g.s.ss_bss_bytes != 0 {
+        ss_rodata_end = (squid_direct_runtime::arena_start + g.s.ss_bss_bytes + 15) & 0xfffffff0;
+    }
+    if g.module.data.len != 0 && g.module.data_segments.len == 0 {
+        let rbase = if g.s.rodata_started { g.s.rodata_base } else { ss_rodata_end };
         g.module.data_offset = rbase;
         let rodata_end = (rbase + (g.module.data.len as u32) + 15) & 0xfffffff0;
-        ss_rodata_end = rodata_end;
+        if rodata_end > ss_rodata_end { ss_rodata_end = rodata_end; }
     }
-    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 {
+    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 || g.s.ss_static_cursor > squid_direct_runtime::arena_start {
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;

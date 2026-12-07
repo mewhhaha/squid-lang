@@ -1,0 +1,473 @@
+// Comprehensive regression suite for:
+// 1. tryEmitU8BitmaskPackLoop (predicate bitmask packing & multi-plane bit-sliced `case` LUTs)
+// 2. prepareThresholdSkipLoop / emitThresholdSkipPrefix (U8/U16/U32 SIMD block-skip & saturation)
+// 3. tryEmitU64BitwiseForLoop (2-wide U64 elementwise bitwise/arith on direct & struct-field arrays)
+// 4. Fixed-array `has_slice` bounds proof & single-shot `.bss` preservation with `View.has_slice`
+
+import * as test from "std/test"
+
+// --- 1. U8 bitmask packing & bit-sliced LUT helpers ---
+
+func pack_eq64 (off: U32) -> (xs: &[U8]): U64 =>
+  let bits = 0u64
+  if xs.has_slice off 64:
+    for k in 0..64:
+      if xs[off + k] == '#': bits := self | (1u64 << k.to_u64)
+  return bits
+
+func pack_eq32 (off: U32) -> (xs: &[U8]): U32 =>
+  let bits = 0u32
+  if xs.has_slice off 32:
+    for k in 0..32:
+      if xs[off + k] == '#': bits := self | (1u32 << k)
+  return bits
+
+func pack_dyn64 (off: U32) -> (rem: U32) -> (target: U8) -> (init: U64) -> (xs: &[U8]): U64 =>
+  let bits = init
+  if xs.has_slice off rem:
+    for k in 0..rem:
+      if xs[off + k] == target: bits := self | (1u64 << k.to_u64)
+  return bits
+
+func pack_multi_preds (off: U32) -> (rem: U32) -> (xs: &[U8]): (U32, U32, U32) =>
+  let m_eq = 0u32
+  let m_le = 0u32
+  let m_gt = 0u32
+  if xs.has_slice off rem:
+    for k in 0..rem:
+      let c = xs[off + k]
+      if c == '#': m_eq := self | (1u32 << k)
+      if c <= 32u8: m_le := self | (1u32 << k)
+      if c > 'm': m_gt := self | (1u32 << k)
+  return (m_eq, m_le, m_gt)
+
+func color_code (c: U8): U8 =>
+  case c of
+    'b' => 1u8
+    'g' => 2u8
+    'o' => 3u8
+    'r' => 4u8
+    'v' => 5u8
+    'y' => 6u8
+    _ => 0u8
+
+func planes16_proven (off: U32) -> (xs: &[U8]): (U32, U32, U32, U32) =>
+  let m0 = 0u32
+  let m1 = 0u32
+  let m2 = 0u32
+  let del = 0u32
+  if xs.has_slice off 16:
+    for k in 0..16:
+      let c = xs[off + k]
+      let code = color_code c
+      m0 := self | ((code & 1u8).to_u32 << k)
+      m1 := self | (((code >> 1u8) & 1u8).to_u32 << k)
+      m2 := self | (((code >> 2u8) & 1u8).to_u32 << k)
+      if c <= 32u8: del := self | (1u32 << k)
+  return (m0, m1, m2, del)
+
+func wide_default_code (c: U8): U8 =>
+  case c of
+    'A' => 1u8
+    'M' => 5u8
+    'z' => 10u8
+    240u8 => 12u8
+    _ => 15u8
+
+func planes_dyn64_wide (off: U32) -> (rem: U32) -> (xs: &[U8]): (U64, U64, U64, U64) =>
+  let m0 = 0u64
+  let m1 = 0u64
+  let m2 = 0u64
+  let m3 = 0u64
+  if xs.has_slice off rem:
+    for k in 0..rem:
+      let c = xs[off + k]
+      let code = wide_default_code c
+      if (code & 1u8) != 0u8: m0 := self | (1u64 << k.to_u64)
+      if (code & 2u8) != 0u8: m1 := self | (1u64 << k.to_u64)
+      if (code & 4u8) != 0u8: m2 := self | (1u64 << k.to_u64)
+      if (code & 8u8) != 0u8: m3 := self | (1u64 << k.to_u64)
+  return (m0, m1, m2, m3)
+
+// --- 2. Threshold-filtered SIMD block-skip helpers ---
+
+func top3_u16 (counts: &[U16]): U32 =>
+  let c1 = 0u32
+  let c2 = 0u32
+  let c3 = 0u32
+  let id1 = 0u32
+  let id2 = 0u32
+  let id3 = 0u32
+  for id in 0..counts.length:
+    let c = counts[id].to_u32
+    if c > c3:
+      if c > c1:
+        c3 := c2
+        id3 := id2
+        c2 := c1
+        id2 := id1
+        c1 := c
+        id1 := id
+      else if c > c2:
+        c3 := c2
+        id3 := id2
+        c2 := c
+        id2 := id
+      else:
+        c3 := c
+        id3 := id
+  return id1 + id2 + id3
+
+func bottom3_nz_u16 (counts: &[U16]): U32 =>
+  let c1 = 0xffffu32
+  let c2 = 0xffffu32
+  let c3 = 0xffffu32
+  let id1 = 0u32
+  let id2 = 0u32
+  let id3 = 0u32
+  for id in 0..counts.length:
+    let v = counts[id].to_u32
+    if v != 0 and v < c3:
+      if v < c1:
+        c3 := c2
+        id3 := id2
+        c2 := c1
+        id2 := id1
+        c1 := v
+        id1 := id
+      else if v < c2:
+        c3 := c2
+        id3 := id2
+        c2 := v
+        id2 := id
+      else:
+        c3 := v
+        id3 := id
+  return id1 + id2 + id3
+
+func count_u16_sub1_le_u16 (xs: &[U16]) -> (t: U16): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i]
+    if (v - 1u16) <= t:
+      total := self + 1
+  return total
+
+func count_u16_sub1_le (xs: &[U16]) -> (t: U32): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i].to_u32
+    if (v - 1) <= t:
+      total := self + 1
+  return total
+
+func count_u16_nz_le (xs: &[U16]) -> (t: U32): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i].to_u32
+    if v != 0 and v <= t:
+      total := self + 1
+  return total
+
+func count_u16_ge (xs: &[U16]) -> (t: U32): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i].to_u32
+    if v >= t:
+      total := self + 1
+  return total
+
+func count_u16_le (xs: &[U16]) -> (t: U32): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i].to_u32
+    if v <= t:
+      total := self + 1
+  return total
+
+func count_u32_nz_le (xs: &[U32]) -> (t: U32): U32 =>
+  let total = 0u32
+  for i in 0..xs.length:
+    let v = xs[i]
+    if v != 0 and v <= t:
+      total := self + 1
+  return total
+
+func first_u32_eq_after (xs: &[U32]) -> (start: U32) -> (target: U32): U32 =>
+  let found = 999999u32
+  if start <= xs.length:
+    for i in start..xs.length:
+      if xs[i] == target:
+        found := i
+        break
+  return found
+
+func argmax_u8 (xs: &[U8]): U32 =>
+  let best = 0u32
+  let best_i = 0u32
+  for i in 0..xs.length:
+    let v = xs[i].to_u32
+    if v > best:
+      best := v
+      best_i := i
+  return best_i
+
+func count_u8_eq (xs: &[U8]) -> (k: U8): U32 =>
+  let n = 0u32
+  for i in 0..xs.length:
+    if xs[i] == k:
+      n := self + 1
+  return n
+
+// --- 3. U64 2-wide bitwise/arith & struct-field array helpers ---
+
+type BfsState is data = $BfsState {
+  nxt: #[157; U64],
+  tmp: #[157; U64],
+}
+
+func bfs_merge_nominal (st_in: own BfsState): BfsState =>
+  let st = st_in
+  for rw in 0..157:
+    st.nxt[rw] := self | st.tmp[rw]
+  return st
+
+func bfs_ops_record (rec_in: own { a: #[19; U64], b: #[19; U64] }) -> (mask: U64): { a: #[19; U64], b: #[19; U64] } =>
+  let r = rec_in
+  for i in 0..19:
+    r.a[i] := ((self ^ r.b[i]) + (r.b[i] << 3u64)) & mask
+  return r
+
+func u64_direct_ops (dst_in: own #[U64]) -> (src: &[U64]) -> (c: U64): #[U64] =>
+  let dst = dst_in
+  let n = min dst.length src.length
+  for i in 0..n:
+    dst[i] := ((self - (src[i] >> 5u64)) ^ (~c))
+  return dst
+
+func u64_alias_shift (arr_in: own #[U64]): #[U64] =>
+  let arr = arr_in
+  if arr.length >= 2:
+    let lim = arr.length - 1
+    for i in 0..lim:
+      arr[i + 1] := arr[i] | self
+  return arr
+
+// --- 4. Fixed-array has_slice bounds proof helper ---
+
+func fixed_has_slice_shift (buf_in: own #[32; U8]) -> (dst: U32) -> (src: U32) -> (len: U32): #[32; U8] =>
+  let b = buf_in
+  if b.has_slice dst len and b.has_slice src len:
+    for k in 0..len:
+      b[dst + k] := (b[src + k] << 1u8) | self
+  return b
+
+// --- Test suites ---
+
+@[test.suite]
+test "u8 bitmask packing constant, dynamic, small array, carry preserve, multi-pred":
+  let buf: #[96; U8] = Array.create 96 '.'
+  buf[0] := '#'
+  buf[7] := '#'
+  buf[15] := '#'
+  buf[16] := '#'
+  buf[31] := '#'
+  buf[32] := '#'
+  buf[47] := '#'
+  buf[48] := '#'
+  buf[63] := '#'
+  buf[67] := '#'
+  buf[80] := '#'
+
+  let want64 = (1u64 << 0u64) | (1u64 << 7u64) | (1u64 << 15u64) | (1u64 << 16u64) | (1u64 << 31u64) | (1u64 << 32u64) | (1u64 << 47u64) | (1u64 << 48u64) | (1u64 << 63u64)
+  use test.eq "pack64 off=0" want64 (pack_eq64 0 buf)
+  use test.eq "pack32 off=0" (want64 & 0xffff_ffffu64).to_u32 (pack_eq32 0 buf)
+  use test.eq "pack32 off=32" (want64 >> 32u64).to_u32 (pack_eq32 32 buf)
+
+  // Dynamic lengths across all boundary conditions: 0, 1, 7, 15, 16, 17, 31, 32, 47, 48, 63, 64
+  let lens = #[0u32, 1, 7, 15, 16, 17, 31, 32, 47, 48, 63, 64]
+  for li in 0..lens.length:
+    let rem = lens[li]
+    let mask = if rem == 64 then 0xffff_ffff_ffff_ffffu64 else (1u64 << rem.to_u64) - 1u64
+    use test.eq "dyn64 off=0" (want64 & mask) (pack_dyn64 0 rem '#' 0u64 buf)
+    // With non-zero initial carry OR preservation
+    use test.eq "dyn64 carry preserve" ((want64 & mask) | 0x8000_0000_0000_0000u64) (pack_dyn64 0 rem '#' 0x8000_0000_0000_0000u64 buf)
+
+  // Dynamic with non-zero offset (off = 17, rem = 64 -> hits 31-17=14, 32-17=15, 47-17=30, 48-17=31, 63-17=46, 67-17=50, 80-17=63)
+  let want_off17 = (1u64 << 14u64) | (1u64 << 15u64) | (1u64 << 30u64) | (1u64 << 31u64) | (1u64 << 46u64) | (1u64 << 50u64) | (1u64 << 63u64)
+  use test.eq "dyn64 off=17 rem=64" want_off17 (pack_dyn64 17 64 '#' 0u64 buf)
+
+  // Small array (< 16 bytes) forces backward-aligned load skip and exact scalar tail
+  let tiny = b".#..#.#"
+  use test.eq "tiny array < 16B" ((1u64 << 1u64) | (1u64 << 4u64) | (1u64 << 6u64)) (pack_dyn64 0 7 '#' 0u64 tiny)
+
+  // Multi-predicate simultaneous packing
+  let mix = b"# \n.z#a\r\t#o.#z !#z"
+  let (meq, mle, mgt) = pack_multi_preds 0 18 mix
+  use test.eq "multi eq" ((1u32 << 0) | (1u32 << 5) | (1u32 << 9) | (1u32 << 12) | (1u32 << 16)) meq
+  use test.eq "multi le" ((1u32 << 1) | (1u32 << 2) | (1u32 << 7) | (1u32 << 8) | (1u32 << 14)) mle
+  use test.eq "multi gt" ((1u32 << 4) | (1u32 << 10) | (1u32 << 13) | (1u32 << 17)) mgt
+
+@[test.suite]
+test "u8 multi-plane bit-sliced case LUT exact across all 256 byte values":
+  let all256: #[256; U8] = Array.create 256 0u8
+  for i in 0..256:
+    all256[i] := i.to_u8
+
+  // Verify proven 16-byte bit-sliced planes across all 16 blocks of 0..255
+  for blk in 0..16:
+    let off = blk << 4
+    let (m0, m1, m2, del) = planes16_proven off all256
+    let e0 = 0u32
+    let e1 = 0u32
+    let e2 = 0u32
+    let ed = 0u32
+    for k in 0..16:
+      let b = off + k
+      let c = if b == 98 then 1u32 else if b == 103 then 2u32 else if b == 111 then 3u32 else if b == 114 then 4u32 else if b == 118 then 5u32 else if b == 121 then 6u32 else 0u32
+      if (c & 1) != 0: e0 := self | (1u32 << k)
+      if (c & 2) != 0: e1 := self | (1u32 << k)
+      if (c & 4) != 0: e2 := self | (1u32 << k)
+      if b <= 32: ed := self | (1u32 << k)
+    use test.eq "planes16 m0" e0 m0
+    use test.eq "planes16 m1" e1 m1
+    use test.eq "planes16 m2" e2 m2
+    use test.eq "planes16 del" ed del
+
+  // Verify wide-span (>32) hash_mode LUT with non-zero default_val (15) across dynamic lengths & offsets
+  let rems = #[0u32, 1, 7, 15, 16, 17, 35, 64]
+  for ri in 0..rems.length:
+    let rem = rems[ri]
+    let off = 60u32
+    let (w0, w1, w2, w3) = planes_dyn64_wide off rem all256
+    let e0 = 0u64
+    let e1 = 0u64
+    let e2 = 0u64
+    let e3 = 0u64
+    for k in 0..rem:
+      let b = off + k
+      let c = if b == 65 then 1u32 else if b == 77 then 5u32 else if b == 122 then 10u32 else if b == 240 then 12u32 else 15u32
+      if (c & 1) != 0: e0 := self | (1u64 << k.to_u64)
+      if (c & 2) != 0: e1 := self | (1u64 << k.to_u64)
+      if (c & 4) != 0: e2 := self | (1u64 << k.to_u64)
+      if (c & 8) != 0: e3 := self | (1u64 << k.to_u64)
+    use test.eq "wide64 m0" e0 w0
+    use test.eq "wide64 m1" e1 w1
+    use test.eq "wide64 m2" e2 w2
+    use test.eq "wide64 m3" e3 w3
+
+  // Also check 240u8 near the end of all256
+  let (h0, h1, h2, h3) = planes_dyn64_wide 220 36 all256
+  let bit20 = 1u64 << 20u64 // 220 + 20 = 240 -> code 12 (0b1100), others -> 15 (0b1111)
+  let full36 = (1u64 << 36u64) - 1u64
+  use test.eq "wide240 m0" (full36 ^ bit20) h0
+  use test.eq "wide240 m1" (full36 ^ bit20) h1
+  use test.eq "wide240 m2" full36 h2
+  use test.eq "wide240 m3" full36 h3
+
+@[test.suite]
+test "threshold-filtered SIMD block-skip and saturation edge cases":
+  let u16s: #[1000; U16] = Array.create 1000 0u16
+  u16s[5] := 40u16
+  u16s[33] := 100u16
+  u16s[512] := 65535u16
+  u16s[777] := 1u16
+  u16s[999] := 200u16
+
+  // Dynamic carry Top-3 & Bottom-3
+  use test.eq "top3 u16" (512u32 + 999 + 33) (top3_u16 u16s)
+  use test.eq "bottom3 nz u16" (777u32 + 5 + 33) (bottom3_nz_u16 u16s)
+
+  // Saturation edge cases for U16 (0, 1, 65534, 65535, 70000, 0xffff_ffff)
+  use test.eq "u16 sub1_le 0" 1u32 (count_u16_sub1_le u16s 0)
+  use test.eq "u16 sub1_le 65534" 5u32 (count_u16_sub1_le u16s 65534)
+  use test.eq "u16 sub1_le 65535" 5u32 (count_u16_sub1_le u16s 65535)
+  use test.eq "u16 sub1_le 70000" 5u32 (count_u16_sub1_le u16s 70000)
+  use test.eq "u16 sub1_le u32max" 1000u32 (count_u16_sub1_le u16s 0xffff_ffffu32)
+  use test.eq "u16 native sub1_le 65534" 5u32 (count_u16_sub1_le_u16 u16s 65534u16)
+  use test.eq "u16 native sub1_le 65535" 1000u32 (count_u16_sub1_le_u16 u16s 65535u16)
+  use test.eq "u16 nz_le 0" 0u32 (count_u16_nz_le u16s 0)
+  use test.eq "u16 nz_le 1" 1u32 (count_u16_nz_le u16s 1)
+  use test.eq "u16 nz_le 65535" 5u32 (count_u16_nz_le u16s 65535)
+  use test.eq "u16 nz_le 70000" 5u32 (count_u16_nz_le u16s 70000)
+  use test.eq "u16 ge 65535" 1u32 (count_u16_ge u16s 65535)
+  use test.eq "u16 ge 65536" 0u32 (count_u16_ge u16s 65536)
+  use test.eq "u16 le 0" 995u32 (count_u16_le u16s 0)
+  use test.eq "u16 le 65535" 1000u32 (count_u16_le u16s 65535)
+  use test.eq "u16 le 70000" 1000u32 (count_u16_le u16s 70000)
+
+  // U32 edge cases including 0xffff_ffff and early break with unaligned start
+  let u32s: #[35; U32] = Array.create 35 0u32
+  u32s[0] := 1u32
+  u32s[17] := 0xffff_fffeu32
+  u32s[34] := 0xffff_ffffu32
+  use test.eq "u32 nz_le 0" 0u32 (count_u32_nz_le u32s 0)
+  use test.eq "u32 nz_le max-1" 2u32 (count_u32_nz_le u32s 0xffff_fffeu32)
+  use test.eq "u32 nz_le max" 3u32 (count_u32_nz_le u32s 0xffff_ffffu32)
+  use test.eq "u32 break unaligned start" 34u32 (first_u32_eq_after u32s 3 0xffff_ffffu32)
+  use test.eq "u32 break miss" 999999u32 (first_u32_eq_after u32s 18 0xffff_fffeu32)
+
+  // U8 dynamic carry argmax & exact byte match
+  let u8s: #[37; U8] = Array.create 37 10u8
+  u8s[3] := 200u8
+  u8s[36] := 255u8
+  u8s[16] := 42u8
+  u8s[31] := 42u8
+  use test.eq "u8 argmax" 36u32 (argmax_u8 u8s)
+  use test.eq "u8 eq count" 2u32 (count_u8_eq u8s 42u8)
+
+@[test.suite]
+test "u64 2-wide elementwise SIMD on struct fields, direct arrays, and alias fallback":
+  let nxt: #[157; U64] = Array.create 157 0u64
+  let tmp: #[157; U64] = Array.create 157 0u64
+  for i in 0..157:
+    nxt[i] := (i.to_u64 * 0x0101_0101_0000_0001u64)
+    tmp[i] := (1u64 << (i & 63).to_u64) | 0x8000_0000_0000_0000u64
+  let st = bfs_merge_nominal ($BfsState { nxt: nxt, tmp: tmp })
+  for i in 0..157:
+    let want = (i.to_u64 * 0x0101_0101_0000_0001u64) | (1u64 << (i & 63).to_u64) | 0x8000_0000_0000_0000u64
+    use test.eq "nominal u64 or" want st.nxt[i]
+
+  // Record-field U64 compound bitwise + shift + add + invariant mask (odd length 19)
+  let ra: #[19; U64] = Array.create 19 0u64
+  let rb: #[19; U64] = Array.create 19 0u64
+  for i in 0..19:
+    ra[i] := i.to_u64 + 100u64
+    rb[i] := (i.to_u64 + 1u64) * 7u64
+  let mask = 0x0fff_ffff_ffff_ffffu64
+  let out_rec = bfs_ops_record { a: ra, b: rb } mask
+  for i in 0..19:
+    let ai = i.to_u64 + 100u64
+    let bi = (i.to_u64 + 1u64) * 7u64
+    use test.eq "record u64 ops" (((ai ^ bi) + (bi << 3u64)) & mask) out_rec.a[i]
+
+  // Direct dynamic #[U64] array with sub, shr, xor, bit_not (odd length 11)
+  let da = Array.create 11 0u64
+  let sb = Array.create 11 0u64
+  for i in 0..11:
+    da[i] := (i.to_u64 + 5u64) * 1000u64
+    sb[i] := (i.to_u64 + 1u64) << 7u64
+  let out_d = u64_direct_ops da sb 0xdead_beef_cafe_babeu64
+  use test.eq "direct len" 11u32 out_d.length
+  for i in 0..out_d.length:
+    let di = (i.to_u64 + 5u64) * 1000u64
+    let si = (i.to_u64 + 1u64) << 7u64
+    use test.eq "direct u64 ops" ((di - (si >> 5u64)) ^ (~0xdead_beef_cafe_babeu64)) out_d[i]
+
+  // Overlapping same-array forward recurrence `arr[i + 1] := arr[i] | self` MUST fall back to scalar!
+  let ov = Array.create 8 0u64
+  ov[0] := 1u64
+  let out_ov = u64_alias_shift ov
+  use test.eq "alias len" 8u32 out_ov.length
+  for i in 0..out_ov.length:
+    use test.eq "alias scalar propagation" 1u64 out_ov[i]
+
+@[test.suite]
+test "fixed array has_slice bounds proof":
+  let buf: #[32; U8] = Array.create 32 0u8
+  buf[10] := 5u8
+  buf[11] := 9u8
+  buf[2] := 1u8
+  let out = fixed_has_slice_shift buf 2 10 2
+  use test.eq "fixed has_slice 2" 11u8 out[2]
+  use test.eq "fixed has_slice 3" 18u8 out[3]

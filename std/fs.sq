@@ -331,7 +331,7 @@ pub func with_memory_fs (initial: own MemoryFs) -> (body: Unit -> a ! { Fs | e }
         if dirs.contains ndst:
           return $Err $IsADirectory
         let content: #[U8] = case mem_lookup_file nsrc files of
-          $Just b => b
+          $Just b => @copy b
           $Nothing => #[]
         files := map.remove nsrc self
         files := map.insert ndst content self

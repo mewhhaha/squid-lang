@@ -32,7 +32,9 @@ test "stream comprehensions compose with array and scalar consumers":
   let values = coordinates 3 |> flow.collect_array
   use test.eq "same source definition with an owning consumer" #[10u32, 20, 21] values
 
-  let empty = flow.stream [value | value <- unavailable ()] |> flow.take 0 |> flow.collect_array
+  let empty = flow.stream [value | value <- unavailable ()]
+    |> flow.take 0
+    |> flow.collect_array
   use test.eq "the source stays suspended for take zero" 0u32 empty.length
 
 @[test.suite]
@@ -44,3 +46,43 @@ test "a stream comprehension stops all its generators":
   use found <- flow.stream [observed row column | row <- $Rows 1u32, column <- 0u32..3u32]
     |> flow.find (func value => value == 21u32)
   use test.eq "find result" ($Just 21u32) found
+
+@[test.suite]
+test "bare stream comprehensions work without iter.stream prefix":
+  let entries = #[(3u32, true), (99, false), (2, true)]
+  let selected = [id * 2 | (id, true) <- entries] |> flow.collect_array
+  use test.eq "bare filtered entries" #[6u32, 4] selected
+
+  let total = [y * 10 + x | y <- 1u32..4u32, x <- 0u32..y] |> flow.sum
+  use test.eq "bare nested sum" 144u32 total
+
+  let pair_count = [() | i <- 0u32..5u32, j <- (i + 1)..5u32, if (i + j) % 2 == 0] |> flow.count
+  use test.eq "bare guarded count" 4u32 pair_count
+
+  let empty = [value | value <- unavailable ()]
+    |> flow.take 0
+    |> flow.collect_array
+  use test.eq "bare stays suspended for take zero" 0u32 empty.length
+
+  let observed = func row -> column =>
+    if row == 2u32 and column == 2u32:
+      @panic "the deciding row was visited again"
+    return row * 10 + column
+  use found <- [observed row column | row <- $Rows 1u32, column <- 0u32..3u32]
+    |> flow.find (func value => value == 21u32)
+  use test.eq "bare find result" ($Just 21u32) found
+
+  // Prelude Step / continue_with / stop_with work directly without std/iter combinators.
+  let direct = ([x * 3 | x <- #[1u32, 2, 3, 4]]) (func acc -> x => if x > 6 then stop_with acc else continue_with (acc + x)) 0u32
+  use test.eq "direct prelude fold" 9u32 direct.value
+  use test.holds_not "direct prelude stopped" direct.more
+
+  // Bare stream bindings, direct call argument, bitwise item, and let / if let qualifiers.
+  let s = [x & 1 | x <- #[1u32, 2, 3, 4, 5]]
+  use test.eq "bound bare stream sum" 3u32 (flow.sum s)
+  use test.eq "direct arg bare stream sum" 15u32 (flow.sum [x | x <- 1u32..6u32])
+  let piped_back = flow.sum <| [x * 2 | x <- 1u32..4u32]
+  use test.eq "reverse pipe bare stream" 12u32 piped_back
+  let opts = #[$Just 10u32, $Nothing, $Just 25u32]
+  let from_quals = [v + d | opt <- opts, if let $Just v = opt, let d = v / 5] |> flow.collect_array
+  use test.eq "let and if let qualifiers" #[12u32, 30] from_quals

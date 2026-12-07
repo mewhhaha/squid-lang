@@ -57,6 +57,18 @@ fn isUnsignedTypeIn(types, ty: u32) -> bool {
     return unsignedLimit(ty) != 0;
 }
 
+fn isV128PairType(types, ty: u32) -> bool {
+    if ty == 0 { return false; }
+    var t = ty;
+    if types.node(t).tag == squid_check_types::Tag.usage { t = types.node(t).a; }
+    let node = types.node(t);
+    if node.tag != squid_check_types::Tag.product || node.b != 2 { return false; }
+    for child in types.list(squid_check_types::List {node.a, node.b}) {
+        if child != squid_check_types::u64_type { return false; }
+    }
+    return true;
+}
+
 fn isU32x4Type(types, ty: u32) -> bool {
     if ty == 0 { return false; }
     var t = ty;
@@ -218,7 +230,11 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         }
     }
     if !substituted && (binding as i64) < definitions.len && definitions[binding] != 0 {
-        value = numberRangeImpl(units, m, definitions, definitions[binding], facts, substitutions, budget, extra);
+        var def_bud: i64 = if budget > 20 { budget - 16 } else { budget };
+        let def_start = def_bud;
+        value = numberRangeImpl(units, m, definitions, definitions[binding], facts, substitutions, def_bud, extra);
+        let used = def_start - def_bud;
+        if used >= budget { budget = 0; } else { budget -= used; }
     } else if !substituted && budget > 4 {
         var found_mg = false;
         var mg_then: u32 = 0;
@@ -380,12 +396,13 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
     let is_unsigned_dom = ok_dom && (!dom_signed || (dom_lo as! i64) >= 0);
     let limit = if is_unsigned_dom { dom_hi } else { unsignedLimit(n.ty) };
     let unknown = if is_unsigned_dom { Interval {dom_lo, dom_hi} } else { Interval {0, limit} };
-    if id == 0 || (limit == 0 && !is_unsigned_dom) || budget <= 0 { return unknown; }
-    budget--;
+    if id == 0 || (limit == 0 && !is_unsigned_dom) { return unknown; }
     if n.tag == squid_check_core::Tag.constant {
         let value = (n.b as u64) << 32 | (n.a as u64);
         return Interval {value, value};
     }
+    if budget <= 0 { return unknown; }
+    budget--;
     if n.tag == squid_check_core::Tag.scalar &&
         (n.op == squid_check_core::Op.trailing_zeros || n.op == squid_check_core::Op.leading_zeros || n.op == squid_check_core::Op.popcnt) {
         let max_bits: u64 = if m.typeOf(n.a) == squid_check_types::u64_type { 64 } else { 32 };
@@ -570,11 +587,22 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
     if !isUnsignedTypeIn(m.types, m.typeOf(n.a)) { return unknown; }
     let op = scalarOperator(units, m, n);
     if op == squid_check_core::Op.none { return unknown; }
-    let left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
     if op == squid_check_core::Op.numeric_convert {
+        let left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
         return if left.hi <= limit { left } else { unknown };
     }
     if n.b == 0 || !isUnsignedTypeIn(m.types, m.typeOf(n.b)) { return unknown; }
+    var left = unknown;
+    if m.node(n.b).tag != squid_check_core::Tag.constant && budget > 8 {
+        var lbud = budget / 2;
+        if budget - 20 > lbud { lbud = budget - 20; }
+        let lstart = lbud;
+        left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, lbud, extra);
+        let lused = lstart - lbud;
+        if lused >= budget { budget = 0; } else { budget -= lused; }
+    } else {
+        left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
+    }
     let right = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, extra);
     return arithmetic(op, left, right, limit);
 }
@@ -589,7 +617,72 @@ struct U32x4ArgRanges {
     items: U32x4ArgRange[4] = [U32x4ArgRange {0, 0xffffffff}; 4],
 }
 
-fn straightLineReturned(m: const Module&, id: u32) -> u32 {
+struct V128ByteBound {
+    binding: u32 = 0,
+    hi: u8[16] = [255 as u8; 16],
+}
+
+struct V128ArgBounds {
+    len: i64 = 0,
+    items: V128ByteBound[4] = [V128ByteBound {}; 4],
+}
+
+struct LocalDefs {
+    len: i64 = 0,
+    keys: u32[16] = [0; 16],
+    vals: u32[16] = [0; 16],
+}
+
+fn lookupDef(definitions: const u32[:], local_defs: LocalDefs, b: u32) -> u32 {
+    if b == 0 { return 0; }
+    var i = local_defs.len;
+    while i > 0 {
+        i--;
+        if local_defs.keys[i] == b { return local_defs.vals[i]; }
+    }
+    if (b as i64) < definitions.len { return definitions[b]; }
+    return 0;
+}
+
+fn originWithLocalDefs(m: const Module&, definitions: const u32[:], local_defs: LocalDefs, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..8 {
+        if cur == 0 { return 0; }
+        let b = local(m, cur);
+        if b == 0 { return cur; }
+        let nxt = lookupDef(definitions, local_defs, b);
+        if nxt == 0 || nxt == cur { return cur; }
+        cur = nxt;
+    }
+    return cur;
+}
+
+fn constSmallInt(m: const Module&, definitions: const u32[:], local_defs: LocalDefs, id: u32) -> u32, bool {
+    var cur = id;
+    for _ in 0..8 {
+        if cur == 0 { return 0, false; }
+        let n = m.node(cur);
+        if n.tag == squid_check_core::Tag.constant {
+            if n.ty == squid_check_types::u8_type || n.ty == squid_check_types::u16_type ||
+               n.ty == squid_check_types::u32_type || squid_check_storage_types::isIntDomain(m.types, n.ty) {
+                return n.a, true;
+            }
+            return 0, false;
+        }
+        if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert {
+            cur = n.a;
+            continue;
+        }
+        let b = local(m, cur);
+        if b == 0 { return 0, false; }
+        let nxt = lookupDef(definitions, local_defs, b);
+        if nxt == 0 || nxt == cur { return 0, false; }
+        cur = nxt;
+    }
+    return 0, false;
+}
+
+fn straightLineReturnedDefs(m: const Module&, id: u32, out_defs: LocalDefs&) -> u32 {
     var cur = squid_direct_function::scratchReturned(m, id);
     for _ in 0..8 {
         if cur == 0 { return 0; }
@@ -603,6 +696,11 @@ fn straightLineReturned(m: const Module&, id: u32) -> u32 {
                 let sn = m.node(stmts[si]);
                 if sn.tag != squid_check_core::Tag.bind && sn.tag != squid_check_core::Tag.pattern_bind { return 0; }
                 if sn.tag == squid_check_core::Tag.pattern_bind && sn.c != 0 { return 0; }
+                if sn.tag == squid_check_core::Tag.bind && sn.a != 0 && sn.b != 0 && out_defs.len < 16 {
+                    out_defs.keys[out_defs.len] = sn.a;
+                    out_defs.vals[out_defs.len] = sn.b;
+                    out_defs.len++;
+                }
             }
             cur = stmts[stmts.len - 1];
         } else {
@@ -612,14 +710,376 @@ fn straightLineReturned(m: const Module&, id: u32) -> u32 {
     return cur;
 }
 
+recursive fn constV128Bytes(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    local_defs: LocalDefs,
+    id: u32,
+    out: u8[16]&,
+    budget: i64&,
+) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget--;
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.reference {
+        let b = local(m, id);
+        if b != 0 && m.binding(b).kind != squid_reuse_principal_interface::Kind.global {
+            let def = lookupDef(definitions, local_defs, b);
+            if def != 0 {
+                return constV128Bytes(units, m, definitions, local_defs, def, out, budget);
+            }
+            return false;
+        }
+        let target = referenceTarget(units, m, m.reference(id));
+        if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+            let dm .= units[target.unit - 1];
+            let sym = dm.binding(target.binding);
+            let dbody .= dm.body(target.binding);
+            if sym.kind == squid_reuse_principal_interface::Kind.global && dbody && !dbody.runtime && !dbody.is_function {
+                var sub_defs = LocalDefs {};
+                let ret = straightLineReturnedDefs(dm, dbody.root, sub_defs);
+                if ret != 0 {
+                    if dm.unit == m.unit { return constV128Bytes(units, dm, definitions, sub_defs, ret, out, budget); }
+                    return constV128Bytes(units, dm, [], sub_defs, ret, out, budget);
+                }
+            }
+        }
+        return false;
+    }
+    if n.tag == squid_check_core::Tag.scalar {
+        if n.op == squid_check_core::Op.i8x16_splat {
+            let v, ok = constSmallInt(m, definitions, local_defs, n.a);
+            if !ok { return false; }
+            for i in 0..16 { out[i] = (v & 0xff) as u8; }
+            return true;
+        }
+        if n.op == squid_check_core::Op.i16x8_splat {
+            let v, ok = constSmallInt(m, definitions, local_defs, n.a);
+            if !ok { return false; }
+            let lo = (v & 0xff) as u8;
+            let hi = ((v >> 8) & 0xff) as u8;
+            for i in 0..8 {
+                out[i * 2] = lo;
+                out[i * 2 + 1] = hi;
+            }
+            return true;
+        }
+        return false;
+    }
+    if n.tag == squid_check_core::Tag.array_op {
+        let op = m.arrayOperation(id);
+        let ch = m.children(id);
+        if ch.len >= 2 {
+            let off, oko = constSmallInt(m, definitions, local_defs, ch[1]);
+            if oko && off == 0 {
+                let arr_id = originWithLocalDefs(m, definitions, local_defs, ch[0]);
+                if arr_id != 0 && m.node(arr_id).tag == squid_check_core::Tag.array {
+                    let elems = m.children(arr_id);
+                    if op == squid_backend_collection_ops::Op.simd_load_u8x16 && elems.len == 16 {
+                        for i in 0..16 {
+                            let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
+                            if !eok { return false; }
+                            out[i] = (ev & 0xff) as u8;
+                        }
+                        return true;
+                    }
+                    if op == squid_backend_collection_ops::Op.simd_load_u16x8 && elems.len == 8 {
+                        for i in 0..8 {
+                            let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
+                            if !eok { return false; }
+                            out[i * 2] = (ev & 0xff) as u8;
+                            out[i * 2 + 1] = ((ev >> 8) & 0xff) as u8;
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    if n.tag == squid_check_core::Tag.call {
+        let ci = m.call(id);
+        if ci.arguments.len == 1 {
+            let target = referenceTarget(units, m, ci.target);
+            if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+                let dm .= units[target.unit - 1];
+                let dbody .= dm.body(target.binding);
+                if dbody && dbody.is_function {
+                    let dp = dm.bodyParameters(dbody);
+                    let ret = straightLineReturned(dm, dbody.root);
+                    if dp.len == 1 && ret != 0 {
+                        let rn = dm.node(ret);
+                        if rn.tag == squid_check_core::Tag.scalar && local(dm, rn.a) == dp[0].binding {
+                            if rn.op == squid_check_core::Op.i8x16_splat {
+                                let v, ok = constSmallInt(m, definitions, local_defs, ci.arguments[0]);
+                                if ok {
+                                    for i in 0..16 { out[i] = (v & 0xff) as u8; }
+                                    return true;
+                                }
+                            } else if rn.op == squid_check_core::Op.i16x8_splat {
+                                let v, ok = constSmallInt(m, definitions, local_defs, ci.arguments[0]);
+                                if ok {
+                                    let lo = (v & 0xff) as u8;
+                                    let hi = ((v >> 8) & 0xff) as u8;
+                                    for i in 0..8 { out[i * 2] = lo; out[i * 2 + 1] = hi; }
+                                    return true;
+                                }
+                            }
+                        } else if rn.tag == squid_check_core::Tag.array_op {
+                            let rch = dm.children(ret);
+                            if rch.len >= 2 && local(dm, rch[0]) == dp[0].binding {
+                                let roff, roko = constSmallInt(dm, [], LocalDefs {}, rch[1]);
+                                if roko && roff == 0 {
+                                    let arr_id = originWithLocalDefs(m, definitions, local_defs, ci.arguments[0]);
+                                    if arr_id != 0 && m.node(arr_id).tag == squid_check_core::Tag.array {
+                                        let elems = m.children(arr_id);
+                                        let rop = dm.arrayOperation(ret);
+                                        if rop == squid_backend_collection_ops::Op.simd_load_u8x16 && elems.len == 16 {
+                                            for i in 0..16 {
+                                                let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
+                                                if !eok { return false; }
+                                                out[i] = (ev & 0xff) as u8;
+                                            }
+                                            return true;
+                                        }
+                                        if rop == squid_backend_collection_ops::Op.simd_load_u16x8 && elems.len == 8 {
+                                            for i in 0..8 {
+                                                let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
+                                                if !eok { return false; }
+                                                out[i * 2] = (ev & 0xff) as u8;
+                                                out[i * 2 + 1] = ((ev >> 8) & 0xff) as u8;
+                                            }
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+recursive fn simdU8x16ByteHi(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    local_defs: LocalDefs,
+    id: u32,
+    facts: const Fact[:],
+    v128_subs: V128ArgBounds,
+    out: u8[16]&,
+    budget: i64&,
+) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget--;
+    if constV128Bytes(units, m, definitions, local_defs, id, out, budget) { return true; }
+    let b = local(m, id);
+    if b != 0 {
+        for si in 0..v128_subs.len {
+            if v128_subs.items[si].binding == b {
+                for i in 0..16 { out[i] = v128_subs.items[si].hi[i]; }
+                return true;
+            }
+        }
+        var fi: i64 = facts.len;
+        var found_fact = false;
+        var acc: u8[16] = [255 as u8; 16];
+        while fi > 0 {
+            fi--;
+            let f = facts[fi];
+            if f.simd_u8_bound_binding == b && f.simd_u8_bound_const != 0 {
+                var cb: u8[16] = [255 as u8; 16];
+                if constV128Bytes(units, m, definitions, local_defs, f.simd_u8_bound_const, cb, budget) {
+                    if !found_fact {
+                        for i in 0..16 { acc[i] = cb[i]; }
+                        found_fact = true;
+                    } else {
+                        for i in 0..16 { if cb[i] < acc[i] { acc[i] = cb[i]; } }
+                    }
+                }
+            }
+        }
+        if found_fact {
+            for i in 0..16 { out[i] = acc[i]; }
+            return true;
+        }
+        let def = lookupDef(definitions, local_defs, b);
+        if def != 0 {
+            return simdU8x16ByteHi(units, m, definitions, local_defs, def, facts, v128_subs, out, budget);
+        }
+    }
+    return false;
+}
+
+recursive fn simdU16x8LaneHi(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    local_defs: LocalDefs,
+    id: u32,
+    facts: const Fact[:],
+    scalar_subs: ArgumentRanges,
+    v128_subs: V128ArgBounds,
+    out: u32[8]&,
+    budget: i64&,
+) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget--;
+    var bytes: u8[16] = [255 as u8; 16];
+    if constV128Bytes(units, m, definitions, local_defs, id, bytes, budget) {
+        for i in 0..8 {
+            out[i] = (bytes[i * 2] as u32) | ((bytes[i * 2 + 1] as u32) << 8);
+        }
+        return true;
+    }
+    let n = m.node(id);
+    if n.tag == squid_check_core::Tag.reference {
+        let b = local(m, id);
+        if b != 0 && m.binding(b).kind != squid_reuse_principal_interface::Kind.global {
+            if simdU8x16ByteHi(units, m, definitions, local_defs, id, facts, v128_subs, bytes, budget) {
+                for i in 0..8 {
+                    out[i] = (bytes[i * 2] as u32) | ((bytes[i * 2 + 1] as u32) << 8);
+                }
+                return true;
+            }
+            let def = lookupDef(definitions, local_defs, b);
+            if def != 0 {
+                return simdU16x8LaneHi(units, m, definitions, local_defs, def, facts, scalar_subs, v128_subs, out, budget);
+            }
+        }
+        return false;
+    }
+    var op = squid_check_core::Op.none;
+    var arg_a: u32 = 0;
+    var arg_b: u32 = 0;
+    if n.tag == squid_check_core::Tag.scalar {
+        op = n.op; arg_a = n.a; arg_b = n.b;
+    } else if n.tag == squid_check_core::Tag.call {
+        let ci = m.call(id);
+        let target = referenceTarget(units, m, ci.target);
+        if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+            let dm .= units[target.unit - 1];
+            let dbody .= dm.body(target.binding);
+            if dbody && dbody.is_function {
+                let dp = dm.bodyParameters(dbody);
+                let ret = straightLineReturned(dm, dbody.root);
+                if dp.len == ci.arguments.len && ret != 0 {
+                    let rn = dm.node(ret);
+                    if rn.tag == squid_check_core::Tag.reference && dp.len == 1 && local(dm, ret) == dp[0].binding {
+                        return simdU16x8LaneHi(units, m, definitions, local_defs, ci.arguments[0], facts, scalar_subs, v128_subs, out, budget);
+                    }
+                    if rn.tag == squid_check_core::Tag.scalar && dp.len == 2 {
+                        let pa = local(dm, rn.a);
+                        let pb = local(dm, rn.b);
+                        if pa == dp[0].binding && pb == dp[1].binding {
+                            op = rn.op; arg_a = ci.arguments[0]; arg_b = ci.arguments[1];
+                        } else if pa == dp[1].binding && pb == dp[0].binding {
+                            op = rn.op; arg_a = ci.arguments[1]; arg_b = ci.arguments[0];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if op == squid_check_core::Op.bit_and {
+        var cbytes: u8[16] = [255 as u8; 16];
+        var abytes: u8[16] = [255 as u8; 16];
+        if constV128Bytes(units, m, definitions, local_defs, arg_b, cbytes, budget) &&
+            simdU8x16ByteHi(units, m, definitions, local_defs, arg_a, facts, v128_subs, abytes, budget) {
+            for i in 0..8 {
+                let lo = min(abytes[i * 2] as u32, cbytes[i * 2] as u32);
+                let hi = min(abytes[i * 2 + 1] as u32, cbytes[i * 2 + 1] as u32);
+                out[i] = lo | (hi << 8);
+            }
+            return true;
+        }
+        if constV128Bytes(units, m, definitions, local_defs, arg_a, cbytes, budget) &&
+            simdU8x16ByteHi(units, m, definitions, local_defs, arg_b, facts, v128_subs, abytes, budget) {
+            for i in 0..8 {
+                let lo = min(abytes[i * 2] as u32, cbytes[i * 2] as u32);
+                let hi = min(abytes[i * 2 + 1] as u32, cbytes[i * 2 + 1] as u32);
+                out[i] = lo | (hi << 8);
+            }
+            return true;
+        }
+        var la: u32[8] = [65535; 8];
+        var lb: u32[8] = [65535; 8];
+        let oka = simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget);
+        let okb = simdU16x8LaneHi(units, m, definitions, local_defs, arg_b, facts, scalar_subs, v128_subs, lb, budget);
+        if oka && okb {
+            for i in 0..8 { out[i] = min(la[i], lb[i]); }
+            return true;
+        }
+        return false;
+    }
+    if op == squid_check_core::Op.i16x8_shr_u {
+        let rsh = numberRangeImpl(units, m, definitions, arg_b, facts, scalar_subs, budget);
+        if rsh.lo == rsh.hi {
+            let sh = (rsh.lo & 15) as u32;
+            var abytes: u8[16] = [255 as u8; 16];
+            if sh == 8 && simdU8x16ByteHi(units, m, definitions, local_defs, arg_a, facts, v128_subs, abytes, budget) {
+                for i in 0..8 { out[i] = abytes[i * 2 + 1] as u32; }
+                return true;
+            }
+            var la: u32[8] = [65535; 8];
+            if simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget) {
+                for i in 0..8 { out[i] = la[i] >> sh; }
+                return true;
+            }
+        }
+        return false;
+    }
+    if op == squid_check_core::Op.i16x8_mul {
+        var la: u32[8] = [65535; 8];
+        var lb: u32[8] = [65535; 8];
+        if simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget) &&
+            simdU16x8LaneHi(units, m, definitions, local_defs, arg_b, facts, scalar_subs, v128_subs, lb, budget) {
+            for i in 0..8 {
+                let prod: u64 = (la[i] as u64) * (lb[i] as u64);
+                if prod > 65535 { return false; }
+                out[i] = prod as u32;
+            }
+            return true;
+        }
+        return false;
+    }
+    if op == squid_check_core::Op.i16x8_add {
+        var la: u32[8] = [65535; 8];
+        var lb: u32[8] = [65535; 8];
+        if simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget) &&
+            simdU16x8LaneHi(units, m, definitions, local_defs, arg_b, facts, scalar_subs, v128_subs, lb, budget) {
+            for i in 0..8 {
+                let sum: u64 = (la[i] as u64) + (lb[i] as u64);
+                if sum > 65535 { return false; }
+                out[i] = sum as u32;
+            }
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+fn straightLineReturned(m: const Module&, id: u32) -> u32 {
+    var unused = LocalDefs {};
+    return straightLineReturnedDefs(m, id, unused);
+}
+
 recursive fn simdU32x4LaneHiImpl(
     units: const Module[:],
     m: const Module&,
     definitions: const u32[:],
+    local_defs: LocalDefs,
     id: u32,
     facts: const Fact[:],
     scalar_subs: ArgumentRanges,
     vec_subs: U32x4ArgRanges,
+    v128_subs: V128ArgBounds,
     budget: i64&,
 ) -> u64 {
     if id == 0 || budget <= 0 { return 0xffffffff; }
@@ -631,8 +1091,9 @@ recursive fn simdU32x4LaneHiImpl(
             for si in 0..vec_subs.len {
                 if vec_subs.items[si].binding == binding { return vec_subs.items[si].hi; }
             }
-            if (binding as i64) < definitions.len && definitions[binding] != 0 {
-                return simdU32x4LaneHiImpl(units, m, definitions, definitions[binding], facts, scalar_subs, vec_subs, budget);
+            let def = lookupDef(definitions, local_defs, binding);
+            if def != 0 {
+                return simdU32x4LaneHiImpl(units, m, definitions, local_defs, def, facts, scalar_subs, vec_subs, v128_subs, budget);
             }
             return 0xffffffff;
         }
@@ -642,12 +1103,13 @@ recursive fn simdU32x4LaneHiImpl(
             let symbol = defining.binding(target.binding);
             let body .= defining.body(target.binding);
             if symbol.kind == squid_reuse_principal_interface::Kind.global && body && !body.runtime && !body.is_function {
-                let ret = straightLineReturned(defining, body.root);
+                var sub_defs = LocalDefs {};
+                let ret = straightLineReturnedDefs(defining, body.root, sub_defs);
                 if ret != 0 {
                     if defining.unit == m.unit {
-                        return simdU32x4LaneHiImpl(units, defining, definitions, ret, [], ArgumentRanges {}, U32x4ArgRanges {}, budget);
+                        return simdU32x4LaneHiImpl(units, defining, definitions, sub_defs, ret, [], ArgumentRanges {}, U32x4ArgRanges {}, V128ArgBounds {}, budget);
                     }
-                    return simdU32x4LaneHiImpl(units, defining, [], ret, [], ArgumentRanges {}, U32x4ArgRanges {}, budget);
+                    return simdU32x4LaneHiImpl(units, defining, [], sub_defs, ret, [], ArgumentRanges {}, U32x4ArgRanges {}, V128ArgBounds {}, budget);
                 }
             }
         }
@@ -665,24 +1127,24 @@ recursive fn simdU32x4LaneHiImpl(
     if n.tag == squid_check_core::Tag.scalar {
         match n.op {
             bit_and, min => {
-                let ha = simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
-                let hb = simdU32x4LaneHiImpl(units, m, definitions, n.b, facts, scalar_subs, vec_subs, budget);
+                let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
+                let hb = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.b, facts, scalar_subs, vec_subs, v128_subs, budget);
                 return min(ha, hb);
             },
             max => {
-                let ha = simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
-                let hb = simdU32x4LaneHiImpl(units, m, definitions, n.b, facts, scalar_subs, vec_subs, budget);
+                let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
+                let hb = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.b, facts, scalar_subs, vec_subs, v128_subs, budget);
                 return max(ha, hb);
             },
             add => {
-                let ha = simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
-                let hb = simdU32x4LaneHiImpl(units, m, definitions, n.b, facts, scalar_subs, vec_subs, budget);
+                let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
+                let hb = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.b, facts, scalar_subs, vec_subs, v128_subs, budget);
                 if ha <= (0xffffffff as u64) - hb { return ha + hb; }
                 return 0xffffffff;
             },
             mul => {
-                let ha = simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
-                let hb = simdU32x4LaneHiImpl(units, m, definitions, n.b, facts, scalar_subs, vec_subs, budget);
+                let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
+                let hb = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.b, facts, scalar_subs, vec_subs, v128_subs, budget);
                 if hb == 0 { return 0; }
                 if ha <= (0xffffffff as u64) / hb { return ha * hb; }
                 return 0xffffffff;
@@ -691,17 +1153,58 @@ recursive fn simdU32x4LaneHiImpl(
                 let r_sh = numberRangeImpl(units, m, definitions, n.b, facts, scalar_subs, budget);
                 if r_sh.lo == r_sh.hi {
                     let sh = (r_sh.lo & 31) as u32;
-                    let ha = simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
+                    let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
                     return ha >> sh;
                 }
                 return 0xffffffff;
             },
-            i32x4_extadd_pairwise_i16x8_u => { return 131070; },
+            i32x4_extadd_pairwise_i16x8_u => {
+                var la: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, n.a, facts, scalar_subs, v128_subs, la, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let s = (la[k * 2] as u64) + (la[k * 2 + 1] as u64);
+                        if s > mx { mx = s; }
+                    }
+                    return mx;
+                }
+                return 131070;
+            },
+            i32x4_dot_i16x8_s => {
+                var la: u32[8] = [65535; 8];
+                var lb: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, n.a, facts, scalar_subs, v128_subs, la, budget) &&
+                    simdU16x8LaneHi(units, m, definitions, local_defs, n.b, facts, scalar_subs, v128_subs, lb, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let a0 = la[k * 2]; let a1 = la[k * 2 + 1];
+                        let b0 = lb[k * 2]; let b1 = lb[k * 2 + 1];
+                        if a0 > 32767 || a1 > 32767 || b0 > 32767 || b1 > 32767 { return 0xffffffff; }
+                        let s: u64 = (a0 as u64) * (b0 as u64) + (a1 as u64) * (b1 as u64);
+                        if s > 0x7fffffff { return 0xffffffff; }
+                        if s > mx { mx = s; }
+                    }
+                    return mx;
+                }
+                return 0xffffffff;
+            },
+            v128_bitcast => {
+                var la: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, n.a, facts, scalar_subs, v128_subs, la, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let v: u64 = (la[k * 2] as u64) | ((la[k * 2 + 1] as u64) << 16);
+                        if v > mx { mx = v; }
+                    }
+                    return mx;
+                }
+                return 0xffffffff;
+            },
             swizzle => {
-                return simdU32x4LaneHiImpl(units, m, definitions, n.b, facts, scalar_subs, vec_subs, budget);
+                return simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.b, facts, scalar_subs, vec_subs, v128_subs, budget);
             },
             broadcast => {
-                return simdU32x4LaneHiImpl(units, m, definitions, n.a, facts, scalar_subs, vec_subs, budget);
+                return simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
             },
             _ => { return 0xffffffff; },
         }
@@ -726,31 +1229,84 @@ recursive fn simdU32x4LaneHiImpl(
         if !body || !body.is_function { return 0xffffffff; }
         let params = defining.bodyParameters(body);
         if params.len != cargc { return 0xffffffff; }
-        let ret = straightLineReturned(defining, body.root);
+        var sub_defs = LocalDefs {};
+        let ret = straightLineReturnedDefs(defining, body.root, sub_defs);
         if ret == 0 { return 0xffffffff; }
+        // Fast-path direct 1-op scalar wrappers (`i32_dot_i16`, `u16x8_as_u32x4`, `u32_extadd_pairwise_u16`)
+        // whose inputs are `U16x8`/`I16x8` pairs in the caller's scope.
+        let rn = defining.node(ret);
+        if rn.tag == squid_check_core::Tag.scalar {
+            if rn.op == squid_check_core::Op.v128_bitcast && cargc == 1 && local(defining, rn.a) == params[0].binding {
+                var la: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, cargs[0], facts, scalar_subs, v128_subs, la, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let v: u64 = (la[k * 2] as u64) | ((la[k * 2 + 1] as u64) << 16);
+                        if v > mx { mx = v; }
+                    }
+                    return mx;
+                }
+            } else if rn.op == squid_check_core::Op.i32x4_extadd_pairwise_i16x8_u && cargc == 1 && local(defining, rn.a) == params[0].binding {
+                var la: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, cargs[0], facts, scalar_subs, v128_subs, la, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let s = (la[k * 2] as u64) + (la[k * 2 + 1] as u64);
+                        if s > mx { mx = s; }
+                    }
+                    return mx;
+                }
+                return 131070;
+            } else if rn.op == squid_check_core::Op.i32x4_dot_i16x8_s && cargc == 2 &&
+                local(defining, rn.a) == params[0].binding && local(defining, rn.b) == params[1].binding {
+                var la: u32[8] = [65535; 8];
+                var lb: u32[8] = [65535; 8];
+                if simdU16x8LaneHi(units, m, definitions, local_defs, cargs[0], facts, scalar_subs, v128_subs, la, budget) &&
+                    simdU16x8LaneHi(units, m, definitions, local_defs, cargs[1], facts, scalar_subs, v128_subs, lb, budget) {
+                    var mx: u64 = 0;
+                    for k in 0..4 {
+                        let a0 = la[k * 2]; let a1 = la[k * 2 + 1];
+                        let b0 = lb[k * 2]; let b1 = lb[k * 2 + 1];
+                        if a0 > 32767 || a1 > 32767 || b0 > 32767 || b1 > 32767 { return 0xffffffff; }
+                        let s: u64 = (a0 as u64) * (b0 as u64) + (a1 as u64) * (b1 as u64);
+                        if s > 0x7fffffff { return 0xffffffff; }
+                        if s > mx { mx = s; }
+                    }
+                    return mx;
+                }
+                return 0xffffffff;
+            }
+        }
         var next_scalar = ArgumentRanges {};
         var next_vec = U32x4ArgRanges {};
+        var next_v128 = V128ArgBounds {};
         for p, pi in params {
             if isUnsignedTypeIn(defining.types, p.ty) && isUnsignedTypeIn(m.types, m.typeOf(cargs[pi])) && next_scalar.len < 4 {
                 let rv = numberRangeImpl(units, m, definitions, cargs[pi], facts, scalar_subs, budget);
                 next_scalar.items[next_scalar.len] = ArgumentRange {p.binding, rv};
                 next_scalar.len++;
             } else if isU32x4Type(defining.types, p.ty) && isU32x4Type(m.types, m.typeOf(cargs[pi])) && next_vec.len < 4 {
-                let vh = simdU32x4LaneHiImpl(units, m, definitions, cargs[pi], facts, scalar_subs, vec_subs, budget);
+                let vh = simdU32x4LaneHiImpl(units, m, definitions, local_defs, cargs[pi], facts, scalar_subs, vec_subs, v128_subs, budget);
                 next_vec.items[next_vec.len] = U32x4ArgRange {p.binding, vh};
                 next_vec.len++;
+            } else if isV128PairType(defining.types, p.ty) && isV128PairType(m.types, m.typeOf(cargs[pi])) && next_v128.len < 4 {
+                var bh: u8[16] = [255 as u8; 16];
+                if simdU8x16ByteHi(units, m, definitions, local_defs, cargs[pi], facts, v128_subs, bh, budget) {
+                    next_v128.items[next_v128.len] = V128ByteBound {p.binding, bh};
+                    next_v128.len++;
+                }
             }
         }
         if defining.unit == m.unit {
-            return simdU32x4LaneHiImpl(units, defining, definitions, ret, [], next_scalar, next_vec, budget);
+            return simdU32x4LaneHiImpl(units, defining, definitions, sub_defs, ret, [], next_scalar, next_vec, next_v128, budget);
         }
-        return simdU32x4LaneHiImpl(units, defining, [], ret, [], next_scalar, next_vec, budget);
+        return simdU32x4LaneHiImpl(units, defining, [], sub_defs, ret, [], next_scalar, next_vec, next_v128, budget);
     }
     return 0xffffffff;
 }
 
 fn simdU32x4LaneHi(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], budget: i64&) -> u64 {
-    return simdU32x4LaneHiImpl(units, m, definitions, id, facts, ArgumentRanges {}, U32x4ArgRanges {}, budget);
+    return simdU32x4LaneHiImpl(units, m, definitions, LocalDefs {}, id, facts, ArgumentRanges {}, U32x4ArgRanges {}, V128ArgBounds {}, budget);
 }
 
 fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], substitutions: const ArgumentRange[:], budget: i64&) -> Interval {
@@ -860,7 +1416,9 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             op == squid_backend_collection_ops::Op.simd_store_u8x16 ||
             op == squid_backend_collection_ops::Op.simd_store_u16x8 ||
             op == squid_backend_collection_ops::Op.simd_store_u64x2 ||
-            op == squid_backend_collection_ops::Op.simd_store_f64x2 {
+            op == squid_backend_collection_ops::Op.simd_store_f64x2 ||
+            op == squid_backend_collection_ops::Op.store_u32_le ||
+            op == squid_backend_collection_ops::Op.store_u64_le {
             return lengthRange(units, m, definitions, args[0], facts, budget);
         }
         if op == squid_backend_collection_ops::Op.concat && args.len >= 2 {

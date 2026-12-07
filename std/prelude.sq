@@ -44,6 +44,15 @@ pub func ge left -> right => @type.call "ge" left right
 pub type Maybe a is data = $Just a | $Nothing
 pub type Result [value, error] is data = $Ok value | $Err error
 pub type Iteration [state, result] is data = $Continue state | $Done result
+pub type Step acc is data = $Step { more: Bool, value: acc }
+
+@[inline]
+pub func continue_with (value: own acc): Step acc =>
+  return $Step { more: true, value }
+
+@[inline]
+pub func stop_with (value: own acc): Step acc =>
+  return $Step { more: false, value }
 pub type Type witness is data = $Type witness | $NamedType
 // Composable effect handler layers and handled computations.
 pub type Layer [inner, outer] is data = $Layer { inner: inner, outer: outer }
@@ -506,6 +515,24 @@ pub func Array.pop (values: own #[a]): (#[a], a) =>
 pub func Array.copy (values: #[a]): #[a] => @copy values
 @[inline]
 pub func Array.as_view (values: #[a]): &[a] => @storage.full_view values
+@[inline]
+pub func Array.load_u8x16 (values: #[U8]) -> (index: U32): (U64, U64) => @simd.load_u8x16 values index
+@[inline]
+pub func View.load_u8x16 (values: &[U8]) -> (index: U32): (U64, U64) => @simd.load_u8x16 values index
+@[inline]
+pub func Array.store_u8x16 (values: own #[U8]) -> (index: U32) -> (lanes: (U64, U64)): #[U8] => @simd.store_u8x16 values index lanes
+@[inline]
+pub func Array.load_u32_le (values: #[U8]) -> (index: U32): U32 => @bytes.load_u32_le values index
+@[inline]
+pub func View.load_u32_le (values: &[U8]) -> (index: U32): U32 => @bytes.load_u32_le values index
+@[inline]
+pub func Array.store_u32_le (values: own #[U8]) -> (index: U32) -> (value: U32): #[U8] => @bytes.store_u32_le values index value
+@[inline]
+pub func Array.load_u64_le (values: #[U8]) -> (index: U32): U64 => @bytes.load_u64_le values index
+@[inline]
+pub func View.load_u64_le (values: &[U8]) -> (index: U32): U64 => @bytes.load_u64_le values index
+@[inline]
+pub func Array.store_u64_le (values: own #[U8]) -> (index: U32) -> (value: U64): #[U8] => @bytes.store_u64_le values index value
 pub func Array.swap (values: own #[a]) -> (i: U32) -> (j: U32): #[a] =>
   if i >= values.length or j >= values.length:
     @panic "Array.swap index out of bounds"
@@ -577,6 +604,18 @@ pub func SizedArray.concat (left: #[m; a]) -> (right: #[n; a]): #[m + n; a] =>
   return @storage.concat left right
 pub func SizedArray.first (values: #[n + 1; a]): a => values[0]
 pub func SizedArray.last (values: #[n + 1; a]): a => values[values.length - 1]
+@[inline]
+pub func SizedArray.load_u8x16 (values: #[n; U8]) -> (index: U32): (U64, U64) => @simd.load_u8x16 values index
+@[inline]
+pub func SizedArray.store_u8x16 (values: own #[n; U8]) -> (index: U32) -> (lanes: (U64, U64)): #[n; U8] => @simd.store_u8x16 values index lanes
+@[inline]
+pub func SizedArray.load_u32_le (values: #[n; U8]) -> (index: U32): U32 => @bytes.load_u32_le values index
+@[inline]
+pub func SizedArray.store_u32_le (values: own #[n; U8]) -> (index: U32) -> (value: U32): #[n; U8] => @bytes.store_u32_le values index value
+@[inline]
+pub func SizedArray.load_u64_le (values: #[n; U8]) -> (index: U32): U64 => @bytes.load_u64_le values index
+@[inline]
+pub func SizedArray.store_u64_le (values: own #[n; U8]) -> (index: U32) -> (value: U64): #[n; U8] => @bytes.store_u64_le values index value
 pub func MinArray.first (values: #[1..; a]): a => values[0]
 pub func MinArray.last (values: #[1..; a]): a => values[values.length - 1]
 pub func MinArray.copy (values: #[1..; a]): #[1..; a] => @copy values
@@ -708,6 +747,10 @@ pub const U8.bit_or = @u8.bit_or
 pub const U8.bit_xor = @u8.bit_xor
 pub const U8.bit_not = @u8.bit_not
 @[inline]
+pub func U8.trailing_zeros (value: U8): U32 => @u32.trailing_zeros (@u32.bit_or (@u8.to_u32 value) 0x100u32)
+@[inline]
+pub func U8.leading_zeros (value: U8): U32 => @u32.sub (@u32.leading_zeros (@u8.to_u32 value)) 24u32
+@[inline]
 pub func U8.count_ones (value: U8): U32 => @u32.popcnt (@u8.to_u32 value)
 pub const U8.shl = @u8.shl
 pub const U8.shr = @u8.shr
@@ -739,6 +782,12 @@ pub const I8.bit_and = @i8.bit_and
 pub const I8.bit_or = @i8.bit_or
 pub const I8.bit_xor = @i8.bit_xor
 pub const I8.bit_not = @i8.bit_not
+@[inline]
+pub func I8.trailing_zeros (value: I8): U32 => @u32.trailing_zeros (@u32.bit_or (@u8.to_u32 (@i8.to_u8 value)) 0x100u32)
+@[inline]
+pub func I8.leading_zeros (value: I8): U32 => @u32.sub (@u32.leading_zeros (@u8.to_u32 (@i8.to_u8 value))) 24u32
+@[inline]
+pub func I8.count_ones (value: I8): U32 => @u32.popcnt (@u8.to_u32 (@i8.to_u8 value))
 pub const I8.shl = @i8.shl
 pub const I8.shr = @i8.shr
 pub const I8.neg = @i8.neg
@@ -770,6 +819,12 @@ pub const U16.bit_and = @u16.bit_and
 pub const U16.bit_or = @u16.bit_or
 pub const U16.bit_xor = @u16.bit_xor
 pub const U16.bit_not = @u16.bit_not
+@[inline]
+pub func U16.trailing_zeros (value: U16): U32 => @u32.trailing_zeros (@u32.bit_or (@u16.to_u32 value) 0x10000u32)
+@[inline]
+pub func U16.leading_zeros (value: U16): U32 => @u32.sub (@u32.leading_zeros (@u16.to_u32 value)) 16u32
+@[inline]
+pub func U16.count_ones (value: U16): U32 => @u32.popcnt (@u16.to_u32 value)
 pub const U16.shl = @u16.shl
 pub const U16.shr = @u16.shr
 pub const U16.abs = @u16.abs
@@ -800,6 +855,12 @@ pub const I16.bit_and = @i16.bit_and
 pub const I16.bit_or = @i16.bit_or
 pub const I16.bit_xor = @i16.bit_xor
 pub const I16.bit_not = @i16.bit_not
+@[inline]
+pub func I16.trailing_zeros (value: I16): U32 => @u32.trailing_zeros (@u32.bit_or (@u16.to_u32 (@i16.to_u16 value)) 0x10000u32)
+@[inline]
+pub func I16.leading_zeros (value: I16): U32 => @u32.sub (@u32.leading_zeros (@u16.to_u32 (@i16.to_u16 value))) 16u32
+@[inline]
+pub func I16.count_ones (value: I16): U32 => @u32.popcnt (@u16.to_u32 (@i16.to_u16 value))
 pub const I16.shl = @i16.shl
 pub const I16.shr = @i16.shr
 pub const I16.neg = @i16.neg
@@ -840,6 +901,12 @@ pub const I32.bit_and = @i32.bit_and
 pub const I32.bit_or = @i32.bit_or
 pub const I32.bit_xor = @i32.bit_xor
 pub const I32.bit_not = @i32.bit_not
+@[inline]
+pub func I32.trailing_zeros (value: I32): U32 => @u32.trailing_zeros (@i32.to_u32 value)
+@[inline]
+pub func I32.leading_zeros (value: I32): U32 => @u32.leading_zeros (@i32.to_u32 value)
+@[inline]
+pub func I32.count_ones (value: I32): U32 => @u32.popcnt (@i32.to_u32 value)
 pub const I32.shl = @i32.shl
 pub const I32.shr = @i32.shr
 pub const I32.neg = @i32.neg
@@ -918,6 +985,12 @@ pub const I64.bit_and = @i64.bit_and
 pub const I64.bit_or = @i64.bit_or
 pub const I64.bit_xor = @i64.bit_xor
 pub const I64.bit_not = @i64.bit_not
+@[inline]
+pub func I64.trailing_zeros (value: I64): U32 => @u64.trailing_zeros (@i64.to_u64 value)
+@[inline]
+pub func I64.leading_zeros (value: I64): U32 => @u64.leading_zeros (@i64.to_u64 value)
+@[inline]
+pub func I64.count_ones (value: I64): U32 => @u64.popcnt (@i64.to_u64 value)
 pub const I64.shl = @i64.shl
 pub const I64.shr = @i64.shr
 pub const I64.neg = @i64.neg

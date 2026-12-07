@@ -1,0 +1,9 @@
+// rejects: own_argument
+func bad (): U32 =>
+  let shared = #[1u32, 2u32]
+  let rows: #[#[U32]] = #[]
+  rows := self.push shared
+  rows[0] := self.push 99u32
+  return shared.length
+
+io main (): U32 => bad ()

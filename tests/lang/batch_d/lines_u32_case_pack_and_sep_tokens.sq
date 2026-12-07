@@ -1,0 +1,401 @@
+// Comprehensive regression suite for:
+// 1. tryEmitLinesParseU32SimdLoop (`for line in lines input:` + `parse_u32_view line`)
+// 2. Generalized 64-bit bitmask + i64.popcnt constant-result `case` lookup (span <= 64, U64/U32/I32/U8)
+// 3. tryEmitU8CasePackU64Loop (`for i in 0..len: word := self | (lut(buf[i]) << (i << 3).to_u64)`)
+// 4. Upgraded tryEmitU8PopcntAndLoop (2x 32B unroll + 16B + 8B + 4B + 0..3B tail)
+// 5. std/bytes `u64_sep_tokens`, fast `parse_u32_view`, and `U32.ones` / `U64.ones`
+
+import { lines, parse_u32_view, u64_sep_tokens } from "std/bytes"
+import * as test from "std/test"
+
+// --- 1. Fused lines + parse_u32_view helpers ---
+
+func sum_lines_if_let (input: &[U8]): (U32, U32) =>
+  let sum = 0u32
+  let cnt = 0u32
+  for line in lines input:
+    if let $Just v = parse_u32_view line:
+      sum := self + v
+      cnt := self + 1
+  return (sum, cnt)
+
+func sum_lines_pattern_bind (input: &[U8]): (U32, U32) =>
+  let sum = 0u32
+  let cnt = 0u32
+  for line in lines input:
+    let $Just v = parse_u32_view line else:
+      continue
+    sum := self + v
+    cnt := self + 1
+  return (sum, cnt)
+
+func hist_lines_lt1000 (input: &[U8]): U32 =>
+  let counts: #[1024; U16] = Array.create 1024 0u16
+  for line in lines input:
+    if let $Just id = parse_u32_view line:
+      if id < 1000:
+        counts[id] := self + 1u16
+  let weighted = 0u32
+  for i in 0..1000:
+    weighted := self + i * counts[i].to_u32
+  return weighted
+
+// Guard `v < 500` MUST NOT be peeled because 3-digit values reach 999!
+func sum_lines_lt500 (input: &[U8]): U32 =>
+  let sum = 0u32
+  for line in lines input:
+    if let $Just v = parse_u32_view line:
+      if v < 500:
+        sum := self + v
+  return sum
+
+// --- 2. 64-bit constant-case LUT helpers ---
+
+func color_mask_u64 (c: U8): U64 =>
+  case c of
+    'b' => 1u64
+    'g' => 2u64
+    'o' => 4u64
+    'r' => 8u64
+    'v' => 16u64
+    'y' => 32u64
+    '?' => 255u64
+    _ => 0u64
+
+func color_mask_u64_ref (c: U8): U64 =>
+  if c == 'b': return 1u64
+  if c == 'g': return 2u64
+  if c == 'o': return 4u64
+  if c == 'r': return 8u64
+  if c == 'v': return 16u64
+  if c == 'y': return 32u64
+  if c == '?': return 255u64
+  return 0u64
+
+func color_mask_u8 (c: U8): U8 =>
+  case c of
+    'b' => 1u8
+    'g' => 2u8
+    'o' => 4u8
+    'r' => 8u8
+    'v' => 16u8
+    'y' => 32u8
+    '?' => 255u8
+    _ => 0u8
+
+func sparse_u64_nonzero_default (x: I32): U64 =>
+  case x of
+    -5i32 => 10u64
+    0i32 => 20u64
+    17i32 => 128u64
+    40i32 => 200u64
+    58i32 => 255u64
+    _ => 0x1234_5678_9abc_def0u64
+
+func sparse_u64_ref (x: I32): U64 =>
+  if x == -5i32: return 10u64
+  if x == 0i32: return 20u64
+  if x == 17i32: return 128u64
+  if x == 40i32: return 200u64
+  if x == 58i32: return 255u64
+  return 0x1234_5678_9abc_def0u64
+
+// 12 active cases with 4-bit values across span 60 (<= 64).
+func hex_class_4bit (c: U8): U32 =>
+  case c of
+    '0' => 1u32
+    '1' => 2u32
+    '2' => 3u32
+    '5' => 4u32
+    '9' => 5u32
+    'A' => 6u32
+    'C' => 7u32
+    'F' => 8u32
+    'a' => 9u32
+    'b' => 10u32
+    'd' => 11u32
+    'f' => 15u32
+    _ => 99u32
+
+// --- 3. tryEmitU8CasePackU64Loop helpers ---
+
+func pack_line_shift3 (line: &[U8]) -> (init: U64): U64 =>
+  let word = init
+  let len = line.length
+  for i in 0..len:
+    word := self | (color_mask_u64 line[i] << (i << 3).to_u64)
+  return word
+
+func pack_line_mul8_u8 (line: &[U8]): U64 =>
+  let word = 0u64
+  let len = line.length
+  for i in 0..len:
+    let c = line[i]
+    word := self | ((color_mask_u8 c).to_u64 << (i * 8).to_u64)
+  return word
+
+func pack_arr_offset (buf: #[U8]) -> (off: U32) -> (len: U32): U64 =>
+  let word = 0u64
+  if off <= buf.length and len <= buf.length - off:
+    for i in 0..len:
+      word := self | (color_mask_u64 buf[off + i] << (i << 3).to_u64)
+  return word
+
+func pack_line_ref (line: &[U8]) -> (init: U64): U64 =>
+  let word = init
+  for i in 0..line.length:
+    let sh = (i << 3).to_u64
+    word := self | (color_mask_u64_ref line[i] << sh)
+  return word
+
+// --- 4. Upgraded tryEmitU8PopcntAndLoop helpers ---
+
+func popcnt3_u64 (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]) -> (mask: U8) -> (off_a: U32) -> (off_b: U32) -> (off_c: U32) -> (n: U32): U64 =>
+  let total = 0u64
+  if off_a <= a.length and n <= a.length - off_a and off_b <= b.length and n <= b.length - off_b and off_c <= c.length and n <= c.length - off_c:
+    for i in 0..n:
+      total := self + (a[off_a + i] & mask & b[off_b + i] & c[off_c + i]).count_ones.to_u64
+  return total
+
+func popcnt2_u32_xor_not (a: &[U8]) -> (b: &[U8]) -> (n: U32): U32 =>
+  let total = 0u32
+  if n <= a.length and n <= b.length:
+    for i in 0..n:
+      total := self + ((a[i] ^ b[i]).bit_not & 0x55u8).count_ones
+  return total
+
+func popcnt3_ref (a: &[U8]) -> (b: &[U8]) -> (c: &[U8]) -> (mask: U8) -> (off_a: U32) -> (off_b: U32) -> (off_c: U32) -> (n: U32): U64 =>
+  let total = 0u64
+  if off_a <= a.length and n <= a.length - off_a and off_b <= b.length and n <= b.length - off_b and off_c <= c.length and n <= c.length - off_c:
+    let i = 0u32
+    while i < n:
+      let v = a[off_a + i] & mask & b[off_b + i] & c[off_c + i]
+      let bits = 0u64
+      for bit in 0..8:
+        if ((v.to_u32 >> bit) & 1) != 0: bits := self + 1u64
+      total := self + bits
+      i := self + 1
+  return total
+
+// --- Tests ---
+
+@[test.suite]
+test "lines + parse_u32_view SIMD fast path and transitions":
+  // Exact 32 B (8x 3-digit LF)
+  let s32 = b"000\n001\n123\n456\n789\n999\n050\n321\n"
+  let (sum32, cnt32) = sum_lines_if_let &s32[0..s32.length]
+  use test.eq "32B sum" 2739u32 sum32
+  use test.eq "32B cnt" 8u32 cnt32
+  let (sum32b, cnt32b) = sum_lines_pattern_bind &s32[0..s32.length]
+  use test.eq "32B pat sum" 2739u32 sum32b
+  use test.eq "32B pat cnt" 8u32 cnt32b
+  use test.eq "32B hist" 2739u32 (hist_lines_lt1000 &s32[0..s32.length])
+  // Guard `v < 500` must NOT be peeled (keeps 0+1+123+456+50+321 = 951, drops 789 & 999)
+  use test.eq "32B lt500" 951u32 (sum_lines_lt500 &s32[0..s32.length])
+
+  // 72 B = 2x32B SIMD chunks + 8B tail, plus mid-stream transition to 1/2/4/10-digit, CRLF, invalid, overflow
+  let mix = b"100\n200\n300\n400\n500\n600\n700\n800\n900\n005\n050\n999\n111\n222\n333\n444\n7\n42\r\n\nbad\n1000\n4294967296\n000000000042\n99"
+  let expected_sum = 100u32 + 200 + 300 + 400 + 500 + 600 + 700 + 800 + 900 + 5 + 50 + 999 + 111 + 222 + 333 + 444 + 7 + 42 + 1000 + 42 + 99
+  let (msum, mcnt) = sum_lines_if_let &mix[0..mix.length]
+  use test.eq "mix sum" expected_sum msum
+  use test.eq "mix cnt" 21u32 mcnt
+  let (msumb, mcntb) = sum_lines_pattern_bind &mix[0..mix.length]
+  use test.eq "mix pat sum" expected_sum msumb
+  use test.eq "mix pat cnt" 21u32 mcntb
+  // Hist skips >= 1000 (`1000`), keeps all < 1000
+  use test.eq "mix hist" (expected_sum - 1000) (hist_lines_lt1000 &mix[0..mix.length])
+  // lt500 keeps 100+200+300+400+5+50+111+222+333+444+7+42+42+99 = 2355
+  use test.eq "mix lt500" 2355u32 (sum_lines_lt500 &mix[0..mix.length])
+
+  // CRLF-only >= 32B must fall back cleanly to scalar Lines.next
+  let crlf = b"101\r\n202\r\n303\r\n404\r\n505\r\n606\r\n707\r\n808\r\n"
+  let (csum, ccnt) = sum_lines_if_let &crlf[0..crlf.length]
+  use test.eq "crlf sum" 3636u32 csum
+  use test.eq "crlf cnt" 8u32 ccnt
+
+  // Short (< 32 B) & empty & max U32
+  let empty = b""
+  let (esum, ecnt) = sum_lines_if_let &empty[0..empty.length]
+  use test.eq "empty sum" 0u32 esum
+  use test.eq "empty cnt" 0u32 ecnt
+  let maxs = b"4294967295\n0\n"
+  let (xsum, xcnt) = sum_lines_if_let &maxs[0..maxs.length]
+  use test.eq "max u32 sum" 4294967295u32 xsum
+  use test.eq "max u32 cnt" 2u32 xcnt
+
+@[test.suite]
+test "64-bit constant-case bitmask + i64.popcnt lookup":
+  // Exhaustive check over all 256 U8 values
+  for c in 0..256:
+    let b = c.to_u8
+    use test.eq "color_mask_u64" (color_mask_u64_ref b) (color_mask_u64 b)
+    use test.eq "color_mask_u8" (color_mask_u64_ref b).to_u8 (color_mask_u8 b)
+  // Signed I32 scrutinee with negative min_key and 64-bit non-zero default
+  let x = -15i32
+  while x <= 75i32:
+    use test.eq "sparse_u64" (sparse_u64_ref x) (sparse_u64_nonzero_default x)
+    x := self + 1i32
+  // 4-bit 12-case switch across span 60
+  use test.eq "hex 0" 1u32 (hex_class_4bit '0')
+  use test.eq "hex 9" 5u32 (hex_class_4bit '9')
+  use test.eq "hex A" 6u32 (hex_class_4bit 'A')
+  use test.eq "hex f" 15u32 (hex_class_4bit 'f')
+  use test.eq "hex non-key" 99u32 (hex_class_4bit 'G')
+  use test.eq "hex below" 99u32 (hex_class_4bit 0u8)
+  use test.eq "hex above" 99u32 (hex_class_4bit 255u8)
+
+@[test.suite]
+test "U8CasePackU64 SIMD packing across lengths 0..10 and views":
+  let sample = b"?roygbv?!z0123"
+  for len in 0..9:
+    let v = &sample[0..len]
+    use test.eq "shift3" (pack_line_ref v 0u64) (pack_line_shift3 v 0u64)
+    use test.eq "shift3 init" (pack_line_ref v 0xaa00_0000_0000_0000u64) (pack_line_shift3 v 0xaa00_0000_0000_0000u64)
+    use test.eq "mul8_u8" (pack_line_ref v 0u64) (pack_line_mul8_u8 v)
+  // Offset slice inside #[U8]
+  for off in 0..6:
+    for len in 0..9:
+      if off + len <= sample.length:
+        let sv = &sample[0..sample.length]
+        use test.eq "arr off" (pack_line_ref (sv.slice_clamped off (off + len)) 0u64) (pack_arr_offset sample off len)
+  // Through `lines` cursor (matches Day 4 Part 1 structure)
+  let multi = b"\n?\n?r\n?ro\n?roy\n?royg\n?roygb\n?roygbv\n?roygbv?\n?roygbv?x\n"
+  let acc_simd = 0u64
+  let acc_ref = 0u64
+  for line in lines &multi[0..multi.length]:
+    if line.length <= 8:
+      acc_simd := self ^ (pack_line_shift3 line 0u64)
+      acc_ref := self ^ (pack_line_ref line 0u64)
+  use test.eq "lines pack xor" acc_ref acc_simd
+
+@[test.suite]
+test "U8 popcnt 32B/16B/8B/4B/tail boundaries":
+  let a: #[U8] = Array.with_capacity 96
+  let b: #[U8] = Array.with_capacity 96
+  let c: #[U8] = Array.with_capacity 96
+  let z: #[U8] = Array.with_capacity 96
+  for i in 0..96:
+    a := self.push ((i * 37 + 13) & 255).to_u8
+    b := self.push ((i * 73 + 5) & 255).to_u8
+    c := self.push ((i * 19 + 111) & 255).to_u8
+    z := self.push 0u8
+
+  let av = &a[0..a.length]
+  let bv = &b[0..b.length]
+  let cv = &c[0..c.length]
+  let lens = #[0u32, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 23, 24, 31, 32, 33, 47, 48, 49, 63, 64, 65, 77]
+  for len in lens:
+    let zv = &z[0..z.length]
+    use test.eq "dense 0" (popcnt3_ref av bv cv 0xffu8 0 0 0 len) (popcnt3_u64 av bv cv 0xffu8 0 0 0 len)
+    use test.eq "dense off" (popcnt3_ref av bv cv 0x3cu8 3 5 7 len) (popcnt3_u64 av bv cv 0x3cu8 3 5 7 len)
+    use test.eq "all zero" 0u64 (popcnt3_u64 av zv cv 0xffu8 0 0 0 len)
+    // U32 accumulator with xor + bit_not + const mask
+    let ref32 = 0u32
+    if len <= a.length and len <= b.length:
+      for i in 0..len:
+        ref32 := self + ((a[i] ^ b[i]).bit_not & 0x55u8).count_ones
+    use test.eq "u32 xor not" ref32 (popcnt2_u32_xor_not av bv len)
+
+  // Single-bit sparse hits at every interesting offset (0, 15, 16, 31, 32, 63, 64, 76)
+  let hit_pos = #[0u32, 3, 4, 7, 8, 15, 16, 31, 32, 47, 48, 63, 64, 76]
+  for pos in hit_pos:
+    if pos < z.length:
+      z[pos] := 0x81u8
+      let zv = &z[0..z.length]
+      let got = popcnt3_u64 zv zv zv 0xffu8 0 0 0 77
+      use test.eq "sparse hit" 2u64 got
+      z[pos] := 0u8
+
+@[test.suite]
+test "u64_sep_tokens, parse_u32_view, and U32/U64 .ones":
+  // Empty and delimiter-only
+  let e1 = b""
+  let c_e1 = 0u32
+  for _ in u64_sep_tokens &e1[0..e1.length]:
+    c_e1 := self + 1
+  use test.eq "empty tokens" 0u32 c_e1
+
+  let e2 = b"  \r\n---,,,  \n"
+  let c_e2 = 0u32
+  for _ in u64_sep_tokens &e2[0..e2.length]:
+    c_e2 := self + 1
+  use test.eq "delim only" 0u32 c_e2
+
+  // Mix of 1..4 digit SWAR, 5..19 digit U64, chunk-boundary straddling, >16B single token, and EOF sep=0
+  let tok_in = b"1-22,333\n4444:55555  1234567890123456789\r\n99-1000,7"
+  let vals: #[U64] = #[]
+  let seps: #[U8] = #[]
+  for (v, sep) in u64_sep_tokens &tok_in[0..tok_in.length]:
+    vals := self.push v
+    seps := self.push sep
+  use test.eq "tok count" 9u32 vals.length
+  use test.eq "sep count" 9u32 seps.length
+  if vals.length == 9 and seps.length == 9:
+    use test.eq "v0" 1u64 vals[0]
+    use test.eq "s0" '-' seps[0]
+    use test.eq "v1" 22u64 vals[1]
+    use test.eq "s1" ',' seps[1]
+    use test.eq "v2" 333u64 vals[2]
+    use test.eq "s2" '\n' seps[2]
+    use test.eq "v3" 4444u64 vals[3]
+    use test.eq "s3" ':' seps[3]
+    use test.eq "v4" 55555u64 vals[4]
+    use test.eq "s4" ' ' seps[4]
+    use test.eq "v5" 1234567890123456789u64 vals[5]
+    use test.eq "s5" '\r' seps[5]
+    use test.eq "v6" 99u64 vals[6]
+    use test.eq "s6" '-' seps[6]
+    use test.eq "v7" 1000u64 vals[7]
+    use test.eq "s7" ',' seps[7]
+    use test.eq "v8" 7u64 vals[8]
+    use test.eq "s8 eof" 0u8 seps[8]
+
+  // parse_u32_view boundary checks (0, 9-digit fast path, 10-digit U32::MAX, overflow, leading zeros)
+  let p0 = b"0"
+  let p9 = b"999999999"
+  let pmax = b"4294967295"
+  let povf = b"4294967296"
+  let plz = b"000000000042"
+  let pbad = b"12a4"
+  let none_u32: Maybe U32 = $Nothing
+  use test.eq "parse 0" ($Just 0u32) (parse_u32_view &p0[0..p0.length])
+  use test.eq "parse 9d" ($Just 999999999u32) (parse_u32_view &p9[0..p9.length])
+  use test.eq "parse max" ($Just 4294967295u32) (parse_u32_view &pmax[0..pmax.length])
+  use test.eq "parse ovf" none_u32 (parse_u32_view &povf[0..povf.length])
+  use test.eq "parse lz" ($Just 42u32) (parse_u32_view &plz[0..plz.length])
+  use test.eq "parse bad" none_u32 (parse_u32_view &pbad[0..pbad.length])
+
+  // U32.ones & U64.ones edge cases (0, low bit, high bit, all ones)
+  let s32 = 0u32
+  for b in 0u32.ones:
+    s32 := self + b + 1
+  use test.eq "u32 ones 0" 0u32 s32
+  let m32 = 0x8000_0001u32
+  let sum32 = 0u32
+  let cnt32 = 0u32
+  for b in m32.ones:
+    sum32 := self + b
+    cnt32 := self + 1
+  use test.eq "u32 ones hi/lo cnt" 2u32 cnt32
+  use test.eq "u32 ones hi/lo sum" 31u32 sum32
+  let all32 = 0u32
+  for b in 0xffff_ffffu32.ones:
+    all32 := self + b
+  use test.eq "u32 ones all" 496u32 all32
+
+  let s64 = 0u32
+  for b in 0u64.ones:
+    s64 := self + b + 1
+  use test.eq "u64 ones 0" 0u32 s64
+  let m64 = 0x8000_0000_0000_0001u64
+  let sum64 = 0u32
+  let cnt64 = 0u32
+  for b in m64.ones:
+    sum64 := self + b
+    cnt64 := self + 1
+  use test.eq "u64 ones hi/lo cnt" 2u32 cnt64
+  use test.eq "u64 ones hi/lo sum" 63u32 sum64
+  let all64 = 0u32
+  for b in 0xffff_ffff_ffff_ffffu64.ones:
+    all64 := self + b
+  use test.eq "u64 ones all" 2016u32 all64

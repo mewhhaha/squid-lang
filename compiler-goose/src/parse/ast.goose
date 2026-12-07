@@ -612,7 +612,7 @@ fn compilerHintAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, a
  if payload == 0 || node(tree, payload).tag != tag_name { return compiler_hint_none; }
  let text = pool.get(node(tree, payload).a);
  if text == "inline" { return compiler_hint_inline; }
- if text == "cold" { return compiler_hint_cold; }
+ if text == "cold" || text == "noinline" { return compiler_hint_cold; }
  return compiler_hint_none;
 }
 

@@ -194,11 +194,12 @@ fn run(args:const Argument[:])->bool,Error {
   return accepted,squid_error::Error.none;
  }
  if args[1]=="serve-project" {
-  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var runtime_index_checks=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
+  var policy=Policy{..};var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var runtime_index_checks=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var at:i64=2;
   while at<args.len {
    if args[at]=="--test" {test_mode=true;at+=1;continue;}
    if args[at]=="--runtime-index-checks" {runtime_index_checks=true;at+=1;continue;}
    if args[at]=="--single-shot" {single_shot=true;at+=1;continue;}
+   if args[at]=="--report-alloc" {report_alloc=true;at+=1;continue;}
    if args[at]=="--relaxed-simd" {relaxed_simd=true;at+=1;continue;}
    if args[at]=="--tail-calls" {tail_calls=true;at+=1;continue;}
    if args[at]=="--memory64" {memory64=true;at+=1;continue;}
@@ -217,6 +218,7 @@ fn run(args:const Argument[:])->bool,Error {
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
   squid_config_state::configureMemory64(memory64);
   squid_config_state::configureSingleShot(single_shot);
+  squid_config_state::configureReportAlloc(report_alloc);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   squid_config_state::configureRuntimeIndexChecks(runtime_index_checks);
@@ -229,7 +231,7 @@ fn run(args:const Argument[:])->bool,Error {
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,squid_error::Error.none;}
-  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
+  var aliases:squid_reuse_project::Alias[>..]=[];var options=Options{..};var dependency_path=squid_support::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
    // Boolean flags taking no value.
@@ -238,6 +240,7 @@ fn run(args:const Argument[:])->bool,Error {
    if arg=="--profile" {if !isBuild(command) {return false,squid_error::Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) {return false,squid_error::Error.none;}test_mode=true;at+=1;continue;}
    if arg=="--single-shot" {if !isBuild(command) {return false,squid_error::Error.none;}single_shot=true;at+=1;continue;}
+   if arg=="--report-alloc" {if !isBuild(command) {return false,squid_error::Error.none;}report_alloc=true;at+=1;continue;}
    if arg=="--relaxed-simd" {if !isBuild(command) {return false,squid_error::Error.none;}relaxed_simd=true;at+=1;continue;}
    if arg=="--tail-calls" {if !isBuild(command) {return false,squid_error::Error.none;}tail_calls=true;at+=1;continue;}
    if arg=="--memory64" {if !isBuild(command) {return false,squid_error::Error.none;}memory64=true;at+=1;continue;}
@@ -260,6 +263,7 @@ fn run(args:const Argument[:])->bool,Error {
   squid_config_state::configureWasmFeatures(relaxed_simd,tail_calls);
   squid_config_state::configureMemory64(memory64);
   squid_config_state::configureSingleShot(single_shot);
+  squid_config_state::configureReportAlloc(report_alloc);
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   options.aliases=aliases[..];

@@ -1,0 +1,11 @@
+// rejects: own_argument
+import * as map from "std/map"
+
+func bad (): U32 =>
+  let shared = #[1u32, 2u32]
+  let m: map.Map [String, #[U32]] = map.with_capacity 4
+  m := self.insert "a" shared
+  m := self.upsert_own "a" #[] (func xs => xs.push 99u32)
+  return shared.length
+
+io main (): U32 => bad ()

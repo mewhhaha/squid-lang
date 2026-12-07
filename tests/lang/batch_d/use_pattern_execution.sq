@@ -1,0 +1,108 @@
+import * as bytes from "std/bytes"
+import * as map from "std/map"
+import * as string from "std/string"
+import * as test from "std/test"
+
+type Point = { x: U32, y: U32 }
+
+type BoxedPoint is data = $BoxedPoint { bx: U32, by: U32 }
+
+type Wrap [a, b] is data = $Wrap (a, b)
+
+type Entry is data = $Entry (String, I32)
+
+type PairEff is effect = {
+  next_pair: Unit -> (U32, U32),
+  next_point: Unit -> Point,
+  next_wrap: Unit -> Wrap [U32, U32],
+  noop: Unit -> Unit,
+}
+
+func tuple_and_nested (a: &[U8]) -> (b: &[U8]): Maybe U32 => do try:
+  use (x, y) <- do try:
+    use p <- bytes.parse_u32_view a
+    use q <- bytes.parse_u32_view b
+    return $Just (p, q)
+  use (s, (_, d)): (U32, (U32, U32)) <- $Just (x + y, (99u32, x * y))
+  return $Just (s + d)
+
+func make_point (x: U32) -> (y: U32): Point => { x: x, y: y }
+
+func record_and_ctor (ok: Bool): Maybe U32 => do try:
+  use { x, y } <- (if ok then $Just (make_point 10u32 20u32) else $Nothing)
+  use { x: only_x } <- $Just (make_point x y)
+  use { x: px, y: py }: Point <- $Just (make_point (only_x + 1) (y + 2))
+  use $BoxedPoint { bx, by } <- $Just ($BoxedPoint { bx: px, by: py })
+  use $Wrap (a, b) <- $Just ($Wrap (bx, by))
+  use () <- $Just ()
+  return $Just (a + b)
+
+func sized_array_destructure (ok: Bool): Maybe U32 => do try:
+  let pair: #[2; U32] = #[7u32, 8u32]
+  use [first, second] <- (if ok then $Just pair else $Nothing)
+  return $Just (first + second)
+
+func shadowing_rhs (base: U32): Maybe U32 => do try:
+  let x = base
+  use (x, y) <- $Just (x + 1, x * 2)
+  return $Just (x + y)
+
+func effect_destructuring (): U32 ! { PairEff } =>
+  use (a, b) <- PairEff.next_pair ()
+  use { x, y } <- PairEff.next_point ()
+  use $Wrap (u, v) <- PairEff.next_wrap ()
+  use () <- PairEff.noop ()
+  return a + b + x + y + u + v
+
+func parse_owned_entries (input: String): Maybe (map.Map [String, Entry]) => do try:
+  let lines = string.lines input
+  let out = map.with_capacity 8
+  for line in lines:
+    use (key, value) <- case line of
+      $"{name}={num}" => do try:
+        use n <- string.parse_i32 num
+        return $Just (name, $Entry (name, n))
+      _ => $Nothing
+    out := self.insert key value
+  return $Just out
+
+@[test.suite]
+test "use pattern destructuring in do try":
+  let no_u32: Maybe U32 = $Nothing
+  use test.eq "tuple and nested ok" ($Just 19u32) (tuple_and_nested b"3" b"4")
+  use test.eq "tuple and nested nothing" no_u32 (tuple_and_nested b"bad" b"4")
+  use test.eq "record ctor unit ok" ($Just 33u32) (record_and_ctor true)
+  use test.eq "record ctor unit nothing" no_u32 (record_and_ctor false)
+  use test.eq "sized array ok" ($Just 15u32) (sized_array_destructure true)
+  use test.eq "sized array nothing" no_u32 (sized_array_destructure false)
+  use test.eq "shadowing rhs evaluates outer x first" ($Just 31u32) (shadowing_rhs 10u32)
+
+@[test.suite]
+test "use pattern destructuring with algebraic effects":
+  handler h: PairEff =>
+    next_pair () => (2u32, 3u32)
+    next_point () => { x: 4u32, y: 5u32 }
+    next_wrap () => $Wrap (6u32, 7u32)
+    noop () => ()
+  let total = @handle h (func () => effect_destructuring ())
+  use test.eq "effect destructuring sum" 27u32 total
+
+@[test.suite]
+test "use pattern destructuring with owned values and multiline case RHS":
+  let ok_res = parse_owned_entries "alpha=10\nbeta=-5"
+  let sum = case ok_res of
+    $Nothing => 0i32
+    $Just tbl => do:
+      let a = case tbl.get "alpha" of
+        $Just ($Entry (_, v)) => v
+        $Nothing => 0i32
+      let b = case tbl.get "beta" of
+        $Just ($Entry (_, v)) => v
+        $Nothing => 0i32
+      return a + b
+  use test.eq "owned map entries parsed" 5i32 sum
+  let bad_res = parse_owned_entries "alpha=10\nbroken"
+  use test.is_nothing "invalid line short-circuits" bad_res
+  // Bare `use` with comprehension `<-` inside brackets still parses as expression `use`.
+  let xs = #[1u32, 2u32, 3u32]
+  use (test.eq "paren use expr with comprehension" #[2u32, 4u32, 6u32] #[x * 2 | x <- xs])

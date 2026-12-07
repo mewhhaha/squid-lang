@@ -80,12 +80,7 @@ type ParseState is data = $ParseState {
 }
 
 func push_value_entry (key: String) -> (val: String) -> (values: own map.Map [String, #[String]]): map.Map [String, #[String]] =>
-  let (rest, prev_opt) = map.remove_entry key values
-  let existing: #[String] = case prev_opt of
-    $Just prev => @copy prev
-    $Nothing => #[]
-  let next_vals = @storage.push existing val.copy
-  return map.insert key.copy next_vals rest
+  return map.upsert_own key.copy #[val.copy] (func existing => existing.push val.copy) values
 
 func step_arg (specs: &[OptionSpec]) -> (argv: &[String]) -> (st: own ParseState): ParseState =>
   let $ParseState { flags, values, positionals, index, after_dd, err } = st

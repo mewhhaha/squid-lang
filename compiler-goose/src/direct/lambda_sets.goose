@@ -579,7 +579,7 @@ fn noteUnresolvedMember(a: Analyzer&, g: Generator&, m: const Module&, symbol: u
 fn stripped(m: const Module&, ty: TId) -> TId {
     let value, error = m.types.withoutForall(ty);
     if error != squid_error::Error.none { return 0; }
-    return value;
+    return squid_check_storage_types::unwrapShared(m.types, value);
 }
 fn recordFieldSel(g: Generator&, m: const Module&, ty: TId, index: u32) -> u32 {
     let rt = stripped(m, ty);

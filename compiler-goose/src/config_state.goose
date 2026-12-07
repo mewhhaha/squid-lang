@@ -80,6 +80,9 @@ fn configureSingleShot(enabled:bool) {
  squid_direct_writer::setSingleShot(enabled);
  refreshIdentity();
 }
+fn configureReportAlloc(enabled:bool) {
+ squid_direct_writer::setReportAlloc(enabled);
+}
 fn configureMemoryBudgets(stack_mb:u32,heap_mb:u32,transport_mb:u32) {
  squid_direct_writer::setMemoryBudgets(stack_mb*1048576,heap_mb*1048576,transport_mb*1048576);
  refreshIdentity();

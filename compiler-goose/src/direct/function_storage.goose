@@ -1957,7 +1957,7 @@ fn isDirectArraySimdLoadOp(op: squid_backend_collection_ops::Op) -> bool {
 
 fn isDirectArraySimdStoreOp(op: squid_backend_collection_ops::Op) -> bool {
     match op {
-        simd_store, simd_store_u8x16, simd_store_f64x2, simd_store_u16x8, simd_store_u64x2 => { return true; },
+        simd_store, simd_store_u8x16, simd_store_f64x2, simd_store_u16x8, simd_store_u64x2, store_u32_le, store_u64_le => { return true; },
         _ => { return false; },
     }
 }
@@ -1975,6 +1975,18 @@ fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index:
             let cm = findCheckedMask(f, index);
             if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_idx {
                 skip_bounds = true;
+            }
+        }
+        if !skip_bounds {
+            let ca = findCheckedAdd(f, index);
+            if ca >= 0 {
+                let ae = f.checked_adds[ca];
+                if ae.base == 0xffffffff && !ae.neg && ae.c <= max_idx {
+                    let cm = findCheckedMask(f, ae.idx);
+                    if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_idx - ae.c {
+                        skip_bounds = true;
+                    }
+                }
             }
         }
         if !skip_bounds && f.checked_simd_len > 0 {
@@ -2089,6 +2101,15 @@ fn emitDirectArraySimdStore(
     id: u32,
 ) -> Val, Error {
     let addr, off = directArraySimdAddrOffset(g, f, da, index, lane_count, id);
+    if operation == squid_backend_collection_ops::Op.store_u32_le || operation == squid_backend_collection_ops::Op.store_u64_le {
+        let is_u64 = operation == squid_backend_collection_ops::Op.store_u64_le;
+        lget(g, addr);
+        push(g, lanes_value);
+        op(g, if is_u64 { OP_i64_store } else { OP_i32_store });
+        emitMemArg(g, 0, off, 0);
+        f.checked_elems_len = 0;
+        return container, squid_direct_types::Error.none;
+    }
     if operation == squid_backend_collection_ops::Op.simd_store {
         if hasV128Elements(da.elem_ty) {
             let vector = ensureV128(g, f, lanes_value);
@@ -2308,24 +2329,112 @@ fn rodataFits(g: const Generator&, count: u32, step: u32) -> bool {
     return count <= 65536 && (g.module.data.len as u32) + count * step + 16 <= 262144;
 }
 
+fn appendU32Dec(buf: u8[>..]&, val: u32) {
+    if val == 0 { buf.push('0'); return; }
+    var digits: u8[10] = [0; 10];
+    var n: i64 = 0;
+    var v = val;
+    while v > 0 {
+        digits[n] = ('0' as u8) + ((v % 10) as u8);
+        v /= 10;
+        n += 1;
+    }
+    while n > 0 {
+        n -= 1;
+        buf.push(digits[n]);
+    }
+}
+
+fn reportAllocNote(g: const Generator&, f: const Fn&, binding: u32, tier: const u8[:], bytes: u32, detail: const u8[:]) {
+    if !squid_direct_writer::reportAllocEnabled() || g.s.parallel_readonly { return; }
+    var line: u8[>..] = [];
+    line.append("alloc: ");
+    let inst = g.s.instances[f.instance_id];
+    if inst.key.kind == squid_direct_emit::InstanceKind.named && g.hasUnit(inst.key.unit) {
+        let im .= g.units[inst.key.unit - 1];
+        let ibody .= im.body(inst.key.id);
+        if ibody {
+            let fn_name = im.name(ibody.declaration_name);
+            if fn_name.len != 0 {
+                line.append(fn_name);
+            }
+        }
+    }
+    let m .= g.units[f.unit - 1];
+    if binding != 0 && binding < m.bindings.len {
+        line.push('@');
+        appendU32Dec(line, m.binding(binding).span.start);
+    } else {
+        line.append(".<expr>");
+    }
+    line.append(" (");
+    appendU32Dec(line, bytes);
+    line.append(" B) -> ");
+    line.append(tier);
+    if detail.len != 0 {
+        line.append(" (");
+        line.append(detail);
+        line.push(')');
+    }
+    line.push('\n');
+    squid_direct_writer::emitAllocReport(line[..]);
+}
+
 fn beginRodata(g: Generator&, elem_ty: Ty, step: u32, count: u32) -> squid_direct_emit::RodataEntry {
     if !g.module.has_memory {
         g.module.has_memory = true;
         g.module.memory_pages = 1;
-        g.module.memory_max_pages = 1;
+        g.module.memory_max_pages = if squid_direct_writer::singleShotEnabled() { 4096 } else { 1 };
     }
-    if !g.s.rodata_started {
-        g.s.rodata_started = true;
-        g.s.rodata_base = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
+    if g.s.ss_static_cursor < squid_direct_runtime::arena_start {
+        g.s.ss_static_cursor = squid_direct_runtime::arena_start;
     }
-    while (g.module.data.len % 8) != 0 { g.module.data.push(0); }
+    let byte_len = count * step;
+    let aligned_cursor = (g.s.ss_static_cursor + 7) & 0xfffffff8;
+    var extend_last = false;
+    let seg_count = g.module.data_segments.len;
+    if byte_len > 0 && seg_count > 0 {
+        let last = g.module.data_segments[seg_count - 1];
+        if last.mem_offset + last.len <= aligned_cursor &&
+            aligned_cursor - (last.mem_offset + last.len) < 8 &&
+            (last.start + last.len) as i64 == g.module.data.len {
+            let gap = aligned_cursor - (last.mem_offset + last.len);
+            for _ in 0..(gap as i64) { g.module.data.push(0); }
+            g.module.data_segments[seg_count - 1].len += gap + byte_len;
+            extend_last = true;
+        }
+    }
+    let data_start = g.module.data.len as u32;
+    if byte_len > 0 && !extend_last {
+        g.module.data_segments.push(squid_direct_writer::DataSegment {
+            mem_offset: aligned_cursor,
+            start: data_start,
+            len: byte_len,
+        });
+    }
+    g.s.rodata_started = true;
+    if g.s.rodata_base == 0 { g.s.rodata_base = aligned_cursor; }
+    g.s.ss_static_cursor = aligned_cursor + byte_len;
     return squid_direct_emit::RodataEntry {
-        addr: g.s.rodata_base + (g.module.data.len as u32),
+        addr: aligned_cursor,
+        data_start: data_start,
         count: count,
-        byte_len: count * step,
+        byte_len: byte_len,
         elem_ty: elem_ty,
         step: step,
     };
+}
+
+fn makeRodataViewVal(g: Generator&, f: Fn&, view_ty: Ty, rd: squid_direct_emit::RodataEntry) -> Val {
+    let slot_loc = constLocal(g, f, host_ro_view_slot);
+    let gen_loc = constLocal(g, f, 1);
+    let start_elem = rd.addr / rd.step;
+    let start_loc = constLocal(g, f, start_elem);
+    recordConstU32(f, start_loc, start_elem);
+    let len_loc = constLocal(g, f, rd.count);
+    recordConstU32(f, len_loc, rd.count);
+    recordViewMem(f, slot_loc, 1);
+    return valOf4(g, view_ty, slot_loc, gen_loc, start_loc, len_loc);
 }
 
 fn appendRodataScalar(g: Generator&, step: u32, low: u32, high: u32) {
@@ -2638,8 +2747,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         if rt.has_fork {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, squid_direct_runtime::entry_length, 4);
         }
-        let rbase = if g.s.rodata_started { g.s.rodata_base } else { squid_direct_runtime::arena_start };
-        let data_start = (rd.addr - rbase) as i64;
+        let data_start = rd.data_start as i64;
         if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
             var off: u32 = 0;
             while off < rd.byte_len {
@@ -2744,7 +2852,63 @@ fn matchArrayFillCall(g: const Generator&, m: const Module&, init_id: u32) -> u3
     return call_info.arguments[0], call_info.arguments[1], true;
 }
 
-recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, target: BindingRef, budget: i64&, depth: i64, visited: u32[64]&, visited_len: i64&) -> bool {
+fn lookupAssociatedTarget(g: const Generator&, m: const Module&, identity: squid_check_types::NominalIdentity, member: u32) -> BindingRef, bool {
+    var owner_unit = m.unit;
+    if identity.unit != 0 && identity.unit != 0xffffffff && g.hasUnit(identity.unit) { owner_unit = identity.unit; }
+    for idx in 0..2 {
+        if idx == 1 && owner_unit == m.unit { continue; }
+        let catalog_unit = if idx == 1 { owner_unit } else { m.unit };
+        let catalog .= g.units[catalog_unit - 1];
+        for method in catalog.associated {
+            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
+            if method.member != member { continue; }
+            var target = method.target;
+            if target.unit == 0 { target.unit = catalog.unit; }
+            if !g.hasUnit(target.unit) { continue; }
+            let defining .= g.units[target.unit - 1];
+            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
+            return g.resolve(catalog, target), true;
+        }
+    }
+    return BindingRef { 0, 0 }, false;
+}
+
+fn coreMethodDispatchTarget(g: const Generator&, m: const Module&, core_ty_in: u32, member: u32) -> BindingRef, bool {
+    if core_ty_in == 0 || core_ty_in >= m.types.nodes.len || member == 0 {
+        return BindingRef { 0, 0 }, false;
+    }
+    var ty = m.types.head(core_ty_in, 0);
+    if m.types.node(ty).tag == squid_check_types::Tag.usage { ty = m.types.node(ty).a; }
+    ty = squid_check_storage_types::unwrapShared(m.types, ty);
+    let si = squid_check_storage_types::info(m.types, ty);
+    if si.present {
+        if squid_check_storage_types::isMinArray(si.value.kind) {
+            let t, ok = lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0xffffffff, squid_check_storage_types::min_length_array }, member);
+            if ok { return t, true; }
+            return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0, 0xffffffff }, member);
+        }
+        if squid_check_storage_types::isFixedOrShaped(si.value.kind) {
+            let t, ok = lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0xffffffff, squid_check_storage_types::sized_array }, member);
+            if ok { return t, true; }
+            return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0, 0xffffffff }, member);
+        }
+        if si.value.kind == squid_check_storage_types::view || si.value.kind == squid_check_storage_types::seq ||
+            si.value.kind == squid_check_storage_types::ref || si.value.kind == squid_check_storage_types::link ||
+            si.value.kind == squid_check_storage_types::packed {
+            return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0xffffffff, si.value.kind }, member);
+        }
+    }
+    let tn = m.types.node(ty);
+    if tn.tag == squid_check_types::Tag.array || squid_check_storage_types::arrayElement(m.types, ty).present {
+        return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0, 0xffffffff }, member);
+    }
+    if tn.tag == squid_check_types::Tag.nominal {
+        return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { tn.a, tn.b }, member);
+    }
+    return lookupAssociatedTarget(g, m, squid_check_types::NominalIdentity { 0, ty }, member);
+}
+
+recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, target: BindingRef, budget: i64&, depth: i64, visited: u32[64]&, visited_len: i64&, host_view_param: u32 = 0) -> bool {
     if id == 0 { return false; }
     if budget <= 0 || depth > 8 { return true; }
     budget -= 1;
@@ -2754,7 +2918,7 @@ recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, tar
             let cinfo = m.call(id);
             let resolved = followAliasTarget(g, g.resolve(m, cinfo.target));
             if resolved == target { return true; }
-            for arg in cinfo.arguments { if bodyCallsTarget(g, m, arg, target, budget, depth, visited, visited_len) { return true; } }
+            for arg in cinfo.arguments { if bodyCallsTarget(g, m, arg, target, budget, depth, visited, visited_len, host_view_param) { return true; } }
             // Primitives (unit == 0) and imported modules (acyclic DAG) cannot call back into `target`.
             if resolved.unit != target.unit || !g.hasUnit(resolved.unit) { return false; }
             for vi in 0..visited_len {
@@ -2767,43 +2931,103 @@ recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, tar
                 visited[visited_len] = resolved.binding;
                 visited_len += 1;
             }
-            return bodyCallsTarget(g, tm, tbody.root, target, budget, depth + 1, visited, visited_len);
+            return bodyCallsTarget(g, tm, tbody.root, target, budget, depth + 1, visited, visited_len, 0);
         },
         suite, block_, product, record, array, array_op, storage, break_ => {
-            for ch in m.children(id) { if bodyCallsTarget(g, m, ch, target, budget, depth, visited, visited_len) { return true; } }
+            for ch in m.children(id) { if bodyCallsTarget(g, m, ch, target, budget, depth, visited, visited_len, host_view_param) { return true; } }
             return false;
         },
-        bind, construct => { return bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len); },
-        return_, project, result_associated => { return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len); },
+        bind, construct => { return bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len, host_view_param); },
+        return_, project, result_associated => { return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len, host_view_param); },
         scalar, associated, logical => {
-            return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len);
+            return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len, host_view_param);
         },
         if_value, if_stmt => {
-            return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, n.c, target, budget, depth, visited, visited_len);
+            return bodyCallsTarget(g, m, n.a, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, n.c, target, budget, depth, visited, visited_len, host_view_param);
         },
         pattern_bind => {
-            return bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, n.c, target, budget, depth, visited, visited_len);
+            return bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, n.c, target, budget, depth, visited, visited_len, host_view_param);
         },
         match_ => {
-            for inp in m.matchInputs(id) { if bodyCallsTarget(g, m, inp, target, budget, depth, visited, visited_len) { return true; } }
+            for inp in m.matchInputs(id) { if bodyCallsTarget(g, m, inp, target, budget, depth, visited, visited_len, host_view_param) { return true; } }
             for arm in m.matchArms(id) {
-                if bodyCallsTarget(g, m, arm.guard_, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, arm.body, target, budget, depth, visited, visited_len) { return true; }
+                if bodyCallsTarget(g, m, arm.guard_, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, arm.body, target, budget, depth, visited, visited_len, host_view_param) { return true; }
             }
             return false;
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return bodyCallsTarget(g, m, linfo.first, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, linfo.end, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, linfo.body, target, budget, depth, visited, visited_len);
+            return bodyCallsTarget(g, m, linfo.first, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, linfo.end, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, linfo.body, target, budget, depth, visited, visited_len, host_view_param);
         },
         update => {
             let ui = m.updateInfo(id);
-            if bodyCallsTarget(g, m, ui.root, target, budget, depth, visited, visited_len) || bodyCallsTarget(g, m, ui.value, target, budget, depth, visited, visited_len) { return true; }
+            if bodyCallsTarget(g, m, ui.root, target, budget, depth, visited, visited_len, host_view_param) || bodyCallsTarget(g, m, ui.value, target, budget, depth, visited, visited_len, host_view_param) { return true; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && bodyCallsTarget(g, m, sel.index, target, budget, depth, visited, visited_len) { return true; }
+                if sel.kind == squid_check_core::UpdateKind.index && bodyCallsTarget(g, m, sel.index, target, budget, depth, visited, visited_len, host_view_param) { return true; }
             }
             return false;
         },
-        closure, apply => { return true; },
+        apply => {
+            // A streaming host-view callback parameter (WASI fd_read adapter) cannot re-enter `target`.
+            if host_view_param != 0 && m.unit == target.unit && localRef(m, n.a) == host_view_param {
+                return bodyCallsTarget(g, m, n.b, target, budget, depth, visited, visited_len, host_view_param);
+            }
+            // Unwind direct curried/method applications (`f a1 ...`, `recv.method a1 ...`) so
+            // non-recursive helpers like `View.has_slice` / `Array.has_slice` don't disable .bss scratch.
+            var chain_args: u32[8] = [0; 8];
+            var chain_len: i64 = 0;
+            var cursor = id;
+            while cursor != 0 && m.node(cursor).tag == squid_check_core::Tag.apply {
+                if chain_len >= 8 { return true; }
+                chain_args[chain_len] = m.node(cursor).b;
+                chain_len += 1;
+                cursor = m.node(cursor).a;
+            }
+            if cursor == 0 { return true; }
+            for ci in 0..chain_len {
+                if bodyCallsTarget(g, m, chain_args[ci], target, budget, depth, visited, visited_len, host_view_param) { return true; }
+            }
+            var resolved = BindingRef { 0, 0 };
+            let hn = m.node(cursor);
+            if hn.tag == squid_check_core::Tag.project {
+                if bodyCallsTarget(g, m, hn.a, target, budget, depth, visited, visited_len, host_view_param) { return true; }
+                let proj = m.projection(hn.b);
+                if proj.variants.len != 0 || proj.field == 0 { return true; }
+                let dt, found = coreMethodDispatchTarget(g, m, m.typeOf(hn.a), proj.field);
+                if !found { return true; }
+                resolved = followAliasTarget(g, dt);
+            } else if hn.tag == squid_check_core::Tag.reference {
+                let ref = m.reference(cursor);
+                if ref.unit == 0 && (m.binding(ref.binding).kind == squid_reuse_principal_interface::Kind.local ||
+                    m.binding(ref.binding).kind == squid_reuse_principal_interface::Kind.parameter) {
+                    return true;
+                }
+                resolved = followAliasTarget(g, g.resolve(m, ref));
+            } else if hn.tag == squid_check_core::Tag.call {
+                let cinfo = m.call(cursor);
+                for arg in cinfo.arguments {
+                    if bodyCallsTarget(g, m, arg, target, budget, depth, visited, visited_len, host_view_param) { return true; }
+                }
+                resolved = followAliasTarget(g, g.resolve(m, cinfo.target));
+            } else {
+                return true;
+            }
+            if resolved.binding == 0 { return true; }
+            if resolved == target { return true; }
+            if resolved.unit != target.unit || !g.hasUnit(resolved.unit) { return false; }
+            for vi in 0..visited_len {
+                if visited[vi] == resolved.binding { return false; }
+            }
+            let tm .= g.units[resolved.unit - 1];
+            let tbody .= tm.body(resolved.binding);
+            if !tbody || !tbody.is_function { return false; }
+            if visited_len < 64 {
+                visited[visited_len] = resolved.binding;
+                visited_len += 1;
+            }
+            return bodyCallsTarget(g, tm, tbody.root, target, budget, depth + 1, visited, visited_len, 0);
+        },
+        closure => { return true; },
         _ => { return false; },
     }
 }
@@ -2812,7 +3036,7 @@ recursive fn bodyCallsTarget(g: const Generator&, m: const Module&, id: u32, tar
 // non-escaping, fixed-size direct array inside a non-recursive exported entry,
 // eliminating runtime.alloc_raw / runtime.stack and letting WASI use DirectMemory stdin.
 fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, u32, bool {
-    if !squid_direct_writer::singleShotEnabled() || g.s.parallel_readonly || g.s.rodata_started {
+    if !squid_direct_writer::singleShotEnabled() || g.s.parallel_readonly {
         return 0, 0, false;
     }
     if f.loop_depth != 0 || f.inline_depth != 0 || f.self_tco_loop != 0xffffffff {
@@ -2826,14 +3050,27 @@ fn tryAllocSingleShotStaticScratch(g: Generator&, f: Fn&, bytes: u32) -> u32, u3
     let m .= g.units[f.unit - 1];
     let body .= m.body(inst.key.id);
     if !body || !body.exported { return 0, 0, false; }
-    var bud: i64 = 4096;
+    var host_view_param: u32 = 0;
+    if inst.key.parent != 0 && ((inst.key.parent - 1) as i64) < g.s.call_specs.len {
+        let spec = g.s.call_specs[(inst.key.parent - 1) as i64];
+        let params = m.bodyParameters(body);
+        if spec.len == 1 && spec.slots[0].kind == known_closure_host_view && params.len >= 1 {
+            host_view_param = params[0].binding;
+        }
+    }
+    var bud: i64 = 32768;
     var visited: u32[64] = [0; 64];
     var visited_len: i64 = 0;
-    if bodyCallsTarget(g, m, body.root, BindingRef { f.unit, inst.key.id }, bud, 0, visited, visited_len) {
+    if bodyCallsTarget(g, m, body.root, BindingRef { f.unit, inst.key.id }, bud, 0, visited, visited_len, host_view_param) {
         return 0, 0, false;
     }
-    let addr = squid_direct_runtime::arena_start + g.s.ss_bss_bytes;
-    g.s.ss_bss_bytes = (g.s.ss_bss_bytes + bytes + 15) & 0xfffffff0;
+    if g.s.ss_static_cursor < squid_direct_runtime::arena_start {
+        g.s.ss_static_cursor = squid_direct_runtime::arena_start;
+    }
+    let addr = (g.s.ss_static_cursor + 15) & 0xfffffff0;
+    let aligned_bytes = (bytes + 15) & 0xfffffff0;
+    g.s.ss_static_cursor = addr + aligned_bytes;
+    g.s.ss_bss_bytes += aligned_bytes;
     if !g.module.has_memory {
         g.module.has_memory = true;
         g.module.memory_pages = 1;
@@ -2892,17 +3129,22 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
     let elem_is_dn, _, _, _, elem_dn_bytes, elem_dn_signed, elem_dn_err = g.types.disjointNiche(elem_ty);
     let ok_elem = isScalarTag(tagOf(g, elem_ty)) || (elem_sn_err == squid_direct_types::Error.none && elem_is_sn) || (elem_dn_err == squid_direct_types::Error.none && elem_is_dn);
     if !ok_elem {
+        reportAllocNote(g, f, binding, "runtime-heap", count_val, "non-scalar-element");
         return neverVal(), false, squid_direct_types::Error.none;
     }
     let step, serr = stride(g, f, elem_ty, id);
     if serr != squid_direct_types::Error.none { return neverVal(), false, serr; }
     let total_bytes = count_val * step;
-    if total_bytes > 65536 { return neverVal(), false, squid_direct_types::Error.none; }
+    if total_bytes > 65536 {
+        reportAllocNote(g, f, binding, "runtime-heap", total_bytes, "size>64KiB");
+        return neverVal(), false, squid_direct_types::Error.none;
+    }
     var needs_addr = skip_escape_check;
     if !skip_escape_check {
         let root = currentBodyRoot(g, f);
         var b_count: i64 = 0;
         if root == 0 || !isDirectLocalArrayBinding(g, f, m, root, binding, needs_addr, b_count) || f.direct_arrays_len + b_count > 192 {
+            reportAllocNote(g, f, binding, "runtime-heap", total_bytes, "escapes-or-non-inline-use");
             return neverVal(), false, squid_direct_types::Error.none;
         }
     }
@@ -2962,6 +3204,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
             }
         }
         recordDirectArray(f, binding, slot_local, 0, len_local, count_val, elem_ty, step, true, pack_lo, pack_hi);
+        reportAllocNote(g, f, binding, "scalar-packed", total_bytes, "i64-register");
         let dummy = valOf2(g, arr_ty, slot_local, slot_local);
         recordMutable(g, f, dummy);
         return dummy, true, squid_direct_types::Error.none;
@@ -2976,6 +3219,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         }
         let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
+        reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
         for i in 0..(count_val as i64) {
             let werr = writeElement(g, f, base, (i as u32) * step, g.s.vals[values.start + i], id);
             if werr != squid_direct_types::Error.none { return neverVal(), false, werr; }
@@ -2987,6 +3231,7 @@ recursive fn tryEmitDirectLocalArray(g: Generator&, f: Fn&, binding: u32, init_i
         if count_node != 0 { squid_direct_relocations::unpatchableOperand(m.unit, count_node); }
         let static_base, static_addr, is_static = tryAllocSingleShotStaticScratch(g, f, total_bytes);
         let base = if is_static { static_base } else { allocate(g, f, total_bytes) };
+        reportAllocNote(g, f, binding, if is_static { "static-bss" } else { "stack-direct" }, total_bytes, if is_static { "zero-init" } else { "stack-frame" });
         let skip_fill = consumeSkipFillNode(f, init_id);
         if !skip_fill {
             let fvn = m.node(fill_val_node);
@@ -3390,7 +3635,7 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if copied != squid_direct_types::Error.none { return neverVal(), copied; }
             return handle, squid_direct_types::Error.none;
         },
-        simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {
+        simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
             if rodataSimdLaneCount(operation) != 0 {
                 let rd, found = tryResolveRodata(g, f, children[0]);
                 if found { return emitRodataSimdRead(g, f, rd, operation, children[1], id); }
@@ -3412,8 +3657,10 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let is_f64x2 = operation == squid_backend_collection_ops::Op.simd_load_f64x2 || operation == squid_backend_collection_ops::Op.simd_store_f64x2;
             let is_load_u32_le = operation == squid_backend_collection_ops::Op.load_u32_le;
             let is_load_u64_le = operation == squid_backend_collection_ops::Op.load_u64_le;
+            let is_store_u32_le = operation == squid_backend_collection_ops::Op.store_u32_le;
+            let is_store_u64_le = operation == squid_backend_collection_ops::Op.store_u64_le;
             var lane_count: u32 = 4;
-            if is_u8x16 { lane_count = 16; } else if is_u16x8 || is_load_u64_le { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
+            if is_u8x16 { lane_count = 16; } else if is_u16x8 || is_load_u64_le || is_store_u64_le { lane_count = 8; } else if is_f64x2 || is_u64x2 { lane_count = 2; }
             if operation == squid_backend_collection_ops::Op.simd_load ||
                 operation == squid_backend_collection_ops::Op.simd_load_u8x16 ||
                 operation == squid_backend_collection_ops::Op.simd_load_u16x8 ||
@@ -3438,6 +3685,9 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             var rhs_budget: i64 = 128;
             let rhs_safe = tagOf(g, container.ty) == squid_direct_types::Tag.array &&
                 (coreSizedLength(m, core_ty) != 0 || noStorageResize(g, m, children[2], rhs_budget));
+            if is_store_u32_le || is_store_u64_le {
+                return scalarUnalignedStoreAt(g, f, container, index, address, step, lane_count, is_store_u64_le, lanes_value, rhs_safe, id, core_ty);
+            }
             if is_u8x16 || is_u16x8 || is_u64x2 || is_f64x2 {
                 let align_log2: u32 = if is_f64x2 || is_u64x2 { 3 } else if is_u16x8 { 1 } else { 0 };
                 return simdStoreWideAt(g, f, container, index, address, step, lane_count, align_log2, lanes_value, rhs_safe, id, core_ty);
@@ -3812,6 +4062,22 @@ fn simdLoadWideAt(g: Generator&, f: Fn&, address: u32, is_float: bool, id: u32, 
     lget(g, address);
     simdMemOpMem(g, SIMD_v128_load, align_log2, offset, mem_idx);
     return popV128(g, f, lane_ty), squid_direct_types::Error.none;
+}
+fn scalarUnalignedStoreAt(g: Generator&, f: Fn&, container: Val, index: u32, address: u32, step: u32, lane_count: u32, is_u64: bool, value: Val, rhs_safe: bool, id: u32, core_ty: TId = 0) -> Val, Error {
+    checkMutableOwner(g, f, container);
+    var target = address;
+    if !rhs_safe {
+        let recomputed, error = simdAddress(g, f, container, index, step, id, core_ty, lane_count);
+        if error != squid_direct_types::Error.none { return neverVal(), error; }
+        target = recomputed;
+    }
+    recordBeforeWrite(g, f, w(g, container, 0), target, 0, if is_u64 { 8 } else { 4 });
+    lget(g, target);
+    push(g, value);
+    op(g, if is_u64 { OP_i64_store } else { OP_i32_store });
+    emitMemArg(g, 0, 0, 0);
+    f.checked_elems_len = 0;
+    return container, squid_direct_types::Error.none;
 }
 fn simdStoreWideAt(g: Generator&, f: Fn&, container: Val, index: u32, address: u32, step: u32, lane_count: u32, align_log2: u32, lanes_value: Val, rhs_safe: bool, id: u32, core_ty: TId = 0) -> Val, Error {
     checkMutableOwner(g, f, container);
@@ -5456,6 +5722,13 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return dst, squid_direct_types::Error.none;
         },
         full_view => {
+            if squid_direct_writer::singleShotEnabled() && g.module.has_host_ro {
+                let rd, is_rd = tryResolveRodata(g, f, children[0]);
+                if is_rd && rd.step > 0 && (rd.addr % rd.step) == 0 {
+                    reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy");
+                    return makeRodataViewVal(g, f, ty, rd), squid_direct_types::Error.none;
+                }
+            }
             let container, error = expr(g, f, children[0]);
             if error != squid_direct_types::Error.none { return container, error; }
             let length, error = lengthOf(g, f, container, id);
@@ -5464,6 +5737,22 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             return emitStorageViewVal(g, f, container, start, length, ty, id);
         },
         view => {
+            if squid_direct_writer::singleShotEnabled() && g.module.has_host_ro {
+                let rd, is_rd = tryResolveRodata(g, f, children[0]);
+                if is_rd && rd.step > 0 && (rd.addr % rd.step) == 0 {
+                    let started, error = expr(g, f, children[1]);
+                    if error != squid_direct_types::Error.none { return started, error; }
+                    let start, error = scalarLocal(g, f, started, id);
+                    if error != squid_direct_types::Error.none { return neverVal(), error; }
+                    let ended, error = expr(g, f, children[2]);
+                    if error != squid_direct_types::Error.none { return ended, error; }
+                    let end, error = scalarLocal(g, f, ended, id);
+                    if error != squid_direct_types::Error.none { return neverVal(), error; }
+                    reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy-slice");
+                    let rd_view = makeRodataViewVal(g, f, ty, rd);
+                    return emitStorageViewVal(g, f, rd_view, start, end, ty, id);
+                }
+            }
             let container, error = expr(g, f, children[0]);
             if error != squid_direct_types::Error.none { return container, error; }
             let started, error = expr(g, f, children[1]);

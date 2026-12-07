@@ -2151,6 +2151,26 @@
           "i32x4_bitmask",
           100,
           "i32x4_bitmask"
+        ],
+        [
+          "i8x16_lt_s",
+          101,
+          "i8x16_lt_s"
+        ],
+        [
+          "i8x16_gt_s",
+          102,
+          "i8x16_gt_s"
+        ],
+        [
+          "i8x16_le_s",
+          103,
+          "i8x16_le_s"
+        ],
+        [
+          "i8x16_ge_s",
+          104,
+          "i8x16_ge_s"
         ]
       ]
     },
@@ -4072,6 +4092,16 @@
           "load_u64_le",
           22,
           "load_u64_le"
+        ],
+        [
+          "store_u32_le",
+          23,
+          "store_u32_le"
+        ],
+        [
+          "store_u64_le",
+          24,
+          "store_u64_le"
         ]
       ]
     },

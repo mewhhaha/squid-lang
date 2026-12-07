@@ -525,7 +525,7 @@ pub func Lines.next (cursor: Lines): Maybe (&[U8], Lines) =>
     let p = if cbase > start then cbase else start
     let v_nl = simd.u8_splat 10u8
     for ever:
-      if p + 16 > n:
+      if p > n or 16 > n - p:
         break
       let m = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 p source) v_nl)
       if m != 0:
@@ -597,9 +597,103 @@ pub func SplitWhitespace.next (cursor: SplitWhitespace): Maybe (&[U8], SplitWhit
     i := self + 1
   return $Just (source.slice_clamped start i, $SplitWhitespace { source, index: i })
 
+@[inline]
+func swar_parse_1to4_digits (raw: U32) -> (len: U32): U32 =>
+  let w = raw << ((4 - len) << 3)
+  let a = (w & 0x00ff_00ffu32) * 10 + ((w >> 8) & 0x00ff_00ffu32)
+  return (a & 0xffffu32) * 100 + (a >> 16)
+
+// Zero-allocation lazy SIMD/SWAR iterator over unsigned decimal U64 tokens and their
+// immediately following non-digit separator byte (0u8 at EOF).
+pub type U64SepTokens is data = $U64SepTokens {
+  source: &[U8],
+  cbase: U32,
+  cur_off: U32,
+  sep_mask: U32,
+  digits: simd.U8x16,
+}
+
+@[inline]
+pub func u64_sep_tokens (source: &[U8]): U64SepTokens =>
+  return $U64SepTokens {
+    source,
+    cbase: 0,
+    cur_off: 0,
+    sep_mask: 0,
+    digits: (0u64, 0u64),
+  }
+
+@[inline]
+pub func U64SepTokens.iter (cursor: U64SepTokens): U64SepTokens => cursor
+
+@[inline]
+pub func U64SepTokens.next (cursor: U64SepTokens): Maybe ((U64, U8), U64SepTokens) =>
+  let source = cursor.source
+  let n = source.length
+  let cbase = cursor.cbase
+  let cur_off = cursor.cur_off
+  let sep_mask = cursor.sep_mask
+  let digits = cursor.digits
+  for ever:
+    if sep_mask != 0 and cbase <= n and 16 <= n - cbase:
+      while sep_mask != 0:
+        let sep_pos = U32.trailing_zeros sep_mask
+        sep_mask := self & (self - 1)
+        let len = sep_pos - cur_off
+        let next_off = sep_pos + 1
+        if len == 0:
+          cur_off := next_off
+          continue
+        let sep = source[cbase + (sep_pos & 15)]
+        if len <= 4:
+          let v = (swar_parse_1to4_digits (simd.u8x16_slice_u32 cur_off digits) len).to_u64
+          return $Just ((v, sep), $U64SepTokens { source, cbase, cur_off: next_off, sep_mask, digits })
+        let v = 0u64
+        let tok_start = cbase + cur_off
+        for k in 0..len:
+          let idx = tok_start + k
+          if idx < n:
+            v := self * 10u64 + (source[idx] - 48u8).to_u64
+        return $Just ((v, sep), $U64SepTokens { source, cbase, cur_off: next_off, sep_mask, digits })
+    let pos = cbase + cur_off
+    if pos <= n and n - pos >= 16:
+      let chunk = simd.load_u8x16 pos source
+      let d = simd.u8_sub chunk (simd.u8_splat 48u8)
+      let m = simd.u8_bitmask (simd.u8_gt d (simd.u8_splat 9u8))
+      if m != 0:
+        cbase := pos
+        cur_off := 0
+        sep_mask := m
+        digits := d
+        continue
+    while pos < n and (source[pos] - 48u8) > 9u8:
+      pos := self + 1
+    if pos >= n:
+      return $Nothing
+    let v = 0u64
+    let sep = 0u8
+    while pos < n:
+      let c = source[pos]
+      let d = c - 48u8
+      pos := self + 1
+      if d > 9u8:
+        sep := c
+        break
+      v := self * 10u64 + d.to_u64
+    return $Just ((v, sep), $U64SepTokens { source, cbase: pos, cur_off: 0, sep_mask: 0, digits })
+
 pub func parse_u32_view (buf: &[U8]): Maybe U32 =>
-  if buf.length == 0:
+  let n = buf.length
+  if n == 0:
     return $Nothing
+  if n <= 9:
+    let acc = 0u32
+    for i in 0..n:
+      let d = U8.to_u32 buf[i] - 48
+      if d > 9:
+        return $Nothing
+      acc := self * 10 + d
+    return $Just acc
   let acc: U64 = 0
   for b in buf:
     let d = U8.to_u32 b - 48
@@ -2159,6 +2253,16 @@ pub func read_u64_le_view (offset: U32) -> (buf: &[U8]): U64 =>
 @[inline]
 pub func read_u64_le (offset: U32) -> (buf: Bytes): U64 =>
   return @bytes.load_u64_le buf offset
+
+/// Write a `U32` into `buf` starting at `offset` as 4 unaligned little-endian bytes in place.
+@[inline]
+pub func write_u32_le (offset: U32) -> (value: U32) -> (buf: own s): s =>
+  return @bytes.store_u32_le buf offset value
+
+/// Write a `U64` into `buf` starting at `offset` as 8 unaligned little-endian bytes in place.
+@[inline]
+pub func write_u64_le (offset: U32) -> (value: U64) -> (buf: own s): s =>
+  return @bytes.store_u64_le buf offset value
 
 /// Pack up to 8 bytes from `buf` starting at `offset` into a little-endian `U64`
 /// (zero-padded in unused high bytes). Uses a single unaligned `i64.load` when 8 bytes are available.

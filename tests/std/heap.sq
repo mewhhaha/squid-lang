@@ -64,7 +64,8 @@ func heap_checks (): Unit ! { test.Test } =>
 
   let mpq = heap.max_pq_from_array #[(10u32, "low"), (30u32, "high"), (20u32, "mid")]
   use test.eq "MaxPQ.peek" ($Just (30u32, "high")) mpq.peek
-  let mpq1 = (@copy mpq).merge (heap.max_pq_from_array #[(40u32, "top")])
+  let mpq_extra = heap.max_pq_from_array #[(40u32, "top")]
+  let mpq1 = (@copy mpq).merge (@copy mpq_extra)
   let (mpq2, top) = mpq1.pop
   use test.eq "MaxPQ.pop" ($Just (40u32, "top")) top
   let (mpq3, next_top) = mpq2.pop

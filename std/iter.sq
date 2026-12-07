@@ -14,20 +14,8 @@ import { Reducer } from "./fold"
 import * as maps from "./map"
 import * as sets from "./set"
 
-// Re-export the prelude cursor collector alongside the push-stream helpers.
-export { FromIterator, collect } from "./prelude"
-
-/// The accumulator after a step. When `more` is false, the producer returns
-/// this step without producing another item.
-pub type Step acc is data = $Step { more: Bool, value: acc }
-
-@[inline]
-pub func continue_with (value: own acc): Step acc =>
-  return $Step { more: true, value }
-
-@[inline]
-pub func stop_with (value: own acc): Step acc =>
-  return $Step { more: false, value }
+// Re-export the prelude cursor collector and stream Step protocol.
+export { FromIterator, collect, Step, continue_with, stop_with } from "./prelude"
 
 @[inline]
 func keep_state (extra: own s) -> (outcome: own (Step acc)): Step (s, acc) =>
@@ -1053,5 +1041,5 @@ pub func group_by (key_fn: a -> k ! { | e })
     use out <- source (func (acc: own (maps.Map [k, #[a]])) -> x =>
       use k <- key_fn x
       let item = @copy x
-      return continue_with (maps.upsert k #[x] (func existing => Array.push (@copy existing) (@copy item)) acc)) empty_map
+      return continue_with (maps.upsert_own k #[x] (func existing => existing.push (@copy item)) acc)) empty_map
     return out.value

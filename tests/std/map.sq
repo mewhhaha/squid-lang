@@ -307,6 +307,57 @@ func ergonomics_checks (): Unit ! { test.Test } =>
   use test.eq "U64Map.entries len" 2u32 u64m.entries.length
   let u64m_clr = (@copy u64m).clear
   use test.holds "U64Map.clear" u64m_clr.is_empty
+
+  // Map.upsert_own: in-place bucket mutation across misses, hits, and rehashes
+  let groups: map.Map [String, #[U32]] = map.with_capacity 2
+  for i in 0u32..20u32:
+    let k = if i % 3 == 0 then "k0" else if i % 3 == 1 then "k1" else "k2"
+    groups := self.upsert_own k #[i] (func xs => xs.push i)
+  use test.eq "upsert_own k0" ($Just #[0u32, 3, 6, 9, 12, 15, 18]) (groups.get "k0")
+  use test.eq "upsert_own k1" ($Just #[1u32, 4, 7, 10, 13, 16, 19]) (groups.get "k1")
+  use test.eq "upsert_own k2" ($Just #[2u32, 5, 8, 11, 14, 17]) (groups.get "k2")
+
+  let grown: map.Map [U32, #[U32]] = map.with_capacity 2
+  for i in 0u32..32u32:
+    grown := self.upsert_own (i % 16) #[i] (func xs => xs.push i)
+  use test.eq "upsert_own grown len" 16u32 grown.length
+  use test.eq "upsert_own grown 0" ($Just #[0u32, 16]) (grown.get 0u32)
+  use test.eq "upsert_own grown 15" ($Just #[15u32, 31]) (grown.get 15u32)
+
+  // Flat32 & Flat64 fast paths on map.upsert_own
+  let f32_own: map.Map [U32, U32] = map.empty ()
+  f32_own := self.upsert_own 0u32 10 (func old => old + 5)
+  f32_own := self.upsert_own 0u32 99 (func old => old + 5)
+  f32_own := self.upsert_own 7u32 20 (func old => old + 3)
+  f32_own := self.upsert_own 7u32 99 (func old => old + 3)
+  use test.eq "upsert_own flat32 zero" ($Just 15u32) (f32_own.get 0u32)
+  use test.eq "upsert_own flat32 nonzero" ($Just 23u32) (f32_own.get 7u32)
+
+  let f64_own: map.Map [U64, U64] = map.empty ()
+  f64_own := self.upsert_own 0u64 100 (func old => old + 50)
+  f64_own := self.upsert_own 0u64 999 (func old => old + 50)
+  f64_own := self.upsert_own 9u64 200 (func old => old + 25)
+  f64_own := self.upsert_own 9u64 999 (func old => old + 25)
+  use test.eq "upsert_own flat64 zero" ($Just 150u64) (f64_own.get 0u64)
+  use test.eq "upsert_own flat64 nonzero" ($Just 225u64) (f64_own.get 9u64)
+
+  // upsert_own_by under hash collisions
+  let collide = func (_: U32) => 0u32
+  let col_own: map.Map [U32, #[U32]] = map.empty ()
+  col_own := map.upsert_own_by collide U32.eq 1u32 #[10u32] (func xs => xs.push 10u32) self
+  col_own := map.upsert_own_by collide U32.eq 2u32 #[20u32] (func xs => xs.push 20u32) self
+  col_own := map.upsert_own_by collide U32.eq 1u32 #[11u32] (func xs => xs.push 11u32) self
+  use test.eq "upsert_own_by collision 1" ($Just #[10u32, 11]) (map.get_by collide U32.eq 1u32 col_own)
+  use test.eq "upsert_own_by collision 2" ($Just #[20u32]) (map.get_by collide U32.eq 2u32 col_own)
+
+  // Shell-owned map (inserted borrowed array) still supports further borrowed inserts & reads
+  let shared = #[1u32, 2u32]
+  let shell_m: map.Map [String, #[U32]] = map.with_capacity 4
+  shell_m := self.insert "a" shared
+  shell_m := self.insert "b" #[3u32]
+  use test.eq "shell map read a" ($Just #[1u32, 2]) (shell_m.get "a")
+  use test.eq "shell map read b" ($Just #[3u32]) (shell_m.get "b")
+  use test.eq "shared still readable" 2u32 shared.length
   return ()
 
 io test_ergonomics (): test.Report => test.run ergonomics_checks

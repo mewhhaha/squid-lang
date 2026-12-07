@@ -274,6 +274,30 @@ pub func buckets_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (ke
         return $BucketTable { buckets, count, mask }
     idx := (self + 1) & mask
 
+/// Insert `initial` on a miss or move the existing value into `update` in place on a hit.
+pub func buckets_upsert_own_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own BucketTable [k, v]): BucketTable [k, v] =>
+  let $BucketTable { buckets, count, mask } = map
+  let h = hash_fn key
+  let idx = h & mask
+  for ever:
+    case buckets[idx] of
+      $Occupied { key: ek, hash: eh } =>
+        if eh == h and eq_fn ek key:
+          buckets[idx] := do:
+            let $Occupied { key: kept_key, value: old, hash: kept_hash } = self else:
+              @panic "buckets_upsert_own_by: expected occupied slot"
+            return $Occupied { key: kept_key, value: update old, hash: kept_hash }
+          return $BucketTable { buckets, count, mask }
+      $Empty =>
+        buckets[idx] := $Occupied { key, value: initial, hash: h }
+        count := self + 1
+        if count > max_entries (mask + 1):
+          let cap = (mask + 1) * 2
+          buckets := rehash_buckets buckets cap
+          mask := cap - 1
+        return $BucketTable { buckets, count, mask }
+    idx := (self + 1) & mask
+
 /// Insert `key`/`value` if absent; returns `(table, true)` when newly inserted and `(table, false)` if already present.
 pub func buckets_insert_new_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own BucketTable [k, v]): (BucketTable [k, v], Bool) =>
   let $BucketTable { buckets, count, mask } = map
@@ -298,6 +322,12 @@ pub func buckets_insert_new_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) ->
 func bucket_upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
   let $BucketTable { buckets, count, mask } = buckets_upsert_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
+  return $Map { buckets, count, mask, has_zero, flat32, flat64 }
+
+@[inline]
+func bucket_upsert_own_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] =>
+  let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+  let $BucketTable { buckets, count, mask } = buckets_upsert_own_by hash_fn eq_fn key initial update ($BucketTable { buckets, count, mask })
   return $Map { buckets, count, mask, has_zero, flat32, flat64 }
 
 // Mask before returning the home, so even hash 0xffffffff is distinct from empty.
@@ -387,6 +417,9 @@ func as_buckets (map: own Map [k, v]): Map [k, v] =>
 // Use the same hash and equality policy for every operation on a map.
 pub func upsert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k, v]): Map [k, v] =>
   return bucket_upsert_by hash_fn eq_fn key initial update (as_buckets map)
+
+pub func upsert_own_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] =>
+  return bucket_upsert_own_by hash_fn eq_fn key initial update (as_buckets map)
 
 pub func insert_by (hash_fn: k -> U32) -> (eq_fn: k -> k -> Bool) -> (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] =>
   return upsert_by hash_fn eq_fn key value (always value) map
@@ -499,6 +532,29 @@ pub func upsert (key: k) -> (initial: v) -> (update: v -> v) -> (map: own Map [k
       return with_flat64 (u64_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat32
     #else:
       return bucket_upsert_by hash eq key initial update map
+
+/// Insert the owned initial value on a miss or move the existing value into `update` in place on a hit.
+pub func upsert_own (key: k) -> (initial: own v) -> (update: own v -> v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
+  let value_type = :(func (value: v) => return value)
+  #if :key == U32 and value_type == :word32:
+    let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+    if buckets.length != 0:
+      return bucket_upsert_own_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+    let $Flat32 { keys, values, zero } = flat32
+    let table = $U32Map { keys, values, zero, count, mask, has_zero }
+    let change = func (old: U32): U32 => @flat.scalar (update (@flat.scalar old))
+    return with_flat32 (u32_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat64
+  #else:
+    #if :key == U64 and value_type == :word64:
+      let $Map { buckets, count, mask, has_zero, flat32, flat64 } = map
+      if buckets.length != 0:
+        return bucket_upsert_own_by hash eq key initial update ($Map { buckets, count, mask, has_zero, flat32, flat64 })
+      let $Flat64 { keys, values, zero } = flat64
+      let table = $U64Map { keys, values, zero, count, mask, has_zero }
+      let change = func (old: U64): U64 => @flat.scalar (update (@flat.scalar old))
+      return with_flat64 (u64_upsert (@flat.scalar key) (@flat.scalar initial) change table) buckets flat32
+    #else:
+      return bucket_upsert_own_by hash eq key initial update map
 
 @[inline]
 pub func insert (key: k) -> (value: v) -> (map: own Map [k, v]): Map [k, v] where { Hash k, Eq k } =>
@@ -733,6 +789,8 @@ pub func Map.contains (m: Map [k, v]) -> (key: k): Bool where { Hash k, Eq k } =
 pub func Map.insert (m: own Map [k, v]) -> (key: k) -> (value: v): Map [k, v] where { Hash k, Eq k } => insert key value m
 @[inline]
 pub func Map.upsert (m: own Map [k, v]) -> (key: k) -> (initial: v) -> (update: v -> v): Map [k, v] where { Hash k, Eq k } => upsert key initial update m
+@[inline]
+pub func Map.upsert_own (m: own Map [k, v]) -> (key: k) -> (initial: own v) -> (update: own v -> v): Map [k, v] where { Hash k, Eq k } => upsert_own key initial update m
 @[inline]
 pub func Map.remove (m: own Map [k, v]) -> (key: k): Map [k, v] where { Hash k, Eq k } => remove key m
 @[inline]

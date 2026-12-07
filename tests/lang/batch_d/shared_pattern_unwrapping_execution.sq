@@ -1,0 +1,148 @@
+import * as map from "std/map"
+import * as string from "std/string"
+import * as test from "std/test"
+
+type World is data = $World {
+  tick: U32,
+  scores: #[U32],
+}
+
+type Instruction is data =
+  | $At (String, I32, I32)
+  | $From (String, I32, I32)
+  | $Between (String, Char, Char)
+
+type Rec = { label: String, count: U32 }
+
+func make_rec (label: String) -> (count: U32): Rec => { label: @copy label, count }
+
+func sum_borrowed (xs: #[U32]): U32 =>
+  let acc = 0u32
+  for x in xs:
+    acc := self + x
+  return acc
+
+func parse_frozen_map (input: String): Maybe (map.Map [String, #[*Instruction]]) => do try:
+  let lines = string.lines input
+  let out = map.with_capacity lines.length
+  for line in lines:
+    use (key, value) <- case line of
+      $"{n} is at {a},{b}" => do try:
+        use a <- string.parse_i32 a
+        use b <- string.parse_i32 b
+        return $Just (@copy n, $At (@copy n, a, b))
+      $"{n} is {a},{b} from {m}" => do try:
+        use a <- string.parse_i32 a
+        use b <- string.parse_i32 b
+        return $Just (@copy n, $From (@copy m, a, b))
+      _ => $Nothing
+    let frozen = @freeze value
+    out := self.upsert_own key #[frozen] (func xs => xs.push frozen)
+  return $Just out
+
+func sum_map_x (m: map.Map [String, #[*Instruction]]) -> (key: String): I32 =>
+  case m.get key of
+    $Nothing => 0i32
+    $Just xs => do:
+      let total = 0i32
+      for inst in xs:
+        case inst of
+          $At (name, a, b) =>
+            if name == key:
+              total := self + a + b
+          $From (_, a, b) =>
+            total := self + a + b
+          $Between (_, _, _) => ()
+      return total
+
+func destructure_frozen_world (sw: *World): U32 =>
+  let $World { tick, scores } = sw
+  return tick + sum_borrowed scores
+
+func destructure_frozen_tuple_and_record (p: *(String, U32)) -> (r: *Rec): U32 =>
+  let (s, n) = p
+  let { label, count } = r
+  return s.length + n + label.length + count
+
+func nested_frozen_maybe (opt: *(Maybe *Instruction)): I32 =>
+  case opt of
+    $Just ($At (_, a, _)) => a
+    $Just ($From (_, a, _)) => a
+    $Just ($Between (_, _, _)) => 0i32
+    $Nothing => -1i32
+
+func nested_owned_with_frozen (sw: *World): (#[U32], U32) =>
+  let pair: (#[U32], *World) = (#[1u32, 2u32], sw)
+  let (owned_arr, $World { tick, scores }) = pair
+  owned_arr := self.push (tick + sum_borrowed scores)
+  return (owned_arr, tick)
+
+func match_frozen_primitives (b: *Bool) -> (s: *String) -> (u: *Unit): U32 =>
+  let () = u
+  let bv = case b of
+    true => 10u32
+    false => 0u32
+  let sv = case s of
+    "ok" => 5u32
+    _ => 1u32
+  return bv + sv
+
+func use_destructure_frozen_pair (opt: Maybe *(U32, U32)): Maybe U32 => do try:
+  use (a, b) <- opt
+  return $Just (a + b)
+
+@[test.suite]
+test "auto-unwrapping *T in case, let, if let, and use patterns":
+  let $Just tbl = parse_frozen_map "A is at 10,20\nA is 3,-2 from B\nB is at 5,6" else:
+    @panic "parse failed"
+  use test.eq "sum_map_x A" 31i32 (sum_map_x tbl "A")
+  use test.eq "sum_map_x B" 11i32 (sum_map_x tbl "B")
+  let $Just a_list = tbl.get "A" else:
+    @panic "missing A"
+  let first_x = case a_list.at 0 of
+    $At (_, a, _) => a
+    $From (_, a, _) => a
+    $Between (_, _, _) => 0i32
+  use test.eq "case on method returning *Instruction" 10i32 first_x
+
+  let sw = @freeze ($World { tick: 4u32, scores: #[10u32, 20u32, 30u32] })
+  use test.eq "let $World on *World" 64u32 (destructure_frozen_world sw)
+  let (arr, t) = nested_owned_with_frozen sw
+  use test.eq "owned sibling stays owned" #[1u32, 2u32, 64u32] arr
+  use test.eq "frozen sibling tick" 4u32 t
+
+  let fp = @freeze ("abc", 7u32)
+  let fr = @freeze (make_rec "xy" 9u32)
+  use test.eq "frozen tuple and record" 21u32 (destructure_frozen_tuple_and_record fp fr)
+
+  let k: String = "K"
+  let inst1 = @freeze ($At (k, 42i32, 0i32))
+  let opt1 = @freeze ($Just inst1)
+  use test.eq "nested *(Maybe *Instruction)" 42i32 (nested_frozen_maybe opt1)
+  let opt_none: *(Maybe *Instruction) = @freeze $Nothing
+  use test.eq "nested *(Maybe *Instruction) nothing" (-1i32) (nested_frozen_maybe opt_none)
+
+  let if_let_res = 0i32
+  if let $At (_, x, _) = inst1:
+    if_let_res := x
+  use test.eq "if let on *Instruction" 42i32 if_let_res
+
+  let inst_between = @freeze ($Between ("S", 'A', 'B'))
+  let between_ok = case inst_between of
+    $Between (name, c1, c2) => name == "S" and c1 == 'A' and c2 == 'B'
+    _ => false
+  use test.eq "frozen ADT with Char fields" true between_ok
+
+  let fb = @freeze true
+  let fs = @freeze "ok"
+  let fu = @freeze ()
+  use test.eq "frozen primitives" 15u32 (match_frozen_primitives fb fs fu)
+
+  let fpair = @freeze (12u32, 30u32)
+  use test.eq "use (a, b) <- Maybe *(U32, U32)" ($Just 42u32) (use_destructure_frozen_pair ($Just fpair))
+
+  let fpairs: #[*(String, U32)] = #[@freeze ("hi", 10u32), @freeze ("world", 20u32)]
+  let fsum = 0u32
+  for (label, weight) in fpairs:
+    fsum := self + label.length + weight
+  use test.eq "for destructuring over #[*(String, U32)]" 37u32 fsum

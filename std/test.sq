@@ -35,7 +35,7 @@ func run_with_effects (body: Unit -> Unit ! { Test | e }): Report ! {| e} =>
   handler h_test: Test =>
     pass () => passed := self + 1
     fail failure => packet := append_failure (text.join " / " groups) failure self
-    push_group name => groups := Array.push self name
+    push_group name => groups := Array.push self (@copy name)
     pop_group () => groups := if self.length > 0 then Array.truncate self (self.length - 1) else self
   body.handle h_test
     .run ()

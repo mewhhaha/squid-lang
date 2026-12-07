@@ -52,6 +52,27 @@ func shifted_intersections (): Unit ! { test.Test } =>
   use test.eq "bitgrid union_count" 60u32 (bitset.BitGrid.union_count g4 g2)
   use test.eq "bitgrid clear" 0u32 (g4.clear).count
 
+  // BitGrid.from_lines, row, row_and, to_array (LF, CRLF, empty, >64 width)
+  let empty_g = bitset.BitGrid.from_lines b"" '#'
+  use test.eq "bitgrid from_lines empty width" 0u32 empty_g.width
+  use test.eq "bitgrid from_lines empty height" 0u32 empty_g.height
+  let lf_raw = b"#...#\n.....\n..#.#\n.....\n#.#.#"
+  let gl = bitset.BitGrid.from_lines &lf_raw[..] '#'
+  use test.eq "bitgrid from_lines dims" (5u32, 5u32) (gl.width, gl.height)
+  use test.eq "bitgrid from_lines count" 7u32 gl.count
+  use test.eq "bitgrid to_array" #[(0u32, 0u32), (0, 4), (2, 2), (2, 4), (4, 0), (4, 2), (4, 4)] gl.to_array
+  let crlf_raw = b"#..#\r\n.##.\r\n.##.\r\n#..#\r\n"
+  let gc = bitset.BitGrid.from_lines &crlf_raw[..] '#'
+  use test.eq "bitgrid crlf dims" (4u32, 4u32) (gc.width, gc.height)
+  let shared = gc.row_and 0 3
+  use test.eq "bitgrid row_and shift 3" 1u32 (bitset.intersection_count shared (shared >> 3))
+  use test.eq "bitgrid row count" 2u32 (bitset.intersection_count (gc.row 1) (gc.row 2))
+  let wide_raw = b"...............................................................##\n...............................................................##"
+  let gw = bitset.BitGrid.from_lines &wide_raw[..] '#'
+  use test.eq "bitgrid wide dims" (65u32, 2u32) (gw.width, gw.height)
+  let wshared = gw.row_and 0 1
+  use test.eq "bitgrid wide shift 1" 1u32 (bitset.intersection_count wshared (wshared >> 1))
+
   // BitSet single-bit mutation, set algebra, cursor iteration, Eq
   let a = bitset.empty 70
   use test.holds "BitSet.is_empty" a.is_empty

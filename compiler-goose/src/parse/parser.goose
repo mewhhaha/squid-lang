@@ -1142,7 +1142,13 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
    if binding!=0 {body=list_node(p,source,tokens,a_block,[binding,ret],start);}
    else {body=list_node(p,source,tokens,a_block,[ret],start);}
    is_suite_body=true;
-  } else if !returned&&(at(p,source,tokens,t_kw_use)||assignment_operator(p,tokens)==t_colon_equal||assignment_operator(p,tokens)==t_equal) {
+  } else if !returned&&at(p,source,tokens,t_kw_use) {
+   let stmt_start=current(p,source,tokens).start;
+   let first,second=use_parts(p,source,tokens);
+   if second!=0 { body=list_node(p,source,tokens,a_block,[first,second],stmt_start); }
+   else { body=list_node(p,source,tokens,a_block,[first],stmt_start); }
+   is_suite_body=false;
+  } else if !returned&&(assignment_operator(p,source,tokens)==t_colon_equal||assignment_operator(p,source,tokens)==t_equal||assignment_operator(p,source,tokens)==t_symbol) {
    let stmt_start=current(p,source,tokens).start;
    let single=statement(p,source,tokens);
    body=list_node(p,source,tokens,a_block,[single],stmt_start);
@@ -1532,6 +1538,11 @@ recursive fn atom(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  }
  if t.tag==t_l_brace { let __cleanup_result_57_0: Id = record(p,source,tokens,0,start); { p.depth--; } return __cleanup_result_57_0; }
  if t.tag==t_l_bracket {
+  let pipe=collection_separator(p,tokens,t_pipe,p.index+1);
+  if pipe>=0&&collection_separator(p,tokens,t_left_arrow,pipe+1)>=0 {
+   let result=bare_stream_comprehension(p,source,tokens,start);
+   p.depth--; return result;
+  }
   advance(p,source,tokens); var values=ScratchIdBuffer {};
   while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_bracket) { values.push(expression(p,source,tokens)); if !eat(p,source,tokens,t_comma) { break; } }
   expect(p,source,tokens,t_r_bracket);
@@ -2019,6 +2030,16 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
 
 // Use the iterator module's Step protocol. Like an explicit push source, the
 // generated lambda owns its initial accumulator and honors a downstream stop.
+recursive fn bare_stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32) -> Id {
+ expect(p,source,tokens,t_l_bracket);
+ let item=collection_element(p,source,tokens);
+ expect(p,source,tokens,t_pipe);
+ var qualifiers=ScratchQualifierBuffer {};
+ comprehension_qualifiers(p,source,tokens,qualifiers);
+ let producer=lower_stream_comprehension(p,source,tokens,"",item,qualifiers.items,start);
+ qualifiers.deinit();
+ return producer;
+}
 recursive fn stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],module_name: const u8[:],stream_name: Symbol,start: u32) -> Id {
  expect(p,source,tokens,t_l_bracket);
  let item=collection_element(p,source,tokens);
@@ -2037,7 +2058,8 @@ fn lower_stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token
  let initial=collection_name(p,source,tokens,start);
  let step=collection_name(p,source,tokens,start);
  let outcome=collection_name(p,source,tokens,start);
- let seed=add(p,source,tokens,a_name,intern(p,source,tokens,str(module_name,".continue_with")),0,0,start);
+ let seed_sym=if module_name.len==0 { intern(p,source,tokens,"continue_with") } else { intern(p,source,tokens,str(module_name,".continue_with")) };
+ let seed=add(p,source,tokens,a_name,seed_sym,0,0,start);
  let initial_value=add(p,source,tokens,a_name,initial,0,0,start);
  let initial_step=add(p,source,tokens,a_apply,seed,initial_value,0,start);
  let binding=collection_binding(p,source,tokens,state,initial_step,start);
@@ -2077,7 +2099,8 @@ fn lower_stream_comprehension(p: Parser&,source: const u8[:],tokens: const Token
  let item_type=add(p,source,tokens,a_type_name,item_name,0,0,start);
  let effect_tail=add(p,source,tokens,a_type_name,effect_name,0,0,start);
  let effects=add(p,source,tokens,a_effect_row,0,0,effect_tail,start);
- let step_head=add(p,source,tokens,a_type_name,intern(p,source,tokens,str(module_name,".Step")),0,0,start);
+ let step_sym=if module_name.len==0 { intern(p,source,tokens,"Step") } else { intern(p,source,tokens,str(module_name,".Step")) };
+ let step_head=add(p,source,tokens,a_type_name,step_sym,0,0,start);
  let step_type=add(p,source,tokens,a_type_apply,step_head,acc_type,0,start);
  let own_acc=add(p,source,tokens,a_type_usage,squid_parse_ast::usagekind_own as u32,acc_type,0,start);
  let item_fn=add(p,source,tokens,a_type_function,item_type,step_type,effects,start);
@@ -2131,6 +2154,10 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
    let binding,ret=return_parts(p,source,tokens,token.start,target);
    if binding!=0 {statements.push(binding);}
    statements.push(ret);
+  } else if at(p,source,tokens,t_kw_use) {
+   let first,second=use_parts(p,source,tokens);
+   statements.push(first);
+   if second!=0 {statements.push(second);}
   } else {
    statements.push(statement(p,source,tokens));
   }
@@ -2158,8 +2185,49 @@ fn has_trailing_colon_on_line(p: const Parser&,tokens: const Token[:]) -> bool {
 recursive fn inline_or_suite(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if at(p,source,tokens,t_newline) { return suite(p,source,tokens); }
  let start=current(p,source,tokens).start;
+ if at(p,source,tokens,t_kw_use) {
+  let first,second=use_parts(p,source,tokens);
+  if second!=0 { return list_node(p,source,tokens,a_block,[first,second],start); }
+  return list_node(p,source,tokens,a_block,[first],start);
+ }
  let single=statement(p,source,tokens);
  return list_node(p,source,tokens,a_block,[single],start);
+}
+recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,Id {
+ let start=expect(p,source,tokens,t_kw_use).start;
+ let use_kind=use_binding_kind(p,tokens);
+ if at(p,source,tokens,t_type_identifier)&&use_kind!=0 { return identifier_syntax(p,source,tokens),0; }
+ if (at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false))&&use_kind==2 { return identifier_syntax(p,source,tokens),0; }
+ if at(p,source,tokens,t_identifier)&&use_kind!=0 {
+  let name=lower_identifier(p,source,tokens);
+  var annotation: Id=0;
+  if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
+  let is_lazy=use_kind==2;
+  expect(p,source,tokens,if is_lazy {t_left_tilde} else {t_left_arrow});
+  let value=expression(p,source,tokens);
+  let tag=if is_lazy {a_lazy_use_stmt} else {a_use_stmt};
+  return add(p,source,tokens,tag,name,adapted_use(p,source,tokens,value,start),annotation,start),0;
+ }
+ if use_pattern_arrow_ahead(p,tokens) {
+  let pat_start=current(p,source,tokens).start;
+  let pat=pattern(p,source,tokens);
+  var annotation: Id=0;
+  if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
+  expect(p,source,tokens,t_left_arrow);
+  let value=expression(p,source,tokens);
+  if p.failure!=squid_error::Error.none { return 0,0; }
+  let tmp=collection_name(p,source,tokens,start);
+  let use_node=add(p,source,tokens,a_use_stmt,tmp,adapted_use(p,source,tokens,value,start),annotation,start);
+  let tmp_ref=add(p,source,tokens,a_name,tmp,0,0,start);
+  let let_node=add(p,source,tokens,a_let_stmt,pat,tmp_ref,extra(p,source,tokens,[0 as Id,0 as u32,0 as u32,0 as Id,0 as Id]),pat_start);
+  return use_node,let_node;
+ }
+ if eat(p,source,tokens,t_left_tilde) {
+  let value=expression(p,source,tokens);
+  return add(p,source,tokens,a_lazy_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start),0;
+ }
+ let value=expression(p,source,tokens);
+ return add(p,source,tokens,a_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start),0;
 }
 recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  if p.failure!=squid_error::Error.none { return 0; } let start=current(p,source,tokens).start;
@@ -2200,29 +2268,58 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
   if peek(p,tokens,1)==t_kw_for { return comptime_for(p,source,tokens,false); }
   if peek(p,tokens,1)==t_kw_if { return comptime_if_statement(p,source,tokens); }
  }
- if eat(p,source,tokens,t_kw_use) {
-  let use_kind=use_binding_kind(p,tokens);
-  if (at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false))&&use_kind!=0 { return identifier_syntax(p,source,tokens); }
-  if at(p,source,tokens,t_identifier)&&use_kind!=0 {
-   let name=lower_identifier(p,source,tokens);
-   var annotation: Id=0;
-   if eat(p,source,tokens,t_colon) { annotation=type_expression(p,source,tokens); }
-   let is_lazy=use_kind==2;
-   expect(p,source,tokens,if is_lazy {t_left_tilde} else {t_left_arrow});
-   let value=expression(p,source,tokens);
-   let tag=if is_lazy {a_lazy_use_stmt} else {a_use_stmt};
-   return add(p,source,tokens,tag,name,adapted_use(p,source,tokens,value,start),annotation,start);
-  }
-  if eat(p,source,tokens,t_left_tilde) {
-   let value=expression(p,source,tokens);
-   return add(p,source,tokens,a_lazy_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start);
-  }
-  let value=expression(p,source,tokens); return add(p,source,tokens,a_use_stmt,0,adapted_use(p,source,tokens,value,start),0,start);
+ if at(p,source,tokens,t_kw_use) {
+  let first,second=use_parts(p,source,tokens);
+  if second!=0 { return list_node(p,source,tokens,a_block,[first,second],start); }
+  return first;
  }
- let assignment=assignment_operator(p,tokens);
+ let assignment=assignment_operator(p,source,tokens);
+ if assignment==t_symbol {
+  if at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false) { return identifier_syntax(p,source,tokens); }
+  if at(p,source,tokens,t_identifier) {
+   let target=place(p,source,tokens,start);
+   if p.failure!=squid_error::Error.none { return 0; }
+   let op_tok=current(p,source,tokens);
+   let base_op=if op_tok.tag==t_symbol { compound_assignment_op(text(p,source,op_tok)) } else { "" };
+   if base_op.len==0 { return fail(p,source,tokens,c_expected_token); }
+   advance(p,source,tokens);
+   let rhs=expression(p,source,tokens);
+   if p.failure!=squid_error::Error.none { return 0; }
+   let self_sym=intern(p,source,tokens,"self");
+   let self_ref=add(p,source,tokens,a_name,self_sym,0,0,op_tok.start);
+   let op_sym=intern(p,source,tokens,base_op);
+   let bin=add(p,source,tokens,a_binary,op_sym,self_ref,rhs,start);
+   if p.failure!=squid_error::Error.none { return 0; }
+   p.tree.spans.items[bin].end=p.tree.span(rhs).end;
+   p.tree.operator_origins.push(squid_parse_ast::OperatorOrigin {node:bin,span:Span {op_tok.start,op_tok.end}});
+   return add(p,source,tokens,a_rebind_stmt,target,bin,0,start);
+  }
+ }
  if assignment==t_colon_equal {
   if at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false) { return identifier_syntax(p,source,tokens); }
   if at(p,source,tokens,t_identifier) { let target=place(p,source,tokens,start); if p.failure!=squid_error::Error.none { return 0; } expect(p,source,tokens,t_colon_equal); let value=expression(p,source,tokens); return add(p,source,tokens,a_rebind_stmt,target,value,0,start); }
+  if eat(p,source,tokens,t_l_paren) {
+   var targets=ScratchIdBuffer {};
+   var tuple=false;
+   while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) {
+    let item_start=current(p,source,tokens).start;
+    if at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false) { targets.deinit(); return identifier_syntax(p,source,tokens); }
+    let name=lower_identifier(p,source,tokens);
+    if p.failure!=squid_error::Error.none { targets.deinit(); return 0; }
+    targets.push(add(p,source,tokens,a_pattern_name,name,0,0,item_start));
+    if !eat(p,source,tokens,t_comma) { break; }
+    tuple=true;
+   }
+   expect(p,source,tokens,t_r_paren);
+   if p.failure!=squid_error::Error.none { targets.deinit(); return 0; }
+   if !tuple||targets.len<2 { targets.deinit(); return fail(p,source,tokens,c_expected_token); }
+   let target=list_node(p,source,tokens,a_pattern_product,targets.items,start);
+   targets.deinit();
+   if p.failure!=squid_error::Error.none { return 0; }
+   expect(p,source,tokens,t_colon_equal);
+   let value=expression(p,source,tokens);
+   return add(p,source,tokens,a_rebind_stmt,target,value,0,start);
+  }
  }
  return expression(p,source,tokens);
 }
@@ -2253,6 +2350,21 @@ fn use_binding_kind(p: Parser&,tokens: const Token[:]) -> u8 {
  }
  return 0;
 }
+fn use_pattern_arrow_ahead(p: Parser&,tokens: const Token[:]) -> bool {
+ if p.index>=tokens.len { return false; }
+ let first=tokens[p.index].tag;
+ if first==t_left_arrow||first==t_left_tilde { return false; }
+ var nesting=0; var i=p.index;
+ while i<tokens.len {
+  let tag=tokens[i].tag;
+  if nesting==0 {
+   if tag==t_left_arrow { return true; }
+   if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_fat_arrow||tag==t_equal||tag==t_colon_equal||tag==t_kw_use||tag==t_kw_let||tag==t_kw_func||tag==t_kw_do||tag==t_kw_case||tag==t_kw_if||tag==t_kw_for||tag==t_kw_while { return false; }
+  }
+  if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;
+ }
+ return false;
+}
 // The target of `:=`: a name followed by field and index steps.
 recursive fn place(p: Parser&,source: const u8[:],tokens: const Token[:],start: u32) -> Id {
  var target: Id=0; if at(p,source,tokens,t_identifier) { let name=lower_identifier(p,source,tokens); target=add(p,source,tokens,a_name,name,0,0,start); } else { target=atom(p,source,tokens); }
@@ -2269,13 +2381,32 @@ recursive fn place(p: Parser&,source: const u8[:],tokens: const Token[:],start: 
  }
  return target;
 }
+fn compound_assignment_op(op: const u8[:]) -> const u8[:] {
+ if op=="+=" { return "+"; }
+ if op=="-=" { return "-"; }
+ if op=="*=" { return "*"; }
+ if op=="/=" { return "/"; }
+ if op=="%=" { return "%"; }
+ if op=="&=" { return "&"; }
+ if op=="|=" { return "|"; }
+ if op=="^=" { return "^"; }
+ if op=="<<=" { return "<<"; }
+ if op==">>=" { return ">>"; }
+ return "";
+}
 // Classify before allocating a target. An ordinary call such as f [a, b]
 // must not speculatively parse the argument as an index. A top-level `:=`
-// on the statement's line rebinds; the end-of-file tag stands for none.
-fn assignment_operator(p: Parser&,tokens: const Token[:]) -> squid_parse_token::Tag {
+// or compound assignment (`+=`, `|=`, ...) on the statement's line rebinds;
+// the end-of-file tag stands for none.
+fn assignment_operator(p: Parser&,source: const u8[:],tokens: const Token[:]) -> squid_parse_token::Tag {
  var nesting=0; var i=p.index;
  while i<tokens.len {
-  let tag=tokens[i].tag; if nesting==0 { if tag==t_colon_equal { return tag; } if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_comma||tag==t_r_brace||tag==t_r_paren||tag==t_r_bracket { return t_eof; } }
+  let tag=tokens[i].tag;
+  if nesting==0 {
+   if tag==t_colon_equal { return tag; }
+   if tag==t_symbol&&compound_assignment_op(text(p,source,tokens[i])).len!=0 { return tag; }
+   if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_comma||tag==t_r_brace||tag==t_r_paren||tag==t_r_bracket { return t_eof; }
+  }
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;
  }
  return t_eof;

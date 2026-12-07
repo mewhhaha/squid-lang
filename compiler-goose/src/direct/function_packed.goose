@@ -2404,7 +2404,7 @@ fn matchSoaDestructurePattern(
         return true;
     }
     if ip.tag == squid_check_core::PatternTag.product {
-        let rec_ty_node = m.types.node(ip.ty);
+        let rec_ty_node = m.types.node(squid_check_storage_types::unwrapShared(m.types, ip.ty));
         if rec_ty_node.tag != squid_check_types::Tag.record { return false; }
         let children = m.patternChildren(inner_pat);
         if children.len != (rec_ty_node.b as i64) { return false; }

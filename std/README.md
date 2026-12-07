@@ -653,7 +653,7 @@ still apply.
 | [linalg.sq](linalg.sq) | `Mat2`, `Mat3`, `Mat4`, and general dense `F64` `Mat` (`mul`, `transpose`, `det`, `inv`, LU with partial pivoting, Cholesky, QR, linear `solve`) |
 | [bigint.sq](bigint.sq) | Arbitrary-precision `BigUint` & `BigInt` (`add`, `sub`, `mul`, Karatsuba, 60-bit Harvey/Shoup NTT + `NttPlan`, Knuth D / Newton `div_rem`, `pow`, `gcd`, decimal & radix text/string conversions, `Eq`/`Ord`/`Hash`/`Default`/`Format`) |
 | [word.sq](word.sq) | Precomputed nonzero `U64` divisor for exact two-word `div_rem` and carry arithmetic |
-| [simd.sq](simd.sq) | `v128` SIMD types (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U8x16`, `I16x8`), shuffles, swizzles, bitmasks, relaxed FMA, checked loads/stores, and reductions |
+| [simd.sq](simd.sq) | `v128` SIMD types (`F32x4`, `I32x4`, `F64x2`, `U64x2`, `U16x8`, `I16x8`, `U8x16`, `I8x16`), signed/unsigned comparisons & predicates, multi-byte slides, shuffles, swizzles, bitmasks, `(u8_shr k x) & mask` folding, relaxed FMA, checked/unaligned loads & stores, and reductions |
 
 ### Collections, iteration, and data structures
 
@@ -687,7 +687,7 @@ still apply.
 
 | Module | Highlights |
 | --- | --- |
-| [bytes.sq](bytes.sq) | `#[U8]` / `&[U8]` helpers: full LE/BE `U16`..`F64` readers (`read_*`, `try_read_*`) and writers (`append_*`), multi-byte search/split/replace, general decimal/scientific float formatting & parsing, radix 2..=36 integer formatting & parsing |
+| [bytes.sq](bytes.sq) | `#[U8]` / `&[U8]` helpers: full LE/BE `U16`..`F64` readers (`read_*`, `try_read_*`), in-place unaligned writers (`write_u32_le`, `write_u64_le`), and append writers (`append_*`), multi-byte search/split/replace, general decimal/scientific float formatting & parsing, radix 2..=36 integer formatting & parsing |
 | [string.sq](string.sq) | UTF-8 `String`, zero-copy `StringView`, `Builder`, `Chars`/`CharIndices`, ASCII case/checks, `trim*`/`strip*`/`split*`/`rsplit*`/`replace*`/`pad*`/`repeat`, full integer/float/radix parsing & formatting |
 | [text.sq](text.sq) | Unicode-scalar `Text` (`#[U32]`) operations, `Format` trait, number/collection formatting |
 | [fmt.sq](fmt.sq) | Template `format` (`{}`, `{0}`, `{{`, `}}`), `Display` trait re-export for `$"..."` interpolation, `pad_left`/`pad_right`/`center`, `hex*`/`bin*`/`oct*`, `fixed_f64`, `sci_f64`, `decimal_f64`, `bytes_size` |

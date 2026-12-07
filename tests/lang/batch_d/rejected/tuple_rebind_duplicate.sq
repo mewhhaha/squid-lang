@@ -1,0 +1,7 @@
+// rejects: duplicate_pattern_binding
+func bad (): U32 =>
+  let a = 1u32
+  (a, a) := (2u32, 3u32)
+  return a
+
+io main (): U32 => bad ()

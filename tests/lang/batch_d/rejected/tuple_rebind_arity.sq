@@ -1,0 +1,8 @@
+// rejects: type_mismatch
+func bad (): U32 =>
+  let a = 1u32
+  let b = 2u32
+  (a, b) := (1u32, 2u32, 3u32)
+  return a + b
+
+io main (): U32 => bad ()

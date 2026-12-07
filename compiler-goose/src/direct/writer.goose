@@ -7,6 +7,7 @@ import std;
 import support.error;
 import support.goosehash;
 import support.bytes;
+import support.io;
 
 type ValType = u8;
 let VT_i32: ValType = 0x7f;
@@ -48,10 +49,12 @@ var opt_relaxed_simd: bool = false;
 var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
 var opt_single_shot: bool = false;
+var opt_report_alloc: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
 fn singleShotEnabled() -> bool { return opt_single_shot; }
+fn reportAllocEnabled() -> bool { return opt_report_alloc; }
 fn setWasmFeatures(relaxed_simd: bool, tail_calls: bool) {
     opt_relaxed_simd = relaxed_simd;
     opt_tail_calls = tail_calls;
@@ -61,6 +64,12 @@ fn setMemory64(enabled: bool) {
 }
 fn setSingleShot(enabled: bool) {
     opt_single_shot = enabled;
+}
+fn setReportAlloc(enabled: bool) {
+    opt_report_alloc = enabled;
+}
+fn emitAllocReport(line: const u8[:]) {
+    let _ = squid_io::write_all(squid_io::Writer{2}, line);
 }
 // Configurable guest linear-memory budgets (defaults: 128 MiB stack, 128 MiB heap, 2 MiB transport).
 let default_stack_bytes: u32 = 134217728;
@@ -288,6 +297,7 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A defined function: its signature and complete encoded body (locals + code).
 struct Function { signature: u32 = 0, body: Range }
 struct Custom { name: Range, payload: Range }
+struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.
 struct FunctionName { present: bool = false, text: Range }
 
@@ -407,6 +417,7 @@ root struct Module {
     start: u32 = 0,
     data_offset: u32 = 0,
     data: u8[>..<] = [],
+    data_segments: DataSegment[>..] = [],
     customs: Custom[>..] = [],
     // Function names by function index.
     names: FunctionName[>..<] = [],
@@ -886,7 +897,31 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         squid_direct_relocations::finishCode(code_start);
     }
     // 11: data
-    if module.data.len != 0 {
+    if module.data_segments.len != 0 {
+        var seg_count: u64 = 0;
+        for seg in module.data_segments {
+            if seg.len != 0 { seg_count += 1; }
+        }
+        if seg_count != 0 {
+            uleb(payload, seg_count);
+            for seg in module.data_segments {
+                if seg.len == 0 { continue; }
+                byte(payload, 0);
+                if module.memory64 {
+                    byte(payload, OP_i64_const);
+                    sleb(payload, seg.mem_offset as! i64);
+                } else {
+                    byte(payload, OP_i32_const);
+                    sleb(payload, seg.mem_offset as! i32);
+                }
+                byte(payload, OP_end);
+                uleb(payload, seg.len as! u64);
+                let s0 = seg.start as i64;
+                raw(payload, module.data[s0..s0 + (seg.len as i64)]);
+            }
+            section(out, 11, payload);
+        }
+    } else if module.data.len != 0 {
         uleb(payload, 1);
         byte(payload, 0);
         if module.memory64 {

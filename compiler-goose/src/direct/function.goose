@@ -1309,8 +1309,19 @@ recursive fn collectViewWordOffsets(g: Generator&, ty: Ty, base_off: u32, out: u
         }
         return;
     }
-    // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`)
-    // or unboxed 2-constructor flat nominal with one unit variant (e.g. `Maybe &[U8]`).
+    // Unboxed 1-constructor nominal (e.g. `Lines = $Lines { source: &[U8], index: U32 }`),
+    // field-niche 2-constructor sum (e.g. `Maybe (&[U8], Lines)`), or
+    // unboxed 2-constructor flat nominal with one unit variant (e.g. `Maybe &[U8]`).
+    let is_fn, fn_null_tag, _, _, _, _, fn_err = g.types.fieldNiche(ty);
+    if fn_err == squid_direct_types::Error.none && is_fn {
+        let cases, cerr = g.types.variants(ty);
+        if cerr == squid_direct_types::Error.none && cases.len == 2 {
+            let ppos: i64 = if g.types.variant_tags[cases.tags] == fn_null_tag { 1 } else { 0 };
+            let pty = g.types.variant_payloads[cases.payloads + ppos];
+            collectViewWordOffsets(g, pty, base_off, out, len, overflow, depth + 1);
+        }
+        return;
+    }
     let is_niche, nerr = g.types.anyNiche(ty);
     if nerr != squid_direct_types::Error.none || is_niche { return; }
     let cases, cerr = g.types.variants(ty);

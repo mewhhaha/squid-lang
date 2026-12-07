@@ -460,9 +460,22 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
    self_.failure=context.source_expression_annotations(id); walk(self_,tree,pool,context,locals,n.b,depth+1); bind(self_,tree,pool,context,locals,n.a);
   },
   squid_parse_ast::tag_rebind_stmt => {
-   var root=n.a; while tree.node(root).tag==a_field_access||tree.node(root).tag==a_index_access { root=tree.node(root).a; } let target=tree.node(root);
-   if target.tag==a_name&&!local(self_,tree,pool,context,locals,target.a) { fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(root).start,target.a); return; }
-   let saved=locals.len; let symbol,found=pool.lookup("self"); bind(self_,tree,pool,context,locals,symbol); walk(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); locals.resize(saved);
+   if tree.node(n.a).tag==squid_parse_ast::tag_pattern_product {
+    let pcount=tree.children(n.a).len;
+    for pi in 0..pcount {
+     let child=tree.children(n.a)[pi];
+     let cn=tree.node(child);
+     if cn.tag==squid_parse_ast::tag_pattern_name&&pool.get(cn.a)!="_"&&!local(self_,tree,pool,context,locals,cn.a) {
+      fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(child).start,cn.a);
+      return;
+     }
+    }
+    walk(self_,tree,pool,context,locals,n.b,depth+1);
+   } else {
+    var root=n.a; while tree.node(root).tag==a_field_access||tree.node(root).tag==a_index_access { root=tree.node(root).a; } let target=tree.node(root);
+    if target.tag==a_name&&!local(self_,tree,pool,context,locals,target.a) { fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(root).start,target.a); return; }
+    let saved=locals.len; let symbol,found=pool.lookup("self"); bind(self_,tree,pool,context,locals,symbol); walk(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); locals.resize(saved);
+   }
   },
   squid_parse_ast::tag_if_expr, squid_parse_ast::tag_if_stmt, squid_parse_ast::tag_range_stmt => { walk(self_,tree,pool,context,locals,n.a,depth+1); scope(self_,tree,pool,context,locals,0,n.b,depth+1); scope(self_,tree,pool,context,locals,0,n.c,depth+1); },
   squid_parse_ast::tag_if_let_stmt => {

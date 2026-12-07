@@ -193,6 +193,7 @@ struct DepEntry { id: u32 }
 struct TrapEntry { kind: u8 = 0, unit: u32 = 0, start: u32 = 0, end: u32 = 0, message_start: u32 = 0, message_len: u32 = 0 }
 struct RodataEntry {
     addr: u32 = 0,
+    data_start: u32 = 0,
     count: u32 = 0,
     byte_len: u32 = 0,
     elem_ty: Ty = 0,
@@ -470,8 +471,9 @@ root struct State {
     rodata_fields: RodataFieldEntry[>..] = [],
     rodata_started: bool = false,
     rodata_base: u32 = 0,
-    // Single-shot static .bss scratch reserved before .rodata/stdin (16-byte aligned).
+    // Single-shot static .bss scratch and unified static bump cursor (.bss + .rodata).
     ss_bss_bytes: u32 = 0,
+    ss_static_cursor: u32 = 0,
     // Lazy Design H Seq (~[T]) runtime globals, slab allocator, and per-type helpers.
     seq_rt_ready: bool = false,
     seq_slab_head: u32 = 0,
@@ -688,6 +690,12 @@ fn failOpenCode(g: Generator&, m: const Module&, id: u32, code: Code) {
     if !g.s.composing { return; }
     g.s.compose_start = g.s.text.len as u32;
     g.s.compose_failure = Failure { unit: m.unit, span: spanOf(m, id), code: code };
+}
+fn failOpenSpanCode(g: Generator&, unit: u32, span: Span, code: Code) {
+    g.s.composing = !g.s.has_failure;
+    if !g.s.composing { return; }
+    g.s.compose_start = g.s.text.len as u32;
+    g.s.compose_failure = Failure { unit: unit, span: span, code: code };
 }
 fn put(g: Generator&, text: Chars) { if g.s.composing { g.s.text.append(text); } }
 fn putNumber(g: Generator&, value: u64) { if g.s.composing { putInt(g.s.text, value); } }

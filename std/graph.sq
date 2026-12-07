@@ -401,11 +401,11 @@ pub func scc (nodes: &[n]) -> (edges: n -> #[n] ! { | e }): #[#[n]] ! { | e }
     let rev: map.Map [n, #[n]] = map.with_capacity nodes.length
     for i in 0..nodes.length:
       let u = @copy nodes[i]
-      rev := self.upsert (@copy u) #[] (func prev => @copy prev)
+      rev := self.upsert_own (@copy u) #[] (func prev => prev)
       use nexts <- edges u
       for v in nexts:
         let u_copy = @copy u
-        rev := self.upsert (@copy v) #[u_copy] (func prev => Array.push (@copy prev) (@copy u_copy))
+        rev := self.upsert_own (@copy v) #[u_copy] (func prev => prev.push (@copy u_copy))
       adj := self.insert u nexts
     // Pass 1: iterative DFS postorder over all nodes.
     let visited: set.Set n = set.with_capacity nodes.length

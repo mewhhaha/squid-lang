@@ -1,0 +1,14 @@
+// rejects: own_argument
+import * as map from "std/map"
+
+func insert_twice (m: own map.Map [String, v]) -> (val: v): map.Map [String, v] =>
+  let m1 = m.insert "a" val
+  return m1.insert "b" val
+
+func bad (): U32 =>
+  let m: map.Map [String, #[U32]] = map.with_capacity 4
+  m := insert_twice self #[1u32, 2u32]
+  m := self.upsert_own "a" #[] (func xs => xs.push 99u32)
+  return m.length
+
+io main (): U32 => bad ()

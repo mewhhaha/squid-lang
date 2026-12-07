@@ -1515,7 +1515,7 @@ recursive fn bodyOnlyUsesWorkerMOps(m: const Module&, id: u32, budget: i64&) -> 
             let aop = m.arrayOperation(id);
             let ch = m.children(id);
             match aop {
-                get, length, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le => {},
+                get, length, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {},
                 fill => {
                     if ch.len != 2 { return false; }
                     match m.types.node(m.typeOf(ch[1])).tag {
@@ -1696,7 +1696,9 @@ recursive fn scanSccParamAliases(
                     aop == squid_backend_collection_ops::Op.simd_store_u8x16 ||
                     aop == squid_backend_collection_ops::Op.simd_store_f64x2 ||
                     aop == squid_backend_collection_ops::Op.simd_store_u16x8 ||
-                    aop == squid_backend_collection_ops::Op.simd_store_u64x2;
+                    aop == squid_backend_collection_ops::Op.simd_store_u64x2 ||
+                    aop == squid_backend_collection_ops::Op.store_u32_le ||
+                    aop == squid_backend_collection_ops::Op.store_u64_le;
                 let ch = m.children(rhs);
                 if is_sstore && ch.len >= 3 && inBindingSet(same, same_len, localRef(m, ch[0])) {
                     written = true;
@@ -2677,7 +2679,7 @@ recursive fn emitPeelLeafCall(g: Generator&, f: Fn&, direct: Vals, id: u32) -> V
         let src_arg = g.s.vals[direct.start + (spec.drop_param as i64)];
         if spec.drop_ret_pos == -1 {
             propagateArrayFacts(g, f, src_arg, ret_val);
-        } else if spec.drop_ret_pos >= 0 && tagOf(g, ret_val.ty) == squid_direct_types::Tag.tuple {
+        } else if spec.drop_ret_pos >= 0 && tagOf(g, ret_val.ty) == squid_direct_types::Tag.tuple && spec.drop_word_start + 2 <= ret_val.len {
             let elem_val = Val { src_arg.ty, ret_val.start + spec.drop_word_start, 2 };
             propagateArrayFacts(g, f, src_arg, elem_val);
         }
