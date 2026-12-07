@@ -118,23 +118,45 @@ recursive fn copyRowBody(self_:Copier&,source_row:squid_check_effects::Id,row:sq
     let result, error = self_.destination.effects.row(labels.items, tail); if error != squid_error::Error.none { return 0, squid_check_types::effectError(error); } self_.rows.insert(source_row, result); return result, squid_error::Error.none;
 }
 recursive fn nominal(self_:Copier&,node:squid_check_types::Node,depth:i64)->Id,Error {
+ let src_args = self_.source.nominalArguments(node);
+ if src_args.len <= 8 {
+  var buf: Id[8] = [0; 8];
+  for child, i in src_args {
+   let value, error = copy(self_, child, depth + 1);
+   if error != squid_error::Error.none { return 0, error; }
+   buf[i] = value;
+  }
+  return nominalFinish(self_, node, buf[..src_args.len]);
+ }
  var args=IdBuffer{..};let result,error=nominalBody(self_,node,depth,args);deinit(args);return result,error;
 }
-recursive fn nominalBody(self_:Copier&,node:squid_check_types::Node,depth:i64,args:IdBuffer&)->Id,Error {
-    let error=copyIds(self_,self_.source.nominalArguments(node),depth+1,args);if error!=squid_error::Error.none {return 0,error;}
+fn nominalFinish(self_:Copier&,node:squid_check_types::Node,args:const Id[:])->Id,Error {
     var identity = Identity { node.a, node.b , ..}; let arity = squid_check_types::compilerNominalArity(identity);
     if !arity.present { { let optional_binding_47 .= self_.nominal_mapping; if optional_binding_47 { let mapping .= optional_binding_47; { let optional_binding_46 .= mapping.get(identity); if optional_binding_46 { let relocated .= optional_binding_46; identity = relocated;  }
         else { { let optional_binding_45 .= self_.operation_mapping; if optional_binding_45 { let operations .= optional_binding_45; { let optional_binding_44 .= operations.get(identity); if optional_binding_44 { let relocated .= optional_binding_44; identity = relocated;  } else { return 0, squid_error::Error.type_limit; } }  } else { return 0, squid_error::Error.type_limit; } } } }
      } } }
-    if node.tag == squid_check_types::Tag.projection { var name = self_.source.projectionMember(node); if self_.has_field_mapping { name = self_.field_mapping[name]; } return self_.destination.projection(identity, name, args.items); }
-    return self_.destination.nominal(identity, args.items);
+    if node.tag == squid_check_types::Tag.projection { var name = self_.source.projectionMember(node); if self_.has_field_mapping { name = self_.field_mapping[name]; } return self_.destination.projection(identity, name, args); }
+    return self_.destination.nominal(identity, args);
+}
+recursive fn nominalBody(self_:Copier&,node:squid_check_types::Node,depth:i64,args:IdBuffer&)->Id,Error {
+    let error=copyIds(self_,self_.source.nominalArguments(node),depth+1,args);if error!=squid_error::Error.none {return 0,error;}
+    return nominalFinish(self_, node, args.items);
 }
 recursive fn copy(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
-    saturatingAdd(self_.destination.normalization.import_depth_entries,1); let before = self_.destination.nodes.len;
-    let result, error = copyDepth(self_, source_id, depth); if depth == 0 { saturatingAdd(self_.destination.normalization.import_nodes_added,(self_.destination.nodes.len - before) as u64); } return result, error;
+    saturatingAdd(self_.destination.normalization.import_depth_entries,1);
+    if !self_.associated && source_id <= squid_check_types::never { return source_id, squid_error::Error.none; }
+    var before: i64 = 0;
+    if depth == 0 { before = self_.destination.nodes.len; }
+    let result, error = copyDepth(self_, source_id, depth);
+    if depth == 0 { saturatingAdd(self_.destination.normalization.import_nodes_added,(self_.destination.nodes.len - before) as u64); }
+    return result, error;
 }
 recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
-    if depth >= 1024 { return 0, squid_error::Error.type_limit; } let id = self_.source.head(source_id, 0); { let scalar_lookup_7 .= self_.mapping.get(id); if scalar_lookup_7 {let optional_binding_43:u32=scalar_lookup_7; let known .= optional_binding_43; return known, squid_error::Error.none;  } }
+    if depth >= 1024 { return 0, squid_error::Error.type_limit; }
+    if !self_.associated && source_id <= squid_check_types::never { return source_id, squid_error::Error.none; }
+    let id = self_.source.head(source_id, 0);
+    if !self_.associated && id <= squid_check_types::never { return id, squid_error::Error.none; }
+    { let scalar_lookup_7 .= self_.mapping.get(id); if scalar_lookup_7 {let optional_binding_43:u32=scalar_lookup_7; let known .= optional_binding_43; return known, squid_error::Error.none;  } }
     if self_.associated { let error = self_.destination.chargeProjection(); if error != squid_error::Error.none { return 0, error; } }
     let node = self_.source.node(id); var result: Id = 0; var failure = squid_error::Error.none;
     match node.tag {
@@ -157,13 +179,44 @@ recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
         state_provider => { let a, error = copy(self_, node.a, depth + 1); if error != squid_error::Error.none { return 0, error; } let b, error = copy(self_, node.b, depth + 1); if error != squid_error::Error.none { return 0, error; } let c, error = copy(self_, node.c, depth + 1); if error != squid_error::Error.none { return 0, error; } let value, error = self_.destination.stateProvider(a, b, c); result = value; failure = error; },
         resolver => { let a, error = copy(self_, node.a, depth + 1); if error != squid_error::Error.none { return 0, error; } let value, error = self_.destination.resolver(a); result = value; failure = error; },
         type_constructor => { var identity = Identity { node.a, node.b , ..}; { let optional_binding_42 .= self_.nominal_mapping; if optional_binding_42 { let mapping .= optional_binding_42; { let optional_binding_41 .= mapping.get(identity); if optional_binding_41 { let value .= optional_binding_41; identity = value;  } else { return 0, squid_error::Error.type_limit; } }  } } let value, error = self_.destination.typeConstructor(identity); result = value; failure = error; },
-        record => {var fields=FieldBuffer{..};let value,error=copyRecordBody(self_,node,depth,fields);deinit(fields);result=value;failure=error;},
+        record => {
+            if node.b <= 8 {
+                var fbuf: squid_check_types::Field[8] = [squid_check_types::Field{..}; 8];
+                for i in 0..node.b {
+                    let field = self_.source.recordField(node, i);
+                    var name = field.name;
+                    if self_.has_field_mapping { name = self_.field_mapping[field.name]; }
+                    let ty, error = copy(self_, field.ty, depth + 1);
+                    if error != squid_error::Error.none { return 0, error; }
+                    fbuf[i] = squid_check_types::Field { name, ty, .. };
+                }
+                let value, error = self_.destination.record(fbuf[..node.b]);
+                result = value; failure = error;
+            } else {
+                var fields=FieldBuffer{..};let value,error=copyRecordBody(self_,node,depth,fields);deinit(fields);result=value;failure=error;
+            }
+        },
         nominal, projection => { let value, error = nominal(self_, node, depth); result = value; failure = error; },
         variable => { if !self_.fresh_variables { return 0, squid_error::Error.type_limit; } let value, error = self_.destination.fresh(); result = value; failure = error; },
         function => { let a, error = copy(self_, node.a, depth + 1); if error != squid_error::Error.none { return 0, error; } let b, error = copy(self_, node.b, depth + 1); if error != squid_error::Error.none { return 0, error; } let c, error = copyRow(self_, node.c, depth + 1); if error != squid_error::Error.none { return 0, error; } let value, error = self_.destination.functionWithEffects(a, b, c); result = value; failure = error; },
-        product => {var fields=IdBuffer{..};let value,error=copyProductBody(self_,node,depth,fields);deinit(fields);result=value;failure=error;},
+        product => {
+            if node.b <= 8 {
+                var pbuf: Id[8] = [0; 8];
+                for child, i in self_.source.list(List { node.a, node.b, .. }) {
+                    let value, error = copy(self_, child, depth + 1);
+                    if error != squid_error::Error.none { return 0, error; }
+                    pbuf[i] = value;
+                }
+                let value, error = self_.destination.product(pbuf[..node.b]);
+                result = value; failure = error;
+            } else {
+                var fields=IdBuffer{..};let value,error=copyProductBody(self_,node,depth,fields);deinit(fields);result=value;failure=error;
+            }
+        },
     }
-    if failure != squid_error::Error.none { return 0, failure; } self_.mapping.insert(id, result); return result, squid_error::Error.none;
+    if failure != squid_error::Error.none { return 0, failure; }
+    self_.mapping.insert(id, result);
+    return result, squid_error::Error.none;
 }
 recursive fn copySelectionBody(self_:Copier&,node:squid_check_types::Node,depth:i64,original:const Id[:],choices:IdBuffer&)->Id,Error {
  let error=copyIds(self_,original,depth+1,choices);if error!=squid_error::Error.none {return 0,error;}var identity=Identity{node.a,node.b,..};

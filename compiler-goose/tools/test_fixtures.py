@@ -515,6 +515,19 @@ diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA diffs across all 114 fixtures;
 only JSON frontend work counters (`type_nodes`, `associated_steps`,
 `inference_steps`, `check_occurs_steps`) updated.
 
+Checker Hot Paths Round 2 (7 December 2026) preserved non-variable closed-graph
+certificates across `types.goose::rollback` (while scoping `Tag.variable`
+shortcuts to `effects.physical_epoch + 1`), added unchanged-node reuse and lazy
+scratch allocation in `substitute*`, generalized `openCovariant` fast paths to
+<=16-arg curried chains, added stack-buffered `nominal`/`record`/`product` and
+primitive fast paths in `check_scheme_import.goose`, added cross-contract and
+same-imported-producer skips in `check.goose::implementationCoherence`, and
+added concrete rigid-head disjointness fast-rejects and stack-buffered
+instantiation/charging in `check/trait_patterns.goose`. Re-recorded
+`expected.json`: 0 exit-code diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA
+diffs across all 114 fixtures; only `associated_steps`/`inference_steps`
+(strictly lower on 113 fixtures) and `type_nodes` (-24 on 3 fixtures) updated.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """
