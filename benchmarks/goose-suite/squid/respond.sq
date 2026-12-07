@@ -156,7 +156,8 @@ func handle (buf: own #[U8]) -> (item: own #[U8]) -> (seed: U64): (#[U8], #[U8],
     hash := rng.fnv_step self (item.at 22)
     hash := fnv_fixed self HASH_PRICE FNV_POW_9
     hash := fnv_span item 32 item_len self
-    buf := Array.extend_view self item[0 .. item_len]
+    if item_len <= item.length:
+      buf := Array.extend_view self item[0 .. item_len]
     total := self + qty * price
 
   buf := Array.extend self K_TOTAL

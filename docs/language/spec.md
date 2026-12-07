@@ -152,10 +152,10 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `.` | member / chain / field splice `.(f)` | type member / trait output | |
 | `..` | range (`start..end`) | | |
 | `...` | collection spread (`#[a, ...xs]`) | | collection rest (`[a, ...rest]`, `[a, ...]`) |
-| `[ ]` | indexing (`xs[i]`) | multi-arg types (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
+| `[ ]` | indexing (`xs[i]`); stream comprehension (`[e \| x <- xs]`) | multi-arg types (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
 | `:` | suite opener; annotation; field | annotation; field | field |
 | `=` | definition | definition; field default | |
-| `:=` | shadowing evolution | | |
+| `:=` | shadowing evolution (and `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`) | | |
 | `->` | curried parameter separator | function type | |
 | `=>` | function / arm body | | arm body |
 | `<-` | comprehension generator; strict `use` bind | | |
@@ -612,7 +612,7 @@ Primary     = Integer | Float | String | "true" | "false" | "()"
             | SparkExpr
             | "#fields" TypeAtom | "#variants" TypeAtom
 SparkExpr   = "spark" "#[" CollectionExpr "|" Pattern "<-" (Range | Expression) "]"
-StreamExpr  = LowerName "." "stream" "[" Expression "|" Generator ("," Qualifier)* "]"
+StreamExpr  = (LowerName "." "stream")? "[" Expression "|" Generator ("," Qualifier)* "]"
 Field       = LowerName (":" Expression)?
 Qualifier   = Generator | "let" Pattern "=" Expression
             | Expression
@@ -628,11 +628,13 @@ Range       = Expression ".." Expression
 - Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
   (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
   sequences, ranges (`0..n`), and any iterable.
-- A stream comprehension uses a module alias for `std/iter`, as in
-  `iter.stream [x * x | x <- 0..n]`. It returns a push source using that
-  module's `Step` protocol. It evaluates its generators, guards, and result
-  during traversal without building a collection. If a consumer stops, the
-  source returns its final step without evaluating any more qualifiers.
+- A stream comprehension can be written directly with bare brackets
+  `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
+  alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`
+  using `Step` (`continue_with` / `stop_with`) that evaluates its generators,
+  guards, and result during traversal without building an intermediate
+  collection. If a consumer stops early, the source returns immediately without
+  evaluating any further qualifiers.
 - `@spark #[body | pat <- source]` and `@spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable
@@ -654,8 +656,10 @@ Range       = Expression ".." Expression
   execute fixed deterministic chunks in parallel (`squid:par.dispatch` /
   `squid:par_run`) and combine `@par_reduce` partial results in fixed chunk order
   for bit-exact reproducibility independent of thread count.
-- Declaration attributes `@[inline]` and `@[cold]` guide direct-backend inlining
-  and emit the `squid:cold` custom section for AOT cold-path placement.
+- Declaration attributes `@[inline]`, `@[cold]`, and `@[noinline]` guide
+  direct-backend inlining and emit the `squid:cold` custom section so cold /
+  noinline functions stay out-of-line in both `squidc` and Binaryen `wasm-opt`
+  as well as AOT cold-path placement.
 - `_` in expression position is a typed hole (compile error reporting expected
   type and locals in scope).
 
@@ -753,15 +757,19 @@ LetStmt = "let" Pattern (":" Type)? "=" Expression ("else" ":" Suite)?
 - **Value restriction:** Only a `let` bound to a syntactic `func` generalizes.
 - The RHS of `let` must be pure.
 
-### 9.2 Shadowing: `:=` and `self`
+### 9.2 Shadowing: `:=`, Compound Assignment, and `self`
 
 ```
-Rebind = Place ":=" Expression
-Place  = LowerName ("." LowerName | "[" Expression "]")*
+Rebind     = Place (":=" | CompoundOp) Expression
+CompoundOp = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+Place      = LowerName ("." LowerName | "[" Expression "]")*
 ```
 
 - `name := expr` consumes the old version of `name` (visible as `self` on the
   RHS) and shadows `name` with the new value for the rest of its scope.
+- `place <op>= rhs` is pure syntactic sugar for `place := self <op> rhs` (e.g.,
+  `total += x`, `items[i] *= k`, `flags |= 1u64 << bit`), preserving single
+  left-to-right evaluation of index expressions and uniqueness checking.
 - `name.path := expr` builds the successor along `path` with `self` naming the
   old leaf value. The root and all index expressions evaluate once, left to
   right.
@@ -839,6 +847,13 @@ let score = fork world:
     an indented `Suite` or a single `Statement` on the same line after `:`
     (e.g., `if n == 0: return 0`, `else n < 4: break`, `while i < n: i := self + 1`,
     `for x := in xs: x := self + 1`).
+  - **Simultaneous tuple rebinding:** `(a, b, ...) := expr` evaluates `expr`
+    once and simultaneously rebinds two or more distinct existing locals (with
+    `_` allowed as a discard slot), e.g., `(a, b) := (b, a)` or
+    `(c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, id)`. `self` is not
+    bound on the right-hand side of a tuple rebinding. Duplicate target names
+    are rejected (`duplicate_pattern_binding`), and unknown target names are
+    rejected (`unknown_rebinding`).
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
     `for[label]? pat in range_or_collection:`. The pattern binds names for

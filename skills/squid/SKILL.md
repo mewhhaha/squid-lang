@@ -11,16 +11,16 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 
 1. **Pure-by-default functional language with zero-GC in-place ownership.**
    - There is no garbage collector and no Rust `'a` lifetime syntax.
-   - Owned arrays (`#[T]` / `Array T`) update in place via pure shadowing `:=` (`xs[i] := ...`, `xs := self.push v` / `xs := @storage.push self v`) whenever the compiler statically proves unique ownership.
+   - Owned arrays (`#[T]` / `Array T`) update in place via pure shadowing `:=` (`xs[i] := ...`, `xs := self.push v`, `xs := self.store_u8x16 i v`) or compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) whenever the compiler statically proves unique ownership; multiple locals can be updated simultaneously via tuple destructuring rebinding `(a, b) := (b, a)`.
 2. **Indentation-sensitive grammar (no `{ ... }` statement blocks).**
    - Functions use `func name (a: T) -> (b: U): R =>` followed by either a single expression (implicit return) or an indented suite with explicit `return`.
    - `->` separates curried parameters; `:` before `=>` introduces the return type.
    - Algebraic data types always use `type Name is data = $Ctor1 T | $Ctor2`, and every constructor reference/pattern starts with `$`.
    - Control flow supports `if cond:` / `if let pat = expr:` / `else cond:` / `else if cond:` / `else let pat = expr:` / `else:` (with inline single-line clauses like `if n == 0: return 0`), `for` and `while` loops, optional loop labels (`for[lbl]`, `while[lbl]`), targeted `break[lbl]` / `continue[lbl]`, and `return[func_name] value` / `return[do] value`.
 3. **Strict explicitness.**
-   - Array literals use `#[1, 2, 3]` (never bare `[1, 2, 3]`); bare `[...]` is for destructuring patterns in `case`, `let`, `if let`, and `for` across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]`, and `~[T]` (`...rest` binds `&[T]` on arrays, CoW `~[T]` on `~[T]`, and anonymous `...` only on `%[T]`).
+   - Collection literals use `#[1, 2, 3]`, `%[...]`, `~[...]` (never bare `[1, 2, 3]`); bare `[expr | x <- xs, guard]` is a lazy zero-allocation stream comprehension (`std/iter.Stream`), and bare `[...]` in patterns destructures `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]`, and `~[T]` (`...rest` binds `&[T]` on arrays, CoW `~[T]` on `~[T]`, and anonymous `...` only on `%[T]`).
    - Boolean operators are `and`, `or`, `not` (`true` / `false`).
-   - No implicit `U32` / `F32` numeric conversions (`@u32.to_f32`, `@f32.to_u32`).
+   - No implicit `U32` / `F32` numeric conversions (`@u32.to_f32`, `@f32.to_u32`); all integer widths support `.trailing_zeros`/`.leading_zeros`/`.count_ones` and mixed-width shifts (`x << shift_u32` / `x >> shift_u32`).
    - Array length is `.length` (not `.len`).
 
 ## Ownership Recipe
@@ -29,8 +29,8 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 - **Update-and-return parameter:** `func push_one (xs: own #[U32]) -> (v: U32): #[U32] =>` — caller moves `xs` in, callee updates in place with `xs := self.push v` (or `return @storage.push xs v` / `xs[i] := ...`), and returns `xs` zero-copy.
 - **Need to keep the old value after moving or before updating a binding:** call `.copy` explicitly (`let snap = xs.copy` or `consume xs.copy`).
 - **Share read-only in O(1):** `let shared: *#[U32] = @freeze xs`.
-- **Choose the right collection:** `#[T]` for random access / `spark` SIMD, `#[N; T]` for zero-runtime fixed arrays (including inside flat records/structs, tuple returns from `@[inline]` helpers, and domain-typed index tables like `#[256; 0..4096]`), `%[T]` for append-and-scan SoA records or split-stream sums, `~[T]` for O(1) reverse/copy and O(log16 m) split/concat/front edits.
-- **Explicit SIMD (`std/simd`):** use `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` for `v128.const` tables (preserved zero-spill across `@[inline]` returns), `u8_*`/`u16_*` bitwise/comparisons/predicates/`extract`/`u8_slide_right_1`/`i32_dot_i16`/`u32_extadd_pairwise_u16`, `while n - i >= 16:` and offset chunk windows `i + k` for bounds-check-free loops, `simd.u8x16_slice_u64`/`u32`, and in-place `simd.store_*` on `own #[N; T]`.
+- **Choose the right collection:** `#[T]` for random access / `@spark` SIMD, `#[N; T]` / `@array.fill N v` for zero-runtime fixed/static `.bss` arrays (including `&CONST[..]` zero-copy `.rodata` views, local `&work[..]` views, flat records/structs, tuple returns from `@[inline]` helpers, and domain-typed index tables like `#[256; 0..4096]`), `%[T]` for append-and-scan SoA records or split-stream sums, `~[T]` for O(1) reverse/copy and O(log16 m) split/concat/front edits, and bare `[expr | x <- xs]` for zero-allocation lazy push streams. Use `--report-alloc` to inspect storage placement.
+- **Explicit SIMD (`std/simd`) & method loads/stores:** use `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` for `v128.const` tables (preserved zero-spill across `@[inline]` returns), `u8_*`/`i8_*`/`u16_*` bitwise/comparisons/predicates (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`)/`extract`/slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`)/`(u8_shr k x) & mask` fusion/`i32_dot_i16`/`u32_extadd_pairwise_u16`, `while n - i >= 16:` / `while ck + 64 <= p:` / `if p <= CONST:` for bounds-check-free loops, `simd.u8x16_slice_u64`/`u32`, `bytes.write_u32_le`/`write_u64_le`, and method-style `buf.load_u8x16`/`buf := self.store_u8x16`/`load_u32_le`/`store_u32_le`/`load_u64_le`/`store_u64_le` on `Array`/`View`/`SizedArray`. Mark cold fallback helpers `@[cold]` or `@[noinline]` (preserved through `--wasm-opt=O4`).
 - **Templates, composition & propagation:** use `$"..."` for symmetric interpolation/pattern matching, `do try:` (`use v <- fallible`) for zero-overhead `Maybe`/`Result` early return, `>>>`/`<<<` and operator sections (`(+ 1)`, `(== ',')`), and backtick infix (``x `F32.min` y``) at precedence `80`.
 
 ## Effects Recipe
@@ -49,7 +49,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 
 ```sh
 squid check path/to/file.sq
-squid build path/to/file.sq build/out.wasm
+squid build path/to/file.sq build/out.wasm [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--wasi] [--report-alloc]
 squid guide --cheatsheet
 squid guide --idioms
 squid guide --list

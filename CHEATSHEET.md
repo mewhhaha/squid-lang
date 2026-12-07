@@ -7,12 +7,12 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 | Don't write | Write instead | Why |
 |---|---|---|
 | `fn add(a, b) -> U32 { ... }` | `func add (a: U32) -> (b: U32): U32 =>` | `func`, curried `->`, return after `:`, indented suite after `=>` |
-| `[1, 2, 3]` (as expression) | `#[1, 2, 3]` | Collection literals use `#[...]`, `%[...]`, `~[...]`; bare `[...]` is for destructuring patterns |
+| `[1, 2, 3]` (as array literal) | `#[1, 2, 3]` | Collection literals use `#[...]`, `%[...]`, `~[...]`; bare `[expr \| x <- xs]` is a lazy stream comprehension (`std/iter`), and `[...]` in patterns destructures collections |
 | `type Opt = Some U32 \| Nothing` | `type Opt is data = $Just U32 \| $Nothing` | Data types need `is data` and `$` constructors |
 | `Some 1`, `None` | `$Just 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Just` / `$Nothing` |
 | `a && b`, `a \|\| b`, `!a` | `a and b`, `a or b`, `not a` | Word boolean operators |
 | `xs.len` | `xs.length` | Array length property is `.length` |
-| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local rebinding uses `:=` (`x := self + 1`) |
+| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` or `x += 1` | Local evolution uses `:=` (`x := self + 1`, `(a, b) := (b, a)`) or compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`) |
 | `1 + 2.0` | `@u32.to_f32 1 + 2.0` | No implicit `U32` / `F32` conversion |
 | `let t = Clock.now ()` | `use t <- Clock.now ()` | Effects require `use <-` and `handler` + `.handle ... .run` / `@handle` |
 | Updating a borrowed param | `func f (xs: own #[U32]): #[U32] =>` | Mark parameter `own` or copy via `let local = xs.copy` |
@@ -21,6 +21,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 
 - `Unit` (`()`), `Bool` (`true`, `false`), `U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64`, `F32`, `F64`.
 - Integer/float suffixes (optional `_`): `42u8`, `-12i8`, `1000u16`, `-500i16`, `100u32`, `-42i32`, `100u64`, `-9223372036854775808i64`, `1f32`, `1.5f64`. Unsuffixed integer defaults to `U32`, unsuffixed float defaults to `F32`.
+- Integer bit-ops & shifts: `.trailing_zeros`, `.leading_zeros`, and `.count_ones` work across **all** integer types (`U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64`, returning `U32`). Bitwise shifts `<<` and `>>` accept a `U32` shift amount on every integer width (`val_u64 << shift_u32`, `byte >> 4u32`) as well as same-width shifts.
 - Bitfields: `@[packed]` (or `@[packed(U8|U16|U32|U64)]`) packs single-constructor records with `Bool`, integer, enum, and range-typed (`0..=15`) fields into a single machine word with zero runtime overhead.
 - Refined integer & length types: integer ranges & open-ended domains (`0..=255`, `1..`, `0..`), bounded indices (`0..<n` / `Index n`), symbolic array length arithmetic (`#[n + 1; T]`, `#[a + b; T]`), and non-empty / min-length arrays (`#[1..; T]`, `#[k..; T]`).
 - Char literals (`'a'`, `'\n'`, `'\x1b'`, `'é'`) type-check to `U8` (default if `<= 255`) or `U32` (any Unicode scalar), and work in `case` patterns.
@@ -33,8 +34,9 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 - Traits, derives & operators: `@[derive(Eq, Hash, Ord, Codec)]` generates structural implementations for `std/equality`, `std/hash`, `std/ord`, and `std/codec`. Read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains (while producer/owning traits like `Default` and `Codec` refuse unsafe lifting). Mixed-operand operators support right-operand fallback (`2.0 * v` via `Vec2.rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - Flow narrowing & type guards: `if` / `and` / `or` / `not` narrow local bindings, record paths (`p.x`), sum variants (`$Just`, `$Ok`), and cross-function predicate helpers.
 - Standard modules: batteries-included `std/` spanning core traits (`prelude`, `ops`, `equality`, `hash`, `ord`, `default`, `convert`, `functor`, `codec`, `char`), collections (`array`, `iter`, `fold`, `map`, `set`, `btree`, `dsu`, `deque`, `heap`, `ring`, `pool`, `bitset`, `rolling`, `summary`, `memo`), algorithms (`sort`, `graph`, `grid`), numerics/SIMD (`math`, `vector`, `linalg`, `bigint`, `word`, `simd`), text/data (`string`, `text`, `bytes`, `fmt`, `json`, `regex`, `csv`, `encoding`, `compress`), utilities (`rand`, `crypto`, `datetime`, `path`, `args`, `test`), and host-capability effects (`io`, `fs`, `time`, `env`, `net`, `log`, `runtime`, `kernel`, `process`, `flat`). See `std/README.md`.
-- Explicit SIMD (`std/simd`): `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, `I8x16`; constant `v128.const` constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, constant `*_splat`), full `u8_*`/`u16_*` arithmetic/bitwise/comparison/predicate (`any_*`, `all_true`), lane extraction (`u8_extract`/`u16_extract`), `u8_slide_right_1`, `u16_extadd_pairwise`/`u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, `u8x16_slice_u64`/`u32`, and in-place sized-array `simd.store_*` (preserving zero-spill `v128` across `@[inline]` returns).
-- Compiler attributes: `@[inline]` (prioritize inlining on small helpers) and `@[cold]` (de-prioritize cold/error paths via `squid:cold`).
+- Lazy stream comprehensions: bare `[expr | x <- xs, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), ready for pipelines (`[x * x | x <- 0..n, x % 2 == 0] |> iter.sum`) or collecting into `#[...]` / `%[...]` / `~[...]`.
+- Explicit SIMD (`std/simd`) & unaligned byte/SIMD methods: `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, `I8x16`; constant `v128.const` constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, constant `*_splat`), full `u8_*`/`i8_*`/`u16_*` arithmetic/bitwise/comparison/predicate (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`, `any_*`, `all_true`), lane extraction (`u8_extract`/`u16_extract`), multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`), `(u8_shr k x) & const_mask` -> `i16x8.shr_u` fusion, `u16_extadd_pairwise`/`u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, `u8x16_slice_u64`/`u32`, unaligned `bytes.write_u32_le`/`write_u64_le` & `simd.store_u32_le`/`store_u64_le`, and method-style `buf.load_u8x16`/`buf.store_u8x16`/`buf.load_u32_le`/`buf.store_u32_le`/`buf.load_u64_le`/`buf.store_u64_le` on `Array`, `View`, and `SizedArray` (preserving zero-spill `v128` across `@[inline]` returns).
+- Compiler attributes: `@[inline]` (prioritize inlining on small helpers), `@[cold]`, and `@[noinline]` (prevent inlining and de-prioritize cold/error paths via `squid:cold`, preserved across both `squidc` and Binaryen `wasm-opt`).
 - Wide 64×64->128 multiply: `U64.mul_wide a b` returns `(lo, hi)` as `(U64, U64)`.
 
 ## 3. Functions, Control Flow & Patterns
@@ -53,15 +55,15 @@ func classify (x: U32): U32 =>
 io main (): U32 =>
   let sum = 0u32
   for i in 0 .. 10:
-    sum := self + i
+    sum += i
   let r = 0u32
   while[outer] r < 4:
     let c = 0u32
     while c < 4:
       if r + c == 3: break[outer]
-      sum := self + 1
-      c := self + 1
-    r := self + 1
+      sum += 1
+      c += 1
+    r += 1
   return sum + classify 5
 ```
 
@@ -96,8 +98,8 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
 
 ## 4. Ownership, Borrowing & In-Place Updates
 
-- Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`.
-- Fixed-length arrays `#[N; T]` stay zero-runtime (static `.bss` / stack) even when returned from `@[inline]` helpers (directly or in a tuple `(#[N; T], U32)`) or stored inside flat structural records (`{ seen: #[64; U64], cur: #[64; U64] }`) and single-constructor data structs (`$State { ... }`). Domain-typed arrays (`#[256; 0..4096]`) propagate element bounds to downstream indexing (`adj[cur[i]]`).
+- Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a[i] += delta`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`, `a := self.store_u8x16 i v`.
+- Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay zero-runtime (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) even alongside `&CONST[..]` zero-copy `.rodata` views (order-independent), local `&work[..]` views, `@[inline]` helpers returning `#[N; T]` or `(#[N; T], U32)`, and flat structural records/single-constructor structs. Pass `--report-alloc` to inspect storage placement. Domain-typed arrays (`#[256; 0..4096]`) propagate element bounds to downstream indexing (`adj[cur[i]]`).
 - `let b = a` **borrows** `a` until `b`'s last read; updating `a` while `b` is still live fails with `[ALIASED_UPDATE]`.
   - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before updating `a`.
 - Passing `a` to an `own` parameter **moves** `a`; reading `a` afterward fails with `[SPENT_VALUE]`.
@@ -156,6 +158,8 @@ io run (): F32 =>
 ```sh
 squid check app.sq                            # type-check with agent diagnostics
 squid build app.sq build/app.wasm             # compile to Wasm ABI 8
+squid build app.sq build/app.wasm --wasm-opt  # optimize via Binaryen wasm-opt (default O2; or --wasm-opt=O3|O4|Os|Oz|none)
+squid build app.sq build/app.wasm --wasi --wasi-buffered-stdin --wasm-opt=O4 --report-alloc  # WASI binary + alloc report
 squid build app.sq build/app.wasm --aot       # AOT-compile to a native binary via wtime-aot (--opt=fast default)
 squid build app.sq build/app.wasm --aot --opt=peak # Peak throughput via wtime-aot C backend (-O3)
 squid build app.sq build/app.wasm --memory64  # Emit Wasm memory64 (64-bit linear memory addressing)

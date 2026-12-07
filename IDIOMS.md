@@ -13,6 +13,7 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
 | `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`@freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
+| `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy zero-allocation push stream (`std/iter.Stream`); short-circuits on early consumer stop | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect`) |
 | `*T` | `@freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
 
 Prefer `%[T]` when you only push and scan sequentially, especially for sum types (`for ev in events: case ev of ...` fuses tag scanning and skips runs in 16-byte SIMD) and wide records where loops only read a subset of fields (SoA). Prefer `~[T]` when you need cheap `.copy`, `.reverse`, `.split`, `.concat`, or front edits:
@@ -29,7 +30,7 @@ func net_damage (raw: #[U32]): U32 =>
   for ev in events:
     case ev of
       $Hit dmg =>
-        total := self + dmg
+        total += dmg
       $Heal _ => ()
       $Miss => ()
   return total
@@ -50,7 +51,7 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ## 2. Zero-Copy Ownership, `own`, and In-Place Updates
 
 - **Borrow by default.** An unannotated parameter (`func sum (xs: #[U32])`) borrows with zero copies and leaves ownership with the caller.
-- **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for records/structs holding fixed `#[N; T]` or dynamic arrays) and rebind with `:=` (`xs := self.push v`, `xs[i] := self * 2`, `state.field := ...`). Fixed-length `#[N; T]` fields inside flat records or single-constructor structs and tuple returns `(#[N; T], U32)` from `@[inline]` helpers stay zero-runtime (stack / static `.bss`) with zero GC and zero extra allocation.
+- **Take `own` to update and return in place.** Use `xs: own #[T]` (or `state: own State` for records/structs holding fixed `#[N; T]` or dynamic arrays) and evolve in place with `:=` (`xs := self.push v`, `xs := self.store_u8x16 i v`, `state.field := ...`), compound assignment (`total += x`, `xs[i] *= factor`, `mask |= 1u64 << bit`, `i += 1`, supporting `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`), or simultaneous tuple rebinding (`(a, b) := (b, a)`). Fixed-length `#[N; T]` and local `@array.fill N val` scratch buffers stay zero-runtime (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_LUT[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, flat records/single-constructor structs, and tuple returns `(#[N; T], U32)` from `@[inline]` helpers. Pass `--report-alloc` to inspect storage placement decisions.
 - **Make timeline splits explicit.**
   - `x.copy` — O(n) independent uniquely owned copy (O(1) for `~[T]`).
   - `@freeze x` — O(1) immutable `*T` shared across scopes and closures.
@@ -61,7 +62,7 @@ io main (): U32 => net_damage #[0, 4, 3, 6] + mirror_middle 8
 ```squid
 func scale_and_append (xs: own #[F32]) -> (factor: F32) -> (extra: F32): #[F32] =>
   for i in 0 .. xs.length:
-    xs[i] := self * factor
+    xs[i] *= factor
   xs := self.push extra
   return xs
 
@@ -70,7 +71,7 @@ func preview_first (xs: own #[F32]): (F32, F32) =>
     return (0.0, 0.0)
   let speculated: F32 = 0.0
   fork xs:
-    xs[0] := self + 10.0
+    xs[0] += 10.0
     speculated := xs[0]
   // `xs` is rolled back automatically after `fork` exits.
   return (speculated, xs[0])
@@ -137,10 +138,10 @@ io main (): U32 =>
 - **Vectorize pure elementwise maps with `@spark`.** `@spark #[expr | i <- 0 .. n]` compiles to 4-wide Wasm `v128` SIMD (and reuses uniquely owned buffers in place when assigned back).
 - **Scale across CPU cores with `@par_spark` and `@par_reduce`.** `@par_spark #[expr | i <- 0 .. n]` and `@par_reduce init combine #[expr | i <- 0 .. n]` outline pure parallel chunk workers over native OS threads (`SQUID_THREADS=N`) with deterministic fixed-chunk reduction order (bit-exact across thread counts, even for `F32`/`F64`). Captures must be shareable (`*T`, `&[T]`, or scalars — non-frozen owned containers are statically rejected with `PARALLEL_MUTABLE_CAPTURE`).
 - **Stream host buffers zero-copy with `&[T]`.** Entrypoints taking `buf: &[U8]` (or `&[U32]`, `&[F32]`, `&[F64]`, `(meta, &[T])`) read directly from read-only host memory (`squid:host_ro`, memory 1) without copying through the transport bank.
-- **Compose zero-alloc pipelines and dense structures.** Use `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]` to guide inlining and cold-code placement.
-- **Write direct `for v in xs:` reductions.** `for v in xs: acc := self + v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
+- **Compose zero-alloc pipelines and dense structures.** Use bare stream comprehensions `[expr | x <- xs, guard]` and `std/iter` push `Stream` (`from_view` -> `filter` -> `map` -> `fold`) for fused zero-allocation pipelines, `std/ring` (`Pow2`, `Ring a`) for branch-free masked circular buffers, `std/pool` (`Pool a`, `Handle a`) for generational dense-sparse handles, and `@[inline]`/`@[cold]`/`@[noinline]` to guide inlining and cold-code placement (preserved through both `squidc` and Binaryen `--wasm-opt=O4`).
+- **Write direct `for v in xs:` reductions.** `for v in xs: acc += v` automatically lowers to 16-wide `v128` SIMD for `U32`/`I32`, 8-wide `v128` for `U64`/`I64`, and exact IEEE-754 left-to-right 4× unrolled loops for `F32`/`F64` across `#[T]`, `%[T]`, and `~[T]`.
 - **Pre-reserve or use counted range-push loops.** `for i in 0 .. n: out := self.push (a * i + b)` pre-reserves once and fills via SIMD without repeated growth checks; for conditional pushes, start with `Array.with_capacity n`.
-- **Use `std/simd` directly for byte-level / 16-bit / custom SIMD kernels.** Build constant tables with `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` (all folded to `v128.const`, staying zero-spill across `@[inline]` returns). Combine `u8_*` / `u16_*` arithmetic, bitwise, comparisons, `any_*` / `all_true` predicates, `u8_extract` / `u16_extract`, `u8_slide_right_1`, `u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask` / `u16_bitmask` / `u32_bitmask`, and `simd.u8x16_slice_u64`/`u32`. Scan chunks with `while n - i >= 16:` or offset chunk windows `i + k` (bounds-check elided via unified inductive loop-carry, branch-guarded merge, `min`/`max`, and `U32x4` lane-range proofs), and write in place to `own #[N; T]` with `simd.store_*` (and direct narrow `U8`/`I8`/`U16`/`I16` element stores elide redundant low-bit masks).
+- **Use `std/simd` and method-style SIMD/LE loads & stores for byte-level / 16-bit kernels.** Build constant tables with `simd.u8x16 #[...]` / `simd.u16x8 #[...]` / `simd.i16x8 #[...]` and constant `*_splat` (all folded to `v128.const`, staying zero-spill across `@[inline]` returns), or borrow larger module constants zero-copy via `&CONST_LUT[..]`. Combine `u8_*` / `i8_*` (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`) / `u16_*` arithmetic, bitwise, comparisons, `any_*` / `all_true` predicates, `u8_extract` / `u16_extract`, multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`), `(simd.u8_shr k v) & const_mask` (fused to `i16x8.shr_u`), `u32_extadd_pairwise_u16`, `i32_dot_i16`, `u8_bitmask` / `u16_bitmask` / `u32_bitmask`, and `simd.u8x16_slice_u64`/`u32`. Read/write unaligned chunks directly via `buf.load_u8x16 i`, `buf := self.store_u8x16 i v`, `buf.load_u32_le i`, `buf := self.store_u32_le i w`, `buf.load_u64_le i`, `buf := self.store_u64_le i w` (on `Array`, `View`, and `SizedArray`, or `bytes.write_u32_le`/`write_u64_le`). Scan chunks with `while n - i >= 16:`, `while ck + 64 <= p:` (with constant/owner-length `p` bounds), or runtime guards `if p <= CONST:` so all chunk bounds checks are elided statically, and use `.trailing_zeros`/`.leading_zeros`/`.count_ones` and mixed-width shifts (`x << shift_u32`) on every integer width.
 - **Use domain-typed fixed arrays (`#[256; 0..4096]`)** when storing bounded indices into another fixed table (`#[4096; U64]`): the element domain propagates into `adj[cur[i]]` without manual `& mask` checks.
 - **Keep `#kernel` and `#process` pure.** Exported compute kernels and stateful processes cannot perform unhandled effects; pass flat arrays or scalars across the host boundary.
 
@@ -287,7 +288,9 @@ io main (): U32 =>
 | `simd.u8x16`/`u16x8`/`i16x8 #[...]` + `u8_*`/`u16_*` + `simd.store_*` | Manual lane-by-lane splat/replace chains | Folds to `v128.const`, stays zero-spill across `@[inline]` returns, and updates fixed arrays in place |
 | `do try:` + `use v <- expr` / `let $Just v = opt else: return 0` | Nested `case` pyramids | Zero-overhead early propagation via `return[do]` and flat happy paths |
 | `#[N; 0..M]` domain-typed index arrays | Manual `& (M - 1)` masks on every lookup | Static element-range proofs eliminate redundant downstream bounds checks |
-| `xs := self.push v` / `xs[i] := self + 1` | Rebuilding arrays per iteration | Updates uniquely owned storage in place with zero copies |
+| `xs := self.push v` / `xs[i] += 1` / `total += x` | Rebuilding arrays or noisy `x := self + 1` in tight loops | Updates uniquely owned storage in place with zero copies and clean arithmetic evolution |
+| `[x * x \| x <- 0..n, x % 2 == 0] \|> iter.sum` | Materializing temporary `#[...]` arrays just to fold/reduce | Bare stream comprehensions fuse zero-allocation push iteration with early-stop support |
+| `@[cold]` / `@[noinline]` + `--wasm-opt=O4` + `--report-alloc` | Letting rare fallback loops bloat hot functions or guessing `.bss` vs heap | Keeps cold paths out-of-line through Binaryen and verifies static `.bss` / `.rodata` views |
 | `let snap = xs.copy` only when needed | Defensive `.copy` on every call | Unannotated parameters already borrow zero-copy |
 | `%[Event]` for append-and-scan streams | `#[Event]` when random indexing is unused | Enables dense U8 tag streams, SoA columns, and SIMD tag-run skipping |
 | `~[T]` for frequent reverse/split/front ops | Copying `#[T]` on every front edit | O(1) `.reverse`/`.copy` and O(log16 m) `.split`/`.concat` |

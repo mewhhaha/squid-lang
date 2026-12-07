@@ -1,0 +1,1294 @@
+{
+  "schema_version": 1,
+  "mode": "benchmark",
+  "checksums_match": true,
+  "warmups": 1,
+  "rounds": 9,
+  "threads": [
+    1,
+    4,
+    8
+  ],
+  "machine": {
+    "system": "Linux",
+    "architecture": "x86_64",
+    "logical_cpus_available": 16
+  },
+  "cold_compile_ms": {
+    "squid_fast": 46.409179107286036,
+    "squid_peak": 480.8630240149796,
+    "rust": 1473.8949579186738,
+    "cpp": 854.6015109168366
+  },
+  "build_steps": {
+    "squid_wasm": {
+      "ms": 41.978077031672,
+      "command": [
+        "/home/mewhhaha/src/squid-lang/compiler-goose/build/squidc-goose",
+        "build-project",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/par_macro_bench.sq",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/par_macro_bench.wasm",
+        "--std-root",
+        "/home/mewhhaha/src/squid-lang/std",
+        "--prelude",
+        "/home/mewhhaha/src/squid-lang/std/prelude.sq"
+      ]
+    },
+    "squid_fast_aot": {
+      "ms": 4.431102075614035,
+      "command": [
+        "/home/mewhhaha/src/wtime/tools/wtime-aot/target/release/wtime-aot",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/par_macro_bench.wasm",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/squid-fast.so",
+        "--backend",
+        "x64",
+        "--blot-cdylib",
+        "--guard-pages"
+      ]
+    },
+    "squid_peak_emit_c": {
+      "ms": 2.7610480319708586,
+      "command": [
+        "/home/mewhhaha/src/wtime/tools/wtime-aot/target/release/wtime-aot",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/par_macro_bench.wasm",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/peak-c",
+        "--backend",
+        "c",
+        "--blot-cdylib",
+        "--c-opt",
+        "O2"
+      ]
+    },
+    "squid_peak_clang": {
+      "ms": 436.12389895133674,
+      "command": [
+        "clang",
+        "-O3",
+        "-march=native",
+        "-shared",
+        "-fPIC",
+        "-ffp-contract=off",
+        "-fno-math-errno",
+        "-fno-trapping-math",
+        "-fvisibility=hidden",
+        "-pthread",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/peak-c/rt_exports.c",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/peak-c/sc0.c",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/peak-c/sh0.c",
+        "-lm",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/squid-peak.so"
+      ]
+    },
+    "rust": {
+      "ms": 1473.8949579186738,
+      "command": [
+        "rustc",
+        "+1.99.0",
+        "-C",
+        "opt-level=3",
+        "-C",
+        "target-cpu=native",
+        "-C",
+        "lto=thin",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/par_macro_bench_rust.rs",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/rust-bench"
+      ]
+    },
+    "cpp": {
+      "ms": 854.6015109168366,
+      "command": [
+        "clang++",
+        "-std=c++20",
+        "-O3",
+        "-march=native",
+        "-pthread",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/par_macro_bench_cpp.cpp",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/cpp-bench"
+      ]
+    },
+    "squid_driver": {
+      "ms": 61.853575985878706,
+      "command": [
+        "clang",
+        "-std=c11",
+        "-O3",
+        "-march=native",
+        "-pthread",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/squid-driver.c",
+        "-ldl",
+        "-o",
+        "/home/mewhhaha/src/squid-lang/benchmarks/comparison/.par-macro-vr9t_8zf/squid-driver"
+      ]
+    }
+  },
+  "squid_peak_build_method": "wtime-aot C emission followed by Clang -O3",
+  "artifacts": {
+    "squid_fast": {
+      "sha256": "9bf447c58a666f8f3531e211760576bd33fca52647885f7812fed367cdc99929",
+      "bytes": 37608
+    },
+    "squid_peak": {
+      "sha256": "e3f52cb6a26bbe55a2b77ee7aaeb7544228335ccb8865202a9987735a7f95e2e",
+      "bytes": 56080
+    },
+    "rust": {
+      "sha256": "7e61ce0661b9a4d370b8922ac7853906196391b13704cba71b21e6c7ec05ed7f",
+      "bytes": 2495584
+    },
+    "cpp": {
+      "sha256": "f53b57fbd3721cd8bedc070f3d6aa82f2bfe9479947e4fff9eea64486ef32152",
+      "bytes": 59200
+    },
+    "squid_wasm": {
+      "sha256": "316c1f5272e4cac185d73695549445ef4a4a6e6aee4b51a5f06c5bd93ddc13a7",
+      "bytes": 15882
+    },
+    "squid_driver": {
+      "sha256": "a2aea46dca4f71164cca732bbd64881ac05a37a3a9425ff16b55d2e4ccd76e14",
+      "bytes": 17664
+    },
+    "shared_log": {
+      "sha256": "bd30ad32734be812e51fe115d2bc22942bb1915ac5dba6f0e3ef17985d012ecb",
+      "bytes": 34603008
+    },
+    "squidc": {
+      "sha256": "7c5cd0c725190a3caa459fffba55bf3ba81bd7bd2fc3ee20d15ef9f0d8a8e4e4",
+      "bytes": 12774408
+    },
+    "wtime_aot": {
+      "sha256": "ed673fc07174bb52309c9ae42e76782dbafb92f3af4ff40bbbc71573ea881036",
+      "bytes": 8244032
+    },
+    "squid_source": {
+      "sha256": "144582d5121898a1ceb284c287a1090d0a20e4637417bca39440586ee03db10d",
+      "bytes": 7075
+    },
+    "rust_source": {
+      "sha256": "ec4a4c199ca8561c8429d8c632c5595ffa65ba90a33fa398dc21df5233249388",
+      "bytes": 10163
+    },
+    "cpp_source": {
+      "sha256": "edb0e4f410920b69ca8bcd2b0d425f7c7e99546c2a882d1ff3a1e0c51667d65c",
+      "bytes": 10344
+    }
+  },
+  "workloads": {
+    "mandelbrot_par": {
+      "input": 2048,
+      "checksum_u64": "4806977977894828440",
+      "arms": {
+        "squid_fast": {
+          "1": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              59.283187,
+              59.841774,
+              59.226247,
+              59.901684,
+              59.449296,
+              59.570775,
+              59.638795,
+              59.453636,
+              59.400056
+            ],
+            "median_ms": 59.453636,
+            "min_ms": 59.226247,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.9956113869974244,
+              "rust": 3.611625334403433,
+              "cpp": 3.4384724594472234
+            }
+          },
+          "4": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              21.579041,
+              19.892178,
+              20.538776,
+              20.709375,
+              18.985482,
+              18.676673,
+              19.46783,
+              20.086428,
+              19.936108
+            ],
+            "median_ms": 19.936108,
+            "min_ms": 18.676673,
+            "speedup_vs_1_thread": 2.9822087641178507,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.8179607072754621,
+              "rust": 2.712964737149297,
+              "cpp": 2.6743294629021874
+            }
+          },
+          "8": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              10.954555,
+              11.318483,
+              12.012001,
+              11.325843,
+              11.231194,
+              12.139341,
+              10.434307,
+              10.227228,
+              11.104094
+            ],
+            "median_ms": 11.231194,
+            "min_ms": 10.227228,
+            "speedup_vs_1_thread": 5.293616689374256,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.8905499272828873,
+              "rust": 2.5458506014587585,
+              "cpp": 2.4941119350266767
+            }
+          }
+        },
+        "squid_peak": {
+          "1": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              59.196356,
+              58.947648,
+              59.054128,
+              58.962388,
+              59.192717,
+              59.199097,
+              58.984497,
+              59.290957,
+              59.646285
+            ],
+            "median_ms": 59.192717,
+            "min_ms": 58.947648,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.0044079578235952,
+              "rust": 3.627545226552111,
+              "cpp": 3.4536291010260602
+            }
+          },
+          "4": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              16.110624,
+              16.306953,
+              16.064114,
+              16.198453,
+              17.20292,
+              17.173379,
+              16.330193,
+              17.01723,
+              15.887585
+            ],
+            "median_ms": 16.306953,
+            "min_ms": 15.887585,
+            "speedup_vs_1_thread": 3.629906641663835,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.22255261298662,
+              "rust": 3.3167421283424314,
+              "cpp": 3.269508472858173
+            }
+          },
+          "8": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              10.934985,
+              11.196264,
+              10.001939,
+              9.364302,
+              9.853869,
+              9.73544,
+              9.532751,
+              10.074558,
+              10.342998
+            ],
+            "median_ms": 10.001939,
+            "min_ms": 9.364302,
+            "speedup_vs_1_thread": 5.918124175722328,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.1229016693663099,
+              "rust": 2.858739890335264,
+              "cpp": 2.8006424554278926
+            }
+          }
+        },
+        "rust": {
+          "1": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              214.29811,
+              214.034682,
+              209.28104,
+              210.950634,
+              227.266297,
+              220.375685,
+              217.569637,
+              214.724258,
+              227.866424
+            ],
+            "median_ms": 214.724258,
+            "min_ms": 209.28104,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.2768836486094645,
+              "squid_peak": 0.27566851342897647,
+              "cpp": 0.9520568002149064
+            }
+          },
+          "4": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              55.771291,
+              52.874953,
+              50.954911,
+              55.145624,
+              52.054646,
+              54.085958,
+              54.255467,
+              56.12987,
+              53.326891
+            ],
+            "median_ms": 54.085958,
+            "min_ms": 50.954911,
+            "speedup_vs_1_thread": 3.9700555549002203,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.36860044154159205,
+              "squid_peak": 0.30150067786540824,
+              "cpp": 0.9857590208534349
+            }
+          },
+          "8": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              28.592942,
+              27.496418,
+              28.547372,
+              29.35464,
+              29.280509,
+              30.170737,
+              29.02301,
+              26.90146,
+              26.451031
+            ],
+            "median_ms": 28.592942,
+            "min_ms": 26.451031,
+            "speedup_vs_1_thread": 7.509694455365943,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.3927960263760196,
+              "squid_peak": 0.3498044727261714,
+              "cpp": 0.9796772574154838
+            }
+          }
+        },
+        "cpp": {
+          "1": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              196.920242,
+              204.42969,
+              193.426676,
+              209.38097,
+              203.941633,
+              209.36772,
+              216.65249,
+              207.787937,
+              203.406105
+            ],
+            "median_ms": 204.42969,
+            "min_ms": 193.426676,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.29082681678967476,
+              "squid_peak": 0.2895504904400139,
+              "rust": 1.050357499441495
+            }
+          },
+          "4": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              54.569776,
+              51.718198,
+              53.315721,
+              49.677986,
+              50.573382,
+              54.150788,
+              54.318287,
+              52.902853,
+              53.51673
+            ],
+            "median_ms": 53.315721,
+            "min_ms": 49.677986,
+            "speedup_vs_1_thread": 3.834322900744416,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.37392550688754633,
+              "squid_peak": 0.3058563720820731,
+              "rust": 1.0144467145065899
+            }
+          },
+          "8": {
+            "checksum_u64": "4806977977894828440",
+            "runs_ms": [
+              26.932379,
+              30.613594,
+              28.329634,
+              27.636847,
+              26.977689,
+              29.019621,
+              29.181241,
+              28.011855,
+              26.201822
+            ],
+            "median_ms": 28.011855,
+            "min_ms": 26.201822,
+            "speedup_vs_1_thread": 7.297970448583287,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.4009443144697129,
+              "squid_peak": 0.35706093009548995,
+              "rust": 1.0207443241441883
+            }
+          }
+        }
+      }
+    },
+    "ecs_tick_par": {
+      "input": 500000,
+      "checksum_u64": "16198262549827306371",
+      "arms": {
+        "squid_fast": {
+          "1": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              4.202992,
+              4.156153,
+              4.141873,
+              4.172173,
+              4.209543,
+              4.267772,
+              4.255713,
+              4.290222,
+              4.415752
+            ],
+            "median_ms": 4.209543,
+            "min_ms": 4.141873,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.5176977643416398,
+              "rust": 2.251608072420213,
+              "cpp": 1.9496952519549033
+            }
+          },
+          "4": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              2.190561,
+              1.750453,
+              4.008083,
+              1.687783,
+              2.036882,
+              2.087831,
+              1.997822,
+              1.462774,
+              1.534264
+            ],
+            "median_ms": 1.997822,
+            "min_ms": 1.462774,
+            "speedup_vs_1_thread": 2.1070660949774305,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.2578793305910136,
+              "rust": 1.9351593885741574,
+              "cpp": 1.9374268578481966
+            }
+          },
+          "8": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              3.280777,
+              1.316054,
+              1.661203,
+              2.206181,
+              2.331671,
+              2.119161,
+              3.470196,
+              1.896402,
+              2.802319
+            ],
+            "median_ms": 2.206181,
+            "min_ms": 1.316054,
+            "speedup_vs_1_thread": 1.9080678330563088,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.0677274439404563,
+              "rust": 1.9700749847813936,
+              "cpp": 1.3392817724384356
+            }
+          }
+        },
+        "squid_peak": {
+          "1": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              6.388814,
+              6.344464,
+              6.345224,
+              6.847182,
+              6.436873,
+              6.392854,
+              6.312144,
+              6.306134,
+              6.672343
+            ],
+            "median_ms": 6.388814,
+            "min_ms": 6.306134,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.6588927146728641,
+              "rust": 1.4835681552162892,
+              "cpp": 1.2846399973453602
+            }
+          },
+          "4": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              2.114442,
+              2.3954,
+              3.121997,
+              4.010554,
+              2.513019,
+              2.60495,
+              3.118767,
+              2.32103,
+              2.50963
+            ],
+            "median_ms": 2.513019,
+            "min_ms": 2.114442,
+            "speedup_vs_1_thread": 2.5422863893985683,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.7949888162405457,
+              "rust": 1.5384300715593475,
+              "cpp": 1.540232684273378
+            }
+          },
+          "8": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              2.814029,
+              2.35121,
+              3.017668,
+              1.936322,
+              1.920912,
+              3.540495,
+              2.267151,
+              2.3556,
+              2.51441
+            ],
+            "median_ms": 2.3556,
+            "min_ms": 1.920912,
+            "speedup_vs_1_thread": 2.7121811852606554,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.9365686024791985,
+              "rust": 1.8451103752759381,
+              "cpp": 1.2543292579385295
+            }
+          }
+        },
+        "rust": {
+          "1": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              9.79202,
+              9.452191,
+              8.885164,
+              9.478241,
+              9.403681,
+              9.557211,
+              9.328862,
+              9.58022,
+              9.75224
+            ],
+            "median_ms": 9.478241,
+            "min_ms": 8.885164,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.4441270273672087,
+              "squid_peak": 0.674050596518911,
+              "cpp": 0.8659123565226923
+            }
+          },
+          "4": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              3.744825,
+              4.7358,
+              4.666181,
+              4.607551,
+              3.681725,
+              3.242577,
+              3.296646,
+              3.961664,
+              3.866104
+            ],
+            "median_ms": 3.866104,
+            "min_ms": 3.242577,
+            "speedup_vs_1_thread": 2.451625977987142,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.5167532999629602,
+              "squid_peak": 0.6500132950381056,
+              "cpp": 1.0011717222299246
+            }
+          },
+          "8": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              3.142047,
+              4.646931,
+              3.209427,
+              4.346342,
+              5.306498,
+              3.798795,
+              5.046229,
+              3.093507,
+              4.558312
+            ],
+            "median_ms": 4.346342,
+            "min_ms": 3.093507,
+            "speedup_vs_1_thread": 2.1807398037246037,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.5075948924405856,
+              "squid_peak": 0.5419729970628174,
+              "cpp": 0.6798125872285246
+            }
+          }
+        },
+        "cpp": {
+          "1": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              8.702484,
+              8.126157,
+              8.226616,
+              8.139697,
+              9.365071,
+              8.303226,
+              8.131237,
+              8.207326,
+              8.144847
+            ],
+            "median_ms": 8.207326,
+            "min_ms": 8.126157,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.512900669475052,
+              "squid_peak": 0.7784281993916167,
+              "rust": 1.1548512877397583
+            }
+          },
+          "4": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              3.268397,
+              3.383476,
+              3.957324,
+              3.422496,
+              3.596655,
+              3.870634,
+              4.085923,
+              3.931534,
+              3.888984
+            ],
+            "median_ms": 3.870634,
+            "min_ms": 3.268397,
+            "speedup_vs_1_thread": 2.1204086979032377,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.5161485172713307,
+              "squid_peak": 0.6492525513908057,
+              "rust": 0.9988296490962463
+            }
+          },
+          "8": {
+            "checksum_u64": "16198262549827306371",
+            "runs_ms": [
+              3.290026,
+              2.747549,
+              2.44577,
+              2.44011,
+              2.517829,
+              3.468486,
+              5.420878,
+              2.954698,
+              3.965573
+            ],
+            "median_ms": 2.954698,
+            "min_ms": 2.44011,
+            "speedup_vs_1_thread": 2.7777207687553855,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.746668864296791,
+              "squid_peak": 0.7972388379455362,
+              "rust": 1.4709936514662412
+            }
+          }
+        }
+      }
+    },
+    "thumbnail_par": {
+      "input": 2048,
+      "checksum_u64": "402653184",
+      "arms": {
+        "squid_fast": {
+          "1": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              7.41855,
+              7.502909,
+              7.33827,
+              7.33037,
+              8.572825,
+              7.23836,
+              7.28973,
+              7.20878,
+              7.185431
+            ],
+            "median_ms": 7.33037,
+            "min_ms": 7.185431,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.7204544927472964,
+              "rust": 1.029879665010088,
+              "cpp": 1.276242809026011
+            }
+          },
+          "4": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              2.24032,
+              2.289841,
+              2.50045,
+              2.26558,
+              2.42518,
+              2.56569,
+              2.636999,
+              3.363456,
+              2.61028
+            ],
+            "median_ms": 2.50045,
+            "min_ms": 2.24032,
+            "speedup_vs_1_thread": 2.9316203083444985,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.8820336339458897,
+              "rust": 1.07319042572337,
+              "cpp": 1.8681881261372955
+            }
+          },
+          "8": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              1.850113,
+              1.691223,
+              1.959382,
+              1.871652,
+              1.741433,
+              1.738053,
+              1.773132,
+              1.670144,
+              1.838772
+            ],
+            "median_ms": 1.773132,
+            "min_ms": 1.670144,
+            "speedup_vs_1_thread": 4.134136657620527,
+            "speedup_vs_other_arms": {
+              "squid_peak": 0.9879089656043656,
+              "rust": 1.1241813920227033,
+              "cpp": 2.221743220470896
+            }
+          }
+        },
+        "squid_peak": {
+          "1": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              7.809388,
+              6.293005,
+              5.273088,
+              5.281198,
+              6.568913,
+              5.341798,
+              5.278268,
+              5.269999,
+              5.270508
+            ],
+            "median_ms": 5.281198,
+            "min_ms": 5.269999,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.388012719841218,
+              "rust": 1.4294860749398148,
+              "cpp": 1.7714412525339895
+            }
+          },
+          "4": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              1.997112,
+              2.076831,
+              1.901992,
+              3.048208,
+              2.257491,
+              2.36071,
+              2.194031,
+              2.36386,
+              2.205481
+            ],
+            "median_ms": 2.205481,
+            "min_ms": 1.901992,
+            "speedup_vs_1_thread": 2.394578778960236,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.1337436142047925,
+              "rust": 1.2167227919895933,
+              "cpp": 2.118046358141376
+            }
+          },
+          "8": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              1.751693,
+              1.767082,
+              1.769933,
+              1.767803,
+              1.908612,
+              1.594153,
+              1.675473,
+              1.617194,
+              1.716143
+            ],
+            "median_ms": 1.751693,
+            "min_ms": 1.594153,
+            "speedup_vs_1_thread": 3.01491071780272,
+            "speedup_vs_other_arms": {
+              "squid_fast": 1.0122390167683493,
+              "rust": 1.1379402669303356,
+              "cpp": 2.2489351730012053
+            }
+          }
+        },
+        "rust": {
+          "1": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              9.082603,
+              7.549399,
+              8.094377,
+              7.592669,
+              7.510869,
+              7.512919,
+              7.496229,
+              7.514489,
+              7.676159
+            ],
+            "median_ms": 7.549399,
+            "min_ms": 7.496229,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.9709872269302496,
+              "squid_peak": 0.6995521100421371,
+              "cpp": 1.2392154660258388
+            }
+          },
+          "4": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              3.565495,
+              2.853169,
+              3.014687,
+              2.683459,
+              3.651905,
+              2.4577,
+              2.614449,
+              2.54576,
+              2.554919
+            ],
+            "median_ms": 2.683459,
+            "min_ms": 2.4577,
+            "speedup_vs_1_thread": 2.813308867398384,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.9318010821108129,
+              "squid_peak": 0.8218798945689126,
+              "cpp": 1.7407797175213038
+            }
+          },
+          "8": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              2.851019,
+              2.126811,
+              2.089641,
+              1.993322,
+              1.874472,
+              1.777193,
+              2.191591,
+              1.836063,
+              1.703542
+            ],
+            "median_ms": 1.993322,
+            "min_ms": 1.703542,
+            "speedup_vs_1_thread": 3.787345446445682,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.8895361612423883,
+              "squid_peak": 0.878780748920646,
+              "cpp": 1.9763209356039817
+            }
+          }
+        },
+        "cpp": {
+          "1": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              10.205288,
+              9.279981,
+              9.355332,
+              9.76772,
+              9.329922,
+              9.63684,
+              9.272812,
+              9.293372,
+              9.460731
+            ],
+            "median_ms": 9.355332,
+            "min_ms": 9.272812,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.7835499584621903,
+              "squid_peak": 0.5645120878660426,
+              "rust": 0.806962168739709
+            }
+          },
+          "4": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              5.390897,
+              4.677971,
+              4.649091,
+              4.655381,
+              4.87421,
+              4.671311,
+              4.560201,
+              4.669711,
+              4.83047
+            ],
+            "median_ms": 4.671311,
+            "min_ms": 4.560201,
+            "speedup_vs_1_thread": 2.002720863586261,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.5352779979753006,
+              "squid_peak": 0.47213319772543505,
+              "rust": 0.5744552225274661
+            }
+          },
+          "8": {
+            "checksum_u64": "402653184",
+            "runs_ms": [
+              5.090299,
+              3.851145,
+              4.100863,
+              3.939444,
+              3.866214,
+              3.956393,
+              3.831875,
+              3.919774,
+              4.639871
+            ],
+            "median_ms": 3.939444,
+            "min_ms": 3.831875,
+            "speedup_vs_1_thread": 2.374784868118445,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.45009701876711533,
+              "squid_peak": 0.44465488023182964,
+              "rust": 0.5059906931028846
+            }
+          }
+        }
+      }
+    },
+    "ripgrep_par": {
+      "input": "shared_log",
+      "checksum_u64": "29652",
+      "arms": {
+        "squid_fast": {
+          "1": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              0.829617,
+              0.812666,
+              0.845117,
+              0.821416,
+              0.808127,
+              0.811577,
+              0.806737,
+              0.803956,
+              0.805207
+            ],
+            "median_ms": 0.811577,
+            "min_ms": 0.803956,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.150003018813988,
+              "rust": 18.118217987941993,
+              "cpp": 26.18922542161742
+            }
+          },
+          "4": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              0.253419,
+              0.235319,
+              0.242329,
+              0.238699,
+              0.233689,
+              0.232599,
+              0.233059,
+              0.239769,
+              0.248459
+            ],
+            "median_ms": 0.238699,
+            "min_ms": 0.232599,
+            "speedup_vs_1_thread": 3.4000016757506315,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.5184772454011117,
+              "rust": 21.623253553638683,
+              "cpp": 26.318476407525797
+            }
+          },
+          "8": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              0.21631,
+              0.205269,
+              0.181279,
+              0.191049,
+              0.191529,
+              0.16989,
+              0.211839,
+              0.176059,
+              0.172599
+            ],
+            "median_ms": 0.191049,
+            "min_ms": 0.16989,
+            "speedup_vs_1_thread": 4.248004438651864,
+            "speedup_vs_other_arms": {
+              "squid_peak": 1.1588074263670578,
+              "rust": 19.019335353757413,
+              "cpp": 27.764751451198382
+            }
+          }
+        },
+        "squid_peak": {
+          "1": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              1.072626,
+              0.935956,
+              0.938386,
+              0.927726,
+              0.932887,
+              0.946396,
+              0.928486,
+              0.928376,
+              0.933316
+            ],
+            "median_ms": 0.933316,
+            "min_ms": 0.927726,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.8695629347402165,
+              "rust": 15.754930805857821,
+              "cpp": 22.77317971619473
+            }
+          },
+          "4": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              0.496848,
+              0.998466,
+              0.790787,
+              0.338359,
+              0.339498,
+              0.336139,
+              0.362459,
+              0.336548,
+              0.362969
+            ],
+            "median_ms": 0.362459,
+            "min_ms": 0.336139,
+            "speedup_vs_1_thread": 2.574956063996204,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.6585544847831065,
+              "rust": 14.240090603351002,
+              "cpp": 17.332150670834494
+            }
+          },
+          "8": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              0.240089,
+              0.224299,
+              0.221389,
+              0.210579,
+              0.239499,
+              0.211559,
+              0.209469,
+              0.19473,
+              0.247279
+            ],
+            "median_ms": 0.221389,
+            "min_ms": 0.19473,
+            "speedup_vs_1_thread": 4.215728875418382,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.8629561540997972,
+              "rust": 16.412852490412803,
+              "cpp": 23.959763131862918
+            }
+          }
+        },
+        "rust": {
+          "1": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              14.787209,
+              14.704329,
+              15.125078,
+              17.10021,
+              14.64672,
+              14.58969,
+              14.65406,
+              14.880159,
+              14.696749
+            ],
+            "median_ms": 14.704329,
+            "min_ms": 14.58969,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.05519306593316839,
+              "squid_peak": 0.06347219244074313,
+              "cpp": 1.44546364543394
+            }
+          },
+          "4": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              5.431458,
+              5.161449,
+              4.145823,
+              4.189062,
+              3.963774,
+              5.451058,
+              5.179398,
+              5.482248,
+              4.184133
+            ],
+            "median_ms": 5.161449,
+            "min_ms": 3.963774,
+            "speedup_vs_1_thread": 2.8488761586135984,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.04624650945887482,
+              "squid_peak": 0.0702242722925287,
+              "cpp": 1.2171376681238155
+            }
+          },
+          "8": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              3.454446,
+              3.656695,
+              3.738375,
+              3.679505,
+              3.633625,
+              3.636885,
+              3.627445,
+              3.301656,
+              3.618216
+            ],
+            "median_ms": 3.633625,
+            "min_ms": 3.301656,
+            "speedup_vs_1_thread": 4.046738174687812,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.05257807286112354,
+              "squid_peak": 0.060927861295538205,
+              "cpp": 1.459817124772094
+            }
+          }
+        },
+        "cpp": {
+          "1": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              21.496871,
+              21.176503,
+              21.461852,
+              21.225343,
+              21.254573,
+              21.519431,
+              21.189153,
+              21.173933,
+              21.638051
+            ],
+            "median_ms": 21.254573,
+            "min_ms": 21.173933,
+            "speedup_vs_1_thread": 1.0,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.038183641703834745,
+              "squid_peak": 0.04391130322872165,
+              "rust": 0.6918195439635507
+            }
+          },
+          "4": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              6.226885,
+              6.779812,
+              6.167615,
+              6.482433,
+              6.342294,
+              6.293104,
+              6.022046,
+              5.487717,
+              6.282194
+            ],
+            "median_ms": 6.282194,
+            "min_ms": 5.487717,
+            "speedup_vs_1_thread": 3.3833041450168526,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.037996120463646935,
+              "squid_peak": 0.05769624433756742,
+              "rust": 0.8215997468400372
+            }
+          },
+          "8": {
+            "checksum_u64": "29652",
+            "runs_ms": [
+              4.75376,
+              5.325738,
+              5.316909,
+              5.304428,
+              4.961639,
+              5.281799,
+              5.289818,
+              5.372078,
+              5.308418
+            ],
+            "median_ms": 5.304428,
+            "min_ms": 4.75376,
+            "speedup_vs_1_thread": 4.006949099884097,
+            "speedup_vs_other_arms": {
+              "squid_fast": 0.03601689003979317,
+              "squid_peak": 0.04173663965275804,
+              "rust": 0.6850173100662315
+            }
+          }
+        }
+      }
+    }
+  }
+}

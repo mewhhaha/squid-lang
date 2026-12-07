@@ -32,7 +32,7 @@ func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8
       @panic "calc text overflow"
     text[tlen] := (48 + v % 10).to_u8
     return (text, tlen + 1, s)
-  case k of
+  return case k of
     1 => do:
       if tlen >= text.length:
         @panic "calc text overflow"

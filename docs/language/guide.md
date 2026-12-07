@@ -32,11 +32,12 @@ qualification.
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
   - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`) work anywhere an indented suite does.
-  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
-- **Zero-runtime fixed arrays, bounds proofs & explicit SIMD (`std/simd`):**
-  - Fixed-length arrays `#[N; T]` stay allocation-free (stack / static `.bss`) across `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)` and inside flat structural records (`{ a: #[N; U64], b: #[N; U64] }`) and single-constructor data structs (`$State { ... }`), and direct `U8`/`I8`/`U16`/`I16` element/field stores elide redundant narrow masks.
-  - Domain-typed element arrays (`#[256; 0..4096]`), unified inductive carry bounds across `for`/`while`/nested loops, branch-guarded merge intervals, offset SIMD chunk proofs (`i + k`), generic `min`/`max` & `U32x4` lane-range propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
-  - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`u16_*` bitwise/comparison/predicate/extract/`u8_slide_right_1`/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), and in-place sized-array stores (`simd.store_u8x16`, `simd.store_u16x8`, `simd.store_u64x2`, `simd.store_f64x2`).
+  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) desugars to pure shadowing `place := self <op> rhs`, and simultaneous tuple destructuring rebinding `(a, b) := (b, a)` (with `_` wildcards) updates multiple locals atomically without temporaries. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
+- **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect`) and collection into `#[...]` / `%[...]` / `~[...]`.
+- **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
+  - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] += 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
+  - Domain-typed element arrays (`#[256; 0..4096]`), checker interval refinement through `&`/`%`/`>>`/`|`/`^`/`if`/narrowed `.to_u*` and unannotated `let` flow narrowings, unified inductive carry bounds across `for`/`while`/nested loops (`while pos + K <= bound:` for both owner-length and constant-bounded `bound`, plus runtime `if p <= CONST:` SIMD guards), bilinear grid bounds, `u8_any_gt`/`u8_max` SIMD lane-bound propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
+  - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`i8_*`/`u16_*` bitwise/comparison/predicate (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`)/extract/multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`)/`(u8_shr k x) & mask` -> `i16x8.shr_u` fusion/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), unaligned `bytes.write_u32_le`/`write_u64_le` & `simd.store_u32_le`/`store_u64_le`, and method-style `buf.load_u8x16` / `buf := self.store_u8x16` / `load_u32_le` / `store_u32_le` / `load_u64_le` / `store_u64_le` on `Array`, `View`, and `SizedArray`.
 - **Composable effect handlers:** `handler name: Effect => ...` declares a local
   handler (which may capture or linearly shadow outer locals) and installs it
   with `.handle ... .run`, `@handle`, or `layer` without separate
@@ -64,6 +65,8 @@ squid guide --list                          # list focused guide topics
 squid explain SPENT_VALUE                   # explain any diagnostic code
 squid check examples/arrays.sq              # type-check a module or project
 squid build examples/arrays.sq build/arrays.wasm
+squid build examples/arrays.sq build/arrays.wasm --wasm-opt          # Binaryen -O2 (or --wasm-opt=O3|O4|Os|Oz|none)
+squid build examples/arrays.sq build/arrays.wasm --wasi --wasm-opt=O4 --report-alloc
 squid build examples/arrays.sq build/arrays.wasm --aot -o build/arrays
 squid run examples/scalar.sq answer         # compile and execute via wtime
 squid test tests/std                        # run Squid unit tests via wtime
@@ -130,9 +133,12 @@ arithmetic and rounding operations (`+`, `-`, `*`, `/`, `sqrt`, `floor`, `ceil`,
 `-` negates floats bitwise. Parenthesize negative arguments as in
 `F32.abs (-2.0)`.
 
-`@u32.trailing_zeros` and `@u64.trailing_zeros` count zero bits below the least
-significant set bit. Both return a `U32`. Zero returns the operand width, 32
-or 64.
+All integer types (`U8`, `I8`, `U16`, `I16`, `U32`, `I32`, `U64`, `I64`) support
+`.trailing_zeros`, `.leading_zeros`, and `.count_ones` (returning `U32`; zero
+returns the type's bit width for trailing/leading zeros), and bitwise shifts
+`<<` and `>>` accept a `U32` shift count across every integer width (`x << shift_u32`,
+`x >> shift_u32`) as well as same-width shifts. `@u32.trailing_zeros` and
+`@u64.trailing_zeros` remain available as direct intrinsics.
 
 Functions take one argument at a time. Calls associate left: `f a b` means
 `(f a) b`. Application binds tighter than infix operators. `f(x)` also calls a
@@ -281,7 +287,10 @@ func unfinished (value: U32) : F32 => return @hole
 
 `let name = expression` binds a pure value; `let name: Type = expression`
 annotates it. `name := expression` shadows an existing local or parameter.
-Inside its RHS, `self` and the old name refer to the previous binding. Earlier
+Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`)
+is sugar for `place := self <op> rhs` (e.g. `total += x`, `items[i] *= k`,
+`mask |= 1u64 << bit`).
+Inside a `:=` RHS, `self` and the old name refer to the previous binding. Earlier
 closures keep old captures; aliases are not mutated. The new binding can have a
 different type and is visible in the remaining suite. An outer `self` is
 restored after the RHS. Rebinding requires purity, like `let`; record and array
@@ -1033,16 +1042,18 @@ original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still
 apply. Copy the input first when traversal needs an independent version.
 
-Use a stream comprehension as a source for the consumers in `std/iter`.
-It supports the same patterns, ranges, and guards as an array comprehension.
-Traversal starts when the consumer runs, and a short-circuiting consumer stops
-all the generators.
+Use a stream comprehension as a zero-allocation source for the consumers in
+`std/iter` (or collect it into `#[...]`, `%[...]`, or `~[...]`). Write it
+directly with bare brackets `[expr | x <- source, guard]` (or explicitly as
+`iter.stream [expr | ...]`). It supports the same patterns, ranges, and guards
+as an array comprehension. Traversal starts when the consumer runs, and a
+short-circuiting consumer stops all the generators.
 
 ```squid
 import * as iter from "std/iter"
 
 func sum_squares (n: U32): U32 =>
-  return iter.stream [x * x | x <- 0u32..n] |> iter.sum
+  return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
 To share a source definition across consumers with different accumulator
@@ -1632,11 +1643,11 @@ func count_hashes (input: &[U8]): U32 =>
   let i = 0u32
   let count = 0u32
   while n - i >= 16:
-    let mask = simd.u8_bitmask (simd.u8_eq (simd.load_u8x16 i input) target)
-    count := self + mask.count_ones
-    i := self + 16
+    let mask = simd.u8_bitmask (simd.u8_eq (input.load_u8x16 i) target)
+    count += mask.count_ones
+    i += 16
   for p in i..n:
-    if input[p] == '#': count := self + 1
+    if input[p] == '#': count += 1
   return count
 ```
 
@@ -1657,18 +1668,21 @@ and lane operands come last, so `lanes |> simd.u32_shl 13` pipelines.
   `if a > b then a else b`. They lower to `f32x4.pmin b a` and `f32x4.pmax b a`.
   `u32_min`/`u32_max`, `u16_min`/`u16_max`, and `u8_min`/`u8_max` compare unsigned.
 - Comparisons, predicates, selection & extraction: `f32_eq`/`ne`/`lt`/`le`/`gt`/`ge`,
-  `u32_*`, `u16_*`, `i16_*`, `u8_*`, `u64_*` return lane masks (all ones where
-  true, zero elsewhere). `f32_select` / `u32_select` / `u16_select` / `u8_select`
-  select bitwise; `any_true` / `all_true`, `u8_any_true` / `u8_all_true` /
-  `u8_any_eq..u8_any_ge`, and `u16_any_true` / `u16_all_true` / `u16_any_eq..u16_any_ge`
-  test lane conditions directly; `u8_extract lane v` and `u16_extract lane v`
-  read a literal lane (with known scalar output ranges `0..=255` / `0..=65535`).
+  `u32_*`, `u16_*`, `i16_*`, `u8_*`, `i8_lt`/`gt`/`le`/`ge`, `u64_*` return lane
+  masks (all ones where true, zero elsewhere). `f32_select` / `u32_select` /
+  `u16_select` / `u8_select` select bitwise; `any_true` / `all_true`,
+  `u8_any_true` / `u8_all_true` / `u8_any_eq..u8_any_ge`, `i8_any_lt..i8_any_ge`,
+  and `u16_any_true` / `u16_all_true` / `u16_any_eq..u16_any_ge` test lane
+  conditions directly; `u8_extract lane v` and `u16_extract lane v` read a
+  literal lane (with known scalar output ranges `0..=255` / `0..=65535`).
 - Lane movement, widening & slicing: `f32_shuffle` / `u32_shuffle` / `u8_shuffle`,
   `f32_swizzle` / `u32_swizzle` / `u8_swizzle` (dynamic 16-byte LUT lookup via
-  `i8x16.swizzle`), `u8_slide_right_1` (byte-shift right with zero fill via
-  `i8x16.shuffle`), and `f32_broadcast` / `u32_broadcast`. Pairwise widening and
-  dot products (`u16_extadd_pairwise`, `u32_extadd_pairwise_u16`, `i32_dot_i16`)
-  and horizontal reductions (`u8_min_all`/`max_all`/`sum_all`,
+  `i8x16.swizzle`), multi-byte zero-fill slides (`u8_slide_right_{1,2,4,8}`,
+  `u8_slide_left_{1,2,4,8}` via `i8x16.shuffle`), `(simd.u8_shr k x) & const_mask`
+  (fused to `i16x8.shr_u` when low bits of `const_mask` clear upper-byte bleed),
+  and `f32_broadcast` / `u32_broadcast`. Pairwise widening and dot products
+  (`u16_extadd_pairwise`, `u32_extadd_pairwise_u16`, `i32_dot_i16`) and
+  horizontal reductions (`u8_min_all`/`max_all`/`sum_all`,
   `u16_min_all`/`max_all`/`sum_all`) lower directly to Wasm SIMD 1.0 ops.
   Constant-table builders `simd.u8x16 #[b0, ..., b15]`,
   `simd.u16x8 #[w0, ..., w7]`, and `simd.i16x8 #[w0, ..., w7]` fold to
@@ -1684,29 +1698,37 @@ and lane operands come last, so `lanes |> simd.u32_shl 13` pipelines.
   `f32_from_bits lanes` rebuilds F32 lanes, payloads included.
 - `f32_relaxed_madd a b c` computes `a * b + c` fused or separately rounded
   using relaxed-SIMD and is never chosen implicitly.
-- Loads & stores (data-last): `load`, `load_u8x16`, `load_u16x8`, `load_u64x2`,
-  `load_f64x2` read a full 128-bit vector from `#[T]`, `#[N; T]`, or `&[T]`.
-  `store`, `store_u8x16`, `store_u16x8`, `store_u64x2`, `store_f64x2` write a
-  full vector in place into an owned `#[T]` or fixed-length `#[N; T]` array.
-  When a `while` guard, range loop, offset chunk proof (`i + k + lanes <= len`),
-  inductive loop-carry or branch-guarded merge interval, masked index, `min`/`max`
-  clamp, `U32x4` lane range, or caller guard (propagated across `@[inline]`
-  helpers) proves all lanes fit, bounds checks are elided. Direct narrow
-  `U8`/`I8`/`U16`/`I16` array updates and narrow record field stores also elide
-  redundant low-bit masking.
+- Loads & stores (data-last & method style): `load`, `load_u8x16`, `load_u16x8`,
+  `load_u64x2`, `load_f64x2` read a full 128-bit vector from `#[T]`, `#[N; T]`,
+  or `&[T]`. `store`, `store_u8x16`, `store_u16x8`, `store_u64x2`, `store_f64x2`,
+  `store_u32_le`, `store_u64_le` (plus `bytes.write_u32_le` / `write_u64_le`)
+  write in place into an owned `#[T]` or `#[N; T]`. `Array`, `View`, and
+  `SizedArray` also expose method-style `.load_u8x16`, `.store_u8x16`,
+  `.load_u32_le`, `.store_u32_le`, `.load_u64_le`, and `.store_u64_le`.
+  When a `while` guard (`while i + K <= bound:` for owner-length or
+  constant-bounded `bound`), runtime constant guard (`if p <= CONST:`), range
+  loop, offset chunk proof (`i + k + lanes <= len`), inductive loop-carry or
+  branch-guarded merge interval, masked index, `min`/`max` clamp, `U32x4` lane
+  range, or caller guard (propagated across `@[inline]` helpers) proves all
+  lanes fit, bounds checks are elided. Direct narrow `U8`/`I8`/`U16`/`I16` array
+  updates and narrow record field stores also elide redundant low-bit masking.
 
 Explicit compiler operations use `@simd.u32x4.*` / `@simd.u8x16.*` / etc.
 with their full argument lists. `@simd.load* values index` and
 `@simd.store* values index lanes` take the collection first.
 
-Fixed-length `#[N; T]` arrays also stay zero-runtime (static `.bss` in
-single-shot WASI builds, or stack scratch otherwise) when returned from
-`@[inline]` helpers (directly or in a tuple `(#[N; T], U32)`) and when stored
-as fields of flat structural records (`{ seen: #[256; U64], cur: #[256; U64] }`)
-or single-constructor data structs (`$State { seen: #[256; U64], ... }`).
-Domain-typed direct arrays (`#[256; 0..4096]`) carry their element range proofs
-into downstream indexing (`adj[cur[i]]`), eliminating redundant `& mask` bounds
-checks.
+Fixed-length `#[N; T]` and local `@array.fill N val` arrays stay zero-runtime
+(static `.bss` up to 64 KiB in single-shot builds, or stack scratch otherwise)
+alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (order-independent),
+local `&work[..]` views, `@[inline]` helpers returning `#[N; T]` or tuples
+`(#[N; T], U32)`, and flat structural records (`{ seen: #[256; U64], cur: #[256; U64] }`)
+or single-constructor data structs (`$State { seen: #[256; U64], ... }`). Pass
+`--report-alloc` to inspect storage placement decisions (`rodata-view`,
+`static-bss`, `scalar-packed`, `stack-direct`, `runtime-heap`). Mark cold
+fallback helpers `@[cold]` or `@[noinline]` to keep them out-of-line through
+both `squidc` and Binaryen `--wasm-opt`. Domain-typed direct arrays
+(`#[256; 0..4096]`) carry their element range proofs into downstream indexing
+(`adj[cur[i]]`), eliminating redundant `& mask` bounds checks.
 
 The owned backend lowers supported closed four-lane values and operations
 without changing lane order, bit reinterpretation or rounding contracts. Exact

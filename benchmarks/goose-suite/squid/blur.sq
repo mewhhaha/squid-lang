@@ -163,8 +163,10 @@ func blur_image (a: own #[U8]) -> (width: U32): #[U8] =>
       let base = row * width
       if x > 0:
         let at = row * PASSES
-        scratch := self.extend_view halo[at .. at + PASSES]
-      scratch := self.extend_view a[base + x .. base + right]
+        if at <= halo.length and PASSES <= halo.length - at:
+          scratch := self.extend_view halo[at .. at + PASSES]
+      if base + x <= base + right and base + right <= a.length:
+        scratch := self.extend_view a[base + x .. base + right]
     // Repeat every pass and its rounding. Any artificial tile edge is at
     // least PASSES columns from the core, so it cannot affect the result.
     let other = @array.fill (tw * width) 0u8

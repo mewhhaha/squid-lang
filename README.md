@@ -18,11 +18,11 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid 0.7.0 benchmark results. Across the 16 medium Suite 1 workloads, Squid takes 0.76× Goose CPU time and 0.68× expert C++ CPU time, uses 0.68× expert C++ peak memory, and builds to native code in 31 ms.](benchmarks/readme-overview.svg)
+![Squid 0.10.0 benchmark results. Same-session paired geometric means on AMD Ryzen 7 7800X3D: 0.76× Goose and 0.68× expert C++ on 16 Suite 1 workloads, 0.56× Rust Wasm -O3 across 18/18 idiomatic Wasm workloads, 0.28× native Rust -O3 and 0.24× C++20 -O3 across 12/12 multi-core par_spark cases, 0.68× expert C++ peak RSS, and 31 ms cold native build.](benchmarks/readme-overview.svg)
 
-<sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot 0.1.17</code> AOT-compiled Wasm · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
+<sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot</code> AOT-compiled Wasm &amp; Deno/V8 · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
-Squid 0.8.0 compiled all 326 Gdev modules from scratch in a **607 ms** median, down from **901 ms** with 0.7.0 on the Ryzen 7 7800X3D. An opt-in Zen 4 profile-guided build reached **471 ms** in paired runs. [Gdev compile measurements](benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
+Squid compiled all 326 Gdev modules from scratch in a **607 ms** median (down from **901 ms** in 0.7.0) and reached **471 ms** with an opt-in Zen 4 profile-guided build on the Ryzen 7 7800X3D. [Gdev compile measurements](benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -66,7 +66,7 @@ func map_tree (t: own Tree) -> (k: U32): Tree => case t of
 
 func scale (items: own #[F32]) -> (k: F32): #[F32] =>
   for i in 0 .. items.length:
-    items[i] := self * k
+    items[i] *= k
   items := self.push k
   return items
 ```
@@ -89,6 +89,7 @@ Squid puts memory layout directly in the type so you choose dense storage withou
 | `#[n; T]` | Fixed-length array with compile-time bounds-check elimination |
 | `%[T]` | Packed sequential storage: SoA record columns and split-stream sums |
 | `~[T]` | Reversible sequence (`Seq T`) with constant-time reverse and copy. Use `~[]` for an empty sequence when the element type is known. |
+| `[e \| x <- xs]` | Lazy push stream comprehension (`std/iter.Stream`, zero intermediate allocation) |
 | `*T` | Frozen value, shared by handle with zero copying |
 
 ```squid
@@ -100,7 +101,7 @@ func damage (raw: #[U32]): U32 =>
   for ev in events:
     case ev of
       $Hit d =>
-        total := self + d
+        total += d
       $Miss => ()
   return total
 ```
@@ -129,7 +130,7 @@ io main (): U32 =>
       seed := self * 1664525 + 1013904223
       return seed >> 16
   handler log: Log =>
-    write loot => total := self + loot
+    write loot => total += loot
   let env = layer rng log
   roll_loot.handle env
     .run 5
@@ -165,9 +166,9 @@ io main (): #[U32] => encode_fields ($Player { id: 7 }) // #[10, 7, 20, 100]
 
 → [Expression tags & comptime](docs/language/guide.md#expression-tags)
 
-### SIMD by default with `@spark`
+### SIMD by default with `@spark` & `std/simd`
 
-Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`—or write explicit 128-bit `std/simd` kernels (`U8x16`, `U16x8`, `U32x4`, `F32x4`, `U64x2`, `F64x2`) with `v128.const` tables and static chunk bounds proofs.
+Mark an elementwise comprehension with `@spark` to auto-vectorize straight to Wasm `v128` SIMD—the mechanism behind Squid's **2.25×** lead over C++ on `particles`—or scale across cores with `@par_spark` / `@par_reduce`. For byte-level and 16-bit kernels, write explicit 128-bit `std/simd` code (`U8x16`, `I8x16`, `U16x8`, `U32x4`, `F32x4`, `U64x2`, `F64x2`) with `v128.const` tables, method-style `buf.load_u8x16` / `buf.store_u8x16`, static `.bss` scratch, zero-copy `&CONST[..]` `.rodata` views, and static chunk bounds proofs.
 
 ```squid
 func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32): #[n; F32] =>
@@ -184,7 +185,7 @@ func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32
 #kernel func shade_row (row: U32): U32 =>
   let acc: U32 = 0
   for x in 0 .. 256:
-    acc := self + ((row * 31 + x) & 255)
+    acc += (row * 31 + x) & 255
   return acc
 
 func init_counter (start: U32): U32 => start
@@ -216,7 +217,7 @@ func scan_until (xs: &[U32]) -> (target: U32): U32 =>
   let i = 0u32
   while[scan] i < xs.length:
     if xs[i] == target: break[scan]
-    i := self + 1
+    i += 1
   return i
 ```
 
@@ -237,11 +238,25 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-With the **Squid 0.7.0 bundled AOT**, Squid led 13 of 16 medium Suite 1 workloads and beat Goose on 15 of 16. Across all 16, it used **0.76× Goose CPU time** and **0.68× expert C++ CPU time** by geometric mean. All 48 cases across the three input sizes matched Goose's output. [Release benchmark data](BENCHMARK.md#squid-070-bundle-comparison).
+### Multi-core `@par_spark` / `@par_reduce` (Squid 0.10.0)
 
-<sub>AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · bundled <code>wtime-aot 0.1.17</code> · median child CPU time across eight rotated rounds, exact peak RSS and bit-exact outputs.</sub>
+Across all four parallel macro-benchmarks (`mandelbrot_par`, `ecs_tick_par`, `thumbnail_par`, `ripgrep_par`) at 1, 4, and 8 threads, **Squid 0.10.0 sweeps 12/12 cases** against both native Rust (`rustc 1.99.0 -O3 -C target-cpu=native`) and C++20 (`clang++ 23.1.5 -O3 -march=native`) with 48/48 bit-exact U64 checksums: **0.28× native Rust runtime (3.57× faster)** and **0.24× native C++20 runtime (4.15× faster)** by geometric mean, while compiling all four kernels in **46 ms** (**31.8× faster than Rust**, **18.4× faster than C++20**). [Raw 0.10.0 measurements](benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/results.json) · [Breakdown](BENCHMARK.md#3-multi-core-par_spark--par_reduce-head-to-head-vs-native-rust--c20).
 
-<img src="benchmarks/evidence/measurements/2026-11-30-squid-0.7/summary_overview.svg" width="100%" alt="Squid 0.7.0 Suite 1 runtime, peak memory, and cold build comparison with Goose, Rust, and C++">
+<img src="benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/par_macro_overview.svg" width="100%" alt="Squid 0.10.0 multi-core par_spark and par_reduce comparison across 1T and 8T against native Rust -O3 and C++20 -O3">
+
+### Idiomatic Wasm suite (`std/iter` & `@spark` vs Rust Wasm `-O3`)
+
+Across all 18 idiomatic Wasm workloads in Deno 2.9.7 / V8, **Squid sweeps 18/18 workloads** against Rust Wasm `-O3` at **0.56× geometric mean runtime (1.79× faster)**, compiles **1.87× faster** (`29.4 ms` vs `55.1 ms`), and emits **4.8–9.5 KiB** `.wasm` modules versus **1.41–1.44 MiB** (**225× smaller**). [Raw measurements](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/results.json) · [Per-workload details](BENCHMARK.md#4-idiomatic-wasm-suite-stditer-spark-simd--compiler-optimizations-vs-rust-wasm--o3).
+
+<img src="benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/idiomatic_overview.svg" width="100%" alt="Idiomatic Wasm suite: Squid sweeps 18/18 workloads against Rust Wasm -O3 at 0.56x geomean runtime">
+
+### Suite 1 cross-language comparison (Squid vs Goose, Rust & C++)
+
+In the 16-workload medium Suite 1 bundle comparison, Squid led 13 of 16 workloads and beat Goose on 15 of 16, using **0.76× Goose CPU time**, **0.68× expert C++ CPU time**, and **0.68× expert C++ peak RSS** by geometric mean while building to native code in **31 ms**. Subsequent `std/ring` & `--opt=peak` refactors moved Squid to **#1 on all 5 remaining head-to-head workloads** (`graph`, `lru`, `scene`, `calc`, `blur`). All 16 medium Suite 1 workloads remain 100% bit-exact in Squid 0.10.0. [Release benchmark data](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c) · [5/5 head-to-head refactors](BENCHMARK.md#1-suite-1-head-to-head-stdring-refactors--optfast-vs---optpeak-medium-size).
+
+<sub>AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · bundled <code>wtime-aot</code> · median child CPU time across eight rotated rounds, exact peak RSS and bit-exact outputs.</sub>
+
+<img src="benchmarks/evidence/measurements/2026-11-30-squid-0.7/summary_overview.svg" width="100%" alt="Squid Suite 1 runtime, peak memory, and cold build comparison with Goose, Rust, and C++">
 
 In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` led every reference at all three sizes. With the bundled AOT, medium `blur` took 19.72 ms versus Goose's 18.61 ms. [Graph and blur paired measurements](benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
 
@@ -303,10 +318,11 @@ Prebuilt Squid bundles include `squid`, `squidc`, `wtime-cli`, `wtime-aot`, the 
 Extract an archive and put `bin/` on your `PATH` to use the standalone `squid` CLI.
 
 ```sh
-# Type-check, compile to Wasm ABI 8, or AOT-compile to a native binary via wtime-aot
+# Type-check, compile to Wasm ABI 8, WASI, or AOT-compile to a native binary via wtime-aot
 squid check path/to/app.sq
 squid build path/to/app.sq app.wasm
-squid build path/to/app.sq app.wasm --wasm-opt
+squid build path/to/app.sq app.wasm --wasm-opt          # Binaryen -O2 (or --wasm-opt=O3|O4|Os|Oz|none)
+squid build path/to/app.sq app.wasm --wasi --wasm-opt=O4 --report-alloc
 squid build path/to/app.sq app.wasm --aot -o app
 
 # Compile and run directly through the embedded wtime runtime
@@ -323,8 +339,11 @@ squid guide --idioms
 squid guide --list
 ```
 
-The optional `--wasm-opt` build flag uses Binaryen's `wasm-opt -O2` to optimize
-the guest module for runtime speed. It requires `wasm-opt` on your `PATH`.
+The optional `--wasm-opt` / `--wasm-opt=<level>` flag (`O2`, `O3`, `O4`, `Os`, `Oz`, `none`)
+runs Binaryen's `wasm-opt` on both standard guest modules (default `O2`) and `--wasi` builds
+(default `O4` when `--wasm-opt` is passed) while preserving `@[cold]` / `@[noinline]` functions
+out-of-line. Pass `--report-alloc` to inspect static `.bss`, zero-copy `.rodata` view, stack, and
+heap storage placement decisions. Requires `wasm-opt` on your `PATH` when enabled.
 
 ### Build from source
 
