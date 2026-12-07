@@ -2409,7 +2409,7 @@ fn tryResolveRodataField(g: Generator&, f: const Fn&, base_node: u32, field_name
         _ => { return squid_direct_emit::RodataEntry {}, false; },
     }
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        squid_direct_emit::abortParallel(g, 5);
         return squid_direct_emit::RodataEntry {}, false;
     }
     let entry, ready = stagedRodataField(g, tm, root, field_name, elem_ty, step);
@@ -2486,7 +2486,7 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         }
     }
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        squid_direct_emit::abortParallel(g, 6);
         return squid_direct_emit::RodataEntry {}, false;
     }
     var entry = squid_direct_emit::RodataEntry {};
@@ -2502,7 +2502,9 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> squid_direct_
         }
     }
     g.s.rodata_entries.push(entry);
-    g.s.rodata_map.put(key, g.s.rodata_entries.len as u32);
+    let ro_val = g.s.rodata_entries.len as u32;
+    g.s.rodata_map.put(key, ro_val);
+    squid_direct_emit::recordParentRodataMap(key, ro_val);
     g.recordInlined(target.unit, target.binding);
     squid_direct_relocations::unpatchableOperand(target.unit, root);
     return entry, true;

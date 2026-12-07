@@ -3584,7 +3584,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     let existing_w, has_w = g.s.worker_map.get(id as u64);
     if has_w && existing_w != 0 {
         if g.s.parallel_readonly {
-            g.s.parallel_aborted = true;
+            squid_direct_emit::abortParallel(g, 1);
             return -1, -1;
         }
         let spec_idx = (existing_w - 1) as i64;
@@ -3602,7 +3602,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     // Workers can rule out specialization using their own type tables.
     // The parent alone registers specialized wrappers and functions.
     if g.s.parallel_readonly {
-        g.s.parallel_aborted = true;
+        squid_direct_emit::abortParallel(g, 2);
         return -1, -1;
     }
     var spec = new_spec;
@@ -3669,10 +3669,6 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
 
 recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     let key = g.s.instances[id].key;
-    if g.s.parallel_readonly && key.kind == squid_direct_emit::InstanceKind.named && key.parent != 0 {
-        g.s.parallel_aborted = true;
-        return squid_direct_types::Error.unsupported;
-    }
     // Check if this named instance belongs to a specialized recursive worker SCC.
     if key.kind == squid_direct_emit::InstanceKind.named && key.parent == 0 && !g.s.instances[id].closure && !g.s.instances[id].inferring {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);

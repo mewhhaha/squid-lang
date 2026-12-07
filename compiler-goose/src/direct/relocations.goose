@@ -25,6 +25,15 @@ fn deinit(s:Snapshot&) {
 }
 fn isRecording()->bool { return recording; }
 fn hasStagedFlag()->bool { return staged_flag; }
+fn sitesCount()->i64 { return sites.len; }
+fn stagedMark()->bool,i64,i64 { return staged_flag, sites.len, committed_bodies.len; }
+fn rewindStaged(was_staged:bool,sites_len:i64,committed_len:i64) {
+    if recording {
+        staged_flag=was_staged;
+        sites.resize(sites_len);
+        committed_bodies.resize(committed_len);
+    }
+}
 fn bodyCount()->i64 { return bodies.len; }
 fn bodyAt(index:i64)->BodySite { return bodies[index]; }
 fn rewindBodies(count:i64) { if recording { bodies.resize(count); } }
