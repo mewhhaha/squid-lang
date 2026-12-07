@@ -86,12 +86,16 @@ fn canonicalOwnedDiagnostic(value:Diagnostic)->Diagnostic {
 }
 fn deinit(self_:Diagnostic&) {if self_.cause.present {releaseSource(self_.cause.value);}if self_.publication.present {releaseSource(self_.publication.value.code);releaseSource(self_.publication.value.message);}releaseLexical(self_.lexical_details);self_=default<Diagnostic>();}
 fn canonicalUnit(value:Unit)->Unit {return Unit{filename:value.filename,source:owned_source.realloc_slice(value.source,value.source.len),tree:squid_parse_ast::canonical(value.tree),imports:value.imports,implicit_prelude:value.implicit_prelude,is_std:value.is_std,parse_start:value.parse_start,parse_end:value.parse_end,parse_names:value.parse_names,parser_tree:squid_parse_ast::canonical(value.parser_tree),visible_names:value.visible_names};}
-fn isStdPath(canonical:const u8[:],options:Options)->bool {
-    if !options.std_root.present {return false;}
-    let root=options.std_root.value;
+fn isPathSep(byte:u8)->bool {return byte=='/' as u8 || byte=='\\' as u8;}
+fn pathUnderRoot(canonical:const u8[:],root:const u8[:])->bool {
     if root.len==0 || canonical.len<=root.len {return false;}
-    if root[root.len-1]=='/' as u8 {return starts(canonical,root);}
-    return starts(canonical,root) && canonical[root.len]=='/' as u8;
+    if isPathSep(root[root.len-1]) {return starts(canonical,root);}
+    return starts(canonical,root) && isPathSep(canonical[root.len]);
+}
+fn isStdPath(canonical:const u8[:],options:Options,canonical_std_root:const u8[:]=default<const u8[:]>())->bool {
+    if canonical_std_root.len!=0 && pathUnderRoot(canonical,canonical_std_root) {return true;}
+    if !options.std_root.present {return false;}
+    return pathUnderRoot(canonical,options.std_root.value);
 }
 fn deinit(self_: Unit&) {self_.tree.deinit();self_.parser_tree.deinit();squid_reuse_project_check::releaseOwned(self_.parse_names);releaseSource(self_.source);self_.source=default<const u8[:]>();}
 struct UnitBuffer {storage:Unit[:]=default<Unit[:]>(),items:Unit[:]=default<Unit[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
@@ -192,7 +196,7 @@ reusable[] var loader_visit_runs:Visit[>..]=[];
 reusable[] var loader_frame_runs:Frame[>..]=[];
 struct Loader<P> {
     previous:const Project?=null, verified_symbols:i64=0, stable_prefix:bool=true, parser_seed:i64=0, remap:WordBuffer=WordBuffer{}, reading_entry:bool=false,
-    parse_batch:ParseBatch=ParseBatch{},options:Options,project:Project,inputs:P&,files:LoaderFiles,visits:LoaderVisits,stack:LoaderStack,prelude_ready:bool=false,
+    parse_batch:ParseBatch=ParseBatch{},options:Options,canonical_std_root:const u8[:]=default<const u8[:]>(),project:Project,inputs:P&,files:LoaderFiles,visits:LoaderVisits,stack:LoaderStack,prelude_ready:bool=false,
 }
 fn starts(text: const u8[:], prefix: const u8[:]) -> bool {return prefix.len<=text.len&&text[..prefix.len]==prefix;}
 fn ends(text: const u8[:], suffix: const u8[:]) -> bool {return suffix.len<=text.len&&text[text.len-suffix.len..]==suffix;}
@@ -406,7 +410,7 @@ fn probeSourceOwned(self_:FileInputs&,path:const u8[:],maximum:i64,dir_map:dicti
 fn recordProbedCanonical(self_:FileInputs&,path:const u8[:],canonical:const u8[:])->Error {self_.last_cause=default<const u8[:]>();return squid_error::Error.none;}
 fn recordProbedRead(self_:FileInputs&,canonical:const u8[:],bytes:const u8[:],limit:i64)->Error {self_.last_cause=default<const u8[:]>();if bytes.len>limit {self_.last_cause="StreamTooLong";return squid_error::Error.stream_too_long;}return squid_error::Error.none;}
 fn resolve(self_:FileInputs&,source_filename:const u8[:],raw:const u8[:],options:Options,output:u8[>..<]&)->Error {self_.last_cause=default<const u8[:]>();return resolveImportPath(source_filename,raw,options,output);}
-fn deinitScratch<P>(self_:Loader<P>&) {self_.remap.deinit();self_.parse_batch.deinit();self_.files.deinit(loader_file_slots);squid_support_pooled_buffer::deinit(self_.visits,loader_visit_runs);squid_support_pooled_buffer::deinit(self_.stack,loader_frame_runs);}
+fn deinitScratch<P>(self_:Loader<P>&) {if self_.canonical_std_root.len!=0 {releaseSource(self_.canonical_std_root);self_.canonical_std_root=default<const u8[:]>();}self_.remap.deinit();self_.parse_batch.deinit();self_.files.deinit(loader_file_slots);squid_support_pooled_buffer::deinit(self_.visits,loader_visit_runs);squid_support_pooled_buffer::deinit(self_.stack,loader_frame_runs);}
 fn report<P>(self_:Loader<P>&,origin:Origin,code:Code,target:const u8[:],cause:squid_support::Option<const u8[:]>)->Error {
     var name:Symbol=0;let interned,error=self_.project.symbols.intern(target);
     if error==squid_error::Error.out_of_memory {return error;}if error==squid_error::Error.none {name=interned;}
@@ -613,7 +617,7 @@ fn readSource<P>(self_:Loader<P>&,filename:Symbol,reserved:squid_support::Option
     var owned_src=default<const u8[:]>();
     let taken_src,was_taken=self_.parse_batch.takeSource(canonical,source);
     if was_taken {owned_src=taken_src;} else {owned_src=copySource(source);}
-    var loaded=Unit {filename:filename,source:owned_src,tree:tree,implicit_prelude:self_.prelude_ready,is_std:(self_.options.prelude_path.present && !self_.prelude_ready) || isStdPath(canonical,self_.options),parse_start:parse_start,parse_end:self_.project.symbols.entries.len,parse_names:squid_reuse_project_check::copyOwned(recorded.items), ..};
+    var loaded=Unit {filename:filename,source:owned_src,tree:tree,implicit_prelude:self_.prelude_ready,is_std:(self_.options.prelude_path.present && !self_.prelude_ready) || isStdPath(canonical,self_.options,self_.canonical_std_root),parse_start:parse_start,parse_end:self_.project.symbols.entries.len,parse_names:squid_reuse_project_check::copyOwned(recorded.items), ..};
     recorded.deinit();
     if reserved.present {self_.project.units.items[id-1]=canonicalUnit(loaded);}
     else {let appended=self_.project.units.push(loaded);if appended!=squid_error::Error.none {loaded.deinit();return no,appended;}}
@@ -677,7 +681,15 @@ fn publishLoaded(context:LoadContext&,project:const Project&,modules:const squid
 fn withLoader<P,F>(options:Options,inputs:P&,context:LoadContext&)->Error {
     let scope=squid_phase_profile::enter(squid_phase_profile::Phase.load);
     let initialized,error=init();if error!=squid_error::Error.none {scope.exit();return error;}
-    var loader=Loader<P> {previous:context.previous,options:options,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
+    var canonical_std_root=default<const u8[:]>();
+    if options.std_root.present && options.std_root.value.len!=0 && !contains(options.std_root.value,0) {
+        var canonical_std_buf:u8[>..<]=[];
+        var std_inputs=FileInputs {..};
+        if std_inputs.canonical(options.std_root.value,canonical_std_buf)==squid_error::Error.none && canonical_std_buf.len!=0 {
+            canonical_std_root=copySource(canonical_std_buf[..]);
+        }
+    }
+    var loader=Loader<P> {previous:context.previous,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
     let failure=F(context,loader);scope.exit();
     loader.deinitScratch();
     if failure!=squid_error::Error.none {loader.project.deinit();return failure;}
@@ -1114,7 +1126,7 @@ fn loadCompiledMode<P>(context:LoadContext&,loader:Loader<P>&)->Error {
         let id=(index+1) as u32;let cached=loader.project.compiledModule(id)!=null;
         if cached&&(module.identity.source_bytes>options.max_source_bytes||module.identity.source_bytes>max(0,options.max_total_source_bytes-loader.project.source_bytes)) {return squid_error::Error.source_limit;}
         let filename,failure=loader.project.symbols.intern(module.identity.normalized_path);if failure!=squid_error::Error.none {return failure;}
-        { let propagated_error = loader.project.units.push(Unit {filename:filename,source:default<const u8[:]>(),tree:squid_parse_ast::Tree {..},implicit_prelude:module.implicit_prelude,is_std:module.identity.prelude || isStdPath(module.identity.normalized_path,options), ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
+        { let propagated_error = loader.project.units.push(Unit {filename:filename,source:default<const u8[:]>(),tree:squid_parse_ast::Tree {..},implicit_prelude:module.implicit_prelude,is_std:module.identity.prelude || isStdPath(module.identity.normalized_path,options,loader.canonical_std_root), ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
         if cached {loader.project.source_bytes+=module.identity.source_bytes;}
         loader.files.insert(filename,id,loader_file_slots);var visit=Visit.unloaded;if cached {visit=Visit.finished;}let error=squid_support_pooled_buffer::push(loader.visits,visit,loader_visit_runs);if error!=squid_error::Error.none {return error;}
         let start=loader.project.imports.len as u32;
