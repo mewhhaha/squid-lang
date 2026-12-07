@@ -24,7 +24,7 @@ concurrency:
 
 env:
   GOOSEW_VERSION: v2026.4-8
-  WTIME_VERSION: v0.1.17
+  WTIME_VERSION: v0.1.20
 
 jobs:
   build-linux:
@@ -36,13 +36,13 @@ jobs:
           - arch: x64
             runner: ubuntu-24.04
             wtime_target: x86_64-unknown-linux-gnu
-            wtime_cli_sha: 67149df0e4612c407316a651da7ca48186037e8bfcb00ee3d11a28f7014b53f1
-            wtime_aot_sha: ad5d8cb3841ca4bf35073316e972f06112a17760ecefa355418ea616ab7d1fd6
+            wtime_cli_sha: 29adf9d3c4d34d111d6b90e2125b2fda11a06a72e99518384ec6d303907893ad
+            wtime_aot_sha: 2a5da797e57a10f838e03255450fa5238e5a374bc28a27fdb84da50367a3f627
           - arch: arm64
             runner: ubuntu-24.04-arm
             wtime_target: aarch64-unknown-linux-gnu
-            wtime_cli_sha: 8204c3a9cad25ef8ae9032ad612a8dbed025c3e43668608c001fc8c229b55c7d
-            wtime_aot_sha: 15728c25f3dbda49196d9d453c9e264c88ed6304a4bac029d92b6d6d170461a3
+            wtime_cli_sha: 3dbdff9562086951e55149136117411410a1c70bb349643121e5eca2ef49db8e
+            wtime_aot_sha: d6a08265816cdd523594612d4e554d8a38e552b132b0b06a6824a7ada2d31ca3
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:

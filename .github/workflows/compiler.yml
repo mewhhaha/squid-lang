@@ -42,8 +42,8 @@ jobs:
       - name: Install pinned wtime AOT runner
         shell: bash
         env:
-          WTIME_VERSION: v0.1.17
-          WTIME_AOT_SHA: ad5d8cb3841ca4bf35073316e972f06112a17760ecefa355418ea616ab7d1fd6
+          WTIME_VERSION: v0.1.20
+          WTIME_AOT_SHA: 2a5da797e57a10f838e03255450fa5238e5a374bc28a27fdb84da50367a3f627
         run: |
           archive="$(mktemp)"
           trap 'rm -f "$archive"' EXIT
