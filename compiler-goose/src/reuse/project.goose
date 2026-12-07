@@ -946,10 +946,14 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
         projects[project.lease-1].checking_ids=squid_reuse_project_check::copyOwned(names[..]);
         return squid_error::Error.none;
     }
+    var cap_entries=original.entries.len;
+    var cap_bytes=original.bytes.len;
     if previous {
-        let rerr=project.symbols.reserve(previous.symbols.entries.len,previous.symbols.bytes.len);
-        if rerr!=squid_error::Error.none {return rerr;}
+        cap_entries=max(cap_entries,previous.symbols.entries.len);
+        cap_bytes=max(cap_bytes,previous.symbols.bytes.len);
     }
+    let rerr=project.symbols.reserve(cap_entries,cap_bytes);
+    if rerr!=squid_error::Error.none {return rerr;}
     var names:u32[>..]=[];names.resize(original.entries.len+1,0);
     for i in 1..seed+1 {
         let error=linkSymbol(original,project.symbols,names[..],i as u32);

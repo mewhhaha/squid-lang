@@ -31,6 +31,11 @@ fn preparePersistentNames(source: Project&, skip:u32=0) -> bool, Error {
     var contracts: ContractName[>..] = [];
     for unit in source.order.items {
         if unit==skip {continue;}
+        if source.unit(unit).visible_names!=0 {
+            let error=collectUnitContractsOnly(source,unit,ranges[..],contracts);
+            if error!=squid_error::Error.none {return false,error;}
+            continue;
+        }
         let error=prepareUnitNames(source,unit,ranges[..],contracts);
         if error!=squid_error::Error.none {return false,error;}
     }

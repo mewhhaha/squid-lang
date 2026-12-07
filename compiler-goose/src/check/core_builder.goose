@@ -88,7 +88,7 @@ kernels:squid_check_core::KernelDecl[>..]&,
 processes:squid_check_core::ProcessDecl[>..]&,
 }
 type NullaryNominals=squid_support_pooled_map::Map<Identity,u32>;
-struct Scratch {binding_map:u32[:]=default<u32[:]>(),saved_fields:u32[:]=default<u32[:]>(),nullary_nominals:NullaryNominals=NullaryNominals{..},visit_epochs:WordBuffer=WordBuffer{..},closed_containers:u32[11][1]=[[0;11];1],
+struct Scratch {binding_map:u32[:]=default<u32[:]>(),saved_fields:u32[:]=default<u32[:]>(),nullary_nominals:NullaryNominals=NullaryNominals{..},effect_family_index:NullaryNominals=NullaryNominals{..},visit_epochs:WordBuffer=WordBuffer{..},closed_containers:u32[11][1]=[[0;11];1],
 type_map:u32[:]=default<u32[:]>(),
 variable_map:u32[:]=default<u32[:]>(),
 effect_row_map:u32[:]=default<u32[:]>(),
@@ -191,13 +191,14 @@ fn initialize(self_:Builder&,retained:bool=false)->Error {
  for signature,source in checked.dispatch_signatures {if signature==0 {continue;}if self_.scratch.signature_sources.len==0 {let error=self_.allocateEmpty(self_.scratch.signature_sources,tree.nodes.len);if error!=squid_error::Error.none {return error;}}self_.scratch.signature_sources[source]=signature;}for obligation in checked.obligations {if obligation.signature!=0 {if self_.scratch.signature_sources.len==0 {let error=self_.allocateEmpty(self_.scratch.signature_sources,tree.nodes.len);if error!=squid_error::Error.none {return error;}}self_.scratch.signature_sources[obligation.source]=obligation.signature;}}if retained && self_.scratch.signature_sources.len!=0 && self_.tables.dispatch_signatures.len==0 {for _ in 0..self_.tables.nodes.len {self_.tables.dispatch_signatures.push(0);}}
  if checked.merges.len!=0 {let error=self_.allocateEmpty(self_.scratch.merge_heads,tree.nodes.len);if error!=squid_error::Error.none {return error;}for &head in self_.scratch.merge_heads {head=0xffffffff;}let error=self_.allocateEmpty(self_.scratch.merge_next,checked.merges.len);if error!=squid_error::Error.none {return error;}var index=checked.merges.len;while index!=0 {index-=1;let source=checked.merges[index].node;self_.scratch.merge_next[index]=self_.scratch.merge_heads[source];self_.scratch.merge_heads[source]=index as u32;}}
  if checked.loop_exits.len!=0 {let error=self_.allocateEmpty(self_.scratch.loop_exit_indices,tree.nodes.len);if error!=squid_error::Error.none {return error;}for exit,index in checked.loop_exits {self_.scratch.loop_exit_indices[exit.node]=(index+1) as u32;}}if checked.statement_arms.len!=0 {let error=self_.allocateEmpty(self_.scratch.statement_arms,tree.nodes.len);if error!=squid_error::Error.none {return error;}for arm in checked.statement_arms {self_.scratch.statement_arms[arm.node]=1;}}
+ if checked.effect_families.len>1 {for fi in 1..checked.effect_families.len {let fam=checked.effect_families[fi];if !squid_support_pooled_map::contains(self_.scratch.effect_family_index,fam.identity) {squid_support_pooled_map::insert(self_.scratch.effect_family_index,fam.identity,fi as u32,nullary_nominal_slots);}}}
  for index in 0..squid_check_types::builtin_count {self_.scratch.type_map[index]=index as u32;}if retained {return squid_error::Error.none;}self_.tables.type_nodes.append(checked.types.nodes.items[..squid_check_types::builtin_count]);let ignored,error=self_.reserve(0);if error!=squid_error::Error.none {return error;}self_.tables.bodies.push(squid_check_core::Body{..});return squid_error::Error.none;
 }
 fn diagnostic(self_:Builder&,code:squid_check_core::Code,source:u32)->Error {self_.tables.diagnostics.push(squid_check_core::Diagnostic{code:code,span:self_.source.checked.diagnosticSpan(self_.source.tree,source), ..});return squid_error::Error.none;}
 fn addType(self_:Builder&,value:squid_check_types::Node)->u32,Error {var container:i64=-1;if value.tag==squid_check_types::Tag.array {container=0;}var canonical:u32?=null;if container>=0 && value.a!=0 && value.a<self_.scratch.closed_containers[0].len && value.b==0 && value.c==0 {canonical .= self_.scratch.closed_containers[container][value.a];if canonical && canonical!=0 {return canonical,squid_error::Error.none;}}if self_.tables.type_nodes.len==0xffffffff {return 0,squid_error::Error.core_limit;}let id=self_.tables.type_nodes.len as u32;let nullary=value.tag==squid_check_types::Tag.nominal && self_.tables.type_extra[value.c]==0;self_.tables.type_nodes.push(value);if canonical {canonical=id;}if nullary {let identity=Identity{value.a,value.b, ..};if !squid_support_pooled_map::contains(self_.scratch.nullary_nominals,identity) {squid_support_pooled_map::insert(self_.scratch.nullary_nominals,identity,id,nullary_nominal_slots);}}return id,squid_error::Error.none;}
 recursive fn projectType(self_:Builder&,source:u32,depth:i64)->u32,Error {if source==0 {return 0,squid_error::Error.none;}if self_.scratch.type_map[source]!=0 {return self_.scratch.type_map[source],squid_error::Error.none;}if depth>=1024 {return 0,squid_error::Error.core_limit;}let original=self_.source.checked.types.node(source);var resolved=source;
  if original.tag==squid_check_types::Tag.variable || self_.source.checked.types.associated_equations.count!=0 {resolved=self_.source.checked.types.head(source,0);}
- if resolved!=source {let id,error=self_.projectType(resolved,depth+1);if error!=squid_error::Error.none {return 0,error;}self_.scratch.type_map[source]=id;return id,squid_error::Error.none;}if original.tag==squid_check_types::Tag.variable && self_.scratch.variable_map[original.a]!=0 {let id=self_.scratch.variable_map[original.a];self_.scratch.type_map[source]=id;return id,squid_error::Error.none;}if original.tag==squid_check_types::Tag.nominal && self_.source.checked.types.nominalArguments(original).len==0 && !self_.effectFamilyForNominal(original.a,original.b).present {let known .= squid_support_pooled_map::get(self_.scratch.nullary_nominals,Identity{original.a,original.b, ..});if known {self_.scratch.type_map[source]=known;return known,squid_error::Error.none;}}var words=WordBuffer{..};let value,error=projectTypeShape(self_,source,original,depth,words);squid_check_core_builder::deinit(words);if error!=squid_error::Error.none {return 0,error;}let id,error=self_.addType(value);if error!=squid_error::Error.none {return 0,error;}self_.scratch.type_map[source]=id;if original.tag==squid_check_types::Tag.variable {self_.scratch.variable_map[original.a]=id;}return id,squid_error::Error.none;}
+ if resolved!=source {let id,error=self_.projectType(resolved,depth+1);if error!=squid_error::Error.none {return 0,error;}self_.scratch.type_map[source]=id;return id,squid_error::Error.none;}if original.tag==squid_check_types::Tag.variable && self_.scratch.variable_map[original.a]!=0 {let id=self_.scratch.variable_map[original.a];self_.scratch.type_map[source]=id;return id,squid_error::Error.none;}var ef_opt=squid_support::none<u32>();if original.tag==squid_check_types::Tag.nominal {ef_opt=self_.effectFamilyForNominal(original.a,original.b);if !ef_opt.present && self_.source.checked.types.nominalArguments(original).len==0 {let known .= squid_support_pooled_map::get(self_.scratch.nullary_nominals,Identity{original.a,original.b, ..});if known {self_.scratch.type_map[source]=known;return known,squid_error::Error.none;}}}let value,error=projectTypeShape(self_,source,original,depth,ef_opt);if error!=squid_error::Error.none {return 0,error;}let id,error=self_.addType(value);if error!=squid_error::Error.none {return 0,error;}self_.scratch.type_map[source]=id;if original.tag==squid_check_types::Tag.variable {self_.scratch.variable_map[original.a]=id;}return id,squid_error::Error.none;}
 recursive fn projectOperationNominal(self_:Builder&,source:u32,depth:i64)->u32,Error {
  if source==0 { return 0,squid_error::Error.none; }
  if depth>=1024 { return 0,squid_error::Error.core_limit; }
@@ -226,11 +227,9 @@ recursive fn projectOperationNominal(self_:Builder&,source:u32,depth:i64)->u32,E
  return self_.projectType(source,depth+1);
 }
 fn effectFamilyForNominal(self_:const Builder&,unit:u32,decl:u32)->squid_support::Option<u32> {
- if self_.source.checked.effect_families.len<=1 { return squid_support::none<u32>(); }
- for fi in 1..self_.source.checked.effect_families.len {
-  let fam=self_.source.checked.effect_families[fi];
-  if fam.identity.unit==unit && fam.identity.decl==decl { return squid_support::some(fi as u32); }
- }
+ if self_.scratch.effect_family_index.count==0 { return squid_support::none<u32>(); }
+ let found .= squid_support_pooled_map::get(self_.scratch.effect_family_index,Identity{unit,decl,..});
+ if found { return squid_support::some(found); }
  return squid_support::none<u32>();
 }
 recursive fn projectEffectTypeSubst(self_:Builder&,source:u32,old_vars:const u32[:],new_args:const u32[:],depth:i64)->u32,Error {
@@ -349,32 +348,33 @@ recursive fn projectEffectFamilyFromArgs(self_:Builder&,family_idx:u32,projected
  let span,es=self_.saveTypes(words.items);
  return squid_check_types::Node{tag:squid_check_types::Tag.record,a:span.start,b:ops.len as u32, ..},es;
 }
-recursive fn projectTypeShape(self_:Builder&,source:u32,original:squid_check_types::Node,depth:i64,words:WordBuffer&)->squid_check_types::Node,Error {let tag=original.tag;var value=original;match tag {
+recursive fn projectTypeShape(self_:Builder&,source:u32,original:squid_check_types::Node,depth:i64,ef_opt:squid_support::Option<u32>)->squid_check_types::Node,Error {let tag=original.tag;var value=original;match tag {
  usage=>{let a,error=self_.projectType(original.a,depth+1);if error!=squid_error::Error.none {return value,error;}var c:u32=0;if original.c!=0 {let projected,error=self_.projectType(original.c,depth+1);if error!=squid_error::Error.none {return value,error;}c=projected;}return squid_check_types::Node{tag:tag,a:a,b:original.b,c:c, ..},squid_error::Error.none;},
  bound=>{return squid_check_types::Node{tag:tag,a:original.a,b:original.b, ..},squid_error::Error.none;},
- forall,existential=>{for binder in self_.source.checked.types.list(squid_check_types::List{original.b,original.c, ..}) {let projected,error=self_.projectType(binder,depth+1);if error!=squid_error::Error.none {return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {return value,error;}}let body,error=self_.projectType(original.a,depth+1);if error!=squid_error::Error.none {return value,error;}let span,error=self_.saveTypes(words.items);return squid_check_types::Node{tag:tag,a:body,b:span.start,c:span.len, ..},error;},
+ forall,existential=>{var words=WordBuffer{..};for binder in self_.source.checked.types.list(squid_check_types::List{original.b,original.c, ..}) {let projected,error=self_.projectType(binder,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}}let body,error=self_.projectType(original.a,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let span,error=self_.saveTypes(words.items);squid_check_core_builder::deinit(words);return squid_check_types::Node{tag:tag,a:body,b:span.start,c:span.len, ..},error;},
  variable=>{let index=self_.scratch.variable_count;self_.scratch.variable_count+=1;return squid_check_types::Node{tag:tag,a:index, ..},squid_error::Error.none;},
  function=>{let a,error=self_.projectType(original.a,depth+1);if error!=squid_error::Error.none {return value,error;}let b,error=self_.projectType(original.b,depth+1);if error!=squid_error::Error.none {return value,error;}let c,error=self_.projectRow(original.c,depth+1);return squid_check_types::Node{tag:tag,a:a,b:b,c:c, ..},error;},
- product=>{for child in self_.source.checked.types.list(squid_check_types::List{original.a,original.b, ..}) {let projected,error=self_.projectType(child,depth+1);if error!=squid_error::Error.none {return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {return value,error;}}let span,error=self_.saveTypes(words.items);return squid_check_types::Node{tag:tag,a:span.start,b:span.len, ..},error;},
- record=>{for index in 0..original.b {let field=self_.source.checked.types.recordField(original,index);let error=self_.saveFieldName(field.name);if error!=squid_error::Error.none {return value,error;}let error=squid_check_core_builder::append(words,field.name);if error!=squid_error::Error.none {return value,error;}let projected,error=self_.projectType(field.ty,depth+1);if error!=squid_error::Error.none {return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {return value,error;}}let span,error=self_.saveTypes(words.items);return squid_check_types::Node{tag:tag,a:span.start,b:original.b, ..},error;},
+ product=>{var words=WordBuffer{..};for child in self_.source.checked.types.list(squid_check_types::List{original.a,original.b, ..}) {let projected,error=self_.projectType(child,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}}let span,error=self_.saveTypes(words.items);squid_check_core_builder::deinit(words);return squid_check_types::Node{tag:tag,a:span.start,b:span.len, ..},error;},
+ record=>{var words=WordBuffer{..};for index in 0..original.b {let field=self_.source.checked.types.recordField(original,index);let error=self_.saveFieldName(field.name);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let error=squid_check_core_builder::append(words,field.name);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let projected,error=self_.projectType(field.ty,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}}let span,error=self_.saveTypes(words.items);squid_check_core_builder::deinit(words);return squid_check_types::Node{tag:tag,a:span.start,b:original.b, ..},error;},
  nominal,projection,instance_selection=>{
-  if tag==squid_check_types::Tag.nominal {
-   let ef_opt=self_.effectFamilyForNominal(original.a,original.b);
-   if ef_opt.present {
-    let arguments=self_.source.checked.types.nominalArguments(original);
-    var pargs=WordBuffer{..};
-    for argument in arguments {
-     let projected,error=self_.projectType(argument,depth+1);
-     if error!=squid_error::Error.none { squid_check_core_builder::deinit(pargs); return value,error; }
-     let e2=squid_check_core_builder::append(pargs,projected);
-     if e2!=squid_error::Error.none { squid_check_core_builder::deinit(pargs); return value,e2; }
-    }
-    let res,err=self_.projectEffectFamilyFromArgs(ef_opt.value,pargs.items,depth+1,words);
-    squid_check_core_builder::deinit(pargs);
-    return res,err;
+  if tag==squid_check_types::Tag.nominal && ef_opt.present {
+   let arguments=self_.source.checked.types.nominalArguments(original);
+   var words=WordBuffer{..};
+   var pargs=WordBuffer{..};
+   for argument in arguments {
+    let projected,error=self_.projectType(argument,depth+1);
+    if error!=squid_error::Error.none { squid_check_core_builder::deinit(pargs); squid_check_core_builder::deinit(words); return value,error; }
+    let e2=squid_check_core_builder::append(pargs,projected);
+    if e2!=squid_error::Error.none { squid_check_core_builder::deinit(pargs); squid_check_core_builder::deinit(words); return value,e2; }
    }
+   let res,err=self_.projectEffectFamilyFromArgs(ef_opt.value,pargs.items,depth+1,words);
+   squid_check_core_builder::deinit(pargs);
+   squid_check_core_builder::deinit(words);
+   return res,err;
   }
-  let arguments=self_.source.checked.types.nominalArguments(original);let error=squid_check_core_builder::append(words,arguments.len as u32);if error!=squid_error::Error.none {return value,error;}for argument in arguments {let projected,error=self_.projectType(argument,depth+1);if error!=squid_error::Error.none {return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {return value,error;}}if tag==squid_check_types::Tag.projection {let error=squid_check_core_builder::append(words,self_.source.checked.types.projectionMember(original));if error!=squid_error::Error.none {return value,error;}}let span,error=self_.saveTypes(words.items);return squid_check_types::Node{tag:tag,a:original.a,b:original.b,c:span.start, ..},error;},
+  let arguments=self_.source.checked.types.nominalArguments(original);
+  if tag==squid_check_types::Tag.nominal && arguments.len==0 {let span,error=self_.saveTypes([0 as u32]);return squid_check_types::Node{tag:tag,a:original.a,b:original.b,c:span.start, ..},error;}
+  var words=WordBuffer{..};let error=squid_check_core_builder::append(words,arguments.len as u32);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}for argument in arguments {let projected,error=self_.projectType(argument,depth+1);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}let error=squid_check_core_builder::append(words,projected);if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}}if tag==squid_check_types::Tag.projection {let error=squid_check_core_builder::append(words,self_.source.checked.types.projectionMember(original));if error!=squid_error::Error.none {squid_check_core_builder::deinit(words);return value,error;}}let span,error=self_.saveTypes(words.items);squid_check_core_builder::deinit(words);return squid_check_types::Node{tag:tag,a:original.a,b:original.b,c:span.start, ..},error;},
  scoped=>{let a,error=self_.projectOperationNominal(original.a,depth+1);if error!=squid_error::Error.none {return value,error;}var c=original.c;if original.b==0 {let projected,error=self_.projectType(original.c,depth+1);if error!=squid_error::Error.none {return value,error;}c=projected;}return squid_check_types::Node{tag:tag,a:a,b:original.b,c:c, ..},squid_error::Error.none;},
  array=>{let a,error=self_.projectType(original.a,depth+1);return squid_check_types::Node{tag:tag,a:a, ..},error;},
  provider=>{let a,error=self_.projectOperationNominal(original.a,depth+1);if error!=squid_error::Error.none {return value,error;}let c,error=self_.projectRow(original.c,depth+1);return squid_check_types::Node{tag:tag,a:a,c:c, ..},error;},
@@ -2377,7 +2377,7 @@ fn finish(self_:Tables&,owner:squid_reuse_dependency_payload::Owner&,body_loweri
 }
 fn deinit(self_:Builder&) {
  if self_.scratch.binding_map.len!=0 {word_runs.free_slice(self_.scratch.binding_map);}
- if self_.scratch.saved_fields.len!=0 {word_runs.free_slice(self_.scratch.saved_fields);self_.scratch.saved_fields=default<u32[:]>();}squid_support_pooled_map::deinit(self_.scratch.nullary_nominals,nullary_nominal_slots);
+ if self_.scratch.saved_fields.len!=0 {word_runs.free_slice(self_.scratch.saved_fields);self_.scratch.saved_fields=default<u32[:]>();}squid_support_pooled_map::deinit(self_.scratch.nullary_nominals,nullary_nominal_slots);squid_support_pooled_map::deinit(self_.scratch.effect_family_index,nullary_nominal_slots);
  squid_check_core_builder::deinit(self_.scratch.visit_epochs);
  if self_.scratch.type_map.len!=0 {word_runs.free_slice(self_.scratch.type_map);self_.scratch.type_map=default<u32[:]>();}
  if self_.scratch.variable_map.len!=0 {word_runs.free_slice(self_.scratch.variable_map);self_.scratch.variable_map=default<u32[:]>();}

@@ -95,6 +95,9 @@ root struct Analyzer {
     binding_vertex: U64Map = U64Map {},
     type_memo: U64Map = U64Map {},
     nominal_memo: U64Map = U64Map {},
+    nom_index: U64Map = U64Map {},
+    nom_unit: u32[>..] = [],
+    nom_idx: u32[>..] = [],
     with_cells: U64Map = U64Map {},
 
     // Unresolved dynamic dispatch observers (for sound markUnknownCallers).
@@ -102,6 +105,29 @@ root struct Analyzer {
     unresolved_contracts: U64Map = U64Map {},
     all_associated_ops: bool = false,
     all_members_unresolved: bool = false,
+
+    // Reachability & dynamic-dispatch expansion indexes (unit-owned).
+    assoc_name_heads: U64Map = U64Map {},
+    assoc_name_gi: u32[>..] = [],
+    assoc_name_next: u32[>..] = [],
+    assoc_op_gis: u32[>..] = [],
+    impl_contract_heads: U64Map = U64Map {},
+    impl_contract_gi: u32[>..] = [],
+    impl_contract_next: u32[>..] = [],
+    impl_member_heads: U64Map = U64Map {},
+    impl_member_gi: u32[>..] = [],
+    impl_member_next: u32[>..] = [],
+    all_dispatch_gis: u32[>..] = [],
+    expanded_members: U64Map = U64Map {},
+    expanded_contracts: U64Map = U64Map {},
+    expanded_ops: bool = false,
+    expanded_all_dispatch: bool = false,
+    reach_q: u32[>..<] = [],
+
+    // Lazy name index for labeled returns.
+    gl_name_indexed: bool = false,
+    gl_name_heads: U64Map = U64Map {},
+    gl_name_next: u32[>..] = [],
 
     // ---- Globals and components ----
     global_index: U64Map = U64Map {},
@@ -112,6 +138,9 @@ root struct Analyzer {
     gl_result: u32[>..] = [],
     gl_component: u32[>..] = [],
     gl_done: bool[>..] = [],
+    gl_reach: bool[>..] = [],
+    gl_has_ho: bool[>..] = [],
+    gl_sig_holds: bool[>..] = [],
     gl_edge_start: u32[>..] = [],
     gl_edge_len: u32[>..] = [],
     gl_edges: u32[>..] = [],
@@ -441,28 +470,37 @@ recursive fn holdsDepth(a: Analyzer&, g: const Generator&, m: const Module&, ty:
     let n = m.types.node(ty);
     match n.tag {
         absent, unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, erased_proof, type_constructor => { return false; },
-        forall, usage => { return holdsDepth(a, g, m, n.a, depth + 1); },
-        array, list, cursor => { return holdsDepth(a, g, m, n.a, depth + 1); },
+        _ => {},
+    }
+    let tkey = key(m.unit, ty);
+    let memo, known = squid_direct_map::get(a.type_memo, tkey);
+    if known { return memo == 2; }
+    var res = true;
+    match n.tag {
+        forall, usage, array, list, cursor => { res = holdsDepth(a, g, m, n.a, depth + 1); },
         product => {
+            res = false;
             for item in m.types.extra[n.a..n.a + n.b] {
-                if holdsDepth(a, g, m, item, depth + 1) { return true; }
+                if holdsDepth(a, g, m, item, depth + 1) { res = true; break; }
             }
-            return false;
         },
         record => {
+            res = false;
             for at in 0..(n.b as i64) {
-                if holdsDepth(a, g, m, m.types.recordField(n, at).ty, depth + 1) { return true; }
+                if holdsDepth(a, g, m, m.types.recordField(n, at).ty, depth + 1) { res = true; break; }
             }
-            return false;
         },
         nominal => {
+            res = false;
             for argument in m.types.nominalArguments(n) {
-                if holdsDepth(a, g, m, argument, depth + 1) { return true; }
+                if holdsDepth(a, g, m, argument, depth + 1) { res = true; break; }
             }
-            return nominalHolds(a, g, m, squid_check_types::NominalIdentity { n.a, n.b }, depth);
+            if !res { res = nominalHolds(a, g, m, squid_check_types::NominalIdentity { n.a, n.b }, depth); }
         },
-        _ => { return true; },
+        _ => { res = true; },
     }
+    squid_direct_map::put(a.type_memo, tkey, if res { 2 } else { 1 });
+    return res;
 }
 recursive fn nominalHolds(a: Analyzer&, g: const Generator&, m: const Module&, identity: squid_check_types::NominalIdentity, depth: i64) -> bool {
     if identity.unit == 0 || identity.unit == 0xffffffff { return false; }
@@ -470,14 +508,14 @@ recursive fn nominalHolds(a: Analyzer&, g: const Generator&, m: const Module&, i
     let memo, known = squid_direct_map::get(a.nominal_memo, nkey);
     if known { return memo == 2; }
     squid_direct_map::put(a.nominal_memo, nkey, 2);
-    let owner_unit = if g.hasUnit(identity.unit) { identity.unit } else { m.unit };
-    let om .= g.units[owner_unit - 1];
-    var found = false;
     var res = true;
-    for nom, ni in om.nominals {
-        if nom.identity.unit != identity.unit || nom.identity.decl != identity.decl { continue; }
-        found = true;
-        let ctors = om.nominalConstructors(ni as u32);
+    let entry, indexed = squid_direct_map::get(a.nom_index, nkey);
+    if indexed {
+        let owner_unit = a.nom_unit[entry as i64];
+        let ni = a.nom_idx[entry as i64];
+        let om .= g.units[owner_unit - 1];
+        let nom = om.nominals[ni as i64];
+        let ctors = om.nominalConstructors(ni);
         if nom.is_opaque && ctors.len == 0 {
             res = true;
         } else {
@@ -487,9 +525,7 @@ recursive fn nominalHolds(a: Analyzer&, g: const Generator&, m: const Module&, i
                 if payload != 0 && payloadHolds(a, g, om, payload, depth + 1) { res = true; break; }
             }
         }
-        break;
     }
-    if !found { res = true; }
     squid_direct_map::put(a.nominal_memo, nkey, if res { 2 } else { 1 });
     return res;
 }
@@ -522,13 +558,7 @@ recursive fn payloadHolds(a: Analyzer&, g: const Generator&, m: const Module&, t
     }
 }
 fn holds(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId) -> bool {
-    if ty == 0 { return true; }
-    let tkey = key(m.unit, ty);
-    let memo, known = squid_direct_map::get(a.type_memo, tkey);
-    if known { return memo == 2; }
-    let res = holdsDepth(a, g, m, ty, 0);
-    squid_direct_map::put(a.type_memo, tkey, if res { 2 } else { 1 });
-    return res;
+    return holdsDepth(a, g, m, ty, 0);
 }
 
 // ---- Vertices of nodes and bindings -------------------------------------
@@ -598,7 +628,7 @@ fn recordHasField(m: const Module&, ty: TId, symbol: u32) -> bool {
     }
     return false;
 }
-fn projectionSel(g: Generator&, m: const Module&, index: u32) -> u32 {
+fn projectionSel(a: const Analyzer&, g: Generator&, m: const Module&, index: u32) -> u32 {
     let projection = m.projection(index);
     let variants = m.projectionVariants(index);
     let source = stripped(m, projection.source_type);
@@ -608,6 +638,19 @@ fn projectionSel(g: Generator&, m: const Module&, index: u32) -> u32 {
         }
     }
     if variants.len != 0 && projection.nominal.decl != 0 {
+        let entry, indexed = squid_direct_map::get(a.nom_index, key(projection.nominal.unit, projection.nominal.decl));
+        if indexed {
+            let om .= g.units[a.nom_unit[entry as i64] - 1];
+            let ni = a.nom_idx[entry as i64];
+            for ci in om.nominalConstructors(ni) {
+                let constructor = om.constructors[ci];
+                if constructor.tag != variants[0].tag { continue; }
+                let payload = om.types.node(constructor.payload);
+                if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return 0; }
+                return fieldSel(g, om, om.types.recordField(payload, variants[0].field as i64).name);
+            }
+            return 0;
+        }
         for nom, ni in m.nominals {
             if nom.identity.unit != projection.nominal.unit || nom.identity.decl != projection.nominal.decl { continue; }
             for ci in m.nominalConstructors(ni as u32) {
@@ -705,7 +748,33 @@ fn globalOf(a: const Analyzer&, unit: u32, binding: u32) -> i64 {
     if !present { return -1; }
     return index as i64;
 }
-fn globalValue(a: Analyzer&, gi: i64) -> u32 {
+fn buildPureScalarSummary(a: Analyzer&, g: const Generator&, gi: i64) {
+    let unit = a.gl_unit[gi];
+    let binding = a.gl_binding[gi];
+    let m .= g.units[unit - 1];
+    let body .= m.body(binding);
+    if !body { return; }
+    let parameters = m.bodyParameters(body);
+    let result_vertex = newVertex(a);
+    a.gl_result[gi] = result_vertex;
+    var next = result_vertex;
+    let saved_unit = a.current_owner_unit;
+    let saved_owner = a.current_owner;
+    a.current_owner_unit = unit;
+    a.current_owner = binding;
+    var k = parameters.len;
+    while k > 0 {
+        k -= 1;
+        let partial = newVertex(a);
+        addMember(a, partial, lambdaOf(a, KIND_NAMED, unit, binding, k as u32));
+        unify(a, child(a, partial, SEL_RESULT), next);
+        next = partial;
+    }
+    a.current_owner_unit = saved_unit;
+    a.current_owner = saved_owner;
+    a.gl_root[gi] = next;
+}
+fn globalValue(a: Analyzer&, g: const Generator&, gi: i64) -> u32 {
     let kind = a.gl_kind[gi];
     if kind == GLOBAL_PRIMITIVE {
         let v = newVertex(a);
@@ -716,7 +785,10 @@ fn globalValue(a: Analyzer&, gi: i64) -> u32 {
     }
     if a.gl_component[gi] == a.current_component { return a.gl_root[gi]; }
     if !a.gl_done[gi] { return topVertex(a); }
-    if kind == GLOBAL_FUNCTION { return instantiate(a, a.gl_root[gi]); }
+    if kind == GLOBAL_FUNCTION {
+        if a.gl_root[gi] == 0 { buildPureScalarSummary(a, g, gi); }
+        return instantiate(a, a.gl_root[gi]);
+    }
     return a.gl_root[gi];
 }
 fn resolvedGlobal(a: const Analyzer&, g: const Generator&, m: const Module&, target: BindingRef) -> i64 {
@@ -814,12 +886,30 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             setTop(a, a.current_result);
             for closure in a.open_closures { setTop(a, child(a, closure, SEL_RESULT)); }
             if spelling.present {
-                for gi in 0..a.gl_unit.len {
+                if !a.gl_name_indexed {
+                    a.gl_name_indexed = true;
+                    a.gl_name_next.resize(a.gl_unit.len, 0);
+                    for gi in 0..a.gl_unit.len {
+                        if !a.gl_reach[gi] { continue; }
+                        let gm .= g.units[a.gl_unit[gi] - 1];
+                        let gb .= gm.body(a.gl_binding[gi]);
+                        if !gb { continue; }
+                        let h = hashBytes(gm.name(gb.declaration_name));
+                        let prev, found = squid_direct_map::get(a.gl_name_heads, h);
+                        a.gl_name_next[gi] = if found { prev } else { 0 };
+                        squid_direct_map::put(a.gl_name_heads, h, (gi as u32) + 1);
+                    }
+                }
+                let h = hashBytes(spelling.value);
+                var cur, found = squid_direct_map::get(a.gl_name_heads, h);
+                while found && cur != 0 {
+                    let gi = (cur - 1) as i64;
                     let gm .= g.units[a.gl_unit[gi] - 1];
                     let gb .= gm.body(a.gl_binding[gi]);
-                    if gb && gm.name(gb.declaration_name) == spelling.value {
+                    if gb && gm.name(gb.declaration_name) == spelling.value && a.gl_result[gi] != 0 {
                         setTop(a, a.gl_result[gi]);
                     }
+                    cur = a.gl_name_next[gi];
                 }
             }
             return 0;
@@ -1024,7 +1114,7 @@ recursive fn referenceValue(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> 
     }
     let gi = globalOf(a, target.unit, target.binding);
     if gi < 0 { return topVertex(a); }
-    return globalValue(a, gi);
+    return globalValue(a, g, gi);
 }
 
 recursive fn callNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: bool) -> u32 {
@@ -1039,7 +1129,7 @@ recursive fn callNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: boo
     }
     if !any && !want { a.arg_stack.resize(base, 0); return 0; }
     let gi = resolvedGlobal(a, g, m, info.target);
-    var current = if gi < 0 { topVertex(a) } else { globalValue(a, gi) };
+    var current = if gi < 0 { topVertex(a) } else { globalValue(a, g, gi) };
     var at = base;
     while at < a.arg_stack.len {
         unify(a, child(a, current, SEL_PARAM), a.arg_stack[at]);
@@ -1056,7 +1146,7 @@ recursive fn projectNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: 
     let n = m.node(id);
     let receiver = visit(a, g, unit, n.a);
     var sel: u32 = 0;
-    if m.dispatchSignature(id) == 0 { sel = projectionSel(g, m, n.b); }
+    if m.dispatchSignature(id) == 0 { sel = projectionSel(a, g, m, n.b); }
     if sel != 0 {
         if !want { return 0; }
         if receiver == 0 { return result(a, m, id, topVertex(a)); }
@@ -1067,7 +1157,7 @@ recursive fn projectNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: 
     if ok {
         let gi = resolvedGlobal(a, g, m, target);
         if gi >= 0 {
-            let fv = globalValue(a, gi);
+            let fv = globalValue(a, g, gi);
             unify(a, child(a, fv, SEL_PARAM), receiver);
             let res_v = child(a, fv, SEL_RESULT);
             if !want { return 0; }
@@ -1192,14 +1282,14 @@ recursive fn updateNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: b
     let path = m.updatePath(id);
     if path.len != 0 {
         for projection in path {
-            let sel = projectionSel(g, m, projection);
+            let sel = projectionSel(a, g, m, projection);
             if sel == 0 { known = false; break; }
             location = child(a, location, sel);
         }
     } else {
         for selector in m.updateSelectors(id) {
             if selector.kind == squid_check_core::UpdateKind.field {
-                let sel = projectionSel(g, m, selector.projection);
+                let sel = projectionSel(a, g, m, selector.projection);
                 if sel == 0 { known = false; break; }
                 location = child(a, location, sel);
             } else if selector.kind == squid_check_core::UpdateKind.index {
@@ -1411,7 +1501,61 @@ recursive fn loopNode(a: Analyzer&, g: Generator&, unit: u32, id: u32) {
 
 // ---- Reference graph and components -------------------------------------
 
-fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32) {
+fn hashBytes(s: const u8[:]) -> u64 {
+    var h: u64 = 0xcbf29ce484222325;
+    for b in s { h = (h ^ (b as u64)) * 0x100000001b3; }
+    if h == 0 { h = 1; }
+    return h;
+}
+fn markReachable(a: Analyzer&, gi: i64) {
+    if gi < 0 || gi >= a.gl_reach.len || a.gl_reach[gi] { return; }
+    a.gl_reach[gi] = true;
+    a.reach_q.push(gi as u32);
+}
+fn expandAllDispatch(a: Analyzer&) {
+    if a.expanded_all_dispatch { return; }
+    a.expanded_all_dispatch = true;
+    for tgi in a.all_dispatch_gis { markReachable(a, tgi as i64); }
+}
+fn expandAssocOps(a: Analyzer&) {
+    if a.expanded_ops { return; }
+    a.expanded_ops = true;
+    for tgi in a.assoc_op_gis { markReachable(a, tgi as i64); }
+}
+fn expandMemberSymbol(a: Analyzer&, g: Generator&, m: const Module&, symbol: u32) {
+    if symbol == 0 { expandAllDispatch(a); return; }
+    let fname, ok = g.types.fieldNameOf(m, symbol, true);
+    if !ok { expandAllDispatch(a); return; }
+    let mk = fname as u64;
+    if squid_direct_map::contains(a.expanded_members, mk) { return; }
+    squid_direct_map::put(a.expanded_members, mk, 1);
+    var cur, found = squid_direct_map::get(a.assoc_name_heads, mk);
+    while found && cur != 0 {
+        let idx = (cur - 1) as i64;
+        markReachable(a, a.assoc_name_gi[idx] as i64);
+        cur = a.assoc_name_next[idx];
+    }
+    var icur, ifound = squid_direct_map::get(a.impl_member_heads, mk);
+    while ifound && icur != 0 {
+        let idx = (icur - 1) as i64;
+        markReachable(a, a.impl_member_gi[idx] as i64);
+        icur = a.impl_member_next[idx];
+    }
+}
+fn expandContract(a: Analyzer&, unit: u32, decl: u32) {
+    let ck = key(unit, decl);
+    if squid_direct_map::contains(a.expanded_contracts, ck) { return; }
+    squid_direct_map::put(a.expanded_contracts, ck, 1);
+    var cur, found = squid_direct_map::get(a.impl_contract_heads, ck);
+    while found && cur != 0 {
+        let idx = (cur - 1) as i64;
+        markReachable(a, a.impl_contract_gi[idx] as i64);
+        cur = a.impl_contract_next[idx];
+    }
+}
+
+fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_gi: i64) {
+    let record_edges = owner_gi >= 0;
     let base = a.work.len;
     a.work.push(root);
     while a.work.len > base {
@@ -1423,38 +1567,161 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32) {
                 let target = m.reference(id);
                 let resolved = g.resolve(m, target);
                 let gi = globalOf(a, resolved.unit, resolved.binding);
-                if gi >= 0 { a.gl_edges.push(gi as u32); }
+                if gi >= 0 {
+                    markReachable(a, gi);
+                    if record_edges {
+                        a.gl_edges.push(gi as u32);
+                        if a.gl_kind[gi] == GLOBAL_FUNCTION || a.gl_kind[gi] == GLOBAL_PRIMITIVE {
+                            a.gl_has_ho[owner_gi] = true;
+                        }
+                    }
+                }
             },
             call => {
                 let info = m.call(id);
                 let resolved = g.resolve(m, info.target);
                 let gi = globalOf(a, resolved.unit, resolved.binding);
-                if gi >= 0 { a.gl_edges.push(gi as u32); }
+                if gi >= 0 {
+                    markReachable(a, gi);
+                    if record_edges {
+                        a.gl_edges.push(gi as u32);
+                        if a.gl_kind[gi] == GLOBAL_PRIMITIVE {
+                            a.gl_has_ho[owner_gi] = true;
+                        } else if a.gl_kind[gi] == GLOBAL_FUNCTION {
+                            let tm .= g.units[a.gl_unit[gi] - 1];
+                            let tb .= tm.body(a.gl_binding[gi]);
+                            if !tb || info.arguments.len != tm.bodyParameters(tb).len {
+                                a.gl_has_ho[owner_gi] = true;
+                            }
+                        }
+                    }
+                } else if record_edges {
+                    a.gl_has_ho[owner_gi] = true;
+                }
                 for item in info.arguments { a.work.push(item); }
             },
             project => {
                 a.work.push(n.a);
-                if m.dispatchSignature(id) != 0 {
-                    let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), m.projection(n.b).field);
+                var need_method = m.dispatchSignature(id) != 0;
+                if !need_method && projectionSel(a, g, m, n.b) == 0 { need_method = true; }
+                if need_method {
+                    let field = m.projection(n.b).field;
+                    let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), field);
                     if ok {
                         let gi = resolvedGlobal(a, g, m, target);
-                        if gi >= 0 { a.gl_edges.push(gi as u32); }
+                        if gi >= 0 {
+                            markReachable(a, gi);
+                            if record_edges {
+                                a.gl_edges.push(gi as u32);
+                                if a.gl_kind[gi] == GLOBAL_PRIMITIVE {
+                                    a.gl_has_ho[owner_gi] = true;
+                                } else if a.gl_kind[gi] == GLOBAL_FUNCTION {
+                                    let tm .= g.units[a.gl_unit[gi] - 1];
+                                    let tb .= tm.body(a.gl_binding[gi]);
+                                    if !tb || tm.bodyParameters(tb).len != 1 { a.gl_has_ho[owner_gi] = true; }
+                                }
+                            }
+                        } else {
+                            noteUnresolvedMember(a, g, m, field);
+                            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.gl_has_ho[owner_gi] = true; }
+                            expandMemberSymbol(a, g, m, field);
+                        }
+                    } else {
+                        noteUnresolvedMember(a, g, m, field);
+                        if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.gl_has_ho[owner_gi] = true; }
+                        expandMemberSymbol(a, g, m, field);
                     }
                 }
             },
-            closure => { a.work.push(m.closure(id).body); },
-            fork_ => { a.work.push(n.a); },
-            with_handle => { for item in m.children(id) { a.work.push(item); } a.work.push(n.a); },
+            closure => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(m.closure(id).body);
+            },
+            constructor_function, primitive_function, operation_value => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+            },
+            apply => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b);
+            },
+            fork_ => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a);
+            },
+            with_handle => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+                for item in m.children(id) { a.work.push(item); }
+                a.work.push(n.a);
+            },
+            effect_provider, handle => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b);
+            },
+            state_provider => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b); a.work.push(n.c);
+            },
+            associated => {
+                if n.op != squid_check_core::Op.none { a.all_associated_ops = true; expandAssocOps(a); }
+                if n.c != 0 { noteUnresolvedMember(a, g, m, n.c); expandMemberSymbol(a, g, m, n.c); }
+                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b);
+            },
+            result_associated => {
+                noteUnresolvedMember(a, g, m, n.b);
+                expandMemberSymbol(a, g, m, n.b);
+                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a);
+            },
+            contract_method => {
+                if n.a < (m.member_templates.len as u32) {
+                    let contract = m.member_templates[n.a].contract;
+                    squid_direct_map::put(a.unresolved_contracts, key(contract.unit, contract.decl), 1);
+                    expandContract(a, contract.unit, contract.decl);
+                } else {
+                    a.all_members_unresolved = true;
+                    expandAllDispatch(a);
+                }
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                for item in m.children(id) {
+                    if record_edges && !a.gl_has_ho[owner_gi] && holds(a, g, m, m.typeOf(item)) { a.gl_has_ho[owner_gi] = true; }
+                    a.work.push(item);
+                }
+            },
+            scalar => {
+                if n.c == 1 {
+                    a.all_associated_ops = true;
+                    expandAssocOps(a);
+                    if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.gl_has_ho[owner_gi] = true; }
+                }
+                a.work.push(n.a); a.work.push(n.b);
+            },
             comptime_for => {
+                if record_edges { a.gl_has_ho[owner_gi] = true; }
                 if m.extra[n.c + 2] == 4 { a.work.push(m.extra[n.c + 3]); a.work.push(m.extra[n.c + 4]); }
                 a.work.push(n.b);
             },
-            comptime_if, if_value, if_stmt, state_provider => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
-            comptime_meta => { if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); } },
-            staging, scalar, associated, logical, type_same, apply, effect_provider, handle => { a.work.push(n.a); a.work.push(n.b); },
-            block_, suite, use_batch, product, record, array, array_op, storage, contract_method => { for item in m.children(id) { a.work.push(item); } },
-            bind, construct => { a.work.push(n.b); },
-            return_, result_associated, trace => { a.work.push(n.a); },
+            comptime_if => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b); a.work.push(n.c);
+            },
+            if_value, if_stmt => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
+            comptime_meta => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); }
+            },
+            staging => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.a); a.work.push(n.b);
+            },
+            logical, type_same => { a.work.push(n.a); a.work.push(n.b); },
+            block_, suite, use_batch, product, record, array, array_op, storage => { for item in m.children(id) { a.work.push(item); } },
+            bind => {
+                if record_edges && n.c >= 2 { a.gl_has_ho[owner_gi] = true; }
+                a.work.push(n.b);
+            },
+            construct => { a.work.push(n.b); },
+            return_, trace => { a.work.push(n.a); },
             pattern_bind => { a.work.push(n.b); a.work.push(n.c); collectPatternEdges(a, m, n.a); },
             match_ => {
                 for item in m.matchInputs(id) { a.work.push(item); }
@@ -1474,14 +1741,22 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32) {
                 a.work.push(info.root); a.work.push(info.value);
                 for selector in m.updateSelectors(id) { if selector.kind == squid_check_core::UpdateKind.index { a.work.push(selector.index); } }
             },
-            effect_reflection => { if n.a == 2 || n.a == 3 || n.a == 4 { a.work.push(n.b); } if n.c != 0 { a.work.push(n.c); } },
+            effect_reflection => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                if n.a == 2 || n.a == 3 || n.a == 4 { a.work.push(n.b); }
+                if n.c != 0 { a.work.push(n.c); }
+            },
             spark => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
                 let info = m.sparkInfo(id);
                 a.work.push(info.source); a.work.push(info.end); a.work.push(info.init); a.work.push(info.combine); a.work.push(info.body);
                 let dims = m.sparkExtraDimCount(id);
                 for dim in 0..dims { a.work.push(m.sparkExtraDimStart(id, dim)); a.work.push(m.sparkExtraDimEnd(id, dim)); }
             },
-            flat_op => { if squid_check_core::flatOpHasOperand(n.c) { a.work.push(n.a); } },
+            flat_op => {
+                if record_edges && holds(a, g, m, n.ty) { a.gl_has_ho[owner_gi] = true; }
+                if squid_check_core::flatOpHasOperand(n.c) { a.work.push(n.a); }
+            },
             _ => {},
         }
     }
@@ -1508,7 +1783,7 @@ fn components_(a: Analyzer&) {
     a.tj_index.resize(count, 0); a.tj_low.resize(count, 0); a.tj_on.resize(count, false);
     var counter: u32 = 1;
     for start in 0..count {
-        if a.tj_index[start] != 0 { continue; }
+        if !a.gl_reach[start] || a.tj_index[start] != 0 { continue; }
         a.tj_call.push(start as u32); a.tj_next.push(0);
         a.tj_index[start] = counter; a.tj_low[start] = counter; counter += 1;
         a.tj_stack.push(start as u32); a.tj_on[start] = true;
@@ -1576,6 +1851,17 @@ fn analyze(g: Generator&, entry: u32) {
     var a = Analyzer {};
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
+        for nom, ni in m.nominals {
+            if ni == 0 || nom.identity.decl == 0 { continue; }
+            if nom.identity.unit != unit && g.hasUnit(nom.identity.unit) { continue; }
+            let nkey = key(nom.identity.unit, nom.identity.decl);
+            if !squid_direct_map::contains(a.nom_index, nkey) {
+                let idx = a.nom_unit.len as u32;
+                a.nom_unit.push(unit);
+                a.nom_idx.push(ni as u32);
+                squid_direct_map::put(a.nom_index, nkey, idx);
+            }
+        }
         for body, at in m.bodies {
             if at == 0 || body.root == 0 || body.binding == 0 { continue; }
             if body.binding >= (m.bindings.len as u32) { continue; }
@@ -1585,15 +1871,90 @@ fn analyze(g: Generator&, entry: u32) {
             if body.is_function && m.bodyParameters(body).len > 0 { kind = GLOBAL_FUNCTION; }
             else if !body.is_function && m.node(body.root).tag == squid_check_core::Tag.primitive_function { kind = GLOBAL_PRIMITIVE; }
             a.gl_kind.push(kind); a.gl_root.push(0); a.gl_result.push(0); a.gl_component.push(0); a.gl_done.push(false);
+            a.gl_reach.push(false); a.gl_has_ho.push(false); a.gl_sig_holds.push(false);
             a.gl_edge_start.push(0); a.gl_edge_len.push(0);
             squid_direct_map::put(a.global_index, key(unit, body.binding), gi);
+            if body.exported || body.test_kind != 0 { markReachable(a, gi as i64); }
         }
     }
-    for gi in 0..a.gl_unit.len {
+    // Build unit-owned dynamic-dispatch indexes and seed kernels, processes, and field defaults.
+    let unit_count = g.units.len as u32;
+    for unit in 1..(unit_count + 1) {
+        let m .= g.units[unit - 1];
+        for associated in m.associated {
+            if associated.target.unit != 0 && associated.target.unit != unit && associated.target.unit <= unit_count { continue; }
+            var target = associated.target;
+            if target.unit == 0 { target.unit = unit; }
+            let tgi = resolvedGlobal(a, g, m, target);
+            if tgi < 0 { continue; }
+            let tgi_u = tgi as u32;
+            a.all_dispatch_gis.push(tgi_u);
+            var is_op = associated.operator != squid_check_types::Operator.none;
+            if !is_op && associated.member != 0 {
+                let sp = m.fieldSpelling(associated.member);
+                if sp.present && isReverseOpName(sp.value) { is_op = true; }
+            }
+            if is_op { a.assoc_op_gis.push(tgi_u); }
+            if associated.member != 0 {
+                let fname, ok = g.types.fieldNameOf(m, associated.member, true);
+                if ok {
+                    let mk = fname as u64;
+                    let prev, found = squid_direct_map::get(a.assoc_name_heads, mk);
+                    let idx = (a.assoc_name_gi.len as u32) + 1;
+                    a.assoc_name_gi.push(tgi_u);
+                    a.assoc_name_next.push(if found { prev } else { 0 });
+                    squid_direct_map::put(a.assoc_name_heads, mk, idx);
+                }
+            }
+        }
+        for impl_ in m.implementations {
+            if impl_.identity.unit != 0 && impl_.identity.unit != unit && impl_.identity.unit <= unit_count { continue; }
+            let ck = key(impl_.contract.unit, impl_.contract.decl);
+            for member in m.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {
+                var target = BindingRef { member.target.unit, member.target.binding };
+                if target.unit == 0 { target.unit = unit; }
+                let tgi = resolvedGlobal(a, g, m, target);
+                if tgi < 0 { continue; }
+                let tgi_u = tgi as u32;
+                a.all_dispatch_gis.push(tgi_u);
+                let cprev, cfound = squid_direct_map::get(a.impl_contract_heads, ck);
+                let cidx = (a.impl_contract_gi.len as u32) + 1;
+                a.impl_contract_gi.push(tgi_u);
+                a.impl_contract_next.push(if cfound { cprev } else { 0 });
+                squid_direct_map::put(a.impl_contract_heads, ck, cidx);
+                if member.name != 0 {
+                    let fname, ok = g.types.fieldNameOf(m, member.name, true);
+                    if ok {
+                        let mk = fname as u64;
+                        let mprev, mfound = squid_direct_map::get(a.impl_member_heads, mk);
+                        let midx = (a.impl_member_gi.len as u32) + 1;
+                        a.impl_member_gi.push(tgi_u);
+                        a.impl_member_next.push(if mfound { mprev } else { 0 });
+                        squid_direct_map::put(a.impl_member_heads, mk, midx);
+                    }
+                }
+            }
+        }
+        for kernel in m.kernels {
+            if kernel.prepare_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, kernel.prepare_target)); }
+            if kernel.run_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, kernel.run_target)); }
+        }
+        for process in m.processes {
+            if process.init_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, process.init_target)); }
+            if process.step_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, process.step_target)); }
+        }
+        for tag in m.type_tags {
+            if tag.has_default && tag.value != 0 { collectEdges(a, g, m, tag.value, -1); }
+        }
+    }
+    var rhead: i64 = 0;
+    while rhead < a.reach_q.len {
+        let gi = a.reach_q[rhead] as i64;
+        rhead += 1;
         let m .= g.units[a.gl_unit[gi] - 1];
         let body .= m.body(a.gl_binding[gi]);
         a.gl_edge_start[gi] = a.gl_edges.len as u32;
-        if body { collectEdges(a, g, m, body.root); }
+        if body { collectEdges(a, g, m, body.root, gi); }
         a.gl_edge_len[gi] = (a.gl_edges.len as u32) - a.gl_edge_start[gi];
     }
     components_(a);
@@ -1603,6 +1964,43 @@ fn analyze(g: Generator&, entry: u32) {
         let last = a.component_start[ci + 1] as i64;
         a.current_component = (ci + 1) as u32;
         for at in first..last { a.gl_component[a.components[at] as i64] = a.current_component; }
+        var comp_flow = false;
+        for at in first..last {
+            let gi = a.components[at] as i64;
+            var sig_holds = a.gl_kind[gi] == GLOBAL_PRIMITIVE;
+            if !sig_holds {
+                let m .= g.units[a.gl_unit[gi] - 1];
+                let body .= m.body(a.gl_binding[gi]);
+                if body {
+                    if holds(a, g, m, m.typeOf(body.root)) { sig_holds = true; }
+                    else if a.gl_kind[gi] == GLOBAL_FUNCTION {
+                        for param in m.bodyParameters(body) {
+                            if holds(a, g, m, param.ty) { sig_holds = true; break; }
+                        }
+                    }
+                }
+            }
+            a.gl_sig_holds[gi] = sig_holds;
+            if sig_holds || a.gl_has_ho[gi] { comp_flow = true; }
+        }
+        if !comp_flow {
+            for at in first..last {
+                let gi = a.components[at] as i64;
+                let estart = a.gl_edge_start[gi] as i64;
+                let elen = a.gl_edge_len[gi] as i64;
+                for ei in estart..(estart + elen) {
+                    let w = a.gl_edges[ei] as i64;
+                    if a.gl_component[w] != a.current_component && a.gl_sig_holds[w] { comp_flow = true; break; }
+                }
+                if comp_flow { break; }
+            }
+        }
+        if !comp_flow {
+            for at in first..last {
+                a.gl_done[a.components[at] as i64] = true;
+            }
+            continue;
+        }
         for at in first..last {
             let gi = a.components[at] as i64;
             let m .= g.units[a.gl_unit[gi] - 1];
@@ -1700,14 +2098,17 @@ fn isReverseOpName(spelling: const u8[:]) -> bool {
 
 fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
     for gi in 0..a.gl_unit.len {
+        if !a.gl_reach[gi] || a.gl_root[gi] == 0 { continue; }
         let m .= g.units[a.gl_unit[gi] - 1];
         let body .= m.body(a.gl_binding[gi]);
         if !body { continue; }
         if body.exported || body.test_kind != 0 { setTop(a, a.gl_root[gi]); }
     }
-    for unit in 1..(g.units.len as u32 + 1) {
+    let unit_count = g.units.len as u32;
+    for unit in 1..(unit_count + 1) {
         let m .= g.units[unit - 1];
         for associated in m.associated {
+            if associated.target.unit != 0 && associated.target.unit != unit && associated.target.unit <= unit_count { continue; }
             var mark = a.all_members_unresolved;
             if !mark && a.all_associated_ops {
                 if associated.operator != squid_check_types::Operator.none {
@@ -1727,6 +2128,7 @@ fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
             markTarget(a, g, m, target);
         }
         for impl_ in m.implementations {
+            if impl_.identity.unit != 0 && impl_.identity.unit != unit && impl_.identity.unit <= unit_count { continue; }
             let contract_hit = a.all_members_unresolved ||
                 squid_direct_map::contains(a.unresolved_contracts, key(impl_.contract.unit, impl_.contract.decl));
             for member in m.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {

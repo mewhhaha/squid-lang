@@ -1238,6 +1238,7 @@ fn buildAssocIndex(shared: SharedHashIndex&, units: const Module[:]) {
         while ai > 0 {
             ai -= 1;
             let assoc = u_mod.associated[ai];
+            if assoc.target.unit != 0 && assoc.target.unit != u_mod.unit && assoc.target.unit <= (units.len as u32) { continue; }
             let asp = u_mod.fieldSpelling(assoc.member);
             if !asp.present { continue; }
             let h = hashCharsFnv(asp.value);
@@ -1262,6 +1263,7 @@ fn buildImplIndex(shared: SharedHashIndex&, units: const Module[:]) {
         while ii > 0 {
             ii -= 1;
             let impl_ = u_mod.implementations[ii];
+            if impl_.identity.unit != 0 && impl_.identity.unit != u_mod.unit && impl_.identity.unit <= (units.len as u32) { continue; }
             let key = ((impl_.contract.unit as u64) << 32) | (impl_.contract.decl as u64);
             let m_start = impl_.members.start as i64;
             var mi = (impl_.members.len as i64);

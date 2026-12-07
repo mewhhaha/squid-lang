@@ -438,6 +438,9 @@ root struct State {
     dep_list: u32[>..] = [],
     dep_scratch: DepEntry[>..<] = [],
     dep_frame_mark: i64 = 0,
+    dep_seen_epoch: u32[>..] = [],
+    dep_epoch: u32 = 0,
+    dep_epoch_next: u32 = 0,
     dep_match: bool = true,
     inlined_callees: U64Map = U64Map {},
     inline_edge_pairs: U64Map = U64Map {},
@@ -488,6 +491,8 @@ root struct State {
     worker_specs: WorkerSpec[>..] = [],
     // Cross-function argument specializations (1-based index stored in InstanceKey.parent).
     call_specs: CallSpec[>..] = [],
+    call_spec_heads: U64Map = U64Map {},
+    call_spec_next: u32[>..] = [],
     call_spec_counts: U64Map = U64Map {},
     // Whole-program proof: false iff no NaN payload or NaN sign bit is observable
     // (no F32/F64/v128 `.bits`, no `@flat.*`, no float-bearing export/host/kernel ABI).
@@ -534,9 +539,10 @@ fn mixStagedDigest(g: Generator&, v: u64) {
 
 fn recordDep(g: Generator&, id: u32) {
     if !g.s.track_deps || g.s.active_instance == 0xffffffff { return; }
-    for at in g.s.dep_frame_mark..g.s.dep_scratch.len {
-        if g.s.dep_scratch[at].id == id { return; }
-    }
+    let idx = id as i64;
+    while g.s.dep_seen_epoch.len <= idx { g.s.dep_seen_epoch.push(0); }
+    if g.s.dep_seen_epoch[idx] == g.s.dep_epoch { return; }
+    g.s.dep_seen_epoch[idx] = g.s.dep_epoch;
     g.s.dep_scratch.push(DepEntry { id });
 }
 struct InlineEdge { callee: u64, caller_inst: u32, next: u32 = 0 }
@@ -1409,17 +1415,59 @@ fn sameCallSpec(a: CallSpec, b: CallSpec) -> bool {
     }
     return true;
 }
+fn hashCallSpec(a: CallSpec) -> u64 {
+    var h: u64 = 0xcbf29ce484222325;
+    h = (h ^ (a.len as u64)) * 0x100000001b3;
+    h = (h ^ (a.constants_len as u64)) * 0x100000001b3;
+    h = (h ^ (a.host_ro_mask as u64)) * 0x100000001b3;
+    h = (h ^ (a.guest_view_mask as u64)) * 0x100000001b3;
+    h = (h ^ (a.effect_vars_len as u64)) * 0x100000001b3;
+    for i in 0..(a.effect_vars_len as i64) {
+        h = (h ^ (a.effect_var_ids[i] as u64)) * 0x100000001b3;
+        h = (h ^ (a.effect_var_tys[i] as u64)) * 0x100000001b3;
+    }
+    for i in 0..(a.constants_len as i64) {
+        let c = a.constants[i];
+        h = (h ^ (c.param_idx as u64)) * 0x100000001b3;
+        h = (h ^ c.value) * 0x100000001b3;
+    }
+    for i in 0..(a.len as i64) {
+        let s = a.slots[i];
+        h = (h ^ ((s.param_idx as u64) | ((s.word_off as u64) << 8) | ((s.kind as u64) << 16) | ((s.cap_count as u64) << 24))) * 0x100000001b3;
+        h = (h ^ (((s.unit as u64) << 32) | (s.id as u64))) * 0x100000001b3;
+        h = (h ^ (((s.full_ty as u64) << 32) | (s.lambda_env.head as u64))) * 0x100000001b3;
+        for ci in 0..(s.cap_count as i64) {
+            h = (h ^ (((s.cap_tys[ci] as u64) << 32) | (s.cap_bindings[ci] as u64))) * 0x100000001b3;
+        }
+    }
+    if h == 0 { h = 1; }
+    return h;
+}
 fn findCallSpec(g: const Generator&, spec: CallSpec) -> u32 {
-    for i in 0..g.s.call_specs.len {
-        if sameCallSpec(g.s.call_specs[i], spec) { return (i as u32) + 1; }
+    let h = hashCallSpec(spec);
+    var cur, found = g.s.call_spec_heads.get(h);
+    if !found { return 0; }
+    while cur != 0 {
+        let idx = (cur - 1) as i64;
+        if sameCallSpec(g.s.call_specs[idx], spec) { return cur; }
+        cur = g.s.call_spec_next[idx];
     }
     return 0;
 }
 fn internCallSpec(g: Generator&, spec: CallSpec) -> u32 {
-    let existing = findCallSpec(g, spec);
-    if existing != 0 { return existing; }
+    let h = hashCallSpec(spec);
+    var cur, found = g.s.call_spec_heads.get(h);
+    let head = if found { cur } else { 0 as u32 };
+    while cur != 0 {
+        let idx = (cur - 1) as i64;
+        if sameCallSpec(g.s.call_specs[idx], spec) { return cur; }
+        cur = g.s.call_spec_next[idx];
+    }
     g.s.call_specs.push(spec);
-    return g.s.call_specs.len as u32;
+    g.s.call_spec_next.push(head);
+    let id = g.s.call_specs.len as u32;
+    g.s.call_spec_heads.put(h, id);
+    return id;
 }
 recursive fn namedWithSpec(g: Generator&, target: BindingRef, ty: Ty, spec_id: u32, unused_holes: bool, site: const Module&, site_id: u32, evidence_context: u32) -> u32, Error {
     let key = InstanceKey { InstanceKind.named, target.unit, target.binding, ty, spec_id, evidence_context };
