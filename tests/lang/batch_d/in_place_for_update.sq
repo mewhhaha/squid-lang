@@ -1,0 +1,514 @@
+import * as test from "std/test"
+
+type Token = { start: U32, len: U32, kind: U8 }
+
+type Instr is data =
+  | $Nop
+  | $Halt
+  | $Call U32
+  | $Push U32
+
+type PairOpt is data =
+  | $Pair (Maybe U32, U32)
+  | $Empty
+
+type State = { tokens: %[Token], count: U32 }
+
+type Wrap is data =
+  | $Wrap { a: U32, b: U32 }
+
+func bump_array (xs: own #[U32]): #[U32] =>
+  for x := in xs:
+    x := self * 2
+  return xs
+
+func shift_tokens (tokens: own #[Token]) -> (pos: U32) -> (delta: U32): (#[Token], Bool) =>
+  let changed = false
+  for t := in tokens:
+    if t.start < pos: continue
+    t.start := self + delta
+    changed := true
+  return (tokens, changed)
+
+func shift_packed_tokens (tokens: own %[Token]) -> (pos: U32) -> (delta: U32): (%[Token], Bool) =>
+  let changed = false
+  for t := in tokens:
+    if t.start < pos: continue
+    t.start := self + delta
+    changed := true
+  return (tokens, changed)
+
+func encode_instr (ins: Instr): U32 =>
+  return case ins of
+    $Nop => 0u32
+    $Halt => 1
+    $Call n => 100 + n
+    $Push n => 200 + n
+
+@[test.suite]
+test "array scalar, single-line, continue, break, if/else, shadow":
+  let xs = #[1u32, 2, 3, 4]
+  let ys = bump_array xs
+  use test.eq "bump len" 4u32 ys.length
+  if ys.length == 4:
+    use test.holds "bump" (ys[0] == 2 and ys[1] == 4 and ys[2] == 6 and ys[3] == 8)
+
+  // Single-line form
+  let sl = #[10u32, 20, 30]
+  for x := in sl: x := self + 5
+  use test.holds "single-line" (sl[0] == 15 and sl[1] == 25 and sl[2] == 35)
+
+  // Continue after rebind + break before/after rebind
+  let cb = #[1u32, 2, 3, 4, 5]
+  for x := in cb:
+    if x == 2:
+      x := 20
+      continue
+    if x == 3:
+      x := 30
+      break
+    if x == 4:
+      break
+    x := self * 10
+  use test.holds "continue/break rebind" (cb[0] == 10 and cb[1] == 20 and cb[2] == 30 and cb[3] == 4 and cb[4] == 5)
+
+  // Break before any rebind leaves current element untouched
+  let bb = #[1u32, 2, 3]
+  for x := in bb:
+    if x == 2: break
+    x := self + 100
+  use test.holds "break before rebind" (bb[0] == 101 and bb[1] == 2 and bb[2] == 3)
+
+  // Conditional branch rebind (only one arm rebinds)
+  let br = #[1u32, 2, 3, 4]
+  for x := in br:
+    if x % 2 == 0:
+      x := self * 10
+  use test.holds "cond rebind" (br[0] == 1 and br[1] == 20 and br[2] == 3 and br[3] == 40)
+
+  // Pattern variable shadowing container name
+  let sh = #[5u32, 6]
+  for sh := in sh:
+    sh := self + 1
+  use test.holds "shadow container" (sh[0] == 6 and sh[1] == 7)
+
+  // Inner `let` shadowing does NOT write back to the element
+  let inn = #[7u32, 8]
+  for x := in inn:
+    let x = 100u32
+    x := self + 1
+    use test.eq "inner shadow val" 101u32 x
+  use test.holds "inner shadow untouched" (inn[0] == 7 and inn[1] == 8)
+
+@[test.suite]
+test "array destructuring, refutable patterns, nested loops, labeled jumps":
+  // Record field rebind + early continue + outer carry
+  let toks = #[
+    { start: 0u32, len: 3u32, kind: 1u8 },
+    { start: 10u32, len: 5u32, kind: 2u8 },
+    { start: 20u32, len: 4u32, kind: 3u8 },
+  ]
+  let (toks2, changed) = shift_tokens toks 10 5
+  use test.holds "changed" changed
+  use test.eq "toks2 len" 3u32 toks2.length
+  if toks2.length == 3:
+    use test.holds "tok0" (toks2[0].start == 0 and toks2[0].len == 3 and toks2[0].kind == 1)
+    use test.holds "tok1" (toks2[1].start == 15 and toks2[1].len == 5 and toks2[1].kind == 2)
+    use test.holds "tok2" (toks2[2].start == 25 and toks2[2].len == 4 and toks2[2].kind == 3)
+
+  // Tuple destructuring & wildcard
+  let pairs = #[(1u32, 10u32), (2, 20), (3, 30)]
+  for (k, v) := in pairs:
+    if k == 2: continue
+    v := self + k
+  let (p0a, p0b) = pairs[0]
+  let (p1a, p1b) = pairs[1]
+  let (p2a, p2b) = pairs[2]
+  use test.holds "pairs v0" (p0a == 1 and p0b == 11)
+  use test.holds "pairs v1" (p1a == 2 and p1b == 20)
+  use test.holds "pairs v2" (p2a == 3 and p2b == 33)
+
+  for (k, _) := in pairs:
+    k := self * 10
+  let (q0a, q0b) = pairs[0]
+  let (q1a, q1b) = pairs[1]
+  let (q2a, q2b) = pairs[2]
+  use test.holds "pairs k0" (q0a == 10 and q0b == 11)
+  use test.holds "pairs k1" (q1a == 20 and q1b == 20)
+  use test.holds "pairs k2" (q2a == 30 and q2b == 33)
+
+  // Record destructuring (partial)
+  let rtoks = #[{ start: 1u32, len: 9u32, kind: 4u8 }, { start: 2u32, len: 8u32, kind: 5u8 }]
+  for { start } := in rtoks:
+    start := self + 100
+  use test.holds "rtok0" (rtoks[0].start == 101 and rtoks[0].len == 9 and rtoks[0].kind == 4)
+  use test.holds "rtok1" (rtoks[1].start == 102 and rtoks[1].len == 8 and rtoks[1].kind == 5)
+
+  // Refutable constructor & nested refutable patterns
+  let code = #[$Nop, $Call 1, $Push 7, $Call 2, $Halt]
+  let remap = #[10u32, 20, 30]
+  for $Call fn_id := in code:
+    if fn_id < remap.length:
+      fn_id := remap[self]
+  use test.eq "code0" 0u32 (encode_instr code[0])
+  use test.eq "code1" 120u32 (encode_instr code[1])
+  use test.eq "code2" 207u32 (encode_instr code[2])
+  use test.eq "code3" 130u32 (encode_instr code[3])
+  use test.eq "code4" 1u32 (encode_instr code[4])
+
+  let nested = #[$Empty, $Pair ($Nothing, 5), $Pair ($Just 10, 20)]
+  for $Pair ($Just a, b) := in nested:
+    a := self + 1
+    b := self + 2
+  let n1 = case nested[1] of
+    $Pair ($Nothing, x) => x
+    _ => 0u32
+  let n2 = case nested[2] of
+    $Pair ($Just x, y) => x * 100 + y
+    _ => 0u32
+  use test.eq "nested1" 5u32 n1
+  use test.eq "nested2" 1122u32 n2
+
+  // Labeled nested loop with continue[outer]
+  let nums = #[1u32, 2, 3, 4]
+  let hits = 0u32
+  for[outer] n := in nums:
+    for i in 0u32..5u32:
+      n := self + i
+      if n >= 6:
+        hits := self + 1
+        continue[outer]
+  use test.holds "labeled continue" (hits == 4 and nums[0] == 7 and nums[1] == 8 and nums[2] == 6 and nums[3] == 7)
+
+@[test.suite]
+test "fixed arrays (scalar_packed & stack) and nested array-of-arrays":
+  let small: #[4; U8] = #[1u8, 2, 3, 4]
+  for b := in small:
+    b := self + 10
+  use test.holds "small u8" (small[0] == 11 and small[1] == 12 and small[2] == 13 and small[3] == 14)
+
+  let fixed: #[6; U32] = #[1u32, 2, 3, 4, 5, 6]
+  for x := in fixed:
+    if x % 2 == 1: continue
+    x := self * 10
+  use test.holds "fixed u32" (fixed[0] == 1 and fixed[1] == 20 and fixed[2] == 3 and fixed[3] == 40 and fixed[4] == 5 and fixed[5] == 60)
+
+  // Deeply unique array of arrays
+  let grid = #[#[1u32, 2], #[3u32, 4]]
+  for row := in grid:
+    if row.length > 0:
+      row[0] := self + 100
+  if grid[0].length == 2 and grid[1].length == 2:
+    use test.holds "grid rows" (grid[0][0] == 101 and grid[0][1] == 2 and grid[1][0] == 103 and grid[1][1] == 4)
+
+  // Indexed nested place
+  for x := in grid[1]:
+    x := self * 2
+  if grid[0].length == 2 and grid[1].length == 2:
+    use test.holds "grid[1]" (grid[0][0] == 101 and grid[1][0] == 206 and grid[1][1] == 8)
+
+@[test.suite]
+test "packed flat, bitpacked, SoA (record, tuple, nominal), and nested state place":
+  // PACKED_FLAT
+  let pf = %[1u32, 2, 3, 4, 5]
+  for x := in pf:
+    if x == 3: continue
+    x := self * 10
+  let pf_sum = 0u32
+  for x in pf:
+    pf_sum := self + x
+  use test.eq "pf_sum" (10u32 + 20 + 3 + 40 + 50) pf_sum
+
+  // PACKED_BITPACKED (Bool: 1-bit lanes across byte boundary!)
+  let bits = %[true, false, true, false, false, true, false, true, true, false]
+  for b := in bits:
+    b := not self
+  let idx = 0u32
+  let expected = #[false, true, false, true, true, false, true, false, false, true]
+  for b in bits:
+    if idx < expected.length:
+      use test.holds "bitpacked lane" (b == expected[idx])
+    idx := self + 1
+  use test.eq "bitpacked count" 10u32 idx
+
+  // PACKED_SOA record field update (selective columns!)
+  let ptoks = %[
+    { start: 0u32, len: 3u32, kind: 1u8 },
+    { start: 10u32, len: 5u32, kind: 2u8 },
+    { start: 20u32, len: 4u32, kind: 3u8 },
+  ]
+  let (ptoks2, pchanged) = shift_packed_tokens ptoks 10 7
+  use test.holds "pchanged" pchanged
+  let ti = 0u32
+  let exp_s = #[0u32, 17, 27]
+  let exp_l = #[3u32, 5, 4]
+  let exp_k = #[1u8, 2, 3]
+  for t in ptoks2:
+    if ti < exp_s.length:
+      use test.holds "ptok" (t.start == exp_s[ti] and t.len == exp_l[ti] and t.kind == exp_k[ti])
+    ti := self + 1
+  use test.eq "ptok count" 3u32 ti
+
+  // PACKED_SOA tuple destructuring
+  let ppairs = %[(1u32, 10u32), (2, 20), (3, 30)]
+  for (_, v) := in ppairs:
+    v := self + 5
+  let pi = 0u32
+  for (k, v) in ppairs:
+    use test.holds "ppair" (k == pi + 1 and v == (pi + 1) * 10 + 5)
+    pi := self + 1
+
+  // PACKED_SOA single-ctor nominal destructuring
+  let wraps = %[$Wrap { a: 1, b: 10 }, $Wrap { a: 2, b: 20 }]
+  for $Wrap { a, b } := in wraps:
+    a := self + b
+  let wi = 0u32
+  for $Wrap { a, b } in wraps:
+    if wi == 0:
+      use test.holds "wrap0" (a == 11 and b == 10)
+    else:
+      use test.holds "wrap1" (a == 22 and b == 20)
+    wi := self + 1
+
+  // Nested record place (`state.tokens`) while ALSO updating sibling field `state.count`!
+  let st: State = {
+    tokens: %[
+      { start: 2u32, len: 1u32, kind: 9u8 },
+      { start: 8u32, len: 2u32, kind: 8u8 },
+    ],
+    count: 0u32,
+  }
+  for t := in st.tokens:
+    t.start := self + 100
+    st.count := self + 1
+  use test.eq "st.count" 2u32 st.count
+  let si = 0u32
+  for t in st.tokens:
+    if si == 0:
+      use test.holds "st0" (t.start == 102 and t.len == 1 and t.kind == 9)
+    else:
+      use test.holds "st1" (t.start == 108 and t.len == 2 and t.kind == 8)
+    si := self + 1
+
+@[test.suite]
+test "packed split-stream sum: direct variant stream, same-variant, unit swap, cross-stream rebuild":
+  // Direct single-variant payload-stream fast path (`for $Call fn_id := in code:`)
+  let code = %[$Nop, $Call 1, $Push 5, $Call 2, $Halt, $Call 3]
+  let calls_seen = 0u32
+  for $Call fn_id := in code:
+    calls_seen := self + 1
+    if fn_id == 2: continue
+    fn_id := self * 10
+  use test.eq "calls_seen" 3u32 calls_seen
+  let out1: #[U32] = #[]
+  for ins in code:
+    out1 := self.push (encode_instr ins)
+  use test.eq "split direct len" 6u32 out1.length
+  if out1.length == 6:
+    use test.holds "split direct" (out1[0] == 0 and out1[1] == 110 and out1[2] == 205 and out1[3] == 102 and out1[4] == 1 and out1[5] == 130)
+
+  // Same-variant + unit <-> unit swap (stays in place!)
+  let code2 = %[$Nop, $Call 4, $Halt, $Push 9]
+  for ins := in code2:
+    case ins of
+      $Nop => do:
+        ins := $Halt
+      $Halt => do:
+        ins := $Nop
+      $Call n => do:
+        ins := $Call (n + 50)
+      $Push _ => ()
+  let out2: #[U32] = #[]
+  for ins in code2:
+    out2 := self.push (encode_instr ins)
+  use test.eq "split in-place len" 4u32 out2.length
+  if out2.length == 4:
+    use test.holds "split in-place" (out2[0] == 1 and out2[1] == 154 and out2[2] == 0 and out2[3] == 209)
+
+  // Cross-stream tag change ($Call 0 -> $Nop, $Nop -> $Push 99) + break suffix preservation!
+  let code3 = %[$Call 1, $Call 0, $Nop, $Push 7, $Call 5]
+  for ins := in code3:
+    case ins of
+      $Call 0 => do:
+        ins := $Nop
+      $Nop => do:
+        ins := $Push 99
+      $Push _ => do:
+        break
+      $Call n => do:
+        ins := $Call (n + 10)
+      $Halt => ()
+  let out3: #[U32] = #[]
+  for ins in code3:
+    out3 := self.push (encode_instr ins)
+  use test.eq "split rebuild len" 5u32 out3.length
+  if out3.length == 5:
+    use test.holds "split rebuild elems" (out3[0] == 111 and out3[1] == 0 and out3[2] == 299 and out3[3] == 207 and out3[4] == 105)
+
+@[test.suite]
+test "seq (~[T]) leaf-streaming CoW, multi-leaf, reverse, split-sum, generative, fork":
+  // Multi-leaf Seq (200 elems) + O(1) .copy snapshot preservation!
+  let s: ~[U32] = ~[]
+  for i in 0u32..200u32:
+    s := self.push i
+  let snap = s.copy
+  for x := in s:
+    if x < 100: continue
+    x := self + 1000
+  use test.holds "seq lens" (s.length == 200 and snap.length == 200)
+  if s.length == 200 and snap.length == 200:
+    for i in 0u32..200u32:
+      use test.eq "snap untouched" i snap[i]
+      let exp = if i < 100 then i else i + 1000
+      use test.eq "s updated" exp s[i]
+
+  // Reversed Seq + CoW snapshot!
+  let rev = snap.reverse
+  let rev_snap = rev.copy
+  for x := in rev:
+    if x % 10 == 0:
+      x := self * 2
+  use test.holds "rev lens" (rev.length == 200 and rev_snap.length == 200)
+  if rev.length == 200 and rev_snap.length == 200:
+    for i in 0u32..200u32:
+      let orig = 199 - i
+      use test.eq "rev_snap untouched" orig rev_snap[i]
+      let exp = if orig % 10 == 0 then orig * 2 else orig
+      use test.eq "rev updated" exp rev[i]
+
+  // Seq of split-sum with CoW snapshot + cross-variant update!
+  let ssum = ~[$Nop, $Call 1, $Push 2, $Call 3]
+  let ssum_snap = ssum.copy
+  for ins := in ssum:
+    case ins of
+      $Call n => do:
+        ins := $Push (n + 50)
+      $Nop => do:
+        ins := $Halt
+      _ => ()
+  use test.holds "ssum lens" (ssum.length == 4 and ssum_snap.length == 4)
+  if ssum.length == 4 and ssum_snap.length == 4:
+    use test.eq "ssum_snap0" 0u32 (encode_instr ssum_snap[0])
+    use test.eq "ssum_snap1" 101u32 (encode_instr ssum_snap[1])
+    use test.eq "ssum0" 1u32 (encode_instr ssum[0])
+    use test.eq "ssum1" 251u32 (encode_instr ssum[1])
+    use test.eq "ssum3" 253u32 (encode_instr ssum[3])
+
+  // Generative Seq (repeat)
+  let rep = Seq.repeat 50 3u32
+  let rep_snap = rep.copy
+  for x := in rep:
+    x := self + 4
+  use test.holds "rep lens" (rep.length == 50 and rep_snap.length == 50)
+  if rep.length == 50 and rep_snap.length == 50:
+    use test.holds "rep snap" (rep_snap[0] == 3 and rep_snap[49] == 3)
+    use test.holds "rep updated" (rep[0] == 7 and rep[49] == 7)
+
+  // Speculative `fork` rollback across #[T], %[T], and ~[T]!
+  let fa = #[1u32, 2, 3]
+  let fp = %[10u32, 20, 30]
+  let fs = ~[100u32, 200, 300]
+  let inner_sum = fork fa, fp, fs:
+    for x := in fa: x := self + 1000
+    for x := in fp: x := self + 1000
+    for x := in fs: x := self + 1000
+    let acc = fa[0] + (if fs.length > 0 then fs[0] else 0u32)
+    for x in fp:
+      acc := self + x
+    return acc
+  use test.eq "fork inner" (1001u32 + 1100 + 1010 + 1020 + 1030) inner_sum
+  use test.holds "fa rolled back" (fa[0] == 1 and fa[1] == 2 and fa[2] == 3)
+  use test.eq "fs len" 3u32 fs.length
+  if fs.length == 3:
+    use test.holds "fs rolled back" (fs[0] == 100 and fs[1] == 200 and fs[2] == 300)
+  let fp_after = 0u32
+  for x in fp:
+    fp_after := self + x
+  use test.eq "fp rolled back" 60u32 fp_after
+
+@[test.suite]
+test "control-flow carrying: outer loop and if/else":
+  let xs = #[1u32, 2, 3]
+  for _ in 0u32..3u32:
+    for x := in xs:
+      x := self + 10
+  use test.holds "outer loop carry" (xs[0] == 31 and xs[1] == 32 and xs[2] == 33)
+
+  let flag = true
+  if flag:
+    for x := in xs:
+      x := self * 2
+  use test.holds "if carry" (xs[0] == 62 and xs[1] == 64 and xs[2] == 66)
+
+@[test.suite]
+test "edge cases: empty containers, height>=2 seq CoW + break, split-sum boundary rebuilds":
+  // Empty containers of every kind
+  let ea: #[U32] = #[]
+  let e_hits = 0u32
+  for x := in ea:
+    x := self + 1
+    e_hits := self + 1
+  let ep: %[U32] = %[]
+  for x := in ep:
+    x := self + 1
+    e_hits := self + 1
+  let es: ~[U32] = ~[]
+  for x := in es:
+    x := self + 1
+    e_hits := self + 1
+  let ecode: %[Instr] = %[]
+  for $Call fn_id := in ecode:
+    fn_id := self + 1
+    e_hits := self + 1
+  use test.eq "empty hits" 0u32 e_hits
+  use test.holds "empty lengths" (ea.length == 0 and ep.length == 0 and es.length == 0 and ecode.length == 0)
+
+  // Deep Seq (1200 elements -> height >= 2, exercising multi-level ensureSeqPatchPath!)
+  let deep: ~[U32] = ~[]
+  for i in 0u32..1200u32:
+    deep := self.push i
+  let deep_snap = deep.copy
+  for x := in deep:
+    if x == 900:
+      x := 9999
+      break
+    if x % 300 == 150:
+      x := self + 50000
+  use test.holds "deep lens" (deep.length == 1200 and deep_snap.length == 1200)
+  if deep.length == 1200 and deep_snap.length == 1200:
+    use test.eq "deep_snap[150]" 150u32 deep_snap[150]
+    use test.eq "deep_snap[900]" 900u32 deep_snap[900]
+    use test.eq "deep[150]" 50150u32 deep[150]
+    use test.eq "deep[450]" 50450u32 deep[450]
+    use test.eq "deep[750]" 50750u32 deep[750]
+    use test.eq "deep[900]" 9999u32 deep[900]
+    use test.eq "deep[1050]" 1050u32 deep[1050]
+
+  // Split-sum cross-stream rebuild on very first element & immediate break
+  let s0 = %[$Call 5, $Push 8, $Nop]
+  for ins := in s0:
+    case ins of
+      $Call n => do:
+        ins := $Push (n + 1)
+        break
+      _ => ()
+  let s0_out: #[U32] = #[]
+  for ins in s0:
+    s0_out := self.push (encode_instr ins)
+  use test.eq "s0 len" 3u32 s0_out.length
+  if s0_out.length == 3:
+    use test.holds "s0 elems" (s0_out[0] == 206 and s0_out[1] == 208 and s0_out[2] == 0)
+
+  // Split-sum cross-stream rebuild on very last element
+  let slast = %[$Nop, $Call 3, $Halt]
+  for ins := in slast:
+    case ins of
+      $Halt => do:
+        ins := $Call 42
+      _ => ()
+  let slast_out: #[U32] = #[]
+  for ins in slast:
+    slast_out := self.push (encode_instr ins)
+  use test.eq "slast len" 3u32 slast_out.length
+  if slast_out.length == 3:
+    use test.holds "slast elems" (slast_out[0] == 0 and slast_out[1] == 103 and slast_out[2] == 142)

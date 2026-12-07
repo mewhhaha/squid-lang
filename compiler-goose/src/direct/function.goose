@@ -2484,6 +2484,41 @@ fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val,
     }
     return writeFlat(g, f, cell_addr, 0, value, id);
 }
+struct UpdateWbFrame {
+    pat_count: i64 = 0,
+    pat_bindings: u32[32] = [0; 32],
+    wb_bindings: u32[32] = [0; 32],
+    wb_vals: Val[32] = [Val {}; 32],
+    wb_used: bool[32] = [false; 32],
+    dirty_loc: u32 = 0,
+    field_dirty_locs: u32[32] = [0xffffffff; 32],
+}
+var update_wb_stack: UpdateWbFrame[16] = [UpdateWbFrame {}; 16];
+var update_wb_depth: i64 = 0;
+
+fn tryWriteUpdateWb(g: Generator&, f: Fn&, binding: u32, value: Val, id: u32) -> bool, Error {
+    var d = update_wb_depth;
+    while d > 0 {
+        d -= 1;
+        let frame = update_wb_stack[d];
+        for pi in 0..frame.pat_count {
+            if frame.wb_bindings[pi] == binding {
+                if value.ty != squid_direct_types::never {
+                    let cerr = copy(g, f, value, frame.wb_vals[pi], id);
+                    if cerr != squid_direct_types::Error.none { return true, cerr; }
+                    i32Const(g, 1);
+                    lset(g, frame.dirty_loc);
+                    if frame.field_dirty_locs[pi] != 0xffffffff {
+                        i32Const(g, 1);
+                        lset(g, frame.field_dirty_locs[pi]);
+                    }
+                }
+                return true, squid_direct_types::Error.none;
+            }
+        }
+    }
+    return false, squid_direct_types::Error.none;
+}
 recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -2572,6 +2607,11 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         f.elide_f32_nan_node = 0;
         if eval_err != squid_direct_types::Error.none { return evaluated, eval_err; }
         value = evaluated;
+    }
+    if update_wb_depth > 0 {
+        let hit_wb, wb_err = tryWriteUpdateWb(g, f, n.a, value, id);
+        if wb_err != squid_direct_types::Error.none { return neverVal(), wb_err; }
+        if hit_wb { return unitVal(), squid_direct_types::Error.none; }
     }
     if n.c >= 2 {
         let outer_b = n.c - 2;

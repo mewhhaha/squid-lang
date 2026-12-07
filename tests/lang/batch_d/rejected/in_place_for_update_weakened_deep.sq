@@ -1,0 +1,10 @@
+// rejects: aliased_update
+io bad (): U32 =>
+  let alias = #[9u32, 10]
+  let grid = #[#[1u32, 2], #[3u32, 4]]
+  for row := in grid:
+    row := alias
+  for row := in grid:
+    if row.length > 0:
+      row[0] := self + 1
+  return alias.length

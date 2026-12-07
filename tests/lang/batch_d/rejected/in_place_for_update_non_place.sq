@@ -1,0 +1,5 @@
+// rejects: unsupported
+io bad (): U32 =>
+  for x := in #[1u32, 2]:
+    x := self + 1
+  return 0u32

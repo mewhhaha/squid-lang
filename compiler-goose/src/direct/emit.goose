@@ -177,6 +177,10 @@ struct Label {
     // Carries held in loop slots (boxed values copied in place): one word
     // per carry, nonzero when held.
     slots: Words = Words {},
+    // For LoopKind.update_: block depth of the single iteration write-back site,
+    // and i32 local set to 1 on `break` before branching there.
+    update_iter_end: u32 = 0,
+    update_did_break: u32 = 0,
 }
 // A shadowed outer local cell owned by a `with` handler: restored into `outer`
 // on early `break`/`continue`/`return` out of the `with` suite.

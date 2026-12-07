@@ -615,6 +615,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_core_builder::Dia
 fn squid_check_core_builder::squidStructuralHash<StructuralSink>(value:squid_check_core_builder::DiagnosticNames,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_core_builder::FieldNameOrder)->bool {return equalFields(left,right);}
 fn squid_check_core_builder::squidStructuralHash<StructuralSink>(value:squid_check_core_builder::FieldNameOrder,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_core_builder::InPlaceLoopCtx)->bool {return equalFields(left,right);}
+fn squid_check_core_builder::squidStructuralHash<StructuralSink>(value:squid_check_core_builder::InPlaceLoopCtx,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_core_builder::Intrinsic)->bool {return equalFields(left,right);}
 fn squid_check_core_builder::squidStructuralHash<StructuralSink>(value:squid_check_core_builder::Intrinsic,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_check_core_builder::Scratch)->bool {return equalFields(left,right);}
@@ -1149,6 +1151,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::U8Case
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::U8CaseLutLocals,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::U8VecPlan)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::U8VecPlan,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::UpdateWbFrame)->bool {return equalFields(left,right);}
+fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::UpdateWbFrame,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::Vec3MaybeMatch)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::Vec3MaybeMatch,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::VecArgIds)->bool {return equalFields(left,right);}

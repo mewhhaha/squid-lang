@@ -354,6 +354,13 @@ fn isOwnedPacked(store, id: squid_check_types::Id) -> bool {
     let value = info(store, id);
     return value.present && value.value.kind == packed;
 }
+fn ownedPackedElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+    let value = info(store, id);
+    if value.present && value.value.kind == packed {
+        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+    }
+    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+}
 fn seqElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == seq {
@@ -388,6 +395,11 @@ fn indexWritableElement(store, id: squid_check_types::Id) -> squid_support::Opti
     let element = arrayElement(store, id);
     if element.present { return element; }
     return ownedSeqElement(store, id);
+}
+fn inPlaceLoopElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+    let element = indexWritableElement(store, id);
+    if element.present { return element; }
+    return ownedPackedElement(store, id);
 }
 fn iterableElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
     let element = readableElement(store, id);

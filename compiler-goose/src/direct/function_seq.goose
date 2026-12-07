@@ -6006,3 +6006,351 @@ recursive fn emitSeqLoopCore(
     close(g, f);
     return squid_direct_types::Error.none;
 }
+
+// ---- `for pat := in seq:` O(1) leaf-streaming CoW update loop ----
+
+// Helper: seq_patch_path(hdr, hdr_rev, stack_mem, sp, sib_ptr, sib_rev, sib_count, sib_i, new_leaf_edge, ep) -> new_sib_ptr
+// Patches a newly CoW-cloned leaf edge up through `sib_ptr` (if != 0) and `stack_mem[0..sp]`
+// to `hdr.root`, CoW-cloning only shared ancestors (`epoch != ep`) and updating stack frames in place.
+fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
+    let clone_node_fn, cerr = ensureSeqNodeClone(g);
+    if cerr != squid_direct_types::Error.none { return 0, cerr; }
+    let key = squid_direct_emit::key64(0xffffffff, 111);
+    let existing, found = g.s.seq_helpers.get(key);
+    if found { return existing, squid_direct_types::Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    let fn_id = g.module.addFunction(g.module.signature(
+        [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32],
+        [VT_i32],
+    ));
+    g.s.seq_helpers.put(key, fn_id);
+    let s .= g.s;
+    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
+    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    var nf = newFn(g, 1, 0);
+    let hdr = local(g, nf, VT_i32);
+    let hdr_rev = local(g, nf, VT_i32);
+    let stack = local(g, nf, VT_i32);
+    let sp = local(g, nf, VT_i32);
+    let sib_ptr = local(g, nf, VT_i32);
+    let sib_rev = local(g, nf, VT_i32);
+    let sib_count = local(g, nf, VT_i32);
+    let sib_i = local(g, nf, VT_i32);
+    let new_leaf_edge = local(g, nf, VT_i32);
+    let ep = local(g, nf, VT_i32);
+    nf.parameter_words = 10;
+    let cur_edge = local32(g, nf);
+    let out_sib = local32(g, nf);
+    let d = local32(g, nf);
+    let frame = local32(g, nf);
+    let f_edge = local32(g, nf);
+    let f_pos = local32(g, nf);
+    let p_ptr = local32(g, nf);
+    let p_rev = local32(g, nf);
+    let p_count = local32(g, nf);
+    let phys_j = local32(g, nf);
+    let new_p = local32(g, nf);
+
+    lget(g, sib_ptr); lset(g, out_sib);
+    // Height-0 single leaf directly at hdr.root:
+    lget(g, sib_ptr); op(g, OP_i32_eqz);
+    let is_root_leaf = open(g, nf, OP_if_);
+    lget(g, hdr);
+    lget(g, new_leaf_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    i32Const(g, 0); op(g, OP_return_);
+    close(g, nf);
+
+    // Height >= 1: patch inside sib_ptr at phys_j = sib_rev ? (sib_count - sib_i) : (sib_i - 1)
+    lget(g, sib_count); lget(g, sib_i); op(g, OP_i32_sub);
+    lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_sub);
+    lget(g, sib_rev); op(g, OP_select);
+    lset(g, phys_j);
+
+    lget(g, sib_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, ep); op(g, OP_i32_eq);
+    let sib_mut = open(g, nf, OP_if_);
+    lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
+    lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, sib_ptr); op(g, OP_return_);
+    close(g, nf);
+
+    // Clone shared sib_ptr and patch child!
+    lget(g, sib_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, out_sib);
+    lget(g, out_sib); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
+    lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, out_sib); lget(g, sib_rev); op(g, OP_i32_or); lset(g, cur_edge);
+
+    // Walk up ancestor stack frames d = sp - 1 down to 0
+    lget(g, sp); lset(g, d);
+    let up_done = open(g, nf, OP_block);
+    let up_loop = open(g, nf, OP_loop);
+    lget(g, d); op(g, OP_i32_eqz);
+    let at_root = open(g, nf, OP_if_);
+    lget(g, hdr);
+    lget(g, cur_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    br(g, nf, OP_br, up_done);
+    close(g, nf);
+
+    lget(g, d); i32Const(g, 1); op(g, OP_i32_sub); lset(g, d);
+    lget(g, stack); lget(g, d); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, f_edge);
+    i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, p_ptr);
+    lget(g, f_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, p_rev);
+    lget(g, frame); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, f_pos);
+    lget(g, p_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, p_count);
+    lget(g, p_count); lget(g, f_pos); op(g, OP_i32_sub);
+    lget(g, f_pos); i32Const(g, 1); op(g, OP_i32_sub);
+    lget(g, p_rev); op(g, OP_select);
+    lset(g, phys_j);
+
+    lget(g, p_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, ep); op(g, OP_i32_eq);
+    let p_mut = open(g, nf, OP_if_);
+    lget(g, p_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
+    lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    br(g, nf, OP_br, up_done);
+    close(g, nf);
+
+    lget(g, p_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, new_p);
+    lget(g, new_p); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
+    lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
+    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, new_p); lget(g, p_rev); op(g, OP_i32_or); lset(g, cur_edge);
+    lget(g, frame); lget(g, cur_edge); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    br(g, nf, OP_br, up_loop);
+    close(g, nf); // up_loop
+    close(g, nf); // up_done
+    lget(g, out_sib);
+    op(g, OP_end);
+    finishWith(g, fn_id, nf, false, 0, 0, 0);
+    squid_direct_relocations::rewind(sites_mark);
+    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    return fn_id, squid_direct_types::Error.none;
+}
+
+recursive fn emitSeqUpdateLoop(
+    g: Generator&,
+    f: Fn&,
+    id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    outgoing: Vals,
+    slots: Words,
+    source: Val,
+) -> Error {
+    let elem_ty, eerr = elementOf(g, f, source.ty, id);
+    if eerr != squid_direct_types::Error.none { return eerr; }
+    let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
+    if sperr != squid_direct_types::Error.none { return sperr; }
+    let wr_fn, werr = ensureSeqWritable(g);
+    if werr != squid_direct_types::Error.none { return werr; }
+    let flush_fn, flerr = ensureSeqFlushFocus(g, sp);
+    if flerr != squid_direct_types::Error.none { return flerr; }
+    let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
+    if nlerr != squid_direct_types::Error.none { return nlerr; }
+    let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
+    if lgerr != squid_direct_types::Error.none { return lgerr; }
+    let leaf_set_fn, lserr = ensureSeqLeafSetCanon(g, sp);
+    if lserr != squid_direct_types::Error.none { return lserr; }
+    let hdr_set_fn, hserr = ensureSeqHdrSet(g, sp);
+    if hserr != squid_direct_types::Error.none { return hserr; }
+    let patch_fn, pferr = ensureSeqPatchPath(g);
+    if pferr != squid_direct_types::Error.none { return pferr; }
+
+    var wb_frame, any_used, wberr = prepareUpdateWbFrame(g, f, info, id, false);
+    if wberr != squid_direct_types::Error.none { return wberr; }
+    let did_break = local32(g, f);
+
+    // Ensure writable header + epoch and flush any FocusGap once before walking leaves!
+    let rt = g.runtime_();
+    let hdr_entry = local32(g, f);
+    let hdr_base = local32(g, f);
+    let owner_ep = local32(g, f);
+    lget(g, w(g, source, 0));
+    lget(g, w(g, source, 1));
+    callf(g, wr_fn);
+    lset(g, owner_ep);
+    lset(g, hdr_base);
+    lset(g, hdr_entry);
+    lget(g, hdr_base); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr_base); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    let has_foc = open(g, f, OP_if_);
+    lget(g, hdr_base); lget(g, owner_ep); callf(g, flush_fn);
+    close(g, f);
+
+    let hdr_rev = local32(g, f);
+    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, hdr_rev);
+    let norm_root = local32(g, f);
+    let raw_root = local32(g, f);
+    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, raw_root);
+    let nz_root = open(g, f, OP_if_);
+    lget(g, raw_root); lget(g, hdr_rev); op(g, OP_i32_xor); lset(g, norm_root);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, norm_root);
+    close(g, f);
+
+    let stack_mem = local32(g, f);
+    i32Const(g, 64); callf(g, rt.stack); lset(g, stack_mem);
+    let stack_sp = constLocal(g, f, 0);
+    lget(g, norm_root);
+    let has_root = open(g, f, OP_if_);
+    lget(g, stack_mem); lget(g, norm_root); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, stack_mem); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    i32Const(g, 1); lset(g, stack_sp);
+    close(g, f);
+
+    let sib_ptr = constLocal(g, f, 0);
+    let sib_i = constLocal(g, f, 0);
+    let sib_count = constLocal(g, f, 0);
+    let sib_rev = constLocal(g, f, 0);
+    let global_idx = constLocal(g, f, 0);
+    let tree_detached = constLocal(g, f, 0);
+
+    let leaf_edge = local32(g, f);
+    let leaf_ptr = local32(g, f);
+    let leaf_kind = local32(g, f);
+    let leaf_len = local32(g, f);
+    let li = local32(g, f);
+
+    let exit = open(g, f, OP_block);
+    let normal_done = open(g, f, OP_block);
+    let leaf_top = open(g, f, OP_loop);
+    // Fetch next leaf from sibling cache or traversal stack
+    let got_leaf = open(g, f, OP_block);
+    lget(g, sib_i); lget(g, sib_count); op(g, OP_i32_lt_u);
+    let has_sib = open(g, f, OP_if_);
+    let phys_j = local32(g, f);
+    lget(g, sib_count); i32Const(g, 1); op(g, OP_i32_sub); lget(g, sib_i); op(g, OP_i32_sub);
+    lget(g, sib_i); lget(g, sib_rev); op(g, OP_select);
+    lset(g, phys_j);
+    lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, sib_i);
+    lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
+    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
+    br(g, f, OP_br, got_leaf);
+    close(g, f);
+
+    // Refill from stack_mem
+    lget(g, stack_mem); lget(g, stack_sp); callf(g, next_leaf_fn);
+    lset(g, leaf_edge); lset(g, stack_sp);
+    lget(g, leaf_edge); op(g, OP_i32_eqz); br(g, f, OP_br_if, normal_done);
+    lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
+    let meta = local32(g, f);
+    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    i32Const(g, 15); op(g, OP_i32_and); op(g, OP_i32_eqz);
+    let is_h1 = open(g, f, OP_if_);
+    lget(g, leaf_ptr); lset(g, sib_ptr);
+    lget(g, leaf_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, sib_rev);
+    lget(g, meta); i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, sib_count);
+    i32Const(g, 0); lset(g, sib_i);
+    br(g, f, OP_br, leaf_top);
+    close(g, f);
+    i32Const(g, 0); lset(g, sib_ptr);
+    i32Const(g, 0); lset(g, sib_count);
+    i32Const(g, 0); lset(g, sib_i);
+    close(g, f); // got_leaf
+
+    lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
+    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META);
+    i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
+    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, leaf_len);
+    i32Const(g, 0); lset(g, li);
+
+    let elem_done = open(g, f, OP_block);
+    let elem_top = open(g, f, OP_loop);
+    f.checked_elems_len = 0;
+    lget(g, li); lget(g, leaf_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, elem_done);
+    let cur_li = local32(g, f);
+    let cur_gidx = local32(g, f);
+    lget(g, li); lset(g, cur_li);
+    lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
+    lget(g, global_idx); lset(g, cur_gidx);
+    lget(g, global_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, global_idx);
+
+    // Load element at (leaf_edge, cur_li)
+    lget(g, leaf_edge); lget(g, cur_li); callf(g, leaf_get_fn);
+    let item, gerr = pop(g, f, elem_ty, id);
+    if gerr != squid_direct_types::Error.none { return gerr; }
+
+    if info.pattern != 0 {
+        let terr = test_(g, f, info.pattern, item, true, elem_top, id);
+        if terr != squid_direct_types::Error.none { return terr; }
+    }
+    let berr = emitUpdateLoopBody(g, f, id, info, iteration, outgoing, slots, exit, elem_top, wb_frame, did_break);
+    if berr != squid_direct_types::Error.none { return berr; }
+
+    if any_used {
+        lget(g, wb_frame.dirty_loc);
+        let do_wb = open(g, f, OP_if_);
+        let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
+        if rerr != squid_direct_types::Error.none { return rerr; }
+        // Fast path: canonical leaf (kind <= 3) and tree not detached!
+        lget(g, leaf_kind); i32Const(g, 3); op(g, OP_i32_le_u);
+        lget(g, tree_detached); op(g, OP_i32_eqz);
+        op(g, OP_i32_and);
+        let is_canon = open(g, f, OP_if_);
+        let new_edge = local32(g, f);
+        lget(g, leaf_edge);
+        lget(g, cur_li);
+        for wi in 0..(updated.len as i64) { lget(g, w(g, updated, wi)); }
+        lget(g, owner_ep);
+        callf(g, leaf_set_fn);
+        ltee(g, new_edge);
+        lget(g, leaf_edge);
+        op(g, OP_i32_ne);
+        let did_clone = open(g, f, OP_if_);
+        lget(g, hdr_base);
+        lget(g, hdr_rev);
+        lget(g, stack_mem);
+        lget(g, stack_sp);
+        lget(g, sib_ptr);
+        lget(g, sib_rev);
+        lget(g, sib_count);
+        lget(g, sib_i);
+        lget(g, new_edge);
+        lget(g, owner_ep);
+        callf(g, patch_fn);
+        lset(g, sib_ptr);
+        lget(g, new_edge); lset(g, leaf_edge);
+        close(g, f);
+        op(g, OP_else_);
+        // Generative leaf (SPAN / REPEAT / RAMP) or already detached: update via hdr_set!
+        lget(g, w(g, source, 0));
+        lget(g, w(g, source, 1));
+        lget(g, cur_gidx);
+        for wi in 0..(updated.len as i64) { lget(g, w(g, updated, wi)); }
+        callf(g, hdr_set_fn);
+        i32Const(g, 1); lset(g, tree_detached);
+        close(g, f); // is_canon
+        close(g, f); // do_wb
+    }
+
+    lget(g, did_break);
+    let do_brk = open(g, f, OP_if_);
+    let cb0 = copy(g, f, source, g.s.vals[outgoing.start], id);
+    if cb0 != squid_direct_types::Error.none { return cb0; }
+    br(g, f, OP_br, exit);
+    close(g, f);
+
+    br(g, f, OP_br, elem_top);
+    close(g, f); // elem_top
+    close(g, f); // elem_done
+    br(g, f, OP_br, leaf_top);
+    close(g, f); // leaf_top
+    close(g, f); // normal_done
+    let c0n = copy(g, f, source, g.s.vals[outgoing.start], id);
+    if c0n != squid_direct_types::Error.none { return c0n; }
+    for ci_k in 1..(iteration.len as i64) {
+        let cerr = copy(g, f, g.s.vals[iteration.start + ci_k], g.s.vals[outgoing.start + ci_k], id);
+        if cerr != squid_direct_types::Error.none { return cerr; }
+    }
+    close(g, f); // exit
+    return squid_direct_types::Error.none;
+}

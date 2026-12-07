@@ -1892,11 +1892,12 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
             } else if first.kind == TokKind::Ident && first.text == "for" {
                 let pat_start = attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
                 if let Some(in_idx) = find_top_level_token(line, pat_start, TokKind::Ident, "in") {
+                    let (pat_end, _is_in_place) = for_pat_end_and_in_place(line, pat_start, in_idx);
                     let colon_idx = find_top_level_colon_tok(line, in_idx + 1);
                     let src_end = colon_idx.unwrap_or(line.len());
                     mark_references_in_slice(&line[in_idx + 1..src_end], &mut bindings, false);
-                    mark_pinned_pattern_refs(&line[pat_start..in_idx], &mut bindings);
-                    for (name, start, end) in extract_pattern_bindings(&line[pat_start..in_idx]) {
+                    mark_pinned_pattern_refs(&line[pat_start..pat_end], &mut bindings);
+                    for (name, start, end) in extract_pattern_bindings(&line[pat_start..pat_end]) {
                         bindings.push(LocalBinding {
                             name,
                             start,
@@ -2065,7 +2066,8 @@ fn slice_reads_ident(toks: &[Tok], name: &str) -> bool {
             .find(|(_, t)| t.kind == TokKind::Ident && t.text == "in")
             .map(|(i, _)| i)
         {
-            (in_idx + 1, Some((pat_start, in_idx)))
+            let (pat_end, _) = for_pat_end_and_in_place(toks, pat_start, in_idx);
+            (in_idx + 1, Some((pat_start, pat_end)))
         } else {
             (0, None)
         }
@@ -2160,7 +2162,8 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
             .skip(pat_start)
             .find(|(_, t)| t.kind == TokKind::Ident && t.text == "in")
             .map(|(i, _)| i)?;
-        let names = extract_pattern_bindings(&line[pat_start..in_idx])
+        let (pat_end, _) = for_pat_end_and_in_place(line, pat_start, in_idx);
+        let names = extract_pattern_bindings(&line[pat_start..pat_end])
             .into_iter()
             .map(|(n, _, _)| n)
             .collect();
@@ -2193,6 +2196,31 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
         return Some((indent + 1, names));
     }
     None
+}
+
+fn for_pat_end_and_in_place(line: &[Tok], pat_start: usize, in_idx: usize) -> (usize, bool) {
+    if in_idx > pat_start
+        && line[in_idx - 1].kind == TokKind::Symbol
+        && line[in_idx - 1].text == ":="
+    {
+        (in_idx - 1, true)
+    } else {
+        (in_idx, false)
+    }
+}
+
+/// If `line` is an in-place update loop header `for[lbl?] pat := in root...`, return `root`.
+fn in_place_for_place_root(line: &[Tok]) -> Option<&str> {
+    if line.is_empty() || line[0].kind != TokKind::Ident || line[0].text != "for" {
+        return None;
+    }
+    let pat_start = attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
+    let in_idx = find_top_level_token(line, pat_start, TokKind::Ident, "in")?;
+    let (_, is_in_place) = for_pat_end_and_in_place(line, pat_start, in_idx);
+    if !is_in_place || in_idx + 1 >= line.len() || line[in_idx + 1].kind != TokKind::Ident {
+        return None;
+    }
+    Some(line[in_idx + 1].text.as_str())
 }
 
 fn slice_has_top_level_range(toks: &[Tok]) -> bool {
@@ -2236,28 +2264,54 @@ fn lint_loop_element_rebinds(
                 continue;
             }
             let pat_start = attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
-            let Some(in_idx) = line
-                .iter()
-                .enumerate()
-                .skip(pat_start)
-                .find(|(_, t)| t.kind == TokKind::Ident && t.text == "in")
-                .map(|(idx, _)| idx)
-            else {
+            let Some(in_idx) = find_top_level_token(line, pat_start, TokKind::Ident, "in") else {
                 continue;
             };
+            let (pat_end, is_in_place) = for_pat_end_and_in_place(line, pat_start, in_idx);
             let colon_idx = find_top_level_colon_tok(line, in_idx + 1);
             let src_end = colon_idx.unwrap_or(line.len());
             let is_range = slice_has_top_level_range(&line[in_idx + 1..src_end]);
-            let loop_bindings = extract_pattern_bindings(&line[pat_start..in_idx]);
+            let loop_bindings = extract_pattern_bindings(&line[pat_start..pat_end]);
             if loop_bindings.is_empty() {
                 continue;
             }
 
-            // Single-line `for pat in src: body`
+            // Single-line `for pat [:=] in src: body`
             if let Some(ci) = colon_idx
                 && ci + 1 < line.len()
             {
                 let inline_body = &line[ci + 1..];
+                if is_in_place {
+                    let mut updated_any = false;
+                    if let Some((root_idx, _)) = find_rebind_in_slice(inline_body) {
+                        let root_name = &inline_body[root_idx].text;
+                        if let Some((_, b_start, b_end)) =
+                            loop_bindings.iter().find(|(n, _, _)| n == root_name)
+                        {
+                            suppressed_unused_for_spans.push((*b_start, *b_end));
+                            updated_any = true;
+                        }
+                    } else if let Some(inner_root) = in_place_for_place_root(inline_body)
+                        && let Some((_, b_start, b_end)) =
+                            loop_bindings.iter().find(|(n, _, _)| n == inner_root)
+                    {
+                        suppressed_unused_for_spans.push((*b_start, *b_end));
+                        updated_any = true;
+                    }
+                    if !updated_any {
+                        let assign_tok = &line[in_idx - 1];
+                        out.push(LintDiagnostic {
+                            code: "UNUSED_IN_PLACE_UPDATE",
+                            severity: LintSeverity::Warning,
+                            tag: Some(LintTag::Unnecessary),
+                            start: assign_tok.start,
+                            end: assign_tok.end,
+                            message: "In-place update loop (`for ... := in ...:`) never rebinds any element binding; use `for ... in ...:` for read-only iteration".to_string(),
+                            fix: None,
+                        });
+                    }
+                    continue;
+                }
                 if let Some((root_idx, _)) = find_rebind_in_slice(inline_body) {
                     let root_name = &inline_body[root_idx].text;
                     if let Some((_, b_start, b_end)) =
@@ -2270,7 +2324,7 @@ fn lint_loop_element_rebinds(
                             )
                         } else {
                             format!(
-                                "Rebinding loop variable `{root_name}` does not update the iterated collection (only rebinds the loop-local copy, which is never read afterward)"
+                                "Rebinding loop variable `{root_name}` does not update the iterated collection (only rebinds the loop-local copy, which is never read afterward); use `for {root_name} := in ...:` to update elements in place"
                             )
                         };
                         out.push(LintDiagnostic {
@@ -2306,6 +2360,62 @@ fn lint_loop_element_rebinds(
                 continue;
             }
             let body = &decl_lines[body_start..body_end];
+
+            if is_in_place {
+                let mut any_pattern_updated = false;
+                for (name, b_start, b_end) in &loop_bindings {
+                    if name.starts_with('_') {
+                        continue;
+                    }
+                    let mut shadow_indents: Vec<usize> = Vec::new();
+                    let mut d_depth = 0i32;
+                    let mut updated_this = false;
+                    for &bl in body {
+                        let indent = bl[0].indent;
+                        let starts_with_close = bl[0].kind == TokKind::Symbol
+                            && matches!(bl[0].text.as_str(), "}" | ")" | "]");
+                        if d_depth == 0 && !starts_with_close {
+                            shadow_indents.retain(|&si| si <= indent);
+                        }
+                        if d_depth > 0 || starts_with_close {
+                            d_depth = (d_depth + line_delim_delta(bl)).max(0);
+                            continue;
+                        }
+                        if shadow_indents.is_empty() {
+                            if let Some((root_idx, _)) = find_rebind_in_slice(bl)
+                                && bl[root_idx].text == *name
+                            {
+                                updated_this = true;
+                            } else if in_place_for_place_root(bl) == Some(name.as_str()) {
+                                updated_this = true;
+                            }
+                        }
+                        if let Some((sh_ind, names)) = line_introduced_bindings(bl)
+                            && names.iter().any(|n| n == name)
+                        {
+                            shadow_indents.push(sh_ind);
+                        }
+                        d_depth = (d_depth + line_delim_delta(bl)).max(0);
+                    }
+                    if updated_this {
+                        suppressed_unused_for_spans.push((*b_start, *b_end));
+                        any_pattern_updated = true;
+                    }
+                }
+                if !any_pattern_updated {
+                    let assign_tok = &line[in_idx - 1];
+                    out.push(LintDiagnostic {
+                        code: "UNUSED_IN_PLACE_UPDATE",
+                        severity: LintSeverity::Warning,
+                        tag: Some(LintTag::Unnecessary),
+                        start: assign_tok.start,
+                        end: assign_tok.end,
+                        message: "In-place update loop (`for ... := in ...:`) never rebinds any element binding; use `for ... in ...:` for read-only iteration".to_string(),
+                        fix: None,
+                    });
+                }
+                continue;
+            }
 
             // Precompute statement ranges (grouping multi-line bracketed or `of`-block RHSes)
             // and inner loop spans (`while` / `for` inside this `for` body).
@@ -2431,7 +2541,7 @@ fn lint_loop_element_rebinds(
                                 )
                             } else {
                                 format!(
-                                    "Rebinding loop variable `{name}` does not update the iterated collection (only rebinds the loop-local copy, which is never read afterward)"
+                                    "Rebinding loop variable `{name}` does not update the iterated collection (only rebinds the loop-local copy, which is never read afterward); use `for {name} := in ...:` to update elements in place"
                                 )
                             };
                             out.push(LintDiagnostic {
@@ -8079,6 +8189,55 @@ func good_cases (ts: #[U32]) -> (boxes: #[Box]): U32 =>
         assert!(
             !good_diags.iter().any(|d| d.code == "LOOP_ELEMENT_REBIND"),
             "unexpected LOOP_ELEMENT_REBIND on live rebindings: {good_diags:?}"
+        );
+    }
+
+    #[test]
+    fn in_place_update_for_loops_suppress_dead_rebind_and_warn_when_noop() {
+        let good = "\
+type Tok = { start: U32, len: U32 }
+type Instr is data = | $Nop | $Call U32
+
+func update_cases (own ts: #[U32]) -> (own toks: #[Tok]) -> (own pairs: #[(U32, U32)]) -> (own code: %[Instr]) -> (own grid: #[#[U32]]): U32 =>
+  for x := in ts: x := self + 1
+  for t := in toks:
+    t.start := self + 5
+  for (_, v) := in pairs:
+    v := 0
+  for[outer] $Call fn_id := in code:
+    if fn_id == 0: continue[outer]
+    fn_id := self + 10
+  for row := in grid:
+    for x := in row:
+      x := self * 2
+  return ts.length + toks.length + pairs.length + code.length + grid.length
+";
+        let good_diags = lint_source(good);
+        assert!(
+            !good_diags.iter().any(|d| matches!(
+                d.code,
+                "LOOP_ELEMENT_REBIND" | "UNUSED_LOCAL" | "UNUSED_IN_PLACE_UPDATE"
+            )),
+            "unexpected lint on valid in-place update loops: {good_diags:?}"
+        );
+
+        let noop = "\
+func noop_cases (own ts: #[U32]): U32 =>
+  let total = 0u32
+  for x := in ts:
+    total := self + x
+  for x := in ts: total := self + x
+  return total
+";
+        let noop_diags = lint_source(noop);
+        let unused_upd: Vec<_> = noop_diags
+            .iter()
+            .filter(|d| d.code == "UNUSED_IN_PLACE_UPDATE")
+            .collect();
+        assert_eq!(
+            unused_upd.len(),
+            2,
+            "expected 2 UNUSED_IN_PLACE_UPDATE warnings, got: {noop_diags:?}"
         );
     }
 }

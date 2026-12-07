@@ -2182,7 +2182,12 @@ fn find_local_binding_info(
         if let Some((rest, prefix_len)) = for_pat_rest
             && let Some(in_idx) = rest.find(" in ")
         {
-            let lhs = &rest[..in_idx];
+            let raw_lhs = &rest[..in_idx];
+            let trimmed_lhs = raw_lhs.trim_end();
+            let (lhs, is_in_place) = match trimmed_lhs.strip_suffix(":=") {
+                Some(stripped) => (stripped.trim_end(), true),
+                None => (raw_lhs, false),
+            };
             let after_in = rest[in_idx + 4..].trim();
             let rhs = after_in
                 .split(':')
@@ -2202,6 +2207,8 @@ fn find_local_binding_info(
                         explicit_type,
                         initializer: if rhs.is_empty() {
                             None
+                        } else if is_in_place {
+                            Some(format!("in-place item of {rhs}"))
                         } else {
                             Some(format!("item of {rhs}"))
                         },
@@ -5791,7 +5798,7 @@ fn build_convert_for_loop_action(doc: &OpenDoc, cursor_off: usize) -> Option<Str
     let (var, src) = rest.split_once(" in ")?;
     let var = var.trim();
     let src = src.trim();
-    if var.is_empty() || src.is_empty() {
+    if var.is_empty() || src.is_empty() || var.ends_with(":=") {
         return None;
     }
 

@@ -1,0 +1,5 @@
+// rejects: type_mismatch
+io bad (): U32 =>
+  for x := in 0u32..5u32:
+    x := self + 1
+  return 0u32

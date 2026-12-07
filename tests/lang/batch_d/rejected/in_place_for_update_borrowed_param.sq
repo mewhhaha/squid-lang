@@ -1,0 +1,7 @@
+// rejects: aliased_update
+func bad (xs: #[U32]): U32 =>
+  for x := in xs:
+    x := self + 1
+  return xs.length
+
+io main (): U32 => bad #[1u32, 2]

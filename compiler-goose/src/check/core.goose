@@ -373,7 +373,7 @@ struct HandleEffects {
     extended: squid_check_effects::Id,
     residual: squid_check_effects::Id
 }
-enum LoopKind { forever, range, array }
+enum LoopKind { forever, range, array, update_ }
 struct LoopCarry {
     incoming: BindingId,
     iteration: BindingId,
@@ -1060,6 +1060,7 @@ fn loopKindCode(value: LoopKind) -> u32 {
         forever => { return 0; },
         range => { return 1; },
         array => { return 2; },
+        update_ => { return 3; },
     }
 }
 fn loopKindFromCode(code: u32) -> LoopKind, squid_error::Error {
@@ -1067,6 +1068,7 @@ fn loopKindFromCode(code: u32) -> LoopKind, squid_error::Error {
         0 => { return LoopKind.forever, squid_error::Error.none; },
         1 => { return LoopKind.range, squid_error::Error.none; },
         2 => { return LoopKind.array, squid_error::Error.none; },
+        3 => { return LoopKind.update_, squid_error::Error.none; },
         _ => { return LoopKind.forever, squid_error::Error.core_limit; },
     }
 }

@@ -3601,4 +3601,21 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
         assert_eq!(out, src);
         assert_eq!(format_source(&out), out);
     }
+
+    #[test]
+    fn formats_in_place_update_for_loops() {
+        let src = "\
+func demo (own xs: #[U32]) -> (own pairs: #[(U32, U32)]) -> (own code: %[Instr]): U32 =>
+  for x := in xs: x := self + 1
+  for[outer] (k, v) := in pairs:
+    if k == 0: continue[outer]
+    v := self + k
+  for $Call fn_id := in code:
+    fn_id := self + 1
+  return xs.length
+";
+        let out = format_source(src);
+        assert_eq!(out, src);
+        assert_eq!(format_source(&out), out);
+    }
 }

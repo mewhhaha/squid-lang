@@ -32,7 +32,7 @@ qualification.
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
   - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`) work anywhere an indented suite does.
-  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for ever:`, and `while cond:`. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
+  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
 - **Zero-runtime fixed arrays, bounds proofs & explicit SIMD (`std/simd`):**
   - Fixed-length arrays `#[N; T]` stay allocation-free (stack / static `.bss`) across `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)` and inside flat structural records (`{ a: #[N; U64], b: #[N; U64] }`) and single-constructor data structs (`$State { ... }`), and direct `U8`/`I8`/`U16`/`I16` element/field stores elide redundant narrow masks.
   - Domain-typed element arrays (`#[256; 0..4096]`), unified inductive carry bounds across `for`/`while`/nested loops, branch-guarded merge intervals, offset SIMD chunk proofs (`i + k`), generic `min`/`max` & `U32x4` lane-range propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
@@ -387,6 +387,31 @@ structures and algorithms.
   pattern; matches bind names in the body. Bounds or the iteration source
   evaluate once. `for let value in values:` spells the binding explicitly.
   `for start..end:` discards the range index.
+- `for pattern := in place:` performs a value-semantic in-place update over a
+  uniquely owned container place (`#[T]`, `#[n; T]`, `#[k..; T]`, `%[T]`, or
+  `~[T]`, including nested places such as `state.tokens` or `grid[1]`). Just
+  like `xs[i] := ...`, it semantically rebinds `place` to a new collection
+  value with the updated elements, statically requires unique ownership (no
+  live aliases or borrows, and no reading/rebinding `place` inside the body),
+  and reuses the owned memory directly. Both indented suites and single-line
+  clauses (`for x := in xs: x := self + 1`) are supported; `for let pat := in`
+  is disallowed.
+  - Any pattern variable rebound with `:=` (including field/index paths like
+    `t.start := self + delta`) is written back to that element's slot at the
+    end of the iteration, at `continue` / `continue[label]`, or at `break` /
+    `break[label]` (for rebindings already executed before `break`, leaving
+    subsequent elements untouched). Untouched bindings and omitted record
+    fields are left unmodified; refutable patterns such as
+    `for $Call fn_id := in code:` leave non-matching elements untouched rather
+    than dropping them.
+  - Packed arrays (`%[T]`) stay zero-allocation in place for flat, bitpacked,
+    and SoA column updates (loading/storing only the touched columns), stream
+    directly over the matching variant's payload buffer for single-constructor
+    refutable updates (`for $Call fn_id := in code:`), and lazily stream-rebuild
+    split-sum storage only if an element changes to a variant with a different
+    payload stream. Sequences (`~[T]`) stream across leaves in place with
+    epoch-based copy-on-write cloning only for dirtied leaves and shared
+    ancestors, preserving any `.copy` snapshots and `fork` rollback.
 - `while cond:` evaluates the pure boolean condition `cond` before each
   iteration and exits immediately when it is `false` (running zero iterations if
   initially `false`). Semantically it is pure rebinding-carried iteration
@@ -474,6 +499,28 @@ io first_five (): U32 =>
   for 0..5:
     count := self + 1
   return count
+```
+
+In-place update loops reuse owned storage across `#[T]`, `%[T]`, and `~[T]`
+while keeping pure value semantics:
+
+```squid
+type Token = { start: U32, len: U32, kind: U8 }
+type Instr is data = | $Nop | $Call U32 | $Push U32
+
+func shift_tokens (own tokens: %[Token]) -> (pos: U32) -> (delta: U32): (%[Token], Bool) =>
+  let changed = false
+  for t := in tokens:
+    if t.start < pos: continue
+    t.start := self + delta
+    changed := true
+  return (tokens, changed)
+
+func remap_calls (own code: %[Instr]) -> (remap: &[U32]): %[Instr] =>
+  for $Call fn_id := in code:
+    if fn_id < remap.length:
+      fn_id := remap[self]
+  return code
 ```
 
 Use `zip (first, second, ...)` to walk borrowed views in lockstep. Pass a

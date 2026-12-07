@@ -52,3 +52,16 @@ io const main = func host => return do:
     return[main] 1
 //  ^ keyword.control.return
 //         ^^^^ function
+  for t := in tokens:
+//^ keyword.control.repeat
+//    ^ variable
+//      ^^ operator
+//         ^^ keyword.control.repeat
+    t.start := self + 1
+  for[outer] $Call fn_id := in code:
+//^ keyword.control.repeat
+//    ^^^^^ label
+//                 ^^^^^ variable
+//                       ^^ operator
+//                          ^^ keyword.control.repeat
+    fn_id := self + 1

@@ -1,0 +1,6 @@
+// rejects: borrow_conflict
+io bad (): U32 =>
+  let xs = #[1u32, 2, 3]
+  for x := in xs:
+    x := self + xs.length
+  return xs.length

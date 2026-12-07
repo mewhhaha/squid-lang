@@ -1874,7 +1874,7 @@ fn appendChildren(out: u32[>..<]&, m: const Module&, id: u32) {
     if tag == squid_check_core::Tag.return_ || tag == squid_check_core::Tag.project || tag == squid_check_core::Tag.result_associated || tag == squid_check_core::Tag.trace { out.push(n.a); return; }
     if tag == squid_check_core::Tag.pattern_bind { out.append([n.b, n.c]); return; }
     if tag == squid_check_core::Tag.match_ { out.append(m.matchInputs(id)); for arm in m.matchArms(id) { out.append([arm.guard_, arm.body]); } return; }
-    if tag == squid_check_core::Tag.loop_ { let iteration = m.loopInfo(id); out.append([iteration.first, iteration.end, iteration.body]); return; }
+    if tag == squid_check_core::Tag.loop_ { let iteration = m.loopInfo(id); out.push(iteration.first); if iteration.kind != squid_check_core::LoopKind.update_ { out.push(iteration.end); } out.push(iteration.body); return; }
     if tag == squid_check_core::Tag.break_ { out.append(m.breakValues(id)); return; }
     if tag == squid_check_core::Tag.update { let update = m.updateInfo(id); out.append([update.root, update.value]); for selector in m.updateSelectors(id) { if selector.kind == squid_check_core::UpdateKind.index { out.push(selector.index); } } return; }
     if tag == squid_check_core::Tag.effect_reflection { if n.a == 2 || n.a == 3 || n.a == 4 { out.push(n.b); } if n.c != 0 { out.push(n.c); } return; }
@@ -5072,18 +5072,151 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     self_.carried.resize(start);
     return fact;
 }
+recursive fn defineUpdatePattern(self_: Analyzer&, m: const Module&, pattern: u32, elem_fact: Fact, depth: i64) {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return; }
+    let shape = m.pattern(pattern);
+    if shape.tag == squid_check_core::PatternTag.bind {
+        if local(self_, shape.a) && shape.a < m.bindings.len {
+            let ty = m.bindings[shape.a].ty;
+            if holds(self_, m, ty) || openType(self_, m, ty) {
+                define(self_, shape.a, elem_fact);
+            }
+        }
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.product {
+        for child in m.patternChildren(pattern) { defineUpdatePattern(self_, m, child, elem_fact, depth + 1); }
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload {
+        defineUpdatePattern(self_, m, shape.b, elem_fact, depth + 1);
+    }
+}
+recursive fn collectUpdatePatternBindings(m: const Module&, pattern: u32, out: u32[32]&, len: i64&, depth: i64) {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 || len >= 32 { return; }
+    let shape = m.pattern(pattern);
+    if shape.tag == squid_check_core::PatternTag.bind {
+        out[len] = shape.a;
+        len += 1;
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.product {
+        for child in m.patternChildren(pattern) { collectUpdatePatternBindings(m, child, out, len, depth + 1); }
+        return;
+    }
+    if shape.tag == squid_check_core::PatternTag.constructor || shape.tag == squid_check_core::PatternTag.record_payload {
+        collectUpdatePatternBindings(m, shape.b, out, len, depth + 1);
+    }
+}
+fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: squid_check_core::LoopInfo, cont_was_deep: bool) -> bool {
+    if !cont_was_deep { return false; }
+    var pbs: u32[32] = [0; 32];
+    var pblen: i64 = 0;
+    if info.pattern != 0 { collectUpdatePatternBindings(m, info.pattern, pbs, pblen, 0); }
+    let wbs = if info.end != 0 { m.children(info.end) } else { default<const u32[:]>() };
+    for pi in 0..pblen {
+        var wb_fact: Fact = top;
+        if pi < wbs.len {
+            let wb_b = m.reference(wbs[pi]).binding;
+            if local(self_, wb_b) { wb_fact = self_.facts[wb_b]; }
+        }
+        let pb = pbs[pi];
+        if local(self_, pb) && pb < m.bindings.len {
+            let ty = m.bindings[pb].ty;
+            if holds(self_, m, ty) || openType(self_, m, ty) {
+                if wb_fact != top {
+                    if wb_fact != deep { return true; }
+                } else {
+                    if self_.facts[pb] != deep { return true; }
+                }
+            }
+        }
+    }
+    return false;
+}
 recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.loopInfo(id);
     let carries = m.loopCarries(id);
     var exits = false;
     var iterated: u32 = 0;
     var aliasing = false;
+    var update_container_fact: Fact = none;
+    var indexed_update_has_root = false;
+    var indexed_update_root = Place { .. };
+    var indexed_update_part: Fact = none;
     let ends = self_.briefs.len;
     if info.kind == squid_check_core::LoopKind.range {
         let first = visitEscaping(self_, m, info.first);
         exits = first.exits || exits;
         let end = visitEscaping(self_, m, info.end);
         exits = end.exits || exits;
+    } else if info.kind == squid_check_core::LoopKind.update_ {
+        let target, found = place(self_, m, info.first);
+        if found {
+            read(self_, target.binding, info.first);
+            let old = if local(self_, target.binding) { self_.facts[target.binding] } else { none };
+            let leaf_fact = partFact(self_, old, target.fields[..target.len]);
+            let fork_outer = self_.in_fork != 0 && local(self_, target.binding) && self_.function_roots.len != 0 && self_.home[target.binding] != self_.function_roots[self_.function_roots.len - 1];
+            if leaf_fact == spent {
+                rejectSubject(self_, m, id, squid_check_core::Code.spent_value, target.binding);
+            } else if !unique(leaf_fact) || fork_outer {
+                rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, target.binding);
+            }
+            if unique(leaf_fact) { update_container_fact = leaf_fact; }
+            if local(self_, target.binding) {
+                if target.len == 0 {
+                    set(self_, target.binding, spent);
+                } else {
+                    set(self_, target.binding, replace(self_, old, target.fields[..target.len], spent));
+                }
+            }
+        } else {
+            // Indexed nested place (e.g. `grid[r]` or `state.grid[r].tokens`).
+            var cursor = info.first;
+            var root_place = Place { .. };
+            var has_root = false;
+            loop {
+                let tp, ok = place(self_, m, cursor);
+                if ok { root_place = tp; has_root = true; break; }
+                let cn = m.node(cursor);
+                if cn.tag == squid_check_core::Tag.project { cursor = cn.a; continue; }
+                if cn.tag == squid_check_core::Tag.array_op || cn.tag == squid_check_core::Tag.storage {
+                    let ch = m.children(cursor);
+                    for ci in 1..ch.len {
+                        let iv = visitEscaping(self_, m, ch[ci]);
+                        exits = exits || iv.exits;
+                    }
+                    if ch.len != 0 { cursor = ch[0]; continue; }
+                }
+                break;
+            }
+            if has_root {
+                read(self_, root_place.binding, info.first);
+                let old = if local(self_, root_place.binding) { self_.facts[root_place.binding] } else { none };
+                let root_part = partFact(self_, old, root_place.fields[..root_place.len]);
+                let fork_outer = self_.in_fork != 0 && local(self_, root_place.binding) && self_.function_roots.len != 0 && self_.home[root_place.binding] != self_.function_roots[self_.function_roots.len - 1];
+                if root_part == spent {
+                    rejectSubject(self_, m, id, squid_check_core::Code.spent_value, root_place.binding);
+                } else if root_part != deep || fork_outer {
+                    rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, root_place.binding);
+                }
+                if root_part == deep { update_container_fact = deep; }
+                if local(self_, root_place.binding) && root_part != spent {
+                    indexed_update_has_root = true;
+                    indexed_update_root = root_place;
+                    indexed_update_part = root_part;
+                    if root_place.len == 0 {
+                        set(self_, root_place.binding, spent);
+                    } else {
+                        set(self_, root_place.binding, replace(self_, old, root_place.fields[..root_place.len], spent));
+                    }
+                }
+            } else {
+                let src = visitEscaping(self_, m, info.first);
+                exits = exits || src.exits;
+                rejectSubject(self_, m, id, squid_check_core::Code.aliased_update, src.origin);
+            }
+        }
     } else if info.kind == squid_check_core::LoopKind.array {
         // The pattern binds elements, so storage-holding ones alias. The
         // loop reads its source throughout, so a carry that starts as the
@@ -5120,7 +5253,11 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let assumed = incoming + count;
     let result = assumed + count;
     let outgoing = result + count;
-    for carry in carries {
+    for carry, ci in carries {
+        if info.kind == squid_check_core::LoopKind.update_ && ci == 0 {
+            self_.loop_facts.push(update_container_fact);
+            continue;
+        }
         var fact: Fact = none;
         read(self_, carry.incoming, id);
         if local(self_, carry.incoming) && carry.incoming != iterated { fact = self_.facts[carry.incoming]; }
@@ -5212,7 +5349,10 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         define(self_, carry.outgoing, met);
         if self_.in_fork != 0 {
-            let ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
+            var ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
+            if info.kind == squid_check_core::LoopKind.update_ && at == 0 {
+                ct = maxU32(ct, nodeTaint(self_, m, info.first, 0));
+            }
             if ct != 0 { setForkTaint(self_, carry.outgoing, maxU32(getForkTaint(self_, carry.outgoing), ct)); }
         }
         if aliasing && carry.outgoing < m.bindings.len {
@@ -5226,6 +5366,25 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         self_.briefs.resize(ends);
     }
     endBriefs(self_, ends);
+    if indexed_update_has_root {
+        var restore_b = indexed_update_root.binding;
+        for carry, at in carries {
+            if at >= 1 && carry.incoming == indexed_update_root.binding {
+                restore_b = carry.outgoing;
+                break;
+            }
+        }
+        if local(self_, restore_b) {
+            if indexed_update_root.len == 0 {
+                set(self_, restore_b, indexed_update_part);
+            } else {
+                let cur = self_.facts[restore_b];
+                if cur != spent {
+                    set(self_, restore_b, replace(self_, cur, indexed_update_root.fields[..indexed_update_root.len], indexed_update_part));
+                }
+            }
+        }
+    }
     return Value { exits: exits || (info.kind == squid_check_core::LoopKind.forever && !info.can_exit), .. };
 }
 // Records every outer (non-loop-born) local whose fact changed since
@@ -5268,14 +5427,34 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
             if ct != 0 { setForkTaint(self_, carry.iteration, maxU32(getForkTaint(self_, carry.iteration), ct)); }
         }
     }
-    if info.pattern != 0 { defineCollectionRestPatterns(self_, m, info.pattern, 0); }
+    if info.kind == squid_check_core::LoopKind.update_ {
+        let elem_fact: Fact = if count > 0 && self_.loop_facts[assumed] == deep { deep } else { none };
+        if info.pattern != 0 { defineUpdatePattern(self_, m, info.pattern, elem_fact, 0); }
+        if info.end != 0 {
+            for wb_ref in m.children(info.end) {
+                let wb_b = m.reference(wb_ref).binding;
+                if local(self_, wb_b) { define(self_, wb_b, top); }
+            }
+        }
+    } else if info.pattern != 0 {
+        defineCollectionRestPatterns(self_, m, info.pattern, 0);
+    }
     let body = visit(self_, m, info.body);
     if !body.exits { recordLoopOuter(self_, frame); }
     self_.loops.resize(self_.loops.len - 1);
     for carry, at in carries {
         var backedge: Fact = none;
-        read(self_, carry.backedge, id);
-        if body.exits { backedge = top; } else if local(self_, carry.backedge) { backedge = self_.facts[carry.backedge]; }
+        if info.kind == squid_check_core::LoopKind.update_ && at == 0 {
+            if body.exits {
+                backedge = top;
+            } else {
+                let cur_c = self_.loop_facts[assumed];
+                backedge = if updateWritebackWeakened(self_, m, info, cur_c == deep) { weaken(self_, cur_c, []) } else { cur_c };
+            }
+        } else {
+            read(self_, carry.backedge, id);
+            if body.exits { backedge = top; } else if local(self_, carry.backedge) { backedge = self_.facts[carry.backedge]; }
+        }
         let next = meet(self_, backedge, self_.carried[start + at]);
         self_.loop_facts[assumed + count + at] = next;
         self_.loop_facts[assumed + count * 2 + at] = self_.carried[start + count + at];
@@ -5291,9 +5470,23 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         at -= 1;
         if self_.loops[at].id == n.a { frame = self_.loops[at]; found = true; break; }
     }
+    let target_linfo = m.loopInfo(n.a);
+    let is_upd_target = target_linfo.kind == squid_check_core::LoopKind.update_;
     for child, position in m.breakValues(id) {
         // A carried version moves to the loop's next iteration or exit; that
         // is not an alias.
+        if is_upd_target && position == 0 {
+            if !found || position >= frame.len { continue; }
+            var cfact = self_.facts[m.reference(child).binding];
+            if updateWritebackWeakened(self_, m, target_linfo, cfact == deep) {
+                cfact = weaken(self_, cfact, []);
+            }
+            var slot = frame.start + position;
+            if n.op != squid_check_core::Op.continue_ { slot += frame.len; }
+            let met = meet(self_, self_.carried[slot], cfact);
+            self_.carried[slot] = met;
+            continue;
+        }
         let value = visit(self_, m, child);
         var fact = value.fact;
         if m.node(child).tag == squid_check_core::Tag.reference && value.origin != 0 {

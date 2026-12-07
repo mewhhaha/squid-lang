@@ -563,6 +563,10 @@ fn spark_extra_dim_start(tree: const Tree&, id: Id, dim: u32) -> Id { return tre
 fn spark_extra_dim_end(tree: const Tree&, id: Id, dim: u32) -> Id { return tree.extra.items[node(tree,id).c+7+dim*3]; }
 fn spark_init(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+3]; }
 fn spark_combine(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+4]; }
+fn for_is_in_place(tree: const Tree&, id: Id) -> bool {
+ let n=node(tree,id);
+ return n.tag==tag_for_stmt && ((n.c as i64)+2)<tree.extra.items.len && (tree.extra.items[n.c+2]&2)!=0;
+}
 fn implementation(tree: const Tree&, id: Id) -> ImplementationDecl {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+6]; let members=node(tree,n.b);
  return ImplementationDecl {n.a,List {x[0],x[1], ..},x[2],List {members.a,members.b, ..},List {x[3],x[4], ..},x[5], ..};

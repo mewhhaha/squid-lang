@@ -1,0 +1,6 @@
+// rejects: unsupported
+io bad (): U32 =>
+  let grid = #[#[1u32, 2]]
+  for [a, b] := in grid:
+    a := self + 1
+  return grid.length

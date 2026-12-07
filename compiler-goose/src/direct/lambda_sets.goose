@@ -1380,8 +1380,21 @@ recursive fn loopNode(a: Analyzer&, g: Generator&, unit: u32, id: u32) {
     let info = m.loopInfo(id);
     let first = visit(a, g, unit, info.first);
     escape(a, visit(a, g, unit, info.end));
-    if info.kind == squid_check_core::LoopKind.array {
+    if info.kind == squid_check_core::LoopKind.array || info.kind == squid_check_core::LoopKind.update_ {
         bindPattern(a, g, unit, info.pattern, child(a, first, SEL_ELEM));
+        if info.kind == squid_check_core::LoopKind.update_ {
+            let carries = m.loopCarries(id);
+            if carries.len > 0 {
+                unify(a, first, localVertex(a, g, m, carries[0].incoming));
+                unify(a, first, localVertex(a, g, m, carries[0].iteration));
+                unify(a, first, localVertex(a, g, m, carries[0].outgoing));
+            }
+            if info.end != 0 {
+                for wb_ref in m.children(info.end) {
+                    escape(a, visit(a, g, unit, wb_ref));
+                }
+            }
+        }
     } else {
         escape(a, first);
         bindPattern(a, g, unit, info.pattern, 0);

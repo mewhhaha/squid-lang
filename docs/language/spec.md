@@ -835,13 +835,42 @@ let score = fork world:
     without repeating `if`), `else if cond:`, `else let pat = expr:`, and
     `else:`.
   - Every conditional clause (`if`, `if let`, `else cond:`, `else let`, `else:`,
-    `let pat = expr else:`) and `while` accepts either an indented `Suite` or a
-    single `Statement` on the same line after `:` (e.g., `if n == 0: return 0`,
-    `else n < 4: break`, `while i < n: i := self + 1`).
+    `let pat = expr else:`), `while`, and `for pat := in place:` accepts either
+    an indented `Suite` or a single `Statement` on the same line after `:`
+    (e.g., `if n == 0: return 0`, `else n < 4: break`, `while i < n: i := self + 1`,
+    `for x := in xs: x := self + 1`).
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
     `for[label]? pat in range_or_collection:`. The pattern binds names for
     matching elements; nonmatching elements are skipped.
+  - `for[label]? pat := in place:` (value-semantic in-place element update;
+    `for let pat := in` is rejected). `place` must denote a local variable or
+    field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned
+    `#[T]`, `#[n; T]`, `#[k..; T]`, `%[T]`, or `~[T]` (borrowed views `&[T]`,
+    shared `*...`, ranges, non-places, and collection patterns `[a, b]` are
+    rejected).
+    - **Ownership & purity:** Semantically rebinds `place` to a successor
+      collection value of the same length and type. Statically enforces unique
+      ownership of `place` (identical to `place[i] := ...`, rejecting aliased
+      or borrowed containers with `aliased_update`, spent values with
+      `spent_value`, and in-body reads or rebindings of `place` with
+      `borrow_conflict` / `spent_value`). When `place` is deeply unique
+      (`#[#[T]]`), element bindings receive deep uniqueness; aliasing a
+      storage-holding write-back weakens the container from deep to shell
+      uniqueness. Compatible with speculative `fork` rollback.
+    - **Write-back & control flow:** Rebinding a pattern variable (or a
+      field/index path within it) writes back to the current element on normal
+      iteration completion, on `continue` / `continue[label]`, and on `break` /
+      `break[label]` for rebindings executed prior to the jump (leaving
+      remaining elements untouched). Elements that do not match a refutable
+      pattern (`for $Call fn_id := in code:`), wildcard positions, and omitted
+      record fields are preserved unchanged. Inner `let` bindings that shadow a
+      pattern name do not write back.
+    - **Storage execution:** Runs zero-bounds-check contiguous updates on
+      `#[T]` / `#[n; T]`; flat, bitpacked read-modify-write, column-selective
+      SoA, direct single-variant split-stream, and lazy streaming rebuild on
+      `%[T]`; and leaf-streaming epoch copy-on-write on `~[T]` (preserving
+      `.copy` snapshots and generative leaves).
   - `while[label]? cond:` evaluates the pure boolean condition `cond` before
     each iteration and exits when `false` (running zero times if initially
     `false`). Semantically it is pure rebinding-carried iteration equivalent to

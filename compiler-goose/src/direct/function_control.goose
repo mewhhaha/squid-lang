@@ -19245,8 +19245,598 @@ fn canShadowSimdCarry(g: const Generator&, m: const Module&, body: u32, carry: s
     }
     return false;
 }
+recursive fn collectUpdatePatBindings(m: const Module&, pattern_id: u32, out: u32[32]&, len: i64&) {
+    if pattern_id == 0 || len >= 32 { return; }
+    let pat = m.pattern(pattern_id);
+    match pat.tag {
+        bind => {
+            out[len] = pat.a;
+            len += 1;
+        },
+        product => {
+            for child in m.patternChildren(pattern_id) {
+                collectUpdatePatBindings(m, child, out, len);
+            }
+        },
+        constructor, record_payload => {
+            collectUpdatePatBindings(m, pat.b, out, len);
+        },
+        _ => {},
+    }
+}
+
+recursive fn scanUpdateWbUsed(m: const Module&, node_id: u32, frame: UpdateWbFrame&, budget: i64&) -> bool {
+    if node_id == 0 { return false; }
+    if budget <= 0 {
+        for pi in 0..frame.pat_count { frame.wb_used[pi] = true; }
+        return frame.pat_count > 0;
+    }
+    budget -= 1;
+    let n = m.node(node_id);
+    var hit = false;
+    match n.tag {
+        bind => {
+            for pi in 0..frame.pat_count {
+                if frame.wb_bindings[pi] == n.a {
+                    frame.wb_used[pi] = true;
+                    hit = true;
+                }
+            }
+            if scanUpdateWbUsed(m, n.b, frame, budget) { hit = true; }
+        },
+        suite, block_, product, record, array, array_op, storage, contract_method => {
+            for ch in m.children(node_id) {
+                if scanUpdateWbUsed(m, ch, frame, budget) { hit = true; }
+            }
+        },
+        call => {
+            for ch in m.call(node_id).arguments {
+                if scanUpdateWbUsed(m, ch, frame, budget) { hit = true; }
+            }
+        },
+        if_stmt, if_value, comptime_if, state_provider => {
+            if scanUpdateWbUsed(m, n.a, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, n.b, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, n.c, frame, budget) { hit = true; }
+        },
+        pattern_bind => {
+            if scanUpdateWbUsed(m, n.b, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, n.c, frame, budget) { hit = true; }
+        },
+        match_ => {
+            for inp in m.matchInputs(node_id) {
+                if scanUpdateWbUsed(m, inp, frame, budget) { hit = true; }
+            }
+            for arm in m.matchArms(node_id) {
+                if scanUpdateWbUsed(m, arm.guard_, frame, budget) { hit = true; }
+                if scanUpdateWbUsed(m, arm.body, frame, budget) { hit = true; }
+            }
+        },
+        loop_ => {
+            let linfo = m.loopInfo(node_id);
+            if scanUpdateWbUsed(m, linfo.first, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, linfo.end, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, linfo.body, frame, budget) { hit = true; }
+        },
+        break_ => {
+            for ch in m.breakValues(node_id) {
+                if scanUpdateWbUsed(m, ch, frame, budget) { hit = true; }
+            }
+        },
+        update => {
+            let u = m.updateInfo(node_id);
+            if scanUpdateWbUsed(m, u.root, frame, budget) { hit = true; }
+            if scanUpdateWbUsed(m, u.value, frame, budget) { hit = true; }
+            for sel in m.updateSelectors(node_id) {
+                if sel.kind == squid_check_core::UpdateKind.index {
+                    if scanUpdateWbUsed(m, sel.index, frame, budget) { hit = true; }
+                }
+            }
+        },
+        fork_ => { if scanUpdateWbUsed(m, n.a, frame, budget) { hit = true; } },
+        with_handle => {
+            for ch in m.children(node_id) { if scanUpdateWbUsed(m, ch, frame, budget) { hit = true; } }
+            if scanUpdateWbUsed(m, n.a, frame, budget) { hit = true; }
+        },
+        comptime_for => { if scanUpdateWbUsed(m, n.b, frame, budget) { hit = true; } },
+        _ => {},
+    }
+    return hit;
+}
+
+recursive fn patternHasUsedWb(m: const Module&, pattern_id: u32, frame: const UpdateWbFrame&) -> bool {
+    if pattern_id == 0 { return false; }
+    let pat = m.pattern(pattern_id);
+    match pat.tag {
+        bind => {
+            for pi in 0..frame.pat_count {
+                if frame.pat_bindings[pi] == pat.a { return frame.wb_used[pi]; }
+            }
+            return false;
+        },
+        product => {
+            for child in m.patternChildren(pattern_id) {
+                if patternHasUsedWb(m, child, frame) { return true; }
+            }
+            return false;
+        },
+        constructor, record_payload => { return patternHasUsedWb(m, pat.b, frame); },
+        _ => { return false; },
+    }
+}
+
+fn packTupleOrRecord(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Val, Error {
+    let shape = g.types.node(ty);
+    if shape.tag == squid_direct_types::Tag.unit { return unitVal(), squid_direct_types::Error.none; }
+    let boxed, berr = isBoxed(g, f, ty, id);
+    if berr != squid_direct_types::Error.none { return neverVal(), berr; }
+    var memory_block: u32 = 0;
+    if boxed {
+        let made, merr = newBlock(g, f, ty, id);
+        if merr != squid_direct_types::Error.none { return neverVal(), merr; }
+        memory_block = made;
+    }
+    let s .= g.s;
+    let mark = s.scratch.len;
+    if shape.tag == squid_direct_types::Tag.tuple {
+        for index in 0..(values.len as i64) {
+            let value = g.s.vals[values.start + index];
+            if boxed {
+                let offset, oerr = itemOffset(g, f, ty, index, id);
+                if oerr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), oerr; }
+                let werr = writeFlat(g, f, memory_block, offset, value, id);
+                if werr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), werr; }
+            } else {
+                for at in 0..(value.len as i64) { s.scratch.push(g.s.words[value.start + at]); }
+            }
+        }
+    } else if shape.tag == squid_direct_types::Tag.record {
+        for index in 0..(values.len as i64) {
+            let value = g.s.vals[values.start + index];
+            if boxed {
+                let offset, oerr = fieldOffset(g, f, ty, index, id);
+                if oerr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), oerr; }
+                let werr = writeFlat(g, f, memory_block, offset, value, id);
+                if werr != squid_direct_types::Error.none { s.scratch.resize(mark); return neverVal(), werr; }
+            } else {
+                for at in 0..(value.len as i64) { s.scratch.push(g.s.words[value.start + at]); }
+            }
+        }
+    } else {
+        s.scratch.resize(mark);
+        return neverVal(), g.fail(g.units[f.unit - 1], id, "cannot pack non-tuple/non-record value");
+    }
+    if boxed { s.scratch.resize(mark); return valOf1(g, ty, memory_block), squid_direct_types::Error.none; }
+    let start = g.s.words.len as u32;
+    let count = (s.scratch.len - mark) as u32;
+    for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+    s.scratch.resize(mark);
+    return Val { ty, start, count }, squid_direct_types::Error.none;
+}
+
+recursive fn rebuildRecordPatternVal(
+    g: Generator&,
+    f: Fn&,
+    pattern_id: u32,
+    single: bool,
+    storage: squid_check_types::Node,
+    orig_val: Val,
+    frame: const UpdateWbFrame&,
+    id: u32,
+) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let n_fields = g.types.node(orig_val.ty).b as i64;
+    let field_vals = g.reserveVals(n_fields);
+    for pos in 0..n_fields {
+        let fv, ferr = recordField(g, f, orig_val, pos, id);
+        if ferr != squid_direct_types::Error.none { return neverVal(), ferr; }
+        g.s.vals[field_vals.start + pos] = fv;
+    }
+    var count: i64 = 1;
+    if !single { count = m.patternChildren(pattern_id).len; }
+    for index in 0..count {
+        let child = if single { pattern_id } else { m.patternChildren(pattern_id)[index] };
+        if !patternHasUsedWb(m, child, frame) { continue; }
+        let field = m.types.recordField(storage, index);
+        let fname, has_fname = g.types.fieldNameOf(m, field.name, true);
+        if !has_fname { return neverVal(), g.fail(m, id, "record pattern field without a spelling"); }
+        let pos = g.types.findField(orig_val.ty, fname);
+        if pos < 0 { return neverVal(), g.fail(m, id, "record pattern field missing"); }
+        let updated, uerr = rebuildPatternVal(g, f, child, g.s.vals[field_vals.start + pos], frame, id);
+        if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
+        g.s.vals[field_vals.start + pos] = updated;
+    }
+    return packTupleOrRecord(g, f, orig_val.ty, field_vals, id);
+}
+
+recursive fn rebuildPatternVal(
+    g: Generator&,
+    f: Fn&,
+    pattern_id: u32,
+    orig_val: Val,
+    frame: const UpdateWbFrame&,
+    id: u32,
+) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    if pattern_id == 0 || !patternHasUsedWb(m, pattern_id, frame) {
+        return orig_val, squid_direct_types::Error.none;
+    }
+    let pat = m.pattern(pattern_id);
+    match pat.tag {
+        wildcard, constant, value => { return orig_val, squid_direct_types::Error.none; },
+        bind => {
+            for pi in 0..frame.pat_count {
+                if frame.pat_bindings[pi] == pat.a {
+                    return frame.wb_vals[pi], squid_direct_types::Error.none;
+                }
+            }
+            return orig_val, squid_direct_types::Error.none;
+        },
+        product => {
+            let children = m.patternChildren(pattern_id);
+            let shape = g.types.node(orig_val.ty);
+            match shape.tag {
+                unit => { return orig_val, squid_direct_types::Error.none; },
+                tuple => {
+                    let items = g.reserveVals(children.len);
+                    for child, index in children {
+                        let orig_item, ierr = tupleItem(g, f, orig_val, index, id);
+                        if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+                        let new_item, rerr = rebuildPatternVal(g, f, child, orig_item, frame, id);
+                        if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+                        g.s.vals[items.start + index] = new_item;
+                    }
+                    return packTupleOrRecord(g, f, orig_val.ty, items, id);
+                },
+                record => {
+                    return rebuildRecordPatternVal(g, f, pattern_id, false, m.types.node(pat.ty), orig_val, frame, id);
+                },
+                _ => { return orig_val, squid_direct_types::Error.none; },
+            }
+        },
+        record_payload => {
+            let storage = m.types.node(pat.ty);
+            if m.pattern(pat.b).tag != squid_check_core::PatternTag.product && storage.tag == squid_check_types::Tag.record && storage.b > 1 {
+                let orig_tup, derr = declaredTuple(g, f, storage, orig_val, id);
+                if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+                let new_tup, rerr = rebuildPatternVal(g, f, pat.b, orig_tup, frame, id);
+                if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+                let n_fields = g.types.node(orig_val.ty).b as i64;
+                let field_vals = g.reserveVals(n_fields);
+                for index in 0..(storage.b as i64) {
+                    let field = m.types.recordField(storage, index);
+                    let fname, has_fname = g.types.fieldNameOf(m, field.name, true);
+                    if !has_fname { return neverVal(), g.fail(m, id, "record pattern field without a spelling"); }
+                    let pos = g.types.findField(orig_val.ty, fname);
+                    if pos < 0 { return neverVal(), g.fail(m, id, "record pattern field missing"); }
+                    let item, ierr = tupleItem(g, f, new_tup, index, id);
+                    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+                    g.s.vals[field_vals.start + pos] = item;
+                }
+                return packTupleOrRecord(g, f, orig_val.ty, field_vals, id);
+            }
+            if storage.tag == squid_check_types::Tag.record && storage.b == 1 {
+                return rebuildRecordPatternVal(g, f, pat.b, true, storage, orig_val, frame, id);
+            }
+            if m.pattern(pat.b).tag == squid_check_core::PatternTag.product {
+                return rebuildRecordPatternVal(g, f, pat.b, false, storage, orig_val, frame, id);
+            }
+            return rebuildRecordPatternVal(g, f, pat.b, true, storage, orig_val, frame, id);
+        },
+        constructor => {
+            let constructor = m.constructor(pat.a);
+            if pat.b == 0 { return orig_val, squid_direct_types::Error.none; }
+            let orig_payload, uerr = unwrapVariant(g, f, orig_val, constructor.tag, id);
+            if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
+            let new_payload, rerr = rebuildPatternVal(g, f, pat.b, orig_payload, frame, id);
+            if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+            return wrapVariant(g, f, orig_val.ty, constructor.tag, new_payload, id);
+        },
+        _ => { return orig_val, squid_direct_types::Error.none; },
+    }
+}
+
+fn prepareUpdateWbFrame(
+    g: Generator&,
+    f: Fn&,
+    info: squid_check_core::LoopInfo,
+    id: u32,
+    need_field_dirty: bool = false,
+) -> UpdateWbFrame, bool, Error {
+    let m .= g.units[f.unit - 1];
+    var frame = UpdateWbFrame {};
+    if info.pattern != 0 {
+        collectUpdatePatBindings(m, info.pattern, frame.pat_bindings, frame.pat_count);
+    }
+    if info.end != 0 {
+        let wbs = m.children(info.end);
+        for pi in 0..frame.pat_count {
+            if pi < wbs.len {
+                frame.wb_bindings[pi] = m.reference(wbs[pi]).binding;
+            }
+        }
+    }
+    var budget: i64 = 4096;
+    let any_used = scanUpdateWbUsed(m, info.body, frame, budget);
+    frame.dirty_loc = local32(g, f);
+    for pi in 0..frame.pat_count {
+        if frame.wb_used[pi] {
+            if need_field_dirty { frame.field_dirty_locs[pi] = local32(g, f); }
+        }
+    }
+    return frame, any_used, squid_direct_types::Error.none;
+}
+
+fn initUpdateWbVals(g: Generator&, f: Fn&, frame: UpdateWbFrame&, id: u32) -> Error {
+    for pi in 0..frame.pat_count {
+        if !frame.wb_used[pi] { continue; }
+        let pval, present = bindGet(g, f, frame.pat_bindings[pi]);
+        if !present { return g.fail(g.units[f.unit - 1], id, "missing update loop pattern binding"); }
+        if frame.wb_vals[pi].ty == 0 {
+            let fv, ferr = fresh(g, f, pval.ty, id);
+            if ferr != squid_direct_types::Error.none { return ferr; }
+            frame.wb_vals[pi] = fv;
+        }
+        let cerr = copy(g, f, pval, frame.wb_vals[pi], id);
+        if cerr != squid_direct_types::Error.none { return cerr; }
+    }
+    return squid_direct_types::Error.none;
+}
+
+recursive fn emitUpdateLoopBody(
+    g: Generator&,
+    f: Fn&,
+    id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    outgoing: Vals,
+    slots: Words,
+    exit: u32,
+    top: u32,
+    frame: UpdateWbFrame&,
+    did_break_loc: u32,
+) -> Error {
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(id);
+    let init_err = initUpdateWbVals(g, f, frame, id);
+    if init_err != squid_direct_types::Error.none { return init_err; }
+    i32Const(g, 0);
+    lset(g, frame.dirty_loc);
+    for pi in 0..frame.pat_count {
+        if frame.field_dirty_locs[pi] != 0xffffffff {
+            i32Const(g, 0);
+            lset(g, frame.field_dirty_locs[pi]);
+        }
+    }
+    i32Const(g, 0);
+    lset(g, did_break_loc);
+    if update_wb_depth >= 16 { return g.fail(m, id, "nested update loops exceed limit"); }
+    let wb_mark = update_wb_depth;
+    update_wb_stack[wb_mark] = frame;
+    update_wb_depth = wb_mark + 1;
+    let iter_end = open(g, f, OP_block);
+    let unused = g.newSlot();
+    let s_lbl .= g.s;
+    let labels_mark = s_lbl.labels.len;
+    s_lbl.labels.push(squid_direct_emit::Label {
+        target: id,
+        depth: exit,
+        result: unused,
+        kind: squid_direct_emit::LabelKind.loop_,
+        top: top,
+        iteration: iteration,
+        outgoing: outgoing,
+        slots: slots,
+        update_iter_end: iter_end,
+        update_did_break: did_break_loc,
+    });
+    f.loop_depth += 1;
+    let body, berr = stmt(g, f, info.body);
+    f.loop_depth -= 1;
+    s_lbl.labels.resize(labels_mark);
+    update_wb_depth = wb_mark;
+    if berr != squid_direct_types::Error.none { return berr; }
+    if body.ty != squid_direct_types::never {
+        for ci in 1..carries.len {
+            let value, present, rerr = readBindingVal(g, f, carries[ci].backedge, id);
+            if rerr != squid_direct_types::Error.none { return rerr; }
+            if !present { return g.fail(m, id, "loop carry without a backedge value"); }
+            let cerr = copy(g, f, value, g.s.vals[iteration.start + ci], id);
+            if cerr != squid_direct_types::Error.none { return cerr; }
+        }
+    }
+    close(g, f); // iter_end
+    return squid_direct_types::Error.none;
+}
+
+recursive fn emitArrayUpdateLoop(
+    g: Generator&,
+    f: Fn&,
+    id: u32,
+    info: squid_check_core::LoopInfo,
+    iteration: Vals,
+    outgoing: Vals,
+    slots: Words,
+    source: Val,
+) -> Error {
+    let m .= g.units[f.unit - 1];
+    let elem_ty, eerr = elementOf(g, f, source.ty, id);
+    if eerr != squid_direct_types::Error.none { return eerr; }
+    checkMutableOwner(g, f, source);
+    let da_idx = findDirectArrayBySlot(f, w(g, source, 0));
+    let is_scalar_packed = da_idx >= 0 && f.direct_arrays[da_idx].scalar_packed;
+    var wb_frame, any_used, werr = prepareUpdateWbFrame(g, f, info, id, false);
+    if werr != squid_direct_types::Error.none { return werr; }
+    let did_break = local32(g, f);
+    let exit = open(g, f, OP_block);
+    let normal_done = open(g, f, OP_block);
+    if is_scalar_packed {
+        let da = f.direct_arrays[da_idx];
+        let idx = constLocal(g, f, 0);
+        let top = open(g, f, OP_loop);
+        f.checked_elems_len = 0;
+        lget(g, idx);
+        lget(g, da.len_local);
+        op(g, OP_i32_ge_u);
+        br(g, f, OP_br_if, normal_done);
+        let cur_idx = local32(g, f);
+        lget(g, idx); lset(g, cur_idx);
+        lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
+        let item, lerr = emitDirectArrayRead(g, f, da, cur_idx, id, true);
+        if lerr != squid_direct_types::Error.none { return lerr; }
+        if info.pattern != 0 {
+            let terr = test_(g, f, info.pattern, item, true, top, id);
+            if terr != squid_direct_types::Error.none { return terr; }
+        }
+        let berr = emitUpdateLoopBody(g, f, id, info, iteration, outgoing, slots, exit, top, wb_frame, did_break);
+        if berr != squid_direct_types::Error.none { return berr; }
+        if any_used {
+            lget(g, wb_frame.dirty_loc);
+            let do_wb = open(g, f, OP_if_);
+            let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
+            if rerr != squid_direct_types::Error.none { return rerr; }
+            let werr2 = emitDirectArrayWrite(g, f, da, cur_idx, updated, id);
+            if werr2 != squid_direct_types::Error.none { return werr2; }
+            close(g, f);
+        }
+        lget(g, did_break);
+        let do_brk = open(g, f, OP_if_);
+        let c0 = copy(g, f, source, g.s.vals[outgoing.start], id);
+        if c0 != squid_direct_types::Error.none { return c0; }
+        br(g, f, OP_br, exit);
+        close(g, f);
+        br(g, f, OP_br, top);
+        close(g, f); // top
+    } else {
+        let base, len = ensureCheckedArray(g, f, source);
+        let step, sterr = stride(g, f, elem_ty, id);
+        if sterr != squid_direct_types::Error.none { return sterr; }
+        let elem_bytes, fberr = flatBytes(g, f, elem_ty, id);
+        if fberr != squid_direct_types::Error.none { return fberr; }
+        let idx = constLocal(g, f, 0);
+        let cur_ptr = local32(g, f);
+        lget(g, base);
+        lset(g, cur_ptr);
+        let top = open(g, f, OP_loop);
+        f.checked_elems_len = 0;
+        lget(g, idx);
+        lget(g, len);
+        op(g, OP_i32_ge_u);
+        br(g, f, OP_br_if, normal_done);
+        let elem_ptr = local32(g, f);
+        lget(g, cur_ptr); lset(g, elem_ptr);
+        lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
+        if step != 0 {
+            lget(g, cur_ptr); i32Const(g, step); op(g, OP_i32_add); lset(g, cur_ptr);
+        }
+        let item, lerr = loadElement(g, f, elem_ptr, 0, elem_ty, id);
+        if lerr != squid_direct_types::Error.none { return lerr; }
+        if info.pattern != 0 {
+            let terr = test_(g, f, info.pattern, item, true, top, id);
+            if terr != squid_direct_types::Error.none { return terr; }
+        }
+        let berr = emitUpdateLoopBody(g, f, id, info, iteration, outgoing, slots, exit, top, wb_frame, did_break);
+        if berr != squid_direct_types::Error.none { return berr; }
+        if any_used {
+            lget(g, wb_frame.dirty_loc);
+            let do_wb = open(g, f, OP_if_);
+            let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
+            if rerr != squid_direct_types::Error.none { return rerr; }
+            if elem_bytes != 0 {
+                if da_idx < 0 { recordBeforeWrite(g, f, w(g, source, 0), elem_ptr, 0, elem_bytes); }
+                let werr2 = writeElement(g, f, elem_ptr, 0, updated, id);
+                if werr2 != squid_direct_types::Error.none { return werr2; }
+            }
+            close(g, f);
+        }
+        lget(g, did_break);
+        let do_brk = open(g, f, OP_if_);
+        let c0 = copy(g, f, source, g.s.vals[outgoing.start], id);
+        if c0 != squid_direct_types::Error.none { return c0; }
+        br(g, f, OP_br, exit);
+        close(g, f);
+        br(g, f, OP_br, top);
+        close(g, f); // top
+    }
+    close(g, f); // normal_done
+    let c0 = copy(g, f, source, g.s.vals[outgoing.start], id);
+    if c0 != squid_direct_types::Error.none { return c0; }
+    for ci in 1..(iteration.len as i64) {
+        let cerr = copy(g, f, g.s.vals[iteration.start + ci], g.s.vals[outgoing.start + ci], id);
+        if cerr != squid_direct_types::Error.none { return cerr; }
+    }
+    close(g, f); // exit
+    return squid_direct_types::Error.none;
+}
+
+recursive fn emitUpdateLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_core::LoopInfo) -> Val, Error {
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(id);
+    let source, serr = expr(g, f, info.first);
+    if serr != squid_direct_types::Error.none { return source, serr; }
+    let iteration = g.reserveVals(carries.len);
+    let outgoing = g.reserveVals(carries.len);
+    let slots = Words { g.s.words.len as u32, carries.len as u32 };
+    for _ in carries { g.s.words.push(0); }
+    // Carry 0 is the target container.
+    refine(g, f, m.binding(carries[0].iteration).ty, source.ty);
+    refine(g, f, m.binding(carries[0].outgoing).ty, source.ty);
+    let iter0, i0err = fresh(g, f, source.ty, id);
+    if i0err != squid_direct_types::Error.none { return neverVal(), i0err; }
+    let cp0 = copy(g, f, source, iter0, id);
+    if cp0 != squid_direct_types::Error.none { return neverVal(), cp0; }
+    let out0, o0err = fresh(g, f, source.ty, id);
+    if o0err != squid_direct_types::Error.none { return neverVal(), o0err; }
+    g.s.vals[iteration.start] = iter0;
+    g.s.vals[outgoing.start] = out0;
+    bindPut(g, f, carries[0].iteration, iter0);
+    // Carries 1.. are outer user carries.
+    for ci in 1..carries.len {
+        let carry = carries[ci];
+        let initial, present, rerr = readBindingVal(g, f, carry.incoming, id);
+        if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+        if !present { return neverVal(), g.fail(m, id, "loop carry without an incoming value"); }
+        refine(g, f, m.binding(carry.iteration).ty, initial.ty);
+        refine(g, f, m.binding(carry.outgoing).ty, initial.ty);
+        let iv, iverr = fresh(g, f, initial.ty, id);
+        if iverr != squid_direct_types::Error.none { return neverVal(), iverr; }
+        let cperr = copy(g, f, initial, iv, id);
+        if cperr != squid_direct_types::Error.none { return neverVal(), cperr; }
+        let ov, over_err = fresh(g, f, initial.ty, id);
+        if over_err != squid_direct_types::Error.none { return neverVal(), over_err; }
+        g.s.vals[iteration.start + ci] = iv;
+        g.s.vals[outgoing.start + ci] = ov;
+        bindPut(g, f, carry.iteration, iv);
+    }
+    let st = tagOf(g, source.ty);
+    var lerr = squid_direct_types::Error.none;
+    if st == squid_direct_types::Tag.packed {
+        lerr = emitPackedUpdateLoop(g, f, id, info, iteration, outgoing, slots, source);
+    } else if st == squid_direct_types::Tag.seq {
+        lerr = emitSeqUpdateLoop(g, f, id, info, iteration, outgoing, slots, source);
+    } else {
+        lerr = emitArrayUpdateLoop(g, f, id, info, iteration, outgoing, slots, source);
+    }
+    if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+    f.checked_elems_len = 0;
+    for ci in 0..carries.len {
+        bindPut(g, f, carries[ci].outgoing, g.s.vals[outgoing.start + ci]);
+    }
+    if st == squid_direct_types::Tag.array {
+        let da_idx = findDirectArrayBySlot(f, w(g, source, 0));
+        if da_idx >= 0 {
+            let da = f.direct_arrays[da_idx];
+            recordDirectArray(f, carries[0].outgoing, w(g, g.s.vals[outgoing.start], 0), da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
+        }
+    }
+    return unitVal(), squid_direct_types::Error.none;
+}
+
 recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let info = g.units[f.unit - 1].loopInfo(id);
+    if info.kind == squid_check_core::LoopKind.update_ {
+        return emitUpdateLoop(g, f, id, info);
+    }
     if info.kind == squid_check_core::LoopKind.array && info.carries.len == 0 {
         let bulk_done, bulk_err = tryBulkPushLoop(g, f, id, info);
         if bulk_err != squid_direct_types::Error.none { return neverVal(), bulk_err; }
@@ -19626,7 +20216,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     match info.kind {
-        forever => {},
+        forever, update_ => {},
         range => {
             has_index = true;
             index = local32(g, f);
@@ -20747,7 +21337,8 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         at -= 1;
         let label = g.s.labels[at];
         if label.target != n.a || label.kind != squid_direct_emit::LabelKind.loop_ { continue; }
-        let left = leaveHandles(g, f, label.depth);
+        let leave_depth = if label.update_iter_end != 0 { label.update_iter_end } else { label.depth };
+        let left = leaveHandles(g, f, leave_depth);
         if left != squid_direct_types::Error.none { return neverVal(), left; }
         let count = g.units[f.unit - 1].breakValues(id).len;
         if count != (label.iteration.len as i64) { return neverVal(), g.fail(g.units[f.unit - 1], id, "break carries the wrong number of values"); }
@@ -20780,15 +21371,29 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
-            br(g, f, OP_br, label.top);
+            br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
         } else {
-            let assigned = assign(g, f, values, label.outgoing, id);
-            if assigned != squid_direct_types::Error.none { return neverVal(), assigned; }
-            if label.has_release {
-                g.s.labels[at].used = true;
-                emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+            if label.update_iter_end != 0 {
+                for ci in 1..count {
+                    let cerr = copy(g, f, g.s.vals[values.start + ci], g.s.vals[label.outgoing.start + ci], id);
+                    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                }
+                i32Const(g, 1);
+                lset(g, label.update_did_break);
+                if label.has_release {
+                    g.s.labels[at].used = true;
+                    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+                }
+                br(g, f, OP_br, label.update_iter_end);
+            } else {
+                let assigned = assign(g, f, values, label.outgoing, id);
+                if assigned != squid_direct_types::Error.none { return neverVal(), assigned; }
+                if label.has_release {
+                    g.s.labels[at].used = true;
+                    emitMergeEscapeMinCurrent(g, f, label.saved_esc);
+                }
+                br(g, f, OP_br, label.depth);
             }
-            br(g, f, OP_br, label.depth);
         }
         return neverVal(), squid_direct_types::Error.none;
     }
