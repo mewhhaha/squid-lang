@@ -106,19 +106,19 @@ root struct Analyzer {
 
     // Flat unit-offset dense tables replacing U64Maps for nodes, bindings, globals, and types.
     unit_node_off: u32[>..] = [],
-    node_v: u32[>..] = [],
+    node_v: u32[>..<] = [],
     touched_nodes: TouchedNode[>..] = [],
     unit_bind_off: u32[>..] = [],
     unit_bind_len: u32[>..] = [],
-    binding_v: u32[>..] = [],
-    global_idx: u32[>..] = [],
+    binding_v: u32[>..<] = [],
+    global_idx: u32[>..<] = [],
     unit_type_off: u32[>..] = [],
-    type_memo_buf: u8[>..] = [],
+    type_memo_buf: u8[>..<] = [],
 
-    nominal_memo: U64Map = U64Map {},
     nom_index: U64Map = U64Map {},
     nom_unit: u32[>..] = [],
     nom_idx: u32[>..] = [],
+    nom_memo: u8[>..] = [],
     with_cells: U64Map = U64Map {},
 
     // Unresolved dynamic dispatch observers (for sound markUnknownCallers).
@@ -196,58 +196,58 @@ root struct Analyzer {
     fins: FinEntry[>..] = [],
 }
 
-fn key(high: u32, low: u32) -> u64 { return ((high as u64) << 32) | (low as u64); }
+inline fn key(high: u32, low: u32) -> u64 { return ((high as u64) << 32) | (low as u64); }
 
 // ---- Backend queries (read-only over g.s.ls_*) --------------------------
 
-fn active(g: const Generator&) -> bool { return g.s.ls_ready; }
+inline fn active(g: const Generator&) -> bool { return g.s.ls_ready; }
 
-fn setOfMap(g: const Generator&, map: const U64Map&, k: u64) -> u32, u32 {
+inline fn setOfMap(g: const Generator&, map: const U64Map&, k: u64) -> u32, u32 {
     if !g.s.ls_ready { return 0, 0; }
     let code, found = squid_direct_map::get(map, k);
     if !found || code == 0 { return 0, 0; }
     let at = (code - 1) as i64;
     return (at + 1) as u32, g.s.ls_sets[at];
 }
-fn setOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
+inline fn setOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
     return setOfMap(g, g.s.ls_nodes, key(unit, node));
 }
-fn setOfGlobal(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
+inline fn setOfGlobal(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
     return setOfMap(g, g.s.ls_globals, key(unit, binding));
 }
-fn setOfGlobalResult(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
+inline fn setOfGlobalResult(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
     return setOfMap(g, g.s.ls_global_results, key(unit, binding));
 }
-fn setMember(g: const Generator&, offset: u32, index: u32) -> u32 {
+inline fn setMember(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_sets[(offset + index) as i64];
 }
-fn nodeFieldsOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
+inline fn nodeFieldsOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
     if !g.s.ls_ready { return 0, 0; }
     let code, found = squid_direct_map::get(g.s.ls_node_fields, key(unit, node));
     if !found || code == 0 { return 0, 0; }
     let at = (code - 1) as i64;
     return (at + 1) as u32, g.s.ls_field_entries[at];
 }
-fn fieldEntrySel(g: const Generator&, offset: u32, index: u32) -> u32 {
+inline fn fieldEntrySel(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_field_entries[(offset + index * 3) as i64];
 }
-fn fieldEntrySetOff(g: const Generator&, offset: u32, index: u32) -> u32 {
+inline fn fieldEntrySetOff(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_field_entries[(offset + index * 3 + 1) as i64];
 }
-fn fieldEntrySetLen(g: const Generator&, offset: u32, index: u32) -> u32 {
+inline fn fieldEntrySetLen(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_field_entries[(offset + index * 3 + 2) as i64];
 }
-fn isCanonicalClosure(g: const Generator&, unit: u32, node: u32) -> bool {
+inline fn isCanonicalClosure(g: const Generator&, unit: u32, node: u32) -> bool {
     if !g.s.ls_ready { return false; }
     let code, found = squid_direct_map::get(g.s.ls_canonical_closures, key(unit, node));
     return found && code != 0;
 }
-fn lambdaKind(g: const Generator&, lambda: u32) -> u8 { return g.s.ls_lam_kind[lambda as i64]; }
-fn lambdaFlags(g: const Generator&, lambda: u32) -> u8 { return g.s.ls_lam_flags[lambda as i64]; }
-fn lambdaUnit(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_unit[lambda as i64]; }
-fn lambdaId(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_id[lambda as i64]; }
-fn lambdaArity(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_k[lambda as i64]; }
-fn lambdaOwner(g: const Generator&, lambda: u32) -> BindingRef {
+inline fn lambdaKind(g: const Generator&, lambda: u32) -> u8 { return g.s.ls_lam_kind[lambda as i64]; }
+inline fn lambdaFlags(g: const Generator&, lambda: u32) -> u8 { return g.s.ls_lam_flags[lambda as i64]; }
+inline fn lambdaUnit(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_unit[lambda as i64]; }
+inline fn lambdaId(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_id[lambda as i64]; }
+inline fn lambdaArity(g: const Generator&, lambda: u32) -> u32 { return g.s.ls_lam_k[lambda as i64]; }
+inline fn lambdaOwner(g: const Generator&, lambda: u32) -> BindingRef {
     return BindingRef { g.s.ls_lam_owner_unit[lambda as i64], g.s.ls_lam_owner[lambda as i64] };
 }
 
@@ -287,12 +287,13 @@ fn topVertex(a: Analyzer&) -> u32 {
     a.verts[v as i64].flags = FLAG_TOP;
     return v;
 }
-fn find(a: Analyzer&, vertex: u32) -> u32 {
+inline fn find(a: Analyzer&, vertex: u32) -> u32 {
+    let verts = a.verts[..];
     var x = vertex;
-    while a.verts[x as i64].parent != x {
-        let p = a.verts[x as i64].parent;
-        let grand = a.verts[p as i64].parent;
-        a.verts[x as i64].parent = grand;
+    while verts[x as i64].parent != x {
+        let p = verts[x as i64].parent;
+        let grand = verts[p as i64].parent;
+        verts[x as i64].parent = grand;
         x = grand;
     }
     return x;
@@ -351,9 +352,10 @@ fn addCopy(a: Analyzer&, root: u32, copy: u32) {
 fn edgeOf(a: const Analyzer&, root: u32, sel: u32) -> u32 {
     let ring = a.verts[root as i64].edges;
     if ring == 0 { return 0; }
+    let edges = a.edges[..];
     var e = ring;
     loop {
-        let node = a.edges[e as i64];
+        let node .= edges[e as i64];
         if node.sel == sel { return node.target; }
         e = node.next;
         if e == ring { break; }
@@ -543,28 +545,26 @@ recursive fn holdsDepth(a: Analyzer&, g: const Generator&, m: const Module&, ty:
 recursive fn nominalHolds(a: Analyzer&, g: const Generator&, m: const Module&, identity: squid_check_types::NominalIdentity, depth: i64) -> bool {
     if identity.unit == 0 || identity.unit == 0xffffffff { return false; }
     let nkey = key(identity.unit, identity.decl);
-    let memo, known = squid_direct_map::get(a.nominal_memo, nkey);
-    if known { return memo == 2; }
-    squid_direct_map::put(a.nominal_memo, nkey, 2);
-    var res = true;
     let entry, indexed = squid_direct_map::get(a.nom_index, nkey);
-    if indexed {
-        let owner_unit = a.nom_unit[entry as i64];
-        let ni = a.nom_idx[entry as i64];
-        let om .= g.units[owner_unit - 1];
-        let nom = om.nominals[ni as i64];
-        let ctors = om.nominalConstructors(ni);
-        if nom.is_opaque && ctors.len == 0 {
-            res = true;
-        } else {
-            res = false;
-            for ci in ctors {
-                let payload = om.constructors[ci].payload;
-                if payload != 0 && payloadHolds(a, g, om, payload, depth + 1) { res = true; break; }
-            }
+    if !indexed { return true; }
+    let ei = entry as i64;
+    let memo = a.nom_memo[ei];
+    if memo != 0 { return memo == 2; }
+    a.nom_memo[ei] = 2;
+    let owner_unit = a.nom_unit[ei];
+    let ni = a.nom_idx[ei];
+    let om .= g.units[owner_unit - 1];
+    let nom = om.nominals[ni as i64];
+    let ctors = om.nominalConstructors(ni);
+    var res = true;
+    if !(nom.is_opaque && ctors.len == 0) {
+        res = false;
+        for ci in ctors {
+            let payload = om.constructors[ci].payload;
+            if payload != 0 && payloadHolds(a, g, om, payload, depth + 1) { res = true; break; }
         }
     }
-    squid_direct_map::put(a.nominal_memo, nkey, if res { 2 } else { 1 });
+    a.nom_memo[ei] = if res { 2 } else { 1 };
     return res;
 }
 recursive fn payloadHolds(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId, depth: i64) -> bool {
@@ -595,7 +595,11 @@ recursive fn payloadHolds(a: Analyzer&, g: const Generator&, m: const Module&, t
         _ => { return holdsDepth(a, g, m, ty, depth + 1); },
     }
 }
-fn holds(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId) -> bool {
+inline fn holds(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId) -> bool {
+    if ty == 0 { return true; }
+    if ty <= squid_check_types::never { return false; }
+    let memo = a.type_memo_buf[(a.unit_type_off[(m.unit - 1) as i64] as i64) + (ty as i64)];
+    if memo != 0 { return memo == 2; }
     return holdsDepth(a, g, m, ty, 0);
 }
 
@@ -707,6 +711,42 @@ fn projectionSel(a: const Analyzer&, g: Generator&, m: const Module&, index: u32
         return fieldSel(g, m, projection.field);
     }
     return 0;
+}
+fn isFieldProjection(a: const Analyzer&, g: const Generator&, m: const Module&, index: u32) -> bool {
+    let projection = m.projection(index);
+    let variants = m.projectionVariants(index);
+    let source = stripped(m, projection.source_type);
+    if variants.len == 1 && projection.nominal.decl == 0 {
+        if source != 0 && m.types.node(source).tag == squid_check_types::Tag.product {
+            return true;
+        }
+    }
+    if variants.len != 0 && projection.nominal.decl != 0 {
+        let entry, indexed = squid_direct_map::get(a.nom_index, key(projection.nominal.unit, projection.nominal.decl));
+        if indexed {
+            let om .= g.units[a.nom_unit[entry as i64] - 1];
+            let ni = a.nom_idx[entry as i64];
+            for ci in om.nominalConstructors(ni) {
+                let constructor = om.constructors[ci];
+                if constructor.tag != variants[0].tag { continue; }
+                let payload = om.types.node(constructor.payload);
+                return payload.tag == squid_check_types::Tag.record && variants[0].field < payload.b;
+            }
+            return false;
+        }
+        for nom, ni in m.nominals {
+            if nom.identity.unit != projection.nominal.unit || nom.identity.decl != projection.nominal.decl { continue; }
+            for ci in m.nominalConstructors(ni as u32) {
+                let constructor = m.constructors[ci];
+                if constructor.tag != variants[0].tag { continue; }
+                let payload = m.types.node(constructor.payload);
+                return payload.tag == squid_check_types::Tag.record && variants[0].field < payload.b;
+            }
+            return false;
+        }
+        return false;
+    }
+    return recordHasField(m, projection.source_type, projection.field);
 }
 
 // Static receiver identity of a Core type for method projection resolution.
@@ -1549,7 +1589,7 @@ fn hashBytes(s: const u8[:]) -> u64 {
     if h == 0 { h = 1; }
     return h;
 }
-fn markReachable(a: Analyzer&, gi: i64) {
+inline fn markReachable(a: Analyzer&, gi: i64) {
     if gi < 0 || gi >= a.gl_reach.len || a.gl_reach[gi] { return; }
     a.gl_reach[gi] = true;
     a.reach_q.push(gi as u32);
@@ -1664,7 +1704,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
             project => {
                 a.work.push(n.a);
                 var need_method = m.dispatchSignature(id) != 0;
-                if !need_method && projectionSel(a, g, m, n.b) == 0 { need_method = true; }
+                if !need_method && !isFieldProjection(a, g, m, n.b) { need_method = true; }
                 if need_method {
                     let field = m.projection(n.b).field;
                     let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), field);
@@ -1927,10 +1967,10 @@ fn analyze(g: Generator&, entry: u32) {
         a.unit_type_off.push(total_types as u32);
         total_types += m.types.nodes.len;
     }
-    squid_direct_emit::growZerosU32(a.node_v, total_nodes);
-    squid_direct_emit::growZerosU32(a.binding_v, total_binds);
-    squid_direct_emit::growZerosU32(a.global_idx, total_binds);
-    squid_direct_emit::growZerosU8(a.type_memo_buf, total_types);
+    a.node_v.resize(total_nodes, 0);
+    a.binding_v.resize(total_binds, 0);
+    a.global_idx.resize(total_binds, 0);
+    a.type_memo_buf.resize(total_types, 0);
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
         let boff = a.unit_bind_off[(unit - 1) as i64] as i64;
@@ -1942,6 +1982,7 @@ fn analyze(g: Generator&, entry: u32) {
                 let idx = a.nom_unit.len as u32;
                 a.nom_unit.push(unit);
                 a.nom_idx.push(ni as u32);
+                a.nom_memo.push(0);
                 squid_direct_map::put(a.nom_index, nkey, idx);
             }
         }

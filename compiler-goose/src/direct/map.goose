@@ -46,7 +46,7 @@ inline fn get(map:const U64Map&,key:u64)->u32,bool {
     if map.slots.len==0 {return 0,false;}
     return lookup(map.slots[..],key);
 }
-fn contains(map:const U64Map&,key:u64)->bool {
+inline fn contains(map:const U64Map&,key:u64)->bool {
     let _,present=get(map,key);
     return present;
 }
@@ -55,7 +55,7 @@ fn clear(map:U64Map&) {
     for &cell in map.slots[..] {cell=Cell{..};}
     map.zero_present=false;map.zero_value=0;map.count=0;
 }
-let empty_cells:Cell[256]=[Cell{..};256];
+let empty_cells:Cell[1024]=[Cell{..};1024];
 fn grow(map:U64Map&) {
     let old=map.slots.len;
     if old==0 {map.slots.append(empty_cells[..16]);return;}
@@ -70,12 +70,14 @@ fn grow(map:U64Map&) {
     // Old signatures are conservative after doubling. They can direct a
     // negative lookup to an extra key comparison, never hide an entry.
     let slots=map.slots[..];
+    let omask=old-1;
+    let nmask=(slots.len-1) as u64;
     var empty:i64=0;while slots[empty].key!=0 {empty++;}
     for step in 1..old {
-        let at=(empty+step)&(old-1);
+        let at=(empty+step)&omask;
         let cell=slots[at];
         if cell.key!=0 {
-            let h=mixed(cell.key);let home=(h&((slots.len-1) as u64)) as i64;
+            let h=mixed(cell.key);let home=(h&nmask) as i64;
             if home==at {continue;}
             slots[at].key=0;
             let to=vacant(slots,home,cell.key);
@@ -91,12 +93,15 @@ fn put(map:U64Map&,key:u64,value:u32)->bool {
         return fresh;
     }
     if map.slots.len==0 {grow(map);}
-    let h=mixed(key);var home=(h&((map.slots.len-1) as u64)) as i64;
-    var at=vacant(map.slots[..],home,key);
-    if map.slots[at].key!=0 {map.slots[at].value=value;return false;}
-    if map.count as i64>=map.slots.len-map.slots.len/4 {
-        grow(map);home=(h&((map.slots.len-1) as u64)) as i64;at=vacant(map.slots[..],home,key);
+    var slots=map.slots[..];
+    let h=mixed(key);var home=(h&((slots.len-1) as u64)) as i64;
+    var at=vacant(slots,home,key);
+    let existing .= slots[at];
+    if existing.key!=0 {existing.value=value;return false;}
+    if map.count as i64>=slots.len-slots.len/4 {
+        grow(map);slots=map.slots[..];home=(h&((slots.len-1) as u64)) as i64;at=vacant(slots,home,key);
     }
-    if at!=home {map.slots[home].displaced|=signature(h);}
-    map.slots[at].key=key;map.slots[at].value=value;map.count++;return true;
+    if at!=home {slots[home].displaced|=signature(h);}
+    let dst .= slots[at];
+    dst.key=key;dst.value=value;map.count++;return true;
 }

@@ -277,16 +277,16 @@ fn isNoVars(self_: const Types&, unit_id: u32, ty: TId) -> bool {
     return self_.closed_vals[idx] != 0xffffffff || self_.no_vars_vals[idx] == 2;
 }
 
-let fill_ffffffff: u32[256] = [0xffffffff; 256];
-let fill_zeros_u8: u8[256] = [0; 256];
+let fill_ffffffff: u32[1024] = [0xffffffff; 1024];
+let fill_zeros_u8: u8[4096] = [0; 4096];
 fn growFill(buf: u32[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(fill_ffffffff[..]); rem -= 256; }
+    while rem >= 1024 { buf.append(fill_ffffffff[..]); rem -= 1024; }
     if rem > 0 { buf.append(fill_ffffffff[..rem]); }
 }
 fn growZerosU8(buf: u8[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(fill_zeros_u8[..]); rem -= 256; }
+    while rem >= 4096 { buf.append(fill_zeros_u8[..]); rem -= 4096; }
     if rem > 0 { buf.append(fill_zeros_u8[..rem]); }
 }
 fn initUnitTables(self_: Types&) {

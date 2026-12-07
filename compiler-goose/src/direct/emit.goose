@@ -610,24 +610,24 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
 // stack truncation (Goose spec 5.2).
 struct Generator { types: squid_direct_types::Types&, module: squid_direct_writer::Module&, s: State&, units: const Module[:], build_inputs:i64 = -1 }
 
-fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide << 32) | low; }
+inline fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide << 32) | low; }
 
 // --- Pools --------------------------------------------------------------
 
-fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
-fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
-fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
+inline fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
+inline fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
+inline fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
 // `count` default values, to be filled in.
-let emit_zeros_u8: u8[256] = [0; 256];
-let emit_zeros_u32: u32[64] = [0; 64];
+let emit_zeros_u8: u8[4096] = [0; 4096];
+let emit_zeros_u32: u32[1024] = [0; 1024];
 fn growZerosU8(buf: u8[>..]&, count: i64) {
     var rem = count;
-    while rem >= 256 { buf.append(emit_zeros_u8[..]); rem -= 256; }
+    while rem >= 4096 { buf.append(emit_zeros_u8[..]); rem -= 4096; }
     if rem > 0 { buf.append(emit_zeros_u8[..rem]); }
 }
 fn growZerosU32(buf: u32[>..]&, count: i64) {
     var rem = count;
-    while rem >= 64 { buf.append(emit_zeros_u32[..]); rem -= 64; }
+    while rem >= 1024 { buf.append(emit_zeros_u32[..]); rem -= 1024; }
     if rem > 0 { buf.append(emit_zeros_u32[..rem]); }
 }
 fn reserveVals(g: Generator&, count: i64) -> Vals {
@@ -937,8 +937,41 @@ inline fn assocUnitKey(cu: u32, id_u: u32, id_d: u32, kp: u32) -> u64 {
     h = (h ^ (h >> 27)) * 0x94d049bb133111eb;
     return h ^ (h >> 31);
 }
-fn insertAssocIndexed(g: Generator&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
-    // Per-unit index (forward order, first public entry shadows later ones).
+fn recordAssocGlobal(g: Generator&, conflict_keys: U64Map&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
+    let gk = assocGlobalKey(id_u, id_d, kp);
+    if is_private { conflict_keys.put(gk, 1); }
+    var gat, _ = g.s.assoc_global_heads.get(gk);
+    var g_skip = false;
+    var g_tail: u32 = 0;
+    while gat != 0 {
+        let ge = g.s.assoc_global_entries[gat - 1];
+        if ge.identity_unit == id_u && ge.identity_decl == id_d && ge.key_part == kp {
+            if ge.is_private || ge.target.unit != resolved.unit || ge.target.binding != resolved.binding || ge.has_member != has_member {
+                conflict_keys.put(gk, 1);
+            }
+            if !ge.is_private || (is_private && ge.defining_unit == def_u) { g_skip = true; break; }
+        }
+        g_tail = gat;
+        gat = ge.next;
+    }
+    if !g_skip {
+        let gidx = (g.s.assoc_global_entries.len as u32) + 1;
+        g.s.assoc_global_entries.push(AssocEntry {
+            catalog_unit: cu,
+            identity_unit: id_u,
+            identity_decl: id_d,
+            key_part: kp,
+            has_member: has_member,
+            defining_unit: def_u,
+            is_private: is_private,
+            target: resolved,
+            next: 0,
+        });
+        if g_tail == 0 { g.s.assoc_global_heads.put(gk, gidx); }
+        else { g.s.assoc_global_entries[g_tail - 1].next = gidx; }
+    }
+}
+fn insertAssocUnit(g: Generator&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
     let uk = assocUnitKey(cu, id_u, id_d, kp);
     var uat, _ = g.s.assoc_unit_heads.get(uk);
     var u_skip = false;
@@ -967,41 +1000,16 @@ fn insertAssocIndexed(g: Generator&, cu: u32, id_u: u32, id_d: u32, kp: u32, has
         if u_tail == 0 { g.s.assoc_unit_heads.put(uk, uidx); }
         else { g.s.assoc_unit_entries[u_tail - 1].next = uidx; }
     }
-    // Global fallback index (forward order, first public entry shadows later units).
-    let gk = assocGlobalKey(id_u, id_d, kp);
-    var gat, _ = g.s.assoc_global_heads.get(gk);
-    var g_skip = false;
-    var g_tail: u32 = 0;
-    while gat != 0 {
-        let ge = g.s.assoc_global_entries[gat - 1];
-        if ge.identity_unit == id_u && ge.identity_decl == id_d && ge.key_part == kp {
-            if !ge.is_private || (is_private && ge.defining_unit == def_u) { g_skip = true; break; }
-        }
-        g_tail = gat;
-        gat = ge.next;
-    }
-    if !g_skip {
-        let gidx = (g.s.assoc_global_entries.len as u32) + 1;
-        g.s.assoc_global_entries.push(AssocEntry {
-            catalog_unit: cu,
-            identity_unit: id_u,
-            identity_decl: id_d,
-            key_part: kp,
-            has_member: has_member,
-            defining_unit: def_u,
-            is_private: is_private,
-            target: resolved,
-            next: 0,
-        });
-        if g_tail == 0 { g.s.assoc_global_heads.put(gk, gidx); }
-        else { g.s.assoc_global_entries[g_tail - 1].next = gidx; }
-    }
 }
 fn ensureAssociatedIndex(g: Generator&) {
     if g.s.assoc_indexed { return; }
     g.s.assoc_indexed = true;
     g.s.assoc_unit_heads.clear();
     g.s.assoc_global_heads.clear();
+    // Pass 1: build the global index and detect keys that are private or have
+    // unit-dependent targets. Uniform public keys resolve straight from the
+    // global table without duplicating ~100k per-unit entries.
+    var conflict_keys = U64Map {};
     for u_idx in 0..g.units.len {
         let catalog .= g.units[u_idx];
         let cu = catalog.unit;
@@ -1023,11 +1031,51 @@ fn ensureAssociatedIndex(g: Generator&) {
             if method.member != 0 {
                 let fid, ok = g.types.fieldNameOf(catalog, method.member, true);
                 let mkp = if ok { fid } else { 0x40000000 | method.member };
-                insertAssocIndexed(g, cu, id_u, id_d, mkp, true, def_u, is_private, resolved);
+                recordAssocGlobal(g, conflict_keys, cu, id_u, id_d, mkp, true, def_u, is_private, resolved);
             }
             if method.operator != squid_check_types::Operator.none || method.member == 0 {
                 let okp = 0x80000000 | operatorCode(method.operator);
-                insertAssocIndexed(g, cu, id_u, id_d, okp, false, def_u, is_private, resolved);
+                recordAssocGlobal(g, conflict_keys, cu, id_u, id_d, okp, false, def_u, is_private, resolved);
+            }
+        }
+    }
+    // Pass 2: populate per-unit entries only for keys that actually need
+    // caller/owner precedence or visibility filtering.
+    if conflict_keys.count != 0 {
+        for u_idx in 0..g.units.len {
+            let catalog .= g.units[u_idx];
+            let cu = catalog.unit;
+            for method in catalog.associated {
+                let id_u = method.identity.unit;
+                let id_d = method.identity.decl;
+                var mkp: u32 = 0;
+                var need_m = false;
+                if method.member != 0 {
+                    let fid, ok = g.types.fieldNameOf(catalog, method.member, true);
+                    mkp = if ok { fid } else { 0x40000000 | method.member };
+                    need_m = conflict_keys.contains(assocGlobalKey(id_u, id_d, mkp));
+                }
+                var okp: u32 = 0;
+                var need_o = false;
+                if method.operator != squid_check_types::Operator.none || method.member == 0 {
+                    okp = 0x80000000 | operatorCode(method.operator);
+                    need_o = conflict_keys.contains(assocGlobalKey(id_u, id_d, okp));
+                }
+                if !need_m && !need_o { continue; }
+                var target = method.target;
+                if target.unit == 0 { target.unit = cu; }
+                if !hasUnit(g, target.unit) { continue; }
+                let defining .= unitModule(g, target.unit);
+                let def_bind = defining.binding(target.binding);
+                let is_private = def_bind.private;
+                let resolved = if def_bind.kind == squid_reuse_principal_interface::Kind.external {
+                    resolve(g, catalog, target)
+                } else {
+                    target
+                };
+                let def_u = defining.unit;
+                if need_m { insertAssocUnit(g, cu, id_u, id_d, mkp, true, def_u, is_private, resolved); }
+                if need_o { insertAssocUnit(g, cu, id_u, id_d, okp, false, def_u, is_private, resolved); }
             }
         }
     }
@@ -1062,11 +1110,8 @@ inline fn lookupAssocGlobal(g: const Generator&, caller_unit: u32, id_u: u32, id
 }
 fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
     if !g.s.assoc_indexed {
-        if !g.s.parallel_readonly {
-            ensureAssociatedIndex(g);
-        } else {
-            return findDispatchTargetFallback(g, m, identity, member, operator);
-        }
+        assert(!g.s.parallel_readonly);
+        ensureAssociatedIndex(g);
     }
     var kp: u32 = 0;
     if member != 0 {
@@ -1077,53 +1122,17 @@ fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity
     }
     let id_u = identity.unit;
     let id_d = identity.decl;
-    let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, kp, false);
-    if ok0 { return t0, true; }
-    var owner_unit = m.unit;
-    if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
-    if owner_unit != m.unit {
-        let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, kp, false);
-        if ok1 { return t1, true; }
+    if g.s.assoc_unit_heads.count != 0 {
+        let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, kp, false);
+        if ok0 { return t0, true; }
+        var owner_unit = m.unit;
+        if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
+        if owner_unit != m.unit {
+            let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, kp, false);
+            if ok1 { return t1, true; }
+        }
     }
     return lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
-}
-fn matchAssociatedInCatalog(g: const Generator&, m: const Module&, catalog: const Module&, identity: NominalIdentity, member: u32, want_sp: squid_support::Option<const u8[:]>, operator: Operator) -> BindingRef, bool {
-    for method in catalog.associated {
-        // Unit zero names built-in receivers; nominals carry their unit.
-        if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-        if member != 0 {
-            if method.member != member {
-                if !want_sp.present || method.member == 0 { continue; }
-                let msp = catalog.fieldSpelling(method.member);
-                if !msp.present || msp.value != want_sp.value { continue; }
-            }
-        } else if method.operator != operator { continue; }
-        var target = method.target;
-        if target.unit == 0 { target.unit = catalog.unit; }
-        if !hasUnit(g, target.unit) { continue; }
-        let defining .= unitModule(g, target.unit);
-        if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-        return resolve(g, catalog, target), true;
-    }
-    return BindingRef { 0, 0 }, false;
-}
-fn findDispatchTargetFallback(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
-    let want_sp = if member != 0 { m.fieldSpelling(member) } else { squid_support::none<const u8[:]>() };
-    let t0, ok0 = matchAssociatedInCatalog(g, m, m, identity, member, want_sp, operator);
-    if ok0 { return t0, true; }
-    var owner_unit = m.unit;
-    if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-    if owner_unit != m.unit {
-        let t1, ok1 = matchAssociatedInCatalog(g, m, unitModule(g, owner_unit), identity, member, want_sp, operator);
-        if ok1 { return t1, true; }
-    }
-    for u_idx in 0..g.units.len {
-        let cu = g.units[u_idx].unit;
-        if cu == m.unit || cu == owner_unit { continue; }
-        let t2, ok2 = matchAssociatedInCatalog(g, m, g.units[u_idx], identity, member, want_sp, operator);
-        if ok2 { return t2, true; }
-    }
-    return BindingRef { 0, 0 }, false;
 }
 fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
     match op {
@@ -1135,56 +1144,26 @@ fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
         _ => { return ""; },
     }
 }
-fn matchReverseInCatalog(g: const Generator&, m: const Module&, catalog: const Module&, identity: NominalIdentity, rname: const u8[:]) -> BindingRef, bool {
-    for method in catalog.associated {
-        if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-        if method.member == 0 { continue; }
-        let sp = catalog.fieldSpelling(method.member);
-        if !sp.present || sp.value != rname { continue; }
-        var target = method.target;
-        if target.unit == 0 { target.unit = catalog.unit; }
-        if !hasUnit(g, target.unit) { continue; }
-        let defining .= unitModule(g, target.unit);
-        if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-        return resolve(g, catalog, target), true;
-    }
-    return BindingRef { 0, 0 }, false;
-}
 fn findReverseDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
     let rname = reverseOpMethodName(op);
     if rname.len == 0 { return BindingRef { 0, 0 }, false; }
     if !g.s.assoc_indexed {
-        if !g.s.parallel_readonly {
-            ensureAssociatedIndex(g);
-        } else {
-            let t0, ok0 = matchReverseInCatalog(g, m, m, identity, rname);
-            if ok0 { return t0, true; }
-            var owner_unit = m.unit;
-            if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-            if owner_unit != m.unit {
-                let t1, ok1 = matchReverseInCatalog(g, m, unitModule(g, owner_unit), identity, rname);
-                if ok1 { return t1, true; }
-            }
-            for u_idx in 0..g.units.len {
-                let cu = g.units[u_idx].unit;
-                if cu == m.unit || cu == owner_unit { continue; }
-                let t2, ok2 = matchReverseInCatalog(g, m, g.units[u_idx], identity, rname);
-                if ok2 { return t2, true; }
-            }
-            return BindingRef { 0, 0 }, false;
-        }
+        assert(!g.s.parallel_readonly);
+        ensureAssociatedIndex(g);
     }
     let want_id, known = g.types.findName(rname);
     if !known { return BindingRef { 0, 0 }, false; }
     let id_u = identity.unit;
     let id_d = identity.decl;
-    let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, want_id, true);
-    if ok0 { return t0, true; }
-    var owner_unit = m.unit;
-    if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
-    if owner_unit != m.unit {
-        let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, want_id, true);
-        if ok1 { return t1, true; }
+    if g.s.assoc_unit_heads.count != 0 {
+        let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, want_id, true);
+        if ok0 { return t0, true; }
+        var owner_unit = m.unit;
+        if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
+        if owner_unit != m.unit {
+            let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, want_id, true);
+            if ok1 { return t1, true; }
+        }
     }
     return lookupAssocGlobal(g, m.unit, id_u, id_d, want_id, true);
 }
@@ -4128,7 +4107,6 @@ fn emitWavePool(
     ptmp: Ty[>..<]&,
     patch_offs: i64[>..<]&,
     patch_deltas: i64[>..<]&,
-    enc: u8[>..<]&,
     tr_reasons: u64[:],
 ) -> Error, i64 {
     let count = wave_end - wave_start;
@@ -4153,9 +4131,8 @@ fn emitWavePool(
             closeEmitPool(pool);
             return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
         }
-        packet.clear();
         if size > 0 {
-            packet.resize(size, 0);
+            if size > packet.len { packet.resize(max(size, packet.len * 2), 0); }
             if !squid_native::emit_pool_read_job(pool.handle, job, packet[0], size as u64) {
                 closeEmitPool(pool);
                 return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
@@ -4209,14 +4186,19 @@ fn emitWavePool(
                             let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
                             if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
                             let pval = ev_vals[pev];
-                            enc.clear();
+                            var ebuf: u8[8] = [0; 8];
+                            var elen: i64 = 0;
                             if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {
-                                squid_direct_writer::uleb(enc, pval as u64);
+                                var v = pval as u64;
+                                while v >= 128 { ebuf[elen] = (v as! u8) | 128; elen += 1; v >>= 7; }
+                                ebuf[elen] = v as u8; elen += 1;
                             } else {
-                                squid_direct_writer::sleb(enc, pval as! i32);
+                                var rest = (pval as! i32) as i64;
+                                while rest < -64 || rest >= 64 { ebuf[elen] = (rest as! u8) | 128; elen += 1; rest >>= 7; }
+                                ebuf[elen] = (rest as! u8) & 127; elen += 1;
                             }
-                            g.module.text.append(enc[..]);
-                            let d = enc.len - 1;
+                            g.module.text.append(ebuf[..elen]);
+                            let d = elen - 1;
                             if d != 0 {
                                 patch_offs.push(poff);
                                 patch_deltas.push(d);
@@ -4322,7 +4304,6 @@ fn emitAll(g: Generator&) -> Error {
     var ptmp: Ty[>..<] = [];
     var patch_offs: i64[>..<] = [];
     var patch_deltas: i64[>..<] = [];
-    var enc: u8[>..<] = [];
     var failed_waves: i64 = 0;
     var result_err = squid_direct_types::Error.none;
     var tr_serial_pre: u64 = 0;
@@ -4386,7 +4367,7 @@ fn emitAll(g: Generator&) -> Error {
                     let werr, applied = emitWavePool(
                         g, pool, wave_start, next, sync_buf, packet,
                         ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
-                        patch_offs, patch_deltas, enc, tr_reasons
+                        patch_offs, patch_deltas, tr_reasons
                     );
                     if werr != squid_direct_types::Error.none { result_err = werr; break; }
                     tr_applied += applied as u64;
