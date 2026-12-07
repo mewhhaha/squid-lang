@@ -120,7 +120,7 @@ var imports_mapping:squid_check_check_scheme_import::WordMap=squid_check_check_s
 var imports_row_variables:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
 var imports_rows:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
 var imports_labels:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
-let initialized_types,error=squid_check_types::initWithOptions(squid_check_types::Options{closed_graphs:true, ..});if error!=squid_error::Error.none {return default<Checked>(),error;}var types=initialized_types;
+let initialized_types,error=squid_check_types::initWithOptions(squid_check_types::Options{closed_graphs:true, composite_cache:false, ..});if error!=squid_error::Error.none {return default<Checked>(),error;}var types=initialized_types;
 let patterns,error=squid_check_parameter_patterns::initPooled();if error!=squid_error::Error.none {types.deinit();return default<Checked>(),error;}
 let queue,error=squid_check_solver_worklist::initPooled();if error!=squid_error::Error.none {types.deinit();var patterns=patterns;patterns.deinit();return default<Checked>(),error;}
 let watches,error=squid_check_solver_worklist::initPooled();if error!=squid_error::Error.none {types.deinit();var patterns=patterns;patterns.deinit();var queue=queue;queue.deinit();return default<Checked>(),error;}

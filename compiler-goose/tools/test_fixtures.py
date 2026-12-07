@@ -500,6 +500,21 @@ arithmetic offsets and SIMD chunk bounds-check elision, and streamed WASI
 JSON frontend work counters updated on the 7 fixtures that import `std/simd.sq`
 (+3 stdlib bodies).
 
+Checker & Uniqueness Hot-Loop Optimization (7 December 2026) extended
+`check/types.goose` `unifyMode` fast paths to projected stores and closed types,
+replaced redundant deep `resolveUnification` in `unifyWalk` with shallow
+structural head-chasing and hybrid `UnificationSeen`, skipped redundant
+`occursUnify` re-resolution, enabled closed-subtree reuse in `resolveDepth` and
+`substituteDepth`, pruned `closeCovariantDepth` on closed/protected subtrees,
+disabled the 0.39%-hit `composite_cache` in `check_factory.goose`, added
+closed/simple fast exits in `check/check.goose` `normalizeAssociated` /
+`constrainEquationRoot` / `rewriteGiven` / `summarizePublic`, and replaced
+per-parameter `paramNonEscaping` AST walks in `check/uniqueness.goose` with a
+single-pass multi-param bitmask scan. Re-recorded `expected.json`: 0 exit-code
+diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA diffs across all 114 fixtures;
+only JSON frontend work counters (`type_nodes`, `associated_steps`,
+`inference_steps`, `check_occurs_steps`) updated.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

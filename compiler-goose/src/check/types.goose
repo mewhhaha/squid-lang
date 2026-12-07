@@ -1071,7 +1071,8 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
     // pass through the charged path to preserve their exact inference budget.
     let raw = node(self_, root);
     let height = closedHeightForNode(self_, root, raw);
-    if height != 0 && !self_.has_projections {
+    if height != 0 && (!self_.has_projections || root > never) {
+        if self_.has_projections { let error = chargeProjection(self_); if error != squid_error::Error.none { return 0, error; } }
         if depth + height > self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
         return root, squid_error::Error.none;
     }
@@ -1105,7 +1106,7 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
             chased_non_var = true;
         }
     }
-    if (self_.has_projections || self_.use_closed_graphs) && self_.use_resolution_cache && depth != 0 && root > never {
+    if ((self_.has_projections && depth != 0) || (self_.use_closed_graphs && depth >= 4)) && self_.use_resolution_cache && root > never {
         if height != 0 || self_.mutation_epoch == 0xffffffffffffffff || self_.effects.mutation_epoch == 0xffffffffffffffff {
             if chased_non_var { return resolveChased(self_, resolved_id, chased_value, resolved_pos, depth); }
             return resolveNode(self_, root, at, depth, height);
@@ -1297,7 +1298,6 @@ fn occurs(self_: Store&, variable: u32, root: Id) -> bool, Error {
     return occursResolved(self_, variable, resolved_root);
 }
 fn occursUnify(self_: Store&, variable: u32, resolved_root: Id) -> bool, Error {
-    if self_.has_projections { return occurs(self_, variable, resolved_root); }
     return occursResolved(self_, variable, resolved_root);
 }
 fn occursResolved(self_: Store&, variable: u32, resolved_root: Id) -> bool, Error {
@@ -1757,12 +1757,14 @@ fn trivialReturnBindSteps(self_: const Store&, target: Id) -> u64 {
     return 0;
 }
 recursive fn unifyMode<R>(self_: Store&, left: Id, right: Id, reporter:R, associated: bool) -> Error {
-    if !associated && !self_.has_projections {
+    if !associated {
         if left == right && (left <= never || !self_.has_rank_types) {
+            if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
             increment(self_.normalization.unify_pairs);
             return squid_error::Error.none;
         }
         if left <= never && right <= never {
+            if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
             increment(self_.normalization.unify_pairs);
             if left == never || right == never { return squid_error::Error.none; }
             return mismatch(self_, reporter, left, right);
@@ -1770,30 +1772,44 @@ recursive fn unifyMode<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
         if !self_.has_rank_types && self_.associated_equations.count == 0 {
             let fl = fastUnifyHop(self_, left);
             let fr = fastUnifyHop(self_, right);
-            if fl == fr && (fl <= never || closedHeight(self_, fl) != 0 || (fl == left && fr == right)) {
+            let fl_closed = if fl > never { closedHeight(self_, fl) } else { 0 };
+            let fr_closed = if fr > never { closedHeight(self_, fr) } else { 0 };
+            let fl_closed_ok = fl_closed != 0 && (fl_closed as i64) <= self_.resolution_depth_limit;
+            let fr_closed_ok = fr_closed != 0 && (fr_closed as i64) <= self_.resolution_depth_limit;
+            if fl == fr && (fl <= never || fl_closed_ok || (fl == left && fr == right)) {
+                if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                 increment(self_.normalization.unify_pairs);
                 return squid_error::Error.none;
             }
             if fl <= never && fr <= never {
+                if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                 increment(self_.normalization.unify_pairs);
                 if fl == never || fr == never { return squid_error::Error.none; }
                 return mismatch(self_, reporter, fl, fr);
             }
-            if fr > absent && fr < never {
+            if fr > absent && (fr < never || fr_closed_ok) {
                 let ln = node(self_, fl);
                 if ln.tag == Tag.variable && ln.b == 0 && self_.variables.items[ln.a].first == none {
+                    if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                     increment(self_.normalization.unify_pairs);
                     self_.occurs_steps += 1;
                     return appendVersion(self_, fl, fr);
                 }
             }
-            if fl > absent && fl < never {
+            if fl > absent && (fl < never || fl_closed_ok) {
                 let rn = node(self_, fr);
                 if rn.tag == Tag.variable && rn.b == 0 && self_.variables.items[rn.a].first == none {
+                    if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                     increment(self_.normalization.unify_pairs);
                     self_.occurs_steps += 1;
                     return appendVersion(self_, fr, fl);
                 }
+            }
+            if (fr == never && fl > absent && (fl < never || fl_closed_ok || (node(self_, fl).tag == Tag.variable && node(self_, fl).b == 0 && self_.variables.items[node(self_, fl).a].first == none))) ||
+               (fl == never && fr > absent && (fr < never || fr_closed_ok || (node(self_, fr).tag == Tag.variable && node(self_, fr).b == 0 && self_.variables.items[node(self_, fr).a].first == none))) {
+                if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
+                increment(self_.normalization.unify_pairs);
+                return squid_error::Error.none;
             }
             if fl > never && fr > never {
                 let ln = node(self_, fl);
@@ -1801,10 +1817,16 @@ recursive fn unifyMode<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                 if ln.tag == Tag.function && rn.tag == Tag.function && trivialEffectsUnifyReady(self_, ln.c, rn.c) {
                     let la = if fl == left { fastUnifyHop(self_, ln.a) } else { ln.a };
                     let ra = if fr == right { fastUnifyHop(self_, rn.a) } else { rn.a };
-                    if la <= never && ra <= never && (la == ra || la == never || ra == never) {
+                    let la_closed = if la > never { closedHeight(self_, la) } else { 0 };
+                    let args_ok = (la == ra && (la <= never || (la_closed != 0 && (la_closed as i64) <= self_.resolution_depth_limit))) ||
+                                  (la <= never && ra <= never && (la == never || ra == never));
+                    if args_ok {
                         let lb = if fl == left { fastUnifyHop(self_, ln.b) } else { ln.b };
                         let rb = if fr == right { fastUnifyHop(self_, rn.b) } else { rn.b };
-                        if lb <= never && rb <= never && (lb == rb || lb == never || rb == never) {
+                        let lb_closed = if lb > never { closedHeight(self_, lb) } else { 0 };
+                        if (lb == rb && (lb <= never || (lb_closed != 0 && (lb_closed as i64) <= self_.resolution_depth_limit))) ||
+                           (lb <= never && rb <= never && (lb == never || rb == never)) {
+                            if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                             increment(self_.normalization.unify_pairs);
                             return unifyEffects(self_, ln.c, rn.c);
                         }
@@ -1813,6 +1835,7 @@ recursive fn unifyMode<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                             if rbn.tag == Tag.variable && rbn.b == 0 && self_.variables.items[rbn.a].first == none {
                                 let steps = trivialReturnBindSteps(self_, lb);
                                 if steps != 0 {
+                                    if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                                     increment(self_.normalization.unify_pairs);
                                     self_.occurs_steps += steps;
                                     let berr = appendVersion(self_, rb, lb);
@@ -1826,6 +1849,7 @@ recursive fn unifyMode<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                             if lbn.tag == Tag.variable && lbn.b == 0 && self_.variables.items[lbn.a].first == none {
                                 let steps = trivialReturnBindSteps(self_, rb);
                                 if steps != 0 {
+                                    if self_.has_projections { let perr = chargeProjection(self_); if perr != squid_error::Error.none { return perr; } increment(self_.normalization.unify_projected_pairs); }
                                     increment(self_.normalization.unify_pairs);
                                     self_.occurs_steps += steps;
                                     let berr = appendVersion(self_, lb, rb);
@@ -1880,12 +1904,68 @@ fn concreteArrayShape(self_: Store&, value: Node) -> Id, Id, Error {
     return 0, 0, squid_error::Error.none;
 }
 
+fn isShallowStructural(n: Node) -> bool {
+    match n.tag {
+        function, product, record, array, list, cursor, resolver, provider, state_provider, usage => { return true; },
+        nominal => { return n.a != 0xffffffff; },
+        _ => { return false; },
+    }
+}
+fn unifyHeadShallow(self_: Store&, root: Id, associated: bool) -> Id, bool, Error {
+    if root <= never { return root, true, squid_error::Error.none; }
+    if !associated && !self_.has_rank_types && self_.associated_equations.count == 0 {
+        var id = root;
+        var pos: Cursor = 0;
+        var n = node(self_, id);
+        while n.tag == Tag.variable {
+            pos = max(pos, n.b);
+            let write = replacement(self_, n.a, pos);
+            if !write.present {
+                let view, verr = variableView(self_, n.a, pos);
+                return view, true, verr;
+            }
+            id = write.value.replacement;
+            pos = write.value.position + 1;
+            n = node(self_, id);
+        }
+        if id <= never { return id, true, squid_error::Error.none; }
+        let ch = closedHeightForNode(self_, id, n);
+        if ch != 0 {
+            if (ch as i64) > self_.resolution_depth_limit { return 0, false, squid_error::Error.type_limit; }
+            return id, true, squid_error::Error.none;
+        }
+        if pos == 0 && isShallowStructural(n) {
+            return id, false, squid_error::Error.none;
+        }
+    }
+    let resolved, err = resolveUnification(self_, root);
+    return resolved, true, err;
+}
+fn unifyMismatch<R>(self_: Store&, reporter: R, a: Id, a_res: bool, b: Id, b_res: bool) -> Error {
+    var ra = a;
+    if !a_res {
+        let resolved, ae = resolveUnification(self_, a);
+        if ae != squid_error::Error.none { return ae; }
+        ra = resolved;
+    }
+    var rb = b;
+    if !b_res {
+        let resolved, be = resolveUnification(self_, b);
+        if be != squid_error::Error.none { return be; }
+        rb = resolved;
+    }
+    return mismatch(self_, reporter, ra, rb);
+}
 recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associated: bool,seen:UnificationSeen&,pending:UnificationStack&) -> Error {
-    let bounded = associated || self_.has_projections; var rank_active = false; var rank_remaining: i64 = 4096;
+    let bounded = associated || self_.has_projections;
+    let track_seen = associated || self_.associated_equations.count != 0;
+    var rank_active = false; var rank_remaining: i64 = 4096;
+    var pairs_visited: i64 = 0;
     var first = true;
     while first || pending.fast_len > 0 || pending.overflow.items.len > 0 {
         var pair = Pair { left, right, ..};
         if first { first = false; } else { pair = popUnification(pending); }
+        pairs_visited += 1;
         if rank_active { if rank_remaining == 0 { return squid_error::Error.type_limit; } rank_remaining -= 1; }
         if bounded { let error = chargeProjection(self_); if error != squid_error::Error.none { return error; } }
         if pair.effect_row {
@@ -1893,11 +1973,11 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
             let error = unifyEffects(self_, pair.a, pair.b); if error != squid_error::Error.none { return error; } continue;
         }
         increment(self_.normalization.unify_pairs); if self_.has_projections { increment(self_.normalization.unify_projected_pairs); }
-        var a = pair.a;
-        if a > never || self_.has_projections { let ra, ae = resolveUnification(self_, a); if ae != squid_error::Error.none { return ae; } a = ra; }
-        var b = pair.b;
-        if b > never || self_.has_projections { let rb, be = resolveUnification(self_, b); if be != squid_error::Error.none { return be; } b = rb; }
-        let an = node(self_, a); let bn = node(self_, b);
+        var a, a_res, ae = unifyHeadShallow(self_, pair.a, associated);
+        if ae != squid_error::Error.none { return ae; }
+        var b, b_res, be = unifyHeadShallow(self_, pair.b, associated);
+        if be != squid_error::Error.none { return be; }
+        var an = node(self_, a); var bn = node(self_, b);
         // Only stores with rank types can contain a row or region identity.
         if self_.has_rank_types {
             let row_a = rowIdentity(self_, a); let row_b = rowIdentity(self_, b);
@@ -1909,11 +1989,21 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
             if an.tag == Tag.variable && self_.variables.items[an.a].region && !regionIdentity(self_, b) { return mismatch(self_, reporter, a, b); }
             if bn.tag == Tag.variable && self_.variables.items[bn.a].region && !regionIdentity(self_, a) { return mismatch(self_, reporter, a, b); }
         }
-        if a == b || a == never || b == never { continue; }
+        if a == b { continue; }
+        if a == never || b == never {
+            if a == never && !b_res { let _, re = resolveUnification(self_, b); if re != squid_error::Error.none { return re; } }
+            if b == never && !a_res { let _, re = resolveUnification(self_, a); if re != squid_error::Error.none { return re; } }
+            continue;
+        }
         if self_.has_rank_types && (isRank(an.tag) || isRank(bn.tag)) { rank_active = true; }
-        if bounded || rank_active { let key = Pair { a, b , ..}; if squid_support_pooled_map::contains(seen,key) { continue; } squid_support_pooled_map::insert(seen,key,true,unification_seen); }
+        if track_seen || rank_active || pairs_visited >= 64 { let key = Pair { a, b , ..}; if squid_support_pooled_map::contains(seen,key) { continue; } squid_support_pooled_map::insert(seen,key,true,unification_seen); }
         if an.tag == Tag.variable && bn.tag == Tag.variable && an.a == bn.a { continue; }
         if an.tag == Tag.variable {
+            if !b_res {
+                let rb, rbe = resolveUnification(self_, b); if rbe != squid_error::Error.none { return rbe; }
+                b = rb; b_res = true; bn = node(self_, b);
+                if a == b || b == never || (bn.tag == Tag.variable && an.a == bn.a) { continue; }
+            }
             if bn.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[an.a].region { let free, error = freeBound(self_, b); if error != squid_error::Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
             let infinite, error = occursUnify(self_, an.a, b); if error != squid_error::Error.none { return error; }
@@ -1924,6 +2014,11 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
             let error = appendVersion(self_, a, b); if error != squid_error::Error.none { return error; } continue;
         }
         if bn.tag == Tag.variable {
+            if !a_res {
+                let ra, rae = resolveUnification(self_, a); if rae != squid_error::Error.none { return rae; }
+                a = ra; a_res = true; an = node(self_, a);
+                if a == b || a == never || (an.tag == Tag.variable && an.a == bn.a) { continue; }
+            }
             if an.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[bn.a].region { let free, error = freeBound(self_, a); if error != squid_error::Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
             let infinite, error = occursUnify(self_, bn.a, a); if error != squid_error::Error.none { return error; }
@@ -2017,12 +2112,12 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
             if err != squid_error::Error.none { return err; }
             continue;
         }
-        if an.tag != bn.tag { return mismatch(self_, reporter, a, b); }
+        if an.tag != bn.tag { return unifyMismatch(self_, reporter, a, a_res, b, b_res); }
         match an.tag {
-            usage => { if an.b != bn.b || (an.c == 0) != (bn.c == 0) { return mismatch(self_, reporter, a, b); } let pending_failure_0=pushUnification(pending,Pair { an.a, bn.a , ..});if pending_failure_0!=squid_error::Error.none {return pending_failure_0;} if an.c != 0 { let pending_failure_1=pushUnification(pending,Pair { an.c, bn.c , ..});if pending_failure_1!=squid_error::Error.none {return pending_failure_1;} } },
-            bound => { return mismatch(self_, reporter, a, b); },
-            rigid, instance_version => { if an.a != bn.a || an.b != bn.b || an.c != bn.c { return mismatch(self_, reporter, a, b); } },
-            forall, existential => { return mismatch(self_, reporter, a, b); },
+            usage => { if an.b != bn.b || (an.c == 0) != (bn.c == 0) { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } let pending_failure_0=pushUnification(pending,Pair { an.a, bn.a , ..});if pending_failure_0!=squid_error::Error.none {return pending_failure_0;} if an.c != 0 { let pending_failure_1=pushUnification(pending,Pair { an.c, bn.c , ..});if pending_failure_1!=squid_error::Error.none {return pending_failure_1;} } },
+            bound => { return unifyMismatch(self_, reporter, a, a_res, b, b_res); },
+            rigid, instance_version => { if an.a != bn.a || an.b != bn.b || an.c != bn.c { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } },
+            forall, existential => { return unifyMismatch(self_, reporter, a, a_res, b, b_res); },
             function => {
                 if an.c == 0 && bn.c == 0 {
                     let pending_failure_2=appendUnification(pending,[Pair { an.b, bn.b , ..}, Pair { an.a, bn.a , ..}]);if pending_failure_2!=squid_error::Error.none {return pending_failure_2;}
@@ -2030,7 +2125,7 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                     let pending_failure_2=appendUnification(pending,[Pair { an.c, bn.c, true , ..}, Pair { an.b, bn.b , ..}, Pair { an.a, bn.a , ..}]);if pending_failure_2!=squid_error::Error.none {return pending_failure_2;}
                 }
             },
-            product => { if an.b != bn.b { return mismatch(self_, reporter, a, b); } var i = an.b; while i != 0 { i -= 1; let pending_failure_3=pushUnification(pending,Pair { self_.extra.items[an.a + i], self_.extra.items[bn.a + i] , ..});if pending_failure_3!=squid_error::Error.none {return pending_failure_3;} } },
+            product => { if an.b != bn.b { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } var i = an.b; while i != 0 { i -= 1; let pending_failure_3=pushUnification(pending,Pair { self_.extra.items[an.a + i], self_.extra.items[bn.a + i] , ..});if pending_failure_3!=squid_error::Error.none {return pending_failure_3;} } },
             array, list, cursor, resolver => { let pending_failure_4=pushUnification(pending,Pair { an.a, bn.a , ..});if pending_failure_4!=squid_error::Error.none {return pending_failure_4;} },
             provider => {
                 if an.c == 0 && bn.c == 0 {
@@ -2044,22 +2139,39 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                 if an.b == 0 && node(self_, an.c).tag == Tag.variable && !regionIdentity(self_, an.c) { if bn.b != 0 || an.c != bn.c { let pending_failure_7=pushUnification(pending,Pair { an.c, b , ..});if pending_failure_7!=squid_error::Error.none {return pending_failure_7;} } }
                 else if bn.b == 0 && node(self_, bn.c).tag == Tag.variable && !regionIdentity(self_, bn.c) { let pending_failure_8=pushUnification(pending,Pair { bn.c, a , ..});if pending_failure_8!=squid_error::Error.none {return pending_failure_8;} }
                 else if an.b == 0 && bn.b == 0 { let pending_failure_9=pushUnification(pending,Pair { an.c, bn.c , ..});if pending_failure_9!=squid_error::Error.none {return pending_failure_9;} }
-                else if an.b != bn.b || an.c != bn.c { return mismatch(self_, reporter, a, b); }
+                else if an.b != bn.b || an.c != bn.c { return unifyMismatch(self_, reporter, a, a_res, b, b_res); }
                 let pending_failure_10=pushUnification(pending,Pair { an.a, bn.a , ..});if pending_failure_10!=squid_error::Error.none {return pending_failure_10;}
             },
-            type_constructor => { if an.a != bn.a || an.b != bn.b { return mismatch(self_, reporter, a, b); } },
+            type_constructor => { if an.a != bn.a || an.b != bn.b { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } },
             projection => {
-                if an.a != bn.a || an.b != bn.b || projectionMember(self_, an) != projectionMember(self_, bn) { return mismatch(self_, reporter, a, b); }
+                if an.a != bn.a || an.b != bn.b || projectionMember(self_, an) != projectionMember(self_, bn) { return unifyMismatch(self_, reporter, a, a_res, b, b_res); }
                 let aa=snapshotResolutionIds(nominalArguments(self_,an));let bb=snapshotResolutionIds(nominalArguments(self_,bn));
                 let error=unifyProjectionArguments(self_,a,b,reporter,aa,bb);resolution_arguments.free_slice(bb);resolution_arguments.free_slice(aa);if error!=squid_error::Error.none {return error;}
             },
             nominal, instance_selection => {
-                if an.a != bn.a || an.b != bn.b { return mismatch(self_, reporter, a, b); } let aa = nominalArguments(self_, an); let bb = nominalArguments(self_, bn);
-                if aa.len != bb.len { return mismatch(self_, reporter, a, b); } var i = aa.len; while i != 0 { i -= 1; let pending_failure_11=pushUnification(pending,Pair { aa[i], bb[i] , ..});if pending_failure_11!=squid_error::Error.none {return pending_failure_11;} }
+                if an.a != bn.a || an.b != bn.b { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } let aa = nominalArguments(self_, an); let bb = nominalArguments(self_, bn);
+                if aa.len != bb.len { return unifyMismatch(self_, reporter, a, a_res, b, b_res); } var i = aa.len; while i != 0 { i -= 1; let pending_failure_11=pushUnification(pending,Pair { aa[i], bb[i] , ..});if pending_failure_11!=squid_error::Error.none {return pending_failure_11;} }
             },
             record => {
-                if an.b != bn.b { return mismatch(self_, reporter, a, b); }
-                for i in an.b { let af = recordField(self_, an, i); var found = false; var ty: Id = 0; for j in bn.b { let bf = recordField(self_, bn, j); if af.name == bf.name { ty = bf.ty; found = true; break; } } if !found { return mismatch(self_, reporter, a, b); } let pending_failure_12=pushUnification(pending,Pair { af.ty, ty , ..});if pending_failure_12!=squid_error::Error.none {return pending_failure_12;} }
+                if an.b != bn.b { return unifyMismatch(self_, reporter, a, a_res, b, b_res); }
+                for i in an.b {
+                    let af = recordField(self_, an, i);
+                    var found = false;
+                    var ty: Id = 0;
+                    let same_pos = recordField(self_, bn, i);
+                    if af.name == same_pos.name {
+                        ty = same_pos.ty;
+                        found = true;
+                    } else {
+                        for j in bn.b {
+                            let bf = recordField(self_, bn, j);
+                            if af.name == bf.name { ty = bf.ty; found = true; break; }
+                        }
+                    }
+                    if !found { return unifyMismatch(self_, reporter, a, a_res, b, b_res); }
+                    let pending_failure_12=pushUnification(pending,Pair { af.ty, ty , ..});
+                    if pending_failure_12!=squid_error::Error.none {return pending_failure_12;}
+                }
             },
             _ => {},
         }
@@ -2284,7 +2396,15 @@ fn checkReplacementKinds(self_: Store&, old:const Id[:],fresh_ids:const Id[:],ch
 }
 recursive fn substitutedRow<L,R>(self_:Store&,root:squid_check_effects::Id,old:const Id[:],fresh_ids:const Id[:],old_rows:const u32[:],fresh_rows:const squid_check_effects::Id[:],leaves:const L&,row_leaves:const R&,copied:Map_associated_equations&,depth:i64)->squid_check_effects::Id,Error {
  if self_.has_projections {let error=chargeProjection(self_);if error!=squid_error::Error.none {return 0,error;}}
- let row_=row(self_,root);let labels=substitution_ids.alloc_slice(row_.labels.len);
+ if root==0 {return 0,squid_error::Error.none;}
+ let row_=row(self_,root);
+ if row_.labels.len==0 {
+  match row_.tail {
+   closed => {return root,squid_error::Error.none;},
+   _ => {},
+  }
+ }
+ let labels=substitution_ids.alloc_slice(row_.labels.len);
  let result,error=substitutedRowLabels(self_,root,row_,old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied,depth,labels);substitution_ids.free_slice(labels);return result,error;
 }
 recursive fn substitutedRowLabels<L,R>(self_:Store&,root:squid_check_effects::Id,row_:squid_check_effects::Row,old:const Id[:],fresh_ids:const Id[:],old_rows:const u32[:],fresh_rows:const squid_check_effects::Id[:],leaves:const L&,row_leaves:const R&,copied:Map_associated_equations&,depth:i64,labels:squid_check_effects::Label[:])->squid_check_effects::Id,Error {
@@ -2337,6 +2457,7 @@ recursive fn substituteDepth<L,R>(self_: Store&, root: Id, old:const Id[:],fresh
     if depth >= 1024 { return 0, squid_error::Error.type_limit; }
     let index, found = typeIndex(old,leaves, root); if found { return fresh_ids[index], squid_error::Error.none; }
     if root <= never || node(self_, root).tag == Tag.variable { return root, squid_error::Error.none; }
+    if !self_.has_rank_types && !self_.has_proof_kinds && closedHeight(self_, root) != 0 { return root, squid_error::Error.none; }
     if depth != 0 { let known = get(copied,root); if known { increment(self_.normalization.substitute_memo_hits); return known, squid_error::Error.none; } }
     let result, error = substituteNode(self_, root, old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied, depth); if error != squid_error::Error.none { return 0, error; }
     if result == root { increment(self_.normalization.substitute_unchanged); } if depth != 0 { insert(copied,root,result);if copied.failure!=squid_error::Error.none {return 0,copied.failure;} }
@@ -2360,7 +2481,7 @@ recursive fn substituteNode<L,R>(self_: Store&, root: Id, old:const Id[:],fresh_
             let parameter, pe = substituteDepth(self_, value.a, old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied, depth + 1); if pe != squid_error::Error.none { return 0, pe; }
             let result, re = substituteDepth(self_, value.b, old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied, depth + 1); if re != squid_error::Error.none { return 0, re; }
             let row_, ee = substitutedRow(self_, value.c, old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied, depth + 1); if ee != squid_error::Error.none { return 0, ee; }
-            if parameter == value.a && result == value.b && row_ == value.c && !self_.has_rank_types && !self_.has_projections {
+            if parameter == value.a && result == value.b && row_ == value.c && !self_.has_rank_types {
                 return root, squid_error::Error.none;
             }
             return functionWithEffects(self_, parameter, result, row_);
@@ -2389,7 +2510,7 @@ recursive fn substituteNode<L,R>(self_: Store&, root: Id, old:const Id[:],fresh_
         },
         nominal, projection, instance_selection => {
             let original=nominalArguments(self_,value);
-            if original.len == 0 && value.tag == Tag.nominal && !self_.has_projections { return root, squid_error::Error.none; }
+            if original.len == 0 && value.tag == Tag.nominal { return root, squid_error::Error.none; }
             let prior=substitution_ids.alloc_slice(original.len);for item,index in original {prior[index]=item;}let args=substitution_ids.alloc_slice(prior.len);
             let result,error=substituteArguments(self_,root,value,old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied,depth,prior,args);substitution_ids.free_slice(args);substitution_ids.free_slice(prior);return result,error;
         },
@@ -2401,7 +2522,7 @@ reusable[] var substitution_fields:Field[>..];
 // Rank and proof kinds can change the validity of a data child through its
 // inference variable. Projected stores retain their original inference work.
 fn canReuseSubstitutedData(self_: const Store&) -> bool {
-    return !self_.has_projections && !self_.has_rank_types && !self_.has_proof_kinds;
+    return !self_.has_rank_types && !self_.has_proof_kinds;
 }
 
 recursive fn substituteProduct<L,R>(self_:Store&,root:Id,value:Node,old:const Id[:],fresh_ids:const Id[:],old_rows:const u32[:],fresh_rows:const squid_check_effects::Id[:],leaves:const L&,row_leaves:const R&,copied:Map_associated_equations&,depth:i64,fields:Id[:])->Id,Error {
@@ -2548,6 +2669,12 @@ recursive fn closeCovariantDepth(self_: Store&, root: Id, generalized: const u32
                                  decisions: u32[>..]&, record_decisions: bool, memo: CovariantMemo&, depth: i64) -> Id, Error {
     increment(self_.normalization.close_depth_entries); if self_.has_projections { let error = chargeProjection(self_); if error != squid_error::Error.none { return 0, error; } }
     if depth >= 1024 { return 0, squid_error::Error.type_limit; } if generalized.len == 0 { return root, squid_error::Error.none; }
+    if root <= never || closedHeight(self_, root) != 0 { return root, squid_error::Error.none; }
+    let root_tag = node(self_, root).tag;
+    if root_tag == Tag.variable || root_tag == Tag.type_constructor || root_tag == Tag.bound || root_tag == Tag.rigid { return root, squid_error::Error.none; }
+    var any_unprotected = false;
+    for g_id in generalized { if !has(protected, g_id) { any_unprotected = true; break; } }
+    if !any_unprotected { return root, squid_error::Error.none; }
     if self_.has_projections || self_.use_closed_graphs {
         for entry in memo.entries { if entry.root == root && entry.depth == depth && memo.protected_values[entry.protected.start..entry.protected.start + entry.protected.len] == protected { return entry.result, squid_error::Error.none; } }
         let rows, error = freeRowVariables(self_, root); if error != squid_error::Error.none { return 0, error; }
@@ -2566,15 +2693,17 @@ recursive fn closeCovariantNode(self_: Store&, root: Id, generalized: const u32[
     match value.tag {
         provider => {
             var effect_row = value.c; let tail = self_.effects.node(effect_row).tail;
-            let token_rows, error = freeRowVariables(self_, value.a); if error != squid_error::Error.none { return 0, error; }
-            match tail { variable v => { if has(generalized, v.value) && !has(protected, v.value) && !has(token_rows, v.value) {
-                if record_decisions && !has(decisions, v.value) { decisions.push(v.value); }
-                let next, error = self_.effects.rowWithList(self_.effects.node(effect_row).labels, squid_check_effects::Tail.closed); if error != squid_error::Error.none { return 0, effectError(error); } effect_row = next;
+            match tail { variable v => { if has(generalized, v.value) && !has(protected, v.value) {
+                let token_rows, error = freeRowVariables(self_, value.a); if error != squid_error::Error.none { return 0, error; }
+                if !has(token_rows, v.value) {
+                    if record_decisions && !has(decisions, v.value) { decisions.push(v.value); }
+                    let next, error = self_.effects.rowWithList(self_.effects.node(effect_row).labels, squid_check_effects::Tail.closed); if error != squid_error::Error.none { return 0, effectError(error); } effect_row = next;
+                }
             } }, _ => {}, }
             if effect_row == value.c { return root, squid_error::Error.none; } return provider(self_, value.a, effect_row);
         },
         function => {
-            var effect_row:u32=0;var nested:Id[:]=default<Id[:]>();
+            var effect_row:u32=0;var nested:Id[:]=default<Id[:]>();var recurse_result=false;
             block {
                 let parameter_free,pe=freeRowVariables(self_,value.a);if pe!=squid_error::Error.none {return 0,pe;}
                 let result_free,re=freeRowVariables(self_,value.b);if re!=squid_error::Error.none {return 0,re;}
@@ -2583,12 +2712,25 @@ recursive fn closeCovariantNode(self_: Store&, root: Id, generalized: const u32[
                     if record_decisions && !has(decisions,v.value) {decisions.push(v.value);}
                     let next,error=self_.effects.rowWithList(self_.effects.node(effect_row).labels,squid_check_effects::Tail.closed);if error!=squid_error::Error.none {return 0,effectError(error);}effect_row=next;
                 }},_=>{},}
-                var gathered:u32[>..]=[];gathered.append(protected);let union=unionInto(self_,gathered,parameter_free);if union!=squid_error::Error.none {return 0,union;}
-                match self_.effects.node(effect_row).tail {variable v=>{let error=unionInto(self_,gathered,[v.value]);if error!=squid_error::Error.none {return 0,error;}},_=>{},}
-                nested=substitution_ids.alloc_slice(gathered.len);for id,index in gathered {nested[index]=id;}
+                var tail_var: u32 = none;
+                match self_.effects.node(effect_row).tail {variable v=>{tail_var=v.value;},_=>{},}
+                for r in result_free {
+                    if has(generalized,r) && !has(protected,r) && !has(parameter_free,r) && r!=tail_var {
+                        recurse_result=true; break;
+                    }
+                }
+                if recurse_result {
+                    var gathered:u32[>..]=[];gathered.append(protected);let union=unionInto(self_,gathered,parameter_free);if union!=squid_error::Error.none {return 0,union;}
+                    if tail_var!=none {let error=unionInto(self_,gathered,[tail_var]);if error!=squid_error::Error.none {return 0,error;}}
+                    nested=substitution_ids.alloc_slice(gathered.len);for id,index in gathered {nested[index]=id;}
+                }
             }
-            let result,error=closeCovariantDepth(self_,value.b,generalized,nested,decisions,record_decisions,memo,depth+1);
-            if nested.len!=0 {substitution_ids.free_slice(nested);}if error!=squid_error::Error.none {return 0,error;}
+            var result = value.b;
+            if recurse_result {
+                let next_res,error=closeCovariantDepth(self_,value.b,generalized,nested,decisions,record_decisions,memo,depth+1);
+                if nested.len!=0 {substitution_ids.free_slice(nested);}if error!=squid_error::Error.none {return 0,error;}
+                result = next_res;
+            }
             if result==value.b && effect_row==value.c {return root,squid_error::Error.none;}return functionWithEffects(self_,value.a,result,effect_row);
         },
         product, record => {
