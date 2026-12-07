@@ -1030,3 +1030,114 @@ fn tuple_operations_enforce_field_shapes() {
         reject_cli(&source, "type_mismatch");
     }
 }
+
+#[test]
+fn deferred_literal_regeneration_isolates_sibling_callers() {
+    let options = BuildOptions {
+        runtime_index_checks: true,
+        ..BuildOptions::default()
+    };
+    let built = project_build(
+        [
+            (
+                "imp.sq",
+                r####"
+type State is data = $State { n: U32 }
+type Imp is data = $Imp { state: #[State] }
+
+func make_puff access -> (phase_offset: U32): U32 =>
+  return (access.clock[0].tick + phase_offset) % 37
+
+func record_hit (owners: own Imp) -> (delta: U32): Imp =>
+  owners.state[0].n := self + delta
+  return owners
+
+func hit_element (own access) -> (k: U32) =>
+  let p = make_puff access k
+  access.impact := record_hit self p
+  return access
+
+func update (own access) -> (k: U32) =>
+  let st = access.impact.state[0]
+  access.impact := record_hit self k
+  let p = make_puff access st.n
+  access.impact := record_hit self p
+  return access
+"####,
+            ),
+            (
+                "main.sq",
+                r####"
+import * as imp from "./imp"
+
+type Clk is data = $Clk { tick: U32 }
+type World is data = $World { impact: imp.Imp, clock: #[Clk] }
+
+io main (): U32 =>
+  let w = $World {
+    impact: $imp.Imp { state: #[$imp.State { n: 1 }] },
+    clock: #[$Clk { tick: 5 }],
+  }
+  w := imp.hit_element w 2
+  w := imp.update w 3
+  return w.impact.state[0].n
+"####,
+            ),
+        ],
+        &options,
+    );
+    built.assert_ok();
+    let mut g = guest(&built);
+    // Initial n=1; hit_element adds (5+2)%37=7 -> n=8;
+    // update reads st.n=8, adds 3 -> n=11, then adds (5+8)%37=13 -> n=24.
+    assert_eq!(call(&mut g, "main", Unit), U32(24));
+}
+
+#[test]
+fn inlined_callee_returning_boxed_tuple_with_owned_array_param() {
+    let mut g = cli_guest(
+        r####"
+type R is data = $R { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32 }
+
+@[inline]
+func wrap_boxed (xs: own #[U32]) -> (r: R): (R, R, R, R, R, #[U32]) =>
+  return (r, r, r, r, r, xs)
+
+io main (): U32 =>
+  let xs: #[U32] = #[10, 20, 30]
+  let r = $R { a: 7, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }
+  let (r1, _, _, _, _, ys) = wrap_boxed xs r
+  ys := @storage.push self 40
+  return ys.length * 100 + ys.at 3 + r1.a
+"####,
+    );
+    assert_eq!(call(&mut g, "main", Unit), U32(447));
+}
+
+#[test]
+fn staged_run_memoizes_global_constants_across_loop_reads() {
+    let mut g = cli_guest(
+        r####"
+const base: #[U32] = #run (do:
+  let arr: #[U32] = @array.fill 256 0u32
+  for i in 0 .. 256u32:
+    if i < arr.length:
+      arr[i] := i * 3u32 + 1u32
+  break arr)
+
+const table: #[U32] = #run (do:
+  let out: #[U32] = @array.fill 256 0u32
+  for i in 0 .. base.length:
+    let v = base[i]
+    let j = base.length - 1u32 - i
+    if i < out.length and j < base.length:
+      out[i] := v + base[j]
+  break out)
+
+io main (): U32 =>
+  return table.length * 1000 + table.at 0 + table.at 127
+"####,
+    );
+    // base[i] + base[255-i] = (3*i + 1) + (3*(255-i) + 1) = 767 for every i.
+    assert_eq!(call(&mut g, "main", Unit), U32(256 * 1000 + 767 + 767));
+}

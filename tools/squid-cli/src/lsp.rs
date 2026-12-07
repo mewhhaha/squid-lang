@@ -2135,7 +2135,7 @@ fn find_local_binding_info(
 
         // `use <pat> <- <expr>` or `use <pat> <~ <expr>`
         if let Some(rest) = trimmed.strip_prefix("use ")
-            && let Some(la_idx) = rest.find("<-").or_else(|| rest.find("<~"))
+            && let Some(la_idx) = find_top_level_use_arrow(rest)
         {
             let lhs = &rest[..la_idx];
             let rhs = rest[la_idx + 2..].trim();
@@ -2160,6 +2160,9 @@ fn find_local_binding_info(
                         scope_end: 0,
                     },
                 ));
+            }
+            if line_opens_case(trimmed) {
+                case_indents.push(indent);
             }
             continue;
         }
@@ -2348,6 +2351,36 @@ fn strip_top_level_type_annot(lhs: &str) -> (&str, Option<String>) {
     } else {
         (lhs, None)
     }
+}
+
+fn find_top_level_use_arrow(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'<' if depth == 0 && matches!(bytes[i + 1], b'-' | b'~') => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn find_binding_in_lhs(
@@ -2577,15 +2610,50 @@ fn compiler_diagnostics_for(
         }
         let target_str = target.to_string_lossy();
         let doc_str = doc.path.to_string_lossy();
-        parse_compiler_diagnostics(&res.stdout)
+        let all_diags: Vec<RawDiagnostic> = parse_compiler_diagnostics(&res.stdout)
             .into_iter()
+            .filter(|d| !(d.code == "no_entry" || d.message.contains("exports nothing")))
+            .collect();
+        let local_diags: Vec<RawDiagnostic> = all_diags
+            .iter()
             .filter(|d| {
-                if d.code == "no_entry" || d.message.contains("exports nothing") {
-                    return false;
-                }
                 d.filename.is_empty()
                     || d.filename == target_str.as_ref()
                     || d.filename == doc_str.as_ref()
+            })
+            .cloned()
+            .collect();
+        if !local_diags.is_empty() {
+            return local_diags;
+        }
+        // If compilation failed only with diagnostics pointing at another file
+        // (e.g., an imported module or prelude helper), surface them on this
+        // document with related location metadata instead of going silent.
+        all_diags
+            .into_iter()
+            .map(|d| {
+                let mut loc_desc = d.filename.clone();
+                if let Ok(ext_src) = fs::read_to_string(Path::new(&d.filename)) {
+                    let (line, col, _, _) = crate::diag::byte_to_line_col(&ext_src, d.start);
+                    loc_desc = format!("{}:{line}:{col}", d.filename);
+                }
+                let mut raw = d.raw.clone();
+                if let JsonValue::Object(map) = &mut raw {
+                    let mut rel = BTreeMap::new();
+                    rel.insert("filename".to_string(), JsonValue::Str(d.filename.clone()));
+                    rel.insert("start".to_string(), JsonValue::Number(d.start as f64));
+                    rel.insert("end".to_string(), JsonValue::Number(d.end as f64));
+                    map.entry("related".to_string())
+                        .or_insert_with(|| JsonValue::Object(rel));
+                }
+                RawDiagnostic {
+                    raw,
+                    code: d.code,
+                    filename: doc_str.to_string(),
+                    start: 0,
+                    end: 0,
+                    message: format!("{} (in {loc_desc})", d.message),
+                }
             })
             .collect()
     })
@@ -2742,16 +2810,107 @@ fn diagnose_doc_with_serve(
     diagnostic_items_with_serve(tc, doc, open_docs, extra_opts, serve)
 }
 
+fn format_related_information(doc: &OpenDoc, d: &RawDiagnostic) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    let push_local = |entries: &mut Vec<String>, start: usize, end: usize, label: &str| {
+        if start < end && end <= doc.text.len() {
+            let range = format_utf16_range(&doc.text, start, end);
+            entries.push(format!(
+                "{{\"location\":{{\"uri\":{},\"range\":{range}}},\"message\":{}}}",
+                json_escape(&doc.uri),
+                json_escape(label)
+            ));
+        }
+    };
+    if let (Some(origin), Some(end)) = (
+        d.raw.get("origin_start").and_then(JsonValue::as_u64),
+        d.raw.get("origin_end").and_then(JsonValue::as_u64),
+    ) {
+        let label = match d.raw.get("origin_kind").and_then(JsonValue::as_str) {
+            Some("moved") => "value moved here",
+            Some("borrowed") => "value borrowed here",
+            Some("parameter") => "parameter declared here",
+            Some("aliased") => "value aliased here",
+            Some(other) => other,
+            None => "related origin",
+        };
+        push_local(&mut entries, origin as usize, end as usize, label);
+    }
+    if let Some(location) = d.raw.get("related")
+        && let (Some(path), Some(start), Some(end)) = (
+            location.get("filename").and_then(JsonValue::as_str),
+            location.get("start").and_then(JsonValue::as_u64),
+            location.get("end").and_then(JsonValue::as_u64),
+        )
+    {
+        let start = start as usize;
+        let end = end as usize;
+        let (uri, src) = if path == d.filename || Path::new(path) == doc.path.as_path() {
+            (doc.uri.clone(), Some(doc.text.clone()))
+        } else {
+            (path_to_uri(Path::new(path)), fs::read_to_string(path).ok())
+        };
+        if let Some(text) = src {
+            let range = format_utf16_range(&text, start, end.max(start));
+            entries.push(format!(
+                "{{\"location\":{{\"uri\":{},\"range\":{range}}},\"message\":\"related location\"}}",
+                json_escape(&uri)
+            ));
+        }
+    }
+    if let Some(contexts) = d
+        .raw
+        .get("details")
+        .and_then(|details| details.get("contexts"))
+        .and_then(JsonValue::as_array)
+    {
+        let is_do_try = d.message.contains("`do try:`");
+        for ctx in contexts {
+            if let Some(span) = ctx.get("span")
+                && let (Some(start), Some(end)) = (
+                    span.get("start").and_then(JsonValue::as_u64),
+                    span.get("end").and_then(JsonValue::as_u64),
+                )
+            {
+                let kind = ctx.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+                let label = if is_do_try && kind == "argument" {
+                    "required by this `use` inside `do try:`"
+                } else {
+                    match kind {
+                        "callee" => "callee expression",
+                        "argument" => "argument expression",
+                        "left_operand" => "left operand",
+                        "right_operand" => "right operand",
+                        other if !other.is_empty() => other,
+                        _ => "related context",
+                    }
+                };
+                push_local(&mut entries, start as usize, end as usize, label);
+            }
+        }
+    }
+    if entries.is_empty() {
+        String::new()
+    } else {
+        format!(",\"relatedInformation\":[{}]", entries.join(","))
+    }
+}
+
 fn format_compiler_diagnostic_items(doc: &OpenDoc) -> Vec<String> {
     let mut out = Vec::new();
     for d in &doc.last_compiler_diags {
         let (eff_start, eff_end) = effective_diag_span(&doc.text, d);
         let range = format_utf16_range(&doc.text, eff_start, eff_end);
         let code_upper = d.code.to_ascii_uppercase();
+        let message = match crate::diag::diagnostic_hint(&d.raw, &doc.text) {
+            Some(hint) if !d.message.contains(&hint) => format!("{}\nfix: {hint}", d.message),
+            _ => d.message.clone(),
+        };
+        let related = format_related_information(doc, d);
         out.push(format!(
-            "{{\"range\":{range},\"severity\":1,\"code\":{},\"source\":\"squid\",\"message\":{}}}",
+            "{{\"range\":{range},\"severity\":1,\"code\":{},\"source\":\"squid\",\"message\":{}{related}}}",
             json_escape(&code_upper),
-            json_escape(&d.message)
+            json_escape(&message)
         ));
     }
     out
@@ -10775,5 +10934,257 @@ func scan_fn (n: U32): U32 =>
         if let Some(s) = serve.take() {
             s.close();
         }
+    }
+
+    #[test]
+    fn lsp_do_try_return_mismatch_reports_helpful_diagnostic_and_quickfix() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_do_try_diag_test.sq");
+        let uri = path_to_uri(&tmp_path);
+
+        // 1. Unwrapped return inside `do try:` with `Maybe`
+        let src1 = "\
+import * as string from \"std/string\"
+
+type Item is data = $Item (String, I32)
+
+func parse_item (line: String) => do try:
+  use n <- string.parse_i32 line
+  return $Item (line, n)
+";
+        let _ = fs::write(&tmp_path, src1);
+        let mut doc1 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src1.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags1 = diagnose_doc(&tc, &mut doc1, &[]);
+        assert!(
+            diags1.iter().any(|d| d.contains("\"severity\":1")
+                && d.contains("\"code\":\"TYPE_MISMATCH\"")
+                && d.contains("do try:")
+                && d.contains("$Just (...)")
+                && d.contains("\"relatedInformation\"")
+                && d.contains("required by this `use` inside `do try:`")),
+            "expected helpful do try: diagnostic with relatedInformation on return line, got: {diags1:?}"
+        );
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+        let actions1 = build_code_actions_json(
+            &tc, &doc1, &open, 6, 2, 6, 20, &[], &mut None, &mut index,
+        );
+        assert!(
+            actions1.contains("Wrap return value in `$Just`")
+                && actions1.contains("$Just ($Item (line, n))"),
+            "expected $Just wrap quick fix, got: {actions1}"
+        );
+
+        // 2. Result error mismatch at `use <-` inside `do try:`
+        let src2 = "\
+func bad (x: Result [U32, Bool]): Result [U64, U32] => do try:
+  use v <- x
+  return $Ok v.to_u64
+";
+        let _ = fs::write(&tmp_path, src2);
+        let mut doc2 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src2.to_string(),
+            version: 2,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags2 = diagnose_doc(&tc, &mut doc2, &[]);
+        assert!(
+            diags2.iter().any(|d| d.contains("\"severity\":1")
+                && d.contains("\"code\":\"TYPE_MISMATCH\"")
+                && d.contains("`do try:` propagates Result [_, Bool]")),
+            "expected do try: Result error mismatch diagnostic, got: {diags2:?}"
+        );
+
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_use_pattern_destructuring_diagnostics_and_hover() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_use_pat_test.sq");
+        let uri = path_to_uri(&tmp_path);
+
+        // 1. Valid `use (key, value) <- case ... of` in `do try:` has zero errors,
+        // resolves hover for destructured bindings, and hides `$collection.*` temps.
+        let src1 = "\
+import * as string from \"std/string\"
+
+func parse_pair (line: String): Maybe (String, I32) => do try:
+  use (key, value) <- case line of
+    $\"{k}={v}\" => do try:
+      use n <- string.parse_i32 v
+      return $Just (k, n)
+    _ => $Nothing
+  return $Just (key, value)
+";
+        let _ = fs::write(&tmp_path, src1);
+        let mut doc1 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src1.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags1 = diagnose_doc(&tc, &mut doc1, &[]);
+        assert!(
+            !diags1.iter().any(|d| d.contains("\"severity\":1")),
+            "expected no errors for valid `use (key, value) <- case ... of`, got: {diags1:?}"
+        );
+        let mut open = BTreeMap::new();
+        open.insert(doc1.uri.clone(), doc1.clone());
+        let mut index = WorkspaceIndex::new();
+        let mut serve = None;
+        let hover_key = build_hover_json(&tc, &doc1, &open, 3, 8, &[], &mut serve, &mut index);
+        assert!(
+            hover_key.contains("String"),
+            "expected hover on `key` to show String, got: {hover_key}"
+        );
+        let hover_val = build_hover_json(&tc, &doc1, &open, 3, 14, &[], &mut serve, &mut index);
+        assert!(
+            hover_val.contains("I32"),
+            "expected hover on `value` to show I32, got: {hover_val}"
+        );
+        let comp = build_completion_json(&tc, &doc1, &open, 8, 16, &[], &mut serve, &mut index);
+        assert!(
+            !comp.contains("$collection."),
+            "synthetic $collection temp must not leak into completions: {comp}"
+        );
+        if let Some(s) = serve.take() {
+            s.close();
+        }
+
+        // 2. Refutable pattern on LHS of `use <-` is rejected with NON_EXHAUSTIVE_MATCH
+        let src2 = "\
+func bad_refutable (x: Maybe (Maybe U32)): Maybe U32 => do try:
+  use $Just inner <- x
+  return $Just inner
+";
+        let _ = fs::write(&tmp_path, src2);
+        let mut doc2 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src2.to_string(),
+            version: 2,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags2 = diagnose_doc(&tc, &mut doc2, &[]);
+        assert!(
+            diags2
+                .iter()
+                .any(|d| d.contains("\"severity\":1") && d.contains("NON_EXHAUSTIVE_MATCH")),
+            "expected NON_EXHAUSTIVE_MATCH for refutable `use $Just inner <- x`, got: {diags2:?}"
+        );
+
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_shared_pattern_unwrapping_exhaustiveness_and_safety() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_shared_pat_test.sq");
+        let uri = path_to_uri(&tmp_path);
+
+        // 1. Missing constructor arm on `*Instruction` reports NON_EXHAUSTIVE_MATCH and suggests missing arms.
+        let src1 = "\
+type Inst is data =
+  | $At (String, I32)
+  | $From (String, I32)
+
+func read_x (inst: *Inst): I32 =>
+  case inst of
+    $At (_, x) => x
+";
+        let _ = fs::write(&tmp_path, src1);
+        let mut doc1 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src1.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags1 = diagnose_doc(&tc, &mut doc1, &[]);
+        assert!(
+            diags1
+                .iter()
+                .any(|d| d.contains("\"severity\":1") && d.contains("NON_EXHAUSTIVE_MATCH")),
+            "expected NON_EXHAUSTIVE_MATCH on incomplete *Inst match, got: {diags1:?}"
+        );
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+        let actions1 = build_code_actions_json(
+            &tc, &doc1, &open, 5, 2, 5, 14, &[], &mut None, &mut index,
+        );
+        assert!(
+            actions1.contains("$From"),
+            "expected missing-arm quick fix suggesting `$From`, got: {actions1}"
+        );
+
+        // 2. Destructuring `*World` (including nested inside an owned tuple) must NOT grant linear ownership.
+        let src2 = "\
+type World is data = $World { tick: U32, scores: #[U32] }
+
+func leak_nested (sw: *World): #[U32] =>
+  let (_, $World { scores }) = (1u32, sw)
+  return scores
+";
+        let _ = fs::write(&tmp_path, src2);
+        let mut doc2 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src2.to_string(),
+            version: 2,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags2 = diagnose_doc(&tc, &mut doc2, &[]);
+        assert!(
+            diags2
+                .iter()
+                .any(|d| d.contains("\"severity\":1") && d.contains("RESULT_NOT_OWNED")),
+            "expected RESULT_NOT_OWNED when returning field destructured from nested *World, got: {diags2:?}"
+        );
+
+        // 3. Destructuring a frozen `*World` element inside an in-place update loop is rejected.
+        let src3 = "\
+type World is data = $World { tick: U32, scores: #[U32] }
+
+func bad_in_place (own ws: #[*World]): #[*World] =>
+  for $World { tick } := in ws:
+    tick := self + 1
+  return ws
+";
+        let _ = fs::write(&tmp_path, src3);
+        let mut doc3 = OpenDoc {
+            uri: uri.clone(),
+            path: tmp_path.clone(),
+            text: src3.to_string(),
+            version: 3,
+            last_compiler_diags: Vec::new(),
+        };
+        let diags3 = diagnose_doc(&tc, &mut doc3, &[]);
+        assert!(
+            diags3
+                .iter()
+                .any(|d| d.contains("\"severity\":1") && d.contains("Cannot destructure a frozen `*T`")),
+            "expected error rejecting in-place destructuring of frozen *World element, got: {diags3:?}"
+        );
+
+        let _ = fs::remove_file(&tmp_path);
     }
 }

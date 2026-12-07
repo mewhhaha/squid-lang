@@ -1344,12 +1344,31 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
         if tokens[i].kind == TokKind::Symbol
             && tokens[i].text == ":="
             && i > 0
-            && tokens[i - 1].kind == TokKind::Ident
             && let Some(enc) = decls
                 .iter()
                 .find(|d| tokens[i].start >= d.decl_start && tokens[i].end <= d.decl_end)
         {
-            rebound_vars.insert((enc.decl_start, tokens[i - 1].text.clone()));
+            if tokens[i - 1].kind == TokKind::Ident {
+                rebound_vars.insert((enc.decl_start, tokens[i - 1].text.clone()));
+            } else if tokens[i - 1].kind == TokKind::Symbol && tokens[i - 1].text == ")" {
+                let mut k = i - 1;
+                while k > 0 {
+                    k -= 1;
+                    if tokens[k].kind == TokKind::Symbol && tokens[k].text == "(" {
+                        for tok in &tokens[k + 1..i - 1] {
+                            if tok.kind == TokKind::Ident && tok.text != "_" {
+                                rebound_vars.insert((enc.decl_start, tok.text.clone()));
+                            }
+                        }
+                        break;
+                    }
+                    if !(tokens[k].kind == TokKind::Ident
+                        || (tokens[k].kind == TokKind::Symbol && tokens[k].text == ","))
+                    {
+                        break;
+                    }
+                }
+            }
         }
     }
 

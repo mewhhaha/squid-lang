@@ -443,9 +443,14 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
 
         // --- Operators & Sigils ---
         ":=" => Some((
-            "target := expr   (uses `self` for prior value)",
-            "Pure shadowing evolution / in-place update. Evolves an existing local binding, array slot (`arr[i] := v`), or record field in place when uniquely owned.",
-            "Squid Spec §1, §3.5 — In-Place Evolution",
+            "target := expr  |  (a, b) := (x, y)",
+            "Pure shadowing evolution / in-place update. Evolves an existing local binding, tuple of locals simultaneously (`(a, b) := (b, a)`), array slot (`arr[i] := v`), or record field in place when uniquely owned. Arithmetic/bitwise updates also support compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`).",
+            "Squid Spec §1, §3.5, §9.2 — In-Place Evolution",
+        )),
+        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => Some((
+            "place <op>= expr  ≡  place := self <op> expr",
+            "Compound shadowing assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`). Evolves a local binding, field path, or uniquely owned array slot in place using its previous value (`self`).",
+            "Squid Spec §3.5, §9.2 — Compound Assignment",
         )),
         "=>" => Some((
             "params => body  |  pattern => arm",
@@ -458,9 +463,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §3.5, §5.1 — Functions",
         )),
         "<-" => Some((
-            "use x <- Effect.op arg  |  #[expr | x <- xs]",
-            "Binds the result of an effectful operation sequentially in a `use` statement, or introduces a generator in an array/packed/seq comprehension.",
-            "Squid Spec §3.5 — Punctuation",
+            "use x <- Effect.op arg  |  #[expr | x <- xs]  |  [expr | x <- xs]",
+            "Binds the result of an effectful operation sequentially in a `use` statement, or introduces a generator in an array/packed/seq or lazy bare `[...]` stream comprehension.",
+            "Squid Spec §3.5, §8.2 — Punctuation",
         )),
         "<~" => Some((
             "use x <~ expr  |  use <~ expr",
@@ -518,9 +523,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9 — Views",
         )),
         "@[" => Some((
-            "@[tag_expr]",
-            "Attaches a typed compile-time reflection tag to a record field or declaration, inspectable via `#fields`.",
-            "Squid Spec §3.5, §12 — Expression Tags",
+            "@[tag_expr]  |  @[inline]  |  @[cold]  |  @[noinline]",
+            "Attaches a typed compile-time reflection tag to a record field/declaration (inspectable via `#fields`), or a compiler attribute (`@[inline]`, `@[cold]`, `@[noinline]`, preserved through `squidc` and `wasm-opt`).",
+            "Squid Spec §3.5, §8.2, §12 — Expression Tags & Attributes",
         )),
         "$" => Some((
             "$Constructor [payload]",
@@ -564,7 +569,7 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
         )),
         "<<" | ">>" => Some((
             "Bitwise shift operator (precedence 55)",
-            "Bitwise left/right shift operator (precedence 55).",
+            "Bitwise left/right shift operator (precedence 55). Accepts either a same-width shift count or a `U32` shift count across every integer type.",
             "Squid Spec §8 — Operators",
         )),
         "&" => Some((
@@ -638,5 +643,14 @@ mod tests {
         assert!(desc.contains("DEPENDENT_LAZY_USE") && desc.contains("OP_BATCH"));
         let (use_sig, _, _) = lookup_spec_doc("use").expect("expected hover doc for `use`");
         assert!(use_sig.contains("<~"));
+    }
+
+    #[test]
+    fn compound_assignment_hover_docs_present() {
+        for op in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="] {
+            let (sig, desc, _) = lookup_spec_doc(op).expect("expected hover doc for compound op");
+            assert!(sig.contains("<op>="));
+            assert!(desc.contains("self"));
+        }
     }
 }

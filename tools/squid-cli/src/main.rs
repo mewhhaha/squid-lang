@@ -35,7 +35,7 @@ Squid — zero-GC, ownership-checked language compiling to WebAssembly + wtime
 
 Usage:
   squid run <ENTRY.sq|MODULE.wasm> [EXPORT] [ARG] [--aot [--opt=fast|peak]] [options]
-  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt | --wasi [--export NAME] [--wasi-buffered-stdin]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
+  squid build <ENTRY.sq> [OUTPUT.wasm] [--wasm-opt[=O2|O3|O4|Os|Oz|none]] [--wasi [--export NAME] [--wasi-buffered-stdin]] [--aot [--opt=fast|peak] [-o OUT]] [--test] [project options]
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
@@ -63,7 +63,8 @@ Project options:
   --transport-mb 1..1024    Wasm transport budget in MiB (default: 2)
   --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
   --wasi-buffered-stdin     Treat short WASI fd_read as EOF (avoids trailing EOF read on files/pipes)
-  --wasm-opt                Optimize guest Wasm for speed with Binaryen's wasm-opt -O2 (build)
+  --wasm-opt[=LEVEL]        Run Binaryen wasm-opt (O2, O3, O4, Os, Oz, none; default: O2 guest, O4 with --wasi)
+  --report-alloc            Print per-array allocation tier (scalar-packed, static-bss, stack, heap) to stderr (build)
   --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
   --tail-calls              Enable Wasm 3.0 return_call tail calls
@@ -396,6 +397,7 @@ pub(crate) fn is_compiler_flag_without_value(arg: &str) -> bool {
             | "--profile"
             | "--check-only"
             | "--require-index-proofs"
+            | "--report-alloc"
     )
 }
 
@@ -463,9 +465,14 @@ impl StagedWasm {
         Ok(wrapped)
     }
 
-    fn finish_optimized(&self, dest: &str, opts: &[String]) -> Result<(usize, usize), String> {
+    fn finish_optimized(
+        &self,
+        dest: &str,
+        opts: &[String],
+        level: wasi::WasmOptLevel,
+    ) -> Result<(usize, usize), String> {
         let raw = fs::read(&self.0).map_err(|e| format!("reading compiler output: {e}"))?;
-        let optimized = wasi::optimize_guest_wasm(&raw, opts)?;
+        let optimized = wasi::optimize_guest_wasm_with_level(&raw, opts, level)?;
         fs::write(dest, &optimized).map_err(|e| format!("writing {dest}: {e}"))?;
         Ok((raw.len(), optimized.len()))
     }
@@ -513,6 +520,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     let mut wasi = false;
     let mut wasi_buffered_stdin = false;
     let mut wasm_opt = false;
+    let mut wasm_opt_level: Option<wasi::WasmOptLevel> = None;
     let mut wasi_export: Option<String> = None;
     let mut aot = false;
     let mut aot_out: Option<String> = None;
@@ -531,8 +539,17 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         } else if command == "build" && arg == "--wasi-buffered-stdin" {
             wasi_buffered_stdin = true;
             i += 1;
-        } else if command == "build" && arg == "--wasm-opt" {
+        } else if command == "build" && (arg == "--wasm-opt" || arg.starts_with("--wasm-opt=")) {
             wasm_opt = true;
+            if let Some(raw) = arg.strip_prefix("--wasm-opt=") {
+                match wasi::WasmOptLevel::parse(raw) {
+                    Ok(level) => wasm_opt_level = Some(level),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return 2;
+                    }
+                }
+            }
             i += 1;
         } else if command == "build" && arg == "--export" {
             let Some(val) = args.get(i + 1) else {
@@ -656,10 +673,6 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         eprintln!("--wasi and --aot cannot be combined");
         return 2;
     }
-    if wasi && wasm_opt {
-        eprintln!("--wasm-opt is for guest Wasm builds. --wasi already runs its own size optimization.");
-        return 2;
-    }
     if wasi_export.is_some() && !wasi {
         eprintln!("--export requires --wasi");
         return 2;
@@ -771,9 +784,11 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
 
     if wasm_opt
+        && !wasi
         && let (Some(file), Some(dest)) = (&staged_file, &destination)
     {
-        match file.finish_optimized(dest, &options) {
+        let level = wasm_opt_level.unwrap_or(wasi::WasmOptLevel::O2);
+        match file.finish_optimized(dest, &options, level) {
             Ok((before, after)) if json => {
                 println!(r#"{{"success":true,"compiler":{},"bytes":{after},"wasm_opt":{{"status":"applied","before":{before},"after":{after}}}}}"#,
                     compiler_output_json(&res.stdout));
@@ -806,6 +821,11 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         if wasi && let Some(file) = staged_file {
             let wasi_opts = wasi::WasiOptions {
                 short_read_eof: wasi_buffered_stdin,
+                wasm_opt_level: if wasm_opt {
+                    wasm_opt_level.unwrap_or(wasi::WasmOptLevel::O4)
+                } else {
+                    wasi::WasmOptLevel::Default
+                },
             };
             let wrapped = match file.finish_wasi(dest, wasi_export.as_deref(), wasi_opts) {
                 Ok(wrapped) => wrapped,
@@ -828,6 +848,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             if json {
                 let status = match &wrapped.wasm_opt {
                     WasmOptStatus::Applied { before, after } => format!(r#"{{"status":"applied","before":{before},"after":{after}}}"#),
+                    WasmOptStatus::Skipped => r#"{"status":"skipped"}"#.into(),
                     WasmOptStatus::NotFound => r#"{"status":"not_found"}"#.into(),
                     WasmOptStatus::NotSmaller => r#"{"status":"not_smaller"}"#.into(),
                     WasmOptStatus::Failed(error) => format!(r#"{{"status":"failed","error":{}}}"#, json_escape(error)),

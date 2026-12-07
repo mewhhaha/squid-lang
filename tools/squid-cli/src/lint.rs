@@ -452,12 +452,22 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
             || bytes[i..].starts_with(b"..=")
             || bytes[i..].starts_with(b"..<")
             || bytes[i..].starts_with(b"<$>")
+            || bytes[i..].starts_with(b"<<=")
+            || bytes[i..].starts_with(b">>=")
         {
             3
         } else if i + 1 < n
             && matches!(
                 &bytes[i..i + 2],
                 b":="
+                    | b"+="
+                    | b"-="
+                    | b"*="
+                    | b"/="
+                    | b"%="
+                    | b"&="
+                    | b"|="
+                    | b"^="
                     | b"=>"
                     | b"->"
                     | b"<-"
@@ -1488,6 +1498,100 @@ fn extract_func_params(header: &[Tok]) -> Vec<(String, usize, usize)> {
     out
 }
 
+/// Extract parameter bindings from any `func ... =>` lambda expressions in a token slice.
+fn extract_lambda_param_bindings(toks: &[Tok]) -> Vec<String> {
+    let mut out = Vec::new();
+    let n = toks.len();
+    let mut i = 0usize;
+    while i < n {
+        if !(toks[i].kind == TokKind::Ident && toks[i].text == "func") {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        while i < n {
+            let t = &toks[i];
+            if t.kind == TokKind::Symbol {
+                match t.text.as_str() {
+                    "=>" | ":" | ")" | "]" | "}" => break,
+                    "->" => {
+                        i += 1;
+                        continue;
+                    }
+                    "(" => {
+                        let start = i + 1;
+                        let mut depth = 1usize;
+                        i += 1;
+                        while i < n && depth > 0 {
+                            if toks[i].kind == TokKind::Symbol {
+                                if toks[i].text == "(" {
+                                    depth += 1;
+                                } else if toks[i].text == ")" {
+                                    depth -= 1;
+                                }
+                            }
+                            i += 1;
+                        }
+                        let end = i.saturating_sub(1);
+                        if start < end {
+                            let slice = &toks[start..end];
+                            if let Some(colon) = find_top_level_token(slice, 0, TokKind::Symbol, ":")
+                            {
+                                for (name, _, _) in extract_pattern_bindings(&slice[..colon]) {
+                                    out.push(name);
+                                }
+                            } else {
+                                for (name, _, _) in extract_pattern_bindings(slice) {
+                                    out.push(name);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    "{" => {
+                        let start = i;
+                        let mut depth = 1usize;
+                        i += 1;
+                        while i < n && depth > 0 {
+                            if toks[i].kind == TokKind::Symbol {
+                                if toks[i].text == "{" {
+                                    depth += 1;
+                                } else if toks[i].text == "}" {
+                                    depth -= 1;
+                                }
+                            }
+                            i += 1;
+                        }
+                        for (name, _, _) in extract_pattern_bindings(&toks[start..i]) {
+                            out.push(name);
+                        }
+                        continue;
+                    }
+                    "$" => {
+                        i += 2;
+                        continue;
+                    }
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            if t.kind == TokKind::Ident && t.text == "where" {
+                break;
+            }
+            if t.kind == TokKind::Ident
+                && !is_keyword_or_builtin_ident(&t.text)
+                && t.text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            {
+                out.push(t.text.clone());
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Mark any pinned value-pattern references (`^name`) inside a pattern slice as read.
 fn mark_pinned_pattern_refs(toks: &[Tok], bindings: &mut [LocalBinding]) {
     let n = toks.len();
@@ -1591,21 +1695,42 @@ fn mark_references_in_slice(
     skip_rebind_lhs: bool,
 ) {
     let n = toks.len();
-    // If statement is `x := expr` or `x[i] := expr` or `x.f := expr`, determine
-    // whether `x` is a pure scalar rebind LHS (does NOT count as a read by itself)
-    // vs an indexed/field mutation (`x[i] := v` DOES use `x`!).
-    let mut skip_first_ident = false;
-    if skip_rebind_lhs
-        && n >= 2
-        && toks[0].kind == TokKind::Ident
-        && toks[1].kind == TokKind::Symbol
-        && toks[1].text == ":="
-    {
-        skip_first_ident = true;
+    // If statement is `x := expr` or `(x, y) := expr`, skip pure rebind target
+    // names on the LHS (they are writes, not reads). Indexed/field updates like
+    // `x[i] := v` or `x.f := v` still count as reads of `x`.
+    let mut skip_lhs_until: usize = 0;
+    if skip_rebind_lhs && n >= 2 {
+        if toks[0].kind == TokKind::Ident
+            && toks[1].kind == TokKind::Symbol
+            && toks[1].text == ":="
+        {
+            skip_lhs_until = 1;
+        } else if toks[0].kind == TokKind::Symbol && toks[0].text == "(" {
+            let mut j = 1usize;
+            let mut valid = true;
+            while j < n && !(toks[j].kind == TokKind::Symbol && toks[j].text == ")") {
+                if !(toks[j].kind == TokKind::Ident
+                    || (toks[j].kind == TokKind::Symbol && toks[j].text == ","))
+                {
+                    valid = false;
+                    break;
+                }
+                j += 1;
+            }
+            if valid
+                && j + 1 < n
+                && toks[j].kind == TokKind::Symbol
+                && toks[j].text == ")"
+                && toks[j + 1].kind == TokKind::Symbol
+                && toks[j + 1].text == ":="
+            {
+                skip_lhs_until = j + 1;
+            }
+        }
     }
 
     for (idx, tok) in toks.iter().enumerate() {
-        if skip_first_ident && idx == 0 {
+        if idx < skip_lhs_until {
             continue;
         }
         if tok.kind == TokKind::StringLit && tok.text.starts_with("$\"") {
@@ -1983,7 +2108,9 @@ fn find_rebind_in_slice(toks: &[Tok]) -> Option<(usize, usize)> {
                 ":" | "=>" if depth == 0 => {
                     stmt_start = idx + 1;
                 }
-                ":=" if depth == 0 => {
+                ":=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+                    if depth == 0 =>
+                {
                     if stmt_start >= idx || toks[stmt_start].kind != TokKind::Ident {
                         return None;
                     }
@@ -2049,9 +2176,8 @@ fn slice_reads_ident(toks: &[Tok], name: &str) -> bool {
             (0, None)
         }
     } else if n >= 2 && toks[0].kind == TokKind::Ident && toks[0].text == "use" {
-        if let Some(la) = toks
-            .iter()
-            .position(|t| t.kind == TokKind::Symbol && matches!(t.text.as_str(), "<-" | "<~"))
+        if let Some(la) = find_top_level_token(toks, 1, TokKind::Symbol, "<-")
+            .or_else(|| find_top_level_token(toks, 1, TokKind::Symbol, "<~"))
         {
             (la + 1, Some((1usize, la)))
         } else {
@@ -2145,9 +2271,8 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
         return Some((indent, names));
     }
     if first.kind == TokKind::Ident && first.text == "use" {
-        let la = line
-            .iter()
-            .position(|t| t.kind == TokKind::Symbol && matches!(t.text.as_str(), "<-" | "<~"))?;
+        let la = find_top_level_token(line, 1, TokKind::Symbol, "<-")
+            .or_else(|| find_top_level_token(line, 1, TokKind::Symbol, "<~"))?;
         let names = extract_pattern_bindings(&line[1..la])
             .into_iter()
             .map(|(n, _, _)| n)
@@ -5339,28 +5464,99 @@ fn lint_optimizations(
                 while loop_end < decl_lines.len() && decl_lines[loop_end][0].indent > indent {
                     let bl = decl_lines[loop_end];
                     if matches!(bl[0].text.as_str(), "let" | "use") && bl.len() >= 2 {
-                        for t in &bl[1..] {
-                            if t.kind == TokKind::Symbol
-                                && matches!(t.text.as_str(), "=" | "<-" | "<~" | ":")
-                            {
-                                break;
-                            }
-                            if t.kind == TokKind::Ident
-                                && t.text != "_"
-                                && !t.text.starts_with(|c: char| c.is_ascii_uppercase())
-                            {
-                                loop_vars.insert(t.text.clone());
+                        let sep = if bl[0].text == "let" {
+                            find_top_level_token(bl, 1, TokKind::Symbol, "=")
+                        } else {
+                            find_top_level_token(bl, 1, TokKind::Symbol, "<-")
+                                .or_else(|| find_top_level_token(bl, 1, TokKind::Symbol, "<~"))
+                        };
+                        if let Some(sep_idx) = sep {
+                            for (name, _, _) in extract_pattern_bindings(&bl[1..sep_idx]) {
+                                loop_vars.insert(name);
                             }
                         }
                     }
                     if bl.len() >= 2 && bl[0].kind == TokKind::Ident && bl[1].text == ":=" {
                         loop_vars.insert(bl[0].text.clone());
                     }
-                    // Also track `xs[i] := ...` mutations
+                    // Also track `xs[i] := ...` mutations and `(a, b) := ...` tuple rebindings
                     if bl[0].kind == TokKind::Ident
                         && bl.iter().any(|t| t.kind == TokKind::Symbol && t.text == ":=")
                     {
                         loop_vars.insert(bl[0].text.clone());
+                    } else if bl[0].kind == TokKind::Symbol
+                        && bl[0].text == "("
+                        && let Some(assign_idx) =
+                            find_top_level_token(bl, 0, TokKind::Symbol, ":=")
+                    {
+                        for (name, _, _) in extract_pattern_bindings(&bl[..assign_idx]) {
+                            loop_vars.insert(name);
+                        }
+                    }
+                    // `if let <pat> = ...` / `else if let <pat> = ...` binders
+                    if bl[0].kind == TokKind::Ident
+                        && matches!(bl[0].text.as_str(), "if" | "else")
+                        && let Some(let_idx) = if bl.len() > 2
+                            && bl[1].kind == TokKind::Ident
+                            && bl[1].text == "let"
+                        {
+                            Some(1usize)
+                        } else if bl[0].text == "else"
+                            && bl.len() > 3
+                            && bl[1].kind == TokKind::Ident
+                            && bl[1].text == "if"
+                            && bl[2].kind == TokKind::Ident
+                            && bl[2].text == "let"
+                        {
+                            Some(2usize)
+                        } else {
+                            None
+                        }
+                        && let Some(eq_idx) =
+                            find_top_level_token(bl, let_idx + 1, TokKind::Symbol, "=")
+                    {
+                        for (name, _, _) in extract_pattern_bindings(&bl[let_idx + 1..eq_idx]) {
+                            loop_vars.insert(name);
+                        }
+                    }
+                    // Lambda parameters anywhere on the line (`func xs => ...`, `func (a: T) -> b => ...`)
+                    for name in extract_lambda_param_bindings(bl) {
+                        loop_vars.insert(name);
+                    }
+                    // `case` arm pattern binders (`$Just xs => ...`, `$"{a},{b}" => ...`)
+                    if let Some(arrow_idx) = find_top_level_token(bl, 0, TokKind::Symbol, "=>") {
+                        let starts_stmt = bl[0].kind == TokKind::Ident
+                            && matches!(
+                                bl[0].text.as_str(),
+                                "func"
+                                    | "let"
+                                    | "use"
+                                    | "if"
+                                    | "else"
+                                    | "for"
+                                    | "while"
+                                    | "return"
+                            );
+                        let has_func_or_assign = bl[..arrow_idx].iter().any(|t| {
+                            (t.kind == TokKind::Ident && t.text == "func")
+                                || (t.kind == TokKind::Symbol && t.text == ":=")
+                        });
+                        if !starts_stmt && !has_func_or_assign {
+                            let pat_toks = &bl[..arrow_idx];
+                            for (name, _, _) in extract_pattern_bindings(pat_toks) {
+                                loop_vars.insert(name);
+                            }
+                            for t in pat_toks {
+                                if t.kind == TokKind::StringLit && t.text.starts_with("$\"") {
+                                    for (rs, re) in template_interp_ranges(&t.text) {
+                                        let sub = lex_source(&t.text[rs..re]);
+                                        for (name, _, _) in extract_pattern_bindings(&sub) {
+                                            loop_vars.insert(name);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     // Inner `for` binders
                     if bl[0].kind == TokKind::Ident
@@ -5560,6 +5756,9 @@ fn lint_optimizations(
                                 && bl[k + 1].text == "."
                                 && bl[k + 2].kind == TokKind::Ident
                                 && matches!(bl[k + 2].text.as_str(), "copy" | "clone")
+                                && !(k > 0
+                                    && bl[k - 1].kind == TokKind::Symbol
+                                    && bl[k - 1].text == ".")
                                 && !matches!(
                                     bl[k].text.as_str(),
                                     "Array" | "Packed" | "Seq" | "self"
@@ -7936,6 +8135,29 @@ func use_custom (tbl: custom_map.Map [U32, U32]) -> (xs: own #[U32]) -> (ref_xs:
             "module-qualified linear.copy must not emit LOOP_COPY_OVERHEAD: {mod_diags:?}"
         );
 
+        // 6b. LOOP_COPY_OVERHEAD ignores lambda params, case/if-let binders, and field accesses inside loops.
+        let loop_binders_src = "\
+import * as map from \"std/map\"
+
+func update_all (keys: #[String]) -> (items: #[{ vals: #[U32] }]): map.Map [String, #[U32]] =>
+  let tbl = map.with_capacity keys.length
+  for k in keys:
+    tbl := self.upsert k #[1u32] (func xs => xs.copy.push 1u32)
+    if let $Just cur = tbl.get k:
+      let _ = cur.copy
+    let _ = case tbl.get k of
+      $Just found => found.copy
+      $Nothing => #[]
+  for item in items:
+    let _ = item.vals.copy
+  return tbl
+";
+        let loop_binders_diags = lint_source(loop_binders_src);
+        assert!(
+            !loop_binders_diags.iter().any(|d| d.code == "LOOP_COPY_OVERHEAD"),
+            "lambda/case/if-let binders and field copies must not emit LOOP_COPY_OVERHEAD: {loop_binders_diags:?}"
+        );
+
         // 7. PREFER_PRELUDE: parenthesize negative unwrap_or default, use Maybe.is_none, sound clamp only.
         let prelude_src = "\
 func helpers (opt: Maybe F32) -> (raw: F32) -> (limit: F32) -> (t0: F32) -> (t1: F32): F32 =>
@@ -8238,6 +8460,61 @@ func noop_cases (own ts: #[U32]): U32 =>
             unused_upd.len(),
             2,
             "expected 2 UNUSED_IN_PLACE_UPDATE warnings, got: {noop_diags:?}"
+        );
+    }
+
+    #[test]
+    fn tuple_rebind_lhs_does_not_mask_unused_local() {
+        let src = "\
+func demo (x: U32): U32 =>
+  let a = 1u32
+  let b = 2u32
+  (a, b) := (x, 3u32)
+  return a
+";
+        let diags = lint_source(src);
+        assert!(
+            diags.iter().any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`b`")),
+            "expected UNUSED_LOCAL for `b` written only in tuple rebind LHS: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`a`")),
+            "unexpected UNUSED_LOCAL for read local `a`: {diags:?}"
+        );
+
+        let swap = "\
+func swap_demo (): U32 =>
+  let a = 1u32
+  let b = 2u32
+  (a, b) := (b, a)
+  return a + b
+";
+        let swap_diags = lint_source(swap);
+        assert!(
+            !swap_diags.iter().any(|d| d.code == "UNUSED_LOCAL"),
+            "unexpected UNUSED_LOCAL on tuple swap: {swap_diags:?}"
+        );
+    }
+
+    #[test]
+    fn use_pattern_destructuring_tracks_bindings() {
+        let src = "\
+func demo (opt: Maybe (U32, U32)): Maybe U32 => do try:
+  use (used_a, unused_b): (U32, U32) <- opt
+  return $Just used_a
+";
+        let diags = lint_source(src);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`unused_b`")),
+            "expected UNUSED_LOCAL for `unused_b`: {diags:?}"
+        );
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`used_a`")),
+            "unexpected UNUSED_LOCAL for `used_a`: {diags:?}"
         );
     }
 }

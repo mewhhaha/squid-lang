@@ -36,11 +36,49 @@ enum WasiInputKind {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WasmOptLevel {
+    /// Default optimization: `-Os --converge` (keeping only if smaller) for WASI,
+    /// `-O2` for guest Wasm when `--wasm-opt` is passed.
+    #[default]
+    Default,
+    /// Size optimization (`-Os --converge`), kept only if smaller for WASI.
+    Size,
+    /// Aggressive size optimization (`-Oz --converge`), kept only if smaller for WASI.
+    Oz,
+    /// Speed optimization (`-O2`), always kept even if slightly larger.
+    O2,
+    /// Speed optimization (`-O3`), always kept even if slightly larger.
+    O3,
+    /// Aggressive speed optimization (`-O4`), always kept even if slightly larger.
+    O4,
+    /// Skip `wasm-opt` completely.
+    None,
+}
+
+impl WasmOptLevel {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "os" | "s" | "size" => Ok(Self::Size),
+            "oz" | "z" => Ok(Self::Oz),
+            "o2" | "2" => Ok(Self::O2),
+            "o3" | "3" => Ok(Self::O3),
+            "o4" | "4" => Ok(Self::O4),
+            "none" | "o0" | "0" | "off" => Ok(Self::None),
+            other => Err(format!(
+                "invalid --wasm-opt level `{other}` (expected O2, O3, O4, Os, Oz, or none)"
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WasiOptions {
     /// Treat a short `fd_read` (`nread < requested`) as EOF instead of issuing a
     /// trailing zero-byte EOF read. Ideal for regular files and buffered pipes
     /// (such as Wasmtime's `MemoryInputPipe`), avoiding an extra WASI syscall.
     pub short_read_eof: bool,
+    /// Binaryen `wasm-opt` optimization tier (`Default` runs `-Os --converge`).
+    pub wasm_opt_level: WasmOptLevel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +105,7 @@ enum WasiOutputKind {
 #[derive(Debug, PartialEq, Eq)]
 pub enum WasmOptStatus {
     Applied { before: usize, after: usize },
+    Skipped,
     NotFound,
     NotSmaller,
     Failed(String),
@@ -209,6 +248,7 @@ fn wrap_module_as_wasi_inner(
 
     let sections = parse_sections(wasm)?;
     let single_shot_rodata_end = find_single_shot_rodata_end(&sections);
+    let orig_cold_funcs = parse_squid_cold_functions(&sections);
 
     let input_kind = match &target.parameter {
         ParamType::Value(ValueType::Scalar(ScalarType::Unit)) => WasiInputKind::Unit,
@@ -894,9 +934,23 @@ fn wrap_module_as_wasi_inner(
         .compile(&out)
         .map_err(|e| format!("generated WASI module failed Wasm validation: {e}"))?;
 
-    // Optional size optimization via `wasm-opt` when installed on PATH; keep the
-    // already-pruned pure-Rust module if `wasm-opt` is absent or does not improve size.
-    let wasm_opt = try_optimize_with_wasm_opt(optimizer, &mut out, &features, &engine);
+    let mut cold_funcs: Vec<u32> = orig_cold_funcs
+        .into_iter()
+        .filter_map(|orig_idx| func_remap.get(orig_idx as usize).and_then(|&v| v))
+        .collect();
+    cold_funcs.sort_unstable();
+    cold_funcs.dedup();
+
+    // Optional optimization via `wasm-opt` when installed on PATH; preserve `@[cold]`/`@[noinline]`
+    // functions from single-caller inlining via temporary Wasm name-section annotations.
+    let wasm_opt = try_optimize_with_wasm_opt(
+        optimizer,
+        &mut out,
+        &features,
+        &engine,
+        options.wasm_opt_level,
+        &cold_funcs,
+    );
     Ok(WasiWrapResult {
         wasm_opt,
         bytes: out,
@@ -909,7 +963,12 @@ fn try_optimize_with_wasm_opt(
     wasm: &mut Vec<u8>,
     features: &WasmFeaturesUsed,
     engine: &Engine,
+    level: WasmOptLevel,
+    cold_funcs: &[u32],
 ) -> WasmOptStatus {
+    if level == WasmOptLevel::None {
+        return WasmOptStatus::Skipped;
+    }
     cmd.args(WASM_OPT_BASE_FEATURES);
     if features.tail_calls {
         cmd.arg("--enable-tail-call");
@@ -917,22 +976,51 @@ fn try_optimize_with_wasm_opt(
     if features.relaxed_simd {
         cmd.arg("--enable-relaxed-simd");
     }
+    // Binaryen applies `--no-inline` relative to pass order, so it MUST precede `-O*`.
+    let named_input = if !cold_funcs.is_empty() {
+        cmd.arg("--no-inline=__squid_cold_*");
+        Some(append_cold_name_section(wasm, cold_funcs))
+    } else {
+        None
+    };
+    let require_smaller = match level {
+        WasmOptLevel::Default | WasmOptLevel::Size => {
+            cmd.args(["-Os", "--converge"]);
+            true
+        }
+        WasmOptLevel::Oz => {
+            cmd.args(["-Oz", "--converge"]);
+            true
+        }
+        WasmOptLevel::O2 => {
+            cmd.arg("-O2");
+            false
+        }
+        WasmOptLevel::O3 => {
+            cmd.arg("-O3");
+            false
+        }
+        WasmOptLevel::O4 => {
+            cmd.arg("-O4");
+            false
+        }
+        WasmOptLevel::None => unreachable!(),
+    };
     cmd.args([
-        "-Os",
-        "--converge",
         "--strip-debug",
         "--strip-producers",
         "--strip-target-features",
     ]);
 
-    let optimized = match run_wasm_opt(cmd, wasm, engine) {
+    let input_slice = named_input.as_deref().unwrap_or(wasm.as_slice());
+    let optimized = match run_wasm_opt(cmd, input_slice, engine) {
         Ok(bytes) => bytes,
         Err(WasmOptError::NotFound) => return WasmOptStatus::NotFound,
         Err(WasmOptError::Failed(reason)) => return WasmOptStatus::Failed(reason),
     };
     let before = wasm.len();
     let after = optimized.len();
-    if after >= before {
+    if require_smaller && after >= before {
         return WasmOptStatus::NotSmaller;
     }
     *wasm = optimized;
@@ -950,8 +1038,24 @@ const WASM_OPT_BASE_FEATURES: &[&str] = &[
 ];
 
 pub fn optimize_guest_wasm(wasm: &[u8], compiler_options: &[String]) -> Result<Vec<u8>, String> {
+    optimize_guest_wasm_with_level(wasm, compiler_options, WasmOptLevel::Default)
+}
+
+pub fn optimize_guest_wasm_with_level(
+    wasm: &[u8],
+    compiler_options: &[String],
+    level: WasmOptLevel,
+) -> Result<Vec<u8>, String> {
+    if level == WasmOptLevel::None {
+        return Ok(wasm.to_vec());
+    }
+    let sections = parse_sections(wasm)?;
+    let cold_funcs = parse_squid_cold_functions(&sections);
+    let had_name_section = sections.iter().any(|sec| {
+        sec.id == SEC_CUSTOM && ByteReader::new(sec.payload).name().ok().as_deref() == Some("name")
+    });
     let mut cmd = Command::new("wasm-opt");
-    cmd.args(WASM_OPT_BASE_FEATURES).arg("-O2");
+    cmd.args(WASM_OPT_BASE_FEATURES);
     for option in compiler_options {
         match option.as_str() {
             "--tail-calls" => {
@@ -969,13 +1073,97 @@ pub fn optimize_guest_wasm(wasm: &[u8], compiler_options: &[String]) -> Result<V
             _ => {}
         }
     }
+    let named_input = if !cold_funcs.is_empty() && !had_name_section {
+        cmd.arg("--no-inline=__squid_cold_*");
+        Some(append_cold_name_section(wasm, &cold_funcs))
+    } else {
+        None
+    };
+    match level {
+        WasmOptLevel::Default | WasmOptLevel::O2 => {
+            cmd.arg("-O2");
+        }
+        WasmOptLevel::O3 => {
+            cmd.arg("-O3");
+        }
+        WasmOptLevel::O4 => {
+            cmd.arg("-O4");
+        }
+        WasmOptLevel::Size => {
+            cmd.args(["-Os", "--converge"]);
+        }
+        WasmOptLevel::Oz => {
+            cmd.args(["-Oz", "--converge"]);
+        }
+        WasmOptLevel::None => unreachable!(),
+    }
     let engine = Engine::new(Config::default()).map_err(|e| e.to_string())?;
-    let optimized = run_wasm_opt(cmd, wasm, &engine).map_err(|error| match error {
+    let input_slice = named_input.as_deref().unwrap_or(wasm);
+    let mut optimized = run_wasm_opt(cmd, input_slice, &engine).map_err(|error| match error {
         WasmOptError::NotFound => "wasm-opt not found on PATH".into(),
         WasmOptError::Failed(reason) => reason,
     })?;
+    if named_input.is_some() {
+        optimized = strip_name_sections(&optimized)?;
+    }
     validate_guest_optimization(wasm, &optimized)?;
     Ok(optimized)
+}
+
+fn parse_squid_cold_functions(sections: &[Section<'_>]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for sec in sections {
+        if sec.id != SEC_CUSTOM {
+            continue;
+        }
+        let mut r = ByteReader::new(sec.payload);
+        if r.name().ok().as_deref() != Some("squid:cold") {
+            continue;
+        }
+        if r.byte().ok() != Some(1) {
+            continue;
+        }
+        let Ok(count) = r.u32_leb() else { continue };
+        for _ in 0..count {
+            let Ok(idx) = r.u32_leb() else { break };
+            out.push(idx);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn append_cold_name_section(wasm: &[u8], cold_funcs: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(wasm.len() + cold_funcs.len() * 24 + 32);
+    out.extend_from_slice(wasm);
+    let mut sub_body = Vec::new();
+    encode_u32_leb(&mut sub_body, cold_funcs.len() as u32);
+    for &idx in cold_funcs {
+        encode_u32_leb(&mut sub_body, idx);
+        encode_name(&mut sub_body, &format!("__squid_cold_{idx}"));
+    }
+    let mut payload = Vec::new();
+    encode_name(&mut payload, "name");
+    payload.push(1); // subsection 1: function names
+    encode_u32_leb(&mut payload, sub_body.len() as u32);
+    payload.extend_from_slice(&sub_body);
+    write_section(&mut out, SEC_CUSTOM, &payload);
+    out
+}
+
+fn strip_name_sections(wasm: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(wasm.len());
+    out.extend_from_slice(&WASM_MAGIC);
+    for sec in parse_sections(wasm)? {
+        if sec.id == SEC_CUSTOM
+            && ByteReader::new(sec.payload).name().ok().as_deref() == Some("name")
+        {
+            continue;
+        }
+        write_section(&mut out, sec.id, sec.payload);
+    }
+    Ok(out)
 }
 
 fn validate_guest_optimization(original: &[u8], optimized: &[u8]) -> Result<(), String> {
@@ -4321,8 +4509,14 @@ mod tests {
         write_section(&mut original, SEC_CUSTOM, &[1, b'x']);
         let run = |cmd| {
             let mut bytes = original.clone();
-            let status =
-                try_optimize_with_wasm_opt(cmd, &mut bytes, &WasmFeaturesUsed::default(), &engine);
+            let status = try_optimize_with_wasm_opt(
+                cmd,
+                &mut bytes,
+                &WasmFeaturesUsed::default(),
+                &engine,
+                WasmOptLevel::Default,
+                &[],
+            );
             (status, bytes)
         };
         let shell = |script: &str| {
@@ -4727,6 +4921,7 @@ mod tests {
             Command::new("squid-test-absent-wasm-opt"),
             WasiOptions {
                 short_read_eof: true,
+                ..WasiOptions::default()
             },
         )
         .unwrap();
@@ -4893,11 +5088,94 @@ mod tests {
             Command::new("squid-test-absent-wasm-opt"),
             WasiOptions {
                 short_read_eof: true,
+                ..WasiOptions::default()
             },
         )
         .unwrap();
         let (out, calls) = run_wasi_module_counting_reads(&fast_wrapped.bytes, &data, usize::MAX);
         assert_eq!(out, format!("{expected}\n").as_bytes());
         assert_eq!(calls, 4, "7988 B in 2016 B chunks should take exactly 4 fd_read calls");
+    }
+
+    #[test]
+    fn cold_metadata_prevents_wasm_opt_single_caller_inlining_and_opt_levels_work() {
+        // Synthetic single-shot module:
+        // - func 0 (cold): () -> i32 { i32.const 42 }
+        // - func 1 (export "solve"): () -> i32 { call 0 }
+        let mut raw_wasi = WASM_MAGIC.to_vec();
+        let mut types_w = Vec::new();
+        encode_u32_leb(&mut types_w, 1);
+        types_w.extend_from_slice(&[0x60, 1, VAL_I32, 1, VAL_I32]);
+        write_section(&mut raw_wasi, SEC_TYPE, &types_w);
+        write_section(&mut raw_wasi, SEC_FUNCTION, &[2, 0, 0]);
+        write_section(&mut raw_wasi, SEC_MEMORY, &[1, 0, 1]);
+        write_section(&mut raw_wasi, SEC_EXPORT, &encode_exports(&[ExportEntry {
+            name: "solve".to_string(),
+            kind: 0x00,
+            index: 1,
+        }]));
+        let mut wf0 = vec![0];
+        emit_local_get(&mut wf0, 0);
+        emit_i32_const(&mut wf0, 42);
+        wf0.push(0x6A);
+        wf0.push(0x0B);
+        let mut wf1 = vec![0];
+        emit_local_get(&mut wf1, 0);
+        emit_call(&mut wf1, 0);
+        wf1.push(0x0B);
+        let mut wcode = Vec::new();
+        encode_u32_leb(&mut wcode, 2);
+        for body in [&wf0, &wf1] {
+            encode_u32_leb(&mut wcode, body.len() as u32);
+            wcode.extend_from_slice(body);
+        }
+        write_section(&mut raw_wasi, SEC_CODE, &wcode);
+        let mut abi = Vec::new();
+        encode_name(&mut abi, "squid:abi");
+        abi.extend_from_slice(&[8, 1, 5, b's', b'o', b'l', b'v', b'e', 0, 1, 0]);
+        write_section(&mut raw_wasi, SEC_CUSTOM, &abi);
+        let mut cold = Vec::new();
+        encode_name(&mut cold, "squid:cold");
+        cold.extend_from_slice(&[1, 1, 0]); // version 1, count 1, func 0
+        write_section(&mut raw_wasi, SEC_CUSTOM, &cold);
+
+        // 1. WasmOptLevel::None skips wasm-opt.
+        let skipped = wrap_module_as_wasi_with_options(
+            &raw_wasi,
+            None,
+            WasiOptions {
+                wasm_opt_level: WasmOptLevel::None,
+                ..WasiOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(skipped.wasm_opt, WasmOptStatus::Skipped);
+
+        // 2. When wasm-opt is installed, O4 preserves the cold function out-of-line
+        //    and applies optimization even when the output is not smaller.
+        let opt = wrap_module_as_wasi_with_options(
+            &raw_wasi,
+            None,
+            WasiOptions {
+                wasm_opt_level: WasmOptLevel::O4,
+                ..WasiOptions::default()
+            },
+        )
+        .unwrap();
+        if let WasmOptStatus::Applied { .. } = opt.wasm_opt {
+            let secs = parse_sections(&opt.bytes).unwrap();
+            let func_sec = secs.iter().find(|s| s.id == SEC_FUNCTION).unwrap();
+            let defined_funcs = parse_u32_vec(func_sec.payload).unwrap();
+            assert!(
+                defined_funcs.len() >= 2,
+                "cold helper must remain out-of-line under wasm-opt -O4 (got {} defined funcs)",
+                defined_funcs.len()
+            );
+            assert!(
+                !secs.iter().any(|s| s.id == SEC_CUSTOM),
+                "WASI output must not retain temporary name section"
+            );
+            assert_eq!(run_wasi_module(&opt.bytes, &[]), b"42\n");
+        }
     }
 }

@@ -1155,6 +1155,35 @@ pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<Diagnostic
             let at = begin + prefix.len() + 1 + suffix.len() - suffix.trim_start().len();
             edit("Mark the parameter as `own`", at, at, "own ")
         }
+        "TYPE_MISMATCH" if snippet.starts_with("return ") => {
+            let msg = record.get("message")?.as_str()?;
+            let ctor = if msg.contains("wrap the value in `$Just (...)`") {
+                "$Just"
+            } else if msg.contains("wrap the value in `$Ok (...)`") {
+                "$Ok"
+            } else {
+                return None;
+            };
+            let rest = snippet.strip_prefix("return ")?;
+            let leading_ws = rest.len() - rest.trim_start().len();
+            let expr = rest.trim();
+            if expr.is_empty() || expr.contains('\n') {
+                return None;
+            }
+            let expr_start = start + "return ".len() + leading_ws;
+            let expr_end = expr_start + expr.len();
+            let wrapped = if expr.chars().all(|c| identifier_char(c) || c == '.') {
+                format!("{ctor} {expr}")
+            } else {
+                format!("{ctor} ({expr})")
+            };
+            edit(
+                &format!("Wrap return value in `{ctor}`"),
+                expr_start,
+                expr_end,
+                &wrapped,
+            )
+        }
         "RESULT_NOT_OWNED" if !snippet.is_empty() && !snippet.ends_with(".copy") => {
             if snippet.chars().any(char::is_whitespace) {
                 edit("Return a copy", start, end, &format!("({snippet}).copy"))
@@ -1383,6 +1412,14 @@ pub fn humanize_token(token: &str) -> String {
             .filter(|word| !word.is_empty())
             .map_or_else(|| other.into(), |word| format!("'{word}'")),
     }
+}
+
+pub fn diagnostic_hint(record: &JsonValue, source: &str) -> Option<String> {
+    let raw_code = record.get("code")?.as_str()?;
+    let code = canonical_code(raw_code);
+    let start = diagnostic_offset(record, "start")?;
+    let end = diagnostic_offset(record, "end")?;
+    diagnostic_advice(&code, record, Some(source), start, end)
 }
 
 fn diagnostic_advice(
