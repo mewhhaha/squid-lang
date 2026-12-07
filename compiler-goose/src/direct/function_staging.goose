@@ -8,6 +8,11 @@ import support.pooled_buffer;
 reusable[] var part_runs:StagePart[>..]=[];
 reusable[] var aggregate_runs:StageAggregate[>..]=[];
 reusable[] var binding_runs:StageBinding[>..]=[];
+var stage_global_keys: u64[256] = [0; 256];
+var stage_global_bits: u32[256] = [0; 256];
+var stage_global_ty: u32[256] = [0; 256];
+var stage_global_high: u32[256] = [0; 256];
+var stage_global_len: i64 = 0;
 import check.typed_staging;
 import support.native;
 
@@ -101,6 +106,7 @@ recursive fn hashStageValue(g: Generator&, s: const Stage&, v: StageValue, depth
 }
 
 fn releaseStage(s: Stage&) {
+    stage_global_len = 0;
     squid_support_pooled_buffer::deinit(s.functions, stage_function_runs);
     squid_support_pooled_buffer::deinit(s.parts, part_runs);
     squid_support_pooled_buffer::deinit(s.aggregates, aggregate_runs);
@@ -355,6 +361,7 @@ fn comptimeFieldDefault(g: Generator&, cf: ComptimeFrame, owner: const Module&) 
 }
 
 recursive fn evalComptimeMetaStage(g: Generator&, f: const Fn&, s: Stage&, m: const Module&, id: u32, frame: i64, depth: i64) -> StageValue {
+    if depth == 0 { stage_global_len = 0; }
     let n = m.node(id);
     if n.c == 0 { return stopStage(s, "comptime field projection cannot be evaluated at compile time"); }
     let fidx = findComptimeFrame(f, n.a);
@@ -1104,6 +1111,7 @@ fn compareTypes(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool,
 }
 
 recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Module&, id: u32, frame: i64, depth: i64) -> StageValue {
+    if depth == 0 { stage_global_len = 0; }
     if s.failure.len != 0 || id == 0 { return StageValue {}; }
     if s.remaining == 0 || depth >= 256 { return stopStage(s, "#run exceeded its evaluation budget"); }
     s.remaining--;
@@ -1188,9 +1196,22 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
                 root = body.root;
             }
             if root == 0 { return stopStage(s, "#run has no compile-time initializer"); }
+            let gkey: u64 = ((target.unit as u64) << 32) | (target.binding as u64);
+            for gi in 0..stage_global_len {
+                if stage_global_keys[gi] == gkey {
+                    return StageValue { stage_global_bits[gi], stage_global_ty[gi], 0, stage_global_high[gi] };
+                }
+            }
             let base = s.bindings.items.len;
             let value = evaluateStage(g, f, s, owner, root, base, depth + 1);
             squid_support_pooled_buffer::resize(s.bindings, base);
+            if s.failure.len == 0 && value.returning_to == 0 && stage_global_len < 256 {
+                stage_global_keys[stage_global_len] = gkey;
+                stage_global_bits[stage_global_len] = value.bits;
+                stage_global_ty[stage_global_len] = value.ty;
+                stage_global_high[stage_global_len] = value.high;
+                stage_global_len += 1;
+            }
             return value;
         },
         closure => {

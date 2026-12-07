@@ -11393,13 +11393,118 @@ fn finishDeferredLiterals(self_:Engine&)->squid_error::Error {
   if needs {regen.push(bi as u32);}
  }
  if regen.len!=0 {
-  for member in regen {
-   let principal,perr=self_.scheme(self_.bindings[member].ty,[],regen,true,member,self_.bindings[member].declaration);
+  if regen.len==1 {
+   let member=regen[0];
+   let principal,perr=self_.scheme(self_.bindings[member].ty,[],regen[..],true,member,self_.bindings[member].declaration);
    if perr!=squid_error::Error.none {return perr;}
    let summary,serr=self_.summarize(principal);
    if serr!=squid_error::Error.none {return serr;}
    self_.bindings[member].scheme=principal;
    self_.bindings[member].summary=summary;
+  }else {
+   // Build per-member reachable-callee groups within `regen` so unrelated
+   // deferred globals (e.g. two callers of the same helper) do not leak
+   // pending obligations into each other's schemes, and stage suspensions
+   // until every member in `regen` has been re-generalized.
+   var decl_starts:u32[>..<]=[];
+   var decl_ends:u32[>..<]=[];
+   var decl_bindings:u32[>..<]=[];
+   for bi in 1..self_.bindings.len {
+    let b=self_.bindings[bi];
+    if b.kind!=squid_reuse_principal_interface::Kind.global || b.declaration==0 {continue;}
+    let sp=self_.tree.span(b.declaration);
+    if sp.end<=sp.start {continue;}
+    decl_starts.push(sp.start);
+    decl_ends.push(sp.end);
+    decl_bindings.push(bi as u32);
+   }
+   for i in 1..decl_starts.len {
+    let ks=decl_starts[i];let ke=decl_ends[i];let kb=decl_bindings[i];
+    var j=i;
+    while j>0 && (decl_starts[j-1]>ks || (decl_starts[j-1]==ks && decl_ends[j-1]<ke)) {
+     decl_starts[j]=decl_starts[j-1];decl_ends[j]=decl_ends[j-1];decl_bindings[j]=decl_bindings[j-1];
+     j-=1;
+    }
+    decl_starts[j]=ks;decl_ends[j]=ke;decl_bindings[j]=kb;
+   }
+   var edge_from:u32[>..<]=[];
+   var edge_to:u32[>..<]=[];
+   var seen_edges:dictionary<u64,bool> = dictionary<u64,bool>{};
+   if decl_starts.len!=0 {
+    for nid in 1..self_.resolved.len {
+     let target=self_.resolved[nid];
+     if target==0 || (target as i64)>=self_.bindings.len {continue;}
+     let tb=self_.bindings[target];
+     if tb.kind!=squid_reuse_principal_interface::Kind.global || tb.declaration==0 {continue;}
+     let nspan=self_.tree.span(nid as u32);
+     var lo:i64=0;var hi=decl_starts.len;
+     while lo<hi {
+      let mid=lo+((hi-lo)>>1);
+      if decl_starts[mid]<=nspan.start {lo=mid+1;}else {hi=mid;}
+     }
+     var idx=lo-1;
+     var owner:u32=0;
+     var best_len:u32=0xffffffff;
+     while idx>=0 {
+      if decl_ends[idx]>=nspan.end {
+       let dlen=decl_ends[idx]-decl_starts[idx];
+       if dlen<best_len {best_len=dlen;owner=decl_bindings[idx];}
+       if decl_starts[idx]==nspan.start {break;}
+      }
+      if idx>0 && decl_ends[idx]<nspan.start && best_len!=0xffffffff {break;}
+      idx-=1;
+     }
+     if owner!=0 && owner!=target {
+      let key=((owner as u64)<<32) | (target as u64);
+      if !seen_edges.contains(key) {
+       seen_edges.insert(key,true);
+       edge_from.push(owner);
+       edge_to.push(target);
+      }
+     }
+    }
+   }
+   for pending in self_.pending {
+    if pending.solved || pending.covered || pending.value.kind!=squid_check_types::ObligationKind.callee_use {continue;}
+    let owner=pending.owner;
+    let target=pending.value.identity.decl;
+    if owner==0 || target==0 || owner==target || (target as i64)>=self_.bindings.len {continue;}
+    if self_.bindings[target].kind!=squid_reuse_principal_interface::Kind.global || self_.bindings[target].declaration==0 {continue;}
+    let key=((owner as u64)<<32) | (target as u64);
+    if !seen_edges.contains(key) {
+     seen_edges.insert(key,true);
+     edge_from.push(owner);
+     edge_to.push(target);
+    }
+   }
+   var stage_suspensions=Suspensions{..};
+   var queue:u32[>..<]=[];
+   var member_group:u32[>..<]=[];
+   for member in regen {
+    queue.clear();
+    queue.push(member);
+    var qi:i64=0;
+    while qi<queue.len {
+     let cur=queue[qi];qi+=1;
+     for ei in 0..edge_from.len {
+      if edge_from[ei]==cur && !inList(queue[..],edge_to[ei]) {
+       queue.push(edge_to[ei]);
+      }
+     }
+    }
+    member_group.clear();
+    for b in queue {
+     if inList(regen[..],b) {member_group.push(b);}
+    }
+    let principal,perr=self_.schemeInto(self_.bindings[member].ty,[],member_group[..],true,member,self_.bindings[member].declaration,self_.obligations,stage_suspensions);
+    if perr!=squid_error::Error.none {stage_suspensions.deinit(suspension_runs);return perr;}
+    let summary,serr=self_.summarize(principal);
+    if serr!=squid_error::Error.none {stage_suspensions.deinit(suspension_runs);return serr;}
+    self_.bindings[member].scheme=principal;
+    self_.bindings[member].summary=summary;
+   }
+   for pending in stage_suspensions.items {self_.pending[pending].suspended=true;}
+   stage_suspensions.deinit(suspension_runs);
   }
  }
  return squid_error::Error.none;

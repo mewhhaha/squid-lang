@@ -2677,7 +2677,7 @@ recursive fn emitPeelLeafCall(g: Generator&, f: Fn&, direct: Vals, id: u32) -> V
         let src_arg = g.s.vals[direct.start + (spec.drop_param as i64)];
         if spec.drop_ret_pos == -1 {
             propagateArrayFacts(g, f, src_arg, ret_val);
-        } else if spec.drop_ret_pos >= 0 && tagOf(g, ret_val.ty) == squid_direct_types::Tag.tuple {
+        } else if spec.drop_ret_pos >= 0 && tagOf(g, ret_val.ty) == squid_direct_types::Tag.tuple && spec.drop_word_start + 2 <= ret_val.len {
             let elem_val = Val { src_arg.ty, ret_val.start + spec.drop_word_start, 2 };
             propagateArrayFacts(g, f, src_arg, elem_val);
         }

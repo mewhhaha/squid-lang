@@ -4524,12 +4524,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         return neverVal(), true, squid_direct_types::Error.none;
     }
     let ret_val = g.s.slots[slot].value;
-    if tagOf(g, ret_val.ty) == squid_direct_types::Tag.array {
+    if tagOf(g, ret_val.ty) == squid_direct_types::Tag.array && ret_val.len >= 2 {
         let tm .= g.units[target.unit - 1];
         var matched_param = false;
         for at in 0..param_count {
             let aval = g.s.vals[direct.start + at];
-            if tagOf(g, aval.ty) != squid_direct_types::Tag.array { continue; }
+            if tagOf(g, aval.ty) != squid_direct_types::Tag.array || aval.len < 2 { continue; }
             if calleeReturnsParamHandle(g, tm, body_root, param_bindings[at], 0) {
                 propagateArrayFacts(g, f, aval, ret_val);
                 if aval.ty == ret_val.ty {
@@ -4553,31 +4553,35 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             }
         }
     } else if tagOf(g, ret_val.ty) == squid_direct_types::Tag.tuple {
-        let tn = g.types.node(ret_val.ty);
-        let tm .= g.units[target.unit - 1];
-        var woff: u32 = 0;
-        for ei in 0..(tn.b as i64) {
-            let ety = g.types.words[tn.a + ei];
-            let elen, lerr = layoutLen(g, f, ety, id);
-            if lerr != squid_direct_types::Error.none { break; }
-            if tagOf(g, ety) == squid_direct_types::Tag.array && elen == 2 {
-                let elem_val = Val { ety, ret_val.start + woff, 2 };
-                for at in 0..param_count {
-                    let aval = g.s.vals[direct.start + at];
-                    if tagOf(g, aval.ty) != squid_direct_types::Tag.array { continue; }
-                    if calleeReturnsParamAt(g, tm, body_root, param_bindings[at], ei, 0) {
-                        propagateArrayFacts(g, f, aval, elem_val);
-                        break;
+        let rboxed, rb_err = g.types.boxed(ret_val.ty);
+        if rb_err == squid_direct_types::Error.none && !rboxed {
+            let tn = g.types.node(ret_val.ty);
+            let tm .= g.units[target.unit - 1];
+            var woff: u32 = 0;
+            for ei in 0..(tn.b as i64) {
+                let ety = g.types.words[tn.a + ei];
+                let elen, lerr = layoutLen(g, f, ety, id);
+                if lerr != squid_direct_types::Error.none { break; }
+                if tagOf(g, ety) == squid_direct_types::Tag.array && elen == 2 && woff + 2 <= ret_val.len {
+                    let elem_val = Val { ety, ret_val.start + woff, 2 };
+                    for at in 0..param_count {
+                        let aval = g.s.vals[direct.start + at];
+                        if tagOf(g, aval.ty) != squid_direct_types::Tag.array || aval.len < 2 { continue; }
+                        if calleeReturnsParamAt(g, tm, body_root, param_bindings[at], ei, 0) {
+                            propagateArrayFacts(g, f, aval, elem_val);
+                            break;
+                        }
                     }
                 }
+                woff += elen;
             }
-            woff += elen;
         }
     }
     return ret_val, true, squid_direct_types::Error.none;
 }
 
 fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
+    if src.len < 2 || dst.len < 2 { return; }
     if knownMutable(g, f, src) { recordMutable(g, f, dst); }
     let s0 = w(g, src, 0);
     let s1 = w(g, src, 1);
