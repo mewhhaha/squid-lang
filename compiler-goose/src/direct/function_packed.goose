@@ -2205,25 +2205,30 @@ fn soaProjectFieldPos(
     let proj = m.projection(proj_id);
     let variants = m.projectionVariants(proj_id);
     var name_sym = proj.field;
+    var sp = squid_support::none<const u8[:]>();
     if variants.len != 0 {
         if !is_nominal || variants.len != 1 || proj.nominal.decl == 0 { return -1; }
         var found = false;
-        for nom, ni in m.nominals {
+        let om_unit = if proj.nominal.unit != 0 && g.hasUnit(proj.nominal.unit) { proj.nominal.unit } else { m.unit };
+        let om .= g.units[om_unit - 1];
+        for nom, ni in om.nominals {
             if !sameNominal(nom.identity, proj.nominal) { continue; }
-            for ci in m.nominalConstructors(ni as u32) {
-                let ctor = m.constructors[ci];
+            for ci in om.nominalConstructors(ni as u32) {
+                let ctor = om.constructors[ci];
                 if ctor.tag != variants[0].tag { continue; }
-                let payload = m.types.node(ctor.payload);
+                let payload = om.types.node(ctor.payload);
                 if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return -1; }
-                name_sym = m.types.recordField(payload, variants[0].field).name;
+                name_sym = om.types.recordField(payload, variants[0].field).name;
                 found = true;
                 break;
             }
             break;
         }
         if !found { return -1; }
+        sp = om.fieldSpelling(name_sym);
+    } else {
+        sp = m.fieldSpelling(name_sym);
     }
-    let sp = m.fieldSpelling(name_sym);
     if !sp.present { return -1; }
     let fname = g.types.fieldName(sp.value);
     let pos = g.types.findField(inner_ty, fname);

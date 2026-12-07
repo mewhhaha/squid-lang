@@ -128,7 +128,7 @@ fn decodePersistentProducer(destination:PersistentProducer&,unit:u32,packet:cons
     if error!=squid_error::Error.none {return error;}
     var reader=squid_project_packet::Reader{packet,owner};
     var selected=PersistentProducer{owner:owner, ..};
-    squid_project_packet::get(reader,selected.interface);
+    squid_project_packet::getPersistentInterface(reader,selected.interface);
     var exports:Export[:]=default<Export[:]>();
     squid_project_packet::get(reader,exports);
     selected.exports=exports;
@@ -260,7 +260,7 @@ fn encodePersistentInterface(prelude:u32,tree:const squid_parse_ast::Tree&,modul
     var frozen,error=squid_reuse_dependency_snapshot::freezePersistent(tree,module.checked,summaries);
     if error!=squid_error::Error.none {return error;}
     var writer=squid_project_packet::Writer{packet};
-    squid_project_packet::put(writer,frozen.value);
+    squid_project_packet::putPersistentInterface(writer,frozen.value);
     squid_project_packet::put(writer,module.exports);
     squid_project_packet::count(writer,summaries.len);
     for entry in summaries {

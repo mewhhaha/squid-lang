@@ -32,23 +32,6 @@ fn evidenceContext(g: Generator&, f: const Fn&, target: BindingRef, id: u32) -> 
 }
 
 // Contract member symbols are local to each Core module. The members in
-// both copies of the declaration follow the original declaration order.
-fn memberName(origin: const Module&, context: const Module&, template: squid_reuse_principal_interface::MemberTemplate) -> u32 {
-    if origin.unit == context.unit { return template.name; }
-    for declared in origin.contracts {
-        if declared.identity != template.contract { continue; }
-        for member, index in origin.contract_members[declared.members.start..declared.members.start + declared.members.len] {
-            if member.name != template.name { continue; }
-            for observed in context.contracts {
-                if observed.identity == template.contract && index < observed.members.len {
-                    return context.contract_members[observed.members.start + index].name;
-                }
-            }
-        }
-    }
-    return 0;
-}
-
 // Lowered Wasm function types omit effect rows. Comparing them would merge
 // separate implementation heads and could select the wrong proof.
 recursive fn hasContractArgumentIdentity(g: const Generator&, ty: Ty, depth: i64) -> bool {
@@ -82,9 +65,9 @@ fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Err
     let template = m.member_templates[m.node(id).a];
     var context = f.evidence_context;
     if context == 0 { context = f.unit; }
-    let catalog .= g.units[context - 1];
-    let name = memberName(m, catalog, template);
-    for contract in m.contracts {
+    let ct_unit = if template.contract.unit != 0 && g.hasUnit(template.contract.unit) { template.contract.unit } else { m.unit };
+    let contract_owner .= g.units[ct_unit - 1];
+    for contract in contract_owner.contracts {
         if contract.identity == template.contract && contract.row_parameters.len != 0 {
             return BindingRef { 0, 0 }, g.fail(m, id, "a contract method with effect row arguments");
         }
@@ -98,10 +81,12 @@ fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Err
         }
         parameters.push(resolved);
     }
+    let want_sp = m.fieldSpelling(template.name);
     var target = BindingRef { 0, 0 };
     for unit in g.units {
-        let uname = memberName(m, unit, template);
-        if uname == 0 { continue; }
+        if unit.implementations.len == 0 { continue; }
+        let same_unit = unit.unit == m.unit;
+        if !same_unit && !want_sp.present { continue; }
         for impl_ in unit.implementations {
             if impl_.contract != template.contract { continue; }
             if impl_.private && unit.unit != context { continue; }
@@ -120,7 +105,13 @@ fn staticContractTarget(g: Generator&, f: const Fn&, id: u32) -> BindingRef, Err
             }
             if !matches { continue; }
             for member in unit.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {
-                if member.name != uname || member.kind != squid_reuse_principal_interface::ImplementationMemberKind.value { continue; }
+                if member.kind != squid_reuse_principal_interface::ImplementationMemberKind.value { continue; }
+                var name_match = same_unit && member.name == template.name;
+                if !name_match && want_sp.present {
+                    let msp = unit.fieldSpelling(member.name);
+                    name_match = msp.present && msp.value == want_sp.value;
+                }
+                if !name_match { continue; }
                 let candidate = g.resolve(unit, BindingRef { member.target.unit, member.target.binding });
                 if target.binding != 0 && target != candidate { return BindingRef { 0, 0 }, g.fail(m, id, "ambiguous contract methods at this concrete type"); }
                 target = candidate;

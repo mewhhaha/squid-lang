@@ -2347,20 +2347,25 @@ fn projectFieldNameId(g: Generator&, m: const Module&, proj_node_id: u32) -> u32
     var name_sym = projection.field;
     if variants.len == 1 && projection.nominal.decl != 0 {
         var found = false;
-        for nom, ni in m.nominals {
+        let om_unit = if projection.nominal.unit != 0 && g.hasUnit(projection.nominal.unit) { projection.nominal.unit } else { m.unit };
+        let om .= g.units[om_unit - 1];
+        for nom, ni in om.nominals {
             if !sameNominal(nom.identity, projection.nominal) { continue; }
-            for ci in m.nominalConstructors(ni as u32) {
-                let ctor = m.constructors[ci];
+            for ci in om.nominalConstructors(ni as u32) {
+                let ctor = om.constructors[ci];
                 if ctor.tag != variants[0].tag { continue; }
-                let payload = m.types.node(ctor.payload);
+                let payload = om.types.node(ctor.payload);
                 if payload.tag != squid_check_types::Tag.record || variants[0].field >= payload.b { return 0, false; }
-                name_sym = m.types.recordField(payload, variants[0].field).name;
+                name_sym = om.types.recordField(payload, variants[0].field).name;
                 found = true;
                 break;
             }
             break;
         }
         if !found { return 0, false; }
+        let want_sp = om.fieldSpelling(name_sym);
+        if !want_sp.present { return 0, false; }
+        return g.types.fieldName(want_sp.value), true;
     }
     let want_sp = m.fieldSpelling(name_sym);
     if !want_sp.present { return 0, false; }

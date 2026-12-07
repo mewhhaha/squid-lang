@@ -10,6 +10,8 @@ import parse.ast;
 import check.types;
 import check.core;
 import check.parameter_patterns;
+import backend.opaque_storage;
+import reuse.principal_interface;
 import .project_packet_owners;
 import .project_packet_codecs;
 import .project_packet_contexts;
@@ -528,6 +530,274 @@ fn getExecutionCoreHeader(reader:Reader&,module:squid_check_core::Module&) {
         }
     }
     module.constructors=constructors;
+}
+
+// Compact deterministic wire codec for persistent worker Interfaces (kind=1).
+// Forwarded stubs for foreign nominals, constructors, contracts, and
+// implementations carry ~100 bytes of zeroed lists each in raw struct form;
+// packing them cuts IPC bytes while preserving exact lossless round-trip.
+fn putPersistentInterface(writer:Writer&,iface:squid_reuse_principal_interface::Interface) {
+    var header=iface;
+    header.nominals=default<const squid_reuse_principal_interface::Nominal[:]>();
+    header.constructors=default<const squid_reuse_principal_interface::Constructor[:]>();
+    header.contracts=default<const squid_reuse_principal_interface::Contract[:]>();
+    header.implementations=default<const squid_reuse_principal_interface::Implementation[:]>();
+    put(writer,header);
+    count(writer,iface.nominals.len);
+    for n in iface.nominals {
+        if n.identity.unit!=0 && n.identity.unit!=iface.unit && !n.is_opaque && n.alias==0 && n.declaration==0 &&
+           n.parameters.len==0 && n.variables.len==0 && n.patterns.len==0 && n.parameter_names.len==0 && n.alias_rows.len==0 &&
+           n.parameters.start==0 && n.variables.start==0 && n.patterns.start==0 && n.parameter_names.start==0 && n.alias_rows.start==0 {
+            let has_storage=n.storage.kind!=squid_backend_opaque_storage::Kind.unknown || n.storage.parameter!=0 || n.storage.selector!=0;
+            var flags:u8=0;
+            if n.affine {flags|=1;}
+            if n.has_usage {flags|=2;}
+            if n.closed_storage {flags|=4;}
+            if n.private {flags|=8;}
+            if has_storage {flags|=16;}
+            if !writer.room(23) {return;}
+            let u=n.identity.unit;let d=n.identity.decl;let nm=n.name;let cs=n.constructors.start;let cl=n.constructors.len;
+            var buf:u8[23]=[
+                1 as u8,flags,n.packed_width,
+                u as! u8,(u>>8) as! u8,(u>>16) as! u8,(u>>24) as! u8,
+                d as! u8,(d>>8) as! u8,(d>>16) as! u8,(d>>24) as! u8,
+                nm as! u8,(nm>>8) as! u8,(nm>>16) as! u8,(nm>>24) as! u8,
+                cs as! u8,(cs>>8) as! u8,(cs>>16) as! u8,(cs>>24) as! u8,
+                cl as! u8,(cl>>8) as! u8,(cl>>16) as! u8,(cl>>24) as! u8,
+            ];
+            writer.output.append(buf);
+            if has_storage {put(writer,n.storage);}
+        } else {
+            put(writer,0 as u8);
+            put(writer,n);
+        }
+    }
+    count(writer,iface.constructors.len);
+    for c in iface.constructors {
+        if c.scheme.root==squid_reuse_principal_interface::forwarded_constructor && c.payload==0 && !c.deferred_result &&
+           c.scheme.variables.len==0 && c.scheme.row_variables.len==0 && c.scheme.closed_rows.len==0 &&
+           c.scheme.obligations.len==0 && c.scheme.generative.len==0 &&
+           c.scheme.variables.start==0 && c.scheme.row_variables.start==0 && c.scheme.closed_rows.start==0 &&
+           c.scheme.obligations.start==0 && c.scheme.generative.start==0 {
+            var flags:u8=0;
+            if c.private {flags|=1;}
+            if c.declared_record {flags|=2;}
+            if !writer.room(22) {return;}
+            let u=c.identity.unit;let d=c.identity.decl;let no=c.nominal;let tg=c.tag;let nm=c.name;
+            var buf:u8[22]=[
+                1 as u8,flags,
+                u as! u8,(u>>8) as! u8,(u>>16) as! u8,(u>>24) as! u8,
+                d as! u8,(d>>8) as! u8,(d>>16) as! u8,(d>>24) as! u8,
+                no as! u8,(no>>8) as! u8,(no>>16) as! u8,(no>>24) as! u8,
+                tg as! u8,(tg>>8) as! u8,(tg>>16) as! u8,(tg>>24) as! u8,
+                nm as! u8,(nm>>8) as! u8,(nm>>16) as! u8,(nm>>24) as! u8,
+            ];
+            writer.output.append(buf);
+        } else {
+            put(writer,0 as u8);
+            put(writer,c);
+        }
+    }
+    count(writer,iface.contracts.len);
+    for c in iface.contracts {
+        if c.declaration==squid_reuse_principal_interface::forwarded_constructor &&
+           c.parameters.len==0 && c.variables.len==0 && c.patterns.len==0 && c.parameter_names.len==0 &&
+           c.row_variables.len==0 && c.row_parameter_names.len==0 && c.row_parameters.len==0 &&
+           c.predicates.len==0 && c.members.len==0 &&
+           c.parameters.start==0 && c.variables.start==0 && c.patterns.start==0 && c.parameter_names.start==0 &&
+           c.row_variables.start==0 && c.row_parameter_names.start==0 && c.row_parameters.start==0 &&
+           c.predicates.start==0 && c.members.start==0 {
+            var flags:u8=0;
+            if c.private {flags|=1;}
+            if c.requires_implementation {flags|=2;}
+            if !writer.room(14) {return;}
+            let u=c.identity.unit;let d=c.identity.decl;let nm=c.name;
+            var buf:u8[14]=[
+                1 as u8,flags,
+                u as! u8,(u>>8) as! u8,(u>>16) as! u8,(u>>24) as! u8,
+                d as! u8,(d>>8) as! u8,(d>>16) as! u8,(d>>24) as! u8,
+                nm as! u8,(nm>>8) as! u8,(nm>>16) as! u8,(nm>>24) as! u8,
+            ];
+            writer.output.append(buf);
+        } else {
+            put(writer,0 as u8);
+            put(writer,c);
+        }
+    }
+    count(writer,iface.implementations.len);
+    for im in iface.implementations {
+        if im.declaration==squid_reuse_principal_interface::forwarded_constructor &&
+           im.head.len==0 && im.variables.len==0 && im.parameter_names.len==0 &&
+           im.row_variables.len==0 && im.row_parameter_names.len==0 && im.row_parameters.len==0 &&
+           im.predicates.len==0 && im.members.len==0 &&
+           im.head.start==0 && im.variables.start==0 && im.parameter_names.start==0 &&
+           im.row_variables.start==0 && im.row_parameter_names.start==0 && im.row_parameters.start==0 &&
+           im.predicates.start==0 && im.members.start==0 {
+            var flags:u8=0;
+            if im.private {flags|=1;}
+            if im.origin_span.present {flags|=2;}
+            if !writer.room(22) {return;}
+            let u=im.identity.unit;let d=im.identity.decl;let nm=im.name;let cu=im.contract.unit;let cd=im.contract.decl;
+            var buf:u8[22]=[
+                1 as u8,flags,
+                u as! u8,(u>>8) as! u8,(u>>16) as! u8,(u>>24) as! u8,
+                d as! u8,(d>>8) as! u8,(d>>16) as! u8,(d>>24) as! u8,
+                nm as! u8,(nm>>8) as! u8,(nm>>16) as! u8,(nm>>24) as! u8,
+                cu as! u8,(cu>>8) as! u8,(cu>>16) as! u8,(cu>>24) as! u8,
+                cd as! u8,(cd>>8) as! u8,(cd>>16) as! u8,(cd>>24) as! u8,
+            ];
+            writer.output.append(buf);
+            if im.origin_span.present {
+                if !writer.room(8) {return;}
+                let sp=im.origin_span.value;
+                var sbuf:u8[8]=[
+                    sp.start as! u8,(sp.start>>8) as! u8,(sp.start>>16) as! u8,(sp.start>>24) as! u8,
+                    sp.end as! u8,(sp.end>>8) as! u8,(sp.end>>16) as! u8,(sp.end>>24) as! u8,
+                ];
+                writer.output.append(sbuf);
+            }
+        } else {
+            put(writer,0 as u8);
+            put(writer,im);
+        }
+    }
+}
+
+fn getPersistentInterface(reader:Reader&,iface:squid_reuse_principal_interface::Interface&) {
+    get(reader,iface);
+    if reader.failure!=squid_error::Error.none {return;}
+    if iface.nominals.len!=0 || iface.constructors.len!=0 || iface.contracts.len!=0 || iface.implementations.len!=0 {
+        reader.failure=squid_error::Error.invalid_artifact;return;
+    }
+    let nom_len=count(reader);
+    if reader.failure!=squid_error::Error.none {return;}
+    let nominals,e0=allocate(reader.owner,nom_len,default<squid_reuse_principal_interface::Nominal>());
+    if e0!=squid_error::Error.none {reader.failure=e0;return;}
+    for &n in nominals {
+        var kind:u8=0;get(reader,kind);
+        if reader.failure!=squid_error::Error.none {return;}
+        if kind==1 {
+            if !reader.available(22) {return;}
+            let at=reader.at;
+            let flags=reader.bytes[at];
+            let pw=reader.bytes[at+1];
+            n=default<squid_reuse_principal_interface::Nominal>();
+            n.affine=(flags&1)!=0;
+            n.has_usage=(flags&2)!=0;
+            n.closed_storage=(flags&4)!=0;
+            n.private=(flags&8)!=0;
+            n.packed_width=pw;
+            n.identity.unit=binary::u32le(reader.bytes,at+2);
+            n.identity.decl=binary::u32le(reader.bytes,at+6);
+            n.name=binary::u32le(reader.bytes,at+10);
+            n.constructors.start=binary::u32le(reader.bytes,at+14);
+            n.constructors.len=binary::u32le(reader.bytes,at+18);
+            reader.at=at+22;
+            if (flags&16)!=0 {
+                get(reader,n.storage);
+                if reader.failure!=squid_error::Error.none {return;}
+            }
+        } else if kind==0 {
+            get(reader,n);
+            if reader.failure!=squid_error::Error.none {return;}
+        } else {
+            reader.failure=squid_error::Error.invalid_artifact;return;
+        }
+    }
+    iface.nominals=nominals;
+
+    let ctor_len=count(reader);
+    if reader.failure!=squid_error::Error.none {return;}
+    let constructors,e1=allocate(reader.owner,ctor_len,default<squid_reuse_principal_interface::Constructor>());
+    if e1!=squid_error::Error.none {reader.failure=e1;return;}
+    for &c in constructors {
+        var kind:u8=0;get(reader,kind);
+        if reader.failure!=squid_error::Error.none {return;}
+        if kind==1 {
+            if !reader.available(21) {return;}
+            let at=reader.at;
+            let flags=reader.bytes[at];
+            c=default<squid_reuse_principal_interface::Constructor>();
+            c.private=(flags&1)!=0;
+            c.declared_record=(flags&2)!=0;
+            c.identity.unit=binary::u32le(reader.bytes,at+1);
+            c.identity.decl=binary::u32le(reader.bytes,at+5);
+            c.nominal=binary::u32le(reader.bytes,at+9);
+            c.tag=binary::u32le(reader.bytes,at+13);
+            c.name=binary::u32le(reader.bytes,at+17);
+            c.scheme=squid_check_types::Scheme{root:squid_reuse_principal_interface::forwarded_constructor,..};
+            reader.at=at+21;
+        } else if kind==0 {
+            get(reader,c);
+            if reader.failure!=squid_error::Error.none {return;}
+        } else {
+            reader.failure=squid_error::Error.invalid_artifact;return;
+        }
+    }
+    iface.constructors=constructors;
+
+    let ct_len=count(reader);
+    if reader.failure!=squid_error::Error.none {return;}
+    let contracts,e2=allocate(reader.owner,ct_len,default<squid_reuse_principal_interface::Contract>());
+    if e2!=squid_error::Error.none {reader.failure=e2;return;}
+    for &c in contracts {
+        var kind:u8=0;get(reader,kind);
+        if reader.failure!=squid_error::Error.none {return;}
+        if kind==1 {
+            if !reader.available(13) {return;}
+            let at=reader.at;
+            let flags=reader.bytes[at];
+            c=default<squid_reuse_principal_interface::Contract>();
+            c.declaration=squid_reuse_principal_interface::forwarded_constructor;
+            c.private=(flags&1)!=0;
+            c.requires_implementation=(flags&2)!=0;
+            c.identity.unit=binary::u32le(reader.bytes,at+1);
+            c.identity.decl=binary::u32le(reader.bytes,at+5);
+            c.name=binary::u32le(reader.bytes,at+9);
+            reader.at=at+13;
+        } else if kind==0 {
+            get(reader,c);
+            if reader.failure!=squid_error::Error.none {return;}
+        } else {
+            reader.failure=squid_error::Error.invalid_artifact;return;
+        }
+    }
+    iface.contracts=contracts;
+
+    let im_len=count(reader);
+    if reader.failure!=squid_error::Error.none {return;}
+    let implementations,e3=allocate(reader.owner,im_len,default<squid_reuse_principal_interface::Implementation>());
+    if e3!=squid_error::Error.none {reader.failure=e3;return;}
+    for &im in implementations {
+        var kind:u8=0;get(reader,kind);
+        if reader.failure!=squid_error::Error.none {return;}
+        if kind==1 {
+            if !reader.available(21) {return;}
+            let at=reader.at;
+            let flags=reader.bytes[at];
+            im=default<squid_reuse_principal_interface::Implementation>();
+            im.declaration=squid_reuse_principal_interface::forwarded_constructor;
+            im.private=(flags&1)!=0;
+            im.identity.unit=binary::u32le(reader.bytes,at+1);
+            im.identity.decl=binary::u32le(reader.bytes,at+5);
+            im.name=binary::u32le(reader.bytes,at+9);
+            im.contract.unit=binary::u32le(reader.bytes,at+13);
+            im.contract.decl=binary::u32le(reader.bytes,at+17);
+            reader.at=at+21;
+            if (flags&2)!=0 {
+                if !reader.available(8) {return;}
+                let sat=reader.at;
+                im.origin_span=squid_support::some(squid_parse_ast::Span{binary::u32le(reader.bytes,sat),binary::u32le(reader.bytes,sat+4)});
+                reader.at=sat+8;
+            }
+        } else if kind==0 {
+            get(reader,im);
+            if reader.failure!=squid_error::Error.none {return;}
+        } else {
+            reader.failure=squid_error::Error.invalid_artifact;return;
+        }
+    }
+    iface.implementations=implementations;
 }
 
 fn readPersistTable<T>(shared:u64,id:u32,kind:u32,at:i64&,total:i64,byte_len:i64,owner:Owner,witness:T)->T[:],Error {

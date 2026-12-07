@@ -82,15 +82,7 @@ fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
     return true;
 }
 
-fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
-    packet.clear();
-    tokens.clear();
-    comments.clear();
-    diagnostics.clear();
-    var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);
-    if squid_parse_lexer::lex(source,lexed)!=ok || diagnostics.len!=0 {return false;}
-
-    // Reset worker symbol pool to exactly the seed prefix without re-allocating.
+fn seedLocalPool(local: Pool&, seed: const Pool&) -> bool {
     local.bytes.resize(0);
     local.entries.resize(0);
     if seed.entries.len != 0 {
@@ -105,7 +97,31 @@ fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse
         local.buckets.resize(0);
         local.buckets.append(seed.buckets.items);
     }
-    if local.bytes.failure!=ok || local.entries.failure!=ok || local.buckets.failure!=ok {return false;}
+    return local.bytes.failure == ok && local.entries.failure == ok && local.buckets.failure == ok;
+}
+
+fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+    packet.clear();
+    tokens.clear();
+    comments.clear();
+    diagnostics.clear();
+    var lexed=squid_parse_lexer::init(tokens,comments,diagnostics);
+    if squid_parse_lexer::lex(source,lexed)!=ok || diagnostics.len!=0 {return false;}
+
+    // Reset only the suffix added past the seed prefix without re-copying seed bytes/entries.
+    if local.entries.len != seed.entries.len || local.bytes.len != seed.bytes.len {
+        local.bytes.resize(seed.bytes.len);
+        local.entries.resize(seed.entries.len);
+        if seed.buckets.len == 0 {
+            if local.buckets.len != 0 { squid_parse_symbols::zeroBuckets(local.buckets.items); }
+        } else if local.buckets.len == seed.buckets.len {
+            local.buckets.items.move_from(seed.buckets.items);
+        } else {
+            local.buckets.resize(0);
+            local.buckets.append(seed.buckets.items);
+        }
+        if local.bytes.failure!=ok || local.entries.failure!=ok || local.buckets.failure!=ok {return false;}
+    }
     if squid_parse_ast::resetPooled(tree)!=ok {return false;}
     let parsed=squid_parse_parser::parse(source,tokens,local,tree);
     if parsed!=ok || tree.diagnostics.len!=0 {return false;}
@@ -123,6 +139,11 @@ fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse
         writer.write(local.bytes.items[entry.offset..entry.offset+entry.len]);
     }
     return true;
+}
+
+fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+    if !seedLocalPool(local, seed) { return false; }
+    return encodeWithSeededScratch(source, seed, tokens, comments, diagnostics, local, tree, packet);
 }
 
 fn encode(source: const u8[:], seed: const Pool&, packet: u8[>..<]&) -> bool {

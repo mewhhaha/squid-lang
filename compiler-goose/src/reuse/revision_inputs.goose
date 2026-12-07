@@ -222,8 +222,56 @@ fn probeSource(self_:Provider&,path:const u8[:],maximum:i64,name:u8[>..<]&,bytes
 }
 fn probeSourceOwned(self_:Provider&,path:const u8[:],maximum:i64,dir_map:dictionary<const u8[:],const u8[:]>&,dir_owned:const u8[:][>..<]&,name:u8[>..<]&)->const u8[:],bool {
     let empty=default<const u8[:]>();
+    var disk=squid_reuse_project::FileInputs{};
     let overlays=self_.snapshot.state().sources;
-    if overlays.present {
+    if overlays.present && overlays.value.files().count!=0 {
+        var slash:i64=-1;
+        var i=path.len;
+        while i>0 {i--;if path[i]=='/' {slash=i;break;}}
+        if slash>0 && slash+1<path.len {
+            let dir=path[..slash];
+            let leaf=path[slash+1..];
+            var has_nul=false;
+            for b in path {if b==0 {has_nul=true;break;}}
+            if !has_nul && leaf!="." && leaf!=".." {
+                var have_dir=false;
+                name.clear();
+                let cached .= ::get(dir_map,dir);
+                if cached {
+                    name.append(cached);
+                    have_dir=true;
+                } else {
+                    var tmp_dir:u8[>..<]=[];
+                    if disk.canonical(dir,tmp_dir)==squid_error::Error.none && tmp_dir.len!=0 {
+                        let k=squid_reuse_project::copySource(dir);
+                        let v=squid_reuse_project::copySource(tmp_dir[..]);
+                        dir_owned.push(k);
+                        dir_owned.push(v);
+                        dir_map.insert(k,v);
+                        name.append(tmp_dir[..]);
+                        have_dir=true;
+                    }
+                }
+                if have_dir {
+                    if name.len>1 || name[0]!='/' {name.push('/');}
+                    name.append(leaf);
+                    let file .= overlays.value.files().get(name[..]);
+                    if file {
+                        if !file.present || file.value.len>maximum {return empty,false;}
+                        return squid_reuse_project::copySource(file.value),true;
+                    }
+                    name.push(0);
+                    var size:i64=0;
+                    let fd=squid_native::open_regular_nofollow_sized(name[0],maximum as u64,size);
+                    name.resize(name.len-1);
+                    if fd>=0 {
+                        return disk.readOwnedFd(fd,size);
+                    }
+                    if fd!=-40 {return empty,false;}
+                    name.clear();
+                }
+            }
+        }
         if squid_reuse_source_overlays::canonicalPath(path,name)!=squid_error::Error.none {return empty,false;}
         let file .= overlays.value.files().get(name[..]);
         if file {
@@ -232,7 +280,6 @@ fn probeSourceOwned(self_:Provider&,path:const u8[:],maximum:i64,dir_map:diction
         }
         name.clear();
     }
-    var disk=squid_reuse_project::FileInputs{};
     return disk.probeSourceOwned(path,maximum,dir_map,dir_owned,name);
 }
 fn recordProbedCanonical(self_:Provider&,path:const u8[:],canonical:const u8[:])->Error {

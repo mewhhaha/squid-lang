@@ -395,7 +395,14 @@ recursive fn evalComptimeMetaStage(g: Generator&, f: const Fn&, s: Stage&, m: co
         want_ty = lt;
     } else if n.c == 6 || n.c == 7 {
         let ctor = m.constructor(n.b);
-        want_nom = m.nominal(ctor.nominal).identity;
+        if ctor.identity.unit != 0 && ctor.identity.unit != m.unit && g.hasUnit(ctor.identity.unit) {
+            let om .= g.units[ctor.identity.unit - 1];
+            for oc in om.constructors {
+                if oc.identity == ctor.identity { want_nom = om.nominal(oc.nominal).identity; break; }
+            }
+        } else {
+            want_nom = m.nominal(ctor.nominal).identity;
+        }
         want_ctor_tag = ctor.tag;
     } else if n.c == 8 || n.c == 9 {
         let lt, lerr = g.types.lower(m, m.typeOf(n.b), f.env);
@@ -1259,11 +1266,24 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             var nom_decl: u32 = 0;
             if n.tag == squid_check_core::Tag.construct {
                 let ctor = m.constructor(n.a);
-                let nom = m.nominal(ctor.nominal);
                 tag = ctor.tag;
-                nom_unit = nom.identity.unit;
-                nom_decl = nom.identity.decl;
-                if nom_unit == 0 { nom_unit = m.unit; }
+                if ctor.identity.unit != 0 && ctor.identity.unit != m.unit && g.hasUnit(ctor.identity.unit) {
+                    let om .= g.units[ctor.identity.unit - 1];
+                    for oc in om.constructors {
+                        if oc.identity == ctor.identity {
+                            let nom = om.nominal(oc.nominal);
+                            nom_unit = nom.identity.unit;
+                            nom_decl = nom.identity.decl;
+                            if nom_unit == 0 { nom_unit = om.unit; }
+                            break;
+                        }
+                    }
+                } else {
+                    let nom = m.nominal(ctor.nominal);
+                    nom_unit = nom.identity.unit;
+                    nom_decl = nom.identity.decl;
+                    if nom_unit == 0 { nom_unit = m.unit; }
+                }
             }
             for at in 0..count {
                 var child = n.b;

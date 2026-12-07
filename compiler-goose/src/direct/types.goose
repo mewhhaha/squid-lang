@@ -1232,24 +1232,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             var found = false;
             var found_ty: Ty = 0;
             let unit_count = self_.units.len;
+            let proj_sp = m.fieldSpelling(proj_member);
             for unit_idx in 0..unit_count {
-                var want_name = proj_member;
-                if self_.units[unit_idx].unit != m.unit {
-                    want_name = 0;
-                    for declared in m.contracts {
-                        if declared.identity != contract_id { continue; }
-                        for member, mi in m.contract_members[declared.members.start..declared.members.start + declared.members.len] {
-                            if member.name != proj_member { continue; }
-                            for observed in self_.units[unit_idx].contracts {
-                                if observed.identity == contract_id && mi < observed.members.len {
-                                    want_name = self_.units[unit_idx].contract_members[observed.members.start + mi].name;
-                                }
-                            }
-                        }
-                    }
-                }
-                if want_name == 0 { continue; }
                 let impl_count = self_.units[unit_idx].implementations.len;
+                if impl_count == 0 { continue; }
+                let same_unit = self_.units[unit_idx].unit == m.unit;
+                if !same_unit && !proj_sp.present { continue; }
                 for impl_idx in 0..impl_count {
                     let impl_ = self_.units[unit_idx].implementations[impl_idx];
                     if impl_.contract != contract_id { continue; }
@@ -1275,7 +1263,13 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let mem_end = mem_start + (impl_.members.len as i64);
                     for mi in mem_start..mem_end {
                         let member = self_.units[unit_idx].implementation_members[mi];
-                        if member.kind == squid_reuse_principal_interface::ImplementationMemberKind.type_ && member.name == want_name {
+                        if member.kind != squid_reuse_principal_interface::ImplementationMemberKind.type_ { continue; }
+                        var name_match = same_unit && member.name == proj_member;
+                        if !name_match && proj_sp.present {
+                            let msp = self_.units[unit_idx].fieldSpelling(member.name);
+                            name_match = msp.present && msp.value == proj_sp.value;
+                        }
+                        if name_match {
                             mem_root = member.root;
                             has_mem = true;
                             break;
