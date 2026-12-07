@@ -2170,14 +2170,20 @@ fn allCatalogs(self_:Builder&,declared_signatures_only:bool)->Error {for metadat
   }
   let payload,error=self_.projectType(metadata.payload,0);
   if error!=squid_error::Error.none {return error;}
-  if metadata.name!=0 {let nerr=self_.saveFieldName(metadata.name);if nerr!=squid_error::Error.none {return nerr;}}
+  if metadata.name!=0 && (!declared_signatures_only || metadata.identity.unit==self_.source.checked.unit) {let nerr=self_.saveFieldName(metadata.name);if nerr!=squid_error::Error.none {return nerr;}}
   self_.tables.constructors.push(squid_check_core::Constructor{identity:metadata.identity,nominal:metadata.nominal,tag:metadata.tag,scheme:scheme,payload:payload,name:metadata.name,..});
  }
- for metadata in self_.source.checked.associated {let error=self_.saveFieldName(metadata.member);if error!=squid_error::Error.none {return error;}self_.tables.associated.push(squid_check_core::Associated{identity:metadata.identity,member:metadata.member,operator:metadata.operator,target:self_.target(metadata.binding), ..});}return self_.implementationCatalog();}
+ for metadata in self_.source.checked.associated {
+  if declared_signatures_only && metadata.binding==0 && metadata.target.unit!=0 {continue;}
+  let target=if metadata.binding==0 && metadata.target.unit!=0 {squid_check_core::BindingRef{unit:metadata.target.unit,binding:metadata.target.binding,..}} else {self_.target(metadata.binding)};
+  let error=self_.saveFieldName(metadata.member);if error!=squid_error::Error.none {return error;}
+  self_.tables.associated.push(squid_check_core::Associated{identity:metadata.identity,member:metadata.member,operator:metadata.operator,target:target, ..});
+ }
+ return self_.implementationCatalog(declared_signatures_only);}
 type NameBuffer=squid_support_pooled_buffer::Buffer<u8>;
 reusable[] var name_runs:u8[>..];
 fn operationDiagnosticName(self_:Builder&,metadata:squid_check_check::EffectTemplate,family:squid_check_check::EffectFamily,origin:const u8[:],bytes:NameBuffer&)->Error {let error=squid_support_pooled_buffer::append(bytes,self_.source.names.get(family.name),name_runs);if error!=squid_error::Error.none {return error;}if !family.callable {let error=bytes.push('.' as u8,name_runs);if error!=squid_error::Error.none {return error;}let error=squid_support_pooled_buffer::append(bytes,self_.source.names.get(metadata.name),name_runs);if error!=squid_error::Error.none {return error;}}let name,error=self_.saveName(bytes.items);if error!=squid_error::Error.none {return error;}let diagnostic_origin,error=self_.saveName(origin);if error!=squid_error::Error.none {return error;}let variables,error=self_.projectedTypeList(family.variables);if error!=squid_error::Error.none {return error;}let parameters,error=self_.projectedTypeList(family.parameters);if error!=squid_error::Error.none {return error;}let parameter,error=self_.projectType(metadata.parameter,0);if error!=squid_error::Error.none {return error;}let result,error=self_.projectType(metadata.result,0);if error!=squid_error::Error.none {return error;}self_.tables.operation_names.push(squid_check_core::OperationName{identity:metadata.identity,diagnostic_name:name,diagnostic_origin:diagnostic_origin,variables:variables,parameters:parameters,parameter:parameter,result:result, ..});return squid_error::Error.none;}
-fn implementationCatalog(self_:Builder&)->Error {for old in self_.source.checked.implementations {var declaration=old;declaration.declaration=0;let head,error=self_.projectedTypeList(old.head);if error!=squid_error::Error.none {return error;}declaration.head=head;let variables,error=self_.projectedTypeList(old.variables);if error!=squid_error::Error.none {return error;}declaration.variables=variables;let names,error=self_.saveTypes(self_.source.checked.types.list(old.parameter_names));if error!=squid_error::Error.none {return error;}declaration.parameter_names=names;let rows,error=self_.projectedRowVariables(old.row_variables);if error!=squid_error::Error.none {return error;}declaration.row_variables=rows;let names,error=self_.saveTypes(self_.source.checked.types.list(old.row_parameter_names));if error!=squid_error::Error.none {return error;}declaration.row_parameter_names=names;let rows,error=self_.projectedRows(old.row_parameters);if error!=squid_error::Error.none {return error;}declaration.row_parameters=rows;let members=self_.tables.implementation_members.len as u32;for before in self_.source.checked.implementation_members[old.members.start..old.members.start+old.members.len] {var member=before;let sferr=self_.saveFieldName(before.name);if sferr!=squid_error::Error.none {return sferr;}let root,error=self_.projectType(before.root,0);if error!=squid_error::Error.none {return error;}member.root=root;self_.tables.implementation_members.push(member);}declaration.members=squid_check_types::List{start:members,len:old.members.len, ..};let predicates=self_.tables.obligations.len as u32;for old_predicate in self_.source.checked.implementation_predicates[old.predicates.start..old.predicates.start+old.predicates.len] {let error=catalogPredicate(self_,old_predicate,true);if error!=squid_error::Error.none {return error;}}declaration.predicates=squid_check_types::List{start:predicates,len:old.predicates.len, ..};self_.tables.implementations.push(declaration);}for old in self_.source.checked.member_templates {var template=old;let arguments,error=self_.projectedTypeList(old.arguments);if error!=squid_error::Error.none {return error;}template.arguments=arguments;self_.tables.member_templates.push(template);}return squid_error::Error.none;}
+fn implementationCatalog(self_:Builder&,declared_signatures_only:bool)->Error {for old in self_.source.checked.implementations {if declared_signatures_only && old.identity.unit!=self_.source.checked.unit {continue;}var declaration=old;declaration.declaration=0;let head,error=self_.projectedTypeList(old.head);if error!=squid_error::Error.none {return error;}declaration.head=head;let variables,error=self_.projectedTypeList(old.variables);if error!=squid_error::Error.none {return error;}declaration.variables=variables;let names,error=self_.saveTypes(self_.source.checked.types.list(old.parameter_names));if error!=squid_error::Error.none {return error;}declaration.parameter_names=names;let rows,error=self_.projectedRowVariables(old.row_variables);if error!=squid_error::Error.none {return error;}declaration.row_variables=rows;let names,error=self_.saveTypes(self_.source.checked.types.list(old.row_parameter_names));if error!=squid_error::Error.none {return error;}declaration.row_parameter_names=names;let rows,error=self_.projectedRows(old.row_parameters);if error!=squid_error::Error.none {return error;}declaration.row_parameters=rows;let members=self_.tables.implementation_members.len as u32;for before in self_.source.checked.implementation_members[old.members.start..old.members.start+old.members.len] {var member=before;let sferr=self_.saveFieldName(before.name);if sferr!=squid_error::Error.none {return sferr;}let root,error=self_.projectType(before.root,0);if error!=squid_error::Error.none {return error;}member.root=root;self_.tables.implementation_members.push(member);}declaration.members=squid_check_types::List{start:members,len:old.members.len, ..};let predicates=self_.tables.obligations.len as u32;for old_predicate in self_.source.checked.implementation_predicates[old.predicates.start..old.predicates.start+old.predicates.len] {let error=catalogPredicate(self_,old_predicate,true);if error!=squid_error::Error.none {return error;}}declaration.predicates=squid_check_types::List{start:predicates,len:old.predicates.len, ..};self_.tables.implementations.push(declaration);}for old in self_.source.checked.member_templates {var template=old;let arguments,error=self_.projectedTypeList(old.arguments);if error!=squid_error::Error.none {return error;}template.arguments=arguments;self_.tables.member_templates.push(template);}return squid_error::Error.none;}
 fn memberTemplateBody(self_:Builder&,template_index:u32)->Error {var arguments=WordBuffer{..};let result=memberTemplateBodyValue(self_,template_index,arguments);squid_check_core_builder::deinit(arguments);return result;}
 fn memberTemplateBodyValue(self_:Builder&,template_index:u32,arguments:WordBuffer&)->Error {self_.scratch.body_lowerings+=1;let template=self_.tables.member_templates[template_index];let source=self_.source.checked.bindings[template.binding].declaration;let span=self_.source.tree.span(source);let body_id=self_.tables.bodies.len as u32;let start=self_.tables.parameters.len as u32;var root=self_.tables.bindings[template.binding].ty;while self_.tables.type_nodes[root].tag==squid_check_types::Tag.function {let arrow=self_.tables.type_nodes[root];let parameter=self_.tables.bindings.len as u32;self_.tables.bindings.push(squid_check_core::Binding{kind:squid_reuse_principal_interface::Kind.parameter,ty:arrow.a,scheme:squid_check_types::Scheme{root:arrow.a, ..},target:squid_check_core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..},span:span, ..});self_.tables.parameters.push(squid_check_core::Parameter{binding:parameter,ty:arrow.a,span:span, ..});let reference=self_.tables.references.len as u32;self_.tables.references.push(squid_check_core::BindingRef{unit:self_.source.checked.unit,binding:parameter, ..});let value,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.reference,ty:arrow.a,a:reference, ..});if error!=squid_error::Error.none {return error;}let error=squid_check_core_builder::append(arguments,value);if error!=squid_error::Error.none {return error;}let row=self_.tables.effect_rows[arrow.c];let pure_arrow=row.tail==squid_check_effects::Tail.closed && row.labels.len==0;root=arrow.b;if !pure_arrow {break;}if arguments.items.len>=256 {return squid_error::Error.core_limit;}}let list,error=self_.save(arguments.items);if error!=squid_error::Error.none {return error;}let body,error=self_.make(source,squid_check_core::Node{tag:squid_check_core::Tag.contract_method,ty:root,a:template_index,b:list.start,c:list.len, ..});if error!=squid_error::Error.none {return error;}self_.tables.bodies.push(squid_check_core::Body{binding:template.binding,root:body,parameters:List{start:start,len:list.len, ..},scheme:self_.tables.bindings[template.binding].scheme,span:span,is_function:true, ..});self_.tables.bindings[template.binding].body_id=body_id;return squid_error::Error.none;}
 fn saveName(self_:Builder&,text:const u8[:])->squid_check_core::Name,Error {if self_.tables.name_bytes.len>0xffffffff || text.len>0xffffffff-self_.tables.name_bytes.len {return squid_check_core::Name{..},squid_error::Error.core_limit;}let result=squid_check_core::Name{start:self_.tables.name_bytes.len as u32,len:text.len as u32, ..};self_.tables.name_bytes.append(text);return result,squid_error::Error.none;}
@@ -2639,7 +2645,6 @@ fn seedSpliceTables(self_:Builder&,previous:const Module&) {
  self_.tables.updates.append(previous.updates);
  self_.tables.update_steps.append(previous.update_steps);
  self_.tables.closures.append(previous.closures);
- self_.tables.associated.append(previous.associated);
  self_.tables.contracts.append(previous.contracts);
  self_.tables.contract_members.append(previous.contract_members);
  self_.tables.implementations.append(previous.implementations);
@@ -2700,30 +2705,44 @@ fn seedSpliceRows(self_:Builder&,old:const u32[:],next:const u32[:]) {
 
 fn stableSpliceCatalogs(self_:const Builder&,previous:const Module&)->bool {
  let checked .= self_.source.checked;
- if checked.associated.len!=previous.associated.len ||
-    checked.implementations.len!=previous.implementations.len ||
-    checked.implementation_members.len!=previous.implementation_members.len ||
-    checked.member_templates.len!=previous.member_templates.len ||
+ if checked.member_templates.len!=previous.member_templates.len ||
     checked.constructors.len!=previous.constructors.len || checked.nominals.len!=previous.nominals.len {return false;}
- for member,i in checked.associated {
-  let prior=previous.associated[i];
-  if prior.identity!=member.identity || prior.member!=member.member || prior.operator!=member.operator ||
-     prior.target!=self_.target(member.binding) {return false;}
+ var ai:i64=0;
+ for member in checked.associated {
+  let target=if member.binding==0 && member.target.unit!=0 {squid_check_core::BindingRef{unit:member.target.unit,binding:member.target.binding,..}} else {self_.target(member.binding)};
+  let is_own=target.unit==0 || target.unit==checked.unit;
+  if ai<previous.associated.len {
+   let prior=previous.associated[ai];
+   if prior.identity==member.identity && prior.member==member.member && prior.operator==member.operator && prior.target==target {
+    ai+=1;
+    continue;
+   }
+  }
+  if is_own {return false;}
  }
+ if ai!=previous.associated.len {return false;}
  for template,i in checked.member_templates {
   let prior=previous.member_templates[i];
   if prior.binding!=template.binding || prior.contract!=template.contract || prior.name!=template.name ||
      prior.arguments.len!=template.arguments.len {return false;}
  }
- for member,i in checked.implementation_members {
-  let prior=previous.implementation_members[i];
-  if prior.name!=member.name || prior.kind!=member.kind || prior.target!=member.target {return false;}
- }
- for impl,i in checked.implementations {
-  let prior=previous.implementations[i];
+ var ii:i64=0;
+ var mi:i64=0;
+ for impl in checked.implementations {
+  if impl.identity.unit!=checked.unit {continue;}
+  if ii>=previous.implementations.len {return false;}
+  let prior=previous.implementations[ii];
   if prior.identity!=impl.identity || prior.contract!=impl.contract || prior.private!=impl.private ||
      prior.members.len!=impl.members.len || prior.predicates.len!=impl.predicates.len {return false;}
+  for member in checked.implementation_members[impl.members.start..impl.members.start+impl.members.len] {
+   if mi>=previous.implementation_members.len {return false;}
+   let pmem=previous.implementation_members[mi];
+   if pmem.name!=member.name || pmem.kind!=member.kind || pmem.target!=member.target {return false;}
+   mi+=1;
+  }
+  ii+=1;
  }
+ if ii!=previous.implementations.len || mi!=previous.implementation_members.len {return false;}
  return true;
 }
 
@@ -2781,6 +2800,29 @@ fn splice(self_:Builder&,owner:squid_reuse_dependency_payload::Owner&,previous:c
   let binding,error=self_.lowerBinding(index as u32);
   if error!=squid_error::Error.none {return default<Module>(),error;}
   self_.tables.bindings.push(binding);
+ }
+ // Populate `self_.tables.associated` as the in-order union of `previous.associated`
+ // and any newly-activated imported associated methods from the edited body.
+ {
+  var ai:i64=0;
+  for member in self_.source.checked.associated {
+   let target=if member.binding==0 && member.target.unit!=0 {squid_check_core::BindingRef{unit:member.target.unit,binding:member.target.binding,..}} else {self_.target(member.binding)};
+   var matched=false;
+   if ai<previous.associated.len {
+    let prior=previous.associated[ai];
+    if prior.identity==member.identity && prior.member==member.member && prior.operator==member.operator && prior.target==target {
+     ai+=1;
+     matched=true;
+    }
+   }
+   if matched || !(member.binding==0 && member.target.unit!=0) {
+    if !matched {
+     let ferr=self_.saveFieldName(member.member);
+     if ferr!=squid_error::Error.none {return default<Module>(),ferr;}
+    }
+    self_.tables.associated.push(squid_check_core::Associated{identity:member.identity,member:member.member,operator:member.operator,target:target, ..});
+   }
+  }
  }
  var edited:u32[>..]=[];
  var projected_types:u32[>..]=[];

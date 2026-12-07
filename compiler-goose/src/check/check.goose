@@ -499,8 +499,11 @@ struct CatalogIndex {
     contract_names: dictionary<Qualified,u32>&,
     implementation_names: dictionary<Qualified,u32>&,
     contract_identities: dictionary<Identity,u32>&,
+    implementation_identities: dictionary<Identity,u32>&,
     nominal_identities: dictionary<Identity,u32>&,
     producer_nominal_indices: dictionary<Identity,u32>&,
+    producer_contract_indices: dictionary<Identity,u32>&,
+    producer_implementation_indices: dictionary<Identity,u32>&,
     constructor_identities: dictionary<Identity,u32>&,
     nominal_names: dictionary<Qualified,u32>&,
     constructor_names: dictionary<Qualified,u32>&,
@@ -1081,16 +1084,43 @@ fn producerCapability(self_:const Engine&,target:ExternalTarget)->squid_support:
 fn producerInterface(self_:const Engine&,target:ExternalTarget)->squid_support::Option<SchemeInterface> {if !self_.producer_capabilities.present {return squid_support::none<SchemeInterface>();}return self_.producer_capabilities.value.published(target);}
 // Imported associated members are copied on first lookup only when every
 // module that imports this one's catalog can reach their producers.
+fn isPersistentWorker(self_:const Engine&)->bool {
+    if !self_.producer_storage.present {return false;}
+    let project .= self_.producer_storage.value.context.borrow();
+    return project!=null && project.persistent_cache!=0 && project.source.compiled_modules.len==0;
+}
 fn defersAssociated(self_:const Engine&)->bool {if !self_.producer_capabilities.present {return false;}return self_.producer_capabilities.value.interface && !self_.source_validation && !self_.editor_marker.present;}
 // The binding of an associated member. The first lookup of an imported
 // member copies its scheme.
-fn associatedBinding(self_:Engine&,index:u32)->u32,squid_error::Error {let binding=self_.associated[index].binding;if (binding&pending_associated)==0 {return binding,squid_error::Error.none;}let imported,err=self_.importedBinding(self_.associated_pending[binding&~pending_associated]);if err!=squid_error::Error.none {return 0,err;}if !imported.present {return 0,squid_error::Error.type_limit;}self_.associated[index].binding=imported.value;return imported.value,squid_error::Error.none;}
+fn associatedBinding(self_:Engine&,index:u32)->u32,squid_error::Error {
+    let binding=self_.associated[index].binding;
+    if (binding&pending_associated)==0 {return binding,squid_error::Error.none;}
+    let target=self_.associated_pending[binding&~pending_associated];
+    let imported,err=self_.importedBinding(target);
+    if err!=squid_error::Error.none {return 0,err;}
+    if imported.present {self_.associated[index].binding=imported.value;return imported.value,squid_error::Error.none;}
+    if !self_.isPersistentWorker() {return 0,squid_error::Error.type_limit;}
+    let published=self_.producerInterface(target);
+    if !published.present || published.value.scheme.root==0 {return 0,squid_error::Error.type_limit;}
+    var interface=published.value;
+    let owned=self_.producerCapability(target);
+    if owned.present {interface.capability_parameters=owned.value.parameters.withOwnership(interface.capability_parameters);}
+    let imp_rec=ImportedBinding{target:target,interface:interface,origin:0,expose:false, ..};
+    let imp_err=self_.importBinding(imp_rec);
+    if imp_err!=squid_error::Error.none {return 0,imp_err;}
+    let resolved,rerr=self_.importedBinding(target);
+    if rerr!=squid_error::Error.none {return 0,rerr;}
+    if !resolved.present {return 0,squid_error::Error.type_limit;}
+    self_.associated[index].binding=resolved.value;
+    return resolved.value,squid_error::Error.none;
+}
 // Gives each imported associated member that no lookup needed a binding
-// naming its producer. The published catalog forwards the member through it;
-// an importing module reads the scheme from the producer.
+// naming its producer (or direct target in compact persistent packets).
 fn publishPendingAssociated(self_:Engine&)->squid_error::Error {
+ let compact=self_.isPersistentWorker();
  for index in 0..self_.associated.len {let binding=self_.associated[index].binding;if (binding&pending_associated)==0 {continue;}let target=self_.associated_pending[binding&~pending_associated];
-  let known .= self_.catalogs.external_targets.get(target);if known {let existing:u32=known;self_.associated[index].binding=existing;continue;}
+  let known .= self_.catalogs.external_targets.get(target);if known {let existing:u32=known;self_.associated[index].binding=existing;self_.associated[index].target=target;continue;}
+  if compact {self_.associated[index].binding=0;self_.associated[index].target=target;continue;}
   let found .= self_.imported_values.get(target);if !found {return squid_error::Error.type_limit;}let record:u32=found;let imported=self_.import_arena.records[record];
   let forwarded,err=self_.addBinding(Binding{name:0,declaration:imported.origin,owner:imported.origin,kind:squid_reuse_principal_interface::Kind.external,ty:squid_check_types::unit,capability_parameters:imported.interface.capability_parameters,named_function:imported.interface.named_function,external:squid_support::some(target), ..});if err!=squid_error::Error.none {return err;}self_.associated[index].binding=forwarded;}
  self_.associated_pending.clear();return squid_error::Error.none;
@@ -1732,6 +1762,7 @@ fn declaration(self_:const SourceCatalog&,id:u32)->SourceDeclaration {return sel
 fn importAssociatedHeader(self_:Engine&,definition:SourceDeclaration,target:ExternalTarget,origin:u32,owned:squid_support::Option<ProducerCapability>)->squid_error::Error {var parameters=definition.capability_parameters;if owned.present {parameters=owned.value.parameters;}return self_.importHeader(SourceHeader{ capability_parameters:parameters, target:target, named_function:definition.named_function, origin:origin, expose:false, .. });}
 fn importedMethodBinding(engine:Engine&,target:ExternalTarget)->u32,bool,squid_error::Error {let binding,err=engine.importedBinding(target);if err!=squid_error::Error.none {return 0,false,err;}assert(binding.present);return binding.value,true,squid_error::Error.none;}
 fn importMethod(self_:const SourceCatalog&,engine:Engine&,definition:SourceDeclaration,target:ExternalTarget,owned:squid_support::Option<ProducerCapability>,binding:u32)->u32,bool,squid_error::Error {let err=engine.importAssociatedHeader(definition,target,self_.origin,owned);if err!=squid_error::Error.none {return 0,false,err;}return importedMethodBinding(engine,target);}
+fn importForwardedMethod(self_:const SourceCatalog&,engine:Engine&,target:ExternalTarget,owned:squid_support::Option<ProducerCapability>)->u32,bool,squid_error::Error {return 0,false,squid_error::Error.invalid_artifact;}
 fn importMethod(self_:const ImportedCatalog&,engine:Engine&,definition:SourceDeclaration,target:ExternalTarget,owned:squid_support::Option<ProducerCapability>,binding:u32)->u32,bool,squid_error::Error {if engine.source_validation {let err=engine.importAssociatedHeader(definition,target,self_.origin,owned);if err!=squid_error::Error.none {return 0,false,err;}return importedMethodBinding(engine,target);}
  // The forwarding module copied the scheme only if it used the member, so
  // the producer's own scheme is preferred.
@@ -1740,24 +1771,58 @@ fn importMethod(self_:const ImportedCatalog&,engine:Engine&,definition:SourceDec
  if owned.present {let facts=owned.value;interface.capability_parameters=facts.parameters.withOwnership(interface.capability_parameters);}let imported=ImportedBinding{target:target,interface:interface,origin:self_.origin,expose:false, ..};let err=engine.importBinding(imported);if err!=squid_error::Error.none {return 0,false,err;}
  if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,squid_error::Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,squid_error::Error.none;}
  return importedMethodBinding(engine,target);}
+fn importForwardedMethod(self_:const ImportedCatalog&,engine:Engine&,target:ExternalTarget,owned:squid_support::Option<ProducerCapability>)->u32,bool,squid_error::Error {
+ let published=engine.producerInterface(target);
+ if !published.present || published.value.scheme.root==0 {return 0,false,squid_error::Error.none;}
+ var interface=published.value;
+ if owned.present {let facts=owned.value;interface.capability_parameters=facts.parameters.withOwnership(interface.capability_parameters);}
+ let imported=ImportedBinding{target:target,interface:interface,origin:self_.origin,expose:false, ..};
+ let err=engine.importBinding(imported);if err!=squid_error::Error.none {return 0,false,err;}
+ if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,squid_error::Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,squid_error::Error.none;}
+ return importedMethodBinding(engine,target);
+}
 fn importCatalog<C>(self_:Engine&,imported:const C&,imported_associated:dictionary<ImportedAssociated,bool>&)->squid_error::Error {
     let producer=imported.catalog();if imported.kind==ImportedCatalog_kind.catalog {
         for index in 1..producer.nominals.len {if producer.nominals[index].private {continue;}let copied,err=self_.copyNominal(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for index in 1..producer.effect_families.len {if producer.effect_families[index].private {continue;}let copied,err=self_.copyEffectFamily(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for index in 0..producer.contracts.len {if producer.contracts[index].private {continue;}let copied,err=self_.copyContract(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for implementation,index in producer.implementations {if implementation.private {continue;}let copied,err=self_.copyImplementation(producer,index as u32);if err!=squid_error::Error.none {return err;}}
-        for method in producer.associated {let definition=imported.declaration(method.binding);if definition.private {continue;}var target=ExternalTarget{producer.unit,method.binding, ..};if definition.external.present {target=definition.external.value;}
+        let lazy_assoc=self_.defersAssociated() && self_.isPersistentWorker();
+        for method in producer.associated {
+            var target=method.target;
+            var definition=default<SourceDeclaration>();
+            var has_def=false;
+            if target.unit==0 {
+                definition=imported.declaration(method.binding);
+                if definition.private {continue;}
+                target=ExternalTarget{producer.unit,method.binding, ..};
+                if definition.external.present {target=definition.external.value;}
+                has_def=true;
+            }
             // Catalogs repeat the members they import; each is recorded once.
             let key=ImportedAssociated{method.identity,method.member,target, ..};
             if !imported_associated.insert(key,true) {continue;}
+            if lazy_assoc && target.unit!=0 {
+                if self_.associated_pending.len>=pending_associated {return squid_error::Error.type_limit;}
+                let pending=pending_associated|(self_.associated_pending.len as u32);
+                self_.associated_pending.push(target);
+                let index=self_.associated.len as u32;
+                self_.associated.push(Associated{method.identity,method.member,method.operator,pending,target, ..});
+                self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);
+                if method.operator!=squid_check_types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
+                continue;
+            }
             // A member the catalog's module itself imported keeps its
             // producer's capability facts, never the alias's copy.
-            var owned=squid_support::none<ProducerCapability>();if definition.external.present {owned=self_.producerCapability(target);}
-            let binding,recorded,err=imported.importMethod(self_,definition,target,owned,method.binding);if err!=squid_error::Error.none {return err;}
+            var owned=squid_support::none<ProducerCapability>();if !has_def || definition.external.present {owned=self_.producerCapability(target);}
+            var binding:u32=0;var recorded=false;var err=squid_error::Error.none;
+            if has_def {binding,recorded,err=imported.importMethod(self_,definition,target,owned,method.binding);}
+            else {binding,recorded,err=imported.importForwardedMethod(self_,target,owned);}
+            if err!=squid_error::Error.none {return err;}
             // Forwarded without a copy and no producer to ask: another
             // catalog may still carry the member.
             if !recorded {imported_associated.remove(key);continue;}
-            let index=self_.associated.len as u32;self_.associated.push(Associated{method.identity,method.member,method.operator,binding, ..});self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);if method.operator!=squid_check_types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
+            let index=self_.associated.len as u32;self_.associated.push(Associated{method.identity,method.member,method.operator,binding,target, ..});self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);if method.operator!=squid_check_types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
         }return squid_error::Error.none;
     }
     if imported.kind==ImportedCatalog_kind.effect_family {let family,err=self_.copyEffectFamily(producer,imported.index);if err!=squid_error::Error.none {return err;}let key=Qualified{imported.namespace_,imported.name, ..};if self_.catalogs.effect_family_names.contains(key) || self_.catalogs.nominal_names.contains(key) {let err=self_.diagnostic(Code.duplicate_name,imported.origin);if err!=squid_error::Error.none {return err;}}else {self_.catalogs.effect_family_names.insert(key,family);}if self_.effect_families[family].callable {let operations=checkedTypeList(self_.types,self_.effect_families[family].operations);if (operations.len as i64)!=1 {return squid_error::Error.type_limit;}self_.catalogs.effect_operation_names.insert(key,self_.types.list(operations)[0]);}return squid_error::Error.none;}
@@ -1783,19 +1848,163 @@ fn visibilityBody(context:VisibilityContext&,scan:squid_reuse_module_visibility:
     return squid_error::Error.none;
 }
 fn copyPredicate(copier:squid_check_check_scheme_import::Copier&,old:squid_check_types::Obligation)->squid_check_types::Obligation,squid_error::Error {var value=old;let ty,err=copier.copy(old.ty,0);if err!=squid_error::Error.none {return value,err;}value.ty=ty;let other,err=copier.copy(old.other,0);if err!=squid_error::Error.none {return value,err;}value.other=other;let result,err=copier.copy(old.result,0);if err!=squid_error::Error.none {return value,err;}value.result=result;let signature,err=copier.copy(old.signature,0);if err!=squid_error::Error.none {return value,err;}value.signature=signature;value.source=0;return value,squid_error::Error.none;}
-fn copyContract(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,squid_error::Error {let source=producer.contracts[source_index];self_.has_associated_types=self_.has_associated_types || source.members.len!=0;let scalar_lookup_30 .= self_.catalogs.contract_identities.get(source.identity);if scalar_lookup_30 {let known:u32=scalar_lookup_30;return known,squid_error::Error.none;}var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);copier.associated=source.members.len!=0;let result,err=copyContractBody(self_,copier,producer,source);copier.reset();return result,err;}
+fn copyContract(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,squid_error::Error {
+    let source=producer.contracts[source_index];
+    let scalar_lookup_30 .= self_.catalogs.contract_identities.get(source.identity);
+    if scalar_lookup_30 {
+        let known:u32=scalar_lookup_30;
+        self_.has_associated_types=self_.has_associated_types || self_.contracts[known].members.len!=0;
+        return known,squid_error::Error.none;
+    }
+    if source.declaration==squid_reuse_principal_interface::forwarded_constructor {
+        return self_.copyForwardedContract(source.identity);
+    }
+    return self_.copyContractDefinition(producer,source);
+}
+fn copyForwardedContract(self_:Engine&,identity:Identity)->u32,squid_error::Error {
+    if !self_.producer_storage.present {return 0,squid_error::Error.invalid_artifact;}
+    let project .= self_.producer_storage.value.context.borrow();
+    if !project {return 0,squid_error::Error.invalid_artifact;}
+    let module=project.catalogModule(identity.unit);
+    if !module.present {return 0,squid_error::Error.invalid_artifact;}
+    let producer=module.value.catalog();
+    let indices .= self_.catalogs.producer_contract_indices;
+    if !indices.contains(identity) {
+        for contract,index in producer.contracts {
+            if contract.identity.unit!=identity.unit {continue;}
+            if !contract.private {indices.insert(contract.identity,index as u32);}
+        }
+    }
+    let index .= indices.get(identity);
+    if !index {return 0,squid_error::Error.invalid_artifact;}
+    return self_.copyContractDefinition(producer,producer.contracts[index]);
+}
+fn copyContractDefinition(self_:Engine&,producer:const DeclarationCatalog&,source:Contract)->u32,squid_error::Error {
+    self_.has_associated_types=self_.has_associated_types || source.members.len!=0;
+    var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);
+    copier.associated=source.members.len!=0;
+    let result,err=copyContractBody(self_,copier,producer,source);
+    copier.reset();
+    return result,err;
+}
 fn copyContractBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Contract)->u32,squid_error::Error {
-    var variables:u32[>..<]=[];for old in producer.types.list(source.variables) {let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}copier.mapping.insert(producer.types.head(old,0),fresh);variables.push(fresh);}let rows,err=copier.quantifiedRows(source.row_variables);if err!=squid_error::Error.none {return 0,err;}var parameters:u32[>..<]=[];for old in producer.types.list(source.parameters) {let copied,err=copier.copy(old,0);if err!=squid_error::Error.none {return 0,err;}parameters.push(copied);}let start=self_.contract_predicates.len as u32;for old in producer.contract_predicates[source.predicates.start..source.predicates.start+source.predicates.len] {let predicate,err=copyPredicate(copier,old);if err!=squid_error::Error.none {return 0,err;}self_.contract_predicates.push(predicate);}
-    var row_parameters:u32[>..<]=[];for old in producer.types.list(source.row_parameters) {let copied,err=copier.copyRow(old,0);if err!=squid_error::Error.none {return 0,err;}row_parameters.push(copied);}let member_start=self_.contract_members.len as u32;for old in producer.contract_members[source.members.start..source.members.start+source.members.len] {var member=old;let root,err=copier.copy(old.root,0);if err!=squid_error::Error.none {return 0,err;}member.root=root;self_.contract_members.push(member);}
-    let index=self_.contracts.len as u32;let patterns,err=self_.copyParameterPatterns(producer.parameter_patterns,source.patterns,copier);if err!=squid_error::Error.none {return 0,err;}let quantified,err=self_.types.saveList(variables);if err!=squid_error::Error.none {return 0,err;}let parameter_list,err=self_.types.saveList(parameters);if err!=squid_error::Error.none {return 0,err;}let names,err=self_.types.saveList(producer.types.list(source.parameter_names));if err!=squid_error::Error.none {return 0,err;}let row_names,err=self_.types.saveList(producer.types.list(source.row_parameter_names));if err!=squid_error::Error.none {return 0,err;}let row_list,err=self_.types.saveList(row_parameters);if err!=squid_error::Error.none {return 0,err;}
+    var vars_buf:u32[16]=[0;16];var vars_len:i64=0;var vars_heap:u32[>..<]=[];
+    let src_vars=producer.types.list(source.variables);
+    for old in src_vars {
+        let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+        copier.mapping.insert(producer.types.head(old,0),fresh);
+        if src_vars.len<=16 {vars_buf[vars_len]=fresh;vars_len++;} else {vars_heap.push(fresh);}
+    }
+    let rows,err=copier.quantifiedRows(source.row_variables);if err!=squid_error::Error.none {return 0,err;}
+    var params_buf:u32[16]=[0;16];var params_len:i64=0;var params_heap:u32[>..<]=[];
+    let src_params=producer.types.list(source.parameters);
+    for old in src_params {
+        let copied,err=copier.copy(old,0);if err!=squid_error::Error.none {return 0,err;}
+        if src_params.len<=16 {params_buf[params_len]=copied;params_len++;} else {params_heap.push(copied);}
+    }
+    let start=self_.contract_predicates.len as u32;for old in producer.contract_predicates[source.predicates.start..source.predicates.start+source.predicates.len] {let predicate,err=copyPredicate(copier,old);if err!=squid_error::Error.none {return 0,err;}self_.contract_predicates.push(predicate);}
+    var rparams_buf:u32[16]=[0;16];var rparams_len:i64=0;var rparams_heap:u32[>..<]=[];
+    let src_rparams=producer.types.list(source.row_parameters);
+    for old in src_rparams {
+        let copied,err=copier.copyRow(old,0);if err!=squid_error::Error.none {return 0,err;}
+        if src_rparams.len<=16 {rparams_buf[rparams_len]=copied;rparams_len++;} else {rparams_heap.push(copied);}
+    }
+    let member_start=self_.contract_members.len as u32;for old in producer.contract_members[source.members.start..source.members.start+source.members.len] {var member=old;let root,err=copier.copy(old.root,0);if err!=squid_error::Error.none {return 0,err;}member.root=root;self_.contract_members.push(member);}
+    let index=self_.contracts.len as u32;let patterns,err=self_.copyParameterPatterns(producer.parameter_patterns,source.patterns,copier);if err!=squid_error::Error.none {return 0,err;}
+    var quantified=squid_check_types::List{..};var q_err=squid_error::Error.none;
+    if src_vars.len<=16 {let q,e=self_.types.saveList(vars_buf[..vars_len]);quantified=q;q_err=e;} else {let q,e=self_.types.saveList(vars_heap);quantified=q;q_err=e;}
+    if q_err!=squid_error::Error.none {return 0,q_err;}
+    var parameter_list=squid_check_types::List{..};var p_err=squid_error::Error.none;
+    if src_params.len<=16 {let p,e=self_.types.saveList(params_buf[..params_len]);parameter_list=p;p_err=e;} else {let p,e=self_.types.saveList(params_heap);parameter_list=p;p_err=e;}
+    if p_err!=squid_error::Error.none {return 0,p_err;}
+    let names,err=self_.types.saveList(producer.types.list(source.parameter_names));if err!=squid_error::Error.none {return 0,err;}let row_names,err=self_.types.saveList(producer.types.list(source.row_parameter_names));if err!=squid_error::Error.none {return 0,err;}
+    var row_list=squid_check_types::List{..};var r_err=squid_error::Error.none;
+    if src_rparams.len<=16 {let r,e=self_.types.saveList(rparams_buf[..rparams_len]);row_list=r;r_err=e;} else {let r,e=self_.types.saveList(rparams_heap);row_list=r;r_err=e;}
+    if r_err!=squid_error::Error.none {return 0,r_err;}
     self_.contracts.push(Contract{ private:source.private, identity:source.identity, name:source.name, parameters:parameter_list, variables:quantified, patterns:patterns, parameter_names:names, row_variables:rows, row_parameter_names:row_names, row_parameters:row_list, predicates:squid_check_types::List{start,source.predicates.len, ..}, members:squid_check_types::List{member_start,source.members.len, ..}, requires_implementation:source.requires_implementation, .. });self_.catalogs.contract_identities.insert(source.identity,index);return index,squid_error::Error.none;
 }
-fn copyImplementation(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,squid_error::Error {let source=producer.implementations[source_index];for prior,index in self_.implementations {if prior.identity==source.identity {return index as u32,squid_error::Error.none;}}if self_.implementations.len>=4096 {return 0,squid_error::Error.type_limit;}for contract,index in producer.contracts {if contract.identity==source.contract {let copied,err=self_.copyContract(producer,index as u32);if err!=squid_error::Error.none {return 0,err;}break;}}var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);copier.associated=true;let result,err=copyImplementationBody(self_,copier,producer,source);copier.reset();return result,err;}
+fn copyImplementation(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,squid_error::Error {
+    let source=producer.implementations[source_index];
+    let existing .= self_.catalogs.implementation_identities.get(source.identity);
+    if existing {let known:u32=existing;return known,squid_error::Error.none;}
+    if self_.implementations.len>=4096 {return 0,squid_error::Error.type_limit;}
+    if source.declaration==squid_reuse_principal_interface::forwarded_constructor {
+        return self_.copyForwardedImplementation(source.identity);
+    }
+    return self_.copyImplementationDefinition(producer,source);
+}
+fn copyForwardedImplementation(self_:Engine&,identity:Identity)->u32,squid_error::Error {
+    if !self_.producer_storage.present {return 0,squid_error::Error.invalid_artifact;}
+    let project .= self_.producer_storage.value.context.borrow();
+    if !project {return 0,squid_error::Error.invalid_artifact;}
+    let module=project.catalogModule(identity.unit);
+    if !module.present {return 0,squid_error::Error.invalid_artifact;}
+    let producer=module.value.catalog();
+    let indices .= self_.catalogs.producer_implementation_indices;
+    if !indices.contains(identity) {
+        for impl_,index in producer.implementations {
+            if impl_.identity.unit!=identity.unit {continue;}
+            if !impl_.private {indices.insert(impl_.identity,index as u32);}
+        }
+    }
+    let index .= indices.get(identity);
+    if !index {return 0,squid_error::Error.invalid_artifact;}
+    return self_.copyImplementationDefinition(producer,producer.implementations[index]);
+}
+fn copyImplementationDefinition(self_:Engine&,producer:const DeclarationCatalog&,source:Implementation)->u32,squid_error::Error {
+    if !self_.catalogs.contract_identities.contains(source.contract) {
+        for contract,index in producer.contracts {
+            if contract.identity==source.contract {
+                let copied,err=self_.copyContract(producer,index as u32);
+                if err!=squid_error::Error.none {return 0,err;}
+                break;
+            }
+        }
+    }
+    var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);
+    copier.associated=true;
+    let result,err=copyImplementationBody(self_,copier,producer,source);
+    copier.reset();
+    return result,err;
+}
 fn copyImplementationBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Implementation)->u32,squid_error::Error {
-    var variables:u32[>..<]=[];for old in producer.types.list(source.variables) {let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}copier.mapping.insert(producer.types.head(old,0),fresh);variables.push(fresh);}let rows,err=copier.quantifiedRows(source.row_variables);if err!=squid_error::Error.none {return 0,err;}var head:u32[>..<]=[];for root in producer.types.list(source.head) {let copied,err=copier.copy(root,0);if err!=squid_error::Error.none {return 0,err;}head.push(copied);}var row_parameters:u32[>..<]=[];for row in producer.types.list(source.row_parameters) {let copied,err=copier.copyRow(row,0);if err!=squid_error::Error.none {return 0,err;}row_parameters.push(copied);}let predicate_start=self_.implementation_predicates.len as u32;
+    var vars_buf:u32[16]=[0;16];var vars_len:i64=0;var vars_heap:u32[>..<]=[];
+    let src_vars=producer.types.list(source.variables);
+    for old in src_vars {
+        let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return 0,err;}
+        copier.mapping.insert(producer.types.head(old,0),fresh);
+        if src_vars.len<=16 {vars_buf[vars_len]=fresh;vars_len++;} else {vars_heap.push(fresh);}
+    }
+    let rows,err=copier.quantifiedRows(source.row_variables);if err!=squid_error::Error.none {return 0,err;}
+    var head_buf:u32[16]=[0;16];var head_len:i64=0;var head_heap:u32[>..<]=[];
+    let src_head=producer.types.list(source.head);
+    for root in src_head {
+        let copied,err=copier.copy(root,0);if err!=squid_error::Error.none {return 0,err;}
+        if src_head.len<=16 {head_buf[head_len]=copied;head_len++;} else {head_heap.push(copied);}
+    }
+    var rparams_buf:u32[16]=[0;16];var rparams_len:i64=0;var rparams_heap:u32[>..<]=[];
+    let src_rparams=producer.types.list(source.row_parameters);
+    for row in src_rparams {
+        let copied,err=copier.copyRow(row,0);if err!=squid_error::Error.none {return 0,err;}
+        if src_rparams.len<=16 {rparams_buf[rparams_len]=copied;rparams_len++;} else {rparams_heap.push(copied);}
+    }
+    let predicate_start=self_.implementation_predicates.len as u32;
     for old in producer.implementation_predicates[source.predicates.start..source.predicates.start+source.predicates.len] {let predicate,err=copyPredicate(copier,old);if err!=squid_error::Error.none {return 0,err;}self_.implementation_predicates.push(predicate);}let member_start=self_.implementation_members.len as u32;for old in producer.implementation_members[source.members.start..source.members.start+source.members.len] {var value=old;let root,err=copier.copy(old.root,0);if err!=squid_error::Error.none {return 0,err;}value.root=root;self_.implementation_members.push(value);}
-    let index=self_.implementations.len as u32;let head_list,err=self_.types.saveList(head);if err!=squid_error::Error.none {return 0,err;}let quantified,err=self_.types.saveList(variables);if err!=squid_error::Error.none {return 0,err;}let names,err=self_.types.saveList(producer.types.list(source.parameter_names));if err!=squid_error::Error.none {return 0,err;}let row_list,err=self_.types.saveList(row_parameters);if err!=squid_error::Error.none {return 0,err;}let row_names,err=self_.types.saveList(producer.types.list(source.row_parameter_names));if err!=squid_error::Error.none {return 0,err;}
-    self_.implementations.push(Implementation{ origin_span:source.origin_span, private:source.private, identity:source.identity, name:source.name, contract:source.contract, head:head_list, variables:quantified, parameter_names:names, row_variables:rows, row_parameter_names:row_names, row_parameters:row_list, predicates:squid_check_types::List{predicate_start,source.predicates.len, ..}, members:squid_check_types::List{member_start,source.members.len, ..}, .. });return index,squid_error::Error.none;
+    let index=self_.implementations.len as u32;
+    var head_list=squid_check_types::List{..};var h_err=squid_error::Error.none;
+    if src_head.len<=16 {let h,e=self_.types.saveList(head_buf[..head_len]);head_list=h;h_err=e;} else {let h,e=self_.types.saveList(head_heap);head_list=h;h_err=e;}
+    if h_err!=squid_error::Error.none {return 0,h_err;}
+    var quantified=squid_check_types::List{..};var q_err=squid_error::Error.none;
+    if src_vars.len<=16 {let q,e=self_.types.saveList(vars_buf[..vars_len]);quantified=q;q_err=e;} else {let q,e=self_.types.saveList(vars_heap);quantified=q;q_err=e;}
+    if q_err!=squid_error::Error.none {return 0,q_err;}
+    let names,err=self_.types.saveList(producer.types.list(source.parameter_names));if err!=squid_error::Error.none {return 0,err;}
+    var row_list=squid_check_types::List{..};var r_err=squid_error::Error.none;
+    if src_rparams.len<=16 {let r,e=self_.types.saveList(rparams_buf[..rparams_len]);row_list=r;r_err=e;} else {let r,e=self_.types.saveList(rparams_heap);row_list=r;r_err=e;}
+    if r_err!=squid_error::Error.none {return 0,r_err;}
+    let row_names,err=self_.types.saveList(producer.types.list(source.row_parameter_names));if err!=squid_error::Error.none {return 0,err;}
+    self_.implementations.push(Implementation{ origin_span:source.origin_span, private:source.private, identity:source.identity, name:source.name, contract:source.contract, head:head_list, variables:quantified, parameter_names:names, row_variables:rows, row_parameter_names:row_names, row_parameters:row_list, predicates:squid_check_types::List{predicate_start,source.predicates.len, ..}, members:squid_check_types::List{member_start,source.members.len, ..}, .. });
+    self_.catalogs.implementation_identities.insert(source.identity,index);
+    return index,squid_error::Error.none;
 }
 fn implementationScope(self_:Engine&,declaration:Implementation)->squid_error::Error {let variables=checkedTypeList(self_.types,declaration.variables);let type_span_7=checkedTypeList(self_.types,declaration.parameter_names);for index in 0..(type_span_7.len as i64) {let name=self_.types.list(type_span_7)[index];let growth=self_.type_env.append(Engine_type_env{name,self_.types.list(variables)[index], ..});if growth!=squid_error::Error.none {return growth;}}let rows=checkedTypeList(self_.types,declaration.row_parameters);let type_span_8=checkedTypeList(self_.types,declaration.row_parameter_names);for index in 0..(type_span_8.len as i64) {let name=self_.types.list(type_span_8)[index];let growth=self_.row_env.append(Engine_row_env{name,self_.types.list(rows)[index], ..});if growth!=squid_error::Error.none {return growth;}}return squid_error::Error.none;}
 fn implementationHeaders(self_:Engine&)->squid_error::Error {let saved=self_.defer_associated;self_.defer_associated=true;let err=implementationHeadersBody(self_);self_.defer_associated=saved;return err;}
@@ -1915,7 +2124,9 @@ fn traitConstImplementationOwned(self_:Engine&,id:u32,decl:squid_parse_ast::Valu
     let variable_list,err=self_.types.saveList(variables);if err!=squid_error::Error.none {return err;}
     let name_list,err=self_.types.saveList(names);if err!=squid_error::Error.none {return err;}
     let row_list,err=self_.types.saveList(rows);if err!=squid_error::Error.none {return err;}
-    self_.implementations.push(Implementation{origin_span:squid_support::some(self_.tree.span(id)),declaration:id,private:squid_parse_ast::declaration_traits(self_.tree,id).private,identity:Identity{self_.unit,squid_check_types::opaque_name_bit|decl.name, ..},name:decl.name,contract:contract.identity,head:head_list,variables:variable_list,parameter_names:name_list,row_variables:row_list,members:members, ..});
+    let impl_identity=Identity{self_.unit,squid_check_types::opaque_name_bit|decl.name, ..};
+    self_.implementations.push(Implementation{origin_span:squid_support::some(self_.tree.span(id)),declaration:id,private:squid_parse_ast::declaration_traits(self_.tree,id).private,identity:impl_identity,name:decl.name,contract:contract.identity,head:head_list,variables:variable_list,parameter_names:name_list,row_variables:row_list,members:members, ..});
+    self_.catalogs.implementation_identities.insert(impl_identity,index);
     self_.catalogs.implementation_names.insert(Qualified{0,decl.name, ..},index);
     var owner=contract.identity.unit==self_.unit;
     if !owner {

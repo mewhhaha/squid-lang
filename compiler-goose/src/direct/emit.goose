@@ -918,25 +918,41 @@ fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowe
     }
     return BindingRef { 0, 0 }, false, true;
 }
+fn matchAssociatedInCatalog(g: const Generator&, m: const Module&, catalog: const Module&, identity: NominalIdentity, member: u32, want_sp: squid_support::Option<const u8[:]>, operator: Operator) -> BindingRef, bool {
+    for method in catalog.associated {
+        // Unit zero names built-in receivers; nominals carry their unit.
+        if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
+        if member != 0 {
+            if method.member != member {
+                if !want_sp.present || method.member == 0 { continue; }
+                let msp = catalog.fieldSpelling(method.member);
+                if !msp.present || msp.value != want_sp.value { continue; }
+            }
+        } else if method.operator != operator { continue; }
+        var target = method.target;
+        if target.unit == 0 { target.unit = catalog.unit; }
+        if !hasUnit(g, target.unit) { continue; }
+        let defining .= unitModule(g, target.unit);
+        if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
+        return resolve(g, catalog, target), true;
+    }
+    return BindingRef { 0, 0 }, false;
+}
 fn findDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
+    let want_sp = if member != 0 { m.fieldSpelling(member) } else { squid_support::none<const u8[:]>() };
+    let t0, ok0 = matchAssociatedInCatalog(g, m, m, identity, member, want_sp, operator);
+    if ok0 { return t0, true; }
     var owner_unit = m.unit;
     if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-    for index in 0..2 {
-        if index == 1 && owner_unit == m.unit { continue; }
-        var catalog_unit = m.unit;
-        if index == 1 { catalog_unit = owner_unit; }
-        let catalog .= unitModule(g, catalog_unit);
-        for method in catalog.associated {
-            // Unit zero names built-in receivers; nominals carry their unit.
-            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-            if member != 0 { if method.member != member { continue; } } else if method.operator != operator { continue; }
-            var target = method.target;
-            if target.unit == 0 { target.unit = catalog.unit; }
-            if !hasUnit(g, target.unit) { continue; }
-            let defining .= unitModule(g, target.unit);
-            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-            return resolve(g, catalog, target), true;
-        }
+    if owner_unit != m.unit {
+        let t1, ok1 = matchAssociatedInCatalog(g, m, unitModule(g, owner_unit), identity, member, want_sp, operator);
+        if ok1 { return t1, true; }
+    }
+    for u_idx in 0..g.units.len {
+        let cu = g.units[u_idx].unit;
+        if cu == m.unit || cu == owner_unit { continue; }
+        let t2, ok2 = matchAssociatedInCatalog(g, m, g.units[u_idx], identity, member, want_sp, operator);
+        if ok2 { return t2, true; }
     }
     return BindingRef { 0, 0 }, false;
 }
@@ -950,28 +966,37 @@ fn reverseOpMethodName(op: squid_check_core::Op) -> const u8[:] {
         _ => { return ""; },
     }
 }
+fn matchReverseInCatalog(g: const Generator&, m: const Module&, catalog: const Module&, identity: NominalIdentity, rname: const u8[:]) -> BindingRef, bool {
+    for method in catalog.associated {
+        if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
+        if method.member == 0 { continue; }
+        let sp = catalog.fieldSpelling(method.member);
+        if !sp.present || sp.value != rname { continue; }
+        var target = method.target;
+        if target.unit == 0 { target.unit = catalog.unit; }
+        if !hasUnit(g, target.unit) { continue; }
+        let defining .= unitModule(g, target.unit);
+        if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
+        return resolve(g, catalog, target), true;
+    }
+    return BindingRef { 0, 0 }, false;
+}
 fn findReverseDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
     let rname = reverseOpMethodName(op);
     if rname.len == 0 { return BindingRef { 0, 0 }, false; }
+    let t0, ok0 = matchReverseInCatalog(g, m, m, identity, rname);
+    if ok0 { return t0, true; }
     var owner_unit = m.unit;
     if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
-    for index in 0..2 {
-        if index == 1 && owner_unit == m.unit { continue; }
-        var catalog_unit = m.unit;
-        if index == 1 { catalog_unit = owner_unit; }
-        let catalog .= unitModule(g, catalog_unit);
-        for method in catalog.associated {
-            if method.identity.unit != identity.unit || method.identity.decl != identity.decl { continue; }
-            if method.member == 0 { continue; }
-            let sp = catalog.fieldSpelling(method.member);
-            if !sp.present || sp.value != rname { continue; }
-            var target = method.target;
-            if target.unit == 0 { target.unit = catalog.unit; }
-            if !hasUnit(g, target.unit) { continue; }
-            let defining .= unitModule(g, target.unit);
-            if defining.unit != m.unit && defining.binding(target.binding).private { continue; }
-            return resolve(g, catalog, target), true;
-        }
+    if owner_unit != m.unit {
+        let t1, ok1 = matchReverseInCatalog(g, m, unitModule(g, owner_unit), identity, rname);
+        if ok1 { return t1, true; }
+    }
+    for u_idx in 0..g.units.len {
+        let cu = g.units[u_idx].unit;
+        if cu == m.unit || cu == owner_unit { continue; }
+        let t2, ok2 = matchReverseInCatalog(g, m, g.units[u_idx], identity, rname);
+        if ok2 { return t2, true; }
     }
     return BindingRef { 0, 0 }, false;
 }

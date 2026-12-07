@@ -4951,7 +4951,9 @@
           "binding"
         ]
       ],
-      "unwired": []
+      "unwired": [
+        "target"
+      ]
     },
     {
       "name": "[]reuse.principal_interface.Associated",
