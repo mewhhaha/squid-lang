@@ -66,7 +66,6 @@ struct State64 {
 fn initial(seed: u64) -> u64[4] {
     return [seed + lane_a, seed + lane_b, seed + lane_c, seed + lane_d];
 }
-fn init64(seed: u64) -> State64 { State64 {initial(seed), seed, 0, [0;32]} }
 // Each word feeds two different lanes, once through multiplication and
 // once after its neighbor's rotate. A second word in the same lane cannot
 // simply XOR away both contributions made by the first word.
@@ -123,7 +122,6 @@ inline fn finish64(seed: u64, prefix: u64, suffix: u64) -> u64 {
     return scramble(prefix + suffix) ^ rot((seed ^ lane_a) * mult_c,spin_d);
 }
 fn hashU32(key: u32) -> u64 { finish64(0, 4 * length_salt, key as u64) }
-fn hashU64(key: u64) -> u64 { finish64(0, 8 * length_salt, key) }
 fn hash64(seed: u64, bytes: const u8[:]) -> u64 {
     let n = bytes.len;
     let frame = seed ^ (n as u64 * length_salt);
@@ -219,13 +217,6 @@ fn start(domain: u64) -> State256 {
     return s;
 }
 fn init256() -> State256 { start(0) }
-fn startKey(domain: u64, key: u8[32]) -> State256 {
-    var s = start(domain);
-    for i in 4 { s.words[i] ^= loadWord(key,i*8); }
-    permute(s.words);
-    return s;
-}
-fn initKeyed256(key: u8[32]) -> State256 { startKey(1,key) }
 
 // XOR an incomplete run at its rate offset. No byte outside the slice is read.
 fn fragment(s: State256&, var at: i64, data: const u8[:]) {
@@ -294,7 +285,4 @@ fn final(s: State256) -> u8[32] {
 }
 fn hash256(bytes: const u8[:]) -> u8[32] {
     var s = init256(); update(s,bytes); return final(s);
-}
-fn initDerived256(context: const u8[:]) -> State256 {
-    var s = start(2); update(s,context); return startKey(3,final(s));
 }

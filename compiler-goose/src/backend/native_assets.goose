@@ -85,7 +85,6 @@ fn init(options: Options) -> Session,Error {
 }
 fn deinit(self_: Session&) {let last .=self_.last;if last {last.deinit();self_.last .= null;}self_.options = Options {..};if self_.owned_definitions.len != 0 {definition_runs.free_slice(self_.owned_definitions);}if self_.owned_roots.len != 0 {root_runs.free_slice(self_.owned_roots);}self_.owned_definitions = default<Definition[:]>();self_.owned_roots = default<const u8[:][:]>();self_.texts.freeTexts();}
 fn commit(self_: Session&,candidate: Candidate&) {assert(candidate.owner_id != 0 && !candidate.issue.present);let last .=self_.last;if last {last.deinit();}self_.last .= candidate;}
-fn reusable_(self_: const Session&,module: const u8[:],input: const u8[:],kind: Kind,bytes: const u8[:]) -> squid_support::Option<Module> {let last .=self_.last;if !last {return squid_support::none<Module>();}for old in last.modules.items {if old.definition.kind == kind && old.module == module && old.canonical == input && old.bytes == bytes {return squid_support::some<Module>(old);}}return squid_support::none<Module>();}
 fn utf16Less(left: const u8[:],right: const u8[:]) -> bool {
     var l: i64 = 0;var r: i64 = 0;
     while l < left.len && r < right.len {

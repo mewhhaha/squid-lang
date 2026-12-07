@@ -153,5 +153,4 @@ fn runProjectChecks(self_:Workers&,parent:Engine&,order:const u32[:],width:i64,j
 // All child processes have ended by the time runProjectChecks returns.
 fn cancelProjectChecks(self_:Workers&) {}
 fn checkProjectWithWorkers(source:Project)->CheckedProject,Error {var executor=Workers{..};return checkProject(executor,source);}
-fn checkProjectForEditorWithWorkers(source:Project,query:EditorQuery)->CheckedProject,Error {var executor=Workers{..};return checkProjectForEditor(executor,source,query);}
 fn checkProjectToFirstDiagnosticWithWorkers(source:Project)->CheckedProject,Error {var executor=Workers{..};return checkProjectToFirstDiagnostic(executor,source);}

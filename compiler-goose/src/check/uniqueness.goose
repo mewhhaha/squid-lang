@@ -1851,17 +1851,6 @@ fn sharedIntoPlace(self_: Analyzer&, target: Place) {
 }
 // After a value that may be shared is stored into the storage that `id` and
 // the field steps of `selectors` before their first index select.
-fn sharedInto(self_: Analyzer&, m: const Module&, id: u32, selectors: const UpdateStep[:]) {
-    var target, found = place(self_, m, id);
-    if !found || !local(self_, target.binding) { return; }
-    for step in selectors {
-        if step.kind != squid_check_core::UpdateKind.field { break; }
-        if target.len == 8 { kill(self_, target.binding); return; }
-        target.fields[target.len] = m.projection(step.projection).field;
-        target.len += 1;
-    }
-    sharedIntoPlace(self_, target);
-}
 
 // ---- Visits ------------------------------------------------------------
 
@@ -2868,14 +2857,6 @@ fn trusted(self_: const Analyzer&, m: const Module&, binding: u32) -> bool {
 }
 // Whether the storage `node` names is a local's own: nothing else holds
 // it, so writing it in place is the local's business alone.
-fn storageOwned(self_: const Analyzer&, m: const Module&, node: u32) -> bool {
-    let target, found = place(self_, m, node);
-    if !found || !local(self_, target.binding) { return false; }
-    var fact = self_.facts[target.binding];
-    if fact == spent { return false; }
-    for at in 0..target.len { fact = field(self_, fact, target.fields[at]); }
-    return unique(fact);
-}
 fn paramBitOfBinding(pbindings: const u32[:], binding: u32) -> u32 {
     for pb, pos in pbindings {
         if pb == binding { return (1 as u32) << (pos as! u32); }

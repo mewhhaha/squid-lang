@@ -182,7 +182,6 @@ fn unit(self_:const Project&,id:UnitId)->const Unit& {assert(id!=0);return self_
 fn filename(self_:const Project&,id:UnitId)->const u8[:] {return self_.symbols.get(self_.unit(id).filename);}
 fn unitImports(self_:const Project&,id:UnitId)->const Import[:] {let range=self_.unit(id).imports;return self_.imports.items[range.start..range.start+range.len];}
 fn declaration(self_:const Project&,id:DeclarationId)->squid_parse_ast::Node {return self_.unit(id.unit).tree.node(id.node);}
-fn declarationSpan(self_:const Project&,id:DeclarationId)->Span {return self_.unit(id.unit).tree.span(id.node);}
 struct Origin {unit:UnitId=0,span:Span=Span {..}}
 enum Visit {unloaded,pending,active,finished}
 struct Frame {unit:UnitId,next:u32=0}
@@ -1067,22 +1066,6 @@ fn validateReuseMask(dependency:const squid_reuse_frozen_dependency::FrozenDepen
     return squid_error::Error.none;
 }
 reusable[] var owned_order:u32[>..]=[];
-fn releaseOrder(order:const u32[:]) {if order.len==0 {return;}owned_order.free_slice(order);}
-fn freshOrder(source:const Project&)->u32[:],Error {
-    var seen:bool[>..<]=[];seen.resize(source.units.len,false);var order:u32[>..<]=[];var stack:Frame[>..<]=[];
-    for root in [source.prelude_unit,source.entry] {
-        if root==0 {continue;}if root>seen.len {return default<u32[:]>(),squid_error::Error.invalid_unit;}if seen[root-1] {continue;}
-        seen[root-1]=true;if root!=source.entry {order.push(root);}stack.push(Frame {root, ..});
-        while stack.len!=0 {
-            let top=stack.len-1;let frame=stack[top];let edges=source.unitImports(frame.unit);
-            if frame.next==edges.len {stack.resize(top);continue;}
-            stack[top].next++;let target=edges[frame.next].target;
-            if target==0||target>seen.len||target==source.entry {return default<u32[:]>(),squid_error::Error.invalid_unit;}if seen[target-1] {continue;}
-            seen[target-1]=true;order.push(target);stack.push(Frame {target, ..});
-        }
-    }
-    let result=owned_order.alloc_slice(order.len);for id,index in order {result[index]=id;}return result,squid_error::Error.none;
-}
 fn loadCompiled(entrypath:const u8[:],options:Options,dependency:squid_reuse_dependency_payload::Owned<squid_reuse_frozen_dependency::FrozenDependency>&)->Project,Error {
     var inputs=FileInputs {..};var context=LoadContext {entrypath:entrypath,dependency:dependency.value,mutable:dependency.value,mutable_owner:dependency.owner, ..};
     let error=withLoader(options,inputs,context,loadCompiledMode);if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.value.modules,default<const bool[:]>()),squid_error::Error.none;
@@ -1099,11 +1082,6 @@ fn loadCompiledMixedReadOnly<P>(entrypath:const u8[:],options:Options,dependency
     let valid=validateReuseMask(dependency,reuse);if valid!=squid_error::Error.none {return Project {..},valid;}
     var context=LoadContext {entrypath:entrypath,dependency:dependency,reuse:squid_support::some<const bool[:]>(reuse),provided:true, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
     if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.modules,reuse),squid_error::Error.none;
-}
-fn loadLibraryReadOnly<P>(entrypath:const u8[:],options:Options,library:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,reuse:const bool[:])->Project,Error {
-    let valid=validateReuseMask(library,reuse);if valid!=squid_error::Error.none {return Project {..},valid;}
-    var context=LoadContext {entrypath:entrypath,dependency:library,reuse:squid_support::some<const bool[:]>(reuse),library:true,provided:true, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
-    if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,library.modules,reuse),squid_error::Error.none;
 }
 
 fn loadCompiledMode<P>(context:LoadContext&,loader:Loader<P>&)->Error {

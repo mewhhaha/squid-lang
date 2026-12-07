@@ -14,9 +14,7 @@ struct Graph {
 enum Source { inactive, store { lease:u32,generation:u64 }, frozen { value: Graph } }
 // Reader keys keep observation authority without retaining mutation-capable headers.
 fn fromStore(store:const squid_check_types::Store&)->Source {let canonical=squid_check_types::checkedView(store);return Source.store{lease:canonical.lease,generation:canonical.owner_generation};}
-fn validSource(source:Source)->bool {match source {inactive=>{return false;},store key=>{return squid_check_types::validLease(key.lease,key.generation);},frozen=>{return true;},}}
 fn fromPatterns(store:squid_check_parameter_patterns::Store)->Patterns {let canonical=squid_check_parameter_patterns::checkedView(store);return Patterns.store{lease:canonical.lease,generation:canonical.generation};}
-fn validPatterns(source:Patterns)->bool {match source {inactive=>{return false;},store key=>{return squid_check_parameter_patterns::validLease(key.lease,key.generation);},frozen=>{return true;},}}
 fn head(self_: Source, id: squid_check_types::Id, at: squid_check_types::Cursor) -> squid_check_types::Id {
     match self_ { inactive => { abort("inactive frozen source descriptor"); }, store s => { let view:const squid_check_types::Store& =squid_check_types::canonical(s.lease,s.generation);return view.head(id, at); }, frozen => { return id; }, }
 }

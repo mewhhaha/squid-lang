@@ -22,7 +22,6 @@
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
-#include <direct.h>
 #include <psapi.h>
 #include <bcrypt.h>
 #include <sys/stat.h>
@@ -34,21 +33,13 @@
 #include <sys/stat.h>
 #include <sys/resource.h>
 #include <pthread.h>
-#include <spawn.h>
 #include <signal.h>
 #include <sys/wait.h>
-#include <sys/file.h>
 #include <sys/mman.h>
 #if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
 #define MAP_ANONYMOUS MAP_ANON
 #endif
 #include <dirent.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 #endif
 
 _Static_assert(sizeof(void *) == 8, "the native port uses the Goose C.2 64-bit host layout");
@@ -86,19 +77,6 @@ uint32_t squid_platform_is_linux(void) {
     return 0;
 #endif
 }
-uint32_t squid_i32_bits(int32_t value) {
-    uint32_t result;
-    memcpy(&result, &value, sizeof(result));
-    return result;
-}
-int32_t squid_i32_from_bits(uint32_t value) {
-    int32_t result;
-    memcpy(&result, &value, sizeof(result));
-    return result;
-}
-float squid_f32_mul_add(float left, float right, float addend) {
-    return fmaf(left, right, addend);
-}
 static int squid_argc;
 static char **squid_argv;
 int64_t squid_argument_count(void) { return squid_argc; }
@@ -117,14 +95,6 @@ int64_t squid_environment_size(const uint8_t *name) {
     const char *value = getenv((const char *)name);
     if (!value) return -ENOENT;
     return (int64_t)strlen(value);
-}
-int64_t squid_environment_copy(const uint8_t *name, uint8_t *out, uint64_t capacity) {
-    const char *value = getenv((const char *)name);
-    if (!value) return -ENOENT;
-    size_t size = strlen(value);
-    if (size > capacity) return -ENAMETOOLONG;
-    memcpy(out, value, size);
-    return (int64_t)size;
 }
 
 #if defined(_WIN32)
@@ -184,7 +154,6 @@ int32_t squid_rename(const uint8_t *before, const uint8_t *after) {
     return 0;
 }
 int32_t squid_remove(const uint8_t *path) { if (_unlink((const char *)path) < 0) return -errno; return 0; }
-int32_t squid_mkdir(const uint8_t *path) { if (_mkdir((const char *)path) < 0) return -errno; return 0; }
 uint64_t squid_clock_ns(void) {
     static LARGE_INTEGER freq;
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
@@ -256,11 +225,6 @@ uint64_t squid_atomic_load(const uint64_t *value) {
     ReleaseSRWLockShared(&scalar_atomic_lock);
     return r;
 }
-void squid_atomic_store(uint64_t *value, uint64_t next) {
-    AcquireSRWLockExclusive(&scalar_atomic_lock);
-    scalar_store(value, next);
-    ReleaseSRWLockExclusive(&scalar_atomic_lock);
-}
 static SRWLOCK debug_print_lock = SRWLOCK_INIT;
 void squid_debug_write(const unsigned char *bytes, uint64_t count) {
     AcquireSRWLockExclusive(&debug_print_lock);
@@ -280,36 +244,10 @@ void squid_platform_entry_init(int argc, char **argv) {
     (void)_setmode(1, _O_BINARY);
     (void)_setmode(2, _O_BINARY);
 }
-int64_t squid_worker_spawn(uint32_t slot) { (void)slot; return -ENOSYS; }
-int32_t squid_worker_descriptor(uint32_t slot, _Bool writing) { (void)slot; (void)writing; return -EBADF; }
-void squid_worker_detach(void) {}
-int32_t squid_worker_stop(uint32_t slot) { (void)slot; return 0; }
-int32_t squid_worker_quiesce(void) { return 0; }
-int32_t squid_lock_open(const uint8_t *path) {
-    int fd = _open((const char *)path, _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
-    if (fd < 0) return -errno;
-    return fd;
-}
-int32_t squid_try_lock(int32_t fd, _Bool exclusive) { (void)fd; (void)exclusive; return 0; }
-int32_t squid_unlock(int32_t fd) { (void)fd; return 0; }
 int32_t squid_truncate(int32_t fd, uint64_t length) {
     if (length > (uint64_t)INT64_MAX) return -EOVERFLOW;
     if (_chsize_s(fd, (__int64)length) != 0) return -errno;
     return 0;
-}
-int64_t squid_pwrite(int32_t fd, const uint8_t *data, uint64_t count, uint64_t offset) {
-    if (count > (uint64_t)INT_MAX || offset > (uint64_t)INT64_MAX) return -EOVERFLOW;
-    __int64 saved = _lseeki64(fd, 0, SEEK_CUR);
-    if (_lseeki64(fd, (__int64)offset, SEEK_SET) < 0) return -(int64_t)errno;
-    int written = _write(fd, data, (unsigned int)count);
-    int err = errno;
-    if (saved >= 0) (void)_lseeki64(fd, saved, SEEK_SET);
-    if (written < 0) return -(int64_t)err;
-    return (int64_t)written;
-}
-void squid_sleep_ms(uint64_t milliseconds) {
-    if (milliseconds > (uint64_t)INFINITE - 1) milliseconds = (uint64_t)INFINITE - 1;
-    Sleep((DWORD)milliseconds);
 }
 int64_t squid_fork(void) { return -ENOSYS; }
 uint64_t squid_check_reply_open(void) { return 0; }
@@ -318,9 +256,7 @@ _Bool squid_check_reply_append(uint64_t handle, const uint8_t *bytes, uint64_t l
 int64_t squid_check_reply_size(uint64_t handle, uint64_t offset) { (void)handle; (void)offset; return -1; }
 int64_t squid_check_reply_copy(uint64_t handle, uint64_t offset, uint8_t *bytes, uint64_t length) { (void)handle; (void)offset; (void)bytes; (void)length; return -1; }
 _Noreturn void squid_job_exit(int32_t status) { _Exit(status); }
-int32_t squid_detach_session(void) { return -ENOSYS; }
 _Bool squid_wait_success(uint32_t pid) { (void)pid; return 0; }
-void squid_null_standard_io(void) {}
 int32_t squid_path_kind(const uint8_t *path) {
     DWORD attr = GetFileAttributesA((const char *)path);
     if (attr == INVALID_FILE_ATTRIBUTES) {
@@ -487,7 +423,6 @@ int32_t squid_rename(const uint8_t *before, const uint8_t *after) {
     return 0;
 }
 int32_t squid_remove(const uint8_t *path) { if (unlink((const char *)path) < 0) return -errno; return 0; }
-int32_t squid_mkdir(const uint8_t *path) { if (mkdir((const char *)path, 0777) < 0) return -errno; return 0; }
 static uint64_t read_clock(clockid_t clock) {
     struct timespec now;
     if (clock_gettime(clock, &now) < 0) return 0;
@@ -580,11 +515,6 @@ uint64_t squid_atomic_load(const uint64_t *value) {
     pthread_mutex_unlock(&scalar_atomic_lock);
     return result;
 }
-void squid_atomic_store(uint64_t *value, uint64_t next) {
-    pthread_mutex_lock(&scalar_atomic_lock);
-    scalar_store(value, next);
-    pthread_mutex_unlock(&scalar_atomic_lock);
-}
 
 static pthread_mutex_t debug_print_lock = PTHREAD_MUTEX_INITIALIZER;
 void squid_debug_write(const unsigned char *bytes, uint64_t count) {
@@ -605,171 +535,12 @@ void squid_platform_entry_init(int argc, char **argv) {
     squid_argc = argc;
     squid_argv = argv;
     signal(SIGPIPE, SIG_IGN);
-#ifdef __linux__
-    if (argc > 1 && strcmp(argv[1], "--worker") == 0) {
-        prctl(PR_SET_PDEATHSIG, SIGKILL);
-        if (getppid() == 1) _exit(1);
-    }
-#endif
-}
-struct squid_worker_process { pid_t pid; int input; int output; };
-static struct squid_worker_process squid_workers[16];
-extern char **environ;
-extern int32_t squid_request_stage_capability(void) __attribute__((weak));
-extern uint64_t squid_request_token(void) __attribute__((weak));
-int64_t squid_worker_spawn(uint32_t slot) {
-    if (slot >= 16 || squid_workers[slot].pid) return -EINVAL;
-    char executable[PATH_MAX];
-#if defined(__APPLE__)
-    uint32_t exe_size = (uint32_t)sizeof executable;
-    if (_NSGetExecutablePath(executable, &exe_size) != 0) return -ENAMETOOLONG;
-#else
-    ssize_t size = readlink("/proc/self/exe", executable, sizeof executable - 1);
-    if (size < 0) return -errno;
-    if ((size_t)size >= sizeof executable - 1) return -ENAMETOOLONG;
-    executable[size] = 0;
-#endif
-    int request[2], response[2];
-    if (pipe(request) < 0) return -errno;
-    if (pipe(response) < 0) { int saved = errno; close(request[0]); close(request[1]); return -saved; }
-    int all[4] = { request[0], request[1], response[0], response[1] };
-    for (size_t i = 0; i < 4; ++i) {
-        if (fcntl(all[i], F_SETFD, FD_CLOEXEC) < 0) {
-            int saved = errno;
-            for (size_t j = 0; j < 4; ++j) close(all[j]);
-            return -saved;
-        }
-    }
-    int capability = -1;
-    uint64_t token = 0;
-    if (squid_request_stage_capability && squid_request_token) {
-        int source = squid_request_stage_capability();
-        if (source >= 0) {
-            capability = fcntl(source, F_DUPFD_CLOEXEC, 3);
-            if (capability < 0) {
-                int saved = errno;
-                for (size_t i = 0; i < 4; ++i) close(all[i]);
-                return -saved;
-            }
-            token = squid_request_token();
-        }
-    }
-    posix_spawn_file_actions_t actions;
-    int error = posix_spawn_file_actions_init(&actions);
-    if (!error) {
-        error = posix_spawn_file_actions_adddup2(&actions, request[0], STDIN_FILENO);
-        if (!error) error = posix_spawn_file_actions_adddup2(&actions, response[1], STDOUT_FILENO);
-        for (size_t i = 0; !error && i < 4; ++i) {
-            if (all[i] != STDIN_FILENO && all[i] != STDOUT_FILENO)
-                error = posix_spawn_file_actions_addclose(&actions, all[i]);
-        }
-        /* POSIX dup2 file actions clear CLOEXEC, including source == target.
-         * Child bootstrap immediately restores it before runtime initialization. */
-        if (!error && capability >= 0)
-            error = posix_spawn_file_actions_adddup2(&actions, capability, capability);
-        char fd_text[32], token_text[32];
-        snprintf(fd_text, sizeof fd_text, "%d", capability);
-        snprintf(token_text, sizeof token_text, "%llu", (unsigned long long)token);
-        char *arguments[] = { executable, "--worker", NULL, NULL, NULL, NULL };
-        if (capability >= 0) {
-            arguments[2] = "--squid-request-oom";
-            arguments[3] = fd_text;
-            arguments[4] = token_text;
-        }
-        pid_t pid = 0;
-        if (!error) error = posix_spawn(&pid, executable, &actions, NULL, arguments, environ);
-        posix_spawn_file_actions_destroy(&actions);
-        if (capability >= 0) close(capability);
-        capability = -1;
-        if (!error) {
-            close(request[0]); close(response[1]);
-            squid_workers[slot] = (struct squid_worker_process){ pid, request[1], response[0] };
-            return pid;
-        }
-    }
-    if (capability >= 0) close(capability);
-    for (size_t i = 0; i < 4; ++i) close(all[i]);
-    return -error;
-}
-int32_t squid_worker_descriptor(uint32_t slot, _Bool writing) {
-    if (slot >= 16 || !squid_workers[slot].pid) return -EBADF;
-    if (writing) return squid_workers[slot].input;
-    return squid_workers[slot].output;
-}
-/* A forked request candidate owns copied descriptors, never the baseline's
- * worker processes. Detach without signalling or waiting for those workers. */
-void squid_worker_detach(void) {
-    for (size_t slot = 0; slot < 16; ++slot) {
-        struct squid_worker_process worker = squid_workers[slot];
-        squid_workers[slot] = (struct squid_worker_process){0};
-        if (worker.pid) { close(worker.input); close(worker.output); }
-    }
-}
-int32_t squid_worker_stop(uint32_t slot) {
-    if (slot >= 16) return -EINVAL;
-    struct squid_worker_process worker = squid_workers[slot];
-    if (!worker.pid) return 0;
-    squid_workers[slot] = (struct squid_worker_process){0};
-    close(worker.input); close(worker.output);
-    if (kill(worker.pid, SIGKILL) < 0 && errno != ESRCH) return -errno;
-    int status;
-    pid_t waited;
-    do { waited = waitpid(worker.pid, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited < 0 && errno != ECHILD) return -errno;
-    return 0;
-}
-/* Finish only candidate-owned jobs through EOF and runtime cleanup, so a
- * response cannot race adoption with a subsequent allocation refusal. All
- * inputs close before any join; the outer supervisor bounds a stuck child. */
-int32_t squid_worker_quiesce(void) {
-    for (size_t slot = 0; slot < 16; ++slot) {
-        if (squid_workers[slot].pid) {
-            close(squid_workers[slot].input);
-            squid_workers[slot].input = -1;
-        }
-    }
-    int error = 0;
-    for (size_t slot = 0; slot < 16; ++slot) {
-        struct squid_worker_process worker = squid_workers[slot];
-        if (!worker.pid) continue;
-        squid_workers[slot] = (struct squid_worker_process){0};
-        int status = 0;
-        pid_t waited;
-        do { waited = waitpid(worker.pid, &status, 0); } while (waited < 0 && errno == EINTR);
-        if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) error = -EPIPE;
-        close(worker.output);
-    }
-    return error;
 }
 
-int32_t squid_lock_open(const uint8_t *path) {
-    int fd;
-    do { fd = open((const char *)path, O_RDWR | O_CREAT | O_CLOEXEC, 0666); } while (fd < 0 && errno == EINTR);
-    if (fd < 0) return -errno;
-    return fd;
-}
-int32_t squid_try_lock(int32_t fd, _Bool exclusive) {
-    int operation = LOCK_SH | LOCK_NB;
-    if (exclusive) operation = LOCK_EX | LOCK_NB;
-    if (flock(fd, operation) < 0) return -errno;
-    return 0;
-}
-int32_t squid_unlock(int32_t fd) { if (flock(fd, LOCK_UN) < 0) return -errno; return 0; }
 int32_t squid_truncate(int32_t fd, uint64_t length) {
     if (length > INT64_MAX) return -EOVERFLOW;
     if (ftruncate(fd, (off_t)length) < 0) return -errno;
     return 0;
-}
-int64_t squid_pwrite(int32_t fd, const uint8_t *data, uint64_t count, uint64_t offset) {
-    if (count > SSIZE_MAX || offset > INT64_MAX) return -EOVERFLOW;
-    ssize_t written;
-    do { written = pwrite(fd, data, (size_t)count, (off_t)offset); } while (written < 0 && errno == EINTR);
-    if (written < 0) return -(int64_t)errno;
-    return written;
-}
-void squid_sleep_ms(uint64_t milliseconds) {
-    struct timespec pause = { (time_t)(milliseconds / 1000), (long)((milliseconds % 1000) * 1000000) };
-    while (nanosleep(&pause, &pause) < 0 && errno == EINTR) {}
 }
 int64_t squid_fork(void) { pid_t pid = fork(); if (pid < 0) return -(int64_t)errno; return pid; }
 
@@ -818,18 +589,11 @@ int64_t squid_check_reply_copy(uint64_t handle, uint64_t offset, uint8_t *bytes,
 }
 /* A checker copy releases nothing and flushes nothing at exit. */
 _Noreturn void squid_job_exit(int32_t status) { _exit(status); }
-int32_t squid_detach_session(void) { if (setsid() < 0) return -errno; return 0; }
 _Bool squid_wait_success(uint32_t pid) {
     int status;
     pid_t result;
     do { result = waitpid((pid_t)pid, &status, 0); } while (result < 0 && errno == EINTR);
     return result == (pid_t)pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-void squid_null_standard_io(void) {
-    int sink = open("/dev/null", O_RDWR);
-    if (sink < 0) return;
-    for (int fd = 0; fd < 3; ++fd) dup2(sink, fd);
-    if (sink > 2) close(sink);
 }
 
 /* Opaque OS directory cursors. Selection and source generation stay in Goose. */

@@ -453,7 +453,6 @@ struct Types {
     effects: EffectRows = EffectRows {..},
     operations: const squid_check_types::Operation[:] = default<const squid_check_types::Operation[:]>(),
 }
-fn emptyTypes()->Types {return Types{nodes:default<const squid_check_types::Node[:]>(),extra:default<const squid_check_types::Id[:]>(), ..};}
 struct Module {
     owner_id: u64 = 0,
     field_names: FieldName[:] = default<FieldName[:]>(),
@@ -567,45 +566,11 @@ fn operation(self_: const Types&, label: squid_check_effects::Label) -> squid_ch
 fn operationArguments(self_: const Types&, label: squid_check_effects::Label) -> const squid_check_types::Id[:] { return self_.list(self_.operation(label).arguments); }
 fn node(self_: const Module&, id: Id) -> Node { return self_.nodes[id]; }
 fn span(self_: const Module&, id: Id) -> Span { return self_.spans[id]; }
-fn namePoint(values: const RuntimeName[:], id: BindingId) -> u32, bool {
-    var low: i64 = 0; var high = values.len;
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let value = values[middle];
-        if value.binding < id { low = middle + 1; }
-        else if value.binding > id { high = middle; }
-        else { return value.point, true; }
-    }
-    return 0, false;
-}
-fn sourceNamePoint(self_: const Module&, binding_id: BindingId) -> u32 {
-    let point, found = namePoint(self_.source_names, binding_id);
-    if found { return point; }
-    return self_.binding(binding_id).span.start;
-}
-fn runtimeNamePoint(self_: const Module&, binding_id: BindingId) -> u32 {
-    let point, found = namePoint(self_.runtime_names, binding_id);
-    if found { return point; }
-    return self_.binding(binding_id).span.start;
-}
-fn isTagCall(self_: const Module&, id: Id) -> bool {
-    var low: i64 = 0; var high = self_.tag_calls.len;
-    while low < high {
-        let middle = low + (high - low) / 2; let value = self_.tag_calls[middle];
-        if value < id { low = middle + 1; } else if value > id { high = middle; } else { return true; }
-    }
-    return false;
-}
 fn typeOf(self_: const Module&, id: Id) -> squid_check_types::Id { return self_.nodes[id].ty; }
 fn operationValue(self_: const Module&, id: Id) -> OperationValue {
     assert(self_.node(id).tag == Tag.operation_value); return self_.operation_values[self_.node(id).a];
 }
 fn operationValueArguments(self_: const Module&, id: Id) -> const squid_check_types::Id[:] { return self_.types.list(self_.operationValue(id).arguments); }
-fn handleEffects(self_: const Module&, id: Id) -> squid_support::Option<HandleEffects> {
-    let value = self_.node(id); assert(value.tag == Tag.handle);
-    if value.c == 0 { return squid_support::Option<HandleEffects> { false, default<HandleEffects>() , ..}; }
-    return squid_support::Option<HandleEffects> { true, self_.handle_effects[value.c - 1] , ..};
-}
 fn dispatchSignature(self_: const Module&, id: Id) -> squid_check_types::Id {
     if self_.dispatch_signatures.len == 0 { return 0; } return self_.dispatch_signatures[id];
 }
@@ -1010,32 +975,11 @@ fn patternTagCode(value: PatternTag) -> u32 {
         collection => { return 8; },
     }
 }
-fn patternTagFromCode(code: u32) -> PatternTag, squid_error::Error {
-    match code {
-        0 => { return PatternTag.invalid, squid_error::Error.none; },
-        1 => { return PatternTag.wildcard, squid_error::Error.none; },
-        2 => { return PatternTag.bind, squid_error::Error.none; },
-        3 => { return PatternTag.constant, squid_error::Error.none; },
-        4 => { return PatternTag.value, squid_error::Error.none; },
-        5 => { return PatternTag.product, squid_error::Error.none; },
-        6 => { return PatternTag.constructor, squid_error::Error.none; },
-        7 => { return PatternTag.record_payload, squid_error::Error.none; },
-        8 => { return PatternTag.collection, squid_error::Error.none; },
-        _ => { return PatternTag.invalid, squid_error::Error.core_limit; },
-    }
-}
 
 fn primitiveKindCode(value: PrimitiveKind) -> u32 {
     match value {
         scalar => { return 0; },
         array => { return 1; },
-    }
-}
-fn primitiveKindFromCode(code: u32) -> PrimitiveKind, squid_error::Error {
-    match code {
-        0 => { return PrimitiveKind.scalar, squid_error::Error.none; },
-        1 => { return PrimitiveKind.array, squid_error::Error.none; },
-        _ => { return PrimitiveKind.scalar, squid_error::Error.core_limit; },
     }
 }
 
@@ -1046,14 +990,6 @@ fn updateKindCode(value: UpdateKind) -> u32 {
         comptime_field => { return 2; },
     }
 }
-fn updateKindFromCode(code: u32) -> UpdateKind, squid_error::Error {
-    match code {
-        0 => { return UpdateKind.field, squid_error::Error.none; },
-        1 => { return UpdateKind.index, squid_error::Error.none; },
-        2 => { return UpdateKind.comptime_field, squid_error::Error.none; },
-        _ => { return UpdateKind.field, squid_error::Error.core_limit; },
-    }
-}
 
 fn loopKindCode(value: LoopKind) -> u32 {
     match value {
@@ -1061,15 +997,6 @@ fn loopKindCode(value: LoopKind) -> u32 {
         range => { return 1; },
         array => { return 2; },
         update_ => { return 3; },
-    }
-}
-fn loopKindFromCode(code: u32) -> LoopKind, squid_error::Error {
-    match code {
-        0 => { return LoopKind.forever, squid_error::Error.none; },
-        1 => { return LoopKind.range, squid_error::Error.none; },
-        2 => { return LoopKind.array, squid_error::Error.none; },
-        3 => { return LoopKind.update_, squid_error::Error.none; },
-        _ => { return LoopKind.forever, squid_error::Error.core_limit; },
     }
 }
 
@@ -1088,24 +1015,6 @@ fn codeCode(value: Code) -> u32 {
         lent_result_value => { return 10; },
         kept_value => { return 11; },
         parallel_mutable_capture => { return 12; },
-    }
-}
-fn codeFromCode(code: u32) -> Code, squid_error::Error {
-    match code {
-        0 => { return Code.unchecked, squid_error::Error.none; },
-        1 => { return Code.unsupported, squid_error::Error.none; },
-        2 => { return Code.unresolved_binding, squid_error::Error.none; },
-        3 => { return Code.invalid_call, squid_error::Error.none; },
-        4 => { return Code.complexity, squid_error::Error.none; },
-        5 => { return Code.aliased_update, squid_error::Error.none; },
-        6 => { return Code.spent_value, squid_error::Error.none; },
-        7 => { return Code.own_argument, squid_error::Error.none; },
-        8 => { return Code.own_function_value, squid_error::Error.none; },
-        9 => { return Code.result_not_owned, squid_error::Error.none; },
-        10 => { return Code.lent_result_value, squid_error::Error.none; },
-        11 => { return Code.kept_value, squid_error::Error.none; },
-        12 => { return Code.parallel_mutable_capture, squid_error::Error.none; },
-        _ => { return Code.unchecked, squid_error::Error.core_limit; },
     }
 }
 

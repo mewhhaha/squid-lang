@@ -102,7 +102,6 @@ fn wake(self_: Queue, key: u64) {
     var cursor = none; block { let head = self_.heads.get(key); if head { cursor = head; } }
     while cursor != none { self_.subscriber_visits += 1; let link = self_.links.items[cursor]; enqueue(self_, link.item); cursor = link.next; }
 }
-fn wakeExternal(self_: Queue) { wake(self_, external); }
 fn observe(self_: Queue, store: const squid_check_types::Store&) {
     if self_.remaining == 0 {
         self_.type_versions = store.versions.len; self_.row_versions = store.effects.versions.len; self_.type_generation = store.closed_generation; self_.row_generation = store.effects.physical_epoch; self_.clock = store.cursor();

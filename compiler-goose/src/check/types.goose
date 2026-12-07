@@ -204,7 +204,6 @@ fn receiverIdentity(value: Node) -> squid_support::Option<NominalIdentity> {
         _ => { return squid_support::Option<NominalIdentity> { false, default<NominalIdentity>() , ..}; },
     }
 }
-fn isReflectionIdentity(unit_: u32, decl: u32) -> bool { return unit_ == none && (decl == 3 || decl == 4); }
 let tuple_fields_decl: u32 = 41;
 fn isTupleFields(unit_:u32,decl:u32)->bool {return unit_==none && decl==tuple_fields_decl;}
 // The compiler-owned projection stores the source shape, mapper, and the
@@ -225,10 +224,6 @@ fn compilerNominalArity(identity: NominalIdentity) -> squid_support::Option<u32>
         8, 17, 18, 26, 27, 28 => { return squid_support::Option<u32> { true, 2 , ..}; },
         _ => { return squid_support::Option<u32> { false, 0 , ..}; },
     }
-}
-fn compilerNominalVersionArgument(identity: NominalIdentity) -> squid_support::Option<u32> {
-    if identity.unit == none && identity.decl == 18 { return squid_support::Option<u32> { true, 1 , ..}; }
-    return squid_support::Option<u32> { false, 0 , ..};
 }
 // A zero height carries no proof. Read the store epochs only when a node
 // actually offers a certificate to validate.
@@ -343,8 +338,6 @@ fn rigidScope(self_: Store&) -> u32, Error {
     let scope = self_.next_rigid_scope; self_.next_rigid_scope += 1; return scope, squid_error::Error.none;
 }
 fn rigid(self_: Store&, scope: u32, ordinal: u32, sort: u32) -> Id, Error { self_.has_rank_types = true; return add(self_, Node { tag: Tag.rigid, a: scope, b: ordinal, c: sort , ..}); }
-fn containsQuantifier(self_: Store&, root: Id) -> bool, Error { return false, squid_error::Error.none; }
-fn containsRigidRow(self_: Store&, root: squid_check_effects::Id, scope: u32) -> bool, Error { return false, squid_error::Error.none; }
 fn containsRigid(self_: Store&, root: Id, scope: u32) -> bool, Error { return false, squid_error::Error.none; }
 fn freeBound(self_: Store&, root: Id) -> bool, Error { return false, squid_error::Error.none; }
 fn increment(value: u64&) { if value != 0xffffffffffffffff { value += 1; } }
@@ -679,20 +672,6 @@ fn restoreTupleFieldsFlag(self_: Store&) {
 fn projectionMember(self_: const Store&, value: Node) -> u32 { assert(value.tag == Tag.projection); return self_.extra.items[value.c + 1 + self_.extra.items[value.c]]; }
 fn nominalArguments(self_: const Store&, value: Node) -> const Id[:] { assert(value.tag == Tag.nominal || value.tag == Tag.projection || value.tag == Tag.instance_selection); return self_.extra.items[value.c + 1..value.c + 1 + self_.extra.items[value.c]]; }
 fn recordField(self_: const Store&, value: Node, index: i64) -> Field { assert(value.tag == Tag.record && index < value.b); return Field { self_.extra.items[value.a + index * 2], self_.extra.items[value.a + index * 2 + 1] , ..}; }
-fn mergeRecords(self_: Store&, left: Id, right: Id) -> squid_support::Option<Id>, Error {
-    let a = node(self_, head(self_, left, 0)); let b = node(self_, head(self_, right, 0));
-    if a.tag == Tag.never || b.tag == Tag.never { return squid_support::Option<Id> { true, never , ..}, squid_error::Error.none; }
-    if (a.tag != Tag.record && a.tag != Tag.variable) || (b.tag != Tag.record && b.tag != Tag.variable) { return squid_support::Option<Id> { false, 0 , ..}, squid_error::Error.type_mismatch; }
-    if a.tag == Tag.variable || b.tag == Tag.variable { return squid_support::Option<Id> { false, 0 , ..}, squid_error::Error.none; }
-    if a.b == 0 { return squid_support::Option<Id> { true, right , ..}, squid_error::Error.none; } if b.b == 0 { return squid_support::Option<Id> { true, left , ..}, squid_error::Error.none; }
-    var fields: Field[>..] = []; var slots = dictionary<u32, i64> {};
-    for shape in [a, b] { for index in shape.b {
-        let field = recordField(self_, shape, index); var found = false; var slot: i64 = 0;
-        block { let previous = ::get(slots,field.name); if previous { found = true; slot = previous; } }
-        if found { fields[slot] = field; } else { ::insert(slots,field.name, fields.len); fields.push(field); }
-    } }
-    let result, error = record(self_, fields); return squid_support::Option<Id> { error == squid_error::Error.none, result , ..}, error;
-}
 fn cursor(self_: const Store&) -> Cursor { return self_.effects.next_position; }
 fn mark(self_: const Store&) -> Mark { return Mark { self_.nodes.len, self_.extra.len, self_.variables.len, self_.versions.len, self_.operations.len, self_.effects.mark() , ..}; }
 fn rollback(self_: Store&, point: Mark) {
@@ -727,11 +706,6 @@ fn replacement(self_: const Store&, index: u32, at: Cursor) -> squid_support::Op
     version = first.next;
     while version != none { let value = self_.versions.items[version]; if value.position >= at { return squid_support::Option<Version> { true, value , ..}; } version = value.next; }
     return squid_support::Option<Version> { false, default<Version>() , ..};
-}
-fn bindAssociated(self_: Store&, projection_: Id, result: Id) -> Error {
-    let kind = dataKind(self_, result); if kind != squid_error::Error.none { return kind; } let charged = chargeProjection(self_); if charged != squid_error::Error.none { return charged; }
-    if node(self_, projection_).tag != Tag.projection { return squid_error::Error.type_mismatch; }
-    self_.associated_equations.insert(projection_, result);if self_.associated_equations.failure!=squid_error::Error.none {return self_.associated_equations.failure;} tick(self_); return squid_error::Error.none;
 }
 fn head(self_: const Store&, root: Id, at: Cursor) -> Id {
     if root <= never && self_.associated_equations.count == 0 { return root; }
@@ -857,28 +831,6 @@ fn operatorCode(value: Operator) -> u32 {
         shift_right => { return 16; },
     }
 }
-fn operatorFromCode(code: u32) -> Operator, Error {
-    match code {
-        0 => { return Operator.none, squid_error::Error.none; },
-        1 => { return Operator.add, squid_error::Error.none; },
-        2 => { return Operator.sub, squid_error::Error.none; },
-        3 => { return Operator.mul, squid_error::Error.none; },
-        4 => { return Operator.div, squid_error::Error.none; },
-        5 => { return Operator.rem, squid_error::Error.none; },
-        6 => { return Operator.equal, squid_error::Error.none; },
-        7 => { return Operator.not_equal, squid_error::Error.none; },
-        8 => { return Operator.less, squid_error::Error.none; },
-        9 => { return Operator.less_equal, squid_error::Error.none; },
-        10 => { return Operator.greater, squid_error::Error.none; },
-        11 => { return Operator.greater_equal, squid_error::Error.none; },
-        12 => { return Operator.bit_and, squid_error::Error.none; },
-        13 => { return Operator.bit_or, squid_error::Error.none; },
-        14 => { return Operator.bit_xor, squid_error::Error.none; },
-        15 => { return Operator.shift_left, squid_error::Error.none; },
-        16 => { return Operator.shift_right, squid_error::Error.none; },
-        _ => { return Operator.none, squid_error::Error.type_mismatch; },
-    }
-}
 
 fn obligationKindCode(value: ObligationKind) -> u32 {
     match value {
@@ -903,39 +855,7 @@ fn obligationKindCode(value: ObligationKind) -> u32 {
         contract => { return 18; },
     }
 }
-fn obligationKindFromCode(code: u32) -> ObligationKind, Error {
-    match code {
-        0 => { return ObligationKind.arithmetic, squid_error::Error.none; },
-        1 => { return ObligationKind.ordered, squid_error::Error.none; },
-        2 => { return ObligationKind.equality, squid_error::Error.none; },
-        3 => { return ObligationKind.integer, squid_error::Error.none; },
-        4 => { return ObligationKind.field, squid_error::Error.none; },
-        5 => { return ObligationKind.writable_field, squid_error::Error.none; },
-        6 => { return ObligationKind.dispatch, squid_error::Error.none; },
-        7 => { return ObligationKind.result_dispatch, squid_error::Error.none; },
-        8 => { return ObligationKind.effect_operation, squid_error::Error.none; },
-        9 => { return ObligationKind.effect_handler, squid_error::Error.none; },
-        10 => { return ObligationKind.receiver, squid_error::Error.none; },
-        11 => { return ObligationKind.update, squid_error::Error.none; },
-        12 => { return ObligationKind.type_rep, squid_error::Error.none; },
-        13 => { return ObligationKind.effect_rep, squid_error::Error.none; },
-        14 => { return ObligationKind.type_head, squid_error::Error.none; },
-        15 => { return ObligationKind.collection, squid_error::Error.none; },
-        16 => { return ObligationKind.callee_use, squid_error::Error.none; },
-        17 => { return ObligationKind.type_eq, squid_error::Error.none; },
-        18 => { return ObligationKind.contract, squid_error::Error.none; },
-        _ => { return ObligationKind.arithmetic, squid_error::Error.type_mismatch; },
-    }
-}
 
-fn selectionAtom(source, original: NominalIdentity) -> NominalIdentity {
-    if original.unit != 0 || original.decl == 0 { return original; }
-    let value = source.node(original.decl);
-    if value.tag != Tag.instance_selection { return original; }
-    let choices = source.nominalArguments(value);
-    if choices.len == 3 { let version = source.node(choices[2]); return NominalIdentity { version.a, 0x40000000 | (version.b << 4) | version.c , ..}; }
-    return NominalIdentity { value.a, value.b , ..};
-}
 fn saturatedAdd(value: u64&, added: u64) { if added > 0xffffffffffffffff - value { value = 0xffffffffffffffff; } else { value += added; } }
 recursive fn compositeWindow(self_: Store&, root: Id, at: Cursor) -> Id, Error {
     let enabled = self_.use_composite_cache && self_.mutation_epoch < none && self_.effects.mutation_epoch < none;
@@ -1709,7 +1629,6 @@ struct SilentReporter {}
 fn report(self_: SilentReporter, store: const Store&, left: Id, right: Id) -> Error { return squid_error::Error.none; }
 fn mismatch(self_: const Store&, reporter, left: Id, right: Id) -> Error { let error = reporter.report(self_, left, right); if error != squid_error::Error.none { return squid_error::Error.out_of_memory; } return squid_error::Error.type_mismatch; }
 recursive fn unify(self_: Store&, left: Id, right: Id) -> Error { return unifyMode(self_, left, right, SilentReporter {..}, false); }
-fn unifyWithReporter<R>(self_: Store&, left: Id, right: Id, reporter:R) -> Error { return unifyMode(self_, left, right, reporter, false); }
 fn unifyPattern(self_: Store&, left: Id, right: Id) -> Error { return unifyMode(self_, left, right, SilentReporter {..}, true); }
 fn resolveUnification(self_: Store&, root: Id) -> Id, Error {
     let entries = self_.normalization.resolve_depth_entries; let nodes = self_.nodes.len; increment(self_.normalization.unify_resolve_calls);
@@ -2897,7 +2816,6 @@ fn usageKindFromCode(code: u32) -> UsageKind, bool { if code > 8 { return 0, fal
 
 
 
-fn usageKindCode(kind: UsageKind) -> u32 { return usageCode(kind); }
 
 struct ScalarDefaults {
 owner_id:u64=default<u64>(),

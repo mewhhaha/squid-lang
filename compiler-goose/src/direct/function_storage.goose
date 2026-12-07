@@ -844,7 +844,6 @@ fn elementOf(g: Generator&, f: const Fn&, ty: Ty, id: u32) -> Ty, Error {
         },
     }
 }
-fn boolWord(value: bool) -> u32 { if value { return 1; } return 0; }
 fn memoryFillOp(g: Generator&) {
     op(g, OP_prefix_fc);
     uleb(g, 11);

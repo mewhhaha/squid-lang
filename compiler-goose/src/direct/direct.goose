@@ -60,11 +60,6 @@ fn compileWithStagedAndAnalysis(units: const Module[:], entry: u32, pinfo: const
     return res;
 }
 
-fn compileTracked(units: const Module[:], entry: u32, types: squid_direct_types::Types&, module: squid_direct_writer::Module&, state: squid_direct_emit::State&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
-    squid_direct_types::init(types);
-    state.track_deps = true;
-    return compileWith(units, entry, types, module, state, bytes, message, build_inputs);
-}
 
 fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: squid_direct_types::Types&, module: squid_direct_writer::Module&, state: squid_direct_emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
     let r_ti = squid_phase_profile::region("direct.types_init", entry, 0, 0);

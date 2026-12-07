@@ -17,8 +17,6 @@ let formal_key_bit: u32 = 0x80000000;
 let none: u32 = 0xffffffff;
 struct List { start: u32 = 0, len: u32 = 0 }
 enum Tail { closed, variable { value: u32 }, parameter { value: u32 }, formal { value: u32 } }
-fn isParameter(tail: Tail) -> bool { match tail { parameter => { return true; }, _ => { return false; }, } }
-fn isVariable(tail: Tail) -> bool { match tail { variable => { return true; }, _ => { return false; }, } }
 struct Row { labels: List = List {..}, tail: Tail = Tail.closed, cursor: Cursor = 0 }
 struct Variable { first: u32 = none, last: u32 = none }
 struct Version {
@@ -412,12 +410,6 @@ fn substitute(self_: Store&, root: Id, variable: u32, replacement_id: Id) -> Id,
     }, _ => {}, }
     return root, squid_error::Error.none;
 }
-fn substituteParameter(self_: Store&, root: Id, parameter: u32, replacement_id: Id) -> Id, Error {
-    match node(self_, root).tail { parameter v => {
-        if v.value == parameter { return replaceTail(self_, root, replacement_id); }
-    }, _ => {}, }
-    return root, squid_error::Error.none;
-}
 fn substituteFormal(self_: Store&, root: Id, formal: u32, replacement_id: Id) -> Id, Error {
     match node(self_, root).tail { formal v => {
         if v.value == formal { return replaceTail(self_, root, replacement_id); }
@@ -433,23 +425,7 @@ fn replaceTail(self_: Store&, root: Id, replacement_id: Id) -> Id, Error {
     if result != 0 { self_.rows.items[result].cursor = max(original.cursor, replacement_.cursor); }
     return result, squid_error::Error.none;
 }
-fn operationSet(self_: const Store&, root: Id) -> Label[>..], Error {
-    let value = node(self_, root);
-    if value.tail != Tail.closed { return [], squid_error::Error.effect_mismatch; }
-    var labels: Label[>..] = [];
-    labels.append(list(self_, value.labels));
-    sort(labels);
-    var result: Label[>..] = [];
-    for label in labels {
-        if result.len != 0 && result[result.len - 1] == label { continue; }
-        result.push(label);
-    }
-    return result, squid_error::Error.none;
-}
 fn tailCode(value: Tail) -> u32 { match value { closed => { return 0; }, variable => { return 1; }, parameter => { return 2; }, formal => { return 3; }, } }
-fn tailFromCode(code: u32, value: u32) -> Tail, Error {
-    match code { 0 => { return Tail.closed, squid_error::Error.none; }, 1 => { return Tail.variable { value , ..}, squid_error::Error.none; }, 2 => { return Tail.parameter { value , ..}, squid_error::Error.none; }, 3 => { return Tail.formal { value , ..}, squid_error::Error.none; }, _ => { return Tail.closed, squid_error::Error.invalid_artifact; }, }
-}
 fn squid_structural::equal(left: squid_check_effects::Tail, right: squid_check_effects::Tail) -> bool { return left == right; }
 fn squid_check_effects::squidStructuralHash<S>(value: squid_check_effects::Tail,sink: S&) {
     squid_structural::hash(sink, squid_check_effects::tailCode(value) as! u8);

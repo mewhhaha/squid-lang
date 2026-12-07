@@ -1372,17 +1372,6 @@ fn applyViewMemsFromArray(g: Generator&, f: Fn&, val: Val, src: u8[8]) {
         }
     }
 }
-fn mergeAggregateViewMems(g: Generator&, f: Fn&, from: Val, to: Val) {
-    if !g.module.has_host_ro || from.len == 0 || from.len != to.len { return; }
-    var offs: u32[8] = [0; 8];
-    var len: i64 = 0;
-    var overflow = false;
-    collectViewWordOffsets(g, from.ty, 0, offs, len, overflow, 0);
-    if overflow { return; }
-    for k in 0..len {
-        mergeViewMem(f, w(g, to, offs[k] as i64), viewMemKindAt(f, w(g, from, offs[k] as i64)));
-    }
-}
 fn flatFailBarrierClear(g: const Generator&, f: const Fn&, fail_depth: u32) -> bool {
     var hi = f.handles_len as i64;
     while hi > 0 {

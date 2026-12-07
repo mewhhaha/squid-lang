@@ -37,8 +37,7 @@ typedef struct {
 } squid_allocation_stats;
 
 /* Install before goose_init. A supplied OOM callback must terminate the failed
- * process; it may call squid_request_fail_oom(request_token). No callback or
- * observer bookkeeping allocates. Single-threaded request candidates only. */
+ * process. No callback or observer bookkeeping allocates. */
 void squid_allocation_observer_install(void (*oom)(int, uint64_t));
 /* fail_at is one-based among fail_kind attempts; zero disables injection.
  * fail_kind=0 selects every covered attempt. Counters are request-local except

@@ -96,14 +96,6 @@ fn requirement(scan: Scan&, owner: const Interface&, predicate: squid_check_type
 fn coreGraph(module: const Module&) -> squid_check_frozen_types::Graph {
     return squid_check_frozen_types::Graph { nodes: module.types.nodes, extra: module.types.extra, rows: module.types.effects.rows, labels: module.types.effects.labels, operations: module.types.operations, row_variable_count: module.types.effects.variable_count, .. };
 }
-fn storageContracts(owner: const Interface&, implementation: const Module&) -> Error {
-    var entries: squid_backend_opaque_storage::AuthorityEntry[>..] = [];
-    for nominal in implementation.nominals {
-        if nominal.identity.unit != implementation.unit { continue; }
-        entries.push(squid_backend_opaque_storage::AuthorityEntry { nominal.identity, squid_backend_opaque_storage::Authority { coreGraph(implementation), squid_check_types::List { nominal.parameters.start, nominal.parameters.len , ..}, nominal.storage, nominal.is_opaque , ..} , ..});
-    }
-    return storageContractsResolved(owner, implementation, Resolver { entries , ..});
-}
 fn storageClosure(owners: const squid_reuse_frozen_dependency::Module[:], units: const ModuleRef[:]) -> Error {
     { let propagated_error = require(owners.len == units.len); if propagated_error != squid_error::Error.none { return propagated_error; } }
     var offsets: i64[>..<] = [0]; var recipes: Storage[>..<] = []; var entry_indices: i64[>..<] = [];

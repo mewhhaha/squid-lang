@@ -334,9 +334,6 @@ fn resetClosedUnit(self_: Types&, unit_id: u32) {
     for ci in 0..256 { self_.fn_cache_keys[ci] = 0; }
 }
 
-fn resetClosed(self_: Types&) {
-    for idx in 0..self_.units.len { resetClosedUnit(self_, (idx + 1) as u32); }
-}
 
 fn init(self_: Types&) {
     // Pre-seed canonical layout patterns:
@@ -2300,12 +2297,6 @@ fn flatBytes(self_: Types&, ty: Ty) -> u32, Error {
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
     return self_.flat_bytes_vals[ty], Error.none;
-}
-fn flatAlign(self_: Types&, ty: Ty) -> u32, Error {
-    if self_.flat_align_vals[ty] != 0 { return self_.flat_align_vals[ty] as u32, Error.none; }
-    let err = computeMemLayout(self_, ty);
-    if err != Error.none { return 1, err; }
-    return self_.flat_align_vals[ty] as u32, Error.none;
 }
 fn isPlainMem(self_: Types&, ty: Ty) -> bool, Error {
     if self_.plain_mem_vals[ty] != 0 { return self_.plain_mem_vals[ty] == 2, Error.none; }

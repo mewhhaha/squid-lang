@@ -25,4 +25,3 @@ fn populateOrigins(source:const Project&,entries:squid_check_check::ModuleOrigin
  }return squid_error::Error.none;
 }
 fn releaseModuleOrigins(slot:u32) {if slot==0 {return;}let at=slot-1;assert(at<origin_states.len && origin_states[at].live);let state:OriginState& =origin_states[at];for entry in state.entries {releaseOwned(entry.name);}if state.entries.len!=0 {origin_entries.free_slice(state.entries);}state=OriginState{..};origin_states.free(at);}
-fn diagnosticModuleOrigin(source:const Project&,unit:u32)->const u8[:],Error {return moduleOrigins(source).name(unit,source.entry);}

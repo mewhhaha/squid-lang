@@ -218,7 +218,6 @@ fn child(self_:GraphEdges,key:i64,index:i64)->squid_support::Option<i64> {
  }
 }
 struct Frame {key:i64=0,next:i64=0}
-fn validateGraph(owner:const Interface&)->Error {var remaining:i64=1000000;return validateGraphWithBudget(owner,remaining);}
 fn validateGraphWithBudget(owner:const Interface&,remaining:i64&)->Error {
  var symbol_limit:i64=0;
  for n in owner.graph.nodes {if n.tag==squid_check_types::Tag.record {for index in 0..n.b {symbol_limit=max(symbol_limit,(owner.graph.extra[n.a+index*2] as i64)+1);}}}

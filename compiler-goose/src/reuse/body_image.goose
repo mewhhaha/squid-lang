@@ -1093,17 +1093,6 @@ fn finishTracked(prepared:const Prepared&,replay:Replay&,built:squid_direct::Res
     }
     return result,squid_error::Error.none;
 }
-fn emitTracked(prepared:const Prepared&,replay:Replay&,build_inputs:i64)->Emission,squid_error::Error {
-    assert(!replay.used);
-    replay.used=true;
-    replay.valid=false;
-    let rooted_units=prepared.catalog_owner.mutable(prepared.units);
-    replay.types.units=rooted_units;
-    var bytes:u8[>..<]=[];
-    var message:u8[>..<]=[];
-    let built=squid_direct::compileTracked(rooted_units,prepared.entry,replay.types,replay.module,replay.state,bytes,message,build_inputs);
-    return finishTracked(prepared,replay,built,bytes[..],message[..]);
-}
 fn emitTrackedWithAnalysis(prepared:const Prepared&,replay:Replay&,pinfo:const squid_check_wire_schema::ProgramInfo&,build_inputs:i64)->Emission,squid_error::Error {
     assert(!replay.used);
     replay.used=true;

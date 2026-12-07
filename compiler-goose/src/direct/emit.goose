@@ -583,17 +583,6 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     s.sys_split_cache.clear();
 }
 
-fn resetAllCaches(s: State&) {
-    for i in 0..s.use_count_base.len { s.use_count_base[i] = 0xffffffff; }
-    for i in 0..s.quantified_base.len { s.quantified_base[i] = 0xffffffff; }
-    for i in 0..s.captured_base.len { s.captured_base[i] = 0xffffffff; }
-    for i in 0..s.inline_ok_base.len { s.inline_ok_base[i] = 0xffffffff; }
-    for i in 0..s.local_refs_base.len { s.local_refs_base[i] = 0xffffffff; }
-    for i in 0..s.proj_field_base.len { s.proj_field_base[i] = 0xffffffff; }
-    s.dispatch_cache.clear();
-    s.ls_ready = false;
-    s.sys_split_cache.clear();
-}
 
 // `units` is the caller's slice. Emitter code reads modules as
 // `g.units[unit - 1]` in place: a module reference returned by a helper is
@@ -605,12 +594,9 @@ fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide << 32)
 
 // --- Pools --------------------------------------------------------------
 
-fn wordsOf(g: const Generator&, value: Val) -> const u32[:] { return g.s.words[value.start..value.start + value.len]; }
 fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
-fn valsOf(g: const Generator&, values: Vals) -> const Val[:] { return g.s.vals[values.start..values.start + values.len]; }
 fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
 fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
-fn textOf(g: const Generator&, value: Text) -> Chars { return g.s.text[value.start..value.start + value.len]; }
 // `count` default values, to be filled in.
 let emit_zeros_u8: u8[256] = [0; 256];
 let emit_zeros_u32: u32[64] = [0; 64];

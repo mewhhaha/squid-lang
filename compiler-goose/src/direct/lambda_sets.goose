@@ -206,11 +206,6 @@ fn setOfGlobalResult(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
 fn setMember(g: const Generator&, offset: u32, index: u32) -> u32 {
     return g.s.ls_sets[(offset + index) as i64];
 }
-fn singleton(g: const Generator&, unit: u32, node: u32) -> u32, bool {
-    let offset, count = setOf(g, unit, node);
-    if count != 1 { return 0, false; }
-    return g.s.ls_sets[offset as i64], true;
-}
 fn nodeFieldsOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
     if !g.s.ls_ready { return 0, 0; }
     let code, found = squid_direct_map::get(g.s.ls_node_fields, key(unit, node));

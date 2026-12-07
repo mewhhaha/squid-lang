@@ -41,13 +41,6 @@ fn associatedScopes(graph: Graph,scratch: Scratch,remaining: i64&) -> Error {
     }
     for index in m.contract_members.len {var claims: i64=0; for contract in m.contracts {{ let propagated_error = associatedCharge(remaining); if propagated_error != squid_error::Error.none { return propagated_error; } } if index >= contract.members.start && index-contract.members.start < contract.members.len {claims++;}} { let propagated_error = require(claims == 1); if propagated_error != squid_error::Error.none { return propagated_error; } }} return squid_error::Error.none;
 }
-fn validateWithScratch(module: const Module&,context: Context,scratch: Scratch) -> Error {
-    { let propagated_error = validateBounds(module,context); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(module.implementations.len == 0 && module.member_templates.len == 0); if propagated_error != squid_error::Error.none { return propagated_error; } } for node in module.types.nodes {{ let propagated_error = require(node.tag != squid_check_types::Tag.erased_proof); if propagated_error != squid_error::Error.none { return propagated_error; } }}
-    let graph,error=initGraph(module); { let propagated_error = error; if propagated_error != squid_error::Error.none { return propagated_error; } } let needed,requirements_error=scratchRequirements(module); { let propagated_error = requirements_error; if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = require(scratch.colors.len >= needed.colors && scratch.path.len >= needed.path); if propagated_error != squid_error::Error.none { return propagated_error; } }
-    let start=graph.count(); { let propagated_error = listRoles(module,scratch.colors[start..start+module.types.extra.len],scratch.colors[start+module.types.extra.len..start+module.types.extra.len+module.extra.len]); if propagated_error != squid_error::Error.none { return propagated_error; } } { let propagated_error = cycles(graph,scratch); if propagated_error != squid_error::Error.none { return propagated_error; } }
-    { let propagated_error = squid_check_storage_core::validate(module); if propagated_error != squid_error::Error.none { return propagated_error; } }
-    var remaining: i64=1000000; return associatedScopes(graph,scratch,remaining);
-}
 reusable[] var validation_colors: u8[>..]=[];
 reusable[] var validation_path: Frame[>..]=[];
 fn releaseScratch(scratch: Scratch) {

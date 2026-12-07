@@ -34,21 +34,6 @@ fn write_all(writer: Writer, bytes: const u8[:]) -> Error {
 fn flush(writer: Writer) -> Error { return squid_error::Error.none; }
 fn writeAll(writer:Writer&,bytes:const u8[:])->Error {return write_all(writer,bytes);}
 
-fn read_file(path: const u8[:], out: u8[>..<]&, maximum: i64) -> Error {
-    var terminated: u8[>..] = []; terminated.append(path); terminated.push(0);
-    let fd = squid_native::open_read(terminated[0]);
-    if fd < 0 { return squid_error::Error.io; }
-    let size = squid_native::file_size(fd);
-    if size < 0 || size > maximum { squid_native::close(fd); return squid_error::Error.overflow; }
-    let start = out.len;
-    if size > 9223372036854775807 - start { squid_native::close(fd); return squid_error::Error.overflow; }
-    out.resize(start + size, 0);
-    let error = read_all(Reader { fd , ..}, out[start..]);
-    let closed = squid_native::close(fd);
-    if error != squid_error::Error.none { out.resize(start, 0); return error; }
-    if closed < 0 { out.resize(start, 0); return squid_error::Error.io; }
-    return squid_error::Error.none;
-}
 fn write_file(path: const u8[:], bytes: const u8[:]) -> Error {
     var terminated: u8[>..] = []; terminated.append(path); terminated.push(0);
     let fd = squid_native::open_write(terminated[0], false);

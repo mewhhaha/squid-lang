@@ -175,10 +175,6 @@ recursive fn copyRecordBody(self_:Copier&,node:squid_check_types::Node,depth:i64
 recursive fn copyProductBody(self_:Copier&,node:squid_check_types::Node,depth:i64,fields:IdBuffer&)->Id,Error {
  let error=copyIds(self_,self_.source.list(List{node.a,node.b,..}),depth+1,fields);if error!=squid_error::Error.none {return 0,error;}return self_.destination.product(fields.items);
 }
-fn withCopier<C,F>(source: squid_check_frozen_types::Source, destination: squid_check_types::Store&, context: C&) -> Error {
-    var scopes: WordMap = WordMap {..}; var mapping: WordMap = WordMap {..}; var row_variables: WordMap = WordMap {..}; var rows: WordMap = WordMap {..}; var labels: WordMap = WordMap {..};
-    var copier = init(source, destination, Tables { scopes, mapping, row_variables, rows, labels , ..}); let error = F(context, copier); deinit(copier); return error;
-}
 
 struct WordMap { count: i64 = 0, failure:Error=squid_error::Error.none, slots: dictionary_slot<u32,u32>[:] = default<dictionary_slot<u32,u32>[:]>(), touched: i64[128] = [0; 128] }
 fn probe(map: const WordMap&,key: u32) -> i64 {
