@@ -140,6 +140,17 @@ struct Instance {
 }
 struct IndexNode { key: InstanceKey, value: u32, next: u32 }
 struct DispatchNode { unit: u32, identity: NominalIdentity, member: u32, operator: Operator, found: bool, target: BindingRef, next: u32 }
+struct AssocEntry {
+    catalog_unit: u32 = 0,
+    identity_unit: u32 = 0,
+    identity_decl: u32 = 0,
+    key_part: u32 = 0,
+    has_member: bool = false,
+    defining_unit: u32 = 0,
+    is_private: bool = false,
+    target: BindingRef = BindingRef { 0, 0 },
+    next: u32 = 0,
+}
 struct Recorded { failure: Failure, count: u32 = 1, sample_starts: u32[48] = [0; 48], sample_units: u32[48] = [0; 48] }
 
 // A Core block or loop that `return_`/`break_` can leave, at a Wasm depth.
@@ -342,6 +353,12 @@ root struct State {
     // `dispatchTarget` results by catalog unit, receiver and member.
     dispatch_cache: U64Map = U64Map {},
     dispatch_nodes: DispatchNode[>..] = [],
+    // O(1) index of all `catalog.associated` entries by `(catalog_unit?, identity, member/op)`.
+    assoc_indexed: bool = false,
+    assoc_unit_heads: U64Map = U64Map {},
+    assoc_unit_entries: AssocEntry[>..] = [],
+    assoc_global_heads: U64Map = U64Map {},
+    assoc_global_entries: AssocEntry[>..] = [],
     // 0 = unknown, 1 = false, 2 = true, indexed by Ty.
     contents_memory: u8[>..] = [],
     // Effect operations (lowered operation types) and their frame ids.
@@ -579,6 +596,9 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     if idx < s.local_refs_base.len { s.local_refs_base[idx] = 0xffffffff; }
     if idx < s.proj_field_base.len { s.proj_field_base[idx] = 0xffffffff; }
     s.dispatch_cache.clear();
+    s.assoc_indexed = false;
+    s.assoc_unit_heads.clear();
+    s.assoc_global_heads.clear();
     s.ls_ready = false;
     s.sys_split_cache.clear();
 }
@@ -904,6 +924,169 @@ fn dispatchTargetForReceiver(g: Generator&, m: const Module&, core_ty: u32, lowe
     }
     return BindingRef { 0, 0 }, false, true;
 }
+inline fn assocGlobalKey(id_u: u32, id_d: u32, kp: u32) -> u64 {
+    var h: u64 = ((id_u as u64) << 32) | (id_d as u64);
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9;
+    h ^= ((kp as u64) + 1) * 0x9e3779b97f4a7c15;
+    return h ^ (h >> 31);
+}
+inline fn assocUnitKey(cu: u32, id_u: u32, id_d: u32, kp: u32) -> u64 {
+    var h: u64 = ((cu as u64) << 32) | (kp as u64);
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9;
+    h ^= ((id_u as u64) << 32) | (id_d as u64);
+    h = (h ^ (h >> 27)) * 0x94d049bb133111eb;
+    return h ^ (h >> 31);
+}
+fn insertAssocIndexed(g: Generator&, cu: u32, id_u: u32, id_d: u32, kp: u32, has_member: bool, def_u: u32, is_private: bool, resolved: BindingRef) {
+    // Per-unit index (forward order, first public entry shadows later ones).
+    let uk = assocUnitKey(cu, id_u, id_d, kp);
+    var uat, _ = g.s.assoc_unit_heads.get(uk);
+    var u_skip = false;
+    var u_tail: u32 = 0;
+    while uat != 0 {
+        let ue = g.s.assoc_unit_entries[uat - 1];
+        if ue.catalog_unit == cu && ue.identity_unit == id_u && ue.identity_decl == id_d && ue.key_part == kp {
+            if !ue.is_private || (is_private && ue.defining_unit == def_u) { u_skip = true; break; }
+        }
+        u_tail = uat;
+        uat = ue.next;
+    }
+    if !u_skip {
+        let uidx = (g.s.assoc_unit_entries.len as u32) + 1;
+        g.s.assoc_unit_entries.push(AssocEntry {
+            catalog_unit: cu,
+            identity_unit: id_u,
+            identity_decl: id_d,
+            key_part: kp,
+            has_member: has_member,
+            defining_unit: def_u,
+            is_private: is_private,
+            target: resolved,
+            next: 0,
+        });
+        if u_tail == 0 { g.s.assoc_unit_heads.put(uk, uidx); }
+        else { g.s.assoc_unit_entries[u_tail - 1].next = uidx; }
+    }
+    // Global fallback index (forward order, first public entry shadows later units).
+    let gk = assocGlobalKey(id_u, id_d, kp);
+    var gat, _ = g.s.assoc_global_heads.get(gk);
+    var g_skip = false;
+    var g_tail: u32 = 0;
+    while gat != 0 {
+        let ge = g.s.assoc_global_entries[gat - 1];
+        if ge.identity_unit == id_u && ge.identity_decl == id_d && ge.key_part == kp {
+            if !ge.is_private || (is_private && ge.defining_unit == def_u) { g_skip = true; break; }
+        }
+        g_tail = gat;
+        gat = ge.next;
+    }
+    if !g_skip {
+        let gidx = (g.s.assoc_global_entries.len as u32) + 1;
+        g.s.assoc_global_entries.push(AssocEntry {
+            catalog_unit: cu,
+            identity_unit: id_u,
+            identity_decl: id_d,
+            key_part: kp,
+            has_member: has_member,
+            defining_unit: def_u,
+            is_private: is_private,
+            target: resolved,
+            next: 0,
+        });
+        if g_tail == 0 { g.s.assoc_global_heads.put(gk, gidx); }
+        else { g.s.assoc_global_entries[g_tail - 1].next = gidx; }
+    }
+}
+fn ensureAssociatedIndex(g: Generator&) {
+    if g.s.assoc_indexed { return; }
+    g.s.assoc_indexed = true;
+    g.s.assoc_unit_heads.clear();
+    g.s.assoc_global_heads.clear();
+    for u_idx in 0..g.units.len {
+        let catalog .= g.units[u_idx];
+        let cu = catalog.unit;
+        for method in catalog.associated {
+            var target = method.target;
+            if target.unit == 0 { target.unit = cu; }
+            if !hasUnit(g, target.unit) { continue; }
+            let defining .= unitModule(g, target.unit);
+            let def_bind = defining.binding(target.binding);
+            let is_private = def_bind.private;
+            let resolved = if def_bind.kind == squid_reuse_principal_interface::Kind.external {
+                resolve(g, catalog, target)
+            } else {
+                target
+            };
+            let id_u = method.identity.unit;
+            let id_d = method.identity.decl;
+            let def_u = defining.unit;
+            if method.member != 0 {
+                let fid, ok = g.types.fieldNameOf(catalog, method.member, true);
+                let mkp = if ok { fid } else { 0x40000000 | method.member };
+                insertAssocIndexed(g, cu, id_u, id_d, mkp, true, def_u, is_private, resolved);
+            }
+            if method.operator != squid_check_types::Operator.none || method.member == 0 {
+                let okp = 0x80000000 | operatorCode(method.operator);
+                insertAssocIndexed(g, cu, id_u, id_d, okp, false, def_u, is_private, resolved);
+            }
+        }
+    }
+}
+inline fn lookupAssocUnit(g: const Generator&, caller_unit: u32, catalog_unit: u32, id_u: u32, id_d: u32, kp: u32, require_member: bool) -> BindingRef, bool {
+    var at, has = g.s.assoc_unit_heads.get(assocUnitKey(catalog_unit, id_u, id_d, kp));
+    if !has { return BindingRef { 0, 0 }, false; }
+    while at != 0 {
+        let entry = g.s.assoc_unit_entries[at - 1];
+        if entry.catalog_unit == catalog_unit && entry.identity_unit == id_u && entry.identity_decl == id_d && entry.key_part == kp {
+            if (!require_member || entry.has_member) && (!entry.is_private || entry.defining_unit == caller_unit) {
+                return entry.target, true;
+            }
+        }
+        at = entry.next;
+    }
+    return BindingRef { 0, 0 }, false;
+}
+inline fn lookupAssocGlobal(g: const Generator&, caller_unit: u32, id_u: u32, id_d: u32, kp: u32, require_member: bool) -> BindingRef, bool {
+    var at, has = g.s.assoc_global_heads.get(assocGlobalKey(id_u, id_d, kp));
+    if !has { return BindingRef { 0, 0 }, false; }
+    while at != 0 {
+        let entry = g.s.assoc_global_entries[at - 1];
+        if entry.identity_unit == id_u && entry.identity_decl == id_d && entry.key_part == kp {
+            if (!require_member || entry.has_member) && (!entry.is_private || entry.defining_unit == caller_unit) {
+                return entry.target, true;
+            }
+        }
+        at = entry.next;
+    }
+    return BindingRef { 0, 0 }, false;
+}
+fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
+    if !g.s.assoc_indexed {
+        if !g.s.parallel_readonly {
+            ensureAssociatedIndex(g);
+        } else {
+            return findDispatchTargetFallback(g, m, identity, member, operator);
+        }
+    }
+    var kp: u32 = 0;
+    if member != 0 {
+        let fid, ok = g.types.fieldNameOf(m, member, false);
+        kp = if ok { fid } else { 0x40000000 | member };
+    } else {
+        kp = 0x80000000 | operatorCode(operator);
+    }
+    let id_u = identity.unit;
+    let id_d = identity.decl;
+    let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, kp, false);
+    if ok0 { return t0, true; }
+    var owner_unit = m.unit;
+    if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
+    if owner_unit != m.unit {
+        let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, kp, false);
+        if ok1 { return t1, true; }
+    }
+    return lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
+}
 fn matchAssociatedInCatalog(g: const Generator&, m: const Module&, catalog: const Module&, identity: NominalIdentity, member: u32, want_sp: squid_support::Option<const u8[:]>, operator: Operator) -> BindingRef, bool {
     for method in catalog.associated {
         // Unit zero names built-in receivers; nominals carry their unit.
@@ -924,7 +1107,7 @@ fn matchAssociatedInCatalog(g: const Generator&, m: const Module&, catalog: cons
     }
     return BindingRef { 0, 0 }, false;
 }
-fn findDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
+fn findDispatchTargetFallback(g: const Generator&, m: const Module&, identity: NominalIdentity, member: u32, operator: Operator) -> BindingRef, bool {
     let want_sp = if member != 0 { m.fieldSpelling(member) } else { squid_support::none<const u8[:]>() };
     let t0, ok0 = matchAssociatedInCatalog(g, m, m, identity, member, want_sp, operator);
     if ok0 { return t0, true; }
@@ -967,24 +1150,43 @@ fn matchReverseInCatalog(g: const Generator&, m: const Module&, catalog: const M
     }
     return BindingRef { 0, 0 }, false;
 }
-fn findReverseDispatchTarget(g: const Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
+fn findReverseDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, op: squid_check_core::Op) -> BindingRef, bool {
     let rname = reverseOpMethodName(op);
     if rname.len == 0 { return BindingRef { 0, 0 }, false; }
-    let t0, ok0 = matchReverseInCatalog(g, m, m, identity, rname);
+    if !g.s.assoc_indexed {
+        if !g.s.parallel_readonly {
+            ensureAssociatedIndex(g);
+        } else {
+            let t0, ok0 = matchReverseInCatalog(g, m, m, identity, rname);
+            if ok0 { return t0, true; }
+            var owner_unit = m.unit;
+            if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
+            if owner_unit != m.unit {
+                let t1, ok1 = matchReverseInCatalog(g, m, unitModule(g, owner_unit), identity, rname);
+                if ok1 { return t1, true; }
+            }
+            for u_idx in 0..g.units.len {
+                let cu = g.units[u_idx].unit;
+                if cu == m.unit || cu == owner_unit { continue; }
+                let t2, ok2 = matchReverseInCatalog(g, m, g.units[u_idx], identity, rname);
+                if ok2 { return t2, true; }
+            }
+            return BindingRef { 0, 0 }, false;
+        }
+    }
+    let want_id, known = g.types.findName(rname);
+    if !known { return BindingRef { 0, 0 }, false; }
+    let id_u = identity.unit;
+    let id_d = identity.decl;
+    let t0, ok0 = lookupAssocUnit(g, m.unit, m.unit, id_u, id_d, want_id, true);
     if ok0 { return t0, true; }
     var owner_unit = m.unit;
-    if identity.unit != 0 && identity.unit != 0xffffffff && hasUnit(g, identity.unit) { owner_unit = identity.unit; }
+    if id_u != 0 && id_u != 0xffffffff && hasUnit(g, id_u) { owner_unit = id_u; }
     if owner_unit != m.unit {
-        let t1, ok1 = matchReverseInCatalog(g, m, unitModule(g, owner_unit), identity, rname);
+        let t1, ok1 = lookupAssocUnit(g, m.unit, owner_unit, id_u, id_d, want_id, true);
         if ok1 { return t1, true; }
     }
-    for u_idx in 0..g.units.len {
-        let cu = g.units[u_idx].unit;
-        if cu == m.unit || cu == owner_unit { continue; }
-        let t2, ok2 = matchReverseInCatalog(g, m, g.units[u_idx], identity, rname);
-        if ok2 { return t2, true; }
-    }
-    return BindingRef { 0, 0 }, false;
+    return lookupAssocGlobal(g, m.unit, id_u, id_d, want_id, true);
 }
 
 // `(env, parameter words) -> result words`, the call_indirect type of every
@@ -3100,59 +3302,47 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         packU32(out, rf.entry_idx);
     }
     pool.synced_rodata_fields = g.s.rodata_fields.len;
-    // 9. Wave job (queue_offset, parent_inst_id) pairs ordered longest-body-first.
+    // 9. Wave job (queue_offset, parent_inst_id) pairs: dispatch heavy outliers
+    // first so no single large body becomes a tail straggler, then the rest in
+    // queue order so the parent overlaps replay/fallbacks with worker execution.
     let wcount = wave_end - wave_start;
-    var w_qidx: u32[>..<] = [];
-    var w_weight: u32[>..<] = [];
-    for wi in 0..wcount {
-        let id = g.s.queue[wave_start + wi];
-        w_qidx.push(wi as u32);
-        w_weight.push(bodyWeight(g, id));
+    let heavy_cap = min(32, min(wcount, pool.width * 2));
+    var heavy_q: u32[32] = [0; 32];
+    var heavy_w: u32[32] = [0; 32];
+    var heavy_n: i64 = 0;
+    if heavy_cap > 0 && wcount > pool.width {
+        for wi in 0..wcount {
+            let w = bodyWeight(g, g.s.queue[wave_start + wi]);
+            if w < 1024 { continue; }
+            if heavy_n < heavy_cap || w > heavy_w[heavy_n - 1] {
+                var pos = if heavy_n < heavy_cap { heavy_n } else { heavy_n - 1 };
+                if heavy_n < heavy_cap { heavy_n += 1; }
+                while pos > 0 && w > heavy_w[pos - 1] {
+                    heavy_w[pos] = heavy_w[pos - 1];
+                    heavy_q[pos] = heavy_q[pos - 1];
+                    pos -= 1;
+                }
+                heavy_w[pos] = w;
+                heavy_q[pos] = wi as u32;
+            }
+        }
     }
-    // Heapsort descending by weight (min-heap on weight -> pop to back gives descending).
-    if wcount > 1 {
-        var i = wcount / 2;
-        while i > 0 {
-            i -= 1;
-            var root = i;
-            loop {
-                let left = root * 2 + 1;
-                if left >= wcount { break; }
-                var smallest = root;
-                if w_weight[left] < w_weight[smallest] { smallest = left; }
-                let right = left + 1;
-                if right < wcount && w_weight[right] < w_weight[smallest] { smallest = right; }
-                if smallest == root { break; }
-                let tw = w_weight[root]; w_weight[root] = w_weight[smallest]; w_weight[smallest] = tw;
-                let tq = w_qidx[root]; w_qidx[root] = w_qidx[smallest]; w_qidx[smallest] = tq;
-                root = smallest;
-            }
-        }
-        var end = wcount - 1;
-        while end > 0 {
-            let tw = w_weight[0]; w_weight[0] = w_weight[end]; w_weight[end] = tw;
-            let tq = w_qidx[0]; w_qidx[0] = w_qidx[end]; w_qidx[end] = tq;
-            var root: i64 = 0;
-            loop {
-                let left = root * 2 + 1;
-                if left >= end { break; }
-                var smallest = root;
-                if w_weight[left] < w_weight[smallest] { smallest = left; }
-                let right = left + 1;
-                if right < end && w_weight[right] < w_weight[smallest] { smallest = right; }
-                if smallest == root { break; }
-                let sw = w_weight[root]; w_weight[root] = w_weight[smallest]; w_weight[smallest] = sw;
-                let sq = w_qidx[root]; w_qidx[root] = w_qidx[smallest]; w_qidx[smallest] = sq;
-                root = smallest;
-            }
-            end -= 1;
-        }
+    var is_heavy: bool[>..<] = [];
+    if heavy_n > 0 {
+        is_heavy.resize(wcount, false);
+        for hi in 0..heavy_n { is_heavy[heavy_q[hi] as i64] = true; }
     }
     packU32(out, wcount as u32);
-    for wi in 0..wcount {
-        let q_off = w_qidx[wi];
+    for hi in 0..heavy_n {
+        let q_off = heavy_q[hi];
         packU32(out, q_off);
         packU32(out, g.s.queue[wave_start + (q_off as i64)]);
+    }
+    for wi in 0..wcount {
+        if heavy_n > 0 && is_heavy[wi] { continue; }
+        let q_off = wi as u32;
+        packU32(out, q_off);
+        packU32(out, g.s.queue[wave_start + wi]);
     }
 }
 
@@ -4115,7 +4305,7 @@ fn emitAll(g: Generator&) -> Error {
         if total_core_nodes < 250000 {
             allow_parallel = false;
         } else {
-            pool_width = min(workers as i64, min(12, max(6, total_core_nodes / 80000)));
+            pool_width = min(workers as i64, min(12, max(8, total_core_nodes / 60000)));
             if pool_width <= 1 { allow_parallel = false; }
         }
     }
@@ -4181,6 +4371,7 @@ fn emitAll(g: Generator&) -> Error {
                     closeEmitPool(pool);
                 }
                 if pool.handle == 0 {
+                    ensureAssociatedIndex(g);
                     if !openEmitPool(g, pool, pool_width) {
                         allow_parallel = false;
                     } else {

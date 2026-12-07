@@ -191,6 +191,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     let fb_obs, fb_at_bits = squid_direct_function::analyzeFloatBitsObservable(g, entry, pinfo);
     g.s.float_bits_observable = fb_obs;
     g.s.float_bits_canon_at_bits = fb_at_bits;
+    g.ensureAssociatedIndex();
     squid_direct_lambda_sets::analyze(g, entry);
     let m .= g.units[entry - 1];
     var entries: u8[>..<] = [];

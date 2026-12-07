@@ -49,6 +49,7 @@ import direct.function_persist;
 import direct.function_seq;
 import direct.function_spark;
 import direct.function_staging;
+import direct.lambda_sets;
 import direct.map;
 import direct.relocations;
 import direct.runtime;
@@ -932,6 +933,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_compile::Result)->bool 
 fn squid_compile::squidStructuralHash<StructuralSink>(value:squid_compile::Result,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct::Result)->bool {return equalFields(left,right);}
 fn squid_direct::squidStructuralHash<StructuralSink>(value:squid_direct::Result,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::AssocEntry)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::AssocEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::CallSpec)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::CallSpec,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ClosureSpecSlot)->bool {return equalFields(left,right);}
@@ -1130,6 +1133,18 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::Worker
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::WorkerM,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_function::WorkerR)->bool {return equalFields(left,right);}
 fn squid_direct_function::squidStructuralHash<StructuralSink>(value:squid_direct_function::WorkerR,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::CopyNode)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::CopyNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::EdgeNode)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::EdgeNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::FinEntry)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::FinEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::MemberNode)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::MemberNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::TouchedNode)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::TouchedNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::Vertex)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::Vertex,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_map::Cell)->bool {return equalFields(left,right);}
 fn squid_direct_map::squidStructuralHash<StructuralSink>(value:squid_direct_map::Cell,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_map::U64Map)->bool {return equalFields(left,right);}

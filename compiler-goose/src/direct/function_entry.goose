@@ -4068,6 +4068,7 @@ var finish_body_scratch: u8[>..<] = [];
 var fwd_reads: u32[>..] = [];
 var fwd_epoch: u32 = 0;
 var fwd_candidates: squid_direct_writer::Range[>..] = [];
+var fwd_cand_locals: u32[>..] = [];
 var fwd_ends: i64[>..] = [];
 var fwd_removed: i64[>..] = [];
 
@@ -4076,21 +4077,32 @@ var fwd_removed: i64[>..] = [];
 // unreachable blocks and loop backedges, before deleting either instruction.
 fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     let local_count = localCount(g, f) as i64;
-    while fwd_reads.len < local_count { fwd_reads.push(0); }
+    if fwd_reads.len < local_count {
+        squid_direct_emit::growZerosU32(fwd_reads, local_count - fwd_reads.len);
+    }
     fwd_epoch += 1;
     let ep_base = fwd_epoch << 2;
     var cand_len: i64 = 0;
     var at = f.code_base;
     var prev_set: i64 = -1;
     var prev_local: u32 = 0;
-    let end = g.s.code.len;
+    let code = g.s.code[..];
+    let end = code.len;
     while at < end {
         let start = at;
-        let opcode = g.s.code[at];
+        let opcode = code[at];
         at += 1;
         if opcode == OP_local_get || opcode == OP_local_set {
-            let index, valid = squid_direct_writer::codeU32(g.s.code[..], at);
-            if !valid || (index as i64) >= local_count { return; }
+            var index: u32 = 0;
+            if at < end && code[at] < 128 {
+                index = code[at] as u32;
+                at += 1;
+            } else {
+                let decoded, valid = squid_direct_writer::codeU32(code, at);
+                if !valid { return; }
+                index = decoded;
+            }
+            if (index as i64) >= local_count { return; }
             if opcode == OP_local_set {
                 prev_set = start;
                 prev_local = index;
@@ -4101,11 +4113,39 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
             if cnt < 2 { fwd_reads[index] = ep_base | (cnt + 1); }
             if prev_set >= 0 && prev_local == index {
                 let r = squid_direct_writer::Range { start: prev_set, len: at - prev_set };
-                if cand_len < fwd_candidates.len { fwd_candidates[cand_len] = r; }
-                else { fwd_candidates.push(r); }
+                if cand_len < fwd_candidates.len {
+                    fwd_candidates[cand_len] = r;
+                    fwd_cand_locals[cand_len] = index;
+                } else {
+                    fwd_candidates.push(r);
+                    fwd_cand_locals.push(index);
+                }
                 cand_len += 1;
             }
-        } else if !squid_direct_writer::skipCodeOperand(g.s.code[..], at, opcode) {
+        } else if opcode >= 0x45 && opcode <= 0xc4 {
+        } else if opcode >= 0x28 && opcode <= 0x3e {
+            if at + 1 < end && code[at] < 64 && code[at + 1] < 128 {
+                at += 2;
+            } else if !squid_direct_writer::skipCodeMemarg(code, at) {
+                return;
+            }
+        } else if opcode == 0x0b || opcode == 0x05 || opcode == 0x1a || opcode == 0x1b ||
+            opcode == 0x0f || opcode == 0x00 || opcode == 0x01 || opcode == 0xd1 {
+        } else if (opcode >= 0x02 && opcode <= 0x04) || opcode == 0x0c || opcode == 0x0d ||
+            opcode == 0x10 || opcode == 0x12 || (opcode >= 0x22 && opcode <= 0x26) ||
+            (opcode >= 0x3f && opcode <= 0x42) || opcode == 0xd0 || opcode == 0xd2 {
+            if at < end && code[at] < 128 {
+                at += 1;
+            } else if !squid_direct_writer::skipCodeLeb(code, at) {
+                return;
+            }
+        } else if opcode == 0x43 {
+            at += 4;
+            if at > end { return; }
+        } else if opcode == 0x44 {
+            at += 8;
+            if at > end { return; }
+        } else if !squid_direct_writer::skipCodeOperand(code, at, opcode) {
             return;
         }
         prev_set = -1;
@@ -4116,13 +4156,12 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     var read = f.code_base;
     var write = read;
     for ci in 0..cand_len {
-        let candidate = fwd_candidates[ci];
-        var index_at = candidate.start + 1;
-        let index, _ = squid_direct_writer::codeU32(g.s.code[..], index_at);
+        let index = fwd_cand_locals[ci];
         if fwd_reads[index] != (ep_base | 1) { continue; }
+        let candidate = fwd_candidates[ci];
         if read != write {
             while read < candidate.start {
-                g.s.code[write] = g.s.code[read];
+                code[write] = code[read];
                 write += 1;
                 read += 1;
             }
@@ -4141,7 +4180,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     }
     if rem_len == 0 { return; }
     while read < end {
-        g.s.code[write] = g.s.code[read];
+        code[write] = code[read];
         write += 1;
         read += 1;
     }
@@ -4158,22 +4197,25 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
     forwardSingleUseLocals(g, f);
     let mark = finish_body_scratch.len;
     let first = f.locals_base + f.parameter_words;
-    let count = g.s.locals.len - first;
+    let locs = g.s.locals[first..];
+    let count = locs.len;
     var runs: u64 = 0;
     var at: i64 = 0;
     while at < count {
+        let ty = locs[at];
         var end = at + 1;
-        while end < count && g.s.locals[first + end] == g.s.locals[first + at] { end += 1; }
+        while end < count && locs[end] == ty { end += 1; }
         at = end;
         runs += 1;
     }
     squid_direct_writer::uleb(finish_body_scratch, runs);
     at = 0;
     while at < count {
+        let ty = locs[at];
         var end = at + 1;
-        while end < count && g.s.locals[first + end] == g.s.locals[first + at] { end += 1; }
+        while end < count && locs[end] == ty { end += 1; }
         squid_direct_writer::uleb(finish_body_scratch, (end - at) as! u64);
-        finish_body_scratch.push(g.s.locals[first + at]);
+        finish_body_scratch.push(ty);
         at = end;
     }
     if release {

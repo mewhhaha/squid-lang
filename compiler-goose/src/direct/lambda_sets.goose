@@ -59,6 +59,30 @@ let GLOBAL_PRIMITIVE: u8 = 3;
 let SET_LIMIT: u32 = 8;
 let VERTEX_BUDGET: i64 = 16000000;
 
+// Packed union-find vertex, ring nodes, touched-node list, and final-set entry.
+struct Vertex {
+    parent: u32 = 0,
+    size: u32 = 1,
+    members: u32 = 0,
+    edges: u32 = 0,
+    copies: u32 = 0,
+    epoch: u32 = 0,
+    copy: u32 = 0,
+    fin: u32 = 0,
+    flags: u8 = 0,
+}
+struct MemberNode { next: u32 = 0, lambda: u32 = 0 }
+struct EdgeNode { next: u32 = 0, sel: u32 = 0, target: u32 = 0 }
+struct CopyNode { next: u32 = 0, vertex: u32 = 0 }
+struct TouchedNode { key: u64 = 0, vertex: u32 = 0 }
+struct FinEntry {
+    state: u8 = 0,
+    top: bool = false,
+    count: u32 = 0,
+    out_off: u32 = 0,
+    members: u32[8] = [0; 8],
+}
+
 // Temporary whole-program analysis state, freed automatically when `analyze` returns.
 root struct Analyzer {
     // ---- Lambdas ----
@@ -72,28 +96,25 @@ root struct Analyzer {
     lam_index: U64Map = U64Map {},
 
     // ---- Value graph (union-find) ----
-    v_parent: u32[>..] = [],
-    v_size: u32[>..] = [],
-    v_flags: u8[>..] = [],
-    v_members: u32[>..] = [],
-    v_edges: u32[>..] = [],
-    v_copies: u32[>..] = [],
-    v_epoch: u32[>..] = [],
-    v_copy: u32[>..] = [],
+    verts: Vertex[>..] = [],
     epoch: u32 = 0,
 
     // Circular member, edge, and copy rings.
-    m_next: u32[>..] = [],
-    m_lambda: u32[>..] = [],
-    e_next: u32[>..] = [],
-    e_sel: u32[>..] = [],
-    e_target: u32[>..] = [],
-    c_next: u32[>..] = [],
-    c_vertex: u32[>..] = [],
+    members: MemberNode[>..] = [],
+    edges: EdgeNode[>..] = [],
+    copies: CopyNode[>..] = [],
 
-    node_vertex: U64Map = U64Map {},
-    binding_vertex: U64Map = U64Map {},
-    type_memo: U64Map = U64Map {},
+    // Flat unit-offset dense tables replacing U64Maps for nodes, bindings, globals, and types.
+    unit_node_off: u32[>..] = [],
+    node_v: u32[>..] = [],
+    touched_nodes: TouchedNode[>..] = [],
+    unit_bind_off: u32[>..] = [],
+    unit_bind_len: u32[>..] = [],
+    binding_v: u32[>..] = [],
+    global_idx: u32[>..] = [],
+    unit_type_off: u32[>..] = [],
+    type_memo_buf: u8[>..] = [],
+
     nominal_memo: U64Map = U64Map {},
     nom_index: U64Map = U64Map {},
     nom_unit: u32[>..] = [],
@@ -130,7 +151,6 @@ root struct Analyzer {
     gl_name_next: u32[>..] = [],
 
     // ---- Globals and components ----
-    global_index: U64Map = U64Map {},
     gl_unit: u32[>..] = [],
     gl_binding: u32[>..] = [],
     gl_kind: u8[>..] = [],
@@ -173,12 +193,7 @@ root struct Analyzer {
     over_budget: bool = false,
 
     // ---- Final set memoization ----
-    fin_index: U64Map = U64Map {},
-    fin_state: u8[>..] = [],
-    fin_count: u32[>..] = [],
-    fin_top: bool[>..] = [],
-    fin_members: u32[>..] = [],
-    fin_out_off: u32[>..] = [],
+    fins: FinEntry[>..] = [],
 }
 
 fn key(high: u32, low: u32) -> u64 { return ((high as u64) << 32) | (low as u64); }
@@ -256,79 +271,99 @@ fn lambdaOf(a: Analyzer&, kind: u8, unit: u32, id: u32, k: u32) -> u32 {
 // ---- Union-find -----------------------------------------------------------
 
 fn newVertex(a: Analyzer&) -> u32 {
-    if a.v_parent.len == 0 {
-        a.v_parent.push(0); a.v_size.push(0); a.v_flags.push(0); a.v_members.push(0); a.v_edges.push(0);
-        a.v_copies.push(0); a.v_epoch.push(0); a.v_copy.push(0);
-        a.m_next.push(0); a.m_lambda.push(0); a.e_next.push(0); a.e_sel.push(0); a.e_target.push(0);
-        a.c_next.push(0); a.c_vertex.push(0);
+    if a.verts.len == 0 {
+        a.verts.push(Vertex { size: 0 });
+        a.members.push(MemberNode {});
+        a.edges.push(EdgeNode {});
+        a.copies.push(CopyNode {});
     }
-    let v = a.v_parent.len as u32;
-    if a.v_parent.len >= VERTEX_BUDGET { a.over_budget = true; }
-    a.v_parent.push(v); a.v_size.push(1); a.v_flags.push(0); a.v_members.push(0); a.v_edges.push(0);
-    a.v_copies.push(0); a.v_epoch.push(0); a.v_copy.push(0);
+    let v = a.verts.len as u32;
+    if a.verts.len >= VERTEX_BUDGET { a.over_budget = true; }
+    a.verts.push(Vertex { parent: v, size: 1 });
     return v;
 }
 fn topVertex(a: Analyzer&) -> u32 {
     let v = newVertex(a);
-    a.v_flags[v as i64] = FLAG_TOP;
+    a.verts[v as i64].flags = FLAG_TOP;
     return v;
 }
 fn find(a: Analyzer&, vertex: u32) -> u32 {
     var x = vertex;
-    while a.v_parent[x as i64] != x {
-        let p = a.v_parent[x as i64];
-        let grand = a.v_parent[p as i64];
-        a.v_parent[x as i64] = grand;
+    while a.verts[x as i64].parent != x {
+        let p = a.verts[x as i64].parent;
+        let grand = a.verts[p as i64].parent;
+        a.verts[x as i64].parent = grand;
         x = grand;
     }
     return x;
 }
-fn isGlobal(a: const Analyzer&, root: u32) -> bool { return (a.v_flags[root as i64] & FLAG_GLOBAL) != 0; }
+inline fn isGlobal(a: const Analyzer&, root: u32) -> bool { return (a.verts[root as i64].flags & FLAG_GLOBAL) != 0; }
 fn setTop(a: Analyzer&, vertex: u32) {
     if vertex == 0 { return; }
     let r = find(a, vertex);
-    a.v_flags[r as i64] = a.v_flags[r as i64] | FLAG_TOP;
+    a.verts[r as i64].flags = a.verts[r as i64].flags | FLAG_TOP;
 }
-fn ringSplice(next: u32[>..]&, ring: u32, item: u32) -> u32 {
-    if ring == 0 { next[item as i64] = item; return item; }
-    next[item as i64] = next[ring as i64];
-    next[ring as i64] = item;
+inline fn spliceMember(nodes: MemberNode[>..]&, ring: u32, item: u32) -> u32 {
+    if ring == 0 { nodes[item as i64].next = item; return item; }
+    nodes[item as i64].next = nodes[ring as i64].next;
+    nodes[ring as i64].next = item;
     return ring;
 }
-fn ringConcat(next: u32[>..]&, x: u32, y: u32) -> u32 {
+inline fn concatMember(nodes: MemberNode[>..]&, x: u32, y: u32) -> u32 {
     if x == 0 { return y; }
     if y == 0 { return x; }
-    let xn = next[x as i64];
-    next[x as i64] = next[y as i64];
-    next[y as i64] = xn;
+    let xn = nodes[x as i64].next;
+    nodes[x as i64].next = nodes[y as i64].next;
+    nodes[y as i64].next = xn;
+    return x;
+}
+inline fn spliceEdge(nodes: EdgeNode[>..]&, ring: u32, item: u32) -> u32 {
+    if ring == 0 { nodes[item as i64].next = item; return item; }
+    nodes[item as i64].next = nodes[ring as i64].next;
+    nodes[ring as i64].next = item;
+    return ring;
+}
+inline fn spliceCopy(nodes: CopyNode[>..]&, ring: u32, item: u32) -> u32 {
+    if ring == 0 { nodes[item as i64].next = item; return item; }
+    nodes[item as i64].next = nodes[ring as i64].next;
+    nodes[ring as i64].next = item;
+    return ring;
+}
+inline fn concatCopy(nodes: CopyNode[>..]&, x: u32, y: u32) -> u32 {
+    if x == 0 { return y; }
+    if y == 0 { return x; }
+    let xn = nodes[x as i64].next;
+    nodes[x as i64].next = nodes[y as i64].next;
+    nodes[y as i64].next = xn;
     return x;
 }
 fn addMember(a: Analyzer&, vertex: u32, lambda: u32) {
     let r = find(a, vertex);
-    let item = a.m_next.len as u32;
-    a.m_next.push(0); a.m_lambda.push(lambda);
-    a.v_members[r as i64] = ringSplice(a.m_next, a.v_members[r as i64], item);
+    let item = a.members.len as u32;
+    a.members.push(MemberNode { next: 0, lambda: lambda });
+    a.verts[r as i64].members = spliceMember(a.members, a.verts[r as i64].members, item);
 }
 fn addCopy(a: Analyzer&, root: u32, copy: u32) {
-    let item = a.c_next.len as u32;
-    a.c_next.push(0); a.c_vertex.push(copy);
-    a.v_copies[root as i64] = ringSplice(a.c_next, a.v_copies[root as i64], item);
+    let item = a.copies.len as u32;
+    a.copies.push(CopyNode { next: 0, vertex: copy });
+    a.verts[root as i64].copies = spliceCopy(a.copies, a.verts[root as i64].copies, item);
 }
 fn edgeOf(a: const Analyzer&, root: u32, sel: u32) -> u32 {
-    let ring = a.v_edges[root as i64];
+    let ring = a.verts[root as i64].edges;
     if ring == 0 { return 0; }
     var e = ring;
     loop {
-        if a.e_sel[e as i64] == sel { return a.e_target[e as i64]; }
-        e = a.e_next[e as i64];
+        let node = a.edges[e as i64];
+        if node.sel == sel { return node.target; }
+        e = node.next;
         if e == ring { break; }
     }
     return 0;
 }
 fn addEdge(a: Analyzer&, root: u32, sel: u32, target: u32) {
-    let item = a.e_next.len as u32;
-    a.e_next.push(0); a.e_sel.push(sel); a.e_target.push(target);
-    a.v_edges[root as i64] = ringSplice(a.e_next, a.v_edges[root as i64], item);
+    let item = a.edges.len as u32;
+    a.edges.push(EdgeNode { next: 0, sel: sel, target: target });
+    a.verts[root as i64].edges = spliceEdge(a.edges, a.verts[root as i64].edges, item);
 }
 fn child(a: Analyzer&, vertex: u32, sel: u32) -> u32 {
     if vertex == 0 { return 0; }
@@ -336,7 +371,7 @@ fn child(a: Analyzer&, vertex: u32, sel: u32) -> u32 {
     let existing = edgeOf(a, r, sel);
     if existing != 0 { return existing; }
     let c = newVertex(a);
-    if isGlobal(a, r) { a.v_flags[c as i64] = FLAG_GLOBAL; }
+    if isGlobal(a, r) { a.verts[c as i64].flags = FLAG_GLOBAL; }
     addEdge(a, r, sel, c);
     return c;
 }
@@ -348,14 +383,15 @@ fn markGlobal(a: Analyzer&, vertex: u32) {
         let r = find(a, a.work.pop());
         if isGlobal(a, r) && !first { continue; }
         first = false;
-        a.v_flags[r as i64] = a.v_flags[r as i64] | FLAG_GLOBAL;
-        let ring = a.v_edges[r as i64];
+        a.verts[r as i64].flags = a.verts[r as i64].flags | FLAG_GLOBAL;
+        let ring = a.verts[r as i64].edges;
         if ring == 0 { continue; }
         var e = ring;
         loop {
-            let t = find(a, a.e_target[e as i64]);
+            let node = a.edges[e as i64];
+            let t = find(a, node.target);
             if !isGlobal(a, t) { a.work.push(t); }
-            e = a.e_next[e as i64];
+            e = node.next;
             if e == ring { break; }
         }
     }
@@ -370,36 +406,37 @@ fn unify(a: Analyzer&, left: u32, right: u32) {
         var ra = find(a, x);
         var rb = find(a, y);
         if ra == rb { continue; }
-        if a.v_size[ra as i64] < a.v_size[rb as i64] { let t = ra; ra = rb; rb = t; }
-        a.v_parent[rb as i64] = ra;
-        a.v_size[ra as i64] += a.v_size[rb as i64];
-        let fa = a.v_flags[ra as i64];
-        let fb = a.v_flags[rb as i64];
-        a.v_flags[ra as i64] = fa | fb;
+        if a.verts[ra as i64].size < a.verts[rb as i64].size { let t = ra; ra = rb; rb = t; }
+        a.verts[rb as i64].parent = ra;
+        a.verts[ra as i64].size += a.verts[rb as i64].size;
+        let fa = a.verts[ra as i64].flags;
+        let fb = a.verts[rb as i64].flags;
+        a.verts[ra as i64].flags = fa | fb;
         let remark = ((fa ^ fb) & FLAG_GLOBAL) != 0;
-        a.v_members[ra as i64] = ringConcat(a.m_next, a.v_members[ra as i64], a.v_members[rb as i64]);
-        a.v_members[rb as i64] = 0;
-        a.v_copies[ra as i64] = ringConcat(a.c_next, a.v_copies[ra as i64], a.v_copies[rb as i64]);
-        a.v_copies[rb as i64] = 0;
-        let ring = a.v_edges[rb as i64];
-        a.v_edges[rb as i64] = 0;
+        a.verts[ra as i64].members = concatMember(a.members, a.verts[ra as i64].members, a.verts[rb as i64].members);
+        a.verts[rb as i64].members = 0;
+        a.verts[ra as i64].copies = concatCopy(a.copies, a.verts[ra as i64].copies, a.verts[rb as i64].copies);
+        a.verts[rb as i64].copies = 0;
+        let ring = a.verts[rb as i64].edges;
+        a.verts[rb as i64].edges = 0;
         if ring != 0 {
             let sbase = a.scratch_edges.len;
             var e = ring;
             loop {
                 a.scratch_edges.push(e);
-                e = a.e_next[e as i64];
+                e = a.edges[e as i64].next;
                 if e == ring { break; }
             }
             var at = sbase;
             while at < a.scratch_edges.len {
                 let item = a.scratch_edges[at];
                 at += 1;
-                let existing = edgeOf(a, ra, a.e_sel[item as i64]);
+                let enode = a.edges[item as i64];
+                let existing = edgeOf(a, ra, enode.sel);
                 if existing != 0 {
-                    a.pending_a.push(existing); a.pending_b.push(a.e_target[item as i64]);
+                    a.pending_a.push(existing); a.pending_b.push(enode.target);
                 } else {
-                    a.v_edges[ra as i64] = ringSplice(a.e_next, a.v_edges[ra as i64], item);
+                    a.verts[ra as i64].edges = spliceEdge(a.edges, a.verts[ra as i64].edges, item);
                 }
             }
             a.scratch_edges.resize(sbase, 0);
@@ -419,18 +456,19 @@ fn instantiate(a: Analyzer&, vertex: u32) -> u32 {
     let top = copyVertex(a, r);
     while a.work.len > base {
         let source = a.work.pop();
-        let target = a.v_copy[source as i64];
-        let ring = a.v_edges[source as i64];
+        let target = a.verts[source as i64].copy;
+        let ring = a.verts[source as i64].edges;
         if ring == 0 { continue; }
         var e = ring;
         loop {
-            let t = find(a, a.e_target[e as i64]);
+            let enode = a.edges[e as i64];
+            let t = find(a, enode.target);
             var tc = t;
             if !isGlobal(a, t) {
-                if a.v_epoch[t as i64] == a.epoch { tc = a.v_copy[t as i64]; } else { tc = copyVertex(a, t); }
+                if a.verts[t as i64].epoch == a.epoch { tc = a.verts[t as i64].copy; } else { tc = copyVertex(a, t); }
             }
-            addEdge(a, target, a.e_sel[e as i64], tc);
-            e = a.e_next[e as i64];
+            addEdge(a, target, enode.sel, tc);
+            e = enode.next;
             if e == ring { break; }
         }
     }
@@ -438,18 +476,19 @@ fn instantiate(a: Analyzer&, vertex: u32) -> u32 {
 }
 fn copyVertex(a: Analyzer&, root: u32) -> u32 {
     let c = newVertex(a);
-    a.v_flags[c as i64] = a.v_flags[root as i64] & FLAG_TOP;
+    a.verts[c as i64].flags = a.verts[root as i64].flags & FLAG_TOP;
     addCopy(a, root, c);
-    a.v_epoch[root as i64] = a.epoch;
-    a.v_copy[root as i64] = c;
-    let ring = a.v_members[root as i64];
+    a.verts[root as i64].epoch = a.epoch;
+    a.verts[root as i64].copy = c;
+    let ring = a.verts[root as i64].members;
     if ring != 0 {
         var item = ring;
         loop {
-            let copied = a.m_next.len as u32;
-            a.m_next.push(0); a.m_lambda.push(a.m_lambda[item as i64]);
-            a.v_members[c as i64] = ringSplice(a.m_next, a.v_members[c as i64], copied);
-            item = a.m_next[item as i64];
+            let mnode = a.members[item as i64];
+            let copied = a.members.len as u32;
+            a.members.push(MemberNode { next: 0, lambda: mnode.lambda });
+            a.verts[c as i64].members = spliceMember(a.members, a.verts[c as i64].members, copied);
+            item = mnode.next;
             if item == ring { break; }
         }
     }
@@ -461,15 +500,19 @@ fn copyVertex(a: Analyzer&, root: u32) -> u32 {
 
 recursive fn holdsDepth(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId, depth: i64) -> bool {
     if ty == 0 { return true; }
+    if ty <= squid_check_types::never { return false; }
     if depth > 48 { return true; }
+    let tidx = (a.unit_type_off[(m.unit - 1) as i64] as i64) + (ty as i64);
+    let memo = a.type_memo_buf[tidx];
+    if memo != 0 { return memo == 2; }
     let n = m.types.node(ty);
     match n.tag {
-        absent, unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, erased_proof, type_constructor => { return false; },
+        absent, unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, erased_proof, type_constructor => {
+            a.type_memo_buf[tidx] = 1;
+            return false;
+        },
         _ => {},
     }
-    let tkey = key(m.unit, ty);
-    let memo, known = squid_direct_map::get(a.type_memo, tkey);
-    if known { return memo == 2; }
     var res = true;
     match n.tag {
         forall, usage, array, list, cursor => { res = holdsDepth(a, g, m, n.a, depth + 1); },
@@ -494,7 +537,7 @@ recursive fn holdsDepth(a: Analyzer&, g: const Generator&, m: const Module&, ty:
         },
         _ => { res = true; },
     }
-    squid_direct_map::put(a.type_memo, tkey, if res { 2 } else { 1 });
+    a.type_memo_buf[tidx] = if res { 2 } else { 1 };
     return res;
 }
 recursive fn nominalHolds(a: Analyzer&, g: const Generator&, m: const Module&, identity: squid_check_types::NominalIdentity, depth: i64) -> bool {
@@ -559,20 +602,21 @@ fn holds(a: Analyzer&, g: const Generator&, m: const Module&, ty: TId) -> bool {
 // ---- Vertices of nodes and bindings -------------------------------------
 
 fn nodeVertex(a: Analyzer&, unit: u32, node: u32) -> u32 {
-    let nkey = key(unit, node);
-    let found, present = squid_direct_map::get(a.node_vertex, nkey);
-    if present { return found; }
+    let idx = (a.unit_node_off[(unit - 1) as i64] as i64) + (node as i64);
+    let found = a.node_v[idx];
+    if found != 0 { return found; }
     let v = newVertex(a);
-    squid_direct_map::put(a.node_vertex, nkey, v);
+    a.node_v[idx] = v;
+    a.touched_nodes.push(TouchedNode { key: key(unit, node), vertex: v });
     return v;
 }
 fn bindingVertex(a: Analyzer&, unit: u32, binding: u32) -> u32 {
     if binding == 0 { return 0; }
-    let bkey = key(unit, binding);
-    let found, present = squid_direct_map::get(a.binding_vertex, bkey);
-    if present { return found; }
+    let idx = (a.unit_bind_off[(unit - 1) as i64] as i64) + (binding as i64);
+    let found = a.binding_v[idx];
+    if found != 0 { return found; }
     let v = newVertex(a);
-    squid_direct_map::put(a.binding_vertex, bkey, v);
+    a.binding_v[idx] = v;
     return v;
 }
 fn localVertex(a: Analyzer&, g: const Generator&, m: const Module&, binding: u32) -> u32 {
@@ -738,10 +782,13 @@ fn resolveMethodTarget(g: Generator&, m: const Module&, recv_ty: TId, member: u3
 
 // ---- Globals --------------------------------------------------------------
 
-fn globalOf(a: const Analyzer&, unit: u32, binding: u32) -> i64 {
-    let index, present = squid_direct_map::get(a.global_index, key(unit, binding));
-    if !present { return -1; }
-    return index as i64;
+inline fn globalOf(a: const Analyzer&, unit: u32, binding: u32) -> i64 {
+    if unit == 0 || (unit as i64) > a.unit_bind_off.len { return -1; }
+    let u = (unit - 1) as i64;
+    if binding >= a.unit_bind_len[u] { return -1; }
+    let idx = a.global_idx[(a.unit_bind_off[u] as i64) + (binding as i64)];
+    if idx == 0 { return -1; }
+    return (idx - 1) as i64;
 }
 fn buildPureScalarSummary(a: Analyzer&, g: const Generator&, gi: i64) {
     let unit = a.gl_unit[gi];
@@ -1444,7 +1491,7 @@ recursive fn closureNode(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32
     for capture in m.closureCaptures(id) {
         if capture < (m.bindings.len as u32) {
             let b = m.binding(capture);
-            let is_cell = squid_direct_map::contains(a.with_cells, key(unit, capture));
+            let is_cell = a.with_cells.count != 0 && squid_direct_map::contains(a.with_cells, key(unit, capture));
             if is_cell || b.scheme.variables.len != 0 || (b.ty != 0 && m.types.node(b.ty).tag == squid_check_types::Tag.forall) {
                 a.lam_flags[lambda as i64] = a.lam_flags[lambda as i64] | LAMBDA_UNSAFE;
             }
@@ -1560,8 +1607,21 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
         match n.tag {
             reference => {
                 let target = m.reference(id);
-                let resolved = g.resolve(m, target);
-                let gi = globalOf(a, resolved.unit, resolved.binding);
+                var gi: i64 = -1;
+                if target.unit == 0 {
+                    if target.binding < (m.bindings.len as u32) {
+                        let bk = m.binding(target.binding).kind;
+                        if bk == squid_reuse_principal_interface::Kind.global {
+                            gi = globalOf(a, m.unit, target.binding);
+                        } else if bk == squid_reuse_principal_interface::Kind.external {
+                            let resolved = g.resolve(m, target);
+                            gi = globalOf(a, resolved.unit, resolved.binding);
+                        }
+                    }
+                } else {
+                    let resolved = g.resolve(m, target);
+                    gi = globalOf(a, resolved.unit, resolved.binding);
+                }
                 if gi >= 0 {
                     markReachable(a, gi);
                     if record_edges {
@@ -1574,8 +1634,14 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
             },
             call => {
                 let info = m.call(id);
-                let resolved = g.resolve(m, info.target);
-                let gi = globalOf(a, resolved.unit, resolved.binding);
+                var gi: i64 = -1;
+                if info.target.unit == 0 && info.target.binding < (m.bindings.len as u32) &&
+                    m.binding(info.target.binding).kind == squid_reuse_principal_interface::Kind.global {
+                    gi = globalOf(a, m.unit, info.target.binding);
+                } else {
+                    let resolved = g.resolve(m, info.target);
+                    gi = globalOf(a, resolved.unit, resolved.binding);
+                }
                 if gi >= 0 {
                     markReachable(a, gi);
                     if record_edges {
@@ -1844,8 +1910,30 @@ fn analyze(g: Generator&, entry: u32) {
     if g.s.ls_sets.len != 0 || g.s.ls_lam_kind.len != 0 { return; }
     let region = squid_phase_profile::region("direct.lambda_sets", entry, 0, 0);
     var a = Analyzer {};
+    a.verts.push(Vertex { size: 0 });
+    a.members.push(MemberNode {});
+    a.edges.push(EdgeNode {});
+    a.copies.push(CopyNode {});
+    var total_nodes: i64 = 0;
+    var total_binds: i64 = 0;
+    var total_types: i64 = 0;
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
+        a.unit_node_off.push(total_nodes as u32);
+        total_nodes += m.nodes.len;
+        a.unit_bind_off.push(total_binds as u32);
+        a.unit_bind_len.push(m.bindings.len as u32);
+        total_binds += m.bindings.len;
+        a.unit_type_off.push(total_types as u32);
+        total_types += m.types.nodes.len;
+    }
+    squid_direct_emit::growZerosU32(a.node_v, total_nodes);
+    squid_direct_emit::growZerosU32(a.binding_v, total_binds);
+    squid_direct_emit::growZerosU32(a.global_idx, total_binds);
+    squid_direct_emit::growZerosU8(a.type_memo_buf, total_types);
+    for unit in 1..(g.units.len as u32 + 1) {
+        let m .= g.units[unit - 1];
+        let boff = a.unit_bind_off[(unit - 1) as i64] as i64;
         for nom, ni in m.nominals {
             if ni == 0 || nom.identity.decl == 0 { continue; }
             if nom.identity.unit != unit && g.hasUnit(nom.identity.unit) { continue; }
@@ -1868,7 +1956,7 @@ fn analyze(g: Generator&, entry: u32) {
             a.gl_kind.push(kind); a.gl_root.push(0); a.gl_result.push(0); a.gl_component.push(0); a.gl_done.push(false);
             a.gl_reach.push(false); a.gl_has_ho.push(false); a.gl_sig_holds.push(false);
             a.gl_edge_start.push(0); a.gl_edge_len.push(0);
-            squid_direct_map::put(a.global_index, key(unit, body.binding), gi);
+            a.global_idx[boff + (body.binding as i64)] = gi + 1;
             if body.exported || body.test_kind != 0 { markReachable(a, gi as i64); }
         }
     }
@@ -2069,7 +2157,7 @@ fn analyze(g: Generator&, entry: u32) {
     if tracing() {
         var line: u8[>..] = [];
         line.append("lss: vertices=");
-        squid_direct_emit::putInt(line, a.v_parent.len as u64);
+        squid_direct_emit::putInt(line, a.verts.len as u64);
         line.append(" globals=");
         squid_direct_emit::putInt(line, a.gl_unit.len as u64);
         line.append(" lambdas=");
@@ -2156,89 +2244,89 @@ fn markTarget(a: Analyzer&, g: const Generator&, m: const Module&, target: Bindi
 
 fn propagateTop(a: Analyzer&) {
     a.work.clear();
-    for v in 1..a.v_parent.len {
-        if a.v_parent[v] == (v as u32) && (a.v_flags[v] & FLAG_TOP) != 0 { a.work.push(v as u32); }
+    for v in 1..a.verts.len {
+        if a.verts[v].parent == (v as u32) && (a.verts[v].flags & FLAG_TOP) != 0 { a.work.push(v as u32); }
     }
     while a.work.len > 0 {
         let r = find(a, a.work.pop());
-        let ring = a.v_edges[r as i64];
+        let ring = a.verts[r as i64].edges;
         if ring == 0 { continue; }
         var e = ring;
         loop {
-            let t = find(a, a.e_target[e as i64]);
-            if (a.v_flags[t as i64] & FLAG_TOP) == 0 {
-                a.v_flags[t as i64] = a.v_flags[t as i64] | FLAG_TOP;
+            let enode = a.edges[e as i64];
+            let t = find(a, enode.target);
+            if (a.verts[t as i64].flags & FLAG_TOP) == 0 {
+                a.verts[t as i64].flags = a.verts[t as i64].flags | FLAG_TOP;
                 a.work.push(t);
             }
-            e = a.e_next[e as i64];
+            e = enode.next;
             if e == ring { break; }
         }
     }
 }
 
 recursive fn finalOf(a: Analyzer&, root: u32, depth: i64) -> i64 {
-    let found, present = squid_direct_map::get(a.fin_index, root as u64);
-    if present { return found as i64; }
-    let index = a.fin_count.len;
-    a.fin_state.push(1);
-    a.fin_count.push(0); a.fin_top.push(false); a.fin_out_off.push(0);
-    for at in 0..(SET_LIMIT as i64) { a.fin_members.push(0); }
-    squid_direct_map::put(a.fin_index, root as u64, index as u32);
-    if depth > 256 || (a.v_flags[root as i64] & FLAG_TOP) != 0 {
-        a.fin_top[index] = true; a.fin_state[index] = 2; return index;
+    let existing = a.verts[root as i64].fin;
+    if existing != 0 { return (existing - 1) as i64; }
+    let index = a.fins.len;
+    a.fins.push(FinEntry { state: 1 });
+    a.verts[root as i64].fin = (index as u32) + 1;
+    if depth > 256 || (a.verts[root as i64].flags & FLAG_TOP) != 0 {
+        a.fins[index].top = true; a.fins[index].state = 2; return index;
     }
-    let mring = a.v_members[root as i64];
+    let mring = a.verts[root as i64].members;
     if mring != 0 {
         var item = mring;
         loop {
-            finAdd(a, index, a.m_lambda[item as i64]);
-            if a.fin_top[index] { a.fin_state[index] = 2; return index; }
-            item = a.m_next[item as i64];
+            let mnode = a.members[item as i64];
+            finAdd(a, index, mnode.lambda);
+            if a.fins[index].top { a.fins[index].state = 2; return index; }
+            item = mnode.next;
             if item == mring { break; }
         }
     }
-    let cring = a.v_copies[root as i64];
+    let cring = a.verts[root as i64].copies;
     if cring != 0 {
         var citem = cring;
         loop {
-            let copy_root = find(a, a.c_vertex[citem as i64]);
+            let cnode = a.copies[citem as i64];
+            let copy_root = find(a, cnode.vertex);
             if copy_root != root {
                 let other = finalOf(a, copy_root, depth + 1);
-                if a.fin_state[other] == 1 || a.fin_top[other] {
-                    a.fin_top[index] = true; a.fin_state[index] = 2; return index;
+                if a.fins[other].state == 1 || a.fins[other].top {
+                    a.fins[index].top = true; a.fins[index].state = 2; return index;
                 }
-                for at in 0..(a.fin_count[other] as i64) {
-                    finAdd(a, index, a.fin_members[other * (SET_LIMIT as i64) + at]);
-                    if a.fin_top[index] { a.fin_state[index] = 2; return index; }
+                let ocnt = a.fins[other].count as i64;
+                for at in 0..ocnt {
+                    finAdd(a, index, a.fins[other].members[at]);
+                    if a.fins[index].top { a.fins[index].state = 2; return index; }
                 }
             }
-            citem = a.c_next[citem as i64];
+            citem = cnode.next;
             if citem == cring { break; }
         }
     }
-    a.fin_state[index] = 2;
+    a.fins[index].state = 2;
     return index;
 }
 fn finAdd(a: Analyzer&, index: i64, lambda: u32) {
-    let base = index * (SET_LIMIT as i64);
-    let count = a.fin_count[index];
-    for at in 0..(count as i64) { if a.fin_members[base + at] == lambda { return; } }
-    if count >= SET_LIMIT { a.fin_top[index] = true; return; }
-    a.fin_members[base + (count as i64)] = lambda;
-    a.fin_count[index] = count + 1;
+    let count = a.fins[index].count;
+    for at in 0..(count as i64) { if a.fins[index].members[at] == lambda { return; } }
+    if count >= SET_LIMIT { a.fins[index].top = true; return; }
+    a.fins[index].members[count as i64] = lambda;
+    a.fins[index].count = count + 1;
 }
 
 // Emits a deduplicated `[count, lam0, ...]` record in `g.s.ls_sets` for `index`.
 // Returns 1-based offset (`code`), or 0 if top/empty.
 fn emitFinalSet(a: Analyzer&, g: Generator&, index: i64) -> u32 {
-    if a.fin_top[index] || a.fin_count[index] == 0 { return 0; }
-    if a.fin_out_off[index] != 0 { return a.fin_out_off[index]; }
+    if a.fins[index].top || a.fins[index].count == 0 { return 0; }
+    if a.fins[index].out_off != 0 { return a.fins[index].out_off; }
     let offset = g.s.ls_sets.len as u32;
-    let count = a.fin_count[index];
+    let count = a.fins[index].count;
     g.s.ls_sets.push(count);
-    let base = index * (SET_LIMIT as i64);
-    for at in 0..(count as i64) { g.s.ls_sets.push(a.fin_members[base + at]); }
-    a.fin_out_off[index] = offset + 1;
+    for at in 0..(count as i64) { g.s.ls_sets.push(a.fins[index].members[at]); }
+    a.fins[index].out_off = offset + 1;
     return offset + 1;
 }
 
@@ -2326,43 +2414,42 @@ fn extract(a: Analyzer&, g: Generator&) {
     var field_offs: u32[>..<] = [];
     var field_lens: u32[>..<] = [];
 
-    for cell in a.node_vertex.slots {
-        if cell.key == 0 { continue; }
-        let root = find(a, cell.value);
+    for tn in a.touched_nodes {
+        let root = find(a, tn.vertex);
         let index = finalOf(a, root, 0);
         let code = emitFinalSet(a, g, index);
         if code != 0 {
-            squid_direct_map::put(g.s.ls_nodes, cell.key, code);
-            let cnt = a.fin_count[index];
-            let base = index * (SET_LIMIT as i64);
+            squid_direct_map::put(g.s.ls_nodes, tn.key, code);
+            let cnt = a.fins[index].count;
             for at in 0..(cnt as i64) {
-                tryMarkCanonical(g, a.fin_members[base + at]);
+                tryMarkCanonical(g, a.fins[index].members[at]);
             }
             continue;
         }
         // Composite values (records / tuples / single-ctor nominals): extract
         // field-level singleton sets so embedded functions (e.g. Codec records)
         // flow into `KnownClosure` and `CallSpec` specialization.
-        if (a.v_flags[root as i64] & FLAG_TOP) != 0 { continue; }
-        let ring = a.v_edges[root as i64];
+        if (a.verts[root as i64].flags & FLAG_TOP) != 0 { continue; }
+        let ring = a.verts[root as i64].edges;
         if ring == 0 { continue; }
         field_sels.clear(); field_offs.clear(); field_lens.clear();
         var e = ring;
         loop {
-            let sel = a.e_sel[e as i64];
+            let enode = a.edges[e as i64];
+            let sel = enode.sel;
             let kind_bits = sel & 0xf0000000;
             if kind_bits == SEL_FIELD || kind_bits == SEL_INDEX {
-                let target_root = find(a, a.e_target[e as i64]);
+                let target_root = find(a, enode.target);
                 let t_idx = finalOf(a, target_root, 0);
                 let t_code = emitFinalSet(a, g, t_idx);
-                if t_code != 0 && a.fin_count[t_idx] == 1 {
+                if t_code != 0 && a.fins[t_idx].count == 1 {
                     field_sels.push(sel);
                     field_offs.push(t_code);
-                    field_lens.push(a.fin_count[t_idx]);
-                    tryMarkCanonical(g, a.fin_members[t_idx * (SET_LIMIT as i64)]);
+                    field_lens.push(a.fins[t_idx].count);
+                    tryMarkCanonical(g, a.fins[t_idx].members[0]);
                 }
             }
-            e = a.e_next[e as i64];
+            e = enode.next;
             if e == ring { break; }
         }
         if field_sels.len > 0 && field_sels.len <= 8 {
@@ -2373,7 +2460,7 @@ fn extract(a: Analyzer&, g: Generator&) {
                 g.s.ls_field_entries.push(field_offs[fi]);
                 g.s.ls_field_entries.push(field_lens[fi]);
             }
-            squid_direct_map::put(g.s.ls_node_fields, cell.key, entry_off + 1);
+            squid_direct_map::put(g.s.ls_node_fields, tn.key, entry_off + 1);
         }
     }
     for gi in 0..a.gl_unit.len {
@@ -2383,18 +2470,16 @@ fn extract(a: Analyzer&, g: Generator&) {
             let code = emitFinalSet(a, g, index);
             if code != 0 {
                 squid_direct_map::put(g.s.ls_globals, gkey, code);
-                let cnt = a.fin_count[index];
-                let base = index * (SET_LIMIT as i64);
-                for at in 0..(cnt as i64) { tryMarkCanonical(g, a.fin_members[base + at]); }
+                let cnt = a.fins[index].count;
+                for at in 0..(cnt as i64) { tryMarkCanonical(g, a.fins[index].members[at]); }
             }
         } else if a.gl_kind[gi] == GLOBAL_FUNCTION && a.gl_result[gi] != 0 {
             let index = finalOf(a, find(a, a.gl_result[gi]), 0);
             let code = emitFinalSet(a, g, index);
             if code != 0 {
                 squid_direct_map::put(g.s.ls_global_results, gkey, code);
-                let cnt = a.fin_count[index];
-                let base = index * (SET_LIMIT as i64);
-                for at in 0..(cnt as i64) { tryMarkCanonical(g, a.fin_members[base + at]); }
+                let cnt = a.fins[index].count;
+                for at in 0..(cnt as i64) { tryMarkCanonical(g, a.fins[index].members[at]); }
             }
         }
     }

@@ -3940,16 +3940,38 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let ret_layout, rlerr = g.types.layout(after);
             if rlerr == squid_direct_types::Error.none { total_words += ret_layout.len; }
             if total_words >= 8 {
-                let tm .= g.units[target.unit - 1];
-                let body .= tm.body(target.binding);
-                if body && body.is_function && !body.exported {
-                    var cb: i64 = 384;
-                    var lb: i64 = 384;
-                    if !bodyContainsCall(tm, body.root, cb) && !bodyContainsLoop(tm, body.root, lb) {
-                        var budget = 168 + 8 * total_words;
-                        if budget > 384 { budget = 384; }
-                        var margin = budget;
-                        wide_ok = canInlineBodyMargin(g, tm, body.root, target, budget, margin);
+                let uid = (target.unit - 1) as i64;
+                let slot = (g.s.inline_ok_base[uid] as i64) + (target.binding as i64);
+                var wmask = g.s.inline_ok_vals[slot];
+                if (wmask & 0x08) == 0 {
+                    wmask |= 0x08;
+                    let tm .= g.units[uid];
+                    let body .= tm.body(target.binding);
+                    if body && body.is_function && !body.exported {
+                        var cb: i64 = 384;
+                        var lb: i64 = 384;
+                        if !bodyContainsCall(tm, body.root, cb) && !bodyContainsLoop(tm, body.root, lb) {
+                            var b384: i64 = 384;
+                            var m384: i64 = 384;
+                            if canInlineBodyMargin(g, tm, body.root, target, b384, m384) {
+                                wmask |= 0x10;
+                                if min(b384, m384) >= 152 { wmask |= 0x20; }
+                            }
+                        }
+                    }
+                    g.s.inline_ok_vals[slot] = wmask;
+                }
+                if (wmask & 0x10) != 0 {
+                    var budget = 168 + 8 * total_words;
+                    if budget >= 384 || (wmask & 0x20) != 0 {
+                        wide_ok = true;
+                    } else {
+                        let tm .= g.units[uid];
+                        let body .= tm.body(target.binding);
+                        if body {
+                            var margin = budget;
+                            wide_ok = canInlineBodyMargin(g, tm, body.root, target, budget, margin);
+                        }
                     }
                 }
             }

@@ -224,8 +224,8 @@ root struct Types {
     field_id_len: u32[>..] = [],
     field_ids: u32[>..] = [],
     // Direct-mapped cache for fieldNameOf: key64(unit, symbol) -> field_id.
-    fn_cache_keys: u64[256] = [0; 256],
-    fn_cache_vals: u32[256] = [0; 256],
+    fn_cache_keys: u64[4096] = [0; 4096],
+    fn_cache_vals: u32[4096] = [0; 4096],
     nominal_positions: U64Map = U64Map {},
     in_layout: bool[>..] = [],
     // Nominal types that contain themselves: always one pointer to an
@@ -331,7 +331,7 @@ fn resetClosedUnit(self_: Types&, unit_id: u32) {
         self_.field_id_len[idx] = fneed as u32;
         growFill(self_.field_ids, fneed);
     }
-    for ci in 0..256 { self_.fn_cache_keys[ci] = 0; }
+    for ci in 0..4096 { self_.fn_cache_keys[ci] = 0; }
 }
 
 
@@ -428,16 +428,19 @@ fn envPut(self_: Types&, env: Env&, unit_id: u32, ty: TId, value: Ty) {
 
 // --- Interning ----------------------------------------------------------
 
-fn hashEncoding(tag: u32, payload: const u32[:]) -> u64 {
-    var h = ::hash(tag);
-    for word in payload { h = ::hash_combine(h, ::hash(word)); }
-    return h;
+inline fn hashEncoding(tag: u32, payload: const u32[:]) -> u64 {
+    var h: u64 = ((tag as u64) + 1) * 0x9e3779b97f4a7c15;
+    for word in payload {
+        h = (h ^ ((word as u64) + 0x9e3779b97f4a7c15)) * 0xbf58476d1ce4e5b9;
+    }
+    return h ^ (h >> 31);
 }
-fn sameEncoding(self_: const Types&, id: Ty, tag: u32, payload: const u32[:]) -> bool {
+inline fn sameEncoding(self_: const Types&, id: Ty, tag: u32, payload: const u32[:]) -> bool {
     let span = self_.keys[id];
     if span.len != payload.len + 1 { return false; }
-    if self_.encodings[span.start] != tag { return false; }
-    for word, at in payload { if self_.encodings[span.start + 1 + at] != word { return false; } }
+    let base = span.start as i64;
+    if self_.encodings[base] != tag { return false; }
+    for word, at in payload { if self_.encodings[base + 1 + at] != word { return false; } }
     return true;
 }
 fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
@@ -939,7 +942,7 @@ fn fieldName(self_: Types&, text: Text) -> u32 {
 }
 fn fieldNameOf(self_: Types&, m: const Module&, symbol: u32, intern_missing: bool) -> u32, bool {
     let fkey = key64(m.unit, symbol);
-    let fslot = (((m.unit * 2654435761) ^ (symbol * 2246822507)) & 255) as i64;
+    let fslot = (((m.unit * 2654435761) ^ (symbol * 2246822507)) & 4095) as i64;
     if self_.fn_cache_keys[fslot] == fkey { return self_.fn_cache_vals[fslot], true; }
     var low: i64 = 0;
     var high = m.field_names.len;
