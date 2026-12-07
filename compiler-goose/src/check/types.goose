@@ -116,8 +116,8 @@ struct Options { resolution_cache: bool = true, closed_graphs: bool = false, com
 
 
 
-fn node(self_: const Store&, id: Id) -> Node { return self_.nodes.items[id]; }
-fn list(self_: const Store&, span: List) -> const Id[:] { return self_.extra.items[span.start..span.start + span.len]; }
+inline fn node(self_: const Store&, id: Id) -> Node { return self_.nodes.items[id]; }
+inline fn list(self_: const Store&, span: List) -> const Id[:] { return self_.extra.items[span.start..span.start + span.len]; }
 fn saveList(self_: Store&, values: const Id[:]) -> List, Error {
     if values.len > none - self_.extra.len { return List {..}, squid_error::Error.type_limit; }
     let start = self_.extra.len as u32;
@@ -227,7 +227,7 @@ fn compilerNominalArity(identity: NominalIdentity) -> squid_support::Option<u32>
 }
 // A zero height carries no proof. Read the store epochs only when a node
 // actually offers a certificate to validate.
-fn closedHeightForNode(self_: const Store&, id: Id, value: Node) -> u8 {
+inline fn closedHeightForNode(self_: const Store&, id: Id, value: Node) -> u8 {
     var height = value.closed_height;
     if id <= never {
         if id == absent { return 0; }
@@ -240,13 +240,13 @@ fn closedHeightForNode(self_: const Store&, id: Id, value: Node) -> u8 {
     if epoch == 0xffffffffffffffff || self_.closed_effect_physical_epoch != epoch { return 0; }
     return height;
 }
-fn closedHeight(self_: const Store&, id: Id) -> u8 {
+inline fn closedHeight(self_: const Store&, id: Id) -> u8 {
     if id <= never { return closedHeightForNode(self_, id, default<Node>()); }
     // A disabled store offers no certificates, including for opaque IDs.
     if !self_.use_closed_graphs { return 0; }
     return closedHeightForNode(self_, id, node(self_, id));
 }
-fn knownClosed(self_: const Store&, id: Id) -> bool { return closedHeight(self_, id) != 0; }
+inline fn knownClosed(self_: const Store&, id: Id) -> bool { return closedHeight(self_, id) != 0; }
 fn spanSlot(labels: squid_check_effects::List) -> i64 { return ((labels.start ^ (labels.start >> 8) ^ labels.len) % 4) as i64; }
 fn closedRow(self_: const Store&, id: squid_check_effects::Id) -> squid_support::Option<ClosedRow> {
     if !self_.use_closed_rows || !self_.use_closed_graphs || self_.closed_generation == 0xffff || self_.effects.physical_epoch == 0xffffffffffffffff || self_.closed_effect_physical_epoch != self_.effects.physical_epoch { return squid_support::Option<ClosedRow> { false, ClosedRow {..} , ..}; }
@@ -356,18 +356,6 @@ fn newVariable(self_: Store&, variable: Variable) -> Id, Error {
     return id, squid_error::Error.none;
 }
 fn fresh(self_: Store&) -> Id, Error { return newVariable(self_, Variable {..}); }
-fn freshRegion(self_: Store&) -> Id, Error {
-    self_.has_rank_types = true;
-    return newVariable(self_, Variable { region: true, ..});
-}
-fn freshRowType(self_: Store&) -> Id, Error {
-    let point = mark(self_); let row_, re = freshEffects(self_);
-    if re != squid_error::Error.none { rollback(self_, point); return 0, re; }
-    self_.has_rank_types = true;
-    let id, error = newVariable(self_, Variable { row_effect: row_, ..});
-    if error != squid_error::Error.none { rollback(self_, point); }
-    return id, error;
-}
 recursive fn rowType(self_: Store&, root: Id) -> squid_check_effects::Id, Error {
     let resolved, error = resolve(self_, root, 0); if error != squid_error::Error.none { return 0, error; } let leaf = node(self_, resolved);
     if leaf.tag == Tag.variable && self_.variables.items[leaf.a].row_effect != none { return self_.variables.items[leaf.a].row_effect, squid_error::Error.none; }
@@ -669,10 +657,10 @@ fn restoreTupleFieldsFlag(self_: Store&) {
         }
     }
 }
-fn projectionMember(self_: const Store&, value: Node) -> u32 { assert(value.tag == Tag.projection); return self_.extra.items[value.c + 1 + self_.extra.items[value.c]]; }
-fn nominalArguments(self_: const Store&, value: Node) -> const Id[:] { assert(value.tag == Tag.nominal || value.tag == Tag.projection || value.tag == Tag.instance_selection); return self_.extra.items[value.c + 1..value.c + 1 + self_.extra.items[value.c]]; }
-fn recordField(self_: const Store&, value: Node, index: i64) -> Field { assert(value.tag == Tag.record && index < value.b); return Field { self_.extra.items[value.a + index * 2], self_.extra.items[value.a + index * 2 + 1] , ..}; }
-fn cursor(self_: const Store&) -> Cursor { return self_.effects.next_position; }
+inline fn projectionMember(self_: const Store&, value: Node) -> u32 { assert(value.tag == Tag.projection); return self_.extra.items[value.c + 1 + self_.extra.items[value.c]]; }
+inline fn nominalArguments(self_: const Store&, value: Node) -> const Id[:] { assert(value.tag == Tag.nominal || value.tag == Tag.projection || value.tag == Tag.instance_selection); return self_.extra.items[value.c + 1..value.c + 1 + self_.extra.items[value.c]]; }
+inline fn recordField(self_: const Store&, value: Node, index: i64) -> Field { assert(value.tag == Tag.record && index < value.b); return Field { self_.extra.items[value.a + index * 2], self_.extra.items[value.a + index * 2 + 1] , ..}; }
+inline fn cursor(self_: const Store&) -> Cursor { return self_.effects.next_position; }
 fn mark(self_: const Store&) -> Mark { return Mark { self_.nodes.len, self_.extra.len, self_.variables.len, self_.versions.len, self_.operations.len, self_.effects.mark() , ..}; }
 fn rollback(self_: Store&, point: Mark) {
     if self_.associated_equations.count != 0 {
@@ -711,7 +699,7 @@ fn appendVersion(self_: Store&, variable: Id, replacement_id: Id) -> Error {
     if old.last == none { self_.variables.items[value.a].first = index; } else { self_.versions.items[old.last].next = index; }
     self_.variables.items[value.a].last = index; self_.effects.next_position += 1; tick(self_); return squid_error::Error.none;
 }
-fn replacement(self_: const Store&, index: u32, at: Cursor) -> squid_support::Option<Version> {
+inline fn replacement(self_: const Store&, index: u32, at: Cursor) -> squid_support::Option<Version> {
     var version = self_.variables.items[index].first;
     if version == none { return squid_support::Option<Version> { false, default<Version>() , ..}; }
     let first = self_.versions.items[version]; if first.position >= at { return squid_support::Option<Version> { true, first , ..}; }
@@ -1089,15 +1077,6 @@ recursive fn resolveNode(self_: Store&, root: Id, at: Cursor, depth: i64, height
     }
     return result, error;
 }
-// A builtin child can finish in the arrow's frame. Preserve the recursive
-// depth check and let projected stores charge their ordinary reads.
-recursive fn resolveFunctionChild(self_: Store&, child: Id, at: Cursor, depth: i64) -> Id, Error {
-    if child >= unit && child <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, child) != 0) {
-        if depth >= self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
-        return child, squid_error::Error.none;
-    }
-    return resolveDepth(self_, child, at, depth);
-}
 recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Cursor, depth: i64) -> Id, Error {
     match value.tag {
         forall, existential => { return id, squid_error::Error.none; },
@@ -1112,8 +1091,20 @@ recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Curso
             if child == value.a && instance.unit == value.b && instance.decl == value.c { return id, squid_error::Error.none; } return scoped(self_, child, instance);
         },
         function => {
-            let parameter, pe = resolveFunctionChild(self_, value.a, position, depth + 1); if pe != squid_error::Error.none { return 0, pe; }
-            let result, re = resolveFunctionChild(self_, value.b, position, depth + 1); if re != squid_error::Error.none { return 0, re; }
+            var parameter = value.a;
+            if parameter >= unit && parameter <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, parameter) != 0) {
+                if depth + 1 >= self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
+            } else {
+                let p, pe = resolveDepth(self_, parameter, position, depth + 1); if pe != squid_error::Error.none { return 0, pe; }
+                parameter = p;
+            }
+            var result = value.b;
+            if result >= unit && result <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, result) != 0) {
+                if depth + 1 >= self_.resolution_depth_limit { return 0, squid_error::Error.type_limit; }
+            } else {
+                let r, re = resolveDepth(self_, result, position, depth + 1); if re != squid_error::Error.none { return 0, re; }
+                result = r;
+            }
             var effect_row = value.c;
             if effect_row != 0 {
                 var row_done = false;
@@ -3327,17 +3318,17 @@ fn each<F>(map: Map_operation_chains&) { for &slot in map.slots { if slot.tag !=
 
 reusable[] var pool_Map_operation_chains:dictionary_slot<OperationKey,OperationChain>[>..];
 fn restore(map:Map_operation_chains&,slots:const dictionary_slot<OperationKey,OperationChain>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return squid_error::Error.invalid_artifact;}return squid_error::Error.none;}let run=pool_Map_operation_chains.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return squid_error::Error.none;}
-fn validLease(lease:u32,generation:u64)->bool {return lease!=0 && lease-1<owner_states.len && owner_states[lease-1].live && owner_states[lease-1].generation==generation;}
-fn valid(self_:const Store&)->bool {return validLease(self_.lease,self_.owner_generation);}
+inline fn validLease(lease:u32,generation:u64)->bool {return lease!=0 && lease-1<owner_states.len && owner_states[lease-1].live && owner_states[lease-1].generation==generation;}
+inline fn valid(self_:const Store&)->bool {return validLease(self_.lease,self_.owner_generation);}
 // A live Store lease identifies its stable header and shared owner-state roots.
-fn canonical(lease:u32,generation:u64)->const Store& {
+inline fn canonical(lease:u32,generation:u64)->const Store& {
  assert(lease!=0 && lease-1<owner_states.len);
  let state:const OwnerState& =owner_states[lease-1];
  assert(state.live && state.generation==generation);
  return state.canonical;
 }
 fn registeredView(lease:u32,generation:u64)->Store {assert(lease!=0 && lease-1<owner_states.len);let at=lease-1;assert(owner_states[at].live && owner_states[at].generation==generation);return Store{lease:lease,owner_generation:generation,nodes:owner_states[at].nodes,extra:owner_states[at].extra,variables:owner_states[at].variables,versions:owner_states[at].versions,operations:owner_states[at].operations,operation_links:owner_states[at].operation_links,occurs_seen:owner_states[at].occurs_seen,closed_row_index:owner_states[at].closed_row_index,closed_operation_index:owner_states[at].closed_operation_index,variable_views:owner_states[at].variable_views,associated_equations:owner_states[at].associated_equations,projection_resolutions:owner_states[at].projection_resolutions,operation_chains:owner_states[at].operation_chains,effects:owner_states[at].effects,resolved:owner_states[at].resolved,composites:owner_states[at].composites,owner_id:owner_states[at].owner_id,use_closed_rows:owner_states[at].use_closed_rows,closed_rows:owner_states[at].closed_rows,use_operation_rows:owner_states[at].use_operation_rows,operation_rows:owner_states[at].operation_rows,has_usage_types:owner_states[at].has_usage_types,has_rank_types:owner_states[at].has_rank_types,next_rigid_scope:owner_states[at].next_rigid_scope,use_closed_graphs:owner_states[at].use_closed_graphs,has_proof_kinds:owner_states[at].has_proof_kinds,has_projections:owner_states[at].has_projections,has_tuple_fields:owner_states[at].has_tuple_fields,projection_limit:owner_states[at].projection_limit,projection_steps:owner_states[at].projection_steps,resolution_depth_limit:owner_states[at].resolution_depth_limit,projection_exhausted:owner_states[at].projection_exhausted,projection_resolution_types:owner_states[at].projection_resolution_types,projection_resolution_rows:owner_states[at].projection_resolution_rows,projection_resolution_limit:owner_states[at].projection_resolution_limit,closed_generation:owner_states[at].closed_generation,closed_effect_physical_epoch:owner_states[at].closed_effect_physical_epoch,mutation_epoch:owner_states[at].mutation_epoch,occurs_steps:owner_states[at].occurs_steps,normalization:owner_states[at].normalization,resolution_steps:owner_states[at].resolution_steps,occurs_generation:owner_states[at].occurs_generation,use_resolution_cache:owner_states[at].use_resolution_cache,use_composite_cache:owner_states[at].use_composite_cache,composite_min_growth:owner_states[at].composite_min_growth,use_operation_shapes:owner_states[at].use_operation_shapes,operation_shape_generation:owner_states[at].operation_shape_generation,operation_shape_enabled:owner_states[at].operation_shape_enabled, ..};}
-fn checkedView(store:const Store&)->Store {let canonical:const squid_check_types::Store& =squid_check_types::canonical(store.lease,store.owner_generation);assert(store.nodes .== canonical.nodes);assert(store.extra .== canonical.extra);assert(store.variables .== canonical.variables);assert(store.versions .== canonical.versions);assert(store.operations .== canonical.operations);assert(store.operation_links .== canonical.operation_links);assert(store.occurs_seen .== canonical.occurs_seen);assert(store.closed_row_index .== canonical.closed_row_index);assert(store.closed_operation_index .== canonical.closed_operation_index);assert(store.variable_views .== canonical.variable_views);assert(store.associated_equations .== canonical.associated_equations);assert(store.projection_resolutions .== canonical.projection_resolutions);assert(store.operation_chains .== canonical.operation_chains);assert(store.effects .== canonical.effects);assert(store.resolved .== canonical.resolved);assert(store.composites .== canonical.composites);assert(store.owner_id .== canonical.owner_id);assert(store.use_closed_rows .== canonical.use_closed_rows);assert(store.closed_rows .== canonical.closed_rows);assert(store.use_operation_rows .== canonical.use_operation_rows);assert(store.operation_rows .== canonical.operation_rows);assert(store.has_usage_types .== canonical.has_usage_types);assert(store.has_rank_types .== canonical.has_rank_types);assert(store.next_rigid_scope .== canonical.next_rigid_scope);assert(store.use_closed_graphs .== canonical.use_closed_graphs);assert(store.has_proof_kinds .== canonical.has_proof_kinds);assert(store.has_projections .== canonical.has_projections);assert(store.has_tuple_fields .== canonical.has_tuple_fields);assert(store.projection_limit .== canonical.projection_limit);assert(store.projection_steps .== canonical.projection_steps);assert(store.resolution_depth_limit .== canonical.resolution_depth_limit);assert(store.projection_exhausted .== canonical.projection_exhausted);assert(store.projection_resolution_types .== canonical.projection_resolution_types);assert(store.projection_resolution_rows .== canonical.projection_resolution_rows);assert(store.projection_resolution_limit .== canonical.projection_resolution_limit);assert(store.closed_generation .== canonical.closed_generation);assert(store.closed_effect_physical_epoch .== canonical.closed_effect_physical_epoch);assert(store.mutation_epoch .== canonical.mutation_epoch);assert(store.occurs_steps .== canonical.occurs_steps);assert(store.normalization .== canonical.normalization);assert(store.resolution_steps .== canonical.resolution_steps);assert(store.occurs_generation .== canonical.occurs_generation);assert(store.use_resolution_cache .== canonical.use_resolution_cache);assert(store.use_composite_cache .== canonical.use_composite_cache);assert(store.composite_min_growth .== canonical.composite_min_growth);assert(store.use_operation_shapes .== canonical.use_operation_shapes);assert(store.operation_shape_generation .== canonical.operation_shape_generation);assert(store.operation_shape_enabled .== canonical.operation_shape_enabled);return registeredView(store.lease,store.owner_generation);}
+fn checkedView(store:const Store&)->Store {let canonical:const squid_check_types::Store& =squid_check_types::canonical(store.lease,store.owner_generation);assert(store.nodes .== canonical.nodes);assert(store.extra .== canonical.extra);assert(store.variables .== canonical.variables);assert(store.versions .== canonical.versions);assert(store.operations .== canonical.operations);assert(store.operation_links .== canonical.operation_links);assert(store.occurs_seen .== canonical.occurs_seen);assert(store.closed_row_index .== canonical.closed_row_index);assert(store.closed_operation_index .== canonical.closed_operation_index);assert(store.variable_views .== canonical.variable_views);assert(store.associated_equations .== canonical.associated_equations);assert(store.projection_resolutions .== canonical.projection_resolutions);assert(store.operation_chains .== canonical.operation_chains);assert(store.effects .== canonical.effects);assert(store.resolved .== canonical.resolved);assert(store.composites .== canonical.composites);assert(store.owner_id .== canonical.owner_id);assert(store.use_closed_rows .== canonical.use_closed_rows);assert(store.closed_rows .== canonical.closed_rows);assert(store.use_operation_rows .== canonical.use_operation_rows);assert(store.operation_rows .== canonical.operation_rows);assert(store.has_usage_types .== canonical.has_usage_types);assert(store.has_rank_types .== canonical.has_rank_types);assert(store.next_rigid_scope .== canonical.next_rigid_scope);assert(store.use_closed_graphs .== canonical.use_closed_graphs);assert(store.has_proof_kinds .== canonical.has_proof_kinds);assert(store.has_projections .== canonical.has_projections);assert(store.has_tuple_fields .== canonical.has_tuple_fields);assert(store.projection_limit .== canonical.projection_limit);assert(store.projection_steps .== canonical.projection_steps);assert(store.resolution_depth_limit .== canonical.resolution_depth_limit);assert(store.projection_exhausted .== canonical.projection_exhausted);assert(store.projection_resolution_types .== canonical.projection_resolution_types);assert(store.projection_resolution_rows .== canonical.projection_resolution_rows);assert(store.projection_resolution_limit .== canonical.projection_resolution_limit);assert(store.closed_generation .== canonical.closed_generation);assert(store.closed_effect_physical_epoch .== canonical.closed_effect_physical_epoch);assert(store.mutation_epoch .== canonical.mutation_epoch);assert(store.occurs_steps .== canonical.occurs_steps);assert(store.normalization .== canonical.normalization);assert(store.resolution_steps .== canonical.resolution_steps);assert(store.occurs_generation .== canonical.occurs_generation);assert(store.use_resolution_cache .== canonical.use_resolution_cache);assert(store.use_composite_cache .== canonical.use_composite_cache);assert(store.composite_min_growth .== canonical.composite_min_growth);assert(store.use_operation_shapes .== canonical.use_operation_shapes);assert(store.operation_shape_generation .== canonical.operation_shape_generation);assert(store.operation_shape_enabled .== canonical.operation_shape_enabled);return canonical;}
 fn initPooled(options:Options=Options{..})->Store,Error {if next_owner_generation==0xffffffffffffffff || owner_states.len>=0xffffffff {return Store{..},squid_error::Error.out_of_memory;}let generation=next_owner_generation;next_owner_generation+=1;let index=owner_states.alloc_index(OwnerState{generation:generation,live:true, ..});let state:OwnerState& =owner_states[index];state.canonical=registeredView((index+1) as u32,generation);var self_=state.canonical;self_.owner_id=squid_native::fresh_owner_id();self_.use_closed_graphs=options.closed_graphs;self_.use_resolution_cache=options.resolution_cache;self_.use_composite_cache=options.composite_cache && options.closed_graphs;self_.composite_min_growth=options.composite_min_growth;let effects,error=squid_check_effects::initPooled(squid_check_effects::Options{resolution_cache:options.resolution_cache, ..});if error!=squid_error::Error.none {self_.deinit();return Store{..},effectError(error);}self_.effects=effects;let resolved,error=squid_reuse_epoch_resolution_cache::initPooled();if error!=squid_error::Error.none {self_.deinit();return Store{..},error;}self_.resolved=resolved;let composites,error=squid_reuse_composite_resolution_cache::initPooled();if error!=squid_error::Error.none {self_.deinit();return Store{..},error;}self_.composites=composites;self_.nodes.append([Node{Tag.absent, ..},Node{Tag.unit, ..},Node{Tag.boolean, ..},Node{Tag.unsigned32, ..},Node{Tag.floating32, ..},Node{Tag.unsigned8, ..},Node{Tag.signed32, ..},Node{Tag.unsigned64, ..},Node{Tag.signed64, ..},Node{Tag.floating64, ..},Node{Tag.signed8, ..},Node{Tag.unsigned16, ..},Node{Tag.signed16, ..},Node{Tag.never, ..}]);self_.operations.append([Operation{NominalIdentity{0,0}, ..},Operation{NominalIdentity{0,1}, ..}]);if self_.nodes.failure!=squid_error::Error.none || self_.operations.failure!=squid_error::Error.none {var error=self_.nodes.failure;if error==squid_error::Error.none {error=self_.operations.failure;}self_.deinit();return Store{..},error;}return self_,squid_error::Error.none;}
 fn init()->Store,Error {return initPooled();}
 fn initWithOptions(options:Options)->Store,Error {return initPooled(options);}

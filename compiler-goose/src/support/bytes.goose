@@ -2,15 +2,15 @@ namespace squid_bytes;
 
 struct Writer { data: u8[>..<]& }
 
-fn write_u8(writer: Writer, value: u8) { writer.data.push(value); }
-fn write_u16(writer: Writer, value: u16) {
+inline fn write_u8(writer: Writer, value: u8) { writer.data.push(value); }
+inline fn write_u16(writer: Writer, value: u16) {
     writer.data.push(value as! u8); writer.data.push((value >> 8) as! u8);
 }
-fn write_u32(writer: Writer, value: u32) {
+inline fn write_u32(writer: Writer, value: u32) {
     let packed = [value as! u8, (value >> 8) as! u8, (value >> 16) as! u8, (value >> 24) as! u8];
     writer.data.append(packed[..]);
 }
-fn write_u64(writer: Writer, value: u64) {
+inline fn write_u64(writer: Writer, value: u64) {
     let packed = [value as! u8, (value >> 8) as! u8, (value >> 16) as! u8, (value >> 24) as! u8, (value >> 32) as! u8, (value >> 40) as! u8, (value >> 48) as! u8, (value >> 56) as! u8];
     writer.data.append(packed[..]);
 }
@@ -21,16 +21,16 @@ inline fn write_uleb64(writer: Writer, var value: u64) {
     }
     writer.data.push(value as! u8);
 }
-fn write(writer: Writer, bytes: const u8[:]) { writer.data.append(bytes); }
+inline fn write(writer: Writer, bytes: const u8[:]) { writer.data.append(bytes); }
 
-fn put_u32(bytes: u8[:], at: i64, value: u32) {
+inline fn put_u32(bytes: u8[:], at: i64, value: u32) {
     let dest = bytes[at..at+4];
     dest[0] = value as! u8;
     dest[1] = (value >> 8) as! u8;
     dest[2] = (value >> 16) as! u8;
     dest[3] = (value >> 24) as! u8;
 }
-fn put_u64(bytes: u8[:], at: i64, value: u64) {
+inline fn put_u64(bytes: u8[:], at: i64, value: u64) {
     let dest = bytes[at..at+8];
     dest[0] = value as! u8;
     dest[1] = (value >> 8) as! u8;
@@ -41,11 +41,11 @@ fn put_u64(bytes: u8[:], at: i64, value: u64) {
     dest[6] = (value >> 48) as! u8;
     dest[7] = (value >> 56) as! u8;
 }
-fn get_u32(bytes: const u8[:], at: i64) -> u32 {
+inline fn get_u32(bytes: const u8[:], at: i64) -> u32 {
     bytes[at] as u32 | (bytes[at + 1] as u32 << 8) |
         (bytes[at + 2] as u32 << 16) | (bytes[at + 3] as u32 << 24)
 }
-fn get_u64(bytes: const u8[:], at: i64) -> u64 {
+inline fn get_u64(bytes: const u8[:], at: i64) -> u64 {
     let word = bytes[at..at+8];
     return (word[0] as u64 << 0) |
         (word[1] as u64 << 8) |

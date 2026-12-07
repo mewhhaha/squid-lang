@@ -49,8 +49,8 @@ next_position:(Cursor)& =inactive_scalars.next_position,
 
 
 
-fn node(self_: const Store&, id: Id) -> Row { return self_.rows.items[id]; }
-fn list(self_: const Store&, span: List) -> const Label[:] {
+inline fn node(self_: const Store&, id: Id) -> Row { return self_.rows.items[id]; }
+inline fn list(self_: const Store&, span: List) -> const Label[:] {
     return self_.labels.items[span.start..span.start + span.len];
 }
 fn mark(self_: const Store&) -> Mark {
@@ -97,7 +97,7 @@ fn rowAt(self_: Store&, labels: const Label[:], tail: Tail, at: Cursor) -> Id, E
     if result != 0 { self_.rows.items[result].cursor = at; }
     return result, squid_error::Error.none;
 }
-fn cursor(self_: const Store&) -> Cursor { return self_.next_position; }
+inline fn cursor(self_: const Store&) -> Cursor { return self_.next_position; }
 fn freeVariables(self_: Store&, root: Id) -> u32[>..], Error {
     let resolved, error = resolve(self_, root, 0);
     if error != squid_error::Error.none { return [], error; }

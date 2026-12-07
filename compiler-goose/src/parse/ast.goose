@@ -471,8 +471,8 @@ fn deinit(self_: Tree&) {
     self_.type_conversion_origins.deinit();
     let index=self_.lease-1; tree_states[index].owner_id=0; tree_states.free(index); self_=Tree {..};
 }
-fn node(tree: const Tree&, id: Id) -> Node { return tree.nodes.items[id]; }
-fn span(tree: const Tree&, id: Id) -> Span { return tree.spans.items[id]; }
+inline fn node(tree: const Tree&, id: Id) -> Node { return tree.nodes.items[id]; }
+inline fn span(tree: const Tree&, id: Id) -> Span { return tree.spans.items[id]; }
 fn declaration_nodes(tree: const Tree&, root: Id) -> List, bool {
  for owner in tree.declaration_nodes.items {
   if owner.root != root { continue; }
@@ -520,7 +520,7 @@ fn type_conversion_origin(tree: const Tree&, id: Id) -> u32 {
  for origin in tree.type_conversion_origins.items { if origin.node == id && origin.point < point { point = origin.point; } }
  return point;
 }
-fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.items[range.start..range.start+range.len]; }
+inline fn list(tree: const Tree&, range: List) -> const u32[:] { return tree.extra.items[range.start..range.start+range.len]; }
 // A named do block stores its synthetic binding ahead of the source suite.
 // Providers use the source suite as-is. Callable adapters bind the header once.
 fn blockChildren(tree: const Tree&, id: Id, include_adapter: bool) -> const Id[:] {

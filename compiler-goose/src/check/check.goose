@@ -1000,8 +1000,10 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
         let named=tree.node(declaration.body).tag==squid_parse_ast::tag_lambda && !squid_parse_ast::hasNonHintAttributes(tree,pool,declaration.attributes);let fresh,err=self_.types.fresh();if err!=squid_error::Error.none {return err;}let binding,err=self_.addBinding(Binding{ private:squid_parse_ast::declaration_traits(tree,id).private, name:declaration.name, declaration:id, owner:id, kind:squid_reuse_principal_interface::Kind.global, named_function:named, ty:fresh, .. });if err!=squid_error::Error.none {return err;}self_.catalogs.globals.insert(declaration.name,binding);squid_support_intmap::put(self_.source_orders,self_.global_order,declaration.name,0);self_.global_states.insert(binding,Global{..});self_.resolved[id]=binding;
     }
     // Catalogs repeat the members they import; each copy is recorded once.
-    var imported_associated:dictionary<ImportedAssociated,bool> = dictionary<ImportedAssociated,bool>{};
-    for &imported in catalogs {let err=self_.importCatalog(imported,imported_associated);if err!=squid_error::Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,imported_associated);if err!=squid_error::Error.none {return err;}}
+    var assoc_tags:u32[>..<]=[];
+    var assoc_keys:ImportedAssociated[>..<]=[];
+    var assoc_count:i64=0;
+    for &imported in catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=squid_error::Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=squid_error::Error.none {return err;}}
     for &imported in imports {var err=squid_error::Error.none;if self_.source_validation {err=self_.importHeader(SourceHeader{ capability_parameters:imported.interface.capability_parameters, name:imported.name, namespace_:imported.namespace_, member:imported.member, target:imported.target, named_function:imported.interface.named_function, origin:imported.origin, expose:imported.expose, .. });}else {err=self_.importBinding(imported);}if err!=squid_error::Error.none {return err;}}
     for imported in headers {let err=self_.importHeader(imported);if err!=squid_error::Error.none {return err;}}let err=self_.effectHeaders();if err!=squid_error::Error.none {return err;}
     {let err=self_.ownParameterHeaders();if err!=squid_error::Error.none {return err;}}
@@ -1768,7 +1770,57 @@ fn importForwardedMethod(self_:const ImportedCatalog&,engine:Engine&,target:Exte
  if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,squid_error::Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,squid_error::Error.none;}
  return importedMethodBinding(engine,target);
 }
-fn importCatalog<C>(self_:Engine&,imported:const C&,imported_associated:dictionary<ImportedAssociated,bool>&)->squid_error::Error {
+inline fn assocHash(key:ImportedAssociated)->u64 {
+    let a=(((key.identity.unit as u64)<<32)|(key.identity.decl as u64))*0x9e3779b97f4a7c15;
+    let b=(((key.target.unit as u64)<<32)|(key.target.binding as u64))*0xbf58476d1ce4e5b9;
+    let c=(key.member as u64)*0x94d049bb133111eb;
+    let x=a^b^c;
+    return x^(x>>32);
+}
+inline fn assocEqual(a:ImportedAssociated,b:ImportedAssociated)->bool {
+    return a.identity.unit==b.identity.unit && a.identity.decl==b.identity.decl && a.member==b.member && a.target.unit==b.target.unit && a.target.binding==b.target.binding;
+}
+inline fn assocContains(tags:const u32[:],keys:const ImportedAssociated[:],key:ImportedAssociated,h:u64,tag:u32)->bool {
+    if tags.len==0 {return false;}
+    let mask=tags.len-1;
+    var slot=(h & (mask as u64)) as i64;
+    loop {
+        let present=tags[slot];
+        if present==0 {return false;}
+        if present==tag && assocEqual(keys[slot],key) {return true;}
+        slot=(slot+1)&mask;
+    }
+}
+fn assocGrow(tags:u32[>..<]&,keys:ImportedAssociated[>..<]&,new_cap:i64) {
+    var next_tags:u32[>..<]=[];next_tags.resize(new_cap,0);
+    var next_keys:ImportedAssociated[>..<]=[];next_keys.resize(new_cap,default<ImportedAssociated>());
+    let mask=new_cap-1;
+    for old_tag,i in tags {
+        if old_tag!=0 {
+            let k=keys[i];
+            var slot=(assocHash(k) & (mask as u64)) as i64;
+            while next_tags[slot]!=0 {slot=(slot+1)&mask;}
+            next_tags[slot]=old_tag;
+            next_keys[slot]=k;
+        }
+    }
+    tags.resize(new_cap,0);
+    keys.resize(new_cap,default<ImportedAssociated>());
+    for i in 0..new_cap {tags[i]=next_tags[i];keys[i]=next_keys[i];}
+}
+inline fn assocInsert(tags:u32[>..<]&,keys:ImportedAssociated[>..<]&,count:i64&,key:ImportedAssociated,h:u64,tag:u32) {
+    if tags.len==0 {assocGrow(tags,keys,64);}
+    else if (count+1)*3>tags.len*2 {assocGrow(tags,keys,tags.len*2);}
+    let mask=tags.len-1;
+    var slot=(h & (mask as u64)) as i64;
+    loop {
+        let present=tags[slot];
+        if present==0 {tags[slot]=tag;keys[slot]=key;count+=1;return;}
+        if present==tag && assocEqual(keys[slot],key) {return;}
+        slot=(slot+1)&mask;
+    }
+}
+fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_keys:ImportedAssociated[>..<]&,assoc_count:i64&)->squid_error::Error {
     let producer=imported.catalog();if imported.kind==ImportedCatalog_kind.catalog {
         for index in 1..producer.nominals.len {if producer.nominals[index].private {continue;}let copied,err=self_.copyNominal(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for index in 1..producer.effect_families.len {if producer.effect_families[index].private {continue;}let copied,err=self_.copyEffectFamily(producer,index as u32);if err!=squid_error::Error.none {return err;}}
@@ -1788,8 +1840,11 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,imported_associated:dictiona
             }
             // Catalogs repeat the members they import; each is recorded once.
             let key=ImportedAssociated{method.identity,method.member,target, ..};
-            if !imported_associated.insert(key,true) {continue;}
+            let kh=assocHash(key);
+            let ktag=(kh as! u32) | 0x80000000;
+            if assocContains(assoc_tags,assoc_keys,key,kh,ktag) {continue;}
             if lazy_assoc && target.unit!=0 {
+                assocInsert(assoc_tags,assoc_keys,assoc_count,key,kh,ktag);
                 if self_.associated_pending.len>=pending_associated {return squid_error::Error.type_limit;}
                 let pending=pending_associated|(self_.associated_pending.len as u32);
                 self_.associated_pending.push(target);
@@ -1808,7 +1863,8 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,imported_associated:dictiona
             if err!=squid_error::Error.none {return err;}
             // Forwarded without a copy and no producer to ask: another
             // catalog may still carry the member.
-            if !recorded {imported_associated.remove(key);continue;}
+            if !recorded {continue;}
+            assocInsert(assoc_tags,assoc_keys,assoc_count,key,kh,ktag);
             let index=self_.associated.len as u32;self_.associated.push(Associated{method.identity,method.member,method.operator,binding,target, ..});self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);if method.operator!=squid_check_types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
         }return squid_error::Error.none;
     }
@@ -6419,7 +6475,11 @@ recursive fn finishComponentStage(self_:Engine&,binding:u32,start:i64,state_inde
    let decl_id=self_.bindings[member].declaration;
    if !is_rec && decl_id!=0 {
     let decl_span=self_.tree.span(decl_id);
-    for nid in 1..self_.resolved.len {
+    let decl_range,has_range=squid_parse_ast::declaration_nodes(self_.tree,decl_id);
+    var scan_start:i64=1;
+    var scan_end=self_.resolved.len;
+    if has_range {scan_start=decl_range.start as i64;scan_end=(decl_range.start+decl_range.len) as i64;if scan_end>self_.resolved.len {scan_end=self_.resolved.len;}}
+    for nid in scan_start..scan_end {
      if self_.resolved[nid]==member && (nid as u32)!=decl_id {
       let nspan=self_.tree.span(nid as u32);
       if nspan.start>=decl_span.start && nspan.end<=decl_span.end {is_rec=true;break;}

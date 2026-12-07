@@ -12,22 +12,22 @@ struct Map {
 
 // The first capacity words hold keys. Slot zero is reserved for key zero.
 // Its key word is a presence flag. The second capacity words hold values.
-fn used<P>(pool: const P&, map: Map, slot: u32) -> bool {
+inline fn used<P>(pool: const P&, map: Map, slot: u32) -> bool {
     assert(slot < map.capacity);
     return pool[map.base + slot] != 0;
 }
-fn keyAt<P>(pool: const P&, map: Map, slot: u32) -> u32 {
+inline fn keyAt<P>(pool: const P&, map: Map, slot: u32) -> u32 {
     assert(slot < map.capacity);
     if slot == 0 { return 0; }
     return pool[map.base + slot];
 }
-fn valueAt<P>(pool: const P&, map: Map, slot: u32) -> u32 {
+inline fn valueAt<P>(pool: const P&, map: Map, slot: u32) -> u32 {
     assert(slot < map.capacity);
     return pool[map.base + map.capacity + slot];
 }
 
 // Return the existing slot or the first available slot on the same probe path.
-fn locate(keys: const u32[:], key: u32) -> u32, bool {
+inline fn locate(keys: const u32[:], key: u32) -> u32, bool {
     if key == 0 { return 0, keys[0] != 0; }
     let mask = (keys.len - 1) as u32;
     var slot = (squid_support_goosehash::hashU32(key) as! u32) & mask;
@@ -43,7 +43,7 @@ fn locate(keys: const u32[:], key: u32) -> u32, bool {
     }
 }
 
-fn get<P>(pool: const P&, map: Map, key: u32) -> u32, bool {
+inline fn get<P>(pool: const P&, map: Map, key: u32) -> u32, bool {
     if map.size == 0 { return 0, false; }
     let slot, found = locate(pool[map.base..map.base + map.capacity], key);
     if found { return valueAt(pool, map, slot), true; }
