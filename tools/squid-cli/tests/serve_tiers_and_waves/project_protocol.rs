@@ -50,7 +50,7 @@ fn host() -> WirePeer {
     assert_eq!(
         meta.at("capabilities"),
         &json(
-            r#"["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1"]"#
+            r#"["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1","editor-check-v1"]"#
         )
     );
     peer

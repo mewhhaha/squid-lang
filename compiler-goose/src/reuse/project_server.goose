@@ -18,6 +18,7 @@ import reuse.dependency_project_loader;
 import reuse.dependency_payload;
 import reuse.frozen_dependency;
 import reuse.editor_completion;
+import reuse.editor_cache;
 import backend.native_assets;
 import check.wire_schema;
 import check.diagnostic_code;
@@ -33,6 +34,7 @@ import support.json;
 import support.json_adapters;
 import .project_server_inputs;
 import .project_server_build;
+import .project_server_check;
 import .project_server_completion;
 import .project_server_loop;
 type Error=squid_error::Error;
@@ -52,7 +54,7 @@ type Policy=squid_execution_policy::Policy;
 let protocol_version:u32=1;
 // Channel-local: a process permits one open and no reopening.
 let epoch:const u8[:]="1";
-enum RequestKind {open,build,close,complete}
+enum RequestKind {open,build,close,complete,check}
 struct SourceRange {path:const u8[:],start:u32,length:u32,deleted:bool=false}
 // Pen forwards these from a program's settings. Byte budgets are positive
 // multiples of 16 and the owner capacity is positive.
@@ -102,8 +104,9 @@ struct OpenProject {
     assets:squid_support::Option<squid_backend_native_assets::Session> =squid_support::none<squid_backend_native_assets::Session>(),
     policy:Policy=Policy{..},revisions:u64=0,owner:Owner=Owner{..},
     checked:Retained=Retained{..},core:Prepared=Prepared{..},image:squid_reuse_body_image::Image=squid_reuse_body_image::Image{},
+    editor_cache:squid_reuse_editor_cache::Cache=squid_reuse_editor_cache::Cache{},
 }
-fn deinit(self_:OpenProject&) {self_.image.deinit();self_.core.deinit();self_.checked.deinit();if self_.seed.present {self_.seed.value.deinit();}if self_.assets.present {self_.assets.value.deinit();}self_.options_owner.deinit();self_.owner.deinit();self_=OpenProject{..};}
+fn deinit(self_:OpenProject&) {self_.editor_cache.deinit();self_.image.deinit();self_.core.deinit();self_.checked.deinit();if self_.seed.present {self_.seed.value.deinit();}if self_.assets.present {self_.assets.value.deinit();}self_.options_owner.deinit();self_.owner.deinit();self_=OpenProject{..};}
 fn initOpen(request:Request,compiler:Digest,policy:Policy)->OpenProject,Error {
     let raw,error=validateOpen(request);if error!=squid_error::Error.none {return OpenProject{..},error;}var result=OpenProject{profile_trace:request.profileTrace,profile_backend:request.profileBackend,policy:policy,..};
     if request.nativeAssets.present {let assets,error=squid_backend_native_assets::init(request.nativeAssets.value);if error!=squid_error::Error.none {result.deinit();return OpenProject{..},error;}result.assets=squid_support::some(assets);}

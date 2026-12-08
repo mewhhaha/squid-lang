@@ -24,6 +24,9 @@ fn dispatch(writer:squid_io::Writer,compiler:Digest,policy:Policy,opened:squid_s
     if request.kind==RequestKind.complete {
         if !request.snapshot.present || !request.filename.present || !request.position.present || request.filename.value.len>4096 || !validPath(request.filename.value) {return false,squid_error::Error.invalid_completion_request;}if request.assetSources.len!=0 {return false,squid_error::Error.invalid_request;}var sources:Source[>..]=[];let error=sourceViews(request.sources,payload,sources);if error!=squid_error::Error.none {return false,error;}let error=complete(writer,owner,request,sources[..]);return false,error;
     }
+    if request.kind==RequestKind.check {
+        if request.assetSources.len!=0 {return false,squid_error::Error.invalid_request;}var sources:Source[>..]=[];let error=sourceViews(request.sources,payload,sources);if error!=squid_error::Error.none {return false,error;}let error=checkProjectRequest(writer,owner,request,sources[..]);return false,error;
+    }
     if request.kind==RequestKind.close {
         if request.sources.len!=0 || request.assetSources.len!=0 || payload.len!=0 {return false,squid_error::Error.invalid_request;}let error=reply(writer,CloseReply{id:request.id,revision:owner.revisions,..},[]);return true,error;
     }
@@ -48,7 +51,7 @@ fn runEpoch(reader:squid_io::Reader,writer:squid_io::Writer,compiler:Digest,poli
 // No diagnostic or metrics text is written to stdout in serve mode. An error
 // ends the process; the client then disposes of the session.
 fn run(reader:squid_io::Reader,writer:squid_io::Writer,compiler:Digest,policy:Policy)->Error {
-    var identity:u8[64]=[0;64];let digits="0123456789abcdef";for byte,index in compiler {identity[index*2]=digits[byte>>4];identity[index*2+1]=digits[byte&15];}let capabilities=["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1"];let error=reply(writer,Hello{compilerIdentity:identity[..],capabilities:capabilities[..],..},[]);if error!=squid_error::Error.none {return error;}
+    var identity:u8[64]=[0;64];let digits="0123456789abcdef";for byte,index in compiler {identity[index*2]=digits[byte>>4];identity[index*2+1]=digits[byte&15];}let capabilities=["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1","editor-check-v1"];let error=reply(writer,Hello{compilerIdentity:identity[..],capabilities:capabilities[..],..},[]);if error!=squid_error::Error.none {return error;}
     var opened=squid_support::none<OpenProject>();var last_id:u32=0;
     loop {
         let done,error=runEpoch(reader,writer,compiler,policy,opened,last_id);

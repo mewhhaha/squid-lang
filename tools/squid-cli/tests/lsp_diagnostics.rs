@@ -18,6 +18,7 @@ fn edits_publish_lints_coalesce_checks_and_discard_superseded_errors() {
         .write(
             "compiler",
             r#"#!/bin/sh
+[ "$1" = "check-project" ] || exit 1
 IFS= read -r snapshot < "$2"
 printf '%s\n' "$snapshot" >> checks.log
 case "$snapshot" in

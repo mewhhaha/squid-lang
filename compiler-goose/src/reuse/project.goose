@@ -709,6 +709,11 @@ fn loadWithInputs<P>(entrypath:const u8[:],options:Options,inputs:P&)->Project,E
     let error=withLoader(options,inputs,context,loadSource);
     if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),squid_error::Error.none;
 }
+fn loadWithInputsAndPrevious<P>(entrypath:const u8[:],options:Options,inputs:P&,previous:const Project?)->Project,Error {
+    var context=LoadContext {previous:previous,entrypath:entrypath,provided:true, ..};
+    let error=withLoader(options,inputs,context,loadSource);
+    if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),squid_error::Error.none;
+}
 fn loadWithParseWorkers<P>(entrypath:const u8[:],options:Options,inputs:P&,workers:u8,previous:const Project?)->Project,Error {
     var context=LoadContext {previous:previous,parse_workers:workers,entrypath:entrypath,provided:true, ..};
     let error=withLoader(options,inputs,context,loadSourceParallel);

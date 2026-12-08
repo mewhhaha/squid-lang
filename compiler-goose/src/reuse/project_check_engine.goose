@@ -52,7 +52,7 @@ fn deinit(self_:Engine&) {self_.deinitPersistentProducers();self_.deinitDiagnost
 fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
  if unit<=self_.result.modules.len && self_.result.modules[unit-1].present {return self_.result.modules[unit-1].value;}
  let retained .= self_.retained;
- if retained {return retained.module(unit);}
+ if retained && unit!=0 && unit<=retained.modules.len && retained.modules[unit-1].present {return retained.modules[unit-1].value;}
  return null;
 }
 fn catalogModule(self_:const Engine&,unit:u32)->squid_support::Option<CatalogModule> {

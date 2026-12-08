@@ -9,12 +9,13 @@ use crate::lint::{
 };
 use crate::spec_docs::{INTRINSIC_DOCS, format_spec_hover, lookup_intrinsic_doc, lookup_spec_doc};
 use crate::{Toolchain, discover_squid_json, fill_project_defaults, run_squidc};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -366,6 +367,7 @@ fn resolve_project_opts(
     }
 }
 
+#[derive(Clone)]
 struct NativeCompletionItem {
     label: String,
     insert_text: String,
@@ -374,6 +376,7 @@ struct NativeCompletionItem {
     match_rank: String,
 }
 
+#[derive(Clone)]
 struct NativeCompletionReply {
     replace_start: usize,
     replace_end: usize,
@@ -381,6 +384,7 @@ struct NativeCompletionReply {
     scope_types: BTreeMap<String, String>,
     items: Vec<NativeCompletionItem>,
     truncated: bool,
+    has_errors: bool,
 }
 
 /// Normalize compiler-generated type variable IDs (`?t233`, `a0`, `t233`, `?e12`, `?e`, `?r5`)
@@ -720,19 +724,68 @@ fn format_hole_type(nodes: &[JsonValue], edges: &[JsonValue], id: usize, depth: 
     }
 }
 
-struct ServeSession {
+fn canonical_or_abs_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash ^= b as u64;
+        *hash = hash.wrapping_mul(0x100000001b3);
+    }
+    *hash ^= 0xff;
+    *hash = hash.wrapping_mul(0x100000001b3);
+}
+
+fn hash_optional_str(s: Option<&str>) -> Option<u64> {
+    s.map(|text| {
+        let mut h = 0xcbf29ce484222325u64;
+        fnv1a_update(&mut h, text.as_bytes());
+        h
+    })
+}
+
+fn snapshot_epoch_hash(doc: &OpenDoc, open_docs: &BTreeMap<String, OpenDoc>) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    fnv1a_update(&mut h, doc.path.to_string_lossy().as_bytes());
+    fnv1a_update(&mut h, doc.text.as_bytes());
+    for (uri, od) in open_docs {
+        fnv1a_update(&mut h, uri.as_bytes());
+        fnv1a_update(&mut h, od.path.to_string_lossy().as_bytes());
+        fnv1a_update(&mut h, od.text.as_bytes());
+    }
+    h
+}
+
+struct LiveServe {
     child: Child,
     stdin: ChildStdin,
     stdout: ChildStdout,
-    entry: PathBuf,
     epoch: String,
     revision: u64,
     next_id: u32,
     snapshot: u32,
     supports_completion: bool,
+    supports_check: bool,
+    last_used: u64,
 }
 
-impl ServeSession {
+impl LiveServe {
     fn read_frame(stdout: &mut ChildStdout) -> Result<(JsonValue, Vec<u8>), String> {
         let frame = squid_cli::project_client::read_frame(stdout)?;
         Ok((frame.metadata, frame.payload))
@@ -740,7 +793,9 @@ impl ServeSession {
 
     fn write_frame(stdin: &mut ChildStdin, meta: &str, payload: &[u8]) -> Result<(), String> {
         let frame = squid_cli::project_client::encode_frame(meta.as_bytes(), payload)?;
-        stdin.write_all(&frame).and_then(|_| stdin.flush())
+        stdin
+            .write_all(&frame)
+            .and_then(|_| stdin.flush())
             .map_err(|e| format!("serve-project write failed: {e}"))
     }
 
@@ -748,7 +803,7 @@ impl ServeSession {
         let Some(squidc) = tc.squidc.as_deref() else {
             return Err("squidc not available".to_string());
         };
-        let abs_entry = fs::canonicalize(entry).unwrap_or_else(|_| entry.to_path_buf());
+        let abs_entry = canonical_or_abs_path(entry);
         let resolved = resolve_project_opts(tc, &abs_entry, extra_opts);
 
         let mut child = Command::new(squidc)
@@ -768,34 +823,41 @@ impl ServeSession {
             .take()
             .ok_or_else(|| "serve-project missing stdout".to_string())?;
 
-        let (hello, _) = Self::read_frame(&mut stdout)?;
+        let (hello, _) = match Self::read_frame(&mut stdout) {
+            Ok(frame) => frame,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        };
         if hello.get("kind").and_then(|v| v.as_str()) != Some("hello") {
             let _ = child.kill();
             let _ = child.wait();
             return Err("unexpected serve-project hello".to_string());
         }
-        let supports_completion = hello
-            .get("capabilities")
-            .and_then(|v| v.as_array())
-            .is_some_and(|caps| {
-                caps.iter()
-                    .any(|c| c.as_str() == Some("editor-completion-v1"))
-            });
+        let caps = hello.get("capabilities").and_then(|v| v.as_array());
+        let supports_completion = caps.is_some_and(|list| {
+            list.iter()
+                .any(|c| c.as_str() == Some("editor-completion-v1"))
+        });
+        let supports_check = caps.is_some_and(|list| {
+            list.iter().any(|c| c.as_str() == Some("editor-check-v1"))
+        });
 
         let prelude_json = match &resolved.prelude {
             Some(p) => {
-                let abs = fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+                let abs = canonical_or_abs_path(Path::new(p));
                 json_escape(&abs.to_string_lossy())
             }
             None => "null".to_string(),
         };
-        let std_abs = fs::canonicalize(&resolved.std_root)
-            .unwrap_or_else(|_| PathBuf::from(&resolved.std_root));
+        let std_abs = canonical_or_abs_path(Path::new(&resolved.std_root));
         let imports_json: Vec<String> = resolved
             .aliases
             .iter()
             .map(|(prefix, root)| {
-                let abs = fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+                let abs = canonical_or_abs_path(Path::new(root));
                 format!(
                     "{{\"prefix\":{},\"root\":{}}}",
                     json_escape(prefix),
@@ -810,8 +872,19 @@ impl ServeSession {
             json_escape(&std_abs.to_string_lossy()),
             imports_json.join(",")
         );
-        Self::write_frame(&mut stdin, &open_meta, &[])?;
-        let (reply, _) = Self::read_frame(&mut stdout)?;
+        if let Err(err) = Self::write_frame(&mut stdin, &open_meta, &[]) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+        let (reply, _) = match Self::read_frame(&mut stdout) {
+            Ok(frame) => frame,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        };
         if reply.get("kind").and_then(|v| v.as_str()) != Some("open") {
             let _ = child.kill();
             let _ = child.wait();
@@ -828,45 +901,36 @@ impl ServeSession {
             child,
             stdin,
             stdout,
-            entry: abs_entry,
             epoch,
             revision,
             next_id: 2,
             snapshot: 1,
             supports_completion,
+            supports_check,
+            last_used: 0,
         })
     }
 
-    fn complete_with_override(
-        &mut self,
-        filename: &Path,
-        byte_pos: usize,
-        override_text: Option<&str>,
+    fn build_sources_payload(
+        target_str: &str,
+        target_text: &str,
         open_docs: &BTreeMap<String, OpenDoc>,
-    ) -> Result<NativeCompletionReply, String> {
-        if !self.supports_completion {
-            return Err("compiler does not advertise editor-completion-v1".to_string());
-        }
-        let abs_file = fs::canonicalize(filename).unwrap_or_else(|_| filename.to_path_buf());
-        let target_str = abs_file.to_string_lossy().into_owned();
+    ) -> (Vec<String>, Vec<u8>) {
         let mut ranges = Vec::new();
         let mut payload = Vec::new();
         let mut seen_paths = BTreeSet::new();
 
-        if let Some(ov) = override_text {
-            seen_paths.insert(target_str.clone());
-            let bytes = ov.as_bytes();
-            let start = payload.len();
-            payload.extend_from_slice(bytes);
-            ranges.push(format!(
-                "{{\"path\":{},\"start\":{start},\"length\":{},\"deleted\":false}}",
-                json_escape(&target_str),
-                bytes.len()
-            ));
-        }
+        seen_paths.insert(target_str.to_string());
+        let target_bytes = target_text.as_bytes();
+        payload.extend_from_slice(target_bytes);
+        ranges.push(format!(
+            "{{\"path\":{},\"start\":0,\"length\":{},\"deleted\":false}}",
+            json_escape(target_str),
+            target_bytes.len()
+        ));
 
         for doc in open_docs.values() {
-            let doc_abs = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
+            let doc_abs = canonical_or_abs_path(&doc.path);
             let path_str = doc_abs.to_string_lossy().into_owned();
             if !seen_paths.insert(path_str.clone()) {
                 continue;
@@ -880,6 +944,23 @@ impl ServeSession {
                 bytes.len()
             ));
         }
+        (ranges, payload)
+    }
+
+    fn complete_with_override(
+        &mut self,
+        doc: &OpenDoc,
+        byte_pos: usize,
+        override_text: Option<&str>,
+        open_docs: &BTreeMap<String, OpenDoc>,
+    ) -> Result<NativeCompletionReply, String> {
+        if !self.supports_completion {
+            return Err("compiler does not advertise editor-completion-v1".to_string());
+        }
+        let abs_file = canonical_or_abs_path(&doc.path);
+        let target_str = abs_file.to_string_lossy().into_owned();
+        let target_text = override_text.unwrap_or(&doc.text);
+        let (ranges, payload) = Self::build_sources_payload(&target_str, target_text, open_docs);
 
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(2);
@@ -912,6 +993,10 @@ impl ServeSession {
             .and_then(|v| v.as_u64())
             .unwrap_or(byte_pos as u64) as usize;
         let truncated = matches!(reply.get("truncated"), Some(JsonValue::Bool(true)));
+        let has_errors = reply
+            .get("diagnostics")
+            .and_then(|v| v.as_array())
+            .is_some_and(|arr| !arr.is_empty());
 
         let mut expected_type = None;
         let mut scope_types = BTreeMap::new();
@@ -982,7 +1067,81 @@ impl ServeSession {
             scope_types,
             items,
             truncated,
+            has_errors,
         })
+    }
+
+    fn check_project(
+        &mut self,
+        doc: &OpenDoc,
+        open_docs: &BTreeMap<String, OpenDoc>,
+    ) -> Result<Vec<RawDiagnostic>, String> {
+        if !self.supports_check {
+            return Err("compiler does not advertise editor-check-v1".to_string());
+        }
+        let abs_file = canonical_or_abs_path(&doc.path);
+        let target_str = abs_file.to_string_lossy().into_owned();
+        let (ranges, payload) = Self::build_sources_payload(&target_str, &doc.text, open_docs);
+
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(2);
+
+        let meta = format!(
+            "{{\"kind\":\"check\",\"id\":{id},\"epoch\":{},\"revision\":{},\"sources\":[{}]}}",
+            json_escape(&self.epoch),
+            self.revision,
+            ranges.join(",")
+        );
+        Self::write_frame(&mut self.stdin, &meta, &payload)?;
+        let (reply, _) = Self::read_frame(&mut self.stdout)?;
+        if reply.get("kind").and_then(|v| v.as_str()) != Some("check") {
+            return Err("unexpected check reply kind".to_string());
+        }
+        if matches!(reply.get("success"), Some(JsonValue::Bool(true))) {
+            return Ok(Vec::new());
+        }
+        let mut raw_diags = Vec::new();
+        if let Some(arr) = reply.get("diagnostics").and_then(|v| v.as_array()) {
+            for val in arr {
+                if val.get("kind").and_then(|v| v.as_str()) != Some("diagnostic") {
+                    continue;
+                }
+                let code = val
+                    .get("code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("error")
+                    .to_string();
+                let filename = val
+                    .get("filename")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("<input>")
+                    .to_string();
+                let start = val.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let end = val
+                    .get("end")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(start as u64) as usize;
+                let message = val
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                raw_diags.push(RawDiagnostic {
+                    raw: val.clone(),
+                    code,
+                    filename,
+                    start,
+                    end,
+                    message,
+                });
+            }
+        }
+        let doc_str = doc.path.to_string_lossy();
+        Ok(normalize_compiler_diagnostics(
+            raw_diags,
+            &target_str,
+            &doc_str,
+        ))
     }
 
     fn close(mut self) {
@@ -998,10 +1157,111 @@ impl ServeSession {
     }
 }
 
-impl Drop for ServeSession {
+impl Drop for LiveServe {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+const MAX_SERVE_POOL_SIZE: usize = 4;
+
+#[derive(Default)]
+struct DocAnalysisCache {
+    epoch_hash: u64,
+    completion_cache: BTreeMap<(PathBuf, usize, Option<u64>), Option<NativeCompletionReply>>,
+    inlay_cache: BTreeMap<(PathBuf, usize, usize), String>,
+    fn_types_cache: BTreeMap<PathBuf, (BTreeMap<String, String>, bool)>,
+    decl_scope_cache: BTreeMap<(PathBuf, usize), (BTreeMap<String, String>, bool)>,
+}
+
+struct ServeSession {
+    sessions: BTreeMap<PathBuf, LiveServe>,
+    use_clock: u64,
+    serve_unavailable: bool,
+    check_unavailable: bool,
+    cache: DocAnalysisCache,
+}
+
+impl ServeSession {
+    fn new() -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+            use_clock: 0,
+            serve_unavailable: false,
+            check_unavailable: false,
+            cache: DocAnalysisCache::default(),
+        }
+    }
+
+    fn sync_cache_epoch(&mut self, doc: &OpenDoc, open_docs: &BTreeMap<String, OpenDoc>) {
+        let h = snapshot_epoch_hash(doc, open_docs);
+        if self.cache.epoch_hash != h {
+            self.cache = DocAnalysisCache {
+                epoch_hash: h,
+                ..Default::default()
+            };
+        }
+    }
+
+    fn invalidate_cache(&mut self) {
+        self.cache = DocAnalysisCache::default();
+    }
+
+    fn get_or_open(
+        &mut self,
+        tc: &Toolchain,
+        entry: &Path,
+        extra_opts: &[String],
+    ) -> Option<&mut LiveServe> {
+        let abs_entry = canonical_or_abs_path(entry);
+        if self.sessions.contains_key(&abs_entry) {
+            self.use_clock = self.use_clock.wrapping_add(1);
+            let tick = self.use_clock;
+            let live = self.sessions.get_mut(&abs_entry)?;
+            live.last_used = tick;
+            return Some(live);
+        }
+        if self.serve_unavailable {
+            return None;
+        }
+        if self.sessions.len() >= MAX_SERVE_POOL_SIZE
+            && let Some(evict_key) = self
+                .sessions
+                .iter()
+                .min_by_key(|(_, s)| s.last_used)
+                .map(|(k, _)| k.clone())
+            && let Some(old) = self.sessions.remove(&evict_key)
+        {
+            old.close();
+        }
+        match LiveServe::open(tc, &abs_entry, extra_opts) {
+            Ok(mut live) => {
+                self.use_clock = self.use_clock.wrapping_add(1);
+                live.last_used = self.use_clock;
+                self.sessions.insert(abs_entry.clone(), live);
+                self.sessions.get_mut(&abs_entry)
+            }
+            Err(_) => {
+                if self.sessions.is_empty() {
+                    self.serve_unavailable = true;
+                }
+                None
+            }
+        }
+    }
+
+    fn close_entry(&mut self, path: &Path) {
+        let abs = canonical_or_abs_path(path);
+        if let Some(old) = self.sessions.remove(&abs) {
+            old.close();
+        }
+    }
+
+    fn close(mut self) {
+        for (_, live) in std::mem::take(&mut self.sessions) {
+            live.close();
+        }
     }
 }
 
@@ -1015,24 +1275,61 @@ fn query_native_completion(
     serve: &mut Option<ServeSession>,
 ) -> Option<NativeCompletionReply> {
     tc.squidc.as_ref()?;
-    let cur_abs = fs::canonicalize(&doc.path).unwrap_or_else(|_| doc.path.clone());
-    let needs_reopen = match serve.as_ref() {
-        Some(s) => s.entry != cur_abs,
-        None => true,
+    let sess = serve.get_or_insert_with(ServeSession::new);
+    sess.sync_cache_epoch(doc, open_docs);
+    let abs_path = canonical_or_abs_path(&doc.path);
+    let normalized_override = match override_text {
+        Some(ov) if ov == doc.text.as_str() => None,
+        other => other,
     };
-    if needs_reopen {
-        if let Some(old) = serve.take() {
-            old.close();
-        }
-        if let Ok(new_sess) = ServeSession::open(tc, &doc.path, extra_opts) {
-            *serve = Some(new_sess);
-        }
+    let key = (
+        abs_path.clone(),
+        byte_pos,
+        hash_optional_str(normalized_override),
+    );
+    if let Some(cached) = sess.cache.completion_cache.get(&key) {
+        return cached.clone();
     }
-    let sess = serve.as_mut()?;
-    match sess.complete_with_override(&doc.path, byte_pos, override_text, open_docs) {
-        Ok(reply) => Some(reply),
+    let result = {
+        let Some(live) = sess.get_or_open(tc, &doc.path, extra_opts) else {
+            return None;
+        };
+        match live.complete_with_override(doc, byte_pos, normalized_override, open_docs) {
+            Ok(reply) => Some(reply),
+            Err(_) => {
+                if let Some(old) = sess.sessions.remove(&abs_path) {
+                    old.close();
+                }
+                None
+            }
+        }
+    };
+    sess.cache.completion_cache.insert(key, result.clone());
+    result
+}
+
+fn query_native_check(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> Option<Vec<RawDiagnostic>> {
+    tc.squidc.as_ref()?;
+    let sess = serve.get_or_insert_with(ServeSession::new);
+    if sess.check_unavailable {
+        return None;
+    }
+    let abs_path = canonical_or_abs_path(&doc.path);
+    let live = sess.get_or_open(tc, &doc.path, extra_opts)?;
+    if !live.supports_check {
+        sess.check_unavailable = true;
+        return None;
+    }
+    match live.check_project(doc, open_docs) {
+        Ok(diags) => Some(diags),
         Err(_) => {
-            if let Some(old) = serve.take() {
+            if let Some(old) = sess.sessions.remove(&abs_path) {
                 old.close();
             }
             None
@@ -2477,6 +2774,56 @@ fn probe_ident_via_serve(
     None
 }
 
+fn query_file_fn_types(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> (BTreeMap<String, String>, bool) {
+    let abs_path = canonical_or_abs_path(&doc.path);
+    if let Some(sess) = serve.as_mut() {
+        sess.sync_cache_epoch(doc, open_docs);
+        if let Some(cached) = sess.cache.fn_types_cache.get(&abs_path) {
+            return cached.clone();
+        }
+    }
+    let mut synthetic = doc.text.clone();
+    if !synthetic.ends_with('\n') {
+        synthetic.push('\n');
+    }
+    synthetic.push_str("func __squid_hint_probe (): Unit => ");
+    let probe_off = synthetic.len();
+    synthetic.push_str("()\n");
+    let mut map = BTreeMap::new();
+    let mut had_errors = false;
+    if let Some(reply) = query_native_completion(
+        tc,
+        doc,
+        open_docs,
+        probe_off,
+        Some(&synthetic),
+        extra_opts,
+        serve,
+    ) {
+        had_errors = reply.has_errors;
+        for it in reply.items {
+            if let Some(d) = it.detail {
+                map.entry(it.label).or_insert(d);
+            }
+        }
+        for (k, v) in reply.scope_types {
+            map.entry(k).or_insert(v);
+        }
+    }
+    let sess = serve.get_or_insert_with(ServeSession::new);
+    sess.sync_cache_epoch(doc, open_docs);
+    sess.cache
+        .fn_types_cache
+        .insert(abs_path, (map.clone(), had_errors));
+    (map, had_errors)
+}
+
 /// Probe `serve-project` to obtain the compiler-inferred type of `word` at `(word_start, word_end)`
 /// or via a binding's use site / synthetic overlay probe.
 fn infer_type_via_serve(
@@ -2491,11 +2838,40 @@ fn infer_type_via_serve(
     serve: &mut Option<ServeSession>,
 ) -> Option<(String, String)> {
     // Returns (kind, inferred_type)
-    // 1. Probe directly at the identifier's end (works immediately on all expression uses, fields, members, functions)
+    // 0. Reuse warm per-snapshot scope/function caches when safe.
+    let is_binding_decl_site =
+        enclosing_decl.is_some() && binding.is_some_and(|b| word_end == b.name_end);
+    if let Some(sess) = serve.as_mut() {
+        sess.sync_cache_epoch(doc, open_docs);
+        let abs_path = canonical_or_abs_path(&doc.path);
+        if is_binding_decl_site
+            && binding.is_some_and(|b| b.kind == "let")
+            && let Some(decl) = enclosing_decl
+            && let Some((scope_map, _)) = sess
+                .cache
+                .decl_scope_cache
+                .get(&(abs_path.clone(), decl.decl_start))
+            && let Some(ty) = scope_map.get(word)
+        {
+            return Some(("value".to_string(), ty.clone()));
+        }
+        if binding.is_none()
+            && enclosing_decl.is_none()
+            && let Some((fn_map, _)) = sess.cache.fn_types_cache.get(&abs_path)
+            && let Some(ty) = fn_map.get(word)
+        {
+            return Some(("function".to_string(), ty.clone()));
+        }
+    }
+
+    // 1. Probe directly at the identifier's end (works immediately on all expression uses, fields, members, functions).
+    // Skip when cursor is on a local binding's declaration LHS binder: placing `@hole` in pattern position never resolves.
     let word_start = word_end.saturating_sub(word.len());
-    if let Some(found) = probe_ident_via_serve(
-        tc, doc, open_docs, word, word_start, word_end, extra_opts, serve,
-    ) {
+    if !is_binding_decl_site
+        && let Some(found) = probe_ident_via_serve(
+            tc, doc, open_docs, word, word_start, word_end, extra_opts, serve,
+        )
+    {
         return Some(found);
     }
 
@@ -2603,11 +2979,68 @@ where
     res
 }
 
-fn compiler_diagnostics_for(
+fn normalize_compiler_diagnostics(
+    all_raw: Vec<RawDiagnostic>,
+    target_str: &str,
+    doc_str: &str,
+) -> Vec<RawDiagnostic> {
+    let all_diags: Vec<RawDiagnostic> = all_raw
+        .into_iter()
+        .filter(|d| !(d.code == "no_entry" || d.message.contains("exports nothing")))
+        .collect();
+    let local_diags: Vec<RawDiagnostic> = all_diags
+        .iter()
+        .filter(|d| {
+            d.filename.is_empty()
+                || d.filename == target_str
+                || d.filename == doc_str
+        })
+        .cloned()
+        .collect();
+    if !local_diags.is_empty() {
+        return local_diags;
+    }
+    // If compilation failed only with diagnostics pointing at another file
+    // (e.g., an imported module or prelude helper), surface them on this
+    // document with related location metadata instead of going silent.
+    all_diags
+        .into_iter()
+        .map(|d| {
+            let mut loc_desc = d.filename.clone();
+            if let Ok(ext_src) = fs::read_to_string(Path::new(&d.filename)) {
+                let (line, col, _, _) = crate::diag::byte_to_line_col(&ext_src, d.start);
+                loc_desc = format!("{}:{line}:{col}", d.filename);
+            }
+            let mut raw = d.raw.clone();
+            if let JsonValue::Object(map) = &mut raw {
+                let mut rel = BTreeMap::new();
+                rel.insert("filename".to_string(), JsonValue::Str(d.filename.clone()));
+                rel.insert("start".to_string(), JsonValue::Number(d.start as f64));
+                rel.insert("end".to_string(), JsonValue::Number(d.end as f64));
+                map.entry("related".to_string())
+                    .or_insert_with(|| JsonValue::Object(rel));
+            }
+            RawDiagnostic {
+                raw,
+                code: d.code,
+                filename: doc_str.to_string(),
+                start: 0,
+                end: 0,
+                message: format!("{} (in {loc_desc})", d.message),
+            }
+        })
+        .collect()
+}
+
+fn run_check_project_cancellable(
     tc: &Toolchain,
     doc: &OpenDoc,
     extra_opts: &[String],
-) -> Vec<RawDiagnostic> {
+    cancel_gen: Option<(&AtomicU64, u64)>,
+) -> Option<Vec<RawDiagnostic>> {
+    if cancel_gen.is_some_and(|(latest, generation)| latest.load(Ordering::Acquire) != generation) {
+        return None;
+    }
     with_temp_overlay(doc, |target| {
         let mut opts = extra_opts.to_vec();
         fill_project_defaults(tc, target, &mut opts);
@@ -2616,61 +3049,104 @@ fn compiler_diagnostics_for(
             target.to_string_lossy().into_owned(),
         ];
         args.extend(opts);
-        let Ok(res) = run_squidc(tc, &args) else {
-            return Vec::new();
-        };
-        if res.success {
-            return Vec::new();
-        }
         let target_str = target.to_string_lossy();
         let doc_str = doc.path.to_string_lossy();
-        let all_diags: Vec<RawDiagnostic> = parse_compiler_diagnostics(&res.stdout)
-            .into_iter()
-            .filter(|d| !(d.code == "no_entry" || d.message.contains("exports nothing")))
-            .collect();
-        let local_diags: Vec<RawDiagnostic> = all_diags
-            .iter()
-            .filter(|d| {
-                d.filename.is_empty()
-                    || d.filename == target_str.as_ref()
-                    || d.filename == doc_str.as_ref()
-            })
-            .cloned()
-            .collect();
-        if !local_diags.is_empty() {
-            return local_diags;
+        let (success, stdout) = if let Some((latest, generation)) = cancel_gen {
+            let Some(squidc) = tc.squidc.as_deref() else {
+                return Some(Vec::new());
+            };
+            let Ok(mut child) = Command::new(squidc)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            else {
+                return Some(Vec::new());
+            };
+            let mut child_stdout = child.stdout.take();
+            let mut child_stderr = child.stderr.take();
+            let mut cancelled = false;
+            let mut exit_ok = false;
+            let stdout_bytes = std::thread::scope(|s| {
+                let out_handle = s.spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(mut r) = child_stdout.take() {
+                        let _ = r.read_to_end(&mut buf);
+                    }
+                    buf
+                });
+                let err_handle = s.spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(mut r) = child_stderr.take() {
+                        let _ = r.read_to_end(&mut buf);
+                    }
+                    buf
+                });
+                loop {
+                    if latest.load(Ordering::Acquire) != generation {
+                        cancelled = true;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            exit_ok = status.success();
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                        Err(_) => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                    }
+                }
+                let _ = err_handle.join();
+                out_handle.join().unwrap_or_default()
+            });
+            if cancelled {
+                return None;
+            }
+            (exit_ok, String::from_utf8_lossy(&stdout_bytes).into_owned())
+        } else {
+            let Ok(res) = run_squidc(tc, &args) else {
+                return Some(Vec::new());
+            };
+            (res.success, res.stdout)
+        };
+        if success {
+            return Some(Vec::new());
         }
-        // If compilation failed only with diagnostics pointing at another file
-        // (e.g., an imported module or prelude helper), surface them on this
-        // document with related location metadata instead of going silent.
-        all_diags
-            .into_iter()
-            .map(|d| {
-                let mut loc_desc = d.filename.clone();
-                if let Ok(ext_src) = fs::read_to_string(Path::new(&d.filename)) {
-                    let (line, col, _, _) = crate::diag::byte_to_line_col(&ext_src, d.start);
-                    loc_desc = format!("{}:{line}:{col}", d.filename);
-                }
-                let mut raw = d.raw.clone();
-                if let JsonValue::Object(map) = &mut raw {
-                    let mut rel = BTreeMap::new();
-                    rel.insert("filename".to_string(), JsonValue::Str(d.filename.clone()));
-                    rel.insert("start".to_string(), JsonValue::Number(d.start as f64));
-                    rel.insert("end".to_string(), JsonValue::Number(d.end as f64));
-                    map.entry("related".to_string())
-                        .or_insert_with(|| JsonValue::Object(rel));
-                }
-                RawDiagnostic {
-                    raw,
-                    code: d.code,
-                    filename: doc_str.to_string(),
-                    start: 0,
-                    end: 0,
-                    message: format!("{} (in {loc_desc})", d.message),
-                }
-            })
-            .collect()
+        let all_raw = parse_compiler_diagnostics(&stdout);
+        Some(normalize_compiler_diagnostics(
+            all_raw,
+            target_str.as_ref(),
+            doc_str.as_ref(),
+        ))
     })
+}
+
+fn compiler_diagnostics_for_cancellable(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+    cancel_gen: Option<(&AtomicU64, u64)>,
+) -> Option<Vec<RawDiagnostic>> {
+    if cancel_gen.is_some_and(|(latest, generation)| latest.load(Ordering::Acquire) != generation) {
+        return None;
+    }
+    if let Some(diags) = query_native_check(tc, doc, open_docs, extra_opts, serve) {
+        if cancel_gen
+            .is_some_and(|(latest, generation)| latest.load(Ordering::Acquire) != generation)
+        {
+            return None;
+        }
+        return Some(diags);
+    }
+    run_check_project_cancellable(tc, doc, extra_opts, cancel_gen)
 }
 
 /// Expand zero-length compiler diagnostic spans (`start == end`) to cover the full
@@ -2813,6 +3289,7 @@ fn diagnose_doc(tc: &Toolchain, doc: &mut OpenDoc, extra_opts: &[String]) -> Vec
     diagnose_doc_with_serve(tc, doc, &open_docs, extra_opts, &mut serve)
 }
 
+#[cfg(test)]
 fn diagnose_doc_with_serve(
     tc: &Toolchain,
     doc: &mut OpenDoc,
@@ -2820,7 +3297,9 @@ fn diagnose_doc_with_serve(
     extra_opts: &[String],
     serve: &mut Option<ServeSession>,
 ) -> Vec<String> {
-    doc.last_compiler_diags = compiler_diagnostics_for(tc, doc, extra_opts);
+    doc.last_compiler_diags =
+        compiler_diagnostics_for_cancellable(tc, doc, open_docs, extra_opts, serve, None)
+            .unwrap_or_default();
     diagnostic_items_with_serve(tc, doc, open_docs, extra_opts, serve)
 }
 
@@ -6132,19 +6611,12 @@ fn build_add_func_return_type_action(
         return None;
     }
 
-    let inferred_fn_ty = infer_type_via_serve(
-        tc,
-        doc,
-        open_docs,
-        &decl.name,
-        decl.name_end,
-        None,
-        None,
-        extra_opts,
-        serve,
-    )
-    .map(|(_, t)| t)
-    .or_else(|| {
+    let (fn_ty_map, fn_had_errors) =
+        query_file_fn_types(tc, doc, open_docs, extra_opts, serve);
+    let inferred_fn_ty = fn_ty_map.get(&decl.name).cloned().or_else(|| {
+        if fn_had_errors {
+            return None;
+        }
         // Probe with a tiny synthetic top-level reference so uncalled functions still resolve their inferred type!
         let probe_suffix = format!("\nfunc __squid_ret_probe () => {}\n", decl.name);
         let mut synthetic = String::with_capacity(doc.text.len() + probe_suffix.len());
@@ -7258,6 +7730,18 @@ fn build_inlay_hints_json(
     serve: &mut Option<ServeSession>,
     index: &mut WorkspaceIndex,
 ) -> String {
+    let abs_path = canonical_or_abs_path(&doc.path);
+    if let Some(sess) = serve.as_mut() {
+        sess.sync_cache_epoch(doc, open_docs);
+        if let Some(cached) = sess
+            .cache
+            .inlay_cache
+            .get(&(abs_path.clone(), start_line, end_line))
+        {
+            return cached.clone();
+        }
+    }
+
     let tokens = lex_source(&doc.text);
     let local_decls = parse_declarations(&doc.text, &tokens);
     let range_start = utf16_pos_to_byte_offset(&doc.text, start_line, 0);
@@ -7266,11 +7750,9 @@ fn build_inlay_hints_json(
     let mut hints: Vec<String> = Vec::new();
     let lines = crate::lint::split_token_lines(&tokens);
 
-    // Cache one `serve-project` scope query per enclosing function to keep inlay hints fast.
-    let mut decl_scope_cache: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
     // Lazily query final inferred (and return-refined) signatures of all top-level functions
-    // via a single synthetic probe at EOF so we never corrupt `decl.name` by probing on the header.
-    let mut file_fn_types: Option<BTreeMap<String, String>> = None;
+    // via a single synthetic probe at EOF (cached per document snapshot in `ServeSession`).
+    let mut file_fn_types: Option<(BTreeMap<String, String>, bool)> = None;
 
     for decl in &local_decls {
         if decl.decl_end < range_start || decl.decl_start > range_end {
@@ -7322,36 +7804,13 @@ fn build_inlay_hints_json(
                         k += 1;
                     }
                     let param_count = arrow_cnt + 1;
-                    let fn_ty_map = file_fn_types.get_or_insert_with(|| {
-                        let mut synthetic = doc.text.clone();
-                        if !synthetic.ends_with('\n') {
-                            synthetic.push('\n');
-                        }
-                        synthetic.push_str("func __squid_hint_probe (): Unit => ");
-                        let probe_off = synthetic.len();
-                        synthetic.push_str("()\n");
-                        let mut map = BTreeMap::new();
-                        if let Some(reply) = query_native_completion(
-                            tc,
-                            doc,
-                            open_docs,
-                            probe_off,
-                            Some(&synthetic),
-                            extra_opts,
-                            serve,
-                        ) {
-                            for it in reply.items {
-                                if let Some(d) = it.detail {
-                                    map.entry(it.label).or_insert(d);
-                                }
-                            }
-                            for (k, v) in reply.scope_types {
-                                map.entry(k).or_insert(v);
-                            }
-                        }
-                        map
+                    let (fn_ty_map, fn_had_errors) = file_fn_types.get_or_insert_with(|| {
+                        query_file_fn_types(tc, doc, open_docs, extra_opts, serve)
                     });
                     let inferred_fn_ty = fn_ty_map.get(&decl.name).cloned().or_else(|| {
+                        if *fn_had_errors {
+                            return None;
+                        }
                         infer_type_via_serve(
                             tc,
                             doc,
@@ -7414,13 +7873,37 @@ fn build_inlay_hints_json(
             .copied()
             .collect();
 
-        // Populate `scope_types` once near the end of the function body
-        if let Some(last_line) = decl_lines.last()
+        let unannotated_lets: Vec<&[crate::lint::Tok]> = decl_lines
+            .iter()
+            .copied()
+            .filter(|dl| {
+                dl.len() >= 4
+                    && dl[0].kind == TokKind::Ident
+                    && dl[0].text == "let"
+                    && dl[1].kind == TokKind::Ident
+                    && dl[1].text != "_"
+                    && dl[1].end >= range_start
+                    && dl[1].start <= range_end
+                    && dl[2].kind == TokKind::Symbol
+                    && dl[2].text == "="
+            })
+            .collect();
+        if unannotated_lets.is_empty() {
+            continue;
+        }
+
+        // Populate `scope_types` once near the end of the function body (cached per snapshot).
+        let scope_key = (abs_path.clone(), decl.decl_start);
+        let scope_map = if let Some(cached) = serve.as_mut().and_then(|sess| {
+            sess.sync_cache_epoch(doc, open_docs);
+            sess.cache.decl_scope_cache.get(&scope_key).map(|(m, _)| m.clone())
+        }) {
+            cached
+        } else if let Some(last_line) = decl_lines.last()
             && let Some(last_tok) = last_line.last()
-            && !decl_scope_cache.contains_key(&decl.decl_start)
         {
             let probe = last_tok.end.min(doc.text.len());
-            let scope_map = query_native_completion(
+            let (map, had_errors) = query_native_completion(
                 tc,
                 doc,
                 open_docs,
@@ -7429,43 +7912,45 @@ fn build_inlay_hints_json(
                 extra_opts,
                 serve,
             )
-            .map(|r| r.scope_types)
+            .map(|r| (r.scope_types, r.has_errors))
             .unwrap_or_default();
-            decl_scope_cache.insert(decl.decl_start, scope_map);
-        }
+            let sess = serve.get_or_insert_with(ServeSession::new);
+            sess.sync_cache_epoch(doc, open_docs);
+            sess.cache
+                .decl_scope_cache
+                .insert(scope_key, (map.clone(), had_errors));
+            map
+        } else {
+            BTreeMap::new()
+        };
 
-        for dl in &decl_lines {
-            if dl.len() < 4 || dl[0].kind != TokKind::Ident || dl[0].text != "let" {
-                continue;
-            }
-            if dl[1].kind != TokKind::Ident || dl[1].text == "_" {
-                continue;
-            }
-            if dl[1].end < range_start || dl[1].start > range_end {
-                continue;
-            }
-            // Only unannotated `let name = ...` (no `:` before `=`)
-            if dl[2].kind != TokKind::Symbol || dl[2].text != "=" {
-                continue;
-            }
+        let mut consecutive_empty_fallbacks = 0usize;
+        let mut total_fallbacks = 0usize;
+        for dl in &unannotated_lets {
             let var_name = &dl[1].text;
-            let ty_opt = decl_scope_cache
-                .get(&decl.decl_start)
-                .and_then(|m| m.get(var_name))
-                .cloned()
-                .or_else(|| {
-                    let probe_off = dl.last().map(|t| t.end).unwrap_or(dl[1].end);
-                    query_native_completion(
-                        tc,
-                        doc,
-                        open_docs,
-                        probe_off.min(doc.text.len()),
-                        None,
-                        extra_opts,
-                        serve,
-                    )
-                    .and_then(|r| r.scope_types.get(var_name).cloned())
-                });
+            let ty_opt = scope_map.get(var_name).cloned().or_else(|| {
+                if consecutive_empty_fallbacks >= 2 || total_fallbacks >= 8 {
+                    return None;
+                }
+                total_fallbacks += 1;
+                let probe_off = dl.last().map(|t| t.end).unwrap_or(dl[1].end);
+                let found = query_native_completion(
+                    tc,
+                    doc,
+                    open_docs,
+                    probe_off.min(doc.text.len()),
+                    None,
+                    extra_opts,
+                    serve,
+                )
+                .and_then(|r| r.scope_types.get(var_name).cloned());
+                if found.is_some() {
+                    consecutive_empty_fallbacks = 0;
+                } else {
+                    consecutive_empty_fallbacks += 1;
+                }
+                found
+            });
             if let Some(ty) = ty_opt
                 && !ty.is_empty()
                 && ty != "?"
@@ -7494,7 +7979,13 @@ fn build_inlay_hints_json(
         &mut hints,
     );
 
-    format!("[{}]", hints.join(","))
+    let result = format!("[{}]", hints.join(","));
+    let sess = serve.get_or_insert_with(ServeSession::new);
+    sess.sync_cache_epoch(doc, open_docs);
+    sess.cache
+        .inlay_cache
+        .insert((abs_path, start_line, end_line), result.clone());
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -8004,28 +8495,57 @@ const DIAGNOSTIC_DEBOUNCE: Duration = Duration::from_millis(120);
 enum LspEvent {
     Input(String),
     InputClosed,
-    Checked(Vec<RawDiagnostic>),
+    Checked(u64, Option<Vec<RawDiagnostic>>),
+}
+
+struct CheckJob {
+    doc: OpenDoc,
+    open_docs: BTreeMap<String, OpenDoc>,
+    generation: u64,
+}
+
+enum CheckTask {
+    Run(CheckJob),
+    Close(PathBuf),
 }
 
 struct RunningCheck {
     uri: String,
+    generation: u64,
     obsolete: bool,
 }
 
-#[derive(Default)]
 struct DiagnosticQueue {
     pending: BTreeMap<String, Instant>,
     running: Option<RunningCheck>,
     pulls: BTreeMap<String, Vec<String>>,
+    awaiting_initial_check: BTreeSet<String>,
+    latest_generation: Arc<AtomicU64>,
+    queued_events: VecDeque<LspEvent>,
+    cancelled_ids: BTreeSet<String>,
 }
 
 impl DiagnosticQueue {
+    fn new(latest_generation: Arc<AtomicU64>) -> Self {
+        Self {
+            pending: BTreeMap::new(),
+            running: None,
+            pulls: BTreeMap::new(),
+            awaiting_initial_check: BTreeSet::new(),
+            latest_generation,
+            queued_events: VecDeque::new(),
+            cancelled_ids: BTreeSet::new(),
+        }
+    }
+
     fn cancel(&mut self, uri: &str) {
         self.pending.remove(uri);
         if let Some(check) = &mut self.running
             && check.uri == uri
+            && !check.obsolete
         {
             check.obsolete = true;
+            self.latest_generation.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -8066,38 +8586,101 @@ impl DiagnosticQueue {
         if let Some(check) = &mut self.running {
             check.obsolete = true;
         }
+        self.latest_generation.fetch_add(1, Ordering::Release);
         for id in std::mem::take(&mut self.pulls).into_values().flatten() {
             write_cancelled_request(writer, &id);
         }
     }
 
+    fn enqueue_event(&mut self, ev: LspEvent) {
+        if let LspEvent::Input(ref body) = ev
+            && body.contains("$/cancelRequest")
+            && let Ok(msg) = parse_json(body)
+            && msg.get("method").and_then(|v| v.as_str()) == Some("$/cancelRequest")
+            && let Some(cid) = msg.get("params").and_then(|p| p.get("id"))
+        {
+            self.cancelled_ids.insert(format_id(Some(cid)));
+        }
+        self.queued_events.push_back(ev);
+    }
+
+    fn drain_ready_events(&mut self, events: &Receiver<LspEvent>) {
+        while let Ok(ev) = events.try_recv() {
+            self.enqueue_event(ev);
+        }
+    }
+
+    fn dispatch_due(
+        &mut self,
+        checks: &Sender<CheckTask>,
+        docs: &BTreeMap<String, OpenDoc>,
+    ) -> bool {
+        if self.running.is_some() {
+            return true;
+        }
+        let now = Instant::now();
+        let due_uri = self
+            .pending
+            .iter()
+            .min_by_key(|(_, due)| *due)
+            .and_then(|(uri, due)| if *due <= now { Some(uri.clone()) } else { None });
+        let Some(uri) = due_uri else {
+            return true;
+        };
+        self.pending.remove(&uri);
+        if let Some(doc) = docs.get(&uri) {
+            let generation = self.latest_generation.fetch_add(1, Ordering::AcqRel) + 1;
+            let job = CheckJob {
+                doc: doc.clone(),
+                open_docs: docs.clone(),
+                generation,
+            };
+            if checks.send(CheckTask::Run(job)).is_err() {
+                return false;
+            }
+            self.running = Some(RunningCheck {
+                uri,
+                generation,
+                obsolete: false,
+            });
+        }
+        true
+    }
+
     fn next_event(
         &mut self,
         events: &Receiver<LspEvent>,
-        checks: &Sender<OpenDoc>,
+        checks: &Sender<CheckTask>,
         docs: &BTreeMap<String, OpenDoc>,
     ) -> Option<LspEvent> {
         loop {
-            if self.running.is_some() {
-                return events.recv().ok();
+            if !self.dispatch_due(checks, docs) {
+                return None;
             }
-            let Some((uri, deadline)) = self.pending.iter().min_by_key(|(_, due)| *due) else {
-                return events.recv().ok();
+            self.drain_ready_events(events);
+            if let Some(ev) = self.queued_events.pop_front() {
+                return Some(ev);
+            }
+            if self.running.is_some() {
+                let ev = events.recv().ok()?;
+                self.enqueue_event(ev);
+                self.drain_ready_events(events);
+                return self.queued_events.pop_front();
+            }
+            let Some((_, deadline)) = self.pending.iter().min_by_key(|(_, due)| *due) else {
+                let ev = events.recv().ok()?;
+                self.enqueue_event(ev);
+                self.drain_ready_events(events);
+                return self.queued_events.pop_front();
             };
             match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(event) => return Some(event),
-                Err(RecvTimeoutError::Disconnected) => return None,
-                Err(RecvTimeoutError::Timeout) => {
-                    let uri = uri.clone();
-                    self.pending.remove(&uri);
-                    if let Some(doc) = docs.get(&uri) {
-                        checks.send(doc.clone()).ok()?;
-                        self.running = Some(RunningCheck {
-                            uri,
-                            obsolete: false,
-                        });
-                    }
+                Ok(ev) => {
+                    self.enqueue_event(ev);
+                    self.drain_ready_events(events);
+                    return self.queued_events.pop_front();
                 }
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
@@ -8121,16 +8704,45 @@ pub fn run_lsp_loop<R: BufRead + Send + 'static, W: Write>(
     });
 
     std::thread::scope(|scope| {
-        let (checks_tx, checks) = mpsc::channel::<OpenDoc>();
+        let (checks_tx, checks) = mpsc::channel::<CheckTask>();
+        let latest_generation = Arc::new(AtomicU64::new(0));
+        let worker_gen = Arc::clone(&latest_generation);
         scope.spawn(move || {
-            while let Ok(doc) = checks.recv() {
-                let diagnostics = compiler_diagnostics_for(tc, &doc, extra_opts);
-                if events_tx.send(LspEvent::Checked(diagnostics)).is_err() {
-                    break;
+            let mut diag_serve: Option<ServeSession> = None;
+            while let Ok(task) = checks.recv() {
+                match task {
+                    CheckTask::Close(path) => {
+                        if let Some(sess) = diag_serve.as_mut() {
+                            sess.close_entry(&path);
+                        }
+                    }
+                    CheckTask::Run(job) => {
+                        let result = if worker_gen.load(Ordering::Acquire) != job.generation {
+                            None
+                        } else {
+                            compiler_diagnostics_for_cancellable(
+                                tc,
+                                &job.doc,
+                                &job.open_docs,
+                                extra_opts,
+                                &mut diag_serve,
+                                Some((&worker_gen, job.generation)),
+                            )
+                        };
+                        if events_tx
+                            .send(LspEvent::Checked(job.generation, result))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                 }
             }
+            if let Some(old) = diag_serve.take() {
+                old.close();
+            }
         });
-        run_lsp_events(tc, extra_opts, events, checks_tx, writer)
+        run_lsp_events(tc, extra_opts, events, checks_tx, latest_generation, writer)
     })
 }
 
@@ -8138,11 +8750,12 @@ fn run_lsp_events<W: Write>(
     tc: &Toolchain,
     extra_opts: &[String],
     events: Receiver<LspEvent>,
-    checks: Sender<OpenDoc>,
+    checks: Sender<CheckTask>,
+    latest_generation: Arc<AtomicU64>,
     writer: &mut W,
 ) -> i32 {
     let mut docs: BTreeMap<String, OpenDoc> = BTreeMap::new();
-    let mut diagnostics = DiagnosticQueue::default();
+    let mut diagnostics = DiagnosticQueue::new(latest_generation);
     let mut serve: Option<ServeSession> = None;
     let mut index = WorkspaceIndex::new();
     let mut shutdown = false;
@@ -8151,11 +8764,14 @@ fn run_lsp_events<W: Write>(
         let body = match event {
             LspEvent::Input(body) => body,
             LspEvent::InputClosed => break,
-            LspEvent::Checked(items) => {
+            LspEvent::Checked(generation, items) => {
                 if let Some(check) = diagnostics.running.take()
+                    && check.generation == generation
                     && !check.obsolete
+                    && let Some(items) = items
                     && docs.contains_key(&check.uri)
                 {
+                    diagnostics.awaiting_initial_check.remove(&check.uri);
                     if let Some(doc) = docs.get_mut(&check.uri) {
                         doc.last_compiler_diags = items;
                     }
@@ -8179,6 +8795,14 @@ fn run_lsp_events<W: Write>(
         let id = msg.get("id");
         let params = msg.get("params");
 
+        if id.is_some()
+            && !matches!(method, "initialize" | "shutdown")
+            && diagnostics.cancelled_ids.remove(&format_id(id))
+        {
+            write_cancelled_request(writer, &format_id(id));
+            continue;
+        }
+
         match method {
             "initialize" => {
                 let resp = format!(
@@ -8195,6 +8819,7 @@ fn run_lsp_events<W: Write>(
             "$/cancelRequest" => {
                 if let Some(id) = params.and_then(|p| p.get("id")) {
                     let id = format_id(Some(id));
+                    diagnostics.cancelled_ids.remove(&id);
                     if diagnostics.cancel_pull(&id) {
                         write_cancelled_request(writer, &id);
                     }
@@ -8210,6 +8835,7 @@ fn run_lsp_events<W: Write>(
                 let _ = write_lsp_message(writer, &resp);
             }
             "exit" => {
+                diagnostics.latest_generation.fetch_add(1, Ordering::Release);
                 if let Some(old) = serve.take() {
                     old.close();
                 }
@@ -8224,18 +8850,16 @@ fn run_lsp_events<W: Write>(
                         .get("version")
                         .and_then(|v| v.as_u64())
                         .unwrap_or(0) as i64;
-                    let mut doc = OpenDoc {
+                    let doc = OpenDoc {
                         uri: uri.to_string(),
                         path: uri_to_path(uri),
                         text: text.to_string(),
                         version,
                         last_compiler_diags: Vec::new(),
                     };
-                    diagnostics.cancel(uri);
-                    let diags = diagnose_doc_with_serve(tc, &mut doc, &docs, extra_opts, &mut serve);
-                    publish_diagnostics(writer, &doc, &diags);
-                    diagnostics.reply_to_pulls(writer, uri, &diags);
                     docs.insert(uri.to_string(), doc);
+                    diagnostics.schedule(uri, Duration::ZERO);
+                    diagnostics.awaiting_initial_check.insert(uri.to_string());
                 }
             }
             "textDocument/didChange" => {
@@ -8253,6 +8877,7 @@ fn run_lsp_events<W: Write>(
                         doc.version = ver as i64;
                     }
                     doc.last_compiler_diags.clear();
+                    diagnostics.awaiting_initial_check.remove(uri);
                     publish_diagnostics(
                         writer,
                         doc,
@@ -8268,6 +8893,9 @@ fn run_lsp_events<W: Write>(
                     .and_then(|v| v.as_str())
                     && docs.contains_key(uri)
                 {
+                    if let Some(sess) = serve.as_mut() {
+                        sess.invalidate_cache();
+                    }
                     diagnostics.schedule(uri, Duration::ZERO);
                 }
             }
@@ -8277,18 +8905,15 @@ fn run_lsp_events<W: Write>(
                     .and_then(|td| td.get("uri"))
                     .and_then(|v| v.as_str())
                 {
+                    diagnostics.awaiting_initial_check.remove(uri);
                     diagnostics.cancel(uri);
                     diagnostics.reply_to_pulls(writer, uri, &[]);
                     if let Some(closed) = docs.remove(uri) {
                         publish_diagnostics(writer, &closed, &[]);
-                        if let Some(sess) = serve.as_ref()
-                            && (sess.entry == closed.path
-                                || fs::canonicalize(&closed.path).ok().as_deref()
-                                    == Some(sess.entry.as_path()))
-                            && let Some(old) = serve.take()
-                        {
-                            old.close();
+                        if let Some(sess) = serve.as_mut() {
+                            sess.close_entry(&closed.path);
                         }
+                        let _ = checks.send(CheckTask::Close(closed.path));
                     }
                 }
             }
@@ -8520,6 +9145,90 @@ fn run_lsp_events<W: Write>(
                 let _ = write_lsp_message(writer, &resp);
             }
             "textDocument/codeAction" => {
+                let req_id_str = format_id(id);
+                if let Some(uri) = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
+                    && diagnostics.awaiting_initial_check.contains(uri)
+                    && diagnostics.checking(uri)
+                {
+                    let mut cancelled = false;
+                    while diagnostics.awaiting_initial_check.contains(uri)
+                        && diagnostics.checking(uri)
+                    {
+                        if !diagnostics.dispatch_due(&checks, &docs) {
+                            break;
+                        }
+                        diagnostics.drain_ready_events(&events);
+                        if id.is_some() && diagnostics.cancelled_ids.remove(&req_id_str) {
+                            cancelled = true;
+                            break;
+                        }
+                        // Process any already-queued Checked events before blocking.
+                        let mut handled_checked = false;
+                        if let Some(pos) = diagnostics
+                            .queued_events
+                            .iter()
+                            .position(|ev| matches!(ev, LspEvent::Checked(_, _)))
+                        {
+                            if let Some(LspEvent::Checked(generation, items)) =
+                                diagnostics.queued_events.remove(pos)
+                            {
+                                handled_checked = true;
+                                if let Some(check) = diagnostics.running.take()
+                                    && check.generation == generation
+                                    && !check.obsolete
+                                    && let Some(items) = items
+                                    && docs.contains_key(&check.uri)
+                                {
+                                    diagnostics.awaiting_initial_check.remove(&check.uri);
+                                    if let Some(doc) = docs.get_mut(&check.uri) {
+                                        doc.last_compiler_diags = items;
+                                    }
+                                    if let Some(doc) = docs.get(&check.uri) {
+                                        let items = diagnostic_items_with_serve(
+                                            tc, doc, &docs, extra_opts, &mut serve,
+                                        );
+                                        publish_diagnostics(writer, doc, &items);
+                                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
+                                    }
+                                }
+                            }
+                        }
+                        if handled_checked {
+                            continue;
+                        }
+                        match events.recv() {
+                            Ok(LspEvent::Checked(generation, items)) => {
+                                if let Some(check) = diagnostics.running.take()
+                                    && check.generation == generation
+                                    && !check.obsolete
+                                    && let Some(items) = items
+                                    && docs.contains_key(&check.uri)
+                                {
+                                    diagnostics.awaiting_initial_check.remove(&check.uri);
+                                    if let Some(doc) = docs.get_mut(&check.uri) {
+                                        doc.last_compiler_diags = items;
+                                    }
+                                    if let Some(doc) = docs.get(&check.uri) {
+                                        let items = diagnostic_items_with_serve(
+                                            tc, doc, &docs, extra_opts, &mut serve,
+                                        );
+                                        publish_diagnostics(writer, doc, &items);
+                                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
+                                    }
+                                }
+                            }
+                            Ok(other) => diagnostics.enqueue_event(other),
+                            Err(_) => break,
+                        }
+                    }
+                    if cancelled {
+                        write_cancelled_request(writer, &req_id_str);
+                        continue;
+                    }
+                }
                 let result = if let Some(uri) = params
                     .and_then(|p| p.get("textDocument"))
                     .and_then(|td| td.get("uri"))
@@ -8553,7 +9262,7 @@ fn run_lsp_events<W: Write>(
                 };
                 let resp = format!(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{result}}}",
-                    format_id(id)
+                    req_id_str
                 );
                 let _ = write_lsp_message(writer, &resp);
             }
@@ -8741,6 +9450,7 @@ fn run_lsp_events<W: Write>(
             }
         }
     }
+    diagnostics.latest_generation.fetch_add(1, Ordering::Release);
     if let Some(old) = serve.take() {
         old.close();
     }
@@ -9207,6 +9917,76 @@ func demo (s: Text): U32 =>
         let _ = fs::remove_file(&tmp_path);
     }
 
+    struct ChannelReader {
+        rx: mpsc::Receiver<Vec<u8>>,
+        buf: Vec<u8>,
+        pos: usize,
+    }
+
+    impl Read for ChannelReader {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            while self.pos >= self.buf.len() {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        self.buf = chunk;
+                        self.pos = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = (self.buf.len() - self.pos).min(out.len());
+            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    struct ChannelWriter {
+        tx: mpsc::Sender<String>,
+        buf: Vec<u8>,
+    }
+
+    impl Write for ChannelWriter {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.buf.extend_from_slice(data);
+            loop {
+                let Some(sep) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    break;
+                };
+                let header = std::str::from_utf8(&self.buf[..sep]).unwrap_or("");
+                let len = header
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            v.trim().parse::<usize>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                let frame_end = sep + 4 + len;
+                if self.buf.len() < frame_end {
+                    break;
+                }
+                let body = String::from_utf8(self.buf[sep + 4..frame_end].to_vec()).unwrap();
+                self.buf.drain(..frame_end);
+                let _ = self.tx.send(body);
+            }
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn send_frame(tx: &mpsc::Sender<Vec<u8>>, body: &str) {
+        let mut frame = Vec::new();
+        write_lsp_message(&mut frame, body).unwrap();
+        tx.send(frame).unwrap();
+    }
+
     #[test]
     fn lsp_publishes_lint_warnings_and_quick_fixes() {
         let tc = test_toolchain();
@@ -9233,7 +10013,8 @@ func view_empty (view: &[U32]): Bool => view.length == 0
 ";
         fs::write(&tmp_path, src).unwrap();
 
-        let mut input = Vec::new();
+        let (in_tx, in_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel();
         let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#;
         let req_open = format!(
             "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":{},\"languageId\":\"squid\",\"version\":1,\"text\":{}}}}}}}",
@@ -9256,51 +10037,60 @@ func view_empty (view: &[U32]): Bool => view.length == 0
         let req_shut = r#"{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}"#;
         let req_exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
 
-        for r in [
-            req_init.to_string(),
-            req_open,
-            req_action,
-            req_cursor_action,
-            req_syms,
-            req_shut.to_string(),
-            req_exit.to_string(),
-        ] {
-            write_lsp_message(&mut input, &r).unwrap();
-        }
+        let recv = || out_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::scope(|s| {
+            let server = s.spawn(|| {
+                let reader = BufReader::new(ChannelReader {
+                    rx: in_rx,
+                    buf: Vec::new(),
+                    pos: 0,
+                });
+                let mut writer = ChannelWriter {
+                    tx: out_tx,
+                    buf: Vec::new(),
+                };
+                run_lsp_loop(&tc, &[], reader, &mut writer)
+            });
 
-        let reader = Cursor::new(input);
-        let mut output = Vec::new();
-        let code = run_lsp_loop(&tc, &[], reader, &mut output);
-        assert_eq!(code, 0);
+            send_frame(&in_tx, req_init);
+            send_frame(&in_tx, &req_open);
+            let _init_resp = recv();
+            let diag_notif = recv();
+            assert!(diag_notif.contains("UNUSED_IMPORT"));
+            assert!(diag_notif.contains("UNUSED_PARAMETER"));
+            assert!(diag_notif.contains("REDUNDANT_BOOL"));
+            assert!(diag_notif.contains("\"tags\":[1]"));
+            assert_eq!(diag_notif.matches("`xs.is_empty`").count(), 2);
+            assert!(!diag_notif.contains("`view.is_empty`"));
 
-        let mut out_reader = Cursor::new(output);
-        let _init_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        let diag_notif = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(diag_notif.contains("UNUSED_IMPORT"));
-        assert!(diag_notif.contains("UNUSED_PARAMETER"));
-        assert!(diag_notif.contains("REDUNDANT_BOOL"));
-        assert!(diag_notif.contains("\"tags\":[1]"));
-        assert_eq!(diag_notif.matches("`xs.is_empty`").count(), 2);
-        assert!(!diag_notif.contains("`view.is_empty`"));
+            send_frame(&in_tx, &req_action);
+            send_frame(&in_tx, &req_cursor_action);
+            send_frame(&in_tx, &req_syms);
+            send_frame(&in_tx, req_shut);
+            send_frame(&in_tx, req_exit);
 
-        let actions_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(actions_resp.contains("Remove unused import `bytes`"));
-        assert!(actions_resp.contains("Prefix `unused_p` with `_`"));
-        assert!(actions_resp.contains("Simplify to `flag`"));
-        assert_eq!(actions_resp.matches("Replace with `xs.is_empty`").count(), 2);
-        assert!(actions_resp.contains("\"newText\":\"Array.with_capacity xs.length\""));
-        assert!(actions_resp.contains("\"code\":\"LOOP_PUSH_WITHOUT_CAPACITY\""));
-        if tc.squidc.is_some() {
-            assert!(!actions_resp.contains("Replace with `view.is_empty`"));
-        }
+            let actions_resp = recv();
+            assert!(actions_resp.contains("Remove unused import `bytes`"));
+            assert!(actions_resp.contains("Prefix `unused_p` with `_`"));
+            assert!(actions_resp.contains("Simplify to `flag`"));
+            assert_eq!(actions_resp.matches("Replace with `xs.is_empty`").count(), 2);
+            assert!(actions_resp.contains("\"newText\":\"Array.with_capacity xs.length\""));
+            assert!(actions_resp.contains("\"code\":\"LOOP_PUSH_WITHOUT_CAPACITY\""));
+            if tc.squidc.is_some() {
+                assert!(!actions_resp.contains("Replace with `view.is_empty`"));
+            }
 
-        let cursor_actions = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(cursor_actions.contains("\"newText\":\"xs.is_empty\""));
-        assert!(cursor_actions.contains("\"code\":\"INEFFICIENT_LENGTH_CHECK\""));
-        assert!(!cursor_actions.contains("LOOP_PUSH_WITHOUT_CAPACITY"));
+            let cursor_actions = recv();
+            assert!(cursor_actions.contains("\"newText\":\"xs.is_empty\""));
+            assert!(cursor_actions.contains("\"code\":\"INEFFICIENT_LENGTH_CHECK\""));
+            assert!(!cursor_actions.contains("LOOP_PUSH_WITHOUT_CAPACITY"));
 
-        let syms_resp = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        assert!(syms_resp.contains("\"name\":\"f\""));
+            let syms_resp = recv();
+            assert!(syms_resp.contains("\"name\":\"f\""));
+            let _shut_resp = recv();
+            drop(in_tx);
+            assert_eq!(server.join().unwrap(), 0);
+        });
         let _ = fs::remove_file(&tmp_path);
     }
 
@@ -9341,7 +10131,8 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
 ";
         fs::write(&tmp_path, src).unwrap();
 
-        let mut input = Vec::new();
+        let (in_tx, in_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel();
         let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#;
         let req_open = format!(
             "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":{},\"languageId\":\"squid\",\"version\":1,\"text\":{}}}}}}}",
@@ -9360,40 +10151,190 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
         let req_shut = r#"{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}"#;
         let req_exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
 
-        for r in [
-            req_init.to_string(),
-            req_open,
-            req_diag,
-            req_action,
-            req_shut.to_string(),
-            req_exit.to_string(),
-        ] {
-            write_lsp_message(&mut input, &r).unwrap();
+        let recv = || out_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::scope(|s| {
+            let server = s.spawn(|| {
+                let reader = BufReader::new(ChannelReader {
+                    rx: in_rx,
+                    buf: Vec::new(),
+                    pos: 0,
+                });
+                let mut writer = ChannelWriter {
+                    tx: out_tx,
+                    buf: Vec::new(),
+                };
+                run_lsp_loop(&tc, &[], reader, &mut writer)
+            });
+
+            send_frame(&in_tx, req_init);
+            send_frame(&in_tx, &req_open);
+            send_frame(&in_tx, &req_diag);
+            let _init = recv();
+            let pub_diag = recv();
+            let pull_diag = recv();
+
+            send_frame(&in_tx, &req_action);
+            send_frame(&in_tx, req_shut);
+            send_frame(&in_tx, req_exit);
+            let actions = recv();
+            let _shut = recv();
+            drop(in_tx);
+            assert_eq!(server.join().unwrap(), 0);
+
+            for resp in [&pub_diag, &pull_diag, &actions] {
+                // Receivers WITHOUT a compatible Bool `is_empty` must not be hinted or offered.
+                assert!(!resp.contains("`line.is_empty`"), "unexpected line.is_empty in {resp}");
+                assert!(!resp.contains("`v.is_empty`"), "unexpected v.is_empty in {resp}");
+                assert!(!resp.contains("`s.is_empty`"), "unexpected s.is_empty in {resp}");
+                assert!(!resp.contains("`multi.is_empty`"), "unexpected multi.is_empty in {resp}");
+                assert!(!resp.contains("`bad.is_empty`"), "unexpected bad.is_empty in {resp}");
+                // Receivers WITH a compatible Bool `is_empty` must still be hinted and offered.
+                assert!(resp.contains("`good.is_empty`"), "missing good.is_empty in {resp}");
+                assert!(resp.contains("`m.is_empty`"), "missing m.is_empty in {resp}");
+                assert!(resp.contains("`xs.is_empty`"), "missing xs.is_empty in {resp}");
+            }
+        });
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_did_open_does_not_block_semantic_tokens_and_warm_check_updates() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
         }
+        let tmp_path = std::env::temp_dir().join("squid_lsp_nonblocking_open_test.sq");
+        let uri = path_to_uri(&tmp_path);
+        let src_ok = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m.length\n";
+        let src_err = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m\n";
+        fs::write(&tmp_path, src_ok).unwrap();
 
-        let reader = Cursor::new(input);
-        let mut output = Vec::new();
-        let code = run_lsp_loop(&tc, &[], reader, &mut output);
-        assert_eq!(code, 0);
+        let (in_tx, in_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel();
+        let recv = || out_rx.recv_timeout(Duration::from_secs(10)).unwrap();
 
-        let mut out_reader = Cursor::new(output);
-        let _init = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        let pub_diag = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        let pull_diag = read_lsp_message(&mut out_reader).unwrap().unwrap();
-        let actions = read_lsp_message(&mut out_reader).unwrap().unwrap();
+        std::thread::scope(|s| {
+            let server = s.spawn(|| {
+                let reader = BufReader::new(ChannelReader {
+                    rx: in_rx,
+                    buf: Vec::new(),
+                    pos: 0,
+                });
+                let mut writer = ChannelWriter {
+                    tx: out_tx,
+                    buf: Vec::new(),
+                };
+                run_lsp_loop(&tc, &[], reader, &mut writer)
+            });
 
-        for resp in [&pub_diag, &pull_diag, &actions] {
-            // Receivers WITHOUT a compatible Bool `is_empty` must not be hinted or offered.
-            assert!(!resp.contains("`line.is_empty`"), "unexpected line.is_empty in {resp}");
-            assert!(!resp.contains("`v.is_empty`"), "unexpected v.is_empty in {resp}");
-            assert!(!resp.contains("`s.is_empty`"), "unexpected s.is_empty in {resp}");
-            assert!(!resp.contains("`multi.is_empty`"), "unexpected multi.is_empty in {resp}");
-            assert!(!resp.contains("`bad.is_empty`"), "unexpected bad.is_empty in {resp}");
-            // Receivers WITH a compatible Bool `is_empty` must still be hinted and offered.
-            assert!(resp.contains("`good.is_empty`"), "missing good.is_empty in {resp}");
-            assert!(resp.contains("`m.is_empty`"), "missing m.is_empty in {resp}");
-            assert!(resp.contains("`xs.is_empty`"), "missing xs.is_empty in {resp}");
-        }
+            send_frame(
+                &in_tx,
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":null}}"#,
+            );
+            let _init = recv();
+
+            // Send didOpen and semanticTokens/full back-to-back: semanticTokens must respond immediately without waiting for check!
+            let open_msg = format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":{},\"languageId\":\"squid\",\"version\":1,\"text\":{}}}}}}}",
+                json_escape(&uri),
+                json_escape(src_ok)
+            );
+            let sem_msg = format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/semanticTokens/full\",\"params\":{{\"textDocument\":{{\"uri\":{}}}}}}}",
+                json_escape(&uri)
+            );
+            let t0 = Instant::now();
+            send_frame(&in_tx, &open_msg);
+            send_frame(&in_tx, &sem_msg);
+
+            let first = recv();
+            let first_elapsed = t0.elapsed();
+            let second = recv();
+            let (sem_resp, open_diag) = if first.contains("\"id\":2") {
+                assert!(
+                    first_elapsed < Duration::from_millis(200),
+                    "semanticTokens/full was blocked by didOpen: {first_elapsed:?}"
+                );
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert!(sem_resp.contains("\"data\":["), "expected semanticTokens: {sem_resp}");
+            assert!(
+                open_diag.contains("\"version\":1") && !open_diag.contains("\"severity\":1"),
+                "expected clean v1 diagnostics: {open_diag}"
+            );
+
+            // Edit to introduce a type error and verify warm incremental `serve-project` `check` reports it.
+            let change_msg = format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{},\"version\":2}},\"contentChanges\":[{{\"text\":{}}}]}}}}",
+                json_escape(&uri),
+                json_escape(src_err)
+            );
+            send_frame(&in_tx, &change_msg);
+            let _fast_v2 = recv();
+            let checked_v2 = recv();
+            assert!(
+                checked_v2.contains("\"version\":2")
+                    && checked_v2.contains("\"severity\":1")
+                    && checked_v2.contains("TYPE_MISMATCH"),
+                "expected TYPE_MISMATCH on v2 warm check, got: {checked_v2}"
+            );
+
+            // Verify direct warm `query_native_check` (no fallback to `check-project`) handles
+            // clean, type-error, and syntax-error snapshots on the same session.
+            let mut direct_serve: Option<ServeSession> = None;
+            let open_map = BTreeMap::new();
+            let doc_ok = OpenDoc {
+                uri: uri.clone(),
+                path: tmp_path.clone(),
+                text: src_ok.to_string(),
+                version: 1,
+                last_compiler_diags: Vec::new(),
+            };
+            let diags_ok = query_native_check(&tc, &doc_ok, &open_map, &[], &mut direct_serve)
+                .expect("serve-project check should handle clean snapshot directly");
+            assert!(diags_ok.is_empty(), "expected zero errors: {diags_ok:?}");
+
+            let doc_err = OpenDoc {
+                uri: uri.clone(),
+                path: tmp_path.clone(),
+                text: src_err.to_string(),
+                version: 2,
+                last_compiler_diags: Vec::new(),
+            };
+            let diags_err = query_native_check(&tc, &doc_err, &open_map, &[], &mut direct_serve)
+                .expect("serve-project check should handle warm type-error snapshot directly");
+            assert!(
+                diags_err.iter().any(|d| d.code == "type_mismatch"),
+                "expected type_mismatch from warm serve-project check, got: {diags_err:?}"
+            );
+
+            let doc_syntax = OpenDoc {
+                uri: uri.clone(),
+                path: tmp_path.clone(),
+                text: "import * as map from \"std/map\"\nio main ( =>\n".to_string(),
+                version: 3,
+                last_compiler_diags: Vec::new(),
+            };
+            let diags_syn =
+                query_native_check(&tc, &doc_syntax, &open_map, &[], &mut direct_serve)
+                    .expect("serve-project check should handle warm syntax-error snapshot directly");
+            assert!(
+                !diags_syn.is_empty(),
+                "expected syntax diagnostic from warm serve-project check"
+            );
+
+            if let Some(s) = direct_serve.take() {
+                s.close();
+            }
+
+            send_frame(&in_tx, r#"{"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}"#);
+            send_frame(&in_tx, r#"{"jsonrpc":"2.0","method":"exit"}"#);
+            let _shut = recv();
+            drop(in_tx);
+            assert_eq!(server.join().unwrap(), 0);
+        });
         let _ = fs::remove_file(&tmp_path);
     }
 
