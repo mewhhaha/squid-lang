@@ -32,10 +32,10 @@ qualification.
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
   - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`) work anywhere an indented suite does.
-  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) desugars to pure shadowing `place := self <op> rhs`, and simultaneous tuple destructuring rebinding `(a, b) := (b, a)` (with `_` wildcards) updates multiple locals atomically without temporaries. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
+  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` (with `_` wildcards) updates multiple locals atomically without temporaries. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
 - **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect`) and collection into `#[...]` / `%[...]` / `~[...]`.
 - **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
-  - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] += 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
+  - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] := self + 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
   - Domain-typed element arrays (`#[256; 0..4096]`), checker interval refinement through `&`/`%`/`>>`/`|`/`^`/`if`/narrowed `.to_u*` and unannotated `let` flow narrowings, unified inductive carry bounds across `for`/`while`/nested loops (`while pos + K <= bound:` for both owner-length and constant-bounded `bound`, plus runtime `if p <= CONST:` SIMD guards), bilinear grid bounds, `u8_any_gt`/`u8_max` SIMD lane-bound propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
   - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`i8_*`/`u16_*` bitwise/comparison/predicate (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`)/extract/multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`)/`(u8_shr k x) & mask` -> `i16x8.shr_u` fusion/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), unaligned `bytes.write_u32_le`/`write_u64_le` & `simd.store_u32_le`/`store_u64_le`, and method-style `buf.load_u8x16` / `buf := self.store_u8x16` / `load_u32_le` / `store_u32_le` / `load_u64_le` / `store_u64_le` on `Array`, `View`, and `SizedArray`.
 - **Composable effect handlers:** `handler name: Effect => ...` declares a local
@@ -287,9 +287,6 @@ func unfinished (value: U32) : F32 => return @hole
 
 `let name = expression` binds a pure value; `let name: Type = expression`
 annotates it. `name := expression` shadows an existing local or parameter.
-Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`)
-is sugar for `place := self <op> rhs` (e.g. `total += x`, `items[i] *= k`,
-`mask |= 1u64 << bit`).
 Inside a `:=` RHS, `self` and the old name refer to the previous binding. Earlier
 closures keep old captures; aliases are not mutated. The new binding can have a
 different type and is visible in the remaining suite. An outer `self` is
@@ -1644,10 +1641,10 @@ func count_hashes (input: &[U8]): U32 =>
   let count = 0u32
   while n - i >= 16:
     let mask = simd.u8_bitmask (simd.u8_eq (input.load_u8x16 i) target)
-    count += mask.count_ones
-    i += 16
+    count := self + mask.count_ones
+    i := self + 16
   for p in i..n:
-    if input[p] == '#': count += 1
+    if input[p] == '#': count := self + 1
   return count
 ```
 

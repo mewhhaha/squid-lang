@@ -262,9 +262,8 @@ fn lex_line(line: &str) -> Vec<Token> {
         // Multi-char symbols (longest match first)
         let rem = &line[i..];
         let multi = [
-            "...", "..=", "..<", "<<<", ">>>", "<$>", "<<=", ">>=", ":=", "=>", "->", "<-", "<~",
-            "|>", "<|", "==", "!=", "<=", ">=", "<<", ">>", "**", "..", "+=", "-=", "*=", "/=",
-            "%=", "&=", "|=", "^=",
+            "...", "..=", "..<", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "<~", "|>", "<|",
+            "==", "!=", "<=", ">=", "<<", ">>", "**", "..",
         ]
         .iter()
         .copied()
@@ -304,13 +303,6 @@ fn lex_line(line: &str) -> Vec<Token> {
     out
 }
 
-fn is_compound_assign_op(s: &str) -> bool {
-    matches!(
-        s,
-        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-    )
-}
-
 fn find_comprehension_bar(inner: &[Token]) -> Option<usize> {
     let mut depth = 0i32;
     let mut bar_idx: Option<usize> = None;
@@ -329,7 +321,7 @@ fn find_comprehension_bar(inner: &[Token]) -> Option<usize> {
 fn is_unary_context(prev: Option<&Token>) -> bool {
     match prev {
         None => true,
-        Some(t) => is_compound_assign_op(t.text.as_str()) || matches!(
+        Some(t) => matches!(
             t.text.as_str(),
             "(" | "["
                 | "{"
@@ -441,10 +433,9 @@ fn is_left_expr_boundary(tok: Option<&Token>, in_braces: bool) -> bool {
         // may be a continuation of a multi-line binary expression or function call.
         None => false,
         Some(t) => {
-            is_compound_assign_op(t.text.as_str())
-                || matches!(
-                    t.text.as_str(),
-                    "=" | ":="
+            matches!(
+                t.text.as_str(),
+                "=" | ":="
                     | "<-"
                     | "<~"
                     | "=>"
@@ -834,13 +825,8 @@ fn find_expr_start(tokens: &[Token]) -> Option<usize> {
         }
     }
 
-    // Rebinding statement `lhs := rhs`, `lhs <op>= rhs`, or `lhs = rhs`
-    if let Some(eq) = find_top(
-        head,
-        &[
-            ":=", "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
-        ],
-    ) {
+    // Rebinding statement `lhs := rhs` or `lhs = rhs`
+    if let Some(eq) = find_top(head, &[":=", "="]) {
         return Some(eq + 1);
     }
 
@@ -997,16 +983,6 @@ fn remove_redundant_parens_pass(
                             | "<~"
                             | "="
                             | ":="
-                            | "+="
-                            | "-="
-                            | "*="
-                            | "/="
-                            | "%="
-                            | "&="
-                            | "|="
-                            | "^="
-                            | "<<="
-                            | ">>="
                             | "where"
                             | "func"
                             | "io"
@@ -1055,11 +1031,10 @@ fn remove_redundant_parens_pass(
         // Unary minus `(-x)` / `(-2.0)` is ONLY safe to strip at explicit statement/binding boundaries
         if starts_with_unary_minus {
             let safe_left = prev.is_some_and(|p| {
-                is_compound_assign_op(p.text.as_str())
-                    || matches!(
-                        p.text.as_str(),
-                        "=" | ":=" | "<-" | "<~" | "=>" | "return" | "[" | "," | ";"
-                    )
+                matches!(
+                    p.text.as_str(),
+                    "=" | ":=" | "<-" | "<~" | "=>" | "return" | "[" | "," | ";"
+                )
             });
             let safe_right = is_right_expr_boundary(next, next_line_continues);
             if safe_left && safe_right && inner_min_prec.is_none() {
@@ -1156,10 +1131,9 @@ fn synthetic_rparen() -> Token {
 }
 
 fn is_flat_boundary(tok: &Token, min_prec: u8, prev: Option<&Token>) -> bool {
-    if is_compound_assign_op(tok.text.as_str())
-        || matches!(
-            tok.text.as_str(),
-            "=" | ":="
+    if matches!(
+        tok.text.as_str(),
+        "=" | ":="
             | "<-"
             | "<~"
             | "=>"
@@ -1571,7 +1545,6 @@ fn format_tokens_spacing(tokens: &[Token]) -> String {
                 false
             } else if matches!(val, "(" | "[") {
                 !adjacent
-                    || is_compound_assign_op(pval)
                     || matches!(
                         pval,
                         "=" | ":="
@@ -3687,30 +3660,18 @@ func demo (own xs: #[U32]) -> (own pairs: #[(U32, U32)]) -> (own code: %[Instr])
     }
 
     #[test]
-    fn formats_bare_stream_comprehensions_and_compound_assignments() {
+    fn formats_bare_stream_comprehensions() {
         let ugly = "\
-func demo (xs: #[U32]) -> (own acc: #[U32]): U32 =>
+func demo (xs: #[U32]): U32 =>
   let odd = [x&1|x<-xs,if x>0]
   let total = flow.sum<|[x+1|x<-xs]
-  let n = 0u32
-  n+=1
-  n<<=2
-  n|=total
-  acc[0]+=n
-  acc[0]|=1u32
-  return n
+  return total + flow.count odd
 ";
         let expected = "\
-func demo (xs: #[U32]) -> (own acc: #[U32]): U32 =>
+func demo (xs: #[U32]): U32 =>
   let odd = [x & 1 | x <- xs, if x > 0]
   let total = flow.sum <| [x + 1 | x <- xs]
-  let n = 0u32
-  n += 1
-  n <<= 2
-  n |= total
-  acc[0] += n
-  acc[0] |= 1u32
-  return n
+  return total + flow.count odd
 ";
         let out = format_source(ugly);
         assert_eq!(out, expected);

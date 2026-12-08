@@ -58,7 +58,7 @@ fn purityDiagnostic(writer:squid_io::Writer,filename:const u8[:],stage:const u8[
 }
 fn purityModuleName(source:const squid_reuse_project::Project&,witness:squid_check_check::PurityWitness,output:u8[>..<]&)->Error {
  if witness.operation_name.present {return squid_error::Error.none;}if witness.foreign {output.append("squid:compiler");return squid_error::Error.none;}if witness.identity.unit==source.prelude_unit {output.append("std/prelude");return squid_error::Error.none;}if source.input_mode==squid_reuse_project::InputMode.source&&witness.identity.unit==source.entry {output.append("main");return squid_error::Error.none;}if witness.identity.unit==0||witness.identity.unit>source.units.len {return squid_error::Error.operation_purity_origin_required;}
- let directory=squid_support_path::dirnameEnd(source.filename(source.entry));if !directory.present {return squid_error::Error.operation_purity_origin_required;}return squid_support_path::relative(source.filename(source.entry)[..directory.value],source.filename(witness.identity.unit),output);
+ let directory=squid_support_path::dirnameEnd(source.filename(source.entry));if !directory.present {return squid_error::Error.operation_purity_origin_required;}var error=squid_support_path::relative(source.filename(source.entry)[..directory.value],source.filename(witness.identity.unit),output);if error==squid_error::Error.invalid_path {output.clear();error=squid_support_path::normalize(source.filename(witness.identity.unit),output);}return error;
 }
 struct HoleDetail {hole:squid_reuse_hole_diagnostics::Snapshot}
 struct ExplanationDetail {explanation:squid_reuse_dispatch_explanation::Explanation}

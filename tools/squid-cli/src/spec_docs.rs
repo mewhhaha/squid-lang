@@ -443,14 +443,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
 
         // --- Operators & Sigils ---
         ":=" => Some((
-            "target := expr  |  (a, b) := (x, y)",
-            "Pure shadowing evolution / in-place update. Evolves an existing local binding, tuple of locals simultaneously (`(a, b) := (b, a)`), array slot (`arr[i] := v`), or record field in place when uniquely owned. Arithmetic/bitwise updates also support compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`).",
+            "target := expr   (uses `self` for prior value)  |  (a, b) := (x, y)",
+            "Pure shadowing evolution / in-place update. Evolves an existing local binding, tuple of locals simultaneously (`(a, b) := (b, a)`), array slot (`arr[i] := v`), or record field in place when uniquely owned.",
             "Squid Spec §1, §3.5, §9.2 — In-Place Evolution",
-        )),
-        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => Some((
-            "place <op>= expr  ≡  place := self <op> expr",
-            "Compound shadowing assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`). Evolves a local binding, field path, or uniquely owned array slot in place using its previous value (`self`).",
-            "Squid Spec §3.5, §9.2 — Compound Assignment",
         )),
         "=>" => Some((
             "params => body  |  pattern => arm",
@@ -643,14 +638,5 @@ mod tests {
         assert!(desc.contains("DEPENDENT_LAZY_USE") && desc.contains("OP_BATCH"));
         let (use_sig, _, _) = lookup_spec_doc("use").expect("expected hover doc for `use`");
         assert!(use_sig.contains("<~"));
-    }
-
-    #[test]
-    fn compound_assignment_hover_docs_present() {
-        for op in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="] {
-            let (sig, desc, _) = lookup_spec_doc(op).expect("expected hover doc for compound op");
-            assert!(sig.contains("<op>="));
-            assert!(desc.contains("self"));
-        }
     }
 }

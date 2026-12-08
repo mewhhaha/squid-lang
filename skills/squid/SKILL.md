@@ -11,7 +11,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
 
 1. **Pure-by-default functional language with zero-GC in-place ownership.**
    - There is no garbage collector and no Rust `'a` lifetime syntax.
-   - Owned arrays (`#[T]` / `Array T`) update in place via pure shadowing `:=` (`xs[i] := ...`, `xs := self.push v`, `xs := self.store_u8x16 i v`) or compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) whenever the compiler statically proves unique ownership; multiple locals can be updated simultaneously via tuple destructuring rebinding `(a, b) := (b, a)`.
+   - Owned arrays (`#[T]` / `Array T`) update in place via pure shadowing `:=` (`xs[i] := ...`, `xs := self.push v`, `xs := self.store_u8x16 i v`) whenever the compiler statically proves unique ownership; multiple locals can be updated simultaneously via tuple destructuring rebinding `(a, b) := (b, a)`.
 2. **Indentation-sensitive grammar (no `{ ... }` statement blocks).**
    - Functions use `func name (a: T) -> (b: U): R =>` followed by either a single expression (implicit return) or an indented suite with explicit `return`.
    - `->` separates curried parameters; `:` before `=>` introduces the return type.

@@ -12,7 +12,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 | `Some 1`, `None` | `$Just 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Just` / `$Nothing` |
 | `a && b`, `a \|\| b`, `!a` | `a and b`, `a or b`, `not a` | Word boolean operators |
 | `xs.len` | `xs.length` | Array length property is `.length` |
-| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` or `x += 1` | Local evolution uses `:=` (`x := self + 1`, `(a, b) := (b, a)`) or compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`) |
+| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local evolution uses `:=` (`x := self + 1`, `(a, b) := (b, a)`) |
 | `1 + 2.0` | `@u32.to_f32 1 + 2.0` | No implicit `U32` / `F32` conversion |
 | `let t = Clock.now ()` | `use t <- Clock.now ()` | Effects require `use <-` and `handler` + `.handle ... .run` / `@handle` |
 | Updating a borrowed param | `func f (xs: own #[U32]): #[U32] =>` | Mark parameter `own` or copy via `let local = xs.copy` |
@@ -55,15 +55,15 @@ func classify (x: U32): U32 =>
 io main (): U32 =>
   let sum = 0u32
   for i in 0 .. 10:
-    sum += i
+    sum := self + i
   let r = 0u32
   while[outer] r < 4:
     let c = 0u32
     while c < 4:
       if r + c == 3: break[outer]
-      sum += 1
-      c += 1
-    r += 1
+      sum := self + 1
+      c := self + 1
+    r := self + 1
   return sum + classify 5
 ```
 
@@ -98,7 +98,7 @@ func unwrap_or_zero (opt: Maybe U32): U32 =>
 
 ## 4. Ownership, Borrowing & In-Place Updates
 
-- Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a[i] += delta`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`, `a := self.store_u8x16 i v`.
+- Locals owning an array (`let a = #[1, 2, 3]`) update **in place with zero copies** via `a[i] := val`, `a[i] := self + delta`, `a := self.push val` (or `a := @storage.push self val`), `a := self.truncate n`, `a := self.store_u8x16 i v`.
 - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay zero-runtime (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) even alongside `&CONST[..]` zero-copy `.rodata` views (order-independent), local `&work[..]` views, `@[inline]` helpers returning `#[N; T]` or `(#[N; T], U32)`, and flat structural records/single-constructor structs. Pass `--report-alloc` to inspect storage placement. Domain-typed arrays (`#[256; 0..4096]`) propagate element bounds to downstream indexing (`adj[cur[i]]`).
 - `let b = a` **borrows** `a` until `b`'s last read; updating `a` while `b` is still live fails with `[ALIASED_UPDATE]`.
   - Fix: `let b = a.copy` (explicit snapshot) or finish reading `b` before updating `a`.

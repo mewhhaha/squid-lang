@@ -155,7 +155,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `[ ]` | indexing (`xs[i]`); stream comprehension (`[e \| x <- xs]`) | multi-arg types (`Result [a, b]`) | collection pattern (`[a, b]`, `[a, ...rest]`) |
 | `:` | suite opener; annotation; field | annotation; field | field |
 | `=` | definition | definition; field default | |
-| `:=` | shadowing evolution (and `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`) | | |
+| `:=` | shadowing evolution | | |
 | `->` | curried parameter separator | function type | |
 | `=>` | function / arm body | | arm body |
 | `<-` | comprehension generator; strict `use` bind | | |
@@ -757,19 +757,18 @@ LetStmt = "let" Pattern (":" Type)? "=" Expression ("else" ":" Suite)?
 - **Value restriction:** Only a `let` bound to a syntactic `func` generalizes.
 - The RHS of `let` must be pure.
 
-### 9.2 Shadowing: `:=`, Compound Assignment, and `self`
+### 9.2 Shadowing: `:=` and `self`
 
 ```
-Rebind     = Place (":=" | CompoundOp) Expression
-CompoundOp = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-Place      = LowerName ("." LowerName | "[" Expression "]")*
+Rebind = Place ":=" Expression
+       | "(" LowerName ("," LowerName)+ ")" ":=" Expression
+Place  = LowerName ("." LowerName | "[" Expression "]")*
 ```
 
 - `name := expr` consumes the old version of `name` (visible as `self` on the
   RHS) and shadows `name` with the new value for the rest of its scope.
-- `place <op>= rhs` is pure syntactic sugar for `place := self <op> rhs` (e.g.,
-  `total += x`, `items[i] *= k`, `flags |= 1u64 << bit`), preserving single
-  left-to-right evaluation of index expressions and uniqueness checking.
+- `(a, b) := expr` evaluates `expr` to a tuple and shadows each named local
+  simultaneously (`_` discards an element).
 - `name.path := expr` builds the successor along `path` with `self` naming the
   old leaf value. The root and all index expressions evaluate once, left to
   right.

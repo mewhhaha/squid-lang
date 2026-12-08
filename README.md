@@ -66,7 +66,7 @@ func map_tree (t: own Tree) -> (k: U32): Tree => case t of
 
 func scale (items: own #[F32]) -> (k: F32): #[F32] =>
   for i in 0 .. items.length:
-    items[i] *= k
+    items[i] := self * k
   items := self.push k
   return items
 ```
@@ -101,7 +101,7 @@ func damage (raw: #[U32]): U32 =>
   for ev in events:
     case ev of
       $Hit d =>
-        total += d
+        total := self + d
       $Miss => ()
   return total
 ```
@@ -130,7 +130,7 @@ io main (): U32 =>
       seed := self * 1664525 + 1013904223
       return seed >> 16
   handler log: Log =>
-    write loot => total += loot
+    write loot => total := self + loot
   let env = layer rng log
   roll_loot.handle env
     .run 5
@@ -185,7 +185,7 @@ func integrate (px: #[n; F32]) -> (vx: #[n; F32]) -> (ax: #[n; F32]) -> (dt: F32
 #kernel func shade_row (row: U32): U32 =>
   let acc: U32 = 0
   for x in 0 .. 256:
-    acc += (row * 31 + x) & 255
+    acc := self + ((row * 31 + x) & 255)
   return acc
 
 func init_counter (start: U32): U32 => start
@@ -217,7 +217,7 @@ func scan_until (xs: &[U32]) -> (target: U32): U32 =>
   let i = 0u32
   while[scan] i < xs.length:
     if xs[i] == target: break[scan]
-    i += 1
+    i := self + 1
   return i
 ```
 

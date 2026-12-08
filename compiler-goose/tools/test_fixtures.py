@@ -541,8 +541,7 @@ callers. Re-recorded `expected.json`: 110 of 114 fixtures unchanged; 3 direct
 fixtures reduced `associated_steps`/`inference_steps` (-839 each) with
 byte-identical Wasm, and `direct/storage.sq` shrank by 4 bytes (8396 -> 8392).
 
-AoC Ergonomics & Performance Batch (8 December 2026) added compound assignment
-(`+=`/`-=`/`*=`/`/=`/`%=`/`&=`/`|=`/`^=`/`<<=`/`>>=`), bare `[...]` stream
+AoC Ergonomics & Performance Batch (8 December 2026) added bare `[...]` stream
 comprehensions, narrow-integer bit-ops (`U8`/`I8`/`U16`/`I16`/`I32`/`I64`
 `trailing_zeros`/`leading_zeros`/`count_ones`), mixed-width shifts (`int << U32`
 / `int >> U32`), `std/simd` signed `i8` comparisons/predicates, multi-byte

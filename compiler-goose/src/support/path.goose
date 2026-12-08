@@ -57,11 +57,12 @@ fn normalize(path: const u8[:],out: u8[>..<]&) -> Error {
 }
 // Inputs share their identity root. No working-directory lookup or filesystem
 // access participates in diagnostic spelling.
+fn upperAscii(c: u8) -> u8 { if c >= 'a' && c <= 'z' { return c - 32; } return c; }
 fn relative(base: const u8[:],target: const u8[:],out: u8[>..<]&) -> Error {
     var from: u8[>..<] = []; var to: u8[>..<] = []; let a = normalize(base,from); if a != squid_error::Error.none { return a; } let b = normalize(target,to); if b != squid_error::Error.none { return b; }
     let from_drive = hasDrive(from); let to_drive = hasDrive(to);
     if from_drive != to_drive { return squid_error::Error.invalid_path; }
-    if from_drive && from[0] != to[0] { return squid_error::Error.invalid_path; }
+    if from_drive && upperAscii(from[0]) != upperAscii(to[0]) { return squid_error::Error.invalid_path; }
     let from_absolute = isAbsolute(from); let to_absolute = isAbsolute(to); if from_absolute != to_absolute { return squid_error::Error.invalid_path; }
     let from_body = if from_drive { from[3..] } else { from[..] };
     let to_body = if to_drive { to[3..] } else { to[..] };

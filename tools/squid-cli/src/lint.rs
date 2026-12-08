@@ -452,22 +452,12 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
             || bytes[i..].starts_with(b"..=")
             || bytes[i..].starts_with(b"..<")
             || bytes[i..].starts_with(b"<$>")
-            || bytes[i..].starts_with(b"<<=")
-            || bytes[i..].starts_with(b">>=")
         {
             3
         } else if i + 1 < n
             && matches!(
                 &bytes[i..i + 2],
                 b":="
-                    | b"+="
-                    | b"-="
-                    | b"*="
-                    | b"/="
-                    | b"%="
-                    | b"&="
-                    | b"|="
-                    | b"^="
                     | b"=>"
                     | b"->"
                     | b"<-"
@@ -2108,9 +2098,7 @@ fn find_rebind_in_slice(toks: &[Tok]) -> Option<(usize, usize)> {
                 ":" | "=>" if depth == 0 => {
                     stmt_start = idx + 1;
                 }
-                ":=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                    if depth == 0 =>
-                {
+                ":=" if depth == 0 => {
                     if stmt_start >= idx || toks[stmt_start].kind != TokKind::Ident {
                         return None;
                     }

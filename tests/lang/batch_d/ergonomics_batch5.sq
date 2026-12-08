@@ -21,8 +21,8 @@ func sum_view_helper (v: &[U8]) -> (n: U32): U32 =>
   let total = 0u32
   let i = 0u32
   while i < n and i < v.length:
-    total += v[i].to_u32
-    i += 1
+    total := self + v[i].to_u32
+    i := self + 1
   return total
 
 // Exercises own #[U8] + simd.store_u8x16 loop bounds-check elimination AND
@@ -37,14 +37,14 @@ func simd_fill_and_sum (own buf: #[U8]) -> (p: U32): U32 =>
     buf := self.store_u8x16 (ck + 16) v0
     buf := self.store_u8x16 (ck + 32) v0
     buf := self.store_u8x16 (ck + 48) v0
-    ck += 64
+    ck := self + 64
   let v = &buf[..]
   let sum = 0u32
   let j = 0u32
   while j + 16 <= ck:
     let lane = v.load_u8x16 j
-    sum += (simd.u8_extract 0 lane).to_u32
-    j += 16
+    sum := self + (simd.u8_extract 0 lane).to_u32
+    j := self + 16
   return sum
 
 @[test.suite]
@@ -98,43 +98,43 @@ test "mixed-width shifts with U32 shift counts":
   use test.eq "U16 >> U32" 0x0004u16 (w >> 2u32)
 
 @[test.suite]
-test "compound assignment on locals, arrays, records, and single-line lambdas":
+test "in-place shadowing evolution with := and self on locals, arrays, records, and single-line lambdas":
   let x = 10u32
-  x += 5
-  x -= 3
-  x *= 4
-  x /= 6
-  x %= 5
-  use test.eq "arith compound" 3u32 x
+  x := self + 5
+  x := self - 3
+  x := self * 4
+  x := self / 6
+  x := self % 5
+  use test.eq "arith rebind" 3u32 x
 
   let bits = 1u64
-  bits <<= 8u32
-  bits |= 0x0fu64
-  bits ^= 0x05u64
-  bits &= 0x1ffu64
-  bits >>= 1u32
-  use test.eq "bit compound" 0x85u64 bits
+  bits := self << 8u32
+  bits := self | 0x0fu64
+  bits := self ^ 0x05u64
+  bits := self & 0x1ffu64
+  bits := self >> 1u32
+  use test.eq "bit rebind" 0x85u64 bits
 
   let arr = #[1u32, 2, 3, 4]
-  arr[1] += 10
-  arr[2] |= 8
-  arr[3] <<= 2
-  use test.eq "array RMW compound" #[1u32, 12, 11, 16] arr
+  arr[1] := self + 10
+  arr[2] := self | 8
+  arr[3] := self << 2
+  use test.eq "array RMW rebind" #[1u32, 12, 11, 16] arr
 
   let rec = { a: 5u32, b: 2u32 }
-  rec.a += rec.b
-  rec.b *= 9
-  use test.eq "record compound" (7u32, 18u32) (rec.a, rec.b)
+  rec.a := self + rec.b
+  rec.b := self * 9
+  use test.eq "record rebind" (7u32, 18u32) (rec.a, rec.b)
 
   let total_cb = 0u32
   handler acc: Accum =>
-    add delta => total_cb += delta
+    add delta => total_cb := self + delta
   (func () =>
     use Accum.add 5u32
     use Accum.add 7u32
     return ()).handle acc
     .run ()
-  use test.eq "single-line handler compound" 12u32 total_cb
+  use test.eq "single-line handler rebind" 12u32 total_cb
 
 @[test.suite]
 test "std/simd signed i8 compares, slides, unaligned stores, methods, and shift-mask fusion":
