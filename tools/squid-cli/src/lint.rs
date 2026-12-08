@@ -2031,8 +2031,19 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                     continue;
                 }
             } else if first.kind == TokKind::Ident
-                && matches!(first.text.as_str(), "if" | "else")
-                && let Some(let_idx) = if line.len() > 2
+                && matches!(first.text.as_str(), "if" | "else" | "while")
+                && let Some(let_idx) = if first.text == "while" {
+                    let after_lbl =
+                        attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
+                    if line
+                        .get(after_lbl)
+                        .is_some_and(|t| t.kind == TokKind::Ident && t.text == "let")
+                    {
+                        Some(after_lbl)
+                    } else {
+                        None
+                    }
+                } else if line.len() > 2
                     && line[1].kind == TokKind::Ident
                     && line[1].text == "let"
                 {
@@ -2282,8 +2293,18 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
             .collect();
         return Some((indent + 1, names));
     }
-    if first.kind == TokKind::Ident && matches!(first.text.as_str(), "if" | "else") {
-        let let_idx = if line.len() > 2 && line[1].kind == TokKind::Ident && line[1].text == "let" {
+    if first.kind == TokKind::Ident && matches!(first.text.as_str(), "if" | "else" | "while") {
+        let let_idx = if first.text == "while" {
+            let after_lbl = attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
+            if line
+                .get(after_lbl)
+                .is_some_and(|t| t.kind == TokKind::Ident && t.text == "let")
+            {
+                Some(after_lbl)
+            } else {
+                None
+            }
+        } else if line.len() > 2 && line[1].kind == TokKind::Ident && line[1].text == "let" {
             Some(1usize)
         } else if first.text == "else"
             && line.len() > 3
@@ -5433,7 +5454,17 @@ fn lint_optimizations(
                 let mut loop_vars: BTreeSet<String> = BTreeSet::new();
                 loop_vars.insert("self".to_string());
                 let pat_start = attached_loop_label_at(line, 0).map_or(1, |(_, after)| after);
-                if let Some(in_idx) = line
+                if line[0].text == "while"
+                    && line
+                        .get(pat_start)
+                        .is_some_and(|t| t.kind == TokKind::Ident && t.text == "let")
+                    && let Some(eq_idx) =
+                        find_top_level_token(line, pat_start + 1, TokKind::Symbol, "=")
+                {
+                    for (name, _, _) in extract_pattern_bindings(&line[pat_start + 1..eq_idx]) {
+                        loop_vars.insert(name);
+                    }
+                } else if let Some(in_idx) = line
                     .iter()
                     .enumerate()
                     .skip(pat_start)
@@ -5481,10 +5512,21 @@ fn lint_optimizations(
                             loop_vars.insert(name);
                         }
                     }
-                    // `if let <pat> = ...` / `else if let <pat> = ...` binders
+                    // `if let <pat> = ...` / `else if let <pat> = ...` / `while[lbl]? let <pat> = ...` binders
                     if bl[0].kind == TokKind::Ident
-                        && matches!(bl[0].text.as_str(), "if" | "else")
-                        && let Some(let_idx) = if bl.len() > 2
+                        && matches!(bl[0].text.as_str(), "if" | "else" | "while")
+                        && let Some(let_idx) = if bl[0].text == "while" {
+                            let after_lbl =
+                                attached_loop_label_at(bl, 0).map_or(1, |(_, after)| after);
+                            if bl
+                                .get(after_lbl)
+                                .is_some_and(|t| t.kind == TokKind::Ident && t.text == "let")
+                            {
+                                Some(after_lbl)
+                            } else {
+                                None
+                            }
+                        } else if bl.len() > 2
                             && bl[1].kind == TokKind::Ident
                             && bl[1].text == "let"
                         {
@@ -8280,6 +8322,9 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
       mut_i := self + k
     for[inf] ever:
       break[inf]
+    while[drain] let $Just item = opt:
+      if item == 0: break[drain]
+      mut_i := self + item
     for [a, b] in pairs:
       mut_i := a + b
     if n == 1:

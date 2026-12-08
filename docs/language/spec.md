@@ -842,10 +842,10 @@ let score = fork world:
     without repeating `if`), `else if cond:`, `else let pat = expr:`, and
     `else:`.
   - Every conditional clause (`if`, `if let`, `else cond:`, `else let`, `else:`,
-    `let pat = expr else:`), `while`, and `for pat := in place:` accepts either
+    `let pat = expr else:`), `while`, `while let`, and `for pat := in place:` accepts either
     an indented `Suite` or a single `Statement` on the same line after `:`
     (e.g., `if n == 0: return 0`, `else n < 4: break`, `while i < n: i := self + 1`,
-    `for x := in xs: x := self + 1`).
+    `while let $Just x = next_item i: i := self + x`, `for x := in xs: x := self + 1`).
   - **Simultaneous tuple rebinding:** `(a, b, ...) := expr` evaluates `expr`
     once and simultaneously rebinds two or more distinct existing locals (with
     `_` allowed as a discard slot), e.g., `(a, b) := (b, a)` or
@@ -890,8 +890,15 @@ let score = fork world:
     `false`). Semantically it is pure rebinding-carried iteration equivalent to
     `for[label]? ever: if not cond: break; ...`. Outer locals rebound via `:=`
     carry across iterations and out of the loop with invariant types.
+  - `while[label]? let pat = expr:` evaluates `expr` before each iteration and
+    matches it against `pat` (supporting all patterns including constructors,
+    records, tuples, `[...]` collection patterns, pinned `^x` values, and
+    `$"..."` template patterns). When the pattern matches, its bindings are
+    scoped to the loop body; when it fails to match, the loop exits with the
+    current carried locals (running zero times if it fails initially).
+    Semantically it is equivalent to `for[label]? ever: let pat = expr else: break; ...`.
   - Optional `[label]` must immediately follow `for` or `while` with no space
-    (`for[outer]`, `while[scan]`).
+    (`for[outer]`, `while[scan]`, `while[scan] let ...`).
 - **Leaving & targeted jumps (`return`, `break`, `continue`):**
   - A function evaluates its body expression to produce its result. An indented
     function-body suite, `do:`, `fork`, or `region:` provides a result scope.

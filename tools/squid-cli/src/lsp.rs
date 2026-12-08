@@ -1125,7 +1125,9 @@ fn expression_hole_span_at(source: &str, off: usize) -> Option<(usize, usize, bo
             || trimmed_before.starts_with("const ")
             || trimmed_before.starts_with("if let ")
             || trimmed_before.starts_with("else let ")
-            || trimmed_before.starts_with("else if let "))
+            || trimmed_before.starts_with("else if let ")
+            || trimmed_before.starts_with("while let ")
+            || (trimmed_before.starts_with("while[") && trimmed_before.contains("] let ")))
             && after.contains('=')
             && !after.contains("==")
         {
@@ -2224,13 +2226,25 @@ fn find_local_binding_info(
             continue;
         }
 
-        // `if let <pat> = <expr>:`, `else let <pat> = <expr>:`, `else if let <pat> = <expr>:`
+        // `if let <pat> = <expr>:`, `else let <pat> = <expr>:`, `else if let <pat> = <expr>:`,
+        // `while let <pat> = <expr>:`, `while[label] let <pat> = <expr>:`
         let cond_let = if let Some(rest) = trimmed.strip_prefix("if let ") {
             Some((rest, 7usize, "if let"))
         } else if let Some(rest) = trimmed.strip_prefix("else let ") {
             Some((rest, 9usize, "else let"))
         } else if let Some(rest) = trimmed.strip_prefix("else if let ") {
             Some((rest, 12usize, "else if let"))
+        } else if let Some(rest) = trimmed.strip_prefix("while let ") {
+            Some((rest, 10usize, "while let"))
+        } else if let Some(after_bracket) = trimmed.strip_prefix("while[")
+            && let Some(close_idx) = after_bracket.find(']')
+            && after_bracket[..close_idx]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && after_bracket[close_idx + 1..].starts_with(" let ")
+        {
+            let prefix_len = 6 + close_idx + 6;
+            Some((&trimmed[prefix_len..], prefix_len, "while let"))
         } else {
             None
         };
@@ -10934,6 +10948,49 @@ func scan_fn (n: U32): U32 =>
         if let Some(s) = serve.take() {
             s.close();
         }
+    }
+
+    #[test]
+    fn lsp_while_let_bindings_and_labels() {
+        let src = "\
+func drain (xs: &[U32]): U32 =>
+  let cur = xs
+  let total = 0u32
+  while[scan] let [head, ...tail] = cur:
+    if head == 0: break[scan]
+    total := self + head
+    cur := tail
+  return total
+";
+        let path = PathBuf::from("/tmp/squid_lsp_while_let_test.sq");
+        let doc = OpenDoc {
+            uri: path_to_uri(&path),
+            path,
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let tc = test_toolchain();
+        let mut index = WorkspaceIndex::new();
+
+        // Go-to-definition from `head` (line 4, col 8) jumps to `[head, ...tail]` (line 3, col 19)
+        let def_head = build_definition_json(&tc, &doc, 4, 8, &[], &mut index);
+        assert!(
+            def_head.contains("\"line\":3,\"character\":19"),
+            "expected `head` definition in while[scan] let (line 3 col 19), got: {def_head}"
+        );
+        // Go-to-definition from `tail` (line 6, col 12) jumps to `...tail` (line 3, col 28)
+        let def_tail = build_definition_json(&tc, &doc, 6, 12, &[], &mut index);
+        assert!(
+            def_tail.contains("\"line\":3,\"character\":28"),
+            "expected `tail` definition in while[scan] let (line 3 col 28), got: {def_tail}"
+        );
+        // Go-to-definition from `break[scan]` (line 4, col 25) jumps to `while[scan]` (line 3, col 8)
+        let def_scan = build_definition_json(&tc, &doc, 4, 25, &[], &mut index);
+        assert!(
+            def_scan.contains("\"line\":3,\"character\":8"),
+            "expected `break[scan]` definition at while[scan] (line 3 col 8), got: {def_scan}"
+        );
     }
 
     #[test]

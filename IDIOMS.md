@@ -85,12 +85,12 @@ io main (): F32 =>
 ## 3. Flat Control Flow & Exhaustive Patterns
 
 - **Use `else cond:` and single-line clauses** to keep branching flat without nesting: `if x == 0: return 0`, `else x < 10: return 1`, `else let $Just v = opt: return v`, `else: return 2`.
-- **Use `while cond:` for condition-driven loops** (and `while[label] cond:` / `for[label] ...:` with `break[label]` and `continue[label]` for clean multi-level exits). Any outer local rebound with `:=` carries across iterations purely, and the bounds prover understands `while` guards like `while n - i >= 16:` and inductive carry bounds.
+- **Use `while cond:` / `while let pat = expr:` for condition- and pattern-driven loops** (and `while[label] cond:` / `while[label] let pat = expr:` / `for[label] ...:` with `break[label]` and `continue[label]` for clean multi-level exits). Any outer local rebound with `:=` carries across iterations purely, and the bounds prover understands `while` guards like `while n - i >= 16:` and inductive carry bounds.
 - **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `@panic`) and can be written inline (`let $Just v = opt else: return 0`).
 - **Use `return[name] value`** to exit an enclosing active named function across inlineable helpers/callbacks, and `return value` inside `do:` blocks to scope local setup inside an expression without introducing a helper function.
 - **Use `if let` when only the matching branch matters.**
 - **Match multiple values at once with `case a, b of`** instead of nested `case` or tuple allocations.
-- **Destructure arrays, packed arrays, and sequences with `[...]` patterns.** Use `[]`, `[a, b]`, `[first, ...]`, `[..., last]`, and `[first, ...rest]` directly in `case`, `let`, and `if let` (`...rest` binds zero-copy `&[T]` on arrays, CoW `~[T]` on sequences, and anonymous `...` only on `%[T]`; literal `#[N; T]` supports irrefutable `let [x, y] = pair`).
+- **Destructure arrays, packed arrays, and sequences with `[...]` patterns.** Use `[]`, `[a, b]`, `[first, ...]`, `[..., last]`, and `[first, ...rest]` directly in `case`, `let`, `if let`, and `while let` (`...rest` binds zero-copy `&[T]` on arrays, CoW `~[T]` on sequences, and anonymous `...` only on `%[T]`; literal `#[N; T]` supports irrefutable `let [x, y] = pair`).
 - **Use single-expression `func x => expr`** for one-liners and block-bodied `func x =>` with explicit `return` for multi-step logic.
 
 ```squid
@@ -283,7 +283,7 @@ io main (): U32 =>
 | Prefer | Avoid | Why |
 |---|---|---|
 | `let $Just v = opt else: return 0` | Nested `case` pyramids | Keeps the happy path flat |
-| `while cond:` / `while[lbl] cond:` + `break[lbl]` | `for ever:` + manual guard + sentinel flags | Clear termination condition, labeled multi-level exits, and inductive bounds proofs |
+| `while cond:` / `while let pat = expr:` + `break[lbl]` | `for ever:` + manual guard + sentinel flags | Clear termination condition, pattern binding, labeled multi-level exits, and inductive bounds proofs |
 | `if a: ... else b: ... else: ...` | Deeply nested `if`/`else` chains | Flat conditional branches with single-line clause support |
 | `simd.u8x16`/`u16x8`/`i16x8 #[...]` + `u8_*`/`u16_*` + `simd.store_*` | Manual lane-by-lane splat/replace chains | Folds to `v128.const`, stays zero-spill across `@[inline]` returns, and updates fixed arrays in place |
 | `do try:` + `use v <- expr` / `let $Just v = opt else: return 0` | Nested `case` pyramids | Zero-overhead early propagation via `return[do]` and flat happy paths |

@@ -789,8 +789,17 @@ fn find_expr_start(tokens: &[Token]) -> Option<usize> {
     }
 
     if matches!(first, "if" | "elif" | "while") {
-        if tokens.get(head + 1).is_some_and(|t| t.text == "let") {
-            let eq = find_top(head + 2, &["="])?;
+        let mut cursor = head + 1;
+        if first == "while"
+            && tokens
+                .get(cursor)
+                .is_some_and(|t| t.text == "[" && t.start == tokens[head].end)
+            && let Some(close_rel) = tokens[cursor + 1..].iter().position(|t| t.text == "]")
+        {
+            cursor += close_rel + 2;
+        }
+        if tokens.get(cursor).is_some_and(|t| t.text == "let") {
+            let eq = find_top(cursor + 1, &["="])?;
             return Some(eq + 1);
         }
         return Some(head);
@@ -3478,6 +3487,14 @@ func count_down (n: U32): U32 =>
     if i == 3: break[outer]
     i := self - 1
   return i
+
+func drain (xs: &[U32]): U32 =>
+  let cur = xs
+  let total = 0u32
+  while[scan] let [head, ...tail] = cur:
+    total := self + head
+    cur := tail
+  return total
 ";
         let out = format_source(src);
         assert_eq!(out, src);

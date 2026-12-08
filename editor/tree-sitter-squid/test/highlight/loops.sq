@@ -65,3 +65,15 @@ io const main = func host => return do:
 //                       ^^ operator
 //                          ^^ keyword.control.repeat
     fn_id := self + 1
+  while let $Just value = next_item:
+//^ keyword.control.repeat
+//      ^^^ keyword.storage.type
+//                ^^^^^ variable
+    continue
+  while[scan] let [head, ...tail] = cur:
+//^ keyword.control.repeat
+//      ^^^^ label
+//            ^^^ keyword.storage.type
+//                 ^^^^ variable
+//                          ^^^^ variable
+    break[scan]

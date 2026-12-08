@@ -1,0 +1,188 @@
+import * as map from "std/map"
+import * as test from "std/test"
+
+type Chain is data =
+  | $Link { value: U32, next: U32 }
+  | $Done
+
+type Counter is effect = { bump: U32 -> Unit }
+
+func step_chain (id: U32): Chain => case id of
+  1 => $Link { value: 10, next: 2 }
+  2 => $Link { value: 20, next: 3 }
+  3 => $Link { value: 30, next: 0 }
+  _ => $Done
+
+func step_tuple (n: U32): (Maybe U32, U32) =>
+  if n == 0: return ($Nothing, 0)
+  return ($Just (n * 2), n - 1)
+
+func sum_with_get (xs: &[U32]): U32 =>
+  let i = 0u32
+  let total = 0u32
+  while let $Just v = xs.get i:
+    total := self + v
+    i := self + 1
+  return total
+
+func follow_map_chain (): U32 =>
+  let m = map.with_capacity 4
+  m := self.insert "SHOVEL" #[10u32, 20]
+  m := self.insert "NEXT" #[30u32]
+  let key = "SHOVEL"
+  let total = 0u32
+  while let $Just values = m.get key:
+    for v in values:
+      total := self + v
+    if key == "SHOVEL": key := "NEXT"
+    else: key := "MISSING"
+  return total
+
+func sum_chain_record (start: U32): U32 =>
+  let cur = start
+  let total = 0u32
+  while let $Link { value, next } = step_chain cur:
+    total := self + value
+    cur := next
+  return total
+
+func drain_tuple (start: U32): U32 =>
+  let state = start
+  let total = 0u32
+  while let ($Just v, next_state) = step_tuple state:
+    total := self + v
+    state := next_state
+  return total
+
+func drain_view (xs: &[U32]): U32 =>
+  let cur = xs
+  let total = 0u32
+  while let [head, ...tail] = cur:
+    total := self + head
+    cur := tail
+  return total
+
+func drain_seq (xs: ~[U32]): U32 =>
+  let cur = xs
+  let total = 0u32
+  while let [head, ...tail] = cur:
+    total := self + head
+    cur := tail
+  return total
+
+func drain_pop_owned (xs: own #[U32]): U32 =>
+  let cur = xs
+  let total = 0u32
+  while let [..., last] = cur:
+    total := self + last
+    cur := self.truncate (self.length - 1)
+  return total
+
+func count_csv_items (input: String): U32 =>
+  let rest = input
+  let count = 0u32
+  while let $"{head},{tail}" = rest:
+    if not head.is_empty:
+      count := self + 1
+    rest := tail
+  if not rest.is_empty:
+    count := self + 1
+  return count
+
+func count_consecutive_pinned (xs: &[U32]): U32 =>
+  let expected = 1u32
+  let i = 0u32
+  while let $Just ^expected = xs.get i:
+    expected := self + 1
+    i := self + 1
+  return i
+
+func labeled_while_let (xs: &[U32]): U32 =>
+  let i = 0u32
+  let total = 0u32
+  while[outer] let $Just v = xs.get i:
+    i := self + 1
+    if v == 0: continue[outer]
+    let j = 0u32
+    while[inner] let $Just w = xs.get j:
+      j := self + 1
+      if v == 99: break[outer]
+      if w == 0: break[inner]
+      total := self + v + w
+  return total
+
+func inline_while_let (start: U32): U32 =>
+  let cur = start
+  while let $Link { value: _, next } = step_chain cur: cur := next
+  return cur
+
+func pattern_shadow_and_rebind (xs: &[U32]): (U32, U32) =>
+  let x = 100u32
+  let i = 0u32
+  let sum = 0u32
+  while let $Just x = xs.get i:
+    x := self + 1
+    sum := self + x
+    i := self + 1
+  return (x, sum)
+
+func first_matching_return (xs: &[U32]): U32 =>
+  let i = 0u32
+  while let $Just v = xs.get i:
+    if v > 5: return v
+    i := self + 1
+  return 0
+
+func effectful_while_let (xs: &[U32]): U32 !{ Counter } =>
+  let i = 0u32
+  while let $Just v = xs.get i:
+    use Counter.bump v
+    i := self + 1
+  return i
+
+io run_effectful (xs: &[U32]): U32 =>
+  let acc = 0u32
+  handler counter: Counter =>
+    bump v => acc := self + v
+  let steps = effectful_while_let.handle counter
+    .run xs
+  return acc * 10 + steps
+
+@[test.suite]
+test "while let pattern matching loops":
+  let nums = #[1u32, 2, 3, 4]
+  let empty: #[U32] = #[]
+  use test.eq "while let $Just sum" 10u32 (sum_with_get &nums[..])
+  use test.eq "while let 0-trip" 0u32 (sum_with_get &empty[..])
+  use test.eq "while let map.get chain" 60u32 (follow_map_chain ())
+  use test.eq "while let record constructor" 60u32 (sum_chain_record 1)
+  use test.eq "while let record 0-trip" 0u32 (sum_chain_record 99)
+  // 4*2 + 3*2 + 2*2 + 1*2 = 20
+  use test.eq "while let tuple + constructor" 20u32 (drain_tuple 4)
+  use test.eq "while let view [head, ...tail]" 10u32 (drain_view &nums[..])
+  use test.eq "while let seq [head, ...tail]" 15u32 (drain_seq ~[1u32, 2, 3, 4, 5])
+  use test.eq "while let owned [..., last] in-place truncate" 10u32 (drain_pop_owned #[1u32, 2, 3, 4])
+  use test.eq "while let template string" 4u32 (count_csv_items "a,bb,ccc,dddd")
+  let seq_prefix = #[1u32, 2, 3, 9, 5]
+  use test.eq "while let pinned ^expected" 3u32 (count_consecutive_pinned &seq_prefix[..])
+  let mixed = #[2u32, 0, 3, 99, 5]
+  // v=2: w=2 -> +(2+2)=4, w=0 -> break[inner]
+  // v=0: continue[outer]
+  // v=3: w=2 -> +(3+2)=5, w=0 -> break[inner]
+  // v=99: w=2 -> break[outer]
+  use test.eq "labeled nested while let" 9u32 (labeled_while_let &mixed[..])
+  use test.eq "single-line while let" 0u32 (inline_while_let 1)
+  let (outer_x, inner_sum) = pattern_shadow_and_rebind &nums[..]
+  use test.eq "pattern shadow preserves outer local" 100u32 outer_x
+  // (1+1)+(2+1)+(3+1)+(4+1) = 14
+  use test.eq "pattern binding rebind inside body" 14u32 inner_sum
+  let big = #[1u32, 3, 8, 2]
+  use test.eq "while let early return" 8u32 (first_matching_return &big[..])
+  use test.eq "while let fallthrough return" 0u32 (first_matching_return &nums[..])
+  use test.eq "effectful while let" 104u32 (run_effectful &nums[..])
+  // Direct test effect inside while let
+  let idx = 0u32
+  while let $Just v = nums.get idx:
+    use test.holds "in-loop test effect" (v == idx + 1)
+    idx := self + 1
+  use test.eq "direct effectful while let count" 4u32 idx

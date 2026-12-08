@@ -194,6 +194,7 @@ recursive fn suite(self_:Collector&,body:u32,depth:i64)->Error {
    squid_parse_ast::tag_range_stmt=>{let error=self_.expressionTargets(value.a,depth+1);if error!=squid_error::Error.none {return error;}let error=self_.expressionTargets(value.b,depth+1);if error!=squid_error::Error.none {return error;}{ let propagated_error = self_.scope(value.c,0,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
    squid_parse_ast::tag_forever_stmt=>{{ let propagated_error = self_.scope(value.a,0,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
    squid_parse_ast::tag_while_stmt=>{let error=self_.expressionTargets(value.a,depth+1);if error!=squid_error::Error.none {return error;}{ let propagated_error = self_.scope(value.b,0,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
+   squid_parse_ast::tag_while_let_stmt=>{let error=self_.expressionTargets(value.b,depth+1);if error!=squid_error::Error.none {return error;}let body=self_.tree.extra.items[value.c];{ let propagated_error = self_.scope(body,value.a,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }},
    squid_parse_ast::tag_handler_stmt=>{
     { let propagated_error = self_.withHandlerTargets(value.c,depth+1); if propagated_error != squid_error::Error.none { return propagated_error; } }
     { let propagated_error = self_.shadow(value.a); if propagated_error != squid_error::Error.none { return propagated_error; } }

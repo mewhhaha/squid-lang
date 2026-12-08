@@ -147,8 +147,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §9.5 — Loops",
         )),
         "while" => Some((
-            "while cond: stmt_or_suite  |  while[label] cond: stmt_or_suite",
-            "Condition-tested pure loop over carried rebound locals (equivalent to `for ever: if not cond: break`). Supports single-line bodies, optional `[label]`, `break` / `break[label]`, `continue` / `continue[label]`, and inductive bounds proofs.",
+            "while[label]? cond: stmt_or_suite  |  while[label]? let pat = expr: stmt_or_suite",
+            "Condition-tested or pattern-matching pure loop over carried rebound locals (`while cond:` is equivalent to `for ever: if not cond: break`; `while let pat = expr:` loops while `expr` matches `pat`, binding pattern variables each iteration). Supports single-line bodies, optional `[label]`, `break` / `break[label]`, `continue` / `continue[label]`, and inductive bounds proofs.",
             "Squid Spec §9.5 — Loops",
         )),
         "break" => Some((

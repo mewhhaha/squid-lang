@@ -463,6 +463,7 @@ let a_for_stmt=squid_parse_ast::tag_for_stmt;
 let a_range_stmt=squid_parse_ast::tag_range_stmt;
 let a_forever_stmt=squid_parse_ast::tag_forever_stmt;
 let a_while_stmt=squid_parse_ast::tag_while_stmt;
+let a_while_let_stmt=squid_parse_ast::tag_while_let_stmt;
 let a_case_expr=squid_parse_ast::tag_case_expr;
 let a_case_arm=squid_parse_ast::tag_case_arm;
 let a_pattern_row=squid_parse_ast::tag_pattern_row;
@@ -2593,6 +2594,16 @@ recursive fn while_statement(p: Parser&,source: const u8[:],tokens: const Token[
  let while_tok=expect(p,source,tokens,t_kw_while);
  let start=while_tok.start;
  let label=return_target(p,source,tokens,while_tok.end);
+ if eat(p,source,tokens,t_kw_let) {
+  var pat: Id=0; var seg_list=List {};
+  if string_pattern_ahead(p,source,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
+  else { pat=pattern(p,source,tokens); }
+  expect(p,source,tokens,t_equal); let raw_val=expression(p,source,tokens);
+  let value=if seg_list.len!=0 && p.failure==squid_error::Error.none { build_template_match_expr(p,source,tokens,raw_val,seg_list,start) } else { raw_val };
+  expect(p,source,tokens,t_colon);
+  let body=inline_or_suite(p,source,tokens);
+  return add(p,source,tokens,a_while_let_stmt,pat,value,extra(p,source,tokens,[body,label]),start);
+ }
  let cond=expression(p,source,tokens);
  expect(p,source,tokens,t_colon);
  let body=inline_or_suite(p,source,tokens);
@@ -3286,7 +3297,7 @@ fn type_atom_at(p: Parser&,source: const u8[:],tokens: const Token[:],offset: i6
  return false;
 }
 fn is_statement_tag(tag: squid_parse_ast::Tag) -> bool {
- return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_lazy_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_while_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
+ return tag==a_let_stmt||tag==a_rebind_stmt||tag==a_use_stmt||tag==a_lazy_use_stmt||tag==a_iterator_bind||tag==a_function_return_stmt||tag==a_return_stmt||tag==a_break_stmt||tag==a_continue_stmt||tag==a_if_stmt||tag==a_if_let_stmt||tag==a_for_stmt||tag==a_range_stmt||tag==a_forever_stmt||tag==a_while_stmt||tag==a_while_let_stmt||tag==a_handler_stmt||tag==a_comptime_for||tag==a_comptime_if||tag==a_value_decl;
 }
 fn pattern_tag(tag: Tag) -> bool { return tag==t_identifier||tag==t_integer||tag==t_char_literal||tag==t_string||tag==t_template_string||tag==t_hash||tag==t_caret||tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace||tag==t_kw_true||tag==t_kw_false; }
 fn parser_context(pool: squid_parse_symbols::Pool&,tree: Tree&) -> Parser {

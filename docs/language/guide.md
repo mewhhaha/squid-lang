@@ -26,13 +26,13 @@ qualification.
   - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse/copy and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
   - `*T` (shared immutable handle via `@freeze`),
   - `*(A -> B)` (frozen closure value).
-  - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, and `for`.
+  - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, `while let`, and `for`.
 - **UTF-8 `String`, `$"..."` Templates & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `$"..."` template strings support symmetric interpolation and pattern matching across `String`, `StringView`, `Text`, and `&[U8]`; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
 - **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
-  - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`) work anywhere an indented suite does.
-  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, and `while cond:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` (with `_` wildcards) updates multiple locals atomically without temporaries. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
+  - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
+  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, `while cond:`, and pattern-matching `while let pat = expr:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` (with `_` wildcards) updates multiple locals atomically without temporaries. Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`, `while[scan] let pat = expr:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
 - **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect`) and collection into `#[...]` / `%[...]` / `~[...]`.
 - **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
   - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] := self + 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
@@ -120,7 +120,7 @@ both directions:
   implement `Display` from `std/fmt`). The result defaults to `String` and
   adapts contextually to `Text` (`#[U32]`) or `#[U8]`. Escape literal braces
   as `{{` and `}}`.
-- **Pattern matching (`case`, `if let`, `else let`, `let ... else:`):**
+- **Pattern matching (`case`, `if let`, `else let`, `while let`, `let ... else:`):**
   `$"{left}->{right}"` matches across `String`, `StringView`, `Text` (`#[U32]`),
   `&[U32]` (such as lines from `text.lines`), `&[U8]` (such as `bytes.lines`),
   and `#[U8]`, binding zero-copy views for view inputs and sliced owned values
@@ -423,11 +423,18 @@ structures and algorithms.
   initially `false`). Semantically it is pure rebinding-carried iteration
   equivalent to `for ever: if not cond: break; ...`. Both indented suites and
   single-line clauses (`while i < n: i := self + 1`) are supported.
+- `while let pat = expr:` evaluates `expr` before each iteration and matches it
+  against `pat`, binding pattern variables inside the loop body and exiting when
+  the match fails (running zero iterations if it fails initially). Equivalent to
+  `for ever: let pat = expr else: break; ...`. Supports all patterns (including
+  constructors, records, tuples, `[...]` collection patterns, pinned `^x`, and
+  `$"..."` templates), optional `[label]` (`while[scan] let ...`), and both
+  indented suites and single-line clauses.
 - `for ever:` repeats without a bound until exited by `break`, `return`, or
   suspension through a host callback.
 - **Labeled loops and targeted jumps:** attach `[label]` directly after `for` or
   `while` with no space (`for[outer] y in 0..h:`, `for[scan] ever:`,
-  `while[outer] i < n:`). Bare `break` and `continue` target the nearest
+  `while[outer] i < n:`, `while[scan] let $Just v = next_item i:`). Bare `break` and `continue` target the nearest
   enclosing loop; `break[label]` and `continue[label]` jump directly to the
   enclosing loop with that label, carrying the latest rebound outer locals.
 
