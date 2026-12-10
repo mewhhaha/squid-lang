@@ -12,11 +12,7 @@
 /* Build the Goose source as a C-host library (--header). The generated header
  * exports this fixed scalar entry; no compiler algorithm crosses this shim. */
 extern void goose_init(int argc, char **argv);
-#if defined(__APPLE__)
-extern int32_t squid_goose_main(void) __asm__("squid_goose_main");
-#else
-extern int32_t squid_goose_main(void);
-#endif
+extern int32_t squid_run_with_prelude(void);
 extern void squid_platform_entry_init(int argc, char **argv);
 
 #ifdef SQUID_PROCESS_EXIT_REGIONS
@@ -61,7 +57,7 @@ int main(int argc, char **argv) {
     squid_platform_entry_init(argc, argv);
     squid_allocation_observer_install(allocation_failed);
     goose_init(argc, argv);
-    int status = squid_goose_main();
+    int status = squid_run_with_prelude();
 #ifdef SQUID_PROCESS_EXIT_REGIONS
     /* Once a one-shot build returns, the kernel can reclaim its mappings
      * together. Normal exit still flushes streams and runs other finalizers. */

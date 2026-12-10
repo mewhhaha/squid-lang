@@ -177,7 +177,7 @@ fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[
  let accepted,error=checkExportSignatures(writer,filename,tree,names,all);
  tree.deinit();names.deinit();return accepted,error;
 }
-fn run(args:const Argument[:])->bool,Error {
+fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<const u8[:]>())->bool,Error {
  let stdout=squid_io::Writer{1};let stderr=squid_io::Writer{2};if args.len<=1||args[1]=="--help" {return true,squid_io::write_all(stdout,usage);}
  if args[1]=="prepare-prelude" && args.len==4 {return squid_prelude_image::prepare(args[2],args[3]);}
  if args[1]=="check-exports" {
@@ -274,7 +274,7 @@ fn run(args:const Argument[:])->bool,Error {
   var end=first_option;if selected==Command.build_project||project_command {end=3;}var success=true;
   for filename in args[2..end] {var output=squid_support::none<const u8[:]>();if selected==Command.build_project {output=squid_support::some<const u8[:]>(args[3]);}
    var error_detail:u8[>..]=[];
-   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only);
+   let accepted,error=processProject(stdout,selected,filename,options,profile,output,policy,error_detail,check_only,exiting,prelude);
    if error!=squid_error::Error.none {var written=squid_error::Error.none;if error_detail.len!=0 {written=diagnostic(stdout,filename,stageName(selected),squid_error::error_name(error),0,0,error_detail[..]);}else {written=diagnostic(stdout,filename,stageName(selected),squid_error::error_name(error),0,0,"Compiler operation failed");}return false,written;}
    success=success&&accepted;}
   return success,squid_error::Error.none;

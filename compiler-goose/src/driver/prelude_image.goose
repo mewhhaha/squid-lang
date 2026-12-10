@@ -143,7 +143,7 @@ fn read(bytes:const u8[:],path:const u8[:],source_bytes:u32)->Image,Error {
 // Modifications to the shipped source, custom preludes and projects with
 // imports take the ordinary loader. Only an exact source match admits a seed.
 fn loadEntry(entry:const u8[:],options:squid_reuse_project::Options,
-             image:Image&,loaded:squid_reuse_project::Project&)->bool,Error {
+             image:Image&,loaded:squid_reuse_project::Project&,embedded:const u8[:])->bool,Error {
     var inputs=squid_reuse_project::FileInputs{};
     var source:u8[>..<]=[];
     var path:u8[>..<]=[];
@@ -151,14 +151,19 @@ fn loadEntry(entry:const u8[:],options:squid_reuse_project::Options,
     if size==0 || inputs.canonical(options.prelude_path.value,path)!=ok ||
        inputs.read(path[..],options.max_source_bytes,source)!=ok || source.len==0 ||
        !squid_native::standard_prelude(source[0],source.len as u64) {return false,ok;}
-    var bytes:u8[>..]=[];
-    bytes.resize(size,0);
-    squid_native::prelude_image_copy(bytes[0]);
-    var seed,error=read(bytes[..],path[..],source.len as u32);
+    var seed,error=readInstalled(embedded,path[..],source.len as u32,size);
     if error!=ok {return false,error;}
     let project,failure=squid_reuse_project::loadCompiledReadOnly(entry,options,seed.value,inputs,true);
     if failure!=ok {seed.deinit();return false,ok;}
     image=seed;
     loaded=project;
     return true,ok;
+}
+
+fn readInstalled(embedded:const u8[:],path:const u8[:],source_bytes:u32,size:i64)->Image,Error {
+    if embedded.len==size {return read(embedded,path,source_bytes);}
+    var bytes:u8[>..]=[];
+    bytes.resize(size,0);
+    squid_native::prelude_image_copy(bytes[0]);
+    return read(bytes[..],path,source_bytes);
 }
