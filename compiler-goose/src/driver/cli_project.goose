@@ -17,6 +17,7 @@ import direct.writer;
 import parse.ast;
 import parse.symbols;
 import reuse.project;
+import reuse.frozen_dependency;
 import .prelude_image;
 import inference_limits;
 import reuse.partial_dependency;
@@ -68,10 +69,10 @@ struct ProjectStats {
  memory:squid_runtime_memory::Counts=squid_runtime_memory::Counts{..},
  memory_scope:const u8[:]="Requested bytes of the compiler's pooled owners; excludes arrays owned by a scope, pool capacity and process RSS. All owners released before this record.",
 }
-fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false,exiting:bool=false,prelude:const u8[:]=default<const u8[:]>())->bool,Error {
+fn processProject(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,profile_requested:bool,output:Text,policy:Policy,error_detail:u8[>..]&,check_only:bool=false,exiting:bool=false,prelude:const u8[:]=default<const u8[:]>(),prelude_lengths:const u32[:]=default<const u32[:]>(),prelude_text:u8[:]=default<u8[:]>(),prelude_module:const squid_reuse_frozen_dependency::Module?=null)->bool,Error {
  // --profile clocks every phase of this compilation until its record.
  var profile=squid_support::none<squid_phase_profile::Profile>();var installation=squid_support::none<squid_phase_profile::Installation>();if profile_requested {profile=squid_support::some(squid_phase_profile::initProfile());installation=squid_support::some(squid_phase_profile::install(profile.value));}
- let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only,exiting && !profile_requested && !meter.observed,prelude);
+ let meter=squid_runtime_memory::start();let started=now();var stats=ProjectStats{filename:filename,stage:stageName(command),..};let accepted,error=projectLoad(writer,command,filename,options,output,policy,started,stats,error_detail,check_only,exiting && !profile_requested && !meter.observed,prelude,prelude_lengths,prelude_text,prelude_module);
  var written=error;if error==squid_error::Error.none {stats.success=accepted;stats.total_us=elapsed(started);if profile.present {stats.phase_profile=profile.value.record();}stats.memory=meter.counts();written=emit(writer,stats);}
  if installation.present {installation.value.restore();}if profile.present {profile.value.deinit();}return accepted&&written==squid_error::Error.none,written;
 }
@@ -85,13 +86,17 @@ fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  }
  return 1;
 }
-fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,exiting:bool,prelude:const u8[:])->bool,Error {
- var image=squid_prelude_image::Image{};
+fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool,exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?)->bool,Error {
+ var seed_path:u8[>..]=[];
+ var seed_symbols:squid_reuse_frozen_dependency::Symbol[>..]=[];
+ var seed_modules:squid_reuse_frozen_dependency::Module[1]=[default<squid_reuse_frozen_dependency::Module>()];
+ var resolution:i64=0;
+ var associated:i64=0;
  var loaded=Project{};
  var reused=false;
  if command==Command.build_project && options.input_mode==squid_reuse_project::InputMode.project &&
     options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()==1000000 {
-  let ready,failure=squid_prelude_image::loadEntry(filename,options,image,loaded,prelude);
+  let ready,failure=squid_prelude_image::loadEntry(filename,options,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],resolution,associated,loaded);
   if failure!=squid_error::Error.none {return false,failure;}
   reused=ready;
  }
@@ -102,14 +107,14 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  }
  loaded.checking=squid_reuse_project::Lowering{io:true,workers:effectiveWorkers(policy,loaded.units.len,loaded.source_bytes)};
  squid_direct_writer::setEmitWorkers(loaded.checking.workers);
- let spent=ModuleDebit{resolution:image.resolution,associated:image.associated,..};
+ let spent=ModuleDebit{resolution:resolution,associated:associated,..};
  // In a small one-shot build, returning these owners to their typed pools
  // creates freelists which the process will never allocate from again.
  let reclaim_at_exit=exiting && reused && loaded.units.len==2 && loaded.source_bytes<=524288;
  if reclaim_at_exit {stats.memory_scope="Process exit reclaims the final project owners. Allocation accounting is inactive.";}
  let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,spent,reclaim_at_exit);
  squid_direct_writer::setEmitWorkers(1);
- let release_start=now();if !reclaim_at_exit {loaded.deinit();image.deinit();}stats.teardown_us+=elapsed(release_start);
+ let release_start=now();if !reclaim_at_exit {loaded.deinit();}stats.teardown_us+=elapsed(release_start);
  return accepted,error;
 }
 fn emitPrepared(writer:squid_io::Writer,output:Text,stats:ProjectStats&,loaded:Project&,prepared:const squid_reuse_partial_dependency::Prepared&,error_detail:u8[>..]&)->bool,Error {
@@ -599,9 +604,10 @@ fn projectChecked(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   return checked.diagnostics.len==0,squid_error::Error.none;
  }
  if checked.diagnostics.len!=0 {return false,squid_error::Error.none;}if command==Command.check_project&&check_only&&!require_index_proofs {return true,squid_error::Error.none;}
- let lower_start=now();var catalog,error=squid_reuse_dependency_payload::init();if error!=squid_error::Error.none {return false,error;}let units,error=catalog.alloc<Core>(loaded.units.len);if error!=squid_error::Error.none {catalog.deinit();return false,error;}
- var unit_owners:InputOwner[>..<]=[];let accepted,error=projectLowered(writer,command,filename,output,lower_start,stats,loaded,checked,checked_live,units,unit_owners,error_detail,reclaim_at_exit);
- let release_start=now();if !reclaim_at_exit {for &owner in unit_owners {owner.release();}catalog.deinit();}stats.teardown_us+=elapsed(release_start);return accepted,error;
+ let lower_start=now();
+ var units:Core[>..]=[];units.resize(loaded.units.len,default<Core>());
+ var unit_owners:InputOwner[>..<]=[];let accepted,error=projectLowered(writer,command,filename,output,lower_start,stats,loaded,checked,checked_live,units[..],unit_owners,error_detail,reclaim_at_exit);
+ let release_start=now();if !reclaim_at_exit {for &owner in unit_owners {owner.release();}}stats.teardown_us+=elapsed(release_start);return accepted,error;
 }
 fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,lower_start:u64,stats:ProjectStats&,loaded:Project&,checked:CheckedProject&,checked_live:bool&,units:Core[:],unit_owners:InputOwner[>..<]&,error_detail:u8[>..]&,reclaim_at_exit:bool)->bool,Error {
  for unit,index in loaded.units.items {let id=(index+1) as u32;

@@ -237,10 +237,28 @@ def cached_object(stage: str, source: Path, build: Path, compiler: list[str],
 
 
 def write_embedded_bytes(header, name: str, data: bytes) -> None:
-    header.write(f"static const unsigned char {name}[] =\n")
+    header.write(f"_Alignas(8) static const unsigned char {name}[] =\n")
     for start in range(0, len(data), 64):
         header.write('"' + ''.join(f'\\{byte:03o}' for byte in data[start:start + 64]) + '"\n')
     header.write(";\n")
+
+
+def write_prelude_call(header, packet: bytes) -> None:
+    # The bootstrap writes its own native table layout. Resolve the slices at
+    # link time so a fresh compiler process only needs pointers into .rodata.
+    if packet[:8] != b"SQPRL2\0\0" or len(packet) < 104:
+        raise ValueError("invalid prepared prelude header")
+    count, = struct.unpack_from("<Q", packet, 40)
+    directory_end = 104 + count * 24
+    if directory_end > len(packet):
+        raise ValueError("invalid prepared prelude directory")
+    header.write("return squid_goose_main_with_prelude(\n")
+    header.write(f"    (gs_slice){{(void *)image, {len(packet)}}}")
+    for offset, length, stride in struct.iter_unpack("<QQQ", packet[104:directory_end]):
+        if not stride or (length and (offset < directory_end or offset % 8)) or offset + length * stride > len(packet):
+            raise ValueError("invalid prepared prelude table")
+        header.write(f",\n    (gs_slice){{(void *)(image + {offset}), {length}}}")
+    header.write(");\n")
 
 
 def link_with_prelude(compiler, flags, program, runtime, native_objects, link_flags,
@@ -260,12 +278,15 @@ def link_with_prelude(compiler, flags, program, runtime, native_objects, link_fl
         prelude.write_bytes(source)
         packet = tmp / "prelude.bin"
         call("prepare prelude", [str(bootstrap), "prepare-prelude", str(prelude), str(packet)], timeout)
+        image = packet.read_bytes()
+        with (tmp / "prelude_call.inc").open("w") as header:
+            write_prelude_call(header, image)
         with (tmp / "prelude_data.h").open("w") as header:
             write_embedded_bytes(header, "source", source)
-            write_embedded_bytes(header, "image", packet.read_bytes())
+            write_embedded_bytes(header, "image", image)
 
         embedded = tmp / "prelude.o"
-        call("embed prelude", compiler + flags + ["-DSQUID_PRELUDE_DATA", "-I", str(tmp),
+        call("embed prelude", compiler + flags + ["-DSQUID_PRELUDE_DATA", "-I", str(tmp), "-I", str(build),
              "-c", str(ROOT / "native/prelude.c"), "-o", str(embedded)], timeout)
         final_objects = [str(obj), str(runtime), *[str(embedded if path.stem.startswith("prelude-")
                          else path) for path in native_objects]]

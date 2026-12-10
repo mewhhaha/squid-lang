@@ -115,27 +115,6 @@ fn jsonStringify(self_: CheckReply, writer: Writer&) -> Error {
     return writer.failure;
 }
 
-fn squidJsonWrite<JsonWriter>(value: CheckBasicDiagnostic, writer: JsonWriter&) -> Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
-    let error = value.jsonStringify(writer);
-    if error != squid_error::Error.none { return squid_json::fail(writer, error); }
-    return writer.failure;
-}
-
-fn squidJsonWrite<JsonWriter>(value: CheckLowerDiagnostic, writer: JsonWriter&) -> Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
-    let error = value.jsonStringify(writer);
-    if error != squid_error::Error.none { return squid_json::fail(writer, error); }
-    return writer.failure;
-}
-
-fn squidJsonWrite<JsonWriter>(value: CheckReply, writer: JsonWriter&) -> Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
-    let error = value.jsonStringify(writer);
-    if error != squid_error::Error.none { return squid_json::fail(writer, error); }
-    return writer.failure;
-}
-
 struct CheckDiagBuffer {
     count: i64 = 0,
     bytes: u8[>..] = [],

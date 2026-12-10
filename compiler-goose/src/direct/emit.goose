@@ -95,6 +95,14 @@ fn kindName(kind: InstanceKind) -> Chars {
         operation => { return "operation"; }, state_get => { return "state_get"; }, state_set => { return "state_set"; },
     }
 }
+struct LambdaMember {
+    unit: u32 = 0,
+    id: u32 = 0,
+    arity: u32 = 0,
+    owner: BindingRef = BindingRef { 0, 0 },
+    kind: u8 = 0,
+    flags: u8 = 0,
+}
 struct InstanceKey { kind: InstanceKind, unit: u32, id: u32, ty: Ty, parent: u32 = 0, evidence_context: u32 = 0 }
 fn sameKey(left: InstanceKey, right: InstanceKey) -> bool {
     return left.kind == right.kind && left.unit == right.unit && left.id == right.id && left.ty == right.ty && left.parent == right.parent && left.evidence_context == right.evidence_context;
@@ -530,13 +538,7 @@ root struct State {
     ls_canonical_closures: U64Map = U64Map {},
     ls_sets: u32[>..] = [],
     ls_field_entries: u32[>..] = [],
-    ls_lam_kind: u8[>..] = [],
-    ls_lam_flags: u8[>..] = [],
-    ls_lam_unit: u32[>..] = [],
-    ls_lam_id: u32[>..] = [],
-    ls_lam_k: u32[>..] = [],
-    ls_lam_owner_unit: u32[>..] = [],
-    ls_lam_owner: u32[>..] = [],
+    ls_lambdas: LambdaMember[>..] = [],
     // Speculative parallel wave emission flags (never serialized).
     parallel_readonly: bool = false,
     parallel_aborted: bool = false,

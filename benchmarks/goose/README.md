@@ -142,3 +142,13 @@ Independent checksum and precision regression tests:
 ```sh
 python3 -m unittest discover -s benchmarks/goose -p test_reference.py
 ```
+
+### Fresh-process compiler latency
+
+On 10 December 2026, the median wall time over seven ports fell from 14.85 ms
+at `8b503eff` to 12.88 ms with the embedded prelude tables and packed
+lambda-set analysis. Goosew took 7.22 ms. Each compiler had 25 measured runs
+per port with warm files, one pinned CPU, a fresh process and a fresh output.
+All seven Squid output digests matched the baseline. The measurements include
+individual samples, phase times, commands and input and binary hashes.
+[Cold compiler measurements](../evidence/measurements/2026-12-10-cold-compiler/prelude.json)

@@ -60,7 +60,6 @@ import driver.cli_diagnostics;
 import driver.cli_project;
 import driver.index_proofs;
 import driver.index_ranges;
-import driver.prelude_image;
 import execution_policy;
 import parse.ast;
 import parse.lexer;
@@ -89,6 +88,7 @@ import reuse.dependency_relink;
 import reuse.dependency_snapshot;
 import reuse.dependency_symbol_slots;
 import reuse.dispatch_explanation;
+import reuse.editor_cache;
 import reuse.editor_completion;
 import reuse.epoch_resolution_cache;
 import reuse.frozen_dependency;
@@ -112,6 +112,7 @@ import reuse.project_check_workers;
 import reuse.project_frames;
 import reuse.project_server;
 import reuse.project_server_build;
+import reuse.project_server_check;
 import reuse.project_server_completion;
 import reuse.project_server_inputs;
 import reuse.project_server_loop;
@@ -966,6 +967,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::InstanceKe
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::InstanceKey,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::Label)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::Label,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::LambdaMember)->bool {return equalFields(left,right);}
+fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::LambdaMember,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParAuxEntry)->bool {return equalFields(left,right);}
 fn squid_direct_emit::squidStructuralHash<StructuralSink>(value:squid_direct_emit::ParAuxEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_emit::ParBatchTask)->bool {return equalFields(left,right);}
@@ -1146,6 +1149,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::Edg
 fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::EdgeNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::FinEntry)->bool {return equalFields(left,right);}
 fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::FinEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::Global)->bool {return equalFields(left,right);}
+fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::Global,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::MemberNode)->bool {return equalFields(left,right);}
 fn squid_direct_lambda_sets::squidStructuralHash<StructuralSink>(value:squid_direct_lambda_sets::MemberNode,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_direct_lambda_sets::TouchedNode)->bool {return equalFields(left,right);}
@@ -1406,8 +1411,6 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_phase_profile::TraceIns
 fn squid_phase_profile::squidStructuralHash<StructuralSink>(value:squid_phase_profile::TraceInstallation,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_phase_profile::TraceState)->bool {return equalFields(left,right);}
 fn squid_phase_profile::squidStructuralHash<StructuralSink>(value:squid_phase_profile::TraceState,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
-fn equal<StructuralLeft>(left:StructuralLeft,right:squid_prelude_image::Image)->bool {return equalFields(left,right);}
-fn squid_prelude_image::squidStructuralHash<StructuralSink>(value:squid_prelude_image::Image,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_project_packet::Lease)->bool {return equalFields(left,right);}
 fn squid_project_packet::squidStructuralHash<StructuralSink>(value:squid_project_packet::Lease,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_project_packet::Link)->bool {return equalFields(left,right);}
@@ -1562,6 +1565,10 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_dispatch_explanat
 fn squid_reuse_dispatch_explanation::squidStructuralHash<StructuralSink>(value:squid_reuse_dispatch_explanation::Origin,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_dispatch_explanation::Step)->bool {return equalFields(left,right);}
 fn squid_reuse_dispatch_explanation::squidStructuralHash<StructuralSink>(value:squid_reuse_dispatch_explanation::Step,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_editor_cache::Cache)->bool {return equalFields(left,right);}
+fn squid_reuse_editor_cache::squidStructuralHash<StructuralSink>(value:squid_reuse_editor_cache::Cache,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_editor_cache::PreparedEntry)->bool {return equalFields(left,right);}
+fn squid_reuse_editor_cache::squidStructuralHash<StructuralSink>(value:squid_reuse_editor_cache::PreparedEntry,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_editor_completion::Diagnostic)->bool {return equalFields(left,right);}
 fn squid_reuse_editor_completion::squidStructuralHash<StructuralSink>(value:squid_reuse_editor_completion::Diagnostic,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_editor_completion::DiagnosticDetails)->bool {return equalFields(left,right);}
@@ -1766,6 +1773,14 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::B
 fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::BuildReply,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::BuildStats)->bool {return equalFields(left,right);}
 fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::BuildStats,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CheckBasicDiagnostic)->bool {return equalFields(left,right);}
+fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::CheckBasicDiagnostic,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CheckDiagBuffer)->bool {return equalFields(left,right);}
+fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::CheckDiagBuffer,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CheckLowerDiagnostic)->bool {return equalFields(left,right);}
+fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::CheckLowerDiagnostic,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CheckReply)->bool {return equalFields(left,right);}
+fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::CheckReply,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CloseReply)->bool {return equalFields(left,right);}
 fn squid_reuse_project_server::squidStructuralHash<StructuralSink>(value:squid_reuse_project_server::CloseReply,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_reuse_project_server::CompletionFailureReply)->bool {return equalFields(left,right);}
