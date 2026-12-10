@@ -2,6 +2,7 @@
 namespace squid_cli;
 import .cli_diagnostics;
 import .cli_project;
+import .prelude_image;
 import .index_proofs;
 import direct.proven;
 import config_state;
@@ -178,6 +179,7 @@ fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[
 }
 fn run(args:const Argument[:])->bool,Error {
  let stdout=squid_io::Writer{1};let stderr=squid_io::Writer{2};if args.len<=1||args[1]=="--help" {return true,squid_io::write_all(stdout,usage);}
+ if args[1]=="prepare-prelude" && args.len==4 {return squid_prelude_image::prepare(args[2],args[3]);}
  if args[1]=="check-exports" {
   var start:i64=2;
   let all=args.len>2 && args[2]=="--all";

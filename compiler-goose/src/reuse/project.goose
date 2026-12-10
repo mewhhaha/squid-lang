@@ -671,7 +671,7 @@ fn walk<P>(self_:Loader<P>&,root:UnitId)->Error {
     return squid_error::Error.none;
 }
 struct LoadContext {
-    previous:const Project?=null,parse_workers:u8=1,retain_parser_trees:bool=true,entrypath:const u8[:],result:squid_support::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:squid_support::Option<const bool[:]>,library:bool=false,provided:bool=false,
+    single_entry_only:bool=false,previous:const Project?=null,parse_workers:u8=1,retain_parser_trees:bool=true,entrypath:const u8[:],result:squid_support::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:squid_support::Option<const bool[:]>,library:bool=false,provided:bool=false,
 }
 fn publishLoaded(context:LoadContext&,project:const Project&,modules:const squid_reuse_frozen_dependency::Module[:]) {
  if context.reuse.present {context.result=squid_support::some<Project>(canonicalLoaded(project,modules,context.reuse.value));}
@@ -1075,8 +1075,8 @@ fn loadCompiled(entrypath:const u8[:],options:Options,dependency:squid_reuse_dep
     var inputs=FileInputs {..};var context=LoadContext {entrypath:entrypath,dependency:dependency.value,mutable:dependency.value,mutable_owner:dependency.owner, ..};
     let error=withLoader(options,inputs,context,loadCompiledMode);if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.value.modules,default<const bool[:]>()),squid_error::Error.none;
 }
-fn loadCompiledReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&)->Project,Error {
-    var context=LoadContext {entrypath:entrypath,dependency:dependency,provided:true, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
+fn loadCompiledReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,single_entry_only:bool=false)->Project,Error {
+    var context=LoadContext {entrypath:entrypath,dependency:dependency,provided:true,single_entry_only:single_entry_only, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
     if error!=squid_error::Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.modules,default<const bool[:]>()),squid_error::Error.none;
 }
 fn loadCompiledReadOnly(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&)->Project,Error {
@@ -1135,6 +1135,7 @@ fn loadCompiledMode<P>(context:LoadContext&,loader:Loader<P>&)->Error {
     if (loader.project.prelude_unit!=0)!=options.prelude_path.present {return squid_error::Error.stale_artifact;}
     loader.prelude_ready=loader.project.prelude_unit!=0;
     let entry,failure=loader.read(context.entrypath,Origin {..});if failure!=squid_error::Error.none {return failure;}if !entry.present {return squid_error::Error.none;}
+    if context.single_entry_only && loader.project.unitImports(entry.value).len!=0 {return squid_error::Error.dependency_set_changed;}
     if entry.value<=dependency.modules.len {return squid_error::Error.dependency_set_changed;}
     loader.project.entry=entry.value;{ let propagated_error = loader.walk(entry.value); if propagated_error != squid_error::Error.none { return propagated_error; } }
     if context.library {return squid_error::Error.none;}

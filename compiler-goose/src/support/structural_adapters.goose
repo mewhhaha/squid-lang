@@ -60,6 +60,7 @@ import driver.cli_diagnostics;
 import driver.cli_project;
 import driver.index_proofs;
 import driver.index_ranges;
+import driver.prelude_image;
 import execution_policy;
 import parse.ast;
 import parse.lexer;
@@ -1405,6 +1406,8 @@ fn equal<StructuralLeft>(left:StructuralLeft,right:squid_phase_profile::TraceIns
 fn squid_phase_profile::squidStructuralHash<StructuralSink>(value:squid_phase_profile::TraceInstallation,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_phase_profile::TraceState)->bool {return equalFields(left,right);}
 fn squid_phase_profile::squidStructuralHash<StructuralSink>(value:squid_phase_profile::TraceState,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
+fn equal<StructuralLeft>(left:StructuralLeft,right:squid_prelude_image::Image)->bool {return equalFields(left,right);}
+fn squid_prelude_image::squidStructuralHash<StructuralSink>(value:squid_prelude_image::Image,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_project_packet::Lease)->bool {return equalFields(left,right);}
 fn squid_project_packet::squidStructuralHash<StructuralSink>(value:squid_project_packet::Lease,sink:StructuralSink&) {squid_structural::hashFields(sink,value);}
 fn equal<StructuralLeft>(left:StructuralLeft,right:squid_project_packet::Link)->bool {return equalFields(left,right);}

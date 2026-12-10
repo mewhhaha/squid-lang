@@ -65,6 +65,7 @@ import driver.cli_diagnostics;
 import driver.cli_project;
 import driver.index_proofs;
 import driver.index_ranges;
+import driver.prelude_image;
 import execution_policy;
 import parse.ast;
 import parse.lexer;
@@ -770,6 +771,7 @@ fn squid_phase_profile::squidJsonWrite<JsonWriter>(value:squid_phase_profile::Sp
 fn squid_phase_profile::squidJsonWrite<JsonWriter>(value:squid_phase_profile::Trace,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
 fn squid_phase_profile::squidJsonWrite<JsonWriter>(value:squid_phase_profile::TraceInstallation,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
 fn squid_phase_profile::squidJsonWrite<JsonWriter>(value:squid_phase_profile::TraceState,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
+fn squid_prelude_image::squidJsonWrite<JsonWriter>(value:squid_prelude_image::Image,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
 fn squid_project_packet::squidJsonWrite<JsonWriter>(value:squid_project_packet::Lease,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
 fn squid_project_packet::squidJsonWrite<JsonWriter>(value:squid_project_packet::Link,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
 fn squid_project_packet::squidJsonWrite<JsonWriter>(value:squid_project_packet::Owner,writer:JsonWriter&)->squid_error::Error {if writer.failure!=squid_error::Error.none {return writer.failure;}let error=squid_json::jsonStringify(value,writer);if error!=squid_error::Error.none {return squid_json::fail(writer,error);}return writer.failure;}
@@ -1301,6 +1303,8 @@ fn squid_parse_syntax_diagnostics::squidJsonWrite<T>(value:T?,writer:squid_json:
 fn squid_parse_token::squidJsonWrite<T>(value:T?,writer:squid_json::Writer&)->squid_error::Error {if value==null {return squid_json::nullValue(writer);}return squid_json::write(writer,value);}
 
 fn squid_phase_profile::squidJsonWrite<T>(value:T?,writer:squid_json::Writer&)->squid_error::Error {if value==null {return squid_json::nullValue(writer);}return squid_json::write(writer,value);}
+
+fn squid_prelude_image::squidJsonWrite<T>(value:T?,writer:squid_json::Writer&)->squid_error::Error {if value==null {return squid_json::nullValue(writer);}return squid_json::write(writer,value);}
 
 fn squid_project_packet::squidJsonWrite<T>(value:T?,writer:squid_json::Writer&)->squid_error::Error {if value==null {return squid_json::nullValue(writer);}return squid_json::write(writer,value);}
 

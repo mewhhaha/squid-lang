@@ -1,7 +1,7 @@
 // Public constructors publish only complete ownership.
 namespace squid_reuse_project_check;
 import .project_check;
-fn checkProject<E>(executor:E&,source:Project)->CheckedProject,Error {return checkProjectMode(executor,source,Editor.none,false,default<ModuleDebit[:]>());}
+fn checkProject<E>(executor:E&,source:Project,spent:ModuleDebit=ModuleDebit{})->CheckedProject,Error {return checkProjectMode(executor,source,Editor.none,false,default<ModuleDebit[:]>(),spent);}
 // One request-local checker graph, with a shared work budget across modules.
 fn checkProjectForEditor<E>(executor:E&,source:Project,query:EditorQuery)->CheckedProject,Error {return checkProjectMode(executor,source,Editor.query{query},false,default<ModuleDebit[:]>());}
 // checkProject for callers that publish only the first diagnostic. Checking
@@ -15,8 +15,9 @@ fn checkProjectToFirstDiagnosticTracked(source:Project,debits:ModuleDebit[:])->C
  return checkProjectMode(executor,source,Editor.none,true,debits);
 }
 fn finishProject(engine:Engine&)->CheckedProject {engine.result.diagnostics=copyDiagnostics(engine.diagnostics);engine.diagnostics.items=engine.diagnostics.storage[..0];let result=canonicalOwnedResult(engine.result);engine.result=CheckedProject{..};return result;}
-fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:])->CheckedProject,Error {
+fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:],spent:ModuleDebit=ModuleDebit{})->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
+ engine.resolution_remaining-=spent.resolution;engine.associated_remaining-=spent.associated;
  let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=squid_error::Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,squid_error::Error.none;
 }
 fn checkProjectInto<E>(self_:Engine&,executor:E&,first_diagnostic:bool,debits:ModuleDebit[:])->Error {

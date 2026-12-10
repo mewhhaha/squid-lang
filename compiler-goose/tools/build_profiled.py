@@ -56,7 +56,11 @@ def main():
     # in a private tree so regular builds can run at the same time.
     (COMPILER / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=COMPILER / "build", prefix="pgo-") as work:
-        work = Path(work)
+        tree = Path(work)
+        (tree / "std").mkdir()
+        shutil.copy2(ROOT / "std/prelude.sq", tree / "std")
+        work = tree / "compiler-goose"
+        work.mkdir()
         shutil.copytree(COMPILER / "src", work / "src")
         shutil.copytree(COMPILER / "native", work / "native")
         shutil.copy2(COMPILER / "build.py", work)

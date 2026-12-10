@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 IDENTITY = ROOT / "src/source_identity.goose"
@@ -60,6 +61,9 @@ def fingerprint(args: argparse.Namespace, goose: Path | None,
     entries = [{"path": path.relative_to(ROOT).as_posix(),
                 "bytes": path.stat().st_size, "sha256": digest_file(path)}
                for path in source_inputs()]
+    prelude = ROOT.parent / "std/prelude.sq"
+    entries.append({"path": "../std/prelude.sq", "bytes": prelude.stat().st_size,
+                    "sha256": digest_file(prelude)})
     resources = []
     for ordinal, resource in enumerate(args.resource_root):
         resource = Path(resource).resolve(strict=True)
@@ -232,6 +236,42 @@ def cached_object(stage: str, source: Path, build: Path, compiler: list[str],
     return output
 
 
+def write_embedded_bytes(header, name: str, data: bytes) -> None:
+    header.write(f"static const unsigned char {name}[] =\n")
+    for start in range(0, len(data), 64):
+        header.write('"' + ''.join(f'\\{byte:03o}' for byte in data[start:start + 64]) + '"\n')
+    header.write(";\n")
+
+
+def link_with_prelude(compiler, flags, program, runtime, native_objects, link_flags,
+                      output, build, timeout):
+    with tempfile.TemporaryDirectory(dir=build, prefix="prelude-") as directory:
+        tmp = Path(directory)
+        obj = tmp / "program.o"
+        call("compile program", compiler + flags + ["-c", str(program), "-o", str(obj)], timeout)
+        bootstrap = tmp / output.name
+        objects = [str(obj), str(runtime), *map(str, native_objects)]
+        call("link bootstrap", compiler + flags + objects + link_flags + ["-o", str(bootstrap)], timeout)
+
+        # The source guard and the image must describe the very same bytes
+        # even if the checkout changes during the build.
+        source = (ROOT.parent / "std/prelude.sq").read_bytes()
+        prelude = tmp / "prelude.sq"
+        prelude.write_bytes(source)
+        packet = tmp / "prelude.bin"
+        call("prepare prelude", [str(bootstrap), "prepare-prelude", str(prelude), str(packet)], timeout)
+        with (tmp / "prelude_data.h").open("w") as header:
+            write_embedded_bytes(header, "source", source)
+            write_embedded_bytes(header, "image", packet.read_bytes())
+
+        embedded = tmp / "prelude.o"
+        call("embed prelude", compiler + flags + ["-DSQUID_PRELUDE_DATA", "-I", str(tmp),
+             "-c", str(ROOT / "native/prelude.c"), "-o", str(embedded)], timeout)
+        final_objects = [str(obj), str(runtime), *[str(embedded if path.stem.startswith("prelude-")
+                         else path) for path in native_objects]]
+        call("link program", compiler + flags + final_objects + link_flags + ["-o", str(output)], timeout)
+
+
 def main() -> None:
     global BUILD_DEADLINE
     parser = argparse.ArgumentParser(description=__doc__)
@@ -337,10 +377,8 @@ def main() -> None:
     suffix = ".exe" if sys.platform == "win32" else ""
     pending_output = args.output.with_name(f"{args.output.stem}.{os.getpid()}.tmp{suffix}")
     try:
-        call("compile and link program", compiler + args.cflag + [str(program),
-             *[str(path) for path in native_objects],
-             str(runtime_object), *link_flags, "-o", str(pending_output)],
-             args.stage_timeout)
+        link_with_prelude(compiler, args.cflag, program, runtime_object, native_objects,
+                          link_flags, pending_output, build, args.stage_timeout)
         pending_output.replace(args.output)
     finally:
         pending_output.unlink(missing_ok=True)

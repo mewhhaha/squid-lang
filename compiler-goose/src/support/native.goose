@@ -92,3 +92,7 @@ extern fn last_errno()->i32="squid_last_errno";
 // Other fields read that snapshot; absent native observation returns zero.
 extern fn runtime_observation(field:u32)->u64="squid_runtime_observation";
 extern fn runtime_memory_mark()="squid_runtime_memory_mark";
+
+extern fn standard_prelude(data: const u8&, length: u64) -> bool = "squid_standard_prelude";
+extern fn prelude_image_size() -> i64 = "squid_prelude_image_size";
+extern fn prelude_image_copy(out: u8&) = "squid_prelude_image_copy";

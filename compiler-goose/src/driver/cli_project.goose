@@ -17,6 +17,8 @@ import direct.writer;
 import parse.ast;
 import parse.symbols;
 import reuse.project;
+import .prelude_image;
+import inference_limits;
 import reuse.partial_dependency;
 import reuse.principal_interface;
 import reuse.type_display;
@@ -32,6 +34,7 @@ import support.json;
 type Core=squid_check_core::Module;
 type InputOwner=squid_reuse_dependency_payload::Owner;
 type Project=squid_reuse_project::Project;
+type ModuleDebit=squid_reuse_project_check::ModuleDebit;
 type CheckedProject=squid_reuse_project_check::CheckedProject;
 struct ProjectStats {
  kind:const u8[:]="compilation",
@@ -83,12 +86,27 @@ fn effectiveWorkers(policy:Policy,units:i64,source_bytes:i64)->u8 {
  return 1;
 }
 fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],options:Options,output:Text,policy:Policy,started:u64,stats:ProjectStats&,error_detail:u8[>..]&,check_only:bool)->bool,Error {
- var loaded,error=squid_reuse_project::loadParallel(filename,options,policy.frontend_workers);if error!=squid_error::Error.none {formatIoError(error_detail,"load",filename,error);return false,error;}
+ var image=squid_prelude_image::Image{};
+ var loaded=Project{};
+ var reused=false;
+ if command==Command.build_project && options.input_mode==squid_reuse_project::InputMode.project &&
+    options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()==1000000 {
+  let ready,failure=squid_prelude_image::loadEntry(filename,options,image,loaded);
+  if failure!=squid_error::Error.none {return false,failure;}
+  reused=ready;
+ }
+ if !reused {
+  let ordinary,error=squid_reuse_project::loadParallel(filename,options,policy.frontend_workers);
+  if error!=squid_error::Error.none {formatIoError(error_detail,"load",filename,error);return false,error;}
+  loaded=ordinary;
+ }
  loaded.checking=squid_reuse_project::Lowering{io:true,workers:effectiveWorkers(policy,loaded.units.len,loaded.source_bytes)};
  squid_direct_writer::setEmitWorkers(loaded.checking.workers);
- let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only);
+ let spent=ModuleDebit{resolution:image.resolution,associated:image.associated,..};
+ let accepted,error=projectLoaded(writer,command,filename,output,policy,started,stats,loaded,error_detail,check_only,spent);
  squid_direct_writer::setEmitWorkers(1);
- let release_start=now();loaded.deinit();stats.teardown_us+=elapsed(release_start);return accepted,error;
+ let release_start=now();loaded.deinit();image.deinit();stats.teardown_us+=elapsed(release_start);
+ return accepted,error;
 }
 fn emitPrepared(writer:squid_io::Writer,output:Text,stats:ProjectStats&,loaded:Project&,prepared:const squid_reuse_partial_dependency::Prepared&,error_detail:u8[>..]&)->bool,Error {
  let emit_start=now();
@@ -174,7 +192,7 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
   },
  }
 }
-fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool)->bool,Error {
+fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool,spent:ModuleDebit)->bool,Error {
  stats.source_bytes=loaded.source_bytes;stats.files=loaded.units.len;stats.symbol_bytes=loaded.symbols.bytes.len;for unit in loaded.units.items {if unit.tree.nodes.len!=0 {stats.syntax_nodes+=unit.tree.nodes.len-1;}}
  for item in loaded.diagnostics.items {let path=if item.unit!=0 {loaded.filename(item.unit)}else {filename};var error=squid_error::Error.none;if item.publication.present {let unit .= loaded.unit(item.unit);if item.parse_code.present {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,unit.tree.diagnostics.items);}else {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,item.lexical_details);}}else {error=diagnostic(writer,path,"parse-project",item.codeName(),item.span.start,item.span.end,item.message());}if error!=squid_error::Error.none {return false,error;}}
  stats.load_us=elapsed(started);if loaded.diagnostics.len!=0 {return false,squid_error::Error.none;}if command==Command.parse_project {return true,squid_error::Error.none;}
@@ -182,7 +200,7 @@ fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
   let accepted,handled,perr=projectPersistent(writer,command,filename,output,stats,loaded,error_detail);
   if handled {return accepted,perr;}
  }
- let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded);if error!=squid_error::Error.none {return false,error;}var checked_live=true;
+ let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded,spent);if error!=squid_error::Error.none {return false,error;}var checked_live=true;
  let accepted,error=projectChecked(writer,command,filename,output,policy,check_start,stats,loaded,checked,checked_live,error_detail,check_only);if checked_live {let release_start=now();checked.deinit();stats.teardown_us+=elapsed(release_start);}return accepted,error;
 }
 struct DocDisplay {
@@ -582,7 +600,10 @@ fn projectChecked(writer:squid_io::Writer,command:Command,filename:const u8[:],o
  let release_start=now();for &owner in unit_owners {owner.release();}catalog.deinit();stats.teardown_us+=elapsed(release_start);return accepted,error;
 }
 fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,lower_start:u64,stats:ProjectStats&,loaded:Project&,checked:CheckedProject&,checked_live:bool&,units:Core[:],unit_owners:InputOwner[>..<]&,error_detail:u8[>..]&)->bool,Error {
- for unit,index in loaded.units.items {let id=(index+1) as u32;let lowering=squid_phase_profile::enter(squid_phase_profile::Phase.lower);let owned,error=squid_check_core_builder::lowerWithOrigins(unit.tree,loaded.symbols,checked.module(id).checked,squid_reuse_project_check::moduleOrigins(loaded));lowering.exit();if error!=squid_error::Error.none {return false,error;}
+ for unit,index in loaded.units.items {let id=(index+1) as u32;
+  let cached .= loaded.compiledModule(id);
+  if cached {units[index]=cached.core;stats.core_nodes+=cached.core.nodes.len-1;continue;}
+  let lowering=squid_phase_profile::enter(squid_phase_profile::Phase.lower);let owned,error=squid_check_core_builder::lowerWithOrigins(unit.tree,loaded.symbols,checked.module(id).checked,squid_reuse_project_check::moduleOrigins(loaded));lowering.exit();if error!=squid_error::Error.none {return false,error;}
   var lowered=owned;lowered.value.unit=id;units[index]=lowered.value;unit_owners.push(lowered.owner);stats.core_nodes+=units[index].nodes.len-1;stats.body_lowerings+=units[index].body_lowerings;
   if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index]);stats.lower_us=elapsed(lower_start);return false,error;}
   stats.lower_us=elapsed(lower_start);}
