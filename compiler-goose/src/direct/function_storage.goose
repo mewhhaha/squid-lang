@@ -4443,7 +4443,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
         if cinfo.parameter.binding == 0 { return neverVal(), false, squid_direct_types::Error.none; }
         refine(g, f, cinfo.parameter.ty, squid_direct_types::u32_);
         var no_alloc_budget: i64 = 256;
-        if !bodyNoAlloc(g, f, m, cinfo.body, no_alloc_budget) {
+        if !bodyNoAlloc(g, f.env, m, cinfo.body, no_alloc_budget) {
             return neverVal(), false, squid_direct_types::Error.none;
         }
         param_binding = cinfo.parameter.binding;

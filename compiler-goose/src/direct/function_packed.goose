@@ -3284,7 +3284,7 @@ recursive fn emitPackedLoopCore(
         }
         if release {
             var no_alloc_budget: i64 = 512;
-            if bodyNoAlloc(g, f, m, info.body, no_alloc_budget) { release = false; }
+            if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) { release = false; }
         }
         guards = Words { g.s.words.len as u32, (s_state.scratch.len - scratch_mark) as u32 };
         for at in scratch_mark..s_state.scratch.len { let slot = s_state.scratch[at]; g.s.words.push(slot); }

@@ -5168,7 +5168,7 @@ recursive fn emitSeqLoopCore(
             if !safe { release = false; }
         }
         var no_alloc_budget: i64 = 512;
-        if bodyNoAlloc(g, f, m, info.body, no_alloc_budget) {
+        if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) {
             body_no_alloc = true;
             release = false;
         }
@@ -5177,7 +5177,7 @@ recursive fn emitSeqLoopCore(
         s_state.scratch.resize(scratch_mark);
     }
     var spec_budget: i64 = 96;
-    let can_spec = !release && body_no_alloc && bodyNoAlloc(g, f, m, info.body, spec_budget);
+    let can_spec = !release && body_no_alloc && bodyNoAlloc(g, f.env, m, info.body, spec_budget);
     var seq_red = ForInRedPlan {};
     if can_spec && !g.runtime_().has_fork {
         seq_red = analyzeForInRedPlan(g, f, id, info, iteration, slots, elem_ty);

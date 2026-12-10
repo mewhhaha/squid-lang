@@ -1446,7 +1446,7 @@ fn scratchScalarType(m: const Module&, ty: u32) -> bool {
     return tag == squid_check_types::Tag.unsigned32 || tag == squid_check_types::Tag.floating32 || tag == squid_check_types::Tag.boolean;
 }
 
-fn isCheckUnboxedSeq(g: Generator&, f: const Fn&, m: const Module&, tid: TId) -> bool {
+fn isCheckUnboxedSeq(g: Generator&, env: Env, m: const Module&, tid: TId) -> bool {
     var cur = tid;
     for _ in 0..4 {
         let n = m.types.node(cur);
@@ -1455,7 +1455,7 @@ fn isCheckUnboxedSeq(g: Generator&, f: const Fn&, m: const Module&, tid: TId) ->
         if !kind.present { return false; }
         if kind.value == squid_check_storage_types::seq {
             let args = m.types.nominalArguments(n);
-            return args.len == 1 && coreTypeUnboxed(g, f, m, args[0]);
+            return args.len == 1 && coreTypeUnboxed(g, env, m, args[0]);
         }
         if kind.value == squid_check_storage_types::shared {
             let args = m.types.nominalArguments(n);
@@ -11745,9 +11745,9 @@ recursive fn tryUnrollConstArrayLoop(g: Generator&, f: Fn&, id: u32, info: squid
 
 // Conservative pre-check: true only when `ty_id` lowers to an unboxed type
 // (never allocates scope memory on construct/load/carry).
-fn coreTypeUnboxed(g: Generator&, f: const Fn&, m: const Module&, tid: TId) -> bool {
+fn coreTypeUnboxed(g: Generator&, env: Env, m: const Module&, tid: TId) -> bool {
     if tid == 0 { return false; }
-    let ty, err = g.types.lower(m, tid, f.env);
+    let ty, err = g.types.lower(m, tid, env);
     if err != squid_direct_types::Error.none { return false; }
     let boxed, berr = g.types.boxed(ty);
     if berr != squid_direct_types::Error.none || boxed { return false; }
@@ -11757,7 +11757,7 @@ fn coreTypeUnboxed(g: Generator&, f: const Fn&, m: const Module&, tid: TId) -> b
 // Conservative pre-check: true only when evaluating `id` cannot allocate any
 // scope memory or owners (allows skipping per-iteration release marks and
 // `escape_min_slot` churn on non-allocating loops).
-recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&, call_depth: i64 = 0) -> bool {
+recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, left: i64&, call_depth: i64 = 0) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
@@ -11775,34 +11775,34 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
         },
         suite, block_ => {
             for child in m.children(id) {
-                if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
             }
             return true;
         },
-        bind => { return bodyNoAlloc(g, f, m, n.b, left, call_depth); },
-        return_ => { return bodyNoAlloc(g, f, m, n.a, left, call_depth); },
+        bind => { return bodyNoAlloc(g, env, m, n.b, left, call_depth); },
+        return_ => { return bodyNoAlloc(g, env, m, n.a, left, call_depth); },
         break_ => {
             for child in m.children(id) {
-                if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
             }
             return true;
         },
         if_value, if_stmt => {
-            return bodyNoAlloc(g, f, m, n.a, left, call_depth) &&
-                bodyNoAlloc(g, f, m, n.b, left, call_depth) &&
-                bodyNoAlloc(g, f, m, n.c, left, call_depth);
+            return bodyNoAlloc(g, env, m, n.a, left, call_depth) &&
+                bodyNoAlloc(g, env, m, n.b, left, call_depth) &&
+                bodyNoAlloc(g, env, m, n.c, left, call_depth);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !bodyNoAlloc(g, f, m, inp, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, inp, left, call_depth) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !bodyNoAlloc(g, f, m, arm.guard_, left, call_depth) || !bodyNoAlloc(g, f, m, arm.body, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, arm.guard_, left, call_depth) || !bodyNoAlloc(g, env, m, arm.body, left, call_depth) { return false; }
             }
             return true;
         },
         pattern_bind => {
-            return bodyNoAlloc(g, f, m, n.b, left, call_depth) && bodyNoAlloc(g, f, m, n.c, left, call_depth);
+            return bodyNoAlloc(g, env, m, n.b, left, call_depth) && bodyNoAlloc(g, env, m, n.c, left, call_depth);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
@@ -11810,7 +11810,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                 // Element loads of a copiedBox array allocate a fresh block.
                 let src_ty_id = m.typeOf(linfo.first);
                 if src_ty_id == 0 { return false; }
-                let src_ty, serr = g.types.lower(m, src_ty_id, f.env);
+                let src_ty, serr = g.types.lower(m, src_ty_id, env);
                 if serr != squid_direct_types::Error.none { return false; }
                 match tagOf(g, src_ty) {
                     array, view => {
@@ -11822,19 +11822,19 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             }
             for carry in m.loopCarries(id) {
                 let cty = m.binding(carry.incoming).ty;
-                if !coreTypeUnboxed(g, f, m, cty) { return false; }
+                if !coreTypeUnboxed(g, env, m, cty) { return false; }
             }
-            return bodyNoAlloc(g, f, m, linfo.first, left, call_depth) &&
-                bodyNoAlloc(g, f, m, linfo.end, left, call_depth) &&
-                bodyNoAlloc(g, f, m, linfo.body, left, call_depth);
+            return bodyNoAlloc(g, env, m, linfo.first, left, call_depth) &&
+                bodyNoAlloc(g, env, m, linfo.end, left, call_depth) &&
+                bodyNoAlloc(g, env, m, linfo.body, left, call_depth);
         },
         construct => {
-            return coreTypeUnboxed(g, f, m, m.typeOf(id)) && bodyNoAlloc(g, f, m, n.b, left, call_depth);
+            return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
         },
         product, record => {
-            if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
             for child in m.children(id) {
-                if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
             }
             return true;
         },
@@ -11843,23 +11843,23 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             let sels = m.updateSelectors(id);
             if sels.len == 0 { return false; }
             if sels[0].kind != squid_check_core::UpdateKind.index {
-                if !coreTypeUnboxed(g, f, m, m.typeOf(change.root)) { return false; }
+                if !coreTypeUnboxed(g, env, m, m.typeOf(change.root)) { return false; }
             }
-            if !coreTypeUnboxed(g, f, m, m.typeOf(change.value)) { return false; }
-            if !bodyNoAlloc(g, f, m, change.root, left, call_depth) || !bodyNoAlloc(g, f, m, change.value, left, call_depth) { return false; }
+            if !coreTypeUnboxed(g, env, m, m.typeOf(change.value)) { return false; }
+            if !bodyNoAlloc(g, env, m, change.root, left, call_depth) || !bodyNoAlloc(g, env, m, change.value, left, call_depth) { return false; }
             for sel in sels {
-                if sel.kind == squid_check_core::UpdateKind.index && !bodyNoAlloc(g, f, m, sel.index, left, call_depth) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !bodyNoAlloc(g, env, m, sel.index, left, call_depth) { return false; }
             }
             return true;
         },
         project => {
-            if isPureScalarProject(g, m, id) { return bodyNoAlloc(g, f, m, n.a, left, call_depth); }
+            if isPureScalarProject(g, m, id) { return bodyNoAlloc(g, env, m, n.a, left, call_depth); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return coreTypeUnboxed(g, f, m, m.typeOf(id)) && bodyNoAlloc(g, f, m, n.a, left, call_depth); }
+            if variants.len != 0 { return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.a, left, call_depth); }
             let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
             if receiver_ty == squid_check_types::Tag.record || receiver_ty == squid_check_types::Tag.product {
-                return coreTypeUnboxed(g, f, m, m.typeOf(id)) && bodyNoAlloc(g, f, m, n.a, left, call_depth);
+                return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.a, left, call_depth);
             }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
@@ -11870,7 +11870,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
         },
         scalar, associated, logical => {
             if n.tag == squid_check_core::Tag.associated && n.op == squid_check_core::Op.none {
-                let receiver, error = g.types.lower(m, m.typeOf(n.a), f.env);
+                let receiver, error = g.types.lower(m, m.typeOf(n.a), env);
                 if error != squid_direct_types::Error.none { g.dropFailure(); return false; }
                 let identity, identified = g.receiverIdentity(receiver);
                 if !identified { return false; }
@@ -11880,7 +11880,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                 let count = if n.b == 0 { 1 } else { 2 };
                 if !scratchScalarCallee(g, m, squid_check_core::Call { target: target, arguments: operands[..count], .. }) { return false; }
             }
-            return bodyNoAlloc(g, f, m, n.a, left, call_depth) && bodyNoAlloc(g, f, m, n.b, left, call_depth);
+            return bodyNoAlloc(g, env, m, n.a, left, call_depth) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
         },
         call => {
             let call = m.call(id);
@@ -11892,8 +11892,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                     let tbody .= tm.body(target.binding);
                     if tbody && tbody.is_function && !tbody.exported && tm.bodyParameters(tbody).len == call.arguments.len {
                         if tbody.scheme.variables.len == 0 {
-                            let cf = Fn { unit: target.unit, .. };
-                            callee_ok = bodyNoAlloc(g, cf, tm, tbody.root, left, call_depth + 1);
+                            callee_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
                         } else {
                             let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
                             if inner != 0 && tm.node(inner).tag == squid_check_core::Tag.array_op {
@@ -11903,22 +11902,21 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
                                     },
                                     _ => {},
                                 }
-                            } else if call.arguments.len > 0 && isCheckUnboxedSeq(g, f, m, m.typeOf(call.arguments[0])) &&
+                            } else if call.arguments.len > 0 && isCheckUnboxedSeq(g, env, m, m.typeOf(call.arguments[0])) &&
                                 isGenericSeqNoAllocWrapper(tm, tbody.root) {
                                 callee_ok = true;
                             }
                             // Instantiate a borrowed call returning a scalar
                             // before checking its locals and loop carries.
                             if !callee_ok && call.own == 0 {
-                                let callee, error = g.types.lower(m, call.callee_type, f.env);
-                                let result, result_error = g.types.lower(m, m.typeOf(id), f.env);
+                                let callee, error = g.types.lower(m, call.callee_type, env);
+                                let result, result_error = g.types.lower(m, m.typeOf(id), env);
                                 if error == squid_direct_types::Error.none && result_error == squid_direct_types::Error.none && isScalarTag(tagOf(g, result)) {
-                                    var env = Env {};
-                                    g.types.match_(tm, tm.binding(tbody.binding).ty, callee, env);
-                                    let solved = g.solveObligationsPublic(tm, tbody.scheme.obligations, env);
+                                    var callee_env = Env {};
+                                    g.types.match_(tm, tm.binding(tbody.binding).ty, callee, callee_env);
+                                    let solved = g.solveObligationsPublic(tm, tbody.scheme.obligations, callee_env);
                                     if solved == squid_direct_types::Error.none {
-                                        let cf = Fn { unit: target.unit, env: env, .. };
-                                        callee_ok = bodyNoAlloc(g, cf, tm, tbody.root, left, call_depth + 1);
+                                        callee_ok = bodyNoAlloc(g, callee_env, tm, tbody.root, left, call_depth + 1);
                                     } else {
                                         g.dropFailure();
                                     }
@@ -11932,7 +11930,7 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             }
             if !callee_ok { return false; }
             for arg in call.arguments {
-                if !bodyNoAlloc(g, f, m, arg, left, call_depth) { return false; }
+                if !bodyNoAlloc(g, env, m, arg, left, call_depth) { return false; }
             }
             return true;
         },
@@ -11941,13 +11939,13 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             let fn_node = m.node(n.a);
             if fn_node.tag == squid_check_core::Tag.project {
                 let sp = m.fieldSpelling(m.projection(fn_node.b).field);
-                if sp.present && sp.value == "at" && coreTypeUnboxed(g, f, m, m.typeOf(id)) {
-                    let rty, rerr = g.types.lower(m, m.typeOf(fn_node.a), f.env);
+                if sp.present && sp.value == "at" && coreTypeUnboxed(g, env, m, m.typeOf(id)) {
+                    let rty, rerr = g.types.lower(m, m.typeOf(fn_node.a), env);
                     if rerr != squid_direct_types::Error.none { g.dropFailure(); return false; }
                     let rtag = tagOf(g, rty);
                     if rtag == squid_direct_types::Tag.array || rtag == squid_direct_types::Tag.view || rtag == squid_direct_types::Tag.packed {
-                        return bodyNoAlloc(g, f, m, fn_node.a, left, call_depth) &&
-                            bodyNoAlloc(g, f, m, n.b, left, call_depth);
+                        return bodyNoAlloc(g, env, m, fn_node.a, left, call_depth) &&
+                            bodyNoAlloc(g, env, m, n.b, left, call_depth);
                     }
                 }
             }
@@ -11957,20 +11955,20 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             match m.arrayOperation(id) {
                 length => {
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
                 get => {
-                    if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+                    if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
                 simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
@@ -11983,22 +11981,22 @@ recursive fn bodyNoAlloc(g: Generator&, f: const Fn&, m: const Module&, id: u32,
             match op_kind {
                 length, index, index_value => {
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
                 read => {
-                    if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+                    if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
                 push, pop, push_front, pop_front, insert, remove => {
                     let ch = m.children(id);
-                    if ch.len == 0 || !isCheckUnboxedSeq(g, f, m, m.typeOf(ch[0])) { return false; }
+                    if ch.len == 0 || !isCheckUnboxedSeq(g, env, m, m.typeOf(ch[0])) { return false; }
                     for child in ch {
-                        if !bodyNoAlloc(g, f, m, child, left, call_depth) { return false; }
+                        if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
@@ -19228,7 +19226,7 @@ recursive fn emitLoopCore(
         if info.pattern == 0 || m.pattern(info.pattern).tag == squid_check_core::PatternTag.bind {
             let first, _ = firstLoopDivision(g, f, m, info.body, input_locals, prefix_budget);
             var allocation_budget: i64 = 256;
-            if first != 0 && bodyNoAlloc(g, f, m, info.body, allocation_budget) {
+            if first != 0 && bodyNoAlloc(g, f.env, m, info.body, allocation_budget) {
                 mandatory = invariantDivisor(g, f, m, first, input_locals);
             }
         }
@@ -19443,7 +19441,7 @@ recursive fn emitLoopCore(
             release = false;
         } else {
             var no_alloc_budget: i64 = 2048;
-            if bodyNoAlloc(g, f, m, info.body, no_alloc_budget) {
+            if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) {
                 release = false;
             }
         }

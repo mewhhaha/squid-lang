@@ -662,7 +662,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
                         }
                         return false;
                     }
-                    return coreTypeUnboxed(g, f, m, m.typeOf(id));
+                    return coreTypeUnboxed(g, f.env, m, m.typeOf(id));
                 }
             }
             if isCoreScalar(m, id) {
@@ -690,7 +690,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
             let variants = m.projectionVariants(n.b);
             let recv_tag = m.types.node(m.typeOf(n.a)).tag;
             if variants.len != 0 || recv_tag == squid_check_types::Tag.record || recv_tag == squid_check_types::Tag.product {
-                return coreTypeUnboxed(g, f, m, m.typeOf(id)) &&
+                return coreTypeUnboxed(g, f.env, m, m.typeOf(id)) &&
                     scanScalarRecursion(g, f, m, n.a, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1);
             }
             let sp = m.fieldSpelling(m.projection(n.b).field);
@@ -702,7 +702,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
         array_op => {
             let aop = m.arrayOperation(id);
             if aop != squid_backend_collection_ops::Op.get && aop != squid_backend_collection_ops::Op.length { return false; }
-            if aop == squid_backend_collection_ops::Op.get && !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            if aop == squid_backend_collection_ops::Op.get && !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
             for ch in m.children(id) {
                 if !scanScalarRecursion(g, f, m, ch, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) { return false; }
             }
@@ -711,7 +711,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
         storage => {
             let op_k, ok = squid_check_storage_ops::opFromCode(n.c);
             if ok != squid_error::Error.none || (op_k != squid_check_storage_ops::Op.read && op_k != squid_check_storage_ops::Op.length) { return false; }
-            if op_k == squid_check_storage_ops::Op.read && !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            if op_k == squid_check_storage_ops::Op.read && !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
             for ch in m.children(id) {
                 if !scanScalarRecursion(g, f, m, ch, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) { return false; }
             }
@@ -719,7 +719,7 @@ recursive fn scanScalarRecursion(g: Generator&, f: const Fn&, m: const Module&, 
         },
         apply => {
             let arr_n, idx_n, _, ok_read = resolveLazyVariantArrayRead(g, f, m, id);
-            if !ok_read || !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            if !ok_read || !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
             return scanScalarRecursion(g, f, m, arr_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1) &&
                 scanScalarRecursion(g, f, m, idx_n, target, param_count, arr_mask, param_bindings, ret_block, res_ty, opcode, budget, depth + 1);
         },
@@ -1194,17 +1194,17 @@ recursive fn bodyNoScopeAlloc(
                 }
             }
             for carry in m.loopCarries(id) {
-                if !coreTypeUnboxed(g, f, m, m.binding(carry.incoming).ty) { return false; }
+                if !coreTypeUnboxed(g, f.env, m, m.binding(carry.incoming).ty) { return false; }
             }
             return bodyNoScopeAlloc(g, f, m, linfo.first, visited, visited_len, left, body_root) &&
                 bodyNoScopeAlloc(g, f, m, linfo.end, visited, visited_len, left, body_root) &&
                 bodyNoScopeAlloc(g, f, m, linfo.body, visited, visited_len, left, body_root);
         },
         construct => {
-            return coreTypeUnboxed(g, f, m, m.typeOf(id)) && bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
+            return coreTypeUnboxed(g, f.env, m, m.typeOf(id)) && bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
         },
         product, record => {
-            if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+            if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
             for child in m.children(id) {
                 if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
             }
@@ -1214,7 +1214,7 @@ recursive fn bodyNoScopeAlloc(
             let change = m.updateInfo(id);
             let sels = m.updateSelectors(id);
             if sels.len == 0 || sels[0].kind != squid_check_core::UpdateKind.index { return false; }
-            if !coreTypeUnboxed(g, f, m, m.typeOf(change.value)) { return false; }
+            if !coreTypeUnboxed(g, f.env, m, m.typeOf(change.value)) { return false; }
             if !bodyNoScopeAlloc(g, f, m, change.root, visited, visited_len, left, body_root) ||
                 !bodyNoScopeAlloc(g, f, m, change.value, visited, visited_len, left, body_root) { return false; }
             for sel in sels {
@@ -1228,7 +1228,7 @@ recursive fn bodyNoScopeAlloc(
             let variants = m.projectionVariants(n.b);
             let recv_tag = m.types.node(m.typeOf(n.a)).tag;
             if variants.len != 0 || recv_tag == squid_check_types::Tag.record || recv_tag == squid_check_types::Tag.product {
-                if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+                if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
                 // Direct field projection out of a boxed array element (`pool[idx].local`)
                 // is emitted in-place by `tryProjectBoxedArrayElement` without boxing the element.
                 let inner = m.node(n.a);
@@ -1269,7 +1269,7 @@ recursive fn bodyNoScopeAlloc(
                     return true;
                 },
                 get => {
-                    if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+                    if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
                         if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
                     }
@@ -1289,7 +1289,7 @@ recursive fn bodyNoScopeAlloc(
                     return true;
                 },
                 read, pop => {
-                    if !coreTypeUnboxed(g, f, m, m.typeOf(id)) { return false; }
+                    if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
                     for child in m.children(id) {
                         if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
                     }
@@ -1297,7 +1297,7 @@ recursive fn bodyNoScopeAlloc(
                 },
                 push => {
                     let ch = m.children(id);
-                    if ch.len != 2 || !coreTypeUnboxed(g, f, m, m.typeOf(ch[1])) { return false; }
+                    if ch.len != 2 || !coreTypeUnboxed(g, f.env, m, m.typeOf(ch[1])) { return false; }
                     return bodyNoScopeAlloc(g, f, m, ch[0], visited, visited_len, left, body_root) &&
                         bodyNoScopeAlloc(g, f, m, ch[1], visited, visited_len, left, body_root);
                 },
@@ -1310,12 +1310,12 @@ recursive fn bodyNoScopeAlloc(
                 let sp = m.fieldSpelling(m.projection(pn.b).field);
                 if sp.present && m.types.node(m.typeOf(pn.a)).tag == squid_check_types::Tag.array {
                     if sp.value == "push" {
-                        return coreTypeUnboxed(g, f, m, m.typeOf(n.b)) &&
+                        return coreTypeUnboxed(g, f.env, m, m.typeOf(n.b)) &&
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
                     }
                     if sp.value == "at" {
-                        return coreTypeUnboxed(g, f, m, m.typeOf(id)) &&
+                        return coreTypeUnboxed(g, f.env, m, m.typeOf(id)) &&
                             bodyNoScopeAlloc(g, f, m, pn.a, visited, visited_len, left, body_root) &&
                             bodyNoScopeAlloc(g, f, m, n.b, visited, visited_len, left, body_root);
                     }
@@ -2803,7 +2803,7 @@ recursive fn openRecordLeafReturn(g: Generator&, f: Fn&, spec: const squid_direc
         else if !isScalarTag(tagOf(g, g.s.vals[direct.start + pi].ty)) { return 0, neverVal(), squid_direct_types::Error.none; }
         if param.binding == localRef(m, idx) { has_index = true; }
     }
-    if !has_pool || !has_index || !coreTypeUnboxed(g, f, m, m.typeOf(row.b)) { return 0, neverVal(), squid_direct_types::Error.none; }
+    if !has_pool || !has_index || !coreTypeUnboxed(g, f.env, m, m.typeOf(row.b)) { return 0, neverVal(), squid_direct_types::Error.none; }
     var pos: i64 = 1;
     var budget: i64 = 24;
     while pos < ch.len - 1 && m.node(ch[pos]).tag == squid_check_core::Tag.bind {
@@ -3905,7 +3905,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if !g.s.instances[id].inferring {
             let target = BindingRef { unit, key.id };
             var budget: i64 = 512;
-            f.direct_returns = bodyNoAlloc(g, f, m, root, budget);
+            f.direct_returns = bodyNoAlloc(g, f.env, m, root, budget);
             let res_ty = g.s.instances[id].result;
             var scalar_parameters = res_ty == squid_direct_types::u32_ || res_ty == squid_direct_types::i32_ ||
                 res_ty == squid_direct_types::u64_ || res_ty == squid_direct_types::i64_;
