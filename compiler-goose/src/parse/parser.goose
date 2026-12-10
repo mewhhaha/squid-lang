@@ -448,6 +448,7 @@ let a_field_access=squid_parse_ast::tag_field_access;
 let a_index_access=squid_parse_ast::tag_index_access;
 let a_let_stmt=squid_parse_ast::tag_let_stmt;
 let a_rebind_stmt=squid_parse_ast::tag_rebind_stmt;
+let a_rebind_let=squid_parse_ast::tag_rebind_let;
 let a_use_stmt=squid_parse_ast::tag_use_stmt;
 let a_lazy_use_stmt=squid_parse_ast::tag_lazy_use_stmt;
 let a_adapted_use=squid_parse_ast::tag_adapted_use;
@@ -2277,10 +2278,16 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
    var tuple=false;
    while p.failure==squid_error::Error.none&&!at(p,source,tokens,t_r_paren) {
     let item_start=current(p,source,tokens).start;
-    if at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false) { targets.deinit(); return identifier_syntax(p,source,tokens); }
-    let name=lower_identifier(p,source,tokens);
-    if p.failure!=squid_error::Error.none { targets.deinit(); return 0; }
-    targets.push(add(p,source,tokens,a_pattern_name,name,0,0,item_start));
+    if eat(p,source,tokens,t_kw_let) {
+     let pat=pattern(p,source,tokens);
+     if p.failure!=squid_error::Error.none { targets.deinit(); return 0; }
+     targets.push(add(p,source,tokens,a_rebind_let,pat,0,0,item_start));
+    } else {
+     if at(p,source,tokens,t_type_identifier)||at(p,source,tokens,t_kw_true)||at(p,source,tokens,t_kw_false) { targets.deinit(); return identifier_syntax(p,source,tokens); }
+     let name=lower_identifier(p,source,tokens);
+     if p.failure!=squid_error::Error.none { targets.deinit(); return 0; }
+     targets.push(add(p,source,tokens,a_pattern_name,name,0,0,item_start));
+    }
     if !eat(p,source,tokens,t_comma) { break; }
     tuple=true;
    }

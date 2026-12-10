@@ -1004,6 +1004,34 @@ fn diagnostic_advice_respects_record_fields_effects_and_string_types() {
             &["`handler`"][..],
             "let b =",
         ),
+        (
+            "own_argument",
+            "let q = deque.empty ()\nq := self.push_back key\nconsume q",
+            r#","origin_kind":"weakened","origin_start":43,"origin_end":46"#,
+            &["Container lost deep ownership", "`key`", "line 2", "`@copy key`"][..],
+            "Return a copy",
+        ),
+        (
+            "result_not_owned",
+            "let q = deque.empty ()\nq := self.push_back key\nreturn q",
+            r#","origin_kind":"weakened","origin_start":43,"origin_end":46"#,
+            &["Container lost deep ownership", "`key`", "line 2", "deep copy"][..],
+            "q.copy",
+        ),
+        (
+            "own_argument",
+            "let view = &xs[..]\nconsume xs",
+            r#","origin_kind":"borrowed","origin_start":0,"origin_end":18"#,
+            &["borrowed at line 1", "let view = &xs[..]"][..],
+            "Return a copy",
+        ),
+        (
+            "own_argument",
+            "let alias = xs\nconsume xs",
+            r#","origin_kind":"aliased","origin_start":0,"origin_end":14"#,
+            &["aliased at line 1", "let alias = xs"][..],
+            "Return a copy",
+        ),
     ] {
         let raw = parse_json(&format!(
             r#"{{"filename":"fixture.sq","code":"{code}","start":0,"end":{},"message":"fixture","virtual_source":{}{extras}}}"#,

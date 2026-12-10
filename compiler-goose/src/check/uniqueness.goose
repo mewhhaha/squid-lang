@@ -68,7 +68,7 @@ let spent: Fact = 0xfffffffe;
 struct Entry { field: u32, fact: Fact }
 // A record's facts by field symbol, sorted; unlisted fields have `default_`.
 struct Record { default_: Fact, start: u32, len: u32 }
-struct Change { binding: u32, old: Fact }
+struct Change { binding: u32, old: Fact, defined: bool = false }
 struct LoopOuter { binding: u32, fact: Fact }
 // `holder` borrows from `source`: all of it, or the field `field`. `fact`
 // is what the local, or that field, was before; `kills` how often the
@@ -79,12 +79,14 @@ struct Loan { holder: u32, source: u32, field: u32, fact: Fact, kills: u32, live
 struct Captured { binding: u32, fact: Fact, stamp: u32, scalar_loop: bool = false }
 // An expression's result: the fact of a fresh value, or the version whose
 // storage it may alias. `exits` means control only leaves the function.
-struct Value { fact: Fact = 0, origin: u32 = 0, exits: bool = false }
+// `shell_slot` (>= 0) marks the tuple slot of a 2-tuple result that retains
+// shell-only container ownership when the whole tuple is weakened.
+struct Value { fact: Fact = 0, origin: u32 = 0, exits: bool = false, shell_slot: i8 = -1, weakened_site: u32 = 0 }
 // A loop being visited: its carries' continue facts, then their break facts,
 // at `start` in the shared `carried` stack, plus the trail mark and outer-
 // weakening slice for non-carried locals aliased inside the loop body.
 struct LoopFrame { id: u32, start: i64, len: i64, trail_mark: i64 = 0, outer_start: i64 = 0, comptime_block: u32 = 0 }
-struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false }
+struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0 }
 struct Rejection {
     node: u32,
     span: squid_check_core::Span,
@@ -114,7 +116,7 @@ struct Place { binding: u32 = 0, fields: u32[8] = [0; 8], len: i64 = 0 }
 // A binding some arm of the branch being joined changed: the meet of its
 // facts over those arms, how many arms changed it and the last one that did.
 // `previous` is what `changed_slot` held before this entry.
-struct Changed { binding: u32, fact: Fact, arms: i64, last: i64, previous: i64 }
+struct Changed { binding: u32, fact: Fact, arms: i64, last: i64, previous: i64, defined: bool = false }
 // The meet of a branch's arms. Each arm runs from the same trail mark; an
 // arm that leaves the function contributes nothing. The join's changed
 // bindings start at `changed_start` on the Analyzer's `changed` stack and
@@ -127,6 +129,7 @@ struct Join {
     falls: i64 = 0,
     value: Fact = 0xffffffff,
     exits: bool = true,
+    weakened_site: u32 = 0,
     changed_start: i64,
     merged_start: i64
 }
@@ -234,6 +237,7 @@ root struct Analyzer {
     collect_origins: bool = false,
     at: u32 = 0,
     killer: u32[>..] = [],
+    weakened_at: u32[>..] = [],
     borrow_site: u32[>..] = [],
     borrow_holder: u32[>..] = [],
     owns_cache: u8[>..] = [],
@@ -471,6 +475,7 @@ fn originKindName(kind: u8) -> const u8[:] {
     if kind == 2 { return "borrowed"; }
     if kind == 3 { return "aliased"; }
     if kind == 4 { return "parameter"; }
+    if kind == 5 { return "weakened"; }
     return "";
 }
 fn moduleIsPureScalar(module: const Module&) -> bool {
@@ -544,6 +549,7 @@ fn analyzeSelected(module: const Module&, out: squid_check_core::Diagnostic[>..<
     analyzer.facts.resize(binding_count, none);
     analyzer.touch.resize(binding_count, 0);
     analyzer.killer.resize(binding_count, 0);
+    analyzer.weakened_at.resize(binding_count, 0);
     analyzer.borrow_site.resize(binding_count, 0);
     analyzer.borrow_holder.resize(binding_count, 0);
     analyzer.loan_holds.resize(binding_count, 0);
@@ -744,9 +750,9 @@ fn analyzeSelected(module: const Module&, out: squid_check_core::Diagnostic[>..<
 // ---- Facts -------------------------------------------------------------
 
 fn local(self_: const Analyzer&, binding: u32) -> bool { return binding != 0 && binding < self_.facts.len; }
-fn set(self_: Analyzer&, binding: u32, fact: Fact) {
-    if !local(self_, binding) || self_.facts[binding] == fact { return; }
-    self_.trail.push(Change { binding: binding, old: self_.facts[binding] });
+fn set(self_: Analyzer&, binding: u32, fact: Fact, defined: bool = false) {
+    if !local(self_, binding) || (!defined && self_.facts[binding] == fact) { return; }
+    self_.trail.push(Change { binding: binding, old: self_.facts[binding], defined: defined });
     self_.facts[binding] = fact;
     self_.touch[binding] += 1;
     if self_.with_cell_aliases.len != 0 {
@@ -890,7 +896,7 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
         self_.born[binding] = loop_id;
         if self_.function_roots.len != 0 { self_.home[binding] = self_.function_roots[self_.function_roots.len - 1]; }
     }
-    set(self_, binding, fact);
+    set(self_, binding, fact, true);
 }
 // A read of `binding` at `node`, for the dry run.
 fn read(self_: Analyzer&, binding: u32, node: u32) {
@@ -961,8 +967,9 @@ fn takenPart(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Fac
 fn armValue(self_: Analyzer&, m: const Module&, node: u32, value: Value) -> Value {
     if node == 0 || value.origin == 0 || !moves(self_, m, node, value.origin) { return value; }
     let fact = self_.facts[value.origin];
+    let wsite: u32 = if local(self_, value.origin) { self_.weakened_at[value.origin] } else { 0 };
     kill(self_, value.origin);
-    return Value { fact: fact, exits: value.exits, .. };
+    return Value { fact: fact, exits: value.exits, weakened_site: wsite, .. };
 }
 fn subjectOfNode(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
     if node == 0 || node >= m.nodes.len { return 0; }
@@ -975,7 +982,7 @@ fn subjectOfNode(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
 fn reject(self_: Analyzer&, m: const Module&, node: u32, code: squid_check_core::Code) {
     if self_.probing == 0 { self_.rejections.push(Rejection { node: node, span: m.span(node), code: code }); }
 }
-fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: squid_check_core::Code, binding: u32) {
+fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: squid_check_core::Code, binding: u32, weakened_site: u32 = 0) {
     if self_.probing != 0 { return; }
     var rec = Rejection { node: node, span: m.span(node), code: code };
     if self_.collect_origins {
@@ -1002,6 +1009,11 @@ fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: squid_chec
                 } else {
                     rec.origin_span = rec.holder_span;
                 }
+            } else if (self_.facts[subject] == shell || weakened_site != 0) && (self_.weakened_at[subject] != 0 || weakened_site != 0) {
+                rec.has_origin = true;
+                rec.origin_kind = 5;
+                let wsite = if self_.weakened_at[subject] != 0 { self_.weakened_at[subject] } else { weakened_site };
+                rec.origin_span = m.span(wsite);
             } else if self_.killer[subject] != 0 {
                 rec.has_origin = true;
                 rec.origin_span = m.span(self_.killer[subject]);
@@ -1016,6 +1028,10 @@ fn rejectSubject(self_: Analyzer&, m: const Module&, node: u32, code: squid_chec
                 rec.origin_kind = 4;
                 rec.origin_span = m.binding(subject).span;
             }
+        } else if weakened_site != 0 {
+            rec.has_origin = true;
+            rec.origin_kind = 5;
+            rec.origin_span = m.span(weakened_site);
         }
     }
     self_.rejections.push(rec);
@@ -2114,13 +2130,24 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             let outer_b = n.c - 2;
             if local(self_, outer_b) {
                 if !self_.dry && holds(self_, m, m.binding(outer_b).ty) && !result.exits && !ownedAs(self_, m, fact, m.binding(outer_b).ty, 0) {
-                    rejectSubject(self_, m, culprit(self_, m, n.b), squid_check_core::Code.result_not_owned, result.origin);
+                    rejectSubject(self_, m, culprit(self_, m, n.b), squid_check_core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 });
                 }
                 set(self_, outer_b, fact);
                 if self_.in_fork != 0 { setForkTaint(self_, outer_b, maxU32(getForkTaint(self_, outer_b), nodeTaint(self_, m, n.b, 0))); }
             }
         }
         define(self_, n.a, fact);
+        if self_.collect_origins && local(self_, n.a) {
+            if result.weakened_site != 0 {
+                self_.weakened_at[n.a] = result.weakened_site;
+            } else if fact == shell {
+                if result.origin != 0 && local(self_, result.origin) && self_.weakened_at[result.origin] != 0 {
+                    self_.weakened_at[n.a] = self_.weakened_at[result.origin];
+                } else {
+                    self_.weakened_at[n.a] = n.b;
+                }
+            }
+        }
         if n.c >= 2 {
             let slot = withCellSlot(self_, n.c - 2);
             if slot >= 0 && local(self_, n.a) {
@@ -2209,7 +2236,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             fact = taken(self_, m, n.a, result);
         }
         self_.rebinding_cell_slot = outer_rebind_slot;
-        if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin); }
+        if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 }); }
         if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == squid_check_core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || squid_check_storage_types::isShared(m.types, m.typeOf(n.a))) {
             rejectSubject(self_, m, culprit(self_, m, n.a), squid_check_core::Code.result_not_owned, result.origin);
         }
@@ -2264,6 +2291,13 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             let met = meet(self_, self_.blocks[at].fact, fact);
             self_.blocks[at].fact = met;
             self_.blocks[at].broken = true;
+            if self_.collect_origins && self_.blocks[at].weakened_site == 0 && fact == shell {
+                if result.weakened_site != 0 {
+                    self_.blocks[at].weakened_site = result.weakened_site;
+                } else if result.origin != 0 && local(self_, result.origin) && self_.weakened_at[result.origin] != 0 {
+                    self_.blocks[at].weakened_site = self_.weakened_at[result.origin];
+                }
+            }
             break;
         }
         return Value { exits: field_break, .. };
@@ -2289,7 +2323,23 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if pat_tag == squid_check_core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
         } else if pat_tag != squid_check_core::PatternTag.wildcard {
-            if !squid_check_storage_types::isShared(m.types, m.typeOf(n.b)) && taken(self_, m, n.b, whole) == deep { ownPattern(self_, m, n.a, 0); }
+            if !squid_check_storage_types::isShared(m.types, m.typeOf(n.b)) {
+                if whole.origin == 0 && whole.shell_slot >= 0 && pat_tag == squid_check_core::PatternTag.product {
+                    let pchildren = m.patternChildren(n.a);
+                    let slot = whole.shell_slot as i64;
+                    if slot < pchildren.len {
+                        let child_pat = m.pattern(pchildren[slot]);
+                        if child_pat.tag == squid_check_core::PatternTag.bind && !squid_check_storage_types::isShared(m.types, child_pat.ty) {
+                            define(self_, child_pat.a, shell);
+                            if self_.collect_origins && local(self_, child_pat.a) {
+                                self_.weakened_at[child_pat.a] = if whole.weakened_site != 0 { whole.weakened_site } else { n.b };
+                            }
+                        }
+                    }
+                } else if taken(self_, m, n.b, whole) == deep {
+                    ownPattern(self_, m, n.a, 0);
+                }
+            }
         }
         defineCollectionRestPatterns(self_, m, n.a, 0);
         if self_.in_fork != 0 {
@@ -2422,11 +2472,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if own_mask != 0 {
                 if own_arity == 1 {
                     let arg_arr: u32[1] = [n.a];
-                    let exits, weakened = ownArguments(self_, m, arg_arr[..], own_mask, n.ty, named, m.dispatchSignature(id), lends_to, brief);
+                    let exits, weakened, result_shell_slot, weakened_site = ownArguments(self_, m, arg_arr[..], own_mask, n.ty, named, m.dispatchSignature(id), lends_to, brief);
                     var fact: Fact = deep;
+                    var slot: i8 = -1;
                     if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
-                    else if weakened { fact = shell; }
-                    return Value { fact: fact, exits: exits, .. };
+                    else if weakened {
+                        if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+                    }
+                    return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
                 }
                 if (own_mask & 1) != 0 {
                     // `value.member` without its remaining arguments would hold
@@ -2477,14 +2530,18 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     array => {
         var elements_deep = true;
         var exits = false;
+        var first_shared: u32 = 0;
         for child in m.children(id) {
             let value = visit(self_, m, child);
             let fact = taken(self_, m, child, value);
             exits = exits || value.exits;
-            elements_deep = elements_deep && (fact == deep || ownedAs(self_, m, fact, m.typeOf(child), 0));
+            let child_deep = fact == deep || ownedAs(self_, m, fact, m.typeOf(child), 0);
+            if !child_deep && first_shared == 0 { first_shared = child; }
+            elements_deep = elements_deep && child_deep;
         }
         let fact = freshContainer(self_, m, n.ty, elements_deep);
-        return Value { fact: fact, exits: exits, .. };
+        let wsite: u32 = if fact == shell { first_shared } else { 0 };
+        return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
     },
     product => {
         // A tuple nothing else holds: every part that can hold an array
@@ -2531,13 +2588,16 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if tag == squid_check_core::Tag.call && m.call(id).own != 0 {
             let target = m.call(id).target;
             let call_binding = bindingIndex(self_, target);
-            let exits, weakened = ownArguments(self_, m, m.call(id).arguments, m.call(id).own, n.ty, call_binding, m.call(id).callee_type, lends_to, brief);
+            let exits, weakened, result_shell_slot, weakened_site = ownArguments(self_, m, m.call(id).arguments, m.call(id).own, n.ty, call_binding, m.call(id).callee_type, lends_to, brief);
             // Every return of the callee gave a value nothing else holds, unless
             // the instantiated result is a shared handle or borrowing view/closure.
             var fact: Fact = deep;
+            var slot: i8 = -1;
             if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
-            else if weakened { fact = shell; }
-            return Value { fact: fact, exits: exits, .. };
+            else if weakened {
+                if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+            }
+            return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
         }
         if tag == squid_check_core::Tag.apply {
             // `f a b` and `a.f b` reach a function through its value: a
@@ -2586,14 +2646,17 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                     exits = held.exits;
                 }
                 let call_binding = calleeBinding(self_, m, callee);
-                let call_exits, weakened = ownArguments(self_, m, arguments[..count], mask, n.ty, call_binding, calleeType(m, callee), lends_to, brief);
+                let call_exits, weakened, result_shell_slot, weakened_site = ownArguments(self_, m, arguments[..count], mask, n.ty, call_binding, calleeType(m, callee), lends_to, brief);
                 exits = call_exits || exits;
                 // Every return of the callee gave a value nothing else holds, unless
                 // the instantiated result is a shared handle or borrowing view/closure.
                 var fact: Fact = deep;
+                var slot: i8 = -1;
                 if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
-                else if weakened { fact = shell; }
-                return Value { fact: fact, exits: exits, .. };
+                else if weakened {
+                    if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+                }
+                return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
             }
             // Given a parameter it takes over but not all its arguments, the
             // function would hold the argument for any number of calls.
@@ -3939,22 +4002,13 @@ recursive fn sameSchemeType(m: const Module&, a_raw: u32, b_raw: u32, depth: i64
     }
     return na.a == nb.a && na.b == nb.b;
 }
-recursive fn sameContainerShell(self_: Analyzer&, m: const Module&, param_raw: u32, ret_raw: u32) -> bool {
+fn sameContainerShellDirect(self_: Analyzer&, m: const Module&, param_raw: u32, ret_raw: u32) -> bool {
     let a = unwrapUsage(m, param_raw);
     let b = unwrapUsage(m, ret_raw);
     if a == 0 || b == 0 || a >= m.types.nodes.len || b >= m.types.nodes.len { return false; }
     if sameSchemeType(m, a, b, 0) { return true; }
     let na = m.types.node(a);
     let nb = m.types.node(b);
-    if nb.tag == squid_check_types::Tag.product && nb.b == 2 {
-        let items = m.types.list(squid_check_types::List { start: nb.a, len: nb.b });
-        if !holds(self_, m, items[1]) && !openType(self_, m, items[1]) && sameContainerShell(self_, m, a, items[0]) {
-            return true;
-        }
-        if !holds(self_, m, items[0]) && !openType(self_, m, items[0]) && sameContainerShell(self_, m, a, items[1]) {
-            return true;
-        }
-    }
     if na.tag == squid_check_types::Tag.nominal && nb.tag == squid_check_types::Tag.nominal {
         let sa = squid_check_storage_types::identity(na.a, na.b);
         let sb = squid_check_storage_types::identity(nb.a, nb.b);
@@ -3965,6 +4019,23 @@ recursive fn sameContainerShell(self_: Analyzer&, m: const Module&, param_raw: u
         }
     }
     return false;
+}
+fn sameContainerShellSlot(self_: Analyzer&, m: const Module&, param_raw: u32, ret_raw: u32) -> bool, i8 {
+    let a = unwrapUsage(m, param_raw);
+    let b = unwrapUsage(m, ret_raw);
+    if a == 0 || b == 0 || a >= m.types.nodes.len || b >= m.types.nodes.len { return false, -1; }
+    if sameContainerShellDirect(self_, m, a, b) { return true, -1; }
+    let nb = m.types.node(b);
+    if nb.tag == squid_check_types::Tag.product && nb.b == 2 {
+        let items = m.types.list(squid_check_types::List { start: nb.a, len: nb.b });
+        if !hasConcreteNestedOwning(self_, m, items[1], 0) && sameContainerShellDirect(self_, m, a, items[0]) && !sameContainerShellDirect(self_, m, a, items[1]) {
+            return true, 0;
+        }
+        if !hasConcreteNestedOwning(self_, m, items[0], 0) && sameContainerShellDirect(self_, m, a, items[1]) && !sameContainerShellDirect(self_, m, a, items[0]) {
+            return true, 1;
+        }
+    }
+    return false, -1;
 }
 fn isPreludeUnit(m: const Module&, target_unit: u32) -> bool {
     for nom in m.nominals {
@@ -4078,12 +4149,12 @@ fn isMapKeyRemoval(self_: Analyzer&, m: const Module&, binding: u32, own_mask: u
 //   no concrete nested owning storage, and result preserves the container shell).
 // - `single_store`: whether the callee is a known single-store stdlib container op that
 //   never duplicates a stored argument across multiple slots.
-fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, bool {
-    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, false; }
+fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, bool, i8 {
+    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, false, -1; }
     let scheme = m.bindings[binding].scheme;
-    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, false; }
+    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, false, -1; }
     let variables = m.types.list(scheme.variables);
-    if variables.len == 0 { return 0, 0, false; }
+    if variables.len == 0 { return 0, 0, false, -1; }
     var param_tys: u32[32] = [0; 32];
     var arity: i64 = 0;
     var cursor = scheme.root;
@@ -4092,7 +4163,7 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         arity += 1;
         cursor = m.types.node(cursor).b;
     }
-    if arity == 0 || arity != arguments.len { return 0, 0, false; }
+    if arity == 0 || arity != arguments.len { return 0, 0, false, -1; }
     let ret_ty = cursor;
     var stored_mask: u32 = 0;
     var any_own_callback = false;
@@ -4111,6 +4182,9 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         }
     }
     var shell_own_mask: u32 = 0;
+    var shell_slot: i8 = -1;
+    var shell_slot_set = false;
+    var shell_slot_conflict = false;
     if !any_own_callback {
         for pos in 0..arity {
             if ((own_mask >> (pos as! u32)) & 1) == 0 { continue; }
@@ -4119,13 +4193,23 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
             for variable in variables {
                 if occurs(m, variable, p_inner, true, 0) { has_var = true; break; }
             }
-            if has_var && !hasConcreteNestedOwning(self_, m, p_inner, 0) && sameContainerShell(self_, m, p_inner, ret_ty) {
-                shell_own_mask |= (1 as u32) << (pos as! u32);
+            if has_var && !hasConcreteNestedOwning(self_, m, p_inner, 0) {
+                let matches, slot = sameContainerShellSlot(self_, m, p_inner, ret_ty);
+                if matches {
+                    shell_own_mask |= (1 as u32) << (pos as! u32);
+                    if !shell_slot_set {
+                        shell_slot = slot;
+                        shell_slot_set = true;
+                    } else if shell_slot != slot {
+                        shell_slot_conflict = true;
+                    }
+                }
             }
         }
     }
+    if shell_slot_conflict { shell_slot = -1; }
     let single_store = isKnownSingleStore(self_, m, binding, ret_ty);
-    return stored_mask, shell_own_mask, single_store;
+    return stored_mask, shell_own_mask, single_store, shell_slot;
 }
 // The arguments of a full call of a function that takes over the parameters
 // in `mask`. An `own` argument must be a fresh value, or a local that holds
@@ -4134,11 +4218,12 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
 // The other arguments are lent as in any call. While the call's arguments
 // are read, what a lent one names counts as shared, so the same value
 // cannot be lent and given in one call; it has its fact back after the call.
-recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u32[:], mask: u32, result: u32, callee_binding: u32, used_at: u32, lends_to: u32, brief: bool) -> bool, bool {
+recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u32[:], mask: u32, result: u32, callee_binding: u32, used_at: u32, lends_to: u32, brief: bool) -> bool, bool, i8, u32 {
     let call_node = self_.at;
     var exits = false;
     var weakened = false;
-    let stored_mask, shell_own_mask, single_store = ownCallInfo(self_, m, callee_binding, used_at, mask, arguments);
+    var weakened_site: u32 = 0;
+    let stored_mask, shell_own_mask, single_store, shell_slot = ownCallInfo(self_, m, callee_binding, used_at, mask, arguments);
     let holder = lends(self_, m, result);
     var non_esc: u32 = 0;
     if callee_binding != 0 && callee_binding < self_.non_escaping_params.len && self_.non_escaping_arity[callee_binding] != 0 && arguments.len >= (self_.non_escaping_arity[callee_binding] as i64) {
@@ -4176,6 +4261,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 let given = taken(self_, m, child, value);
                 if !single_store || !ownedAs(self_, m, given, ty, 0) {
                     weakened = true;
+                    if weakened_site == 0 { weakened_site = child; }
                 }
                 continue;
             }
@@ -4183,6 +4269,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
                 let cb_binding = calleeBinding(self_, m, child);
                 if cb_binding != 0 && reader(self_, m, cb_binding) && lentHere(self_, m, cb_binding, calleeType(m, child)) {
                     weakened = true;
+                    if weakened_site == 0 { weakened_site = child; }
                 }
             }
             let arg_holder = holder && !(position < 32 && ((non_esc >> (position as! u32)) & 1) != 0);
@@ -4229,11 +4316,19 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         if self_.loops.len != 0 { loop_id = self_.loops[self_.loops.len - 1].id; }
         if value.origin == 0 {
             accepted = ownedAs(self_, m, value.fact, ty, 0);
-            if !accepted && allow_shell && unique(value.fact) { accepted = true; weakened = true; }
+            if !accepted && allow_shell && unique(value.fact) {
+                accepted = true;
+                weakened = true;
+                if weakened_site == 0 { weakened_site = if value.weakened_site != 0 { value.weakened_site } else { child }; }
+            }
         } else if named != 0 {
             let nf = self_.facts[named];
             accepted = self_.born[named] == loop_id && ownedAs(self_, m, nf, ty, 0);
-            if !accepted && allow_shell && self_.born[named] == loop_id && unique(nf) { accepted = true; weakened = true; }
+            if !accepted && allow_shell && self_.born[named] == loop_id && unique(nf) {
+                accepted = true;
+                weakened = true;
+                if weakened_site == 0 && self_.weakened_at[named] != 0 { weakened_site = self_.weakened_at[named]; }
+            }
             // What a type variable stands for may hold storage: a name of
             // such a type is given only when it is known to be its own.
             if open && !unique(nf) && nf < first_record { accepted = false; }
@@ -4242,14 +4337,26 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         } else if part.len != 0 && value.origin == part.binding {
             let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
             accepted = self_.born[part.binding] == loop_id && fact != spent && ownedAs(self_, m, fact, ty, 0);
-            if !accepted && allow_shell && self_.born[part.binding] == loop_id && fact != spent && unique(fact) { accepted = true; weakened = true; }
+            if !accepted && allow_shell && self_.born[part.binding] == loop_id && fact != spent && unique(fact) {
+                accepted = true;
+                weakened = true;
+                if weakened_site == 0 && self_.weakened_at[part.binding] != 0 { weakened_site = self_.weakened_at[part.binding]; }
+            }
             if open && !unique(fact) && fact < first_record { accepted = false; }
             if open && partShared(self_, fact) { accepted = false; }
         }
         if !accepted {
             var subject: u32 = value.origin;
-            if named != 0 { subject = named; } else if part.len != 0 { subject = part.binding; }
-            rejectSubject(self_, m, child, squid_check_core::Code.own_argument, subject);
+            var rej_wsite: u32 = if value.origin == 0 && value.fact == shell { value.weakened_site } else { 0 };
+            if named != 0 {
+                subject = named;
+            } else if part.len != 0 {
+                subject = part.binding;
+                if local(self_, part.binding) && partFact(self_, self_.facts[part.binding], part.fields[..part.len]) == shell {
+                    rej_wsite = self_.weakened_at[part.binding];
+                }
+            }
+            rejectSubject(self_, m, child, squid_check_core::Code.own_argument, subject, rej_wsite);
         }
         if accepted && named != 0 {
             if holder && self_.loan_holds[named] != 0 { kill(self_, named); }
@@ -4277,7 +4384,9 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         endBriefs(self_, ends);
         if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, false); }
     }
-    return exits, weakened;
+    let out_slot: i8 = if weakened { shell_slot } else { -1 };
+    let out_wsite: u32 = if weakened { if weakened_site != 0 { weakened_site } else { call_node } } else { 0 };
+    return exits, weakened, out_slot, out_wsite;
 }
 // The value a function with an `own` parameter ends with, when it ends
 // without a `return`.
@@ -4297,7 +4406,7 @@ fn ownedResult(self_: Analyzer&, m: const Module&, node: u32, value: Value) {
         }
     }
     if !owns(self_, m, m.typeOf(node)) { return; }
-    if !ownedAs(self_, m, fact, m.typeOf(node), 0) { rejectSubject(self_, m, culprit(self_, m, node), squid_check_core::Code.result_not_owned, value.origin); }
+    if !ownedAs(self_, m, fact, m.typeOf(node), 0) { rejectSubject(self_, m, culprit(self_, m, node), squid_check_core::Code.result_not_owned, value.origin, if fact == shell { value.weakened_site } else { 0 }); }
 }
 // Whether the function or closure with `root` must return a value nothing
 // else holds: one that takes over a parameter, and under the rules being
@@ -4448,7 +4557,7 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     if frame.broken {
         var fact = frame.fact;
         if fact == top { fact = none; }
-        return Value { fact: fact, .. };
+        return Value { fact: fact, weakened_site: if fact == shell { frame.weakened_site } else { 0 }, .. };
     }
     return Value { exits: exits, .. };
 }
@@ -4586,6 +4695,13 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     if self_.fields.len > mark { through = self_.fields[mark]; }
     self_.fields.resize(mark);
     define(self_, successor, next);
+    if self_.collect_origins && local(self_, successor) && next == shell {
+        if shared || reflective_shared {
+            self_.weakened_at[successor] = info.value;
+        } else if local(self_, root.origin) && self_.weakened_at[root.origin] != 0 {
+            self_.weakened_at[successor] = self_.weakened_at[root.origin];
+        }
+    }
     if self_.in_fork != 0 && local(self_, successor) { setForkTaint(self_, successor, maxU32(nodeTaint(self_, m, info.root, 0), nodeTaint(self_, m, info.value, 0))); }
     moveLoans(self_, root.origin, successor, through);
     return Value { exits: value.exits, .. };
@@ -4775,7 +4891,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let arrow = m.types.node(m.typeOf(callback));
             let input = m.types.node(arrow.a);
             let mask: u32 = if input.tag == squid_check_types::Tag.usage && input.b == squid_parse_ast::usagekind_own {1} else {0};
-            let exits, _ = ownArguments(self_, m, children, mask, n.ty, 0, 0, 0, false);
+            let exits, _, _, _ = ownArguments(self_, m, children, mask, n.ty, 0, 0, 0, false);
             let fact = if holds(self_, m, n.ty) {deep} else {none};
             return Value {fact: fact, exits: exits, ..};
         }
@@ -4849,8 +4965,9 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let pushed_shared = elementHolds(self_, m, m.typeOf(children[0])) && pushed != deep && !ownedAs(self_, m, pushed, m.typeOf(children[1]), 0);
             if fresh {
                 var fact = container.fact;
-                if pushed_shared && fact == deep { fact = shell; }
-                return Value { fact: fact, exits: exits, .. };
+                var wsite = container.weakened_site;
+                if pushed_shared && fact == deep { fact = shell; wsite = children[1]; }
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
             }
             let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
             if !ok || container.origin == 0 || !moves(self_, m, children[0], container.origin) {
@@ -4863,9 +4980,10 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                 if vt != 0 { setForkTaint(self_, base.binding, maxU32(getForkTaint(self_, base.binding), vt)); }
             }
             var fact = self_.facts[container.origin];
-            if pushed_shared && fact == deep { fact = shell; }
+            var wsite: u32 = if local(self_, container.origin) { self_.weakened_at[container.origin] } else { 0 };
+            if pushed_shared && fact == deep { fact = shell; wsite = children[1]; }
             kill(self_, container.origin);
-            return Value { fact: fact, exits: exits, .. };
+            return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
         }
         if operation == squid_check_storage_ops::Op.pop_sized {
             // Consumes unique ownership of the sized array and returns `(#[n; a], a)`.
@@ -4923,8 +5041,9 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let pushed_shared = elementHolds(self_, m, m.typeOf(children[0])) && pushed != deep && !ownedAs(self_, m, pushed, m.typeOf(val_child), 0);
             if fresh {
                 var fact = container.fact;
-                if pushed_shared && fact == deep { fact = shell; }
-                return Value { fact: fact, exits: exits, .. };
+                var wsite = container.weakened_site;
+                if pushed_shared && fact == deep { fact = shell; wsite = val_child; }
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
             }
             let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
             if !ok {
@@ -4940,11 +5059,17 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let direct_rebind = rebind && base.len == 0 && local(self_, container.origin) && m.node(children[0]).tag == squid_check_core::Tag.reference;
             if container.origin != 0 && (direct_rebind || moves(self_, m, children[0], container.origin)) {
                 var fact = self_.facts[container.origin];
-                if pushed_shared && fact == deep { fact = shell; }
+                var wsite: u32 = if local(self_, container.origin) { self_.weakened_at[container.origin] } else { 0 };
+                if pushed_shared && fact == deep { fact = shell; wsite = val_child; }
                 kill(self_, container.origin);
-                return Value { fact: fact, exits: exits, .. };
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
             }
-            if pushed_shared { sharedIntoPlace(self_, base); }
+            if pushed_shared {
+                sharedIntoPlace(self_, base);
+                if self_.collect_origins && local(self_, base.binding) && self_.weakened_at[base.binding] == 0 {
+                    self_.weakened_at[base.binding] = val_child;
+                }
+            }
             return Value { origin: container.origin, exits: exits, .. };
         }
         if operation == squid_check_storage_ops::Op.reverse || operation == squid_check_storage_ops::Op.slice {
@@ -4983,7 +5108,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let exits = cnt.exits || val.exits;
             if elementHolds(self_, m, n.ty) {
                 escape(self_, val);
-                return Value { fact: shell, exits: exits, .. };
+                return Value { fact: shell, exits: exits, weakened_site: children[1], .. };
             }
             return Value { fact: deep, exits: exits, .. };
         }
@@ -5053,8 +5178,9 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             }
             if fresh {
                 var fact = container.fact;
-                if elem_shared && fact == deep { fact = shell; }
-                return Value { fact: fact, exits: exits, .. };
+                var wsite = container.weakened_site;
+                if elem_shared && fact == deep { fact = shell; wsite = children[1]; }
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
             }
             let base, ok = ownedInPlacePath(self_, m, children[0], container.origin);
             if !ok {
@@ -5069,11 +5195,17 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let direct_rebind = rebind && base.len == 0 && local(self_, container.origin) && m.node(children[0]).tag == squid_check_core::Tag.reference;
             if container.origin != 0 && (direct_rebind || moves(self_, m, children[0], container.origin)) {
                 var fact = self_.facts[container.origin];
-                if elem_shared && fact == deep { fact = shell; }
+                var wsite: u32 = if local(self_, container.origin) { self_.weakened_at[container.origin] } else { 0 };
+                if elem_shared && fact == deep { fact = shell; wsite = children[1]; }
                 kill(self_, container.origin);
-                return Value { fact: fact, exits: exits, .. };
+                return Value { fact: fact, exits: exits, weakened_site: wsite, .. };
             }
-            if elem_shared { sharedIntoPlace(self_, base); }
+            if elem_shared {
+                sharedIntoPlace(self_, base);
+                if self_.collect_origins && local(self_, base.binding) && self_.weakened_at[base.binding] == 0 {
+                    self_.weakened_at[base.binding] = children[1];
+                }
+            }
             return Value { origin: container.origin, exits: exits, .. };
         }
         if operation == squid_check_storage_ops::Op.copy {
@@ -5243,7 +5375,7 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let value = finish(self_, join);
     var fact: Fact = none;
     if n.tag == squid_check_core::Tag.if_value { fact = value.fact; }
-    return Value { fact: fact, exits: condition.exits || value.exits, .. };
+    return Value { fact: fact, exits: condition.exits || value.exits, weakened_site: if fact == shell { value.weakened_site } else { 0 }, .. };
 }
 
 fn matchInputIsReadOnlyCollection(self_: Analyzer&, m: const Module&, id: u32, col: i64) -> bool {
@@ -5301,7 +5433,7 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let value = finish(self_, join);
     var fact = value.fact;
     if info.statement { fact = none; }
-    return Value { fact: fact, exits: exits || value.exits, .. };
+    return Value { fact: fact, exits: exits || value.exits, weakened_site: if fact == shell { value.weakened_site } else { 0 }, .. };
 }
 
 recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
@@ -5344,6 +5476,16 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         for at in 0..count {
             let met = meet(self_, self_.loop_facts[incoming + at], self_.loop_facts[result + at]);
             self_.loop_facts[assumed + at] = met;
+            if self_.collect_origins && met == shell {
+                let carry = carries[at];
+                if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] == 0 {
+                    if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                        self_.weakened_at[carry.iteration] = self_.weakened_at[carry.backedge];
+                    } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                        self_.weakened_at[carry.iteration] = self_.weakened_at[carry.incoming];
+                    }
+                }
+            }
         }
         var attempt: i64 = 0;
         loop {
@@ -5361,6 +5503,16 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 var stored = next;
                 if attempt >= 2 && stored != spent { stored = none; }
                 self_.loop_facts[assumed + at] = stored;
+                if self_.collect_origins && stored == shell {
+                    let carry = carries[at];
+                    if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] == 0 {
+                        if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                            self_.weakened_at[carry.iteration] = self_.weakened_at[carry.backedge];
+                        } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                            self_.weakened_at[carry.iteration] = self_.weakened_at[carry.incoming];
+                        }
+                    }
+                }
             }
             if stable {
                 applyComptimeOuter(self_, outer_start);
@@ -5376,6 +5528,15 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     for carry, at in carries {
         let met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         define(self_, carry.outgoing, met);
+        if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
+            if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.backedge];
+            } else if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.iteration];
+            } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.incoming];
+            }
+        }
         if self_.in_fork != 0 {
             let ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
             if ct != 0 { setForkTaint(self_, carry.outgoing, maxU32(getForkTaint(self_, carry.outgoing), ct)); }
@@ -5677,6 +5838,16 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         for at in 0..count {
             let met = meet(self_, self_.loop_facts[incoming + at], self_.loop_facts[result + at]);
             self_.loop_facts[assumed + at] = met;
+            if self_.collect_origins && met == shell {
+                let carry = carries[at];
+                if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] == 0 {
+                    if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                        self_.weakened_at[carry.iteration] = self_.weakened_at[carry.backedge];
+                    } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                        self_.weakened_at[carry.iteration] = self_.weakened_at[carry.incoming];
+                    }
+                }
+            }
         }
         var attempt: i64 = 0;
         loop {
@@ -5694,6 +5865,16 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 var stored = next;
                 if attempt >= 2 && stored != spent { stored = none; }
                 self_.loop_facts[assumed + at] = stored;
+                if self_.collect_origins && stored == shell {
+                    let carry = carries[at];
+                    if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] == 0 {
+                        if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                            self_.weakened_at[carry.iteration] = self_.weakened_at[carry.backedge];
+                        } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                            self_.weakened_at[carry.iteration] = self_.weakened_at[carry.incoming];
+                        }
+                    }
+                }
             }
             var outer_changed = false;
             for at in check_outer_start..self_.loop_outer.len {
@@ -5737,6 +5918,15 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     for carry, at in carries {
         let met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         define(self_, carry.outgoing, met);
+        if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
+            if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.backedge];
+            } else if local(self_, carry.iteration) && self_.weakened_at[carry.iteration] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.iteration];
+            } else if local(self_, carry.incoming) && self_.weakened_at[carry.incoming] != 0 {
+                self_.weakened_at[carry.outgoing] = self_.weakened_at[carry.incoming];
+            }
+        }
         if self_.in_fork != 0 {
             var ct = maxU32(getForkTaint(self_, carry.incoming), getForkTaint(self_, carry.backedge));
             if info.kind == squid_check_core::LoopKind.update_ && at == 0 {
@@ -5892,6 +6082,15 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 if position < loop_carries.len { setForkTaint(self_, loop_carries[position].outgoing, maxU32(getForkTaint(self_, loop_carries[position].outgoing), taint)); }
             }
         }
+        if self_.collect_origins && fact == shell && value.origin != 0 && local(self_, value.origin) && self_.weakened_at[value.origin] != 0 {
+            let loop_carries = m.loopCarries(n.a);
+            if position < loop_carries.len {
+                let target_b = if n.op == squid_check_core::Op.continue_ { loop_carries[position].iteration } else { loop_carries[position].outgoing };
+                if local(self_, target_b) && self_.weakened_at[target_b] == 0 {
+                    self_.weakened_at[target_b] = self_.weakened_at[value.origin];
+                }
+            }
+        }
         var slot = frame.start + position;
         if n.op != squid_check_core::Op.continue_ { slot += frame.len; }
         let met = meet(self_, self_.carried[slot], fact);
@@ -5931,6 +6130,9 @@ fn arm(self_: Analyzer&, join: Join&, index: i64, result: Value) {
         var fact = result.fact;
         if result.origin != 0 { fact = none; }
         join.value = meet(self_, join.value, fact);
+        if self_.collect_origins && result.weakened_site != 0 && join.weakened_site == 0 {
+            join.weakened_site = result.weakened_site;
+        }
         if index < 2 {
             for merge, at in join.merges {
                 var binding = merge.else_binding;
@@ -5943,17 +6145,21 @@ fn arm(self_: Analyzer&, join: Join&, index: i64, result: Value) {
         }
         var at = join.base;
         while at < self_.trail.len {
-            let binding = self_.trail[at].binding;
+            let ch = self_.trail[at];
+            let binding = ch.binding;
             at += 1;
             let slot = self_.changed_slot[binding];
             if slot < join.changed_start {
-                self_.changed.push(Changed { binding: binding, fact: self_.facts[binding], arms: 1, last: index, previous: slot });
+                self_.changed.push(Changed { binding: binding, fact: self_.facts[binding], arms: 1, last: index, previous: slot, defined: ch.defined });
                 self_.changed_slot[binding] = self_.changed.len - 1;
-            } else if self_.changed[slot].last != index {
-                let met = meet(self_, self_.changed[slot].fact, self_.facts[binding]);
-                self_.changed[slot].fact = met;
-                self_.changed[slot].arms += 1;
-                self_.changed[slot].last = index;
+            } else {
+                if ch.defined { self_.changed[slot].defined = true; }
+                if self_.changed[slot].last != index {
+                    let met = meet(self_, self_.changed[slot].fact, self_.facts[binding]);
+                    self_.changed[slot].fact = met;
+                    self_.changed[slot].arms += 1;
+                    self_.changed[slot].last = index;
+                }
             }
         }
         var lat = loan_base;
@@ -5975,9 +6181,11 @@ fn finish(self_: Analyzer&, join: Join&) -> Value {
         let entry = self_.changed[at];
         at += 1;
         var fact = entry.fact;
-        // An arm that left this binding alone carries the base fact.
-        if entry.arms < join.falls { fact = meet(self_, fact, self_.facts[entry.binding]); }
-        set(self_, entry.binding, fact);
+        // An arm that left an outer binding alone carries the base fact.
+        // A binding newly defined inside an arm had no pre-join value; if it
+        // survives past the join, all other arms exited or broke.
+        if !entry.defined && entry.arms < join.falls { fact = meet(self_, fact, self_.facts[entry.binding]); }
+        set(self_, entry.binding, fact, entry.defined);
     }
     if !join.exits {
         var lat = loan_changed_start;
@@ -5992,6 +6200,13 @@ fn finish(self_: Analyzer&, join: Join&) -> Value {
         var fact = self_.merged[join.merged_start + index];
         if fact == top { fact = none; }
         define(self_, merge.result, fact);
+        if self_.collect_origins && fact == shell && local(self_, merge.result) && self_.weakened_at[merge.result] == 0 {
+            if local(self_, merge.then_binding) && self_.weakened_at[merge.then_binding] != 0 {
+                self_.weakened_at[merge.result] = self_.weakened_at[merge.then_binding];
+            } else if local(self_, merge.else_binding) && self_.weakened_at[merge.else_binding] != 0 {
+                self_.weakened_at[merge.result] = self_.weakened_at[merge.else_binding];
+            }
+        }
         if self_.in_fork != 0 {
             let mt = maxU32(getForkTaint(self_, merge.then_binding), getForkTaint(self_, merge.else_binding));
             if mt != 0 { setForkTaint(self_, merge.result, mt); }
@@ -6006,7 +6221,7 @@ fn finish(self_: Analyzer&, join: Join&) -> Value {
     self_.merged.resize(join.merged_start);
     var value = join.value;
     if value == top { value = none; }
-    return Value { fact: value, exits: join.exits, .. };
+    return Value { fact: value, exits: join.exits, weakened_site: if value == shell { join.weakened_site } else { 0 }, .. };
 }
 
 // ---- Speculative fork & 2B frozen closures -----------------------------

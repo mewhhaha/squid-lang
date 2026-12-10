@@ -1679,48 +1679,142 @@ fn find_top_level_colon_tok(line: &[Tok], from: usize) -> Option<usize> {
     None
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct TupleRebindLhs {
+    pub(crate) assign_idx: usize,
+    pub(crate) rebind_targets: Vec<usize>,
+    pub(crate) let_pat_ranges: Vec<(usize, usize)>,
+}
+
+/// Parse a tuple rebinding LHS `(slot1, slot2, ...) := ...` starting at `toks[0] == "("`.
+/// Each slot is either `let <pattern>`, `_`, or a rebound local identifier.
+pub(crate) fn parse_tuple_rebind_lhs(toks: &[Tok]) -> Option<TupleRebindLhs> {
+    let n = toks.len();
+    if n < 5 || toks[0].kind != TokKind::Symbol || toks[0].text != "(" {
+        return None;
+    }
+    let mut depth = 1i32;
+    let mut close_idx = None;
+    for (idx, tok) in toks.iter().enumerate().skip(1) {
+        if tok.kind == TokKind::Symbol {
+            match tok.text.as_str() {
+                "(" | "[" | "#[" | "%[" | "~[" | "&[" | "@[" | "{" => depth += 1,
+                ")" | "]" | "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if tok.text == ")" {
+                            close_idx = Some(idx);
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let close = close_idx?;
+    if close + 1 >= n || toks[close + 1].kind != TokKind::Symbol || toks[close + 1].text != ":=" {
+        return None;
+    }
+
+    let mut rebind_targets = Vec::new();
+    let mut let_pat_ranges = Vec::new();
+    let mut slot_count = 0usize;
+    let mut slot_start = 1usize;
+    let mut inner_depth = 0i32;
+
+    let mut push_slot = |start: usize, end: usize| -> bool {
+        if start >= end {
+            return true;
+        }
+        slot_count += 1;
+        if toks[start].kind == TokKind::Ident && toks[start].text == "let" {
+            if start + 1 >= end {
+                return false;
+            }
+            let_pat_ranges.push((start + 1, end));
+            true
+        } else if end == start + 1 && toks[start].kind == TokKind::Ident {
+            if toks[start].text != "_" {
+                rebind_targets.push(start);
+            }
+            true
+        } else {
+            false
+        }
+    };
+
+    for idx in 1..close {
+        if toks[idx].kind == TokKind::Symbol {
+            match toks[idx].text.as_str() {
+                "(" | "[" | "#[" | "%[" | "~[" | "&[" | "@[" | "{" => inner_depth += 1,
+                ")" | "]" | "}" => inner_depth -= 1,
+                "," if inner_depth == 0 => {
+                    if !push_slot(slot_start, idx) {
+                        return None;
+                    }
+                    slot_start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !push_slot(slot_start, close) {
+        return None;
+    }
+    if slot_count < 2 {
+        return None;
+    }
+    Some(TupleRebindLhs {
+        assign_idx: close + 1,
+        rebind_targets,
+        let_pat_ranges,
+    })
+}
+
 fn mark_references_in_slice(
     toks: &[Tok],
     bindings: &mut [LocalBinding],
     skip_rebind_lhs: bool,
 ) {
     let n = toks.len();
-    // If statement is `x := expr` or `(x, y) := expr`, skip pure rebind target
-    // names on the LHS (they are writes, not reads). Indexed/field updates like
-    // `x[i] := v` or `x.f := v` still count as reads of `x`.
+    // If statement is `x := expr` or `(x, let y) := expr`, skip pure rebind target
+    // names and inline `let` patterns on the LHS (they are writes, not reads).
+    // Indexed/field updates like `x[i] := v` or `x.f := v` still count as reads of `x`.
     let mut skip_lhs_until: usize = 0;
+    let mut single_rebind_self_target: Option<&str> = None;
     if skip_rebind_lhs && n >= 2 {
         if toks[0].kind == TokKind::Ident
             && toks[1].kind == TokKind::Symbol
             && toks[1].text == ":="
         {
             skip_lhs_until = 1;
-        } else if toks[0].kind == TokKind::Symbol && toks[0].text == "(" {
-            let mut j = 1usize;
-            let mut valid = true;
-            while j < n && !(toks[j].kind == TokKind::Symbol && toks[j].text == ")") {
-                if !(toks[j].kind == TokKind::Ident
-                    || (toks[j].kind == TokKind::Symbol && toks[j].text == ","))
-                {
-                    valid = false;
-                    break;
-                }
-                j += 1;
+        } else if let Some(tr) = parse_tuple_rebind_lhs(toks) {
+            skip_lhs_until = tr.assign_idx + 1;
+            if tr.rebind_targets.len() == 1 {
+                single_rebind_self_target = Some(toks[tr.rebind_targets[0]].text.as_str());
             }
-            if valid
-                && j + 1 < n
-                && toks[j].kind == TokKind::Symbol
-                && toks[j].text == ")"
-                && toks[j + 1].kind == TokKind::Symbol
-                && toks[j + 1].text == ":="
-            {
-                skip_lhs_until = j + 1;
+            for (ps, pe) in &tr.let_pat_ranges {
+                mark_pinned_pattern_refs(&toks[*ps..*pe], bindings);
             }
         }
     }
 
     for (idx, tok) in toks.iter().enumerate() {
         if idx < skip_lhs_until {
+            continue;
+        }
+        if let Some(target_name) = single_rebind_self_target
+            && tok.kind == TokKind::Ident
+            && tok.text == "self"
+            && !(idx > 0 && toks[idx - 1].kind == TokKind::Symbol && toks[idx - 1].text == ".")
+        {
+            for b in bindings.iter_mut().rev() {
+                if b.name == target_name {
+                    b.used = true;
+                    break;
+                }
+            }
             continue;
         }
         if tok.kind == TokKind::StringLit && tok.text.starts_with("$\"") {
@@ -2085,6 +2179,20 @@ fn lint_function_bodies(tokens: &[Tok], decls: &[ParsedDecl], out: &mut Vec<Lint
                 }
             }
 
+            // Tuple rebinding `(q, let popped) := self.pop_front`
+            if let Some(tr) = parse_tuple_rebind_lhs(line) {
+                mark_references_in_slice(line, &mut bindings, true);
+                let mut new_pats = Vec::new();
+                for (ps, pe) in &tr.let_pat_ranges {
+                    new_pats.extend(extract_pattern_bindings(&line[*ps..*pe]));
+                }
+                if !new_pats.is_empty() {
+                    pending_lets.push((indent, new_pats));
+                }
+                delim_depth = (delim_depth + line_delta).max(0);
+                continue;
+            }
+
             // General line: mark references (skipping bare `x :=` LHS)
             mark_references_in_slice(line, &mut bindings, true);
             delim_depth = (delim_depth + line_delta).max(0);
@@ -2158,6 +2266,31 @@ fn find_rebind_in_slice(toks: &[Tok]) -> Option<(usize, usize)> {
 /// inside `name[idx] := ...`), field names `.name`, record keys `{ name: ... }`, and
 /// attached loop labels `for[name]`.
 fn slice_reads_ident(toks: &[Tok], name: &str) -> bool {
+    if let Some(tr) = parse_tuple_rebind_lhs(toks) {
+        for (ps, pe) in &tr.let_pat_ranges {
+            for idx in ps + 1..*pe {
+                if toks[idx].kind == TokKind::Ident
+                    && toks[idx].text == name
+                    && toks[idx - 1].kind == TokKind::Symbol
+                    && toks[idx - 1].text == "^"
+                {
+                    return true;
+                }
+            }
+        }
+        let single_is_name = tr.rebind_targets.len() == 1 && toks[tr.rebind_targets[0]].text == name;
+        let rhs = &toks[tr.assign_idx + 1..];
+        if single_is_name
+            && rhs.iter().enumerate().any(|(i, t)| {
+                t.kind == TokKind::Ident
+                    && t.text == "self"
+                    && !(i > 0 && rhs[i - 1].kind == TokKind::Symbol && rhs[i - 1].text == ".")
+            })
+        {
+            return true;
+        }
+        return slice_reads_ident(rhs, name);
+    }
     let rebind = find_rebind_in_slice(toks);
     let rebind_is_name = rebind.is_some_and(|(r, _)| toks[r].text == name);
     let n = toks.len();
@@ -2268,6 +2401,21 @@ fn line_introduced_bindings(line: &[Tok]) -> Option<(usize, Vec<String>)> {
             .map(|(n, _, _)| n)
             .collect();
         return Some((indent, names));
+    }
+    if let Some(tr) = parse_tuple_rebind_lhs(line)
+        && !tr.let_pat_ranges.is_empty()
+    {
+        let mut names = Vec::new();
+        for (ps, pe) in &tr.let_pat_ranges {
+            names.extend(
+                extract_pattern_bindings(&line[*ps..*pe])
+                    .into_iter()
+                    .map(|(n, _, _)| n),
+            );
+        }
+        if !names.is_empty() {
+            return Some((indent, names));
+        }
     }
     if first.kind == TokKind::Ident && first.text == "use" {
         let la = find_top_level_token(line, 1, TokKind::Symbol, "<-")
@@ -8526,6 +8674,50 @@ func swap_demo (): U32 =>
         assert!(
             !swap_diags.iter().any(|d| d.code == "UNUSED_LOCAL"),
             "unexpected UNUSED_LOCAL on tuple swap: {swap_diags:?}"
+        );
+    }
+
+    #[test]
+    fn tuple_rebind_inline_let_tracks_bindings_and_self_reads() {
+        let src = "\
+func drain_demo (): U32 =>
+  let q = 1u32
+  (q, let popped) := (self + 1, self * 10)
+  (q, let unused_x) := (self + 1, 99u32)
+  return q + popped
+";
+        let diags = lint_source(src);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`unused_x`")),
+            "expected UNUSED_LOCAL for `unused_x` in tuple rebind let: {diags:?}"
+        );
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`popped`")),
+            "unexpected UNUSED_LOCAL for `popped`: {diags:?}"
+        );
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`q`")),
+            "unexpected UNUSED_LOCAL for `q`: {diags:?}"
+        );
+
+        let only_self = "\
+func pop_once (): U32 =>
+  let q = 5u32
+  (q, let popped) := (self + 1, self * 2)
+  return popped
+";
+        let only_self_diags = lint_source(only_self);
+        assert!(
+            !only_self_diags
+                .iter()
+                .any(|d| d.code == "UNUSED_LOCAL" && d.message.contains("`q`")),
+            "expected `self` on tuple rebind RHS to count as a read of `q`: {only_self_diags:?}"
         );
     }
 

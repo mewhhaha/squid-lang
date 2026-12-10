@@ -87,6 +87,7 @@ recursive fn pattern_result<C>(self_: Validator&,tree: const Tree&,pool: const P
   if n.b!=0&&tree.node(n.b).tag==a_pattern_record { if !record_target(self_,tree,pool,context,locals,id,n.a) { return; } } else { name(self_,tree,pool,context,locals,n.a,id,tree.span(id).start+1); }
   let previous=self_.record_constructor; self_.record_constructor=n.a; pattern_result(self_,tree,pool,context,locals,n.b,depth+1); self_.record_constructor=previous;
  } else if n.tag==a_pattern_rest { if n.a!=0 { pattern_result(self_,tree,pool,context,locals,n.a,depth+1); } }
+ else if n.tag==a_rebind_let { if n.a!=0 { pattern_result(self_,tree,pool,context,locals,n.a,depth+1); } }
  else if n.tag==a_pattern_product||n.tag==a_pattern_record||n.tag==a_pattern_array {
   let base=locals.len; let ast_children_source=id;let ast_children_count=tree.children(ast_children_source).len;
   let ast_visit_2_source=ast_children_source;let ast_visit_2_count=tree.children(ast_visit_2_source).len;for index in 0..ast_visit_2_count {let child=tree.children(ast_visit_2_source)[index];
@@ -262,6 +263,7 @@ let a_field_access=squid_parse_ast::tag_field_access;
 let a_index_access=squid_parse_ast::tag_index_access;
 let a_let_stmt=squid_parse_ast::tag_let_stmt;
 let a_rebind_stmt=squid_parse_ast::tag_rebind_stmt;
+let a_rebind_let=squid_parse_ast::tag_rebind_let;
 let a_use_stmt=squid_parse_ast::tag_use_stmt;
 let a_iterator_bind=squid_parse_ast::tag_iterator_bind;
 let a_function_return_stmt=squid_parse_ast::tag_function_return_stmt;
@@ -463,15 +465,53 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   squid_parse_ast::tag_rebind_stmt => {
    if tree.node(n.a).tag==squid_parse_ast::tag_pattern_product {
     let pcount=tree.children(n.a).len;
+    var rebind_count:i64=0;
     for pi in 0..pcount {
      let child=tree.children(n.a)[pi];
      let cn=tree.node(child);
-     if cn.tag==squid_parse_ast::tag_pattern_name&&pool.get(cn.a)!="_"&&!local(self_,tree,pool,context,locals,cn.a) {
-      fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(child).start,cn.a);
-      return;
+     if cn.tag==a_rebind_let {
+      pattern_names(self_,tree,pool,context,locals,cn.a,depth+1);
+      if stopped(self_,tree,pool,context,locals) { return; }
+     } else if cn.tag==squid_parse_ast::tag_pattern_name&&pool.get(cn.a)!="_" {
+      if !local(self_,tree,pool,context,locals,cn.a) {
+       fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(child).start,cn.a);
+       return;
+      }
+      rebind_count+=1;
      }
     }
+    let rhs_saved=locals.len;
+    if rebind_count==1 {
+     let symbol,found=pool.lookup("self");
+     if found { bind(self_,tree,pool,context,locals,symbol); }
+    }
     walk(self_,tree,pool,context,locals,n.b,depth+1);
+    locals.resize(rhs_saved);
+    if stopped(self_,tree,pool,context,locals) { return; }
+    let base=locals.len;
+    for pi in 0..pcount {
+     let child=tree.children(n.a)[pi];
+     let cn=tree.node(child);
+     if cn.tag==a_rebind_let {
+      let start=locals.len;
+      pattern(self_,tree,pool,context,locals,cn.a,depth+1);
+      if stopped(self_,tree,pool,context,locals) { return; }
+      unique_pattern(self_,tree,pool,context,locals,base,start,start,locals.len,child);
+      if stopped(self_,tree,pool,context,locals) { return; }
+      for ri in 0..pcount {
+       let rchild=tree.children(n.a)[ri];
+       let rn=tree.node(rchild);
+       if rn.tag==squid_parse_ast::tag_pattern_name&&pool.get(rn.a)!="_" {
+        for li in start..locals.len {
+         if locals.items[li]==rn.a {
+          fail(self_,tree,pool,context,locals,c_duplicate_pattern_binding,child,tree.span(child).start,0);
+          return;
+         }
+        }
+       }
+      }
+     }
+    }
    } else {
     var root=n.a; while tree.node(root).tag==a_field_access||tree.node(root).tag==a_index_access { root=tree.node(root).a; } let target=tree.node(root);
     if target.tag==a_name&&!local(self_,tree,pool,context,locals,target.a) { fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(root).start,target.a); return; }

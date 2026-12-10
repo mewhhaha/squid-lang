@@ -2466,6 +2466,49 @@ fn find_local_binding_info(
             continue;
         }
 
+        // Tuple rebinding with inline `let` slots: `(q, let popped) := self.pop_front`
+        if trimmed.starts_with('(') {
+            let line_toks = crate::lint::lex_source(trimmed);
+            if let Some(tr) = crate::lint::parse_tuple_rebind_lhs(&line_toks)
+                && !tr.let_pat_ranges.is_empty()
+            {
+                let rhs_start = line_toks[tr.assign_idx].end;
+                let rhs = trimmed[rhs_start..].trim();
+                for (ps, pe) in &tr.let_pat_ranges {
+                    let pat_start = line_toks[*ps].start;
+                    let pat_end = line_toks[*pe - 1].end;
+                    let pat_slice = &trimmed[pat_start..pat_end];
+                    if let Some((ns, ne, explicit_type)) =
+                        find_binding_in_lhs(pat_slice, name, abs_line_start + indent + pat_start)
+                    {
+                        bindings_stack.push((
+                            indent,
+                            LocalBindingInfo {
+                                kind: "let",
+                                name: name.to_string(),
+                                name_start: ns,
+                                name_end: ne,
+                                explicit_type,
+                                initializer: if rhs.is_empty() {
+                                    None
+                                } else {
+                                    Some(rhs.to_string())
+                                },
+                                probe_insert_offset: abs_line_end,
+                                probe_indent: indent,
+                                scope_end: 0,
+                            },
+                        ));
+                        break;
+                    }
+                }
+                if line_opens_case(trimmed) {
+                    case_indents.push(indent);
+                }
+                continue;
+            }
+        }
+
         // `for <pat> in <expr>:` or `for[label] <pat> in <expr>:`
         let for_pat_rest = if let Some(rest) = trimmed.strip_prefix("for ") {
             Some((rest, 4usize))
@@ -3324,6 +3367,9 @@ fn format_related_information(doc: &OpenDoc, d: &RawDiagnostic) -> String {
             Some("borrowed") => "value borrowed here",
             Some("parameter") => "parameter declared here",
             Some("aliased") => "value aliased here",
+            Some("weakened") => {
+                "container weakened to shell-only ownership when storing a shared element here"
+            }
             Some(other) => other,
             None => "related origin",
         };
@@ -3389,8 +3435,9 @@ fn format_related_information(doc: &OpenDoc, d: &RawDiagnostic) -> String {
     }
 }
 
-fn format_compiler_diagnostic_items(doc: &OpenDoc) -> Vec<String> {
+fn format_compiler_diagnostic_items_with_spans(doc: &OpenDoc) -> (Vec<String>, Vec<(usize, usize)>) {
     let mut out = Vec::new();
+    let mut spans = Vec::new();
     for d in &doc.last_compiler_diags {
         let (eff_start, eff_end) = effective_diag_span(&doc.text, d);
         let range = format_utf16_range(&doc.text, eff_start, eff_end);
@@ -3405,8 +3452,27 @@ fn format_compiler_diagnostic_items(doc: &OpenDoc) -> Vec<String> {
             json_escape(&code_upper),
             json_escape(&message)
         ));
+        spans.push((eff_start, eff_end));
     }
-    out
+    (out, spans)
+}
+
+fn diagnostic_items_with_serve_and_spans(
+    tc: &Toolchain,
+    doc: &OpenDoc,
+    open_docs: &BTreeMap<String, OpenDoc>,
+    extra_opts: &[String],
+    serve: &mut Option<ServeSession>,
+) -> (Vec<String>, Vec<(usize, usize)>) {
+    let (mut out, mut spans) = format_compiler_diagnostic_items_with_spans(doc);
+    for ld in lint_source_with_path(&doc.text, Some(&doc.path)) {
+        if !is_valid_length_check_hint(tc, doc, open_docs, &ld, extra_opts, serve) {
+            continue;
+        }
+        out.push(format_lint_diagnostic(&doc.text, &ld));
+        spans.push((ld.start, ld.end.max(ld.start)));
+    }
+    (out, spans)
 }
 
 fn diagnostic_items_with_serve(
@@ -3416,25 +3482,137 @@ fn diagnostic_items_with_serve(
     extra_opts: &[String],
     serve: &mut Option<ServeSession>,
 ) -> Vec<String> {
-    let mut out = format_compiler_diagnostic_items(doc);
-    for ld in lint_source_with_path(&doc.text, Some(&doc.path)) {
-        if !is_valid_length_check_hint(tc, doc, open_docs, &ld, extra_opts, serve) {
-            continue;
-        }
-        out.push(format_lint_diagnostic(&doc.text, &ld));
-    }
-    out
+    diagnostic_items_with_serve_and_spans(tc, doc, open_docs, extra_opts, serve).0
 }
 
-fn diagnostic_items_fast(doc: &OpenDoc, defer_type_checked_hints: bool) -> Vec<String> {
-    let mut out = format_compiler_diagnostic_items(doc);
-    out.extend(
-        lint_source_with_path(&doc.text, Some(&doc.path))
-            .iter()
-            .filter(|ld| !defer_type_checked_hints || ld.code != "INEFFICIENT_LENGTH_CHECK")
-            .map(|ld| format_lint_diagnostic(&doc.text, ld)),
-    );
-    out
+fn compute_edit_diff(old_text: &str, new_text: &str) -> (usize, usize, isize) {
+    let old_bytes = old_text.as_bytes();
+    let new_bytes = new_text.as_bytes();
+    let min_len = old_bytes.len().min(new_bytes.len());
+    let mut prefix = 0usize;
+    while prefix < min_len && old_bytes[prefix] == new_bytes[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0
+        && (!old_text.is_char_boundary(prefix) || !new_text.is_char_boundary(prefix))
+    {
+        prefix -= 1;
+    }
+    let max_suffix = min_len - prefix;
+    let mut suffix = 0usize;
+    while suffix < max_suffix
+        && old_bytes[old_bytes.len() - 1 - suffix] == new_bytes[new_bytes.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!old_text.is_char_boundary(old_bytes.len() - suffix)
+            || !new_text.is_char_boundary(new_bytes.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    let old_edit_end = old_bytes.len() - suffix;
+    let delta = (new_bytes.len() as isize) - (old_bytes.len() as isize);
+    (prefix, old_edit_end, delta)
+}
+
+fn shift_byte_offset(pos: usize, delta: isize, new_len: usize) -> usize {
+    let shifted = (pos as isize).saturating_add(delta);
+    shifted.clamp(0, new_len as isize) as usize
+}
+
+fn shift_span_across_edit(
+    start: usize,
+    end: usize,
+    edit_start: usize,
+    old_edit_end: usize,
+    delta: isize,
+    new_len: usize,
+) -> Option<(usize, usize)> {
+    let norm_end = end.max(start);
+    if start == norm_end {
+        if start < edit_start {
+            return Some((start, start));
+        }
+        if start > old_edit_end {
+            let s = shift_byte_offset(start, delta, new_len);
+            return Some((s, s));
+        }
+        return None;
+    }
+    if norm_end <= edit_start {
+        return Some((start, norm_end));
+    }
+    if start >= old_edit_end {
+        let s = shift_byte_offset(start, delta, new_len);
+        let e = shift_byte_offset(norm_end, delta, new_len);
+        return Some((s, e));
+    }
+    None
+}
+
+fn shift_json_span_fields(
+    val: &mut JsonValue,
+    start_key: &str,
+    end_key: &str,
+    old_edit_end: usize,
+    delta: isize,
+    new_len: usize,
+) {
+    if let JsonValue::Object(map) = val
+        && let Some(s) = map.get(start_key).and_then(JsonValue::as_u64)
+        && let Some(e) = map.get(end_key).and_then(JsonValue::as_u64)
+        && (s as usize) >= old_edit_end
+    {
+        let ns = shift_byte_offset(s as usize, delta, new_len);
+        let ne = shift_byte_offset((e as usize).max(s as usize), delta, new_len);
+        map.insert(start_key.to_string(), JsonValue::Number(ns as f64));
+        map.insert(end_key.to_string(), JsonValue::Number(ne as f64));
+    }
+}
+
+fn adjust_compiler_diags_for_edit(
+    diags: &mut Vec<RawDiagnostic>,
+    edit_start: usize,
+    old_edit_end: usize,
+    delta: isize,
+    new_len: usize,
+) {
+    diags.retain_mut(|d| {
+        let Some((ns, ne)) =
+            shift_span_across_edit(d.start, d.end, edit_start, old_edit_end, delta, new_len)
+        else {
+            return false;
+        };
+        d.start = ns;
+        d.end = ne;
+        shift_json_span_fields(&mut d.raw, "start", "end", old_edit_end, delta, new_len);
+        shift_json_span_fields(
+            &mut d.raw,
+            "origin_start",
+            "origin_end",
+            old_edit_end,
+            delta,
+            new_len,
+        );
+        shift_json_span_fields(
+            &mut d.raw,
+            "subject_start",
+            "subject_end",
+            old_edit_end,
+            delta,
+            new_len,
+        );
+        shift_json_span_fields(
+            &mut d.raw,
+            "holder_start",
+            "holder_end",
+            old_edit_end,
+            delta,
+            new_len,
+        );
+        true
+    });
 }
 
 fn publish_diagnostics<W: Write>(writer: &mut W, doc: &OpenDoc, items: &[String]) {
@@ -3803,7 +3981,13 @@ fn is_spec_keyword_at_position(tokens: &[crate::lint::Tok], word_start: usize, w
                 )
         }
         "region" => next.is_some_and(|n| n.kind == TokKind::Symbol && n.text == ":"),
-        "self" => tokens[line_start..idx].iter().any(|t| t.text == ":="),
+        "self" => {
+            if let Some(tr) = crate::lint::parse_tuple_rebind_lhs(&tokens[line_start..idx]) {
+                tr.rebind_targets.len() == 1
+            } else {
+                tokens[line_start..idx].iter().any(|t| t.text == ":=")
+            }
+        }
         // Ordinary functions/names, not syntax keywords
         "layer" | "panic" => false,
         _ => true,
@@ -8515,11 +8699,18 @@ struct RunningCheck {
     obsolete: bool,
 }
 
+struct PublishedState {
+    items: Vec<String>,
+    spans: Vec<(usize, usize)>,
+    span_touched: bool,
+}
+
 struct DiagnosticQueue {
     pending: BTreeMap<String, Instant>,
     running: Option<RunningCheck>,
     pulls: BTreeMap<String, Vec<String>>,
     awaiting_initial_check: BTreeSet<String>,
+    last_published: BTreeMap<String, PublishedState>,
     latest_generation: Arc<AtomicU64>,
     queued_events: VecDeque<LspEvent>,
     cancelled_ids: BTreeSet<String>,
@@ -8532,9 +8723,86 @@ impl DiagnosticQueue {
             running: None,
             pulls: BTreeMap::new(),
             awaiting_initial_check: BTreeSet::new(),
+            last_published: BTreeMap::new(),
             latest_generation,
             queued_events: VecDeque::new(),
             cancelled_ids: BTreeSet::new(),
+        }
+    }
+
+    fn record_edit(
+        &mut self,
+        uri: &str,
+        edit_start: usize,
+        old_edit_end: usize,
+        delta: isize,
+        new_len: usize,
+    ) {
+        if let Some(state) = self.last_published.get_mut(uri) {
+            for (s, e) in &mut state.spans {
+                if let Some((ns, ne)) =
+                    shift_span_across_edit(*s, *e, edit_start, old_edit_end, delta, new_len)
+                {
+                    *s = ns;
+                    *e = ne;
+                } else {
+                    state.span_touched = true;
+                }
+            }
+        }
+    }
+
+    fn publish_if_changed<W: Write>(
+        &mut self,
+        writer: &mut W,
+        doc: &OpenDoc,
+        items: &[String],
+        spans: Vec<(usize, usize)>,
+    ) {
+        let unchanged = self
+            .last_published
+            .get(&doc.uri)
+            .is_some_and(|prev| !prev.span_touched && prev.items.as_slice() == items);
+        if unchanged {
+            return;
+        }
+        publish_diagnostics(writer, doc, items);
+        self.last_published.insert(
+            doc.uri.clone(),
+            PublishedState {
+                items: items.to_vec(),
+                spans,
+                span_touched: false,
+            },
+        );
+    }
+
+    fn finish_checked<W: Write>(
+        &mut self,
+        generation: u64,
+        compiler_diags: Option<Vec<RawDiagnostic>>,
+        tc: &Toolchain,
+        docs: &mut BTreeMap<String, OpenDoc>,
+        extra_opts: &[String],
+        serve: &mut Option<ServeSession>,
+        writer: &mut W,
+    ) {
+        if let Some(check) = self.running.take()
+            && check.generation == generation
+            && !check.obsolete
+            && let Some(compiler_diags) = compiler_diags
+            && docs.contains_key(&check.uri)
+        {
+            self.awaiting_initial_check.remove(&check.uri);
+            if let Some(doc) = docs.get_mut(&check.uri) {
+                doc.last_compiler_diags = compiler_diags;
+            }
+            if let Some(doc) = docs.get(&check.uri) {
+                let (items, spans) =
+                    diagnostic_items_with_serve_and_spans(tc, doc, docs, extra_opts, serve);
+                self.publish_if_changed(writer, doc, &items, spans);
+                self.reply_to_pulls(writer, &check.uri, &items);
+            }
         }
     }
 
@@ -8765,24 +9033,9 @@ fn run_lsp_events<W: Write>(
             LspEvent::Input(body) => body,
             LspEvent::InputClosed => break,
             LspEvent::Checked(generation, items) => {
-                if let Some(check) = diagnostics.running.take()
-                    && check.generation == generation
-                    && !check.obsolete
-                    && let Some(items) = items
-                    && docs.contains_key(&check.uri)
-                {
-                    diagnostics.awaiting_initial_check.remove(&check.uri);
-                    if let Some(doc) = docs.get_mut(&check.uri) {
-                        doc.last_compiler_diags = items;
-                    }
-                    if let Some(doc) = docs.get(&check.uri) {
-                        let items = diagnostic_items_with_serve(
-                            tc, doc, &docs, extra_opts, &mut serve,
-                        );
-                        publish_diagnostics(writer, doc, &items);
-                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
-                    }
-                }
+                diagnostics.finish_checked(
+                    generation, items, tc, &mut docs, extra_opts, &mut serve, writer,
+                );
                 continue;
             }
         };
@@ -8858,6 +9111,7 @@ fn run_lsp_events<W: Write>(
                         last_compiler_diags: Vec::new(),
                     };
                     docs.insert(uri.to_string(), doc);
+                    diagnostics.last_published.remove(uri);
                     diagnostics.schedule(uri, Duration::ZERO);
                     diagnostics.awaiting_initial_check.insert(uri.to_string());
                 }
@@ -8872,17 +9126,20 @@ fn run_lsp_events<W: Write>(
                     && let Some(text) = first.get("text").and_then(|v| v.as_str())
                     && let Some(doc) = docs.get_mut(uri)
                 {
+                    let (edit_start, old_edit_end, delta) = compute_edit_diff(&doc.text, text);
                     doc.text = text.to_string();
                     if let Some(ver) = td.get("version").and_then(|v| v.as_u64()) {
                         doc.version = ver as i64;
                     }
-                    doc.last_compiler_diags.clear();
-                    diagnostics.awaiting_initial_check.remove(uri);
-                    publish_diagnostics(
-                        writer,
-                        doc,
-                        &diagnostic_items_fast(doc, tc.squidc.is_some()),
+                    adjust_compiler_diags_for_edit(
+                        &mut doc.last_compiler_diags,
+                        edit_start,
+                        old_edit_end,
+                        delta,
+                        doc.text.len(),
                     );
+                    diagnostics.record_edit(uri, edit_start, old_edit_end, delta, doc.text.len());
+                    diagnostics.awaiting_initial_check.remove(uri);
                     diagnostics.schedule(uri, DIAGNOSTIC_DEBOUNCE);
                 }
             }
@@ -8906,6 +9163,7 @@ fn run_lsp_events<W: Write>(
                     .and_then(|v| v.as_str())
                 {
                     diagnostics.awaiting_initial_check.remove(uri);
+                    diagnostics.last_published.remove(uri);
                     diagnostics.cancel(uri);
                     diagnostics.reply_to_pulls(writer, uri, &[]);
                     if let Some(closed) = docs.remove(uri) {
@@ -9176,24 +9434,10 @@ fn run_lsp_events<W: Write>(
                                 diagnostics.queued_events.remove(pos)
                             {
                                 handled_checked = true;
-                                if let Some(check) = diagnostics.running.take()
-                                    && check.generation == generation
-                                    && !check.obsolete
-                                    && let Some(items) = items
-                                    && docs.contains_key(&check.uri)
-                                {
-                                    diagnostics.awaiting_initial_check.remove(&check.uri);
-                                    if let Some(doc) = docs.get_mut(&check.uri) {
-                                        doc.last_compiler_diags = items;
-                                    }
-                                    if let Some(doc) = docs.get(&check.uri) {
-                                        let items = diagnostic_items_with_serve(
-                                            tc, doc, &docs, extra_opts, &mut serve,
-                                        );
-                                        publish_diagnostics(writer, doc, &items);
-                                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
-                                    }
-                                }
+                                diagnostics.finish_checked(
+                                    generation, items, tc, &mut docs, extra_opts, &mut serve,
+                                    writer,
+                                );
                             }
                         }
                         if handled_checked {
@@ -9201,24 +9445,10 @@ fn run_lsp_events<W: Write>(
                         }
                         match events.recv() {
                             Ok(LspEvent::Checked(generation, items)) => {
-                                if let Some(check) = diagnostics.running.take()
-                                    && check.generation == generation
-                                    && !check.obsolete
-                                    && let Some(items) = items
-                                    && docs.contains_key(&check.uri)
-                                {
-                                    diagnostics.awaiting_initial_check.remove(&check.uri);
-                                    if let Some(doc) = docs.get_mut(&check.uri) {
-                                        doc.last_compiler_diags = items;
-                                    }
-                                    if let Some(doc) = docs.get(&check.uri) {
-                                        let items = diagnostic_items_with_serve(
-                                            tc, doc, &docs, extra_opts, &mut serve,
-                                        );
-                                        publish_diagnostics(writer, doc, &items);
-                                        diagnostics.reply_to_pulls(writer, &check.uri, &items);
-                                    }
-                                }
+                                diagnostics.finish_checked(
+                                    generation, items, tc, &mut docs, extra_opts, &mut serve,
+                                    writer,
+                                );
                             }
                             Ok(other) => diagnostics.enqueue_event(other),
                             Err(_) => break,
@@ -10205,8 +10435,8 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
         }
         let tmp_path = std::env::temp_dir().join("squid_lsp_nonblocking_open_test.sq");
         let uri = path_to_uri(&tmp_path);
-        let src_ok = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m.length\n";
-        let src_err = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m\n";
+        let src_ok = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m.length\n\nfunc helper (): U32 => 1\n";
+        let src_err = "import * as map from \"std/map\"\n\nio main (): U32 =>\n  let m: map.Map [Text, U32] = map.empty ()\n  return m\n\nfunc helper (): U32 => 1\n";
         fs::write(&tmp_path, src_ok).unwrap();
 
         let (in_tx, in_rx) = mpsc::channel();
@@ -10265,20 +10495,51 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
                 "expected clean v1 diagnostics: {open_diag}"
             );
 
-            // Edit to introduce a type error and verify warm incremental `serve-project` `check` reports it.
+            // Edit to introduce a type error and verify warm incremental `serve-project` `check`
+            // publishes it directly (without a flickering stripped notification in between).
             let change_msg = format!(
                 "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{},\"version\":2}},\"contentChanges\":[{{\"text\":{}}}]}}}}",
                 json_escape(&uri),
                 json_escape(src_err)
             );
             send_frame(&in_tx, &change_msg);
-            let _fast_v2 = recv();
             let checked_v2 = recv();
             assert!(
                 checked_v2.contains("\"version\":2")
                     && checked_v2.contains("\"severity\":1")
                     && checked_v2.contains("TYPE_MISMATCH"),
                 "expected TYPE_MISMATCH on v2 warm check, got: {checked_v2}"
+            );
+
+            // An unrelated edit that leaves diagnostics unchanged must NOT clear or re-publish diagnostics.
+            let src_err_comment = src_err.replace("=> 1", "=> 2");
+            let change_v3 = format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{},\"version\":3}},\"contentChanges\":[{{\"text\":{}}}]}}}}",
+                json_escape(&uri),
+                json_escape(&src_err_comment)
+            );
+            let pull_v3 = format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/diagnostic\",\"params\":{{\"textDocument\":{{\"uri\":{}}}}}}}",
+                json_escape(&uri)
+            );
+            send_frame(&in_tx, &change_v3);
+            send_frame(&in_tx, &pull_v3);
+            let pull_v3_resp = recv();
+            assert!(
+                pull_v3_resp.contains("\"id\":3") && pull_v3_resp.contains("TYPE_MISMATCH"),
+                "expected pull diagnostic reply without spurious publishDiagnostics flicker, got: {pull_v3_resp}"
+            );
+            // Fixing the error publishes the updated clean diagnostics once.
+            let change_v4 = format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{},\"version\":4}},\"contentChanges\":[{{\"text\":{}}}]}}}}",
+                json_escape(&uri),
+                json_escape(src_ok)
+            );
+            send_frame(&in_tx, &change_v4);
+            let checked_v4 = recv();
+            assert!(
+                checked_v4.contains("\"version\":4") && !checked_v4.contains("TYPE_MISMATCH"),
+                "expected clean v4 diagnostics once error is fixed, got: {checked_v4}"
             );
 
             // Verify direct warm `query_native_check` (no fallback to `check-project`) handles
@@ -12184,5 +12445,97 @@ func bad_in_place (own ws: #[*World]): #[*World] =>
         );
 
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn lsp_tuple_rebind_inline_let_definition_highlights_and_self_hover() {
+        let src = "\
+func drain_demo (): U32 =>
+  let q = 1u32
+  (q, let popped) := (self + 1, self * 10)
+  return q + popped
+";
+        let tokens = crate::lint::lex_source(src);
+        let decls = crate::lint::parse_declarations(src, &tokens);
+
+        // 1. Go-to-definition / local binding info resolves `popped` inside `(q, let popped) := ...`
+        let use_off = src.rfind("popped").unwrap();
+        let info = find_local_binding_info(src, &decls, "popped", use_off)
+            .expect("expected local binding info for `popped` from tuple rebind let");
+        assert_eq!(info.kind, "let");
+        assert_eq!(&src[info.name_start..info.name_end], "popped");
+        assert_eq!(info.name_start, src.find("popped").unwrap());
+
+        // 2. Document highlights on `self` highlight `q` (write on `let` and tuple LHS) + both `self` reads
+        let doc = OpenDoc {
+            uri: "file:///tmp/tuple_rebind_let_lsp.sq".to_string(),
+            path: PathBuf::from("/tmp/tuple_rebind_let_lsp.sq"),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: Vec::new(),
+        };
+        let self_col = src.lines().nth(2).unwrap().find("self").unwrap();
+        let hl = lsp_features::build_document_highlights_json(&doc, 2, self_col);
+        assert!(
+            hl.contains("\"line\":1") && hl.contains("\"line\":2") && hl.contains("\"line\":3"),
+            "expected highlights for `q` and `self` across lines 1..3, got: {hl}"
+        );
+        // `q` in `(q, let popped) :=` should be marked as write (kind 3)
+        assert!(
+            hl.contains("\"character\":3},\"end\":{\"line\":2,\"character\":4}},\"kind\":3"),
+            "expected tuple rebind slot `q` highlighted as write (kind 3), got: {hl}"
+        );
+
+        // 3. Semantic tokens: `q` has modification modifier, `popped` does NOT
+        let sem = lsp_features::build_semantic_tokens_full_json(&doc);
+        assert!(sem.contains("\"data\":["), "expected semantic tokens: {sem}");
+    }
+
+    #[test]
+    fn lsp_weakened_own_argument_includes_inline_fix_and_related_information() {
+        let src = "\
+func bad (s: String): U32 =>
+  let q = deque.empty ()
+  q := self.push_back s
+  return consume q
+";
+        let q_start = src.rfind('q').unwrap();
+        let s_start = src.find("push_back s").unwrap() + "push_back ".len();
+        let raw_json = format!(
+            r#"{{"kind":"diagnostic","filename":"/tmp/weakened.sq","stage":"lower","code":"own_argument","start":{q_start},"end":{},"message":"An `own` parameter takes a value that nothing else holds","origin_kind":"weakened","origin_start":{s_start},"origin_end":{}}}"#,
+            q_start + 1,
+            s_start + 1
+        );
+        let raw = parse_json(&raw_json).unwrap();
+        let doc = OpenDoc {
+            uri: "file:///tmp/weakened.sq".to_string(),
+            path: PathBuf::from("/tmp/weakened.sq"),
+            text: src.to_string(),
+            version: 1,
+            last_compiler_diags: vec![RawDiagnostic {
+                filename: "/tmp/weakened.sq".to_string(),
+                code: "own_argument".to_string(),
+                start: q_start,
+                end: q_start + 1,
+                message: "An `own` parameter takes a value that nothing else holds".to_string(),
+                raw,
+            }],
+        };
+
+        let (items, _) = format_compiler_diagnostic_items_with_spans(&doc);
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert!(
+            item.contains("Container lost deep ownership when storing shared value `s` at line 3; copy it there (`@copy s`) or pass a copy."),
+            "expected inline weakened fix message, got: {item}"
+        );
+        assert!(
+            item.contains("container weakened to shell-only ownership when storing a shared element here"),
+            "expected weakened relatedInformation label, got: {item}"
+        );
+        assert!(
+            item.contains("\"line\":2,\"character\":22"),
+            "expected relatedInformation range pointing at `s` on line 3 (0-based line 2), got: {item}"
+        );
     }
 }

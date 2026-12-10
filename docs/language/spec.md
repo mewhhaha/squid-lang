@@ -760,15 +760,22 @@ LetStmt = "let" Pattern (":" Type)? "=" Expression ("else" ":" Suite)?
 ### 9.2 Shadowing: `:=` and `self`
 
 ```
-Rebind = Place ":=" Expression
-       | "(" LowerName ("," LowerName)+ ")" ":=" Expression
-Place  = LowerName ("." LowerName | "[" Expression "]")*
+Rebind     = Place ":=" Expression
+           | "(" RebindSlot ("," RebindSlot)+ ","? ")" ":=" Expression
+RebindSlot = LowerName | "_" | "let" Pattern
+Place      = LowerName ("." LowerName | "[" Expression "]")*
 ```
 
 - `name := expr` consumes the old version of `name` (visible as `self` on the
   RHS) and shadows `name` with the new value for the rest of its scope.
-- `(a, b) := expr` evaluates `expr` to a tuple and shadows each named local
-  simultaneously (`_` discards an element).
+- `(slot1, slot2, ...) := expr` evaluates `expr` once to a tuple and updates
+  every slot simultaneously: a bare `LowerName` rebinds an existing local, `_`
+  discards an element, and `let Pattern` introduces new irrefutable bindings for
+  the rest of the suite (e.g., `(q, let popped) := self.pop_front`,
+  `(visited, let added) := self.insert_new k`, `(let plan, world) := step self dt`).
+  When there is **exactly one** rebound local across the tuple, `self` is bound
+  to that local's prior value on the RHS; when there are zero or two or more
+  rebound locals, `self` is not bound.
 - `name.path := expr` builds the successor along `path` with `self` naming the
   old leaf value. The root and all index expressions evaluate once, left to
   right.
@@ -803,7 +810,15 @@ Place  = LowerName ("." LowerName | "[" Expression "]")*
    - `own` parameter = **taken linearly**. The argument must be linear (or a
      disjoint linear field of a linear local). The caller's name/field is spent
      until shadowed again (`let (plan, w) = step world dt; world := w`).
-   - Every non-`io` call result is linear and belongs solely to the caller.
+   - A generic container operation can take a container with uniquely owned
+     outer storage and shared elements when its signature preserves the
+     container and the operation needs only outer ownership. Storing a
+     borrowed element can leave a container in this state.
+   - Non-`io` call results are linear by default. When an operation takes a
+     container with shared elements, direct destructuring of a pair of the
+     container and an element preserves outer ownership of the container.
+     The element may still be shared and requires an independent copy
+     before an in-place update.
    - Partial application cannot supply an `own` parameter unless the whole call
      is saturated.
 4. **Explicit `@copy` and `@freeze`:**
@@ -846,12 +861,19 @@ let score = fork world:
     an indented `Suite` or a single `Statement` on the same line after `:`
     (e.g., `if n == 0: return 0`, `else n < 4: break`, `while i < n: i := self + 1`,
     `while let $Just x = next_item i: i := self + x`, `for x := in xs: x := self + 1`).
-  - **Simultaneous tuple rebinding:** `(a, b, ...) := expr` evaluates `expr`
-    once and simultaneously rebinds two or more distinct existing locals (with
-    `_` allowed as a discard slot), e.g., `(a, b) := (b, a)` or
-    `(c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, id)`. `self` is not
-    bound on the right-hand side of a tuple rebinding. Duplicate target names
-    are rejected (`duplicate_pattern_binding`), and unknown target names are
+  - **Simultaneous tuple rebinding:** `(slot1, slot2, ...) := expr` evaluates
+    `expr` once and simultaneously processes two or more tuple slots: each slot
+    is either an existing local to rebind, `_` to discard, or an irrefutable
+    `let Pattern` introducing new local bindings for the remaining suite (e.g.,
+    `(a, b) := (b, a)`, `(q, let popped) := self.pop_front`,
+    `(visited, let added) := self.insert_new k`,
+    `(let plan, world) := step self dt`, or
+    `(c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, id)`). When there is
+    exactly one non-wildcard rebound target, `self` is bound on the right-hand
+    side to that target's prior value; when there are zero or two or more
+    rebound targets, `self` is not bound. Refutable `let` slots are rejected
+    (`non_exhaustive_match`), duplicate names across rebind and `let` slots are
+    rejected (`duplicate_pattern_binding`), and unknown rebind targets are
     rejected (`unknown_rebinding`).
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,

@@ -212,9 +212,9 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Guide — Testing",
         )),
         "self" => Some((
-            "x := self + 1  |  arr := self.push v",
-            "Inside the right-hand side of `:=`, refers to the previous owned value of the binding being updated in place without aliasing.",
-            "Squid Spec §1, §9 — In-Place Rebinding",
+            "x := self + 1  |  arr := self.push v  |  (q, let item) := self.pop_front",
+            "Inside the right-hand side of `:=`, refers to the previous owned value of the single binding being updated in place without aliasing (including tuple rebinds with exactly one rebound target, such as `(q, let popped) := self.pop_front`).",
+            "Squid Spec §1, §9.2 — In-Place Rebinding",
         )),
         "true" => Some((
             "true: Bool",
@@ -443,8 +443,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
 
         // --- Operators & Sigils ---
         ":=" => Some((
-            "target := expr   (uses `self` for prior value)  |  (a, b) := (x, y)",
-            "Pure shadowing evolution / in-place update. Evolves an existing local binding, tuple of locals simultaneously (`(a, b) := (b, a)`), array slot (`arr[i] := v`), or record field in place when uniquely owned.",
+            "target := expr  |  (a, b) := (x, y)  |  (q, let popped) := self.pop_front",
+            "Pure shadowing evolution / in-place update. Evolves an existing local binding, tuple of locals simultaneously (`(a, b) := (b, a)`), mixed tuple rebind with inline irrefutable `let <pat>` slots (`(q, let popped) := self.pop_front`), array slot (`arr[i] := v`), or record field in place when uniquely owned. `self` is bound on the RHS whenever there is a single rebound target.",
             "Squid Spec §1, §3.5, §9.2 — In-Place Evolution",
         )),
         "=>" => Some((

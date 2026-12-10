@@ -12,7 +12,7 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 | `Some 1`, `None` | `$Just 1`, `$Nothing` | Constructors always require `$`; prelude option is `$Just` / `$Nothing` |
 | `a && b`, `a \|\| b`, `!a` | `a and b`, `a or b`, `not a` | Word boolean operators |
 | `xs.len` | `xs.length` | Array length property is `.length` |
-| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local evolution uses `:=` (`x := self + 1`, `(a, b) := (b, a)`) |
+| `mut x = 1` / `var x = 1` | `let x = 1` then `x := 2` | Local evolution uses `:=` (`x := self + 1`, `(a, b) := (b, a)`, `(q, let item) := self.pop_front`) |
 | `1 + 2.0` | `@u32.to_f32 1 + 2.0` | No implicit `U32` / `F32` conversion |
 | `let t = Clock.now ()` | `use t <- Clock.now ()` | Effects require `use <-` and `handler` + `.handle ... .run` / `@handle` |
 | Updating a borrowed param | `func f (xs: own #[U32]): #[U32] =>` | Mark parameter `own` or copy via `let local = xs.copy` |

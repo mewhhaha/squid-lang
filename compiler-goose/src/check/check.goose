@@ -6855,7 +6855,7 @@ fn flushGlobalDiagnostics(self_:Engine&,binding:u32)->squid_error::Error {
 struct ScheduledGlobal {frame:GlobalFrame,references:const squid_reuse_global_references::Reference[:],next:i64=0,value:squid_support::Option<u32> =squid_support::none<u32>(),finished:bool=false,before:squid_support::Option<Global> =squid_support::none<Global>(),owner:u32=0,diagnostic_start:i64,diagnostic_at:squid_support::Option<i64> =squid_support::none<i64>()}
 reusable[] var scheduled_frame_runs:ScheduledGlobal[>..];
 type ScheduledFrames=squid_support_pooled_buffer::Buffer<ScheduledGlobal>;
-recursive fn scheduledFrame(self_:Engine&,binding:u32,before:squid_support::Option<Global>,owner:u32,diagnostic_at:squid_support::Option<i64>)->ScheduledGlobal,squid_error::Error {var resolver=makeDiscoveryResolver(self_);let references,error=squid_reuse_global_references::discover(self_.tree,self_.bindings[binding].declaration,resolver,self_.self_name,self_.inference_transitions,self_.inference_limit);if error!=squid_error::Error.none {if error==squid_error::Error.type_limit && self_.inference_transitions>=self_.inference_limit {self_.exhaustBudget();}return default<ScheduledGlobal>(),error;}let diagnostic_start=self_.diagnostics.len;let frame,err=self_.beginGlobal(binding);if err!=squid_error::Error.none {squid_reuse_global_references::release(references);return default<ScheduledGlobal>(),err;}return ScheduledGlobal{frame:frame,references:references,before:before,owner:owner,diagnostic_start:diagnostic_start,diagnostic_at:diagnostic_at, ..},squid_error::Error.none;}
+recursive fn scheduledFrame(self_:Engine&,binding:u32,before:squid_support::Option<Global>,owner:u32,diagnostic_at:squid_support::Option<i64>)->ScheduledGlobal,squid_error::Error {var resolver=makeDiscoveryResolver(self_);let underscore_sym,_=self_.pool.lookup("_");let references,error=squid_reuse_global_references::discover(self_.tree,self_.bindings[binding].declaration,resolver,self_.self_name,underscore_sym,self_.inference_transitions,self_.inference_limit);if error!=squid_error::Error.none {if error==squid_error::Error.type_limit && self_.inference_transitions>=self_.inference_limit {self_.exhaustBudget();}return default<ScheduledGlobal>(),error;}let diagnostic_start=self_.diagnostics.len;let frame,err=self_.beginGlobal(binding);if err!=squid_error::Error.none {squid_reuse_global_references::release(references);return default<ScheduledGlobal>(),err;}return ScheduledGlobal{frame:frame,references:references,before:before,owner:owner,diagnostic_start:diagnostic_start,diagnostic_at:diagnostic_at, ..},squid_error::Error.none;}
 recursive fn inferScheduledGlobal(self_:Engine&,initial:u32)->squid_error::Error {assert(!self_.global_driver);self_.global_driver=true;var frames=ScheduledFrames{..};let error=inferScheduledWork(self_,initial,frames);while frames.items.len!=0 {var unfinished=frames.items[frames.items.len-1];frames.resize(frames.items.len-1);squid_reuse_global_references::release(unfinished.references);unfinished.frame.context.restore(self_);}frames.deinit(scheduled_frame_runs);self_.global_driver=false;return error;}
 recursive fn pushScheduled(self_:Engine&,frames:ScheduledFrames&,binding:u32,before:squid_support::Option<Global>,owner:u32,at:squid_support::Option<i64>)->squid_error::Error {let err=frames.ensure(frames.items.len+1,scheduled_frame_runs);if err!=squid_error::Error.none {return err;}let frame,error=self_.scheduledFrame(binding,before,owner,at);if error!=squid_error::Error.none {return error;}return frames.push(frame,scheduled_frame_runs);}
 recursive fn inferScheduledWork(self_:Engine&,initial:u32,frames:ScheduledFrames&)->squid_error::Error {let err=pushScheduled(self_,frames,initial,squid_support::none<Global>(),0,squid_support::none<i64>());if err!=squid_error::Error.none {return err;}while frames.items.len!=0 {let err=self_.inferenceTransition();if err!=squid_error::Error.none {return err;}let index=frames.items.len-1;
@@ -10684,9 +10684,22 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
  let node=self_.tree.node(id);
  let count=self_.tree.children(node.a).len;
  var has_err=false;
+ var has_let=false;
+ var rebind_slots:i64=0;
+ var single_rebind_prev:u32=0;
  for i in 0..count {
   let child=self_.tree.children(node.a)[i];
   let cn=self_.tree.node(child);
+  if cn.tag==squid_parse_ast::tag_rebind_let {
+   has_let=true;
+   let wt,werr=self_.types.fresh();
+   if werr!=squid_error::Error.none {return Flow{..},werr;}
+   let e0=names.append(0); if e0!=squid_error::Error.none {return Flow{..},e0;}
+   let e1=prevs.append(0); if e1!=squid_error::Error.none {return Flow{..},e1;}
+   let e2=wanted_tys.append(wt); if e2!=squid_error::Error.none {return Flow{..},e2;}
+   let e3=with_outers.append(0); if e3!=squid_error::Error.none {return Flow{..},e3;}
+   continue;
+  }
   let name=cn.a;
   let aerr=names.append(name);
   if aerr!=squid_error::Error.none {return Flow{..},aerr;}
@@ -10698,6 +10711,7 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
    let e3=with_outers.append(0); if e3!=squid_error::Error.none {return Flow{..},e3;}
    continue;
   }
+  rebind_slots+=1;
   var dup=false;
   for j in 0..i {
    if prevs.items[j]!=0 && names.items[j]==name {dup=true;break;}
@@ -10735,6 +10749,7 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
    if err!=squid_error::Error.none {return Flow{..},err;}
    has_err=true;
   }
+  single_rebind_prev=previous.value;
   let wo=self_.findWithOuterTarget(previous.value);
   let e1=prevs.append(previous.value); if e1!=squid_error::Error.none {return Flow{..},e1;}
   let e2=wanted_tys.append(self_.bindings[previous.value].ty); if e2!=squid_error::Error.none {return Flow{..},e2;}
@@ -10742,8 +10757,15 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
  }
  let wanted_tuple,wterr=self_.types.product(wanted_tys.items);
  if wterr!=squid_error::Error.none {return Flow{..},wterr;}
+ let self_scope=self_.env.len;
+ let bound_self=rebind_slots==1 && single_rebind_prev!=0;
+ if bound_self { self_.env.push(Entry{self_.self_name,single_rebind_prev, ..}); }
  let value_ty,verr=self_.pureExpression(node.b,wanted_tuple);
- if verr!=squid_error::Error.none {return Flow{..},verr;}
+ if verr!=squid_error::Error.none {
+  if bound_self { self_.env.resize(self_scope); }
+  return Flow{..},verr;
+ }
+ if bound_self { removeSelfEntry(self_,self_scope); }
  let root,rerr=self_.types.resolve(value_ty,0);
  if rerr!=squid_error::Error.none {return Flow{..},rerr;}
  let exits=root==squid_check_types::never;
@@ -10751,16 +10773,47 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
   let cerr=self_.constrainValue(node.b,value_ty,wanted_tuple,id);
   if cerr!=squid_error::Error.none {return Flow{..},cerr;}
  }
+ if has_let {
+  let ferr=self_.solveFields();
+  if ferr!=squid_error::Error.none {return Flow{..},ferr;}
+ }
  self_.expr_types[node.a]=wanted_tuple;
+ let bind_scope=self_.env.len;
  for i in 0..count {
   let child=self_.tree.children(node.a)[i];
+  let cn=self_.tree.node(child);
+  let elem_ty=wanted_tys.items[i];
+  if cn.tag==squid_parse_ast::tag_rebind_let {
+   self_.expr_types[child]=elem_ty;
+   let saved=self_.let_pattern_source;
+   self_.let_pattern_source=id;
+   let total,perr=self_.pattern(cn.a,elem_ty,bind_scope,[],false);
+   self_.let_pattern_source=saved;
+   if perr!=squid_error::Error.none {return Flow{..},perr;}
+   if !total && !has_err {
+    let derr=self_.diagnostic(Code.non_exhaustive_match,child);
+    if derr!=squid_error::Error.none {return Flow{..},derr;}
+   }
+   self_.resolved[child]=self_.resolved[cn.a];
+   continue;
+  }
   let prev=prevs.items[i];
   if prev==0 {
    self_.resolved[child]=0;
-   self_.expr_types[child]=wanted_tys.items[i];
+   self_.expr_types[child]=elem_ty;
    continue;
   }
-  let elem_ty=wanted_tys.items[i];
+  var dup_let=false;
+  for prior in self_.env[bind_scope..] {
+   if prior.name==names.items[i] {dup_let=true;break;}
+  }
+  if dup_let {
+   let derr=self_.diagnostic(Code.duplicate_pattern_binding,child);
+   if derr!=squid_error::Error.none {return Flow{..},derr;}
+   self_.resolved[child]=0;
+   self_.expr_types[child]=elem_ty;
+   continue;
+  }
   let wo=with_outers.items[i];
   if wo!=0 {
    let cerr=self_.constrainValue(node.b,elem_ty,self_.bindings[wo].ty,child);

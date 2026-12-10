@@ -1,0 +1,8 @@
+// rejects: unknown_value
+func bad (): U32 =>
+  let a = 1u32
+  let b = 2u32
+  (a, b, let out) := (self, b, a)
+  return a + b + out
+
+io main (): U32 => bad ()

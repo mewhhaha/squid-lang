@@ -1,0 +1,175 @@
+import * as deque from "std/deque"
+import * as map from "std/map"
+import * as set from "std/set"
+import * as test from "std/test"
+
+type Point is data = $Point { x: U32, y: U32 }
+
+type StepEff is effect = {
+  bump: U32 -> U32,
+}
+
+func step_world (dt: U32) -> (world: U32): (U32, U32) =>
+  return (world * 2 + dt, world + dt)
+
+func step_three (tag: U32) -> (state: U32): (U32, U32, U32) =>
+  return (999u32, tag + state, state + 10)
+
+func split_pair (q: U32): (U32, (U32, U32)) =>
+  return (q + 1, (q * 10, q * 100))
+
+func split_point (q: U32): (U32, Point) =>
+  return (q + 5, $Point { x: q, y: q * 2 })
+
+func drain_u32_queue (): U32 =>
+  let q: deque.Deque U32 = deque.empty ()
+  q := self.push_back 1u32
+  q := self.push_back 2u32
+  let sum = 0u32
+  let steps = 0u32
+  for ever:
+    (q, let popped) := self.pop_front
+    case popped of
+      $Nothing =>
+        break
+      $Just v =>
+        sum := self + v
+        steps := self + 1
+        if v < 3u32:
+          q := self.push_back (v + 2u32)
+  return sum * 10 + steps
+
+func drain_string_queue_bfs (): U32 =>
+  let q: deque.Deque String = deque.empty ()
+  q := self.push_back "A"
+  let visited: set.Set String = set.empty ()
+  (visited, let first_new) := self.insert_new "A"
+  let count = if first_new then 1u32 else 0u32
+  for ever:
+    (q, let popped) := self.pop_front
+    case popped of
+      $Nothing =>
+        break
+      $Just node =>
+        if node == "A":
+          for nxt in #["B", "C", "A"]:
+            (visited, let added) := self.insert_new (@copy nxt)
+            if added:
+              count := self + 1
+              q := self.push_back (@copy nxt)
+        else node == "B":
+          (visited, let added) := self.insert_new "D"
+          if added:
+            count := self + 1
+            q := self.push_back "D"
+  return count * 10 + visited.length
+
+func map_remove_and_discard_self (): U32 =>
+  let m: map.Map [String, U32] = map.empty ()
+  m := self.insert "a" 10u32
+  m := self.insert "b" 20u32
+  m := self.insert "c" 30u32
+  (m, let removed_b) := self.remove_entry "b"
+  (m, _) := self.remove_entry "c"
+  let got_b = case removed_b of
+    $Just v => v
+    $Nothing => 0u32
+  let got_a = m.get_or "a" 0u32
+  return got_b * 100 + got_a + m.length
+
+func second_and_third_slot_self (): U32 =>
+  let world = 10u32
+  (let plan, world) := step_world 3u32 self
+  (_, let tag, world) := step_three 5u32 self
+  return plan * 1000 + tag * 10 + world
+
+func nested_let_patterns (): U32 =>
+  let q = 3u32
+  (q, let (a, b)) := split_pair self
+  (q, let $Point { x, y }) := split_point self
+  (let p, let r) := (a + b, x + y)
+  return q * 1000 + p + r
+
+func multi_rebind_with_let (): U32 =>
+  let a = 1u32
+  let b = 1u32
+  let total = 0u32
+  for _ in 0..5:
+    (a, b, let next_val) := (b, a + b, a + b)
+    total := self + next_val
+  return a * 1000 + b * 100 + total
+
+func shadowing_and_loop_targets (): U32 =>
+  let x = 10u32
+  let acc = 1u32
+  // RHS sees outer x (= 10) and self (= acc = 1) before shadowing x with 20
+  (acc, let x) := (self + x, x * 2)
+  // Loop-local `let x` must NOT carry outer `x` across loop iterations
+  for _ in 0..3:
+    (acc, let x) := (self + 1, self * 2)
+    x := self + 1
+    acc := self + (x % 3)
+  return acc * 100 + x
+
+func with_handler_outer_rebind (): U32 =>
+  let acc = 10u32
+  let last_delta = 0u32
+  handler h: StepEff =>
+    bump d =>
+      (acc, let doubled) := (self + d, d * 2)
+      last_delta := doubled
+      return acc
+  let body = func (): U32 =>
+    use v1 <- StepEff.bump 4u32
+    use v2 <- StepEff.bump 6u32
+    return v1 + v2
+  let r1 = body.handle h
+    .run ()
+  return r1 * 100 + acc * 10 + last_delta
+
+@[test.suite]
+test "deque FIFO drain with inline let and self":
+  // Queue: 1 -> 2,3 -> 3,4 -> 4 -> done; values = 1+2+3+4 = 10, steps = 4
+  use test.eq "u32 fifo" 104u32 (drain_u32_queue ())
+
+@[test.suite]
+test "heap String deque and set.insert_new BFS in for ever":
+  // Nodes A, B, C, D => count = 4, visited.length = 4
+  use test.eq "string bfs" 44u32 (drain_string_queue_bfs ())
+
+@[test.suite]
+test "map.remove_entry with let and wildcard self":
+  // removed_b = 20, got_a = 10, remaining length = 1 => 2011
+  use test.eq "map remove" 2011u32 (map_remove_and_discard_self ())
+
+@[test.suite]
+test "self works when single rebind slot is not first":
+  // world=10 -> plan=23, world=13 -> tag=18, world=23 => 23000 + 180 + 23 = 23203
+  use test.eq "slot order" 23203u32 (second_and_third_slot_self ())
+
+@[test.suite]
+test "nested tuple, constructor, and all-let patterns in tuple rebind":
+  // q=3 -> q=4, a=30, b=300 -> q=9, x=4, y=8 -> p=330, r=12 => 9000 + 342 = 9342
+  use test.eq "nested let" 9342u32 (nested_let_patterns ())
+
+@[test.suite]
+test "multiple rebinds plus inline let in loop":
+  // Iter 1: (1,2,2), 2: (2,3,3), 3: (3,5,5), 4: (5,8,8), 5: (8,13,13)
+  // a=8, b=13, total=31 => 8000 + 1300 + 31 = 9331
+  use test.eq "multi rebind" 9331u32 (multi_rebind_with_let ())
+
+@[test.suite]
+test "shadowing outer local and loop target isolation":
+  // Before loop: acc=11, x=20.
+  // Iter 1: acc=12, local x=22->23, 23%3=2 => acc=14
+  // Iter 2: acc=15, local x=28->29, 29%3=2 => acc=17
+  // Iter 3: acc=18, local x=34->35, 35%3=2 => acc=20
+  // Outer x remains 20 => 20 * 100 + 20 = 2020
+  use test.eq "shadow loop" 2020u32 (shadowing_and_loop_targets ())
+
+@[test.suite]
+test "tuple rebind with let inside with handler updating outer local":
+  // bump 4 => acc=14, last_delta=8, v1=14
+  // bump 6 => acc=20, last_delta=12, v2=20
+  // r1=34 => 3400 + 200 + 12 = 3612
+  use test.eq "handler outer" 3612u32 (with_handler_outer_rebind ())

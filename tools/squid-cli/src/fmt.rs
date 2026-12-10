@@ -3660,8 +3660,8 @@ func demo (own xs: #[U32]) -> (own pairs: #[(U32, U32)]) -> (own code: %[Instr])
 
     #[test]
     fn formats_tuple_destructuring_rebind() {
-        let ugly = "func swap_demo (x: U32) -> (y: U32): U32 =>\n  let a=x\n  let b=y\n  (a,b):=(b,a)\n  (a,_):=(a+1,0)\n  return a+b\n";
-        let expected = "func swap_demo (x: U32) -> (y: U32): U32 =>\n  let a = x\n  let b = y\n  (a, b) := (b, a)\n  (a, _) := (a + 1, 0)\n  return a + b\n";
+        let ugly = "func swap_demo (x: U32) -> (y: U32): U32 =>\n  let a=x\n  let b=y\n  (a,b):=(b,a)\n  (a,_):=(a+1,0)\n  (a,let popped):=self.pop_front\n  (let (p,q),b):=((1,2),self+1)\n  return a+b+p+q\n";
+        let expected = "func swap_demo (x: U32) -> (y: U32): U32 =>\n  let a = x\n  let b = y\n  (a, b) := (b, a)\n  (a, _) := (a + 1, 0)\n  (a, let popped) := self.pop_front\n  (let (p, q), b) := ((1, 2), self + 1)\n  return a + b + p + q\n";
         let out = format_source(ugly);
         assert_eq!(out, expected);
         assert_eq!(format_source(&out), out);

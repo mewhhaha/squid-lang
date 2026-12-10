@@ -300,6 +300,13 @@ point.x := self + 1.0
 //      ^ operator
 //         ^ variable.builtin
 
+(q, let popped) := self.pop_front
+//  ^^^ keyword.storage.type
+//      ^^^^^^ variable
+//              ^^ operator
+//                 ^^^^ variable.builtin
+//                      ^^^^^^^^^ variable.other.member
+
 "Hello ${world}"
 //     ^^ string
 //     ^^ !punctuation.special

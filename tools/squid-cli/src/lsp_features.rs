@@ -654,12 +654,29 @@ pub(super) fn build_workspace_symbols_json(
 
 fn rebind_target_on_line(line: &str) -> Option<String> {
     let toks = lex_source(line);
+    if let Some(tr) = crate::lint::parse_tuple_rebind_lhs(&toks) {
+        return if tr.rebind_targets.len() == 1 {
+            Some(toks[tr.rebind_targets[0]].text.clone())
+        } else {
+            None
+        };
+    }
     let idx = toks.iter().position(|t| t.kind == TokKind::Symbol && t.text == ":=")?;
     if idx >= 1 && toks[0].kind == TokKind::Ident {
         Some(toks[0].text.clone())
     } else {
         None
     }
+}
+
+fn is_tuple_rebind_target_at(line: &str, line_start: usize, tok_start: usize) -> bool {
+    let toks = lex_source(line);
+    let Some(tr) = crate::lint::parse_tuple_rebind_lhs(&toks) else {
+        return false;
+    };
+    tr.rebind_targets
+        .iter()
+        .any(|&ti| line_start + toks[ti].start == tok_start)
 }
 
 pub(super) fn build_document_highlights_json(doc: &OpenDoc, line: usize, col: usize) -> String {
@@ -759,10 +776,12 @@ pub(super) fn build_document_highlights_json(doc: &OpenDoc, line: usize, col: us
                     && tokens[idx - 4].text == "for"
                     && crate::lint::attached_loop_label_at(&tokens, idx - 4)
                         .is_some_and(|(_, after)| after == idx));
+            let (ls, le) = line_bounds_at(&doc.text, tok.start);
             let is_write = is_for_binder
                 || (idx + 1 < tokens.len()
                     && tokens[idx + 1].kind == TokKind::Symbol
-                    && tokens[idx + 1].text == ":=");
+                    && tokens[idx + 1].text == ":=")
+                || is_tuple_rebind_target_at(&doc.text[ls..le], ls, tok.start);
             highlights.push((tok.start, tok.end, if is_write { 3 } else { 2 }));
         } else if tok.text == "self" {
             let (ls, le) = line_bounds_at(&doc.text, tok.start);
@@ -1351,21 +1370,32 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
             if tokens[i - 1].kind == TokKind::Ident {
                 rebound_vars.insert((enc.decl_start, tokens[i - 1].text.clone()));
             } else if tokens[i - 1].kind == TokKind::Symbol && tokens[i - 1].text == ")" {
+                let mut depth = 1i32;
                 let mut k = i - 1;
                 while k > 0 {
                     k -= 1;
-                    if tokens[k].kind == TokKind::Symbol && tokens[k].text == "(" {
-                        for tok in &tokens[k + 1..i - 1] {
-                            if tok.kind == TokKind::Ident && tok.text != "_" {
-                                rebound_vars.insert((enc.decl_start, tok.text.clone()));
+                    if tokens[k].kind == TokKind::Symbol {
+                        match tokens[k].text.as_str() {
+                            ")" | "]" | "}" => depth += 1,
+                            "(" | "[" | "#[" | "%[" | "~[" | "&[" | "@[" | "{" => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    if tokens[k].text == "("
+                                        && let Some(tr) =
+                                            crate::lint::parse_tuple_rebind_lhs(&tokens[k..=i])
+                                    {
+                                        for ti in tr.rebind_targets {
+                                            rebound_vars.insert((
+                                                enc.decl_start,
+                                                tokens[k + ti].text.clone(),
+                                            ));
+                                        }
+                                    }
+                                    break;
+                                }
                             }
+                            _ => {}
                         }
-                        break;
-                    }
-                    if !(tokens[k].kind == TokKind::Ident
-                        || (tokens[k].kind == TokKind::Symbol && tokens[k].text == ","))
-                    {
-                        break;
                     }
                 }
             }

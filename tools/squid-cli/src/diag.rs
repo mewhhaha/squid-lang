@@ -1161,7 +1161,11 @@ pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<Diagnostic
                 &wrapped,
             )
         }
-        "RESULT_NOT_OWNED" if !snippet.is_empty() && !snippet.ends_with(".copy") => {
+        "RESULT_NOT_OWNED"
+            if origin_kind != Some("weakened")
+                && !snippet.is_empty()
+                && !snippet.ends_with(".copy") =>
+        {
             if snippet.chars().any(char::is_whitespace) {
                 edit("Return a copy", start, end, &format!("({snippet}).copy"))
             } else {
@@ -1399,6 +1403,34 @@ pub fn diagnostic_hint(record: &JsonValue, source: &str) -> Option<String> {
     diagnostic_advice(&code, record, Some(source), start, end)
 }
 
+fn diagnostic_origin_location(record: &JsonValue, source: Option<&str>) -> Option<(usize, String)> {
+    let source = source?;
+    let start = diagnostic_offset(record, "origin_start")
+        .or_else(|| record.get("details").and_then(|d| diagnostic_offset(d, "origin_start")))?;
+    let end = diagnostic_offset(record, "origin_end")
+        .or_else(|| record.get("details").and_then(|d| diagnostic_offset(d, "origin_end")))?;
+    if start >= end || end > source.len() {
+        return None;
+    }
+    let (line, ..) = byte_to_line_col(source, start);
+    let raw = source.get(start..end)?.lines().next()?.trim();
+    let snippet = if raw.chars().count() > 48 {
+        let head: String = raw.chars().take(45).collect();
+        format!("{head}...")
+    } else {
+        raw.to_string()
+    };
+    Some((line, snippet))
+}
+
+fn format_copy_suggestion(expr: &str) -> String {
+    if expr.chars().any(char::is_whitespace) {
+        format!("@copy ({expr})")
+    } else {
+        format!("@copy {expr}")
+    }
+}
+
 fn diagnostic_advice(
     code: &str,
     record: &JsonValue,
@@ -1409,6 +1441,15 @@ fn diagnostic_advice(
     let snippet = source
         .and_then(|source| source.get(start..end))
         .unwrap_or("");
+    let origin_kind = record
+        .get("origin_kind")
+        .and_then(JsonValue::as_str)
+        .or_else(|| {
+            record
+                .get("details")
+                .and_then(|d| d.get("origin_kind"))
+                .and_then(JsonValue::as_str)
+        });
     match code {
         "UNKNOWN_VALUE" | "UNSUPPORTED_TYPE" if snippet.trim() == "str" => {
             Some("Use `String` for UTF-8 strings or `Text` for Unicode scalar sequences.".into())
@@ -1424,7 +1465,59 @@ fn diagnostic_advice(
         "KERNEL_EFFECTFUL" => Some("Keep `#kernel` and `#process` pure. Handle effects outside the kernel or process.".into()),
         "ENTRY_TYPE" => Some("Use an ABI-8 scalar or packet such as `#[U32]` at a raw `io` boundary. Use `#kernel` or `#process` for supported structured types.".into()),
         "DEPENDENT_LAZY_USE" => Some("Use strict `use x <- ...` for dependent steps, or read the earlier `<~` binding in a separate statement before starting the next `<~` batch.".into()),
-        "ALIASED_UPDATE" if record.get("origin_kind").and_then(JsonValue::as_str) == Some("aliased")
+        "OWN_ARGUMENT" | "RESULT_NOT_OWNED" if origin_kind == Some("weakened") => {
+            let tail = if code == "RESULT_NOT_OWNED" {
+                "or return a deep copy."
+            } else {
+                "or pass a copy."
+            };
+            match diagnostic_origin_location(record, source) {
+                Some((line, origin_snippet)) if !origin_snippet.is_empty() => Some(format!(
+                    "Container lost deep ownership when storing shared value `{origin_snippet}` at line {line}; copy it there (`{}`) {tail}",
+                    format_copy_suggestion(&origin_snippet)
+                )),
+                Some((line, _)) => Some(format!(
+                    "Container lost deep ownership when storing a shared element at line {line}; copy the element there {tail}"
+                )),
+                None => Some(format!(
+                    "Container has shell-only ownership because it holds shared elements; copy elements where they are stored {tail}"
+                )),
+            }
+        }
+        "OWN_ARGUMENT" if origin_kind == Some("borrowed") => {
+            match diagnostic_origin_location(record, source) {
+                Some((line, origin_snippet)) if !origin_snippet.is_empty() => Some(format!(
+                    "Value is borrowed at line {line} (`{origin_snippet}`); finish using the borrow first or pass a copy."
+                )),
+                Some((line, _)) => Some(format!(
+                    "Value is borrowed at line {line}; finish using the borrow first or pass a copy."
+                )),
+                None => Some("Value is currently borrowed; finish using the borrow first or pass a copy.".into()),
+            }
+        }
+        "OWN_ARGUMENT" if origin_kind == Some("aliased") => {
+            match diagnostic_origin_location(record, source) {
+                Some((line, origin_snippet)) if !origin_snippet.is_empty() => Some(format!(
+                    "Value was aliased at line {line} (`{origin_snippet}`); pass a copy at the alias site or here."
+                )),
+                Some((line, _)) => Some(format!(
+                    "Value was aliased at line {line}; pass a copy at the alias site or here."
+                )),
+                None => Some("Value is aliased; pass a copy at the alias site or here.".into()),
+            }
+        }
+        "OWN_ARGUMENT" if origin_kind == Some("parameter") => {
+            match diagnostic_origin_location(record, source) {
+                Some((line, origin_snippet)) if !origin_snippet.is_empty() => Some(format!(
+                    "Parameter `{origin_snippet}` at line {line} is borrowed; mark it `own` or pass a copy."
+                )),
+                Some((line, _)) => Some(format!(
+                    "Parameter at line {line} is borrowed; mark it `own` or pass a copy."
+                )),
+                None => Some("Parameter is borrowed; mark it `own` or pass a copy.".into()),
+            }
+        }
+        "ALIASED_UPDATE" if origin_kind == Some("aliased")
             || record.get("message").and_then(JsonValue::as_str).is_some_and(|s| s.contains("handler")) => {
             Some("Avoid sharing or capturing the updated value in a `handler`. Copy it before entering or thread the state explicitly.".into())
         }

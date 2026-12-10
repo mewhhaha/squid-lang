@@ -1,0 +1,13 @@
+// rejects: result_not_owned
+import * as deque from "std/deque"
+
+func bad (s: String): deque.Deque String =>
+  let q: deque.Deque String = deque.empty ()
+  q := self.push_back s
+  let (rest, _) = q.pop_front
+  return rest
+
+io main (): U32 =>
+  let q = bad "hi"
+  let (rest, _) = q.pop_front
+  return rest.length

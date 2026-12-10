@@ -113,6 +113,7 @@ let tag_adapted_use: Tag = 110;
 let tag_while_stmt: Tag = 111;
 let tag_lazy_use_stmt: Tag = 112;
 let tag_while_let_stmt: Tag = 113;
+let tag_rebind_let: Tag = 114;
 type UsageKind = u32;
 let usagekind_unique: UsageKind = 0;
 let usagekind_shared: UsageKind = 1;

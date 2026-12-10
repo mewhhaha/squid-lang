@@ -19,11 +19,11 @@ let ok = squid_error::Error.none;
 // Compact fixed header: prefix (4) + count (4) + flags (1) + 11 table byte lengths (44) = 53 bytes.
 let header_bytes: i64 = 53;
 
-// Per-AST-tag relocation kind for tags 0..=113 (tag_while_let_stmt):
+// Per-AST-tag relocation kind for tags 0..=114 (tag_rebind_let):
 // 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b,
 // 5 = node.a + extra[node.c + 1], 6 = extra[node.c + 4] if in bounds,
 // 7 = extra[node.c + 1].
-let reloc_kind: u8[114] = [
+let reloc_kind: u8[115] = [
     0, 5, 5, 5, 4, 1, 1, 1, 1, 1,
     1, 1, 1, 0, 0, 4, 0, 0, 0, 1,
     1, 1, 0, 0, 1, 0, 0, 0, 1, 0,
@@ -35,7 +35,7 @@ let reloc_kind: u8[114] = [
     0, 1, 0, 0, 1, 3, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 1, 0, 1, 0, 2,
     0, 1, 1, 0, 0, 0, 1, 0, 1, 0,
-    0, 3, 1, 7,
+    0, 3, 1, 7, 0,
 ];
 
 fn append_raw<T>(items: const T[:], packet: u8[>..<]&) {
@@ -215,7 +215,7 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
     let nlen = names.len;
     for &node in nodes {
         let tag = node.tag;
-        if tag > squid_parse_ast::tag_while_let_stmt { return false; }
+        if tag > squid_parse_ast::tag_rebind_let { return false; }
         let kind = reloc_kind[tag];
         if kind == 0 { continue; }
         if kind == 1 {

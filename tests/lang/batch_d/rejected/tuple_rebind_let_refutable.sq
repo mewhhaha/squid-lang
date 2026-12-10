@@ -1,0 +1,9 @@
+// rejects: non_exhaustive_match
+import * as deque from "std/deque"
+
+func bad (): U32 =>
+  let q: deque.Deque U32 = deque.empty ()
+  (q, let $Just v) := self.pop_front
+  return v + q.length
+
+io main (): U32 => bad ()

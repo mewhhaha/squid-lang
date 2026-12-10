@@ -1,0 +1,114 @@
+import * as deque from "std/deque"
+import * as heap from "std/heap"
+import * as map from "std/map"
+import * as ring from "std/ring"
+import * as set from "std/set"
+import * as test from "std/test"
+
+type Edge is data =
+  | $Leaf U32
+  | $Branch (String, String)
+
+func drain_deque_with_borrowed_strings (): U32 =>
+  let graph: map.Map [String, *Edge] = map.empty ()
+  graph := self.insert "root" (@freeze ($Branch ("left", "right")))
+  graph := self.insert "left" (@freeze ($Branch ("l1", "l2")))
+  graph := self.insert "right" (@freeze ($Leaf 7u32))
+  graph := self.insert "l1" (@freeze ($Leaf 3u32))
+  graph := self.insert "l2" (@freeze ($Leaf 5u32))
+
+  let visited: set.Set String = set.empty ()
+  let q: deque.Deque String = deque.empty ()
+  q := self.push_back "root"
+  let total = 0u32
+  for ever:
+    (q, let popped) := self.pop_front
+    let $Just key = popped else: break
+    (visited, let added) := self.insert_new key
+    if not added:
+      continue
+    let $Just edge = graph.get key else: continue
+    case edge of
+      $Leaf v =>
+        total := self + v
+      $Branch (a, b) =>
+        q := self.push_back key
+        q := self.push_front a
+        q := self.push_front b
+  return total * 100 + visited.length
+
+func map_remove_shell_owned_keys (keys: #[String]): U32 =>
+  let m: map.Map [String, U32] = map.empty ()
+  let idx = 1u32
+  for k in keys:
+    m := self.insert k idx
+    idx := self + 1
+  (m, let removed) := self.remove_entry "beta"
+  let got = case removed of
+    $Just v => v
+    $Nothing => 0u32
+  return got * 10 + m.length
+
+func heap_pop_shell_owned_strings (items: #[String]): U32 =>
+  let h: heap.MinHeap String = heap.min_empty ()
+  for item in items:
+    h := self.push item
+  let popped_count = 0u32
+  let first_len = 0u32
+  for ever:
+    (h, let top) := self.pop
+    let $Just s = top else: break
+    if popped_count == 0u32:
+      first_len := s.length
+    popped_count := self + 1
+  return first_len * 10 + popped_count
+
+func ring_pop_shell_owned_strings (items: #[String]): U32 =>
+  let r: ring.Ring String = $ring.Ring { buf: #["", "", "", ""], ring_mask: 3u32, head: 0u32, count: 0u32, fill: "" }
+  for item in items:
+    r := self.push_back item
+  let count = 0u32
+  let total_bytes = 0u32
+  for ever:
+    (let popped, r) := self.pop_front
+    let $Just s = popped else: break
+    count := self + 1
+    total_bytes := self + s.length
+  return total_bytes * 10 + count
+
+func deep_deque_pop_keeps_mutable_element (): U32 =>
+  let q: deque.Deque #[U32] = deque.empty ()
+  q := self.push_back #[1u32, 2u32]
+  q := self.push_back #[3u32, 4u32]
+  (q, let popped) := self.pop_front
+  let $Just arr = popped else: return 0u32
+  if arr.length < 2: return 0u32
+  arr[0] := 10u32
+  arr := self.push 5u32
+  if arr.length < 3: return 0u32
+  return arr[0] + arr[1] + arr[2] + q.length
+
+@[test.suite]
+test "shell-owned deque and set drain borrowed strings without copy":
+  // Leaves: 3 + 5 + 7 = 15, visited: root, left, right, l1, l2 (5) => 1505
+  use test.eq "bfs without copy" 1505u32 (drain_deque_with_borrowed_strings ())
+
+@[test.suite]
+test "shell-owned map remove_entry without copy":
+  // Removed keys[1] (value 2), remaining length 2 => 22
+  use test.eq "shell map remove" 22u32 (map_remove_shell_owned_keys #["alpha", "beta", "gamma"])
+
+@[test.suite]
+test "shell-owned min heap pop without copy":
+  // Lexicographically smallest is "a" (len 1), 3 items popped => 13
+  use test.eq "shell heap pop" 13u32 (heap_pop_shell_owned_strings #["ccc", "a", "bb"])
+
+@[test.suite]
+test "shell-owned ring pop_front (slot 1) without copy":
+  // Total bytes: 2 + 3 + 4 = 9, 3 items popped => 93
+  use test.eq "shell ring pop" 93u32 (ring_pop_shell_owned_strings #["hi", "hey", "hola"])
+
+@[test.suite]
+test "deep-owned deque pop still allows mutating popped array":
+  // arr = #[10, 2, 5], sum = 17, q.length = 1 => 18
+  use test.eq "deep deque pop" 18u32 (deep_deque_pop_keeps_mutable_element ())

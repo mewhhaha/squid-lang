@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use squid_cli::diag::{JsonValue, json_escape, parse_json};
+use squid_cli::diag::{json_escape, parse_json};
 use squid_cli::test_harness::{TempProject, squid_command};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -80,20 +80,6 @@ exit 1
         }
     });
     let receive = || messages.recv_timeout(Duration::from_secs(5)).unwrap();
-    let check_lint = |message: &JsonValue, version| {
-        let params = message.get("params").unwrap();
-        assert_eq!(
-            params.get("version").unwrap().as_u64(),
-            Some(version),
-            "{message:?}"
-        );
-        let diagnostics = params.get("diagnostics").unwrap().as_array().unwrap();
-        assert_eq!(diagnostics.len(), 1, "{message:?}");
-        assert_eq!(
-            diagnostics[0].get("code").unwrap().as_str(),
-            Some("UNFINISHED_TODO")
-        );
-    };
     let change = |version, label: &str| {
         let text = json_escape(&format!("// {label}\nio main (): U32 => @todo\n"));
         format!(
@@ -128,9 +114,6 @@ exit 1
             .map(|version| change(version, &format!("burst {version}")))
             .collect::<Vec<_>>(),
     );
-    for version in 2..=11 {
-        check_lint(&receive(), version);
-    }
 
     let checks = project.path().join("checks.log");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -153,13 +136,18 @@ exit 1
         .collect();
     assert_eq!(sources, [entry]);
 
+    // Edits must not publish stripped intermediate diagnostics before the check completes.
+    assert!(
+        messages.try_recv().is_err(),
+        "unexpected intermediate publishDiagnostics during burst edits"
+    );
+
     send(&[
         change(12, "latest"),
         pull(2),
         pull(3),
         r#"{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}"#.into(),
     ]);
-    check_lint(&receive(), 12);
     let cancelled = receive();
     assert_eq!(cancelled.get("id").unwrap().as_u64(), Some(2));
     assert!(cancelled.get("error").is_some());
@@ -175,6 +163,10 @@ exit 1
     let items = params.get("diagnostics").unwrap().as_array().unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].get("message").unwrap().as_str(), Some("// latest"));
+    assert_eq!(
+        items[1].get("code").unwrap().as_str(),
+        Some("UNFINISHED_TODO")
+    );
 
     let report = receive();
     assert_eq!(report.get("id").unwrap().as_u64(), Some(3));
@@ -194,7 +186,6 @@ exit 1
         r#"{"jsonrpc":"2.0","id":5,"method":"shutdown"}"#.into(),
         r#"{"jsonrpc":"2.0","method":"exit"}"#.into(),
     ]);
-    check_lint(&receive(), 13);
     let cancelled = receive();
     assert_eq!(cancelled.get("id").unwrap().as_u64(), Some(4));
     assert!(cancelled.get("error").is_some());

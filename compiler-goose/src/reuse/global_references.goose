@@ -9,7 +9,7 @@ type Tree=squid_parse_ast::Tree;
 enum Kind {name,qualified,operator}
 struct Reference {binding:u32,source:Id}
 enum Event {visit {id:Id},restore {count:i64},bind {name:u32},pattern_bind {id:Id},pattern_read {id:Id}}
-struct Walker<C> {tree:const Tree&,resolver:C&,self_name:u32,transitions:i64&,limit:i64,work:Event[>..<]&,locals:u32[>..<]&,references:Reference[>..<]&}
+struct Walker<C> {tree:const Tree&,resolver:C&,self_name:u32,underscore_name:u32,transitions:i64&,limit:i64,work:Event[>..<]&,locals:u32[>..<]&,references:Reference[>..<]&}
 fn push<C>(self_:Walker<C>&,event:Event)->Error {self_.work.push(event);return squid_error::Error.none;}
 fn visit<C>(self_:Walker<C>&,id:Id)->Error {if id!=0 {{ let propagated_error = self_.push(Event.visit {id, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }}return squid_error::Error.none;}
 fn list<C>(self_:Walker<C>&,ids:squid_parse_ast::List)->Error {var index=self_.tree.list(ids).len;while index!=0 {index--;let id=self_.tree.list(ids)[index];{ let propagated_error = self_.visit(id); if propagated_error != squid_error::Error.none { return propagated_error; } }}return squid_error::Error.none;}
@@ -27,7 +27,7 @@ fn pattern<C>(self_:Walker<C>&,id:Id,bind:bool)->Error {
   squid_parse_ast::tag_pattern_value=>{if !bind {{ let propagated_error = self_.note(Kind.name,node.a,0,id); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_field=>{if node.b==0 {if bind&&node.a!=0 {self_.locals.push(node.a);}}else {{ let propagated_error = self_.patternEvent(node.b,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_constructor=>{if node.b!=0 {{ let propagated_error = self_.patternEvent(node.b,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
-  squid_parse_ast::tag_pattern_rest=>{if node.a!=0 {{ let propagated_error = self_.patternEvent(node.a,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
+  squid_parse_ast::tag_pattern_rest,squid_parse_ast::tag_rebind_let=>{if node.a!=0 {{ let propagated_error = self_.patternEvent(node.a,bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   squid_parse_ast::tag_pattern_row,squid_parse_ast::tag_pattern_product,squid_parse_ast::tag_pattern_record,squid_parse_ast::tag_pattern_array=>{let ast_children_source=id;let ast_children_count=self_.tree.children(ast_children_source).len;var index=ast_children_count;while index!=0 {index--;{ let propagated_error = self_.patternEvent(self_.tree.children(ast_children_source)[index],bind); if propagated_error != squid_error::Error.none { return propagated_error; } }}},
   _=>{},
  }
@@ -56,7 +56,48 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
   squid_parse_ast::tag_while_stmt=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_while_let_stmt=>{let body=self_.tree.extra.items[n.c];{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(body); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.push(Event.pattern_bind {n.a, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.push(Event.pattern_read {n.a, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_apply,squid_parse_ast::tag_index_access=>{{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
-  squid_parse_ast::tag_rebind_stmt=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }if self_.self_name!=0 && self_.tree.node(n.a).tag!=squid_parse_ast::tag_pattern_product {{ let propagated_error = self_.push(Event.bind {self_.self_name, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }}{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
+  squid_parse_ast::tag_rebind_stmt=>{
+   if self_.tree.node(n.a).tag==squid_parse_ast::tag_pattern_product {
+    let pcount=self_.tree.children(n.a).len;
+    var rebind_count:i64=0;
+    for pi in 0..pcount {
+     let cn=self_.tree.node(self_.tree.children(n.a)[pi]);
+     if cn.tag==squid_parse_ast::tag_pattern_name&&cn.a!=0&&cn.a!=self_.underscore_name {
+      rebind_count+=1;
+     }
+    }
+    var pi_b=pcount;
+    while pi_b!=0 {
+     pi_b--;
+     let cn=self_.tree.node(self_.tree.children(n.a)[pi_b]);
+     if cn.tag==squid_parse_ast::tag_rebind_let {
+      let propagated_error = self_.push(Event.pattern_bind {cn.a, ..});
+      if propagated_error != squid_error::Error.none { return propagated_error; }
+     }
+    }
+    let bind_self=rebind_count==1 && self_.self_name!=0;
+    if bind_self {
+     let propagated_error = self_.push(Event.restore {self_.locals.len, ..});
+     if propagated_error != squid_error::Error.none { return propagated_error; }
+    }
+    { let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }
+    if bind_self {
+     let propagated_error = self_.push(Event.bind {self_.self_name, ..});
+     if propagated_error != squid_error::Error.none { return propagated_error; }
+    }
+    var pi_r=pcount;
+    while pi_r!=0 {
+     pi_r--;
+     let cn=self_.tree.node(self_.tree.children(n.a)[pi_r]);
+     if cn.tag==squid_parse_ast::tag_rebind_let {
+      let propagated_error = self_.push(Event.pattern_read {cn.a, ..});
+      if propagated_error != squid_error::Error.none { return propagated_error; }
+     }
+    }
+   } else {
+    { let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }if self_.self_name!=0 {{ let propagated_error = self_.push(Event.bind {self_.self_name, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }}{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }
+   }
+  },
   squid_parse_ast::tag_if_expr,squid_parse_ast::tag_if_stmt=>{{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.c); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.b); if propagated_error != squid_error::Error.none { return propagated_error; } }{ let propagated_error = self_.visit(n.a); if propagated_error != squid_error::Error.none { return propagated_error; } }},
   squid_parse_ast::tag_if_let_stmt,squid_parse_ast::tag_for_stmt=>{
    let ast_metadata_start=(n.c) as i64;let ast_metadata_count=self_.tree.extra.items[ast_metadata_start..].len;{ let propagated_error = self_.push(Event.restore {self_.locals.len, ..}); if propagated_error != squid_error::Error.none { return propagated_error; } }
@@ -128,8 +169,8 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
 }
 reusable[] var owned_references:Reference[>..]=[];
 fn release(values:const Reference[:]) {if values.len==0 {return;}owned_references.free_slice(values);}
-fn discover<C>(tree:const Tree&,declaration:Id,resolver:C&,self_name:u32,transitions:i64&,limit:i64)->const Reference[:],Error {
- var work:Event[>..<]=[];var locals:u32[>..<]=[];var references:Reference[>..<]=[];var walker=Walker<C> {tree,resolver,self_name,transitions,limit,work,locals,references, ..};
+fn discover<C>(tree:const Tree&,declaration:Id,resolver:C&,self_name:u32,underscore_name:u32,transitions:i64&,limit:i64)->const Reference[:],Error {
+ var work:Event[>..<]=[];var locals:u32[>..<]=[];var references:Reference[>..<]=[];var walker=Walker<C> {tree,resolver,self_name,underscore_name,transitions,limit,work,locals,references, ..};
  let error=walk(walker,declaration);if error!=squid_error::Error.none {return default<const Reference[:]>(),error;}
  let result=owned_references.alloc_slice(references.len);for reference,index in references {result[index]=reference;}return result,squid_error::Error.none;
 }

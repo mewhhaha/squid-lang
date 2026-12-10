@@ -1,0 +1,11 @@
+// rejects: own_argument
+import * as deque from "std/deque"
+
+func consume (q: own deque.Deque String): U32 => q.length
+
+func bad (s: String): U32 =>
+  let q: deque.Deque String = deque.empty ()
+  q := self.push_back s
+  return consume q
+
+io main (): U32 => bad "hi"

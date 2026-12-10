@@ -143,7 +143,7 @@ pub(super) fn diagnostic(raw: &JsonValue) -> Result<Diagnostic, String> {
                     .get("origin_kind")
                     .and_then(JsonValue::as_str)
                     .unwrap_or(""),
-                "" | "moved" | "borrowed" | "aliased" | "parameter"
+                "" | "moved" | "borrowed" | "aliased" | "parameter" | "weakened"
             ) && [
                 "origin_start",
                 "origin_end",

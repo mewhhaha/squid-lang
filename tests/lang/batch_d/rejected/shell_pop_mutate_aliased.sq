@@ -1,0 +1,14 @@
+// rejects: aliased_update
+import * as deque from "std/deque"
+
+func bad (): U32 =>
+  let shared = #[1u32, 2u32]
+  let q: deque.Deque #[U32] = deque.empty ()
+  q := self.push_back shared
+  (q, let popped) := self.pop_front
+  let $Just arr = popped else: return shared[0]
+  if arr.length == 0: return shared[0]
+  arr[0] := 99u32
+  return shared[0] + q.length
+
+io main (): U32 => bad ()

@@ -148,7 +148,7 @@ def _diagnostic(item):
                                        "start": start, "end": end, "offset_encoding": "utf8_bytes"})
     if "origin_kind" in details or "subject_end" in details:
         kind = details.get("origin_kind", "")
-        if kind in ("", "moved", "borrowed", "aliased", "parameter"):
+        if kind in ("", "moved", "borrowed", "aliased", "parameter", "weakened"):
             spans = {name: (details.get(f"{name}_start", 0), details.get(f"{name}_end", 0))
                      for name in ("origin", "subject", "holder")}
             if all(_natural(start) and _natural(end) and start <= end for start, end in spans.values()):

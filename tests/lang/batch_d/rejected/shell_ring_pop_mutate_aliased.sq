@@ -1,0 +1,14 @@
+// rejects: aliased_update
+import * as ring from "std/ring"
+
+func bad (): U32 =>
+  let shared = #[1u32, 2u32]
+  let r: ring.Ring #[U32] = $ring.Ring { buf: #[#[], #[], #[], #[]], ring_mask: 3u32, head: 0u32, count: 0u32, fill: #[] }
+  r := self.push_back shared
+  (let popped, r) := self.pop_front
+  let $Just arr = popped else: return shared[0]
+  if arr.length == 0: return shared[0]
+  arr[0] := 99u32
+  return shared[0] + r.length
+
+io main (): U32 => bad ()
