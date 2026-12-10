@@ -1338,7 +1338,53 @@ fn catalogKey(self_:const Engine&,name:u32)->Qualified {let qualified=self_.qual
 fn memberOperator(name:const u8[:])->squid_check_types::Operator {if name=="add" {return squid_check_types::Operator.add;}if name=="sub" {return squid_check_types::Operator.sub;}if name=="mul" {return squid_check_types::Operator.mul;}if name=="div" {return squid_check_types::Operator.div;}if name=="rem" {return squid_check_types::Operator.rem;}if name=="eq" {return squid_check_types::Operator.equal;}if name=="ne" {return squid_check_types::Operator.not_equal;}if name=="lt" {return squid_check_types::Operator.less;}if name=="le" {return squid_check_types::Operator.less_equal;}if name=="gt" {return squid_check_types::Operator.greater;}if name=="ge" {return squid_check_types::Operator.greater_equal;}if name=="bit_and" {return squid_check_types::Operator.bit_and;}if name=="bit_or" {return squid_check_types::Operator.bit_or;}if name=="bit_xor" {return squid_check_types::Operator.bit_xor;}if name=="shl" {return squid_check_types::Operator.shift_left;}if name=="shr" {return squid_check_types::Operator.shift_right;}return squid_check_types::Operator.none;}
 fn identityOf(self_:const Engine&,ty:u32)->squid_support::Option<Identity> {return squid_check_types::receiverIdentity(self_.types.node(self_.types.head(ty,0)));}
 fn indexAssociated(self_:Engine&)->squid_error::Error {
-    for slot in 0..(self_.imported_global_order.capacity as i64) {if !squid_support_intmap::used(self_.source_orders,self_.imported_global_order,slot as u32) {continue;}let key=squid_support_intmap::keyAt(self_.source_orders,self_.imported_global_order,slot as u32);let found .= self_.imported_globals.get(key);assert(found!=null);let target:ExternalTarget=found;let text=self_.pool.get(key);let dot=lastDot(text);if !dot.present {continue;}let head=text[..dot.value];let name,present=self_.pool.lookup(head);if !present {continue;}if self_.builtin_catalog || self_.catalogs.nominal_names.contains(Qualified{0,name, ..}) {let binding,err=self_.importedBinding(target);if err!=squid_error::Error.none {return err;}if binding.present {self_.catalogs.globals.insert(key,binding.value);squid_support_intmap::put(self_.source_orders,self_.global_order,key,0);}}}
+    // Explicit references to Owner.method also participate in global discovery
+    // and early alias resolution. Keep those names visible to both passes.
+    var named_roots: u8[>..<] = [];
+    named_roots.resize(self_.pool.entries.len + 1, 0);
+    for node in self_.tree.nodes.items {
+        var symbol: u32 = 0;
+        if node.tag == squid_parse_ast::tag_name { symbol = node.a; }
+        if node.tag == squid_parse_ast::tag_function_return_stmt { symbol = node.b; }
+        if symbol == 0 { continue; }
+        named_roots[symbol] = 1;
+        let text = self_.pool.get(symbol);
+        let dot = firstDot(text);
+        if dot.present {
+            let root, present = self_.pool.lookup(text[..dot.value]);
+            if present { named_roots[root] = 1; }
+        }
+    }
+    for slot in 0..(self_.imported_global_order.capacity as i64) {
+        if !squid_support_intmap::used(self_.source_orders, self_.imported_global_order, slot as u32) { continue; }
+        let key = squid_support_intmap::keyAt(self_.source_orders, self_.imported_global_order, slot as u32);
+        let text = self_.pool.get(key);
+        let dot = lastDot(text);
+        if !dot.present { continue; }
+        let head = text[..dot.value];
+        let name, present = self_.pool.lookup(head);
+        if !present { continue; }
+        if !self_.builtin_catalog {
+            let nominal .= self_.catalogs.nominal_names.get(Qualified{0, name, ..});
+            if !nominal { continue; }
+            let definition .= self_.nominals[nominal];
+            if definition.alias != 0 || (definition.identity.unit != 0 && definition.identity.unit != self_.unit) {
+                // The defining module supplies the associated entry. Materialize
+                // the scheme here only when this module also uses its global name.
+                let first = firstDot(text);
+                let root, known = self_.pool.lookup(text[..first.value]);
+                if (!known || named_roots[root] == 0) && !self_.catalogs.globals.contains(key) { continue; }
+            }
+        }
+        let target .= self_.imported_globals.get(key);
+        assert(target != null);
+        let binding, err = self_.importedBinding(target);
+        if err != squid_error::Error.none { return err; }
+        if binding.present {
+            self_.catalogs.globals.insert(key, binding.value);
+            squid_support_intmap::put(self_.source_orders, self_.global_order, key, 0);
+        }
+    }
     for slot in 0..(self_.global_order.capacity as i64) {if !squid_support_intmap::used(self_.source_orders,self_.global_order,slot as u32) {continue;}let entry_key=squid_support_intmap::keyAt(self_.source_orders,self_.global_order,slot as u32);if self_.catalogs.implementation_names.contains(Qualified{0,entry_key, ..}) {continue;}let entry_found .= self_.catalogs.globals.get(entry_key);assert(entry_found!=null);let entry_val:u32=entry_found;let text=self_.pool.get(entry_key);let dot=lastDot(text);if !dot.present {continue;}let head=text[..dot.value];let member,present=self_.pool.lookup(text[dot.value+1..]);if !present {continue;}var identity=squid_support::none<Identity>();let name,present=self_.pool.lookup(head);if present {let scalar_lookup_18 .= self_.catalogs.nominal_names.get(Qualified{0,name, ..});if scalar_lookup_18 && self_.nominals[scalar_lookup_18].alias==0 {let index:u32=scalar_lookup_18;identity=squid_support::some(self_.nominals[index].identity);}}
         if !identity.present && self_.builtin_catalog {let builtin=squid_check_types::numericBuiltin(head);if builtin!=0 {identity=squid_support::some(Identity{0,builtin, ..});}else if head=="Bool" {identity=squid_support::some(Identity{0,squid_check_types::boolean, ..});}else if head=="Unit" {identity=squid_support::some(Identity{0,squid_check_types::unit, ..});}else if head=="Array" {identity=squid_support::some(Identity{0,0xffffffff, ..});}else if head=="Function" {identity=squid_support::some(Identity{0,0xfffffffc, ..});}else {let kind=squid_check_storage_types::named(head);if kind.present {identity=squid_support::some(Identity{0xffffffff,kind.value, ..});}}}
         if identity.present {let owner=identity.value;if owner.unit!=0 && owner.unit!=self_.unit && !(self_.builtin_catalog && squid_check_storage_types::identity(owner.unit,owner.decl).present) {continue;}let operator=memberOperator(text[dot.value+1..]);let index=self_.associated.len as u32;self_.associated.push(Associated{owner,member,operator,entry_val, ..});if operator!=squid_check_types::Operator.none && self_.bindings[entry_val].capability_parameters.own!=0 {let err=self_.diagnostic(Code.own_parameter,self_.bindings[entry_val].declaration);if err!=squid_error::Error.none {return err;}}self_.catalogs.associated_members.insert(AssociatedMember{owner,member, ..},index);if operator!=squid_check_types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{owner,operator, ..},index);}}

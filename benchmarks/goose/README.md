@@ -152,3 +152,19 @@ per port with warm files, one pinned CPU, a fresh process and a fresh output.
 All seven Squid output digests matched the baseline. The measurements include
 individual samples, phase times, commands and input and binary hashes.
 [Cold compiler measurements](../evidence/measurements/2026-12-10-cold-compiler/prelude.json)
+
+A second comparison included demand-driven imports of associated methods.
+The host load had fallen by the final run, so all four binaries were measured
+again in the same randomized rounds. Median wall times across the 175 samples
+per compiler were 9.02 ms at `8b503eff`, 7.93 ms at `51b42e55`, 7.73 ms with
+the checker change, and 4.47 ms for goosew. The checker change won 113 of its
+175 pairs against `51b42e55`, with a median paired saving of 0.22 ms. Sieve
+imported 3 type schemes instead of 109. All seven Squid output hashes matched.
+[Four-way measurements](../evidence/measurements/2026-12-10-cold-compiler/checker.json)
+
+With CPUs 0–7 available, fresh Sieve builds took 7.86 ms at one frontend worker
+and 28.20 ms at four. CRC32 and merge sort also slowed at four workers. On
+Gdev's multi-module build, eight workers reduced the median time from 2.21 s
+to 0.59 s. One-worker Gdev outputs matched the baseline. Eight workers
+produced both previously observed Wasm hashes across the three retained
+builds. [Worker measurements](../evidence/measurements/2026-12-10-cold-compiler/workers.json)
