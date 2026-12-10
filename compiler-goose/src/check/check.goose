@@ -1092,10 +1092,10 @@ fn producerCapability(self_:const Engine&,target:ExternalTarget)->squid_support:
 fn producerInterface(self_:const Engine&,target:ExternalTarget)->squid_support::Option<SchemeInterface> {if !self_.producer_capabilities.present {return squid_support::none<SchemeInterface>();}return self_.producer_capabilities.value.published(target);}
 // Imported associated members are copied on first lookup only when every
 // module that imports this one's catalog can reach their producers.
-fn isPersistentWorker(self_:const Engine&)->bool {
+fn canResolveAssociatedTargets(self_:const Engine&)->bool {
     if !self_.producer_storage.present {return false;}
     let project .= self_.producer_storage.value.context.borrow();
-    return project!=null && project.persistent_cache!=0 && project.source.compiled_modules.len==0;
+    return project!=null && (project.compact_associated || (project.persistent_cache!=0 && project.source.compiled_modules.len==0));
 }
 fn defersAssociated(self_:const Engine&)->bool {if !self_.producer_capabilities.present {return false;}return self_.producer_capabilities.value.interface && !self_.source_validation && !self_.editor_marker.present;}
 // The binding of an associated member. The first lookup of an imported
@@ -1107,7 +1107,7 @@ fn associatedBinding(self_:Engine&,index:u32)->u32,squid_error::Error {
     let imported,err=self_.importedBinding(target);
     if err!=squid_error::Error.none {return 0,err;}
     if imported.present {self_.associated[index].binding=imported.value;return imported.value,squid_error::Error.none;}
-    if !self_.isPersistentWorker() {return 0,squid_error::Error.type_limit;}
+    if !self_.canResolveAssociatedTargets() {return 0,squid_error::Error.type_limit;}
     let published=self_.producerInterface(target);
     if !published.present || published.value.scheme.root==0 {return 0,squid_error::Error.type_limit;}
     var interface=published.value;
@@ -1125,7 +1125,7 @@ fn associatedBinding(self_:Engine&,index:u32)->u32,squid_error::Error {
 // Gives each imported associated member that no lookup needed a binding
 // naming its producer (or direct target in compact persistent packets).
 fn publishPendingAssociated(self_:Engine&)->squid_error::Error {
- let compact=self_.isPersistentWorker();
+ let compact=self_.canResolveAssociatedTargets();
  for index in 0..self_.associated.len {let binding=self_.associated[index].binding;if (binding&pending_associated)==0 {continue;}let target=self_.associated_pending[binding&~pending_associated];
   let known .= self_.catalogs.external_targets.get(target);if known {let existing:u32=known;self_.associated[index].binding=existing;self_.associated[index].target=target;continue;}
   if compact {self_.associated[index].binding=0;self_.associated[index].target=target;continue;}
@@ -1885,7 +1885,7 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_
         for index in 1..producer.effect_families.len {if producer.effect_families[index].private {continue;}let copied,err=self_.copyEffectFamily(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for index in 0..producer.contracts.len {if producer.contracts[index].private {continue;}let copied,err=self_.copyContract(producer,index as u32);if err!=squid_error::Error.none {return err;}}
         for implementation,index in producer.implementations {if implementation.private {continue;}let copied,err=self_.copyImplementation(producer,index as u32);if err!=squid_error::Error.none {return err;}}
-        let lazy_assoc=self_.defersAssociated() && self_.isPersistentWorker();
+        let lazy_assoc=self_.defersAssociated() && self_.canResolveAssociatedTargets();
         for method in producer.associated {
             var target=method.target;
             var definition=default<SourceDeclaration>();

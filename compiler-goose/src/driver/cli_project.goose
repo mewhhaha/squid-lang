@@ -209,7 +209,10 @@ fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
   let accepted,handled,perr=projectPersistent(writer,command,filename,output,stats,loaded,error_detail);
   if handled {return accepted,perr;}
  }
- let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded,spent);if error!=squid_error::Error.none {return false,error;}var checked_live=true;
+ // The direct build consumes all modules together. Associated methods can
+ // refer back to the defining module for their signatures.
+ let compact=command==Command.build_project && loaded.checking.workers<=1;
+ let check_start=now();var executor=squid_reuse_project_check::Workers{..};var checked,error=squid_reuse_project_check::checkProject(executor,loaded,spent,compact);if error!=squid_error::Error.none {return false,error;}var checked_live=true;
  let accepted,error=projectChecked(writer,command,filename,output,policy,check_start,stats,loaded,checked,checked_live,error_detail,check_only,reclaim_at_exit);if checked_live && !reclaim_at_exit {let release_start=now();checked.deinit();stats.teardown_us+=elapsed(release_start);}return accepted,error;
 }
 struct DocDisplay {

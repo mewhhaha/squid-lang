@@ -23,6 +23,7 @@ struct Engine {
  source:Project=Project{..},result:CheckedProject=CheckedProject{..},diagnostics:DiagnosticBuffer=DiagnosticBuffer{..},
  retained:const CheckedProject?=null,
  persistent_cache:u32=0,
+ compact_associated:bool=false,
  persistent_previous:const u8[:][:]=default<const u8[:][:]>(),
  persistent_candidate:const u8[:][:]=default<const u8[:][:]>(),
  persistent_changed:const bool[:]=default<const bool[:]>(),

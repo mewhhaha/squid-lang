@@ -168,3 +168,13 @@ Gdev's multi-module build, eight workers reduced the median time from 2.21 s
 to 0.59 s. One-worker Gdev outputs matched the baseline. Eight workers
 produced both previously observed Wasm hashes across the three retained
 builds. [Worker measurements](../evidence/measurements/2026-12-10-cold-compiler/workers.json)
+
+Single-worker builds can resolve imported associated methods in their
+defining modules. With that change the median across 175 fresh compiles fell
+from 7.59 ms at `ee3d718c` to 7.27 ms. Goosew took 4.40 ms in the same run.
+Six of the seven port medians improved. Mandelbrot F32 rose from 8.13 to
+8.32 ms. Sieve made 670 import requests, down from 1,248, and all seven Wasm
+digests matched. A separate experiment that omitted imported signatures during
+lowering lost a tag during variant reflection. The measured release uses
+the original lowering path.
+[Associated method measurements](../evidence/measurements/2026-12-10-cold-compiler/associated-targets.json)
