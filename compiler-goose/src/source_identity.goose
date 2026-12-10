@@ -1,6 +1,6 @@
 // Generated from actual Goose/host/build inputs by build.py.
 // Regenerated before every build.
 namespace squid_source_identity;
-let digest:u8[32]=[246,39,2,56,243,86,253,158,63,249,6,75,209,101,31,42,175,253,216,168,46,217,216,110,251,63,211,142,87,199,11,179];
+let digest:u8[32]=[175,141,92,59,225,137,165,150,169,212,175,208,80,218,199,40,53,251,23,127,87,13,250,121,229,68,35,82,175,208,173,199];
 let inference_budget:u64=1000000;
 let artifact_replay:bool=false;

@@ -349,8 +349,12 @@ def main() -> None:
         args.cflag, record["configuration"]["cc_sha256"], args.stage_timeout)
     native_objects = []
     for source in sorted((ROOT / "native").glob("*.c")):
+        flags = args.cflag
+        if sys.platform == "linux" and source.name == "main.c":
+            flags = [*flags, "-DSQUID_PROCESS_EXIT_REGIONS"]
+            link_flags.append("-Wl,--wrap=gs_release_regions")
         native_objects.append(cached_object("compile " + source.stem, source,
-            build, compiler, args.cflag, record["configuration"]["cc_sha256"],
+            build, compiler, flags, record["configuration"]["cc_sha256"],
             args.stage_timeout))
     if sys.platform == "darwin":
         # goosew v2026.4-8 emits __asm__("squid_*") without Mach-O's leading '_'

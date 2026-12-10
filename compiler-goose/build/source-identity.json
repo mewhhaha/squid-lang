@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "f6270238f356fd9e3ff9064bd1651f2aaffdd8a82ed9d86efb3fd38e57c70bb3",
+  "digest": "af8d5c3be189a596a9d4afd050dac72835fb177f570dfa79e5442352afd0adc7",
   "goose": "/home/mewhhaha/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -135,9 +135,9 @@
   ],
   "sources": [
     {
-      "bytes": 17746,
+      "bytes": 17956,
       "path": "build.py",
-      "sha256": "18b456734462bf9c8e25c95a1a12e162b3d16828817cde64414f33b3491a2b6e"
+      "sha256": "37dfb863298892c25b0faac86f5d8c4f763864240a31f20054b26a6fbba8939f"
     },
     {
       "bytes": 5746,
@@ -160,9 +160,9 @@
       "sha256": "477559c9d02a0b9cf3b920c65e9ac3cb1cbface6ddfc909b9f46e01cbee08451"
     },
     {
-      "bytes": 1772,
+      "bytes": 2478,
       "path": "native/main.c",
-      "sha256": "fbaee6b2bbce94ee7245b71e46478cb079f7bf1c7ec852a3becdf0ca8acfcf9f"
+      "sha256": "b36b16b3d4c821fb4eee450a49741a85d3adf278003bad1ac622a9c6b1587b6e"
     },
     {
       "bytes": 27632,
