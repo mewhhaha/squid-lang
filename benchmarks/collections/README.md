@@ -46,6 +46,6 @@ deno run -A benchmarks/tools/bench_collections_3way.ts --wtime-aot --samples 11
 
 ## Recorded Evidence
 
-- [`2026-11-28-collections/results.json`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/results.json) (Nov 27 baseline preserved in [`2026-11-27-collections/`](../evidence/measurements/2026-11-27-collections/results.json))
+- [`2026-11-28-collections/results.json`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/results.json) (Nov 27 baseline preserved in [`2026-11-27-collections/`](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-27-collections/results.json))
 - [`2026-11-28-collections/collections_3way.svg`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_3way.svg)
 - [`2026-11-28-collections/collections_cross_lang.svg`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)

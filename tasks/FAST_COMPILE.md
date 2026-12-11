@@ -465,8 +465,8 @@ remaining recursive entries inside the operand reads. Sample release CPU
 inside these functions, distinguishing variable substitution and effect-row
 resolution, before choosing the next change.
 [Paired measurements and fingerprints](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-unification-operands.json) ·
-[Per-module profiler with `--unification`](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
-[Isolated CPU benchmark](../benchmarks/evidence/measurements/experiments/2026-11-20-unification-operands.goose)
+[Per-module profiler with `--unification`](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
+[Isolated CPU benchmark](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-unification-operands.goose)
 
 ## Finishing imported constructor types
 
@@ -527,7 +527,7 @@ shape and outcome. Its explicit reads of the two operand types account for
 whether a variable would contain itself. Salt, robots and world storage
 account for 128,512 unification visits on the fixed dependency chain.
 [Measurements, controls and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-constructor-finalization.json) ·
-[Per-module work profiler](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
+[Per-module work profiler](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
 [Forwarding benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_forwarded_constructors.ts)
 
 ## Type resolution on the module dependency chain
@@ -593,8 +593,8 @@ All 283 Ink checks passed. Gdev's 2,754,496-byte Wasm, hardware frame and
 242 replay files matched the previous release. Native tests cover rehashing,
 restoring partial tables, and exact inference charges on a restored cache hit.
 [Raw measurements, controls and source identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-resolution-chain.json) ·
-[Per-module work profiler](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
-[Isolated cache workload](../benchmarks/evidence/measurements/experiments/2026-11-20-cache-epochs.goose)
+[Per-module work profiler](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
+[Isolated cache workload](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-cache-epochs.goose)
 
 ## General type-checker performance
 
@@ -725,7 +725,7 @@ have additional consumers. Three experiments exercised the distinction.
   instead of one. A worker edit rechecked three instead of two. The checker
   also accepted a program at 16,861 inference steps that must fail at that
   budget. Four of the 192 fixture records differed only in work counters.
-  [Reproducible prototype against 1e23aea6](../benchmarks/evidence/measurements/experiments/2026-11-19-demand-nominal-imports.patch)
+  [Reproducible prototype against 1e23aea6](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-19-demand-nominal-imports.patch)
 
 A later control run reproduced both edit-count failures with the unmodified
 debug compiler and with unmodified optimized Goose output compiled by Clang
@@ -831,7 +831,7 @@ fresh compiles. Three exact inference-budget boundaries held.
 ![Imported types read by each compiler phase and nodes saved on Gdev](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.png)
 
 [Paired release measurements and phase counts](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.json) ·
-[Reproduce the baseline read trace](../benchmarks/evidence/measurements/experiments/2026-11-20-import-read-trace.py)
+[Reproduce the baseline read trace](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-import-read-trace.py)
 
 ### Constructor signatures in Wasm compilation
 
@@ -884,7 +884,7 @@ faster to 40 ms slower). Compressing Core alone saved 6 ms at the paired
 median, with an interval from 4 ms slower to 28 ms faster. The released
 compiler uses the smaller constructor representation directly.
 
-[Constructor read trace](../benchmarks/evidence/measurements/experiments/2026-11-20-core-constructor-reads.py) ·
+[Constructor read trace](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/experiments/2026-11-20-core-constructor-reads.py) ·
 [Raw measurements and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-core-constructor-reads.json)
 
 ### Measurement plan
@@ -1356,7 +1356,7 @@ reuse path, including three edits to unreachable code that required zero bodies.
 The six structural fallbacks also matched. Selecting bodies solely by their
 source module missed a staged caller in another module. The edit comparisons,
 raw records, exact inputs and runnable probe are in the evidence bundle.
-[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.json) · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.raw.json.gz) · [Reproducer](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse-probes.tar.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.json) · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.raw.json.gz) · [Reproducer](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse-probes.tar.gz)
 
 Over 512 alternating lighting edits, mutating the same generator appended
 30,208 bytes of body storage, 4,096 temporary values and 7,680 words. Forking
@@ -1557,7 +1557,7 @@ dispatched a worker. The edit changed only the code section, and only the
 byte for byte at the same ordinal. The [body reuse experiment](#reusing-emitted-function-bodies-after-a-scalar-edit) tests this observation against fresh compilation.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.json)
 · [Raw trials and record hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.raw.json.gz)
-· [Packet capture and replay tools](../benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables-probes.tar.gz)
+· [Packet capture and replay tools](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables-probes.tar.gz)
 
 ### Two-word list packets
 
@@ -1594,7 +1594,7 @@ all 242 replay files and the inspected Pen frame matched the qualified release.
 Core module packets and imported binding arrays account for the largest remaining codec samples. Profile their field and array costs before widening the fast path.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.json)
 · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.raw.json.gz)
-· [Codec patch, microbenchmark and probes](../benchmarks/evidence/measurements/2026-11-18-gdev-packet-list-probes.tar.gz)
+· [Codec patch, microbenchmark and probes](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list-probes.tar.gz)
 
 ### Function-pair unification
 
@@ -1645,7 +1645,7 @@ shares describe CPU time across processes. End-to-end savings require a
 fresh timing comparison.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.json)
 · [Raw trials and samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.raw.json.gz)
-· [Patches, sampler and reproducers](../benchmarks/evidence/measurements/2026-11-18-gdev-function-unification-probes.tar.gz)
+· [Patches, sampler and reproducers](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification-probes.tar.gz)
 
 ### Earlier direct Core type reader
 
@@ -1697,7 +1697,7 @@ then feed those six facts to the existing worklist. Preserve the behavior
 when solving an argument writes a variable also present in the result.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.json)
 · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.raw.json.gz)
-· [Patches and native witnesses](../benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core-probes.tar.gz)
+· [Patches and native witnesses](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core-probes.tar.gz)
 
 ### Earlier signature-sharing experiment
 
@@ -1729,7 +1729,7 @@ bound between two writes to a child's variable, the resolver selects the later
 earlier `u32`. That witness motivated the cursor-aware projection experiments above.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.json)
 · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.raw.json.gz)
-· [Patches and cursor witness](../benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions-prototypes.tar.gz)
+· [Patches and cursor witness](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions-prototypes.tar.gz)
 
 ### Direct variable views
 
@@ -1776,7 +1776,7 @@ but just 28 matched an earlier signature by its three IDs.
 
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.json)
 · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.raw.json.gz)
-· [Counter and cache source](../benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution-probes.tar.gz)
+· [Counter and cache source](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution-probes.tar.gz)
 
 ### Parallel parser release
 
@@ -1814,7 +1814,7 @@ queue publication and reads combined. Coordinator reads and gathering added
 39 ms of CPU. Waiting for available jobs occupied 42% of aggregate lane
 wall time and consumed 5 ms of CPU. These worker durations overlap. A
 million lines per second still gives this workload a **46 ms wall budget**.
-[Reproducible profiling probe](../benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse-probe.tar.gz)
+[Reproducible profiling probe](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse-probe.tar.gz)
 
 ### Scalar compile-time execution
 

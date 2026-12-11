@@ -7,7 +7,7 @@ packed LRU and fused `calc` implementations. Parity from there requires
 another **4.14%** suite-wide CPU reduction, and a 5% lead requires **8.94%**.
 As a planning scenario, cutting `words` by 20%, `sexp` by 15%, `graph` by
 12%, and `blur` by 15% would put that same suite at about parity. These
-are targets for experiments. [Prototype benchmark evidence](../benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
+are targets for experiments. [Prototype benchmark evidence](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md).
 
 ## First-pilot results
 
@@ -20,7 +20,7 @@ are targets for experiments. [Prototype benchmark evidence](../benchmarks/eviden
 | 31, 43 | The private graph queue carries CSR spans into a pure helper. This proves the scope for the benchmark. Generic owner indices and compiler-inferred storage effects remain open. |
 | 100 | The replay model predicted the coarse split between linked and packed LRU and tied the two packed layouts. Native timing separated the packed layouts by 3.68% on the same trace. |
 
-[Paired results, checksums, and controls](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
+[Paired results, checksums, and controls](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/README.md).
 
 ## Next implementation wave
 
@@ -92,7 +92,7 @@ workload determines whether a change pays off.
    prior whole-buffer scalar-cursor writer cost 24.2%. Estimate **10–20%**
    workload savings, **0.5–1.5 days** for the first experiment. Advance at
    **10%** or better on the whole medium workload.
-   [Earlier writer trials](../benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
+   [Earlier writer trials](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md).
 2. **Reuse horizontal sums in `blur`** (#24). The SIMD body in `blur_pass`
    loads nine overlapping vectors per output vector. First compute
    unrounded horizontal sums once into rotating rows of `U16` values,
@@ -177,9 +177,9 @@ portfolio misses the 0.95× target.
 | Priority | First experiment | Evidence and promotion gate |
 | --- | --- | --- |
 | 1 | Qualify the packed LRU ring (#1, #2, #85) | The bounded layout won all 52 medium pairs across two runs under varying host load, and the small trace improved 12.92%. A reusable version needs lazy overflow storage, safe stamp rollover, sparse and deletion-heavy traces, and a large run under the normal storage budget. Set aside a few days for the reusable prototype and a quiet repeat. |
-| 2 | Build one byte-span scanner for `words` and `sexp` (#5, #25) | Prior matched `words` controls put text construction at 68.81 ms versus Goose's 42.58 ms, and construction plus splitting at 106.81 ms versus 73.81 ms. Start by timing the builder and scanner separately, since construction accounted for most of that cumulative gap. Test block delimiter masks with exact scalar tails and separately test direct builder writes. Require the scanner to pay for itself on both formats and preserve all error offsets. [Phase evidence](../benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md) |
-| 3 | Carry checked indices across one real queue and helper boundary (#31, #43) | Eliding six graph bounds sequences saved 12–14% in a closed-program control. Build one owner-scoped proof that covers the real queue, helper and join. Verify shrink and alias invalidation, including wrong-owner indices. Only extend the design after reproducing a meaningful share of the gain on stock graph. [Graph evidence](../benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md) |
-| 4 | Expose postorder reduction in an arena library (#11) | Fusing `calc`'s AST construction and evaluation saved 13.05%. The AST digest and all three sizes matched. Try one other parser or hierarchical computation that already produces children before parents. Account for the larger rows and error precedence. General compiler fusion is a multi-week project if the library transfers. [Calc evidence](../benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md#calc) |
+| 2 | Build one byte-span scanner for `words` and `sexp` (#5, #25) | Prior matched `words` controls put text construction at 68.81 ms versus Goose's 42.58 ms, and construction plus splitting at 106.81 ms versus 73.81 ms. Start by timing the builder and scanner separately, since construction accounted for most of that cumulative gap. Test block delimiter masks with exact scalar tails and separately test direct builder writes. Require the scanner to pay for itself on both formats and preserve all error offsets. [Phase evidence](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-goose-bridge/README.md) |
+| 3 | Carry checked indices across one real queue and helper boundary (#31, #43) | Eliding six graph bounds sequences saved 12–14% in a closed-program control. Build one owner-scoped proof that covers the real queue, helper and join. Verify shrink and alias invalidation, including wrong-owner indices. Only extend the design after reproducing a meaningful share of the gain on stock graph. [Graph evidence](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-suite1-followup/README.md) |
+| 4 | Expose postorder reduction in an arena library (#11) | Fusing `calc`'s AST construction and evaluation saved 13.05%. The AST digest and all three sizes matched. Try one other parser or hierarchical computation that already produces children before parents. Account for the larger rows and error precedence. General compiler fusion is a multi-week project if the library transfers. [Calc evidence](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/README.md#calc) |
 | 5 | Tile repeated simulation steps (#23, #24) | Particle state updates offer a cheap register-residency test, and consecutive blur passes are the higher-value transfer target. Screen tiles and halos, account for redundant borders and code size, and compare independent output checkpoints. Particles already beat Goose. Prioritize adoption once the mechanism transfers to blur or a real frame kernel. |
 
 For a larger architectural bet, try compiling **one** hot kernel directly

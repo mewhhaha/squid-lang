@@ -61,7 +61,7 @@ Historical qualification records below qualify their exact cited revisions, not 
 
 ## Remaining / Optional Next Tracks
 
-1. The default Suite 1 compiler is 2.8% behind expert C++ on the primary sweep. On identical Wasm, changing native code generation recovered most of the parser gap and put the scene update ahead of expert C++ in a separate sweep. The LRU hash and serializer append controls quantify two other sources of extra work. [Controls and raw timings](benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
+1. The default Suite 1 compiler is 2.8% behind expert C++ on the primary sweep. On identical Wasm, changing native code generation recovered most of the parser gap and put the scene update ahead of expert C++ in a separate sweep. The LRU hash and serializer append controls quantify two other sources of extra work. [Controls and raw timings](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-29-goose-suite/README.md).
 
 ## Pinned History & References
 
@@ -70,7 +70,7 @@ Historical qualification records below qualify their exact cited revisions, not 
 - Waves 1–4, `squid doc`, `eb4d3d89` coordination & `76fabf10` `io` entry syntax: `git show ddd6f991:CONTINUE.md`
 - Extended `#for` reflection & Stage-0 generators: `git show 08f35702:CONTINUE.md`
 - `#entry`/`#kernel`/`#process`, `std/test`, `goosew` & Track 5 reuse: `git show b6462804:CONTINUE.md`
-- Benchmarks & tasks: [BENCHMARK.md](BENCHMARK.md) · [tasks/README.md](tasks/README.md) · [tasks/CONCURRENCY_VNEXT.md](tasks/CONCURRENCY_VNEXT.md) · [docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md) · [tasks/FAST_COMPILE.md](tasks/FAST_COMPILE.md) · [tasks/MEMORY_MODEL.md](tasks/MEMORY_MODEL.md)
+- Benchmarks & tasks: [BENCHMARK.md](BENCHMARK.md) · [tasks/README.md](tasks/README.md) · [tasks/CONCURRENCY_VNEXT.md](tasks/CONCURRENCY_VNEXT.md) · [docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md) · [tasks/FAST_COMPILE.md](tasks/FAST_COMPILE.md)
 - Qualification runners are [scripts/test_compiler.py](scripts/test_compiler.py),
   [scripts/integration/build_gdev.py](scripts/integration/build_gdev.py) and
   [scripts/integration/run_pen.py](scripts/integration/run_pen.py).

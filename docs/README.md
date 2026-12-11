@@ -19,8 +19,9 @@ for active task tracks.
 - [scripts/integration](../scripts/integration) contains the Python Gdev and Pen
   integration runners.
 - [benchmarks/](../benchmarks) contains workloads, Goose comparisons and tools.
-  Pinned qualification, measurement and integration records live in
-  [benchmarks/evidence](../benchmarks/evidence).
+  The checkout keeps chart inputs and [qualification records](../benchmarks/evidence/qualification).
+  Historical benchmark measurements are available in
+  [pinned Git history](https://github.com/mewhhaha/squid-lang/tree/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements).
 
 ## Documentation
 
@@ -41,8 +42,8 @@ for active task tracks.
 
 ## Historical evidence
 
-Raw result files, pins, source hashes, rejected experiments and candidate
-identities under `benchmarks/evidence/` are preserved as recorded. A result
+Git history preserves raw result files, source hashes, rejected experiments
+and candidate identities as recorded. A result
 qualifies only the source and toolchain it names. Historical command transcripts
 retain their original paths; use the current entrypoints above for new runs.
 Superseded plans and issue diaries remain available at their original pinned
