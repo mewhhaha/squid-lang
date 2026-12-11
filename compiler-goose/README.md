@@ -38,12 +38,10 @@ The regular builds run `compiler-goose/build.sh`, which takes `--release`,
 compiler has a new identity, so dependency bundles made by the previous build
 are declined as stale.
 
-- All builds default to `goosew` (`mewhhaha/goose-to-wasm`), resolved from
+- All builds use `goosew` (`mewhhaha/goose-to-wasm`), resolved from
   `$GOOSEW_BIN`, a sibling checkout at `../goose-to-wasm/build/bin/goosew`,
   `goosew` on `PATH`, or an auto-fetched pinned release cached under
-  `compiler-goose/build/goosew/`. Set `GOOSE_USE_UPSTREAM=1` only to opt into
-  the legacy patched C++ Goose build (`tools/upstream-32a4f44/`, requiring
-  `cmake` and `ninja`).
+  `compiler-goose/build/goosew/`.
 - Then `build.py` has `goosew` emit C and compiles it with `clang`. It
   regenerates `src/source_identity.goose`.
 
@@ -100,9 +98,9 @@ Two of them read a model that is edited by hand:
 
   After a deliberate change of behavior, `--record EXE` rewrites the first
   two from that compiler.
-- `tests/checker_tools`, `tests/copied_argument_contents` and
-  `tests/global_empty_facts` test the patches to the Goose compiler, not
-  this compiler.
+
+The retired patched C++ Goose bootstrap, its patches, and their tests are
+available in [the archived compiler tree](https://github.com/mewhhaha/squid-lang/tree/9be4210ab286141b31a23e4e6b2f4cf147efcc4b/compiler-goose).
 
 ## Checking published types
 

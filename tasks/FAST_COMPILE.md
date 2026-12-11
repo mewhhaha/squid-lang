@@ -528,7 +528,7 @@ whether a variable would contain itself. Salt, robots and world storage
 account for 128,512 unification visits on the fixed dependency chain.
 [Measurements, controls and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-constructor-finalization.json) ·
 [Per-module work profiler](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
-[Forwarding benchmark](../benchmarks/tools/bench_forwarded_constructors.ts)
+[Forwarding benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_forwarded_constructors.ts)
 
 ## Type resolution on the module dependency chain
 
@@ -683,7 +683,7 @@ pairs. The 95% interval for paired savings was −72 to +137 ms. Both compilers
 created 1,377,766 type nodes. The full compiler gate and all 283 configured Ink
 guest checks passed. Gdev's Wasm, hardware frame, trace and all 242 replay files
 matched. An edit and three rejected revisions matched fresh compiler sessions.
-[Samples, source and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-inferred-signatures.json) · [Reproducible scaling families](../benchmarks/tools/bench_type_scaling.ts)
+[Samples, source and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-inferred-signatures.json) · [Reproducible scaling families](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts)
 
 ### Final types, generic calls and imported definitions
 
@@ -791,7 +791,7 @@ the edited output and each rejection also matched independent fresh sessions.
 
 ![Worker reply bytes and 18 fresh Gdev build pairs](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.png)
 
-[Raw paired measurements and inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.json) · [Worker benchmark](../benchmarks/tools/bench_forwarded_constructors.ts)
+[Raw paired measurements and inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.json) · [Worker benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_forwarded_constructors.ts)
 
 ### Deferring imported constructor results
 
@@ -1083,7 +1083,7 @@ the named type. The later signature-sharing experiment addresses that growth.
 [Current measurements](#sharing-inferred-tuple-and-record-signatures)
 
 [Measurements and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-shared-ownership.json) ·
-[Reproducible scaling cases](../benchmarks/tools/bench_type_scaling.ts)
+[Reproducible scaling cases](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts)
 
 ## Type inference and ownership, 19 November 2026
 
@@ -1167,7 +1167,7 @@ require a separate proof. [Unification and ML Type Reconstruction](https://cs.br
 
 ![Compiler work for field readers and nested pair types](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-type-scaling.svg)
 
-[Generated workloads](../benchmarks/tools/bench_type_scaling.ts) ·
+[Generated workloads](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts) ·
 [Timing pairs, compiler identities and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-type-scaling.json)
 
 ## Cold Gdev builds, 19 November 2026
@@ -1206,7 +1206,7 @@ both sides of a rounding midpoint. All named application outcomes, the inspected
 frame and all 242 files in the 120-frame replay matched.
 
 [Trials, phase profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-cold-decimals.json) ·
-[Paired timing runner](../scripts/integration/time_gdev_parse.ts)
+[Paired timing runner](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/scripts/integration/time_gdev_parse.ts)
 
 ## Broad edits to shared modules, 19 November 2026
 
@@ -1235,7 +1235,7 @@ public declarations each consumer actually uses could also eliminate work
 when an ordinary, unreferenced helper is added.
 
 [Raw trials and phase traces](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-invalidation.json) ·
-[Runnable benchmark](../benchmarks/tools/bench_gdev_invalidation.ts)
+[Runnable benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_gdev_invalidation.ts)
 
 ## Reusing a checked call after an integer edit, 19 November 2026
 
@@ -1267,7 +1267,7 @@ revert where the test expects one. That count reproduced on the parent debug
 binary and the candidate. Both optimized builds pass the test.
 
 [Trials, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-call-literals.json) ·
-[Runnable comparison](../benchmarks/tools/bench_import_boundary.ts)
+[Runnable comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_import_boundary.ts)
 
 ## Gdev import edits, 19 November 2026
 
@@ -1301,7 +1301,7 @@ The compiler suite passed. The named Gdev, Ink and native outcomes, the hardware
 frame and all 242 files from the 120-frame replay matched the reference. All
 three performance entry modules and the actor host compiled.
 [Trials, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-import-boundary.json) ·
-[Rerun the four configurations](../benchmarks/tools/bench_import_boundary.ts)
+[Rerun the four configurations](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_import_boundary.ts)
 
 ## Gdev Main, 18 November 2026
 
@@ -1391,7 +1391,7 @@ from 108.36 to 0.76 ms. Loading the project took 92.89 ms on the candidate.
 
 The named compiler, Gdev and Ink checks preserved their reference outcomes.
 The Main image, 120-frame replay and inspected hardware frame also matched.
-[Paired timings and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Paired timings and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Reusing parsed modules across edits
 
@@ -1428,7 +1428,7 @@ changed identifier spellings, inherited operator associativity, overlay removal
 and recovery after a rejection. The benchmark compared every revision with an
 independent fresh build and compared the replay, hardware frame and named
 Gdev and Ink outcomes with their references.
-[Raw pairs, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-syntax-reuse.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Raw pairs, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-syntax-reuse.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Checking the entry after its dependencies
 
@@ -1458,7 +1458,7 @@ shadowing an imported function, adding a local declaration, changing a
 dependency, and recovery from syntax and name errors. All 21 Gdev session
 transitions matched independent release builds or their diagnostics. The
 hardware frame, 120-frame replay and named Gdev and Ink outcomes also matched.
-[Paired trials and profiles](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-entry-symbols.json) · [Runnable comparison](../benchmarks/tools/bench_body_edits.ts)
+[Paired trials and profiles](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-entry-symbols.json) · [Runnable comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Rechecking a changed import
 
@@ -1499,7 +1499,7 @@ shadowing, an unbound name, edits to two files, a retargeted import and
 crossing the parallel checker’s project-size threshold. The release passed
 the full compiler gate and reproduced Gdev Main, its inspected hardware frame
 and every file of the 120-frame replay. All named Gdev and Ink outcomes matched.
-[Trials, phase profiles, memory and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-import-rename.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Trials, phase profiles, memory and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-import-rename.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Verified arrays in worker packets
 
@@ -1805,7 +1805,7 @@ source matches and replays symbols in the original order. Unrecognized import
 layouts and rejected speculative parses use the ordinary parser.
 [Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.json)
 · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.raw.json.gz)
-· [Benchmark runner](../scripts/integration/time_gdev_parse.ts)
+· [Benchmark runner](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/scripts/integration/time_gdev_parse.ts)
 
 Four separately metered builds spent **1,413 ms of aggregate worker CPU**
 in type checking (68%), 264 ms lowering to Core, 165 ms freezing and encoding
@@ -2076,21 +2076,22 @@ the scoped backend rejects.
 
 ## Sequencing (owner, 14 November 2026)
 
-1. Phase 6 first (done 14 November 2026, tasks/DELETE_SCOPED.md): the direct
+1. Phase 6 first (done 14 November 2026): the direct
    backend becomes the only backend, and the scoped backend, `eval/`, the
    scoped `runtime/` and the reuse machinery built around scoped artifacts
    are deleted.
    - Tests of scoped internals go with the code.
-   - A test that only exercises a feature on the approved removal list in
-     tasks/LANGUAGE_COHERENCE.md goes with that feature.
+   - Tests of features on the approved removal list go with those features.
    - Kept features the direct backend lacks are implemented there.
    - The checker's eight shared `backend/` modules (`collection_ops`,
      `scalar_ops`, `simd_intrinsics`, `opaque_storage`, `loop_targets`,
      `function_facts`, `runtime_identity`, `wasm`) move to a neutral place
      or are cut.
-2. Then tasks/LANGUAGE_COHERENCE.md, memory model (item A) first, together
-   with phase 5's frontend work.
+2. Then the language coherence plan, starting with the memory model (item A)
+   and phase 5's frontend work.
 3. Phase 7 (Goose port) last.
+
+The [task index](README.md) links to the archived plans.
 
 Run-time cost, measured with `pen bench` and `pen packets`
 ([evidence](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-14-direct-gdev-runtime.json)):

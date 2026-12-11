@@ -38,13 +38,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 LAWS = ROOT / "tests/direct"
-UPSTREAM_GOOSE = REPOSITORY / "build/goose-port/upstream-d5ae5bb"
 GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.5-4")
 
 
-def default_goose() -> Path:
-    if os.environ.get("GOOSE_USE_UPSTREAM") == "1":
-        return UPSTREAM_GOOSE / "build-precision/goose"
+def default_goose() -> Path | None:
     exe = ".exe" if sys.platform == "win32" else ""
     candidates: list[Path] = []
     if env_bin := os.environ.get("GOOSEW_BIN"):
@@ -56,10 +53,10 @@ def default_goose() -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    return UPSTREAM_GOOSE / "build-precision/goose"
+    return None
 
 
-def default_stdlib(goose: Path) -> Path:
+def default_stdlib(goose: Path) -> Path | None:
     if env_stdlib := os.environ.get("GOOSE_STDLIB"):
         path = Path(env_stdlib)
         if path.is_dir():
@@ -70,11 +67,10 @@ def default_stdlib(goose: Path) -> Path:
         resolved.parent.parent / "stdlib",
         REPOSITORY.parent / "goose-to-wasm/build/bin/stdlib",
         REPOSITORY.parent / "goose-to-wasm/stdlib",
-        UPSTREAM_GOOSE / "source-precision/stdlib",
     ):
         if candidate.is_dir():
             return candidate
-    return UPSTREAM_GOOSE / "source-precision/stdlib"
+    return None
 
 
 def is_goosew(goose: Path) -> bool:
@@ -133,7 +129,11 @@ def main():
     parser.add_argument("--jobs", type=int, default=None, help="parallel worker count")
     args = parser.parse_args()
     goose_bin = args.goose or default_goose()
+    if goose_bin is None:
+        parser.error("Goose compiler not found. Set GOOSEW_BIN or pass --goose.")
     stdlib = args.stdlib or default_stdlib(goose_bin)
+    if stdlib is None:
+        parser.error("Goose standard library not found. Set GOOSE_STDLIB or pass --stdlib.")
     names = args.names or sorted(path.stem for path in LAWS.glob("*.goose"))
     jobs = default_jobs(len(names)) if args.jobs is None else args.jobs
     if jobs < 1:
