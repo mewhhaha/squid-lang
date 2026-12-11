@@ -8,9 +8,10 @@ storage layouts or exercise SIMD spell out those choices in the source so
 they can be reproduced. Archived results retain the source and toolchain pins
 under which they were measured.
 
-Archived measurements and qualification records are available at [the last
-revision with the full evidence directory](https://github.com/mewhhaha/squid-lang/tree/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence).
-The chart generators still use their local input records. To extract the
+Archived measurements are available in the
+[benchmark evidence archive](https://github.com/mewhhaha/squid-lang/tree/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements).
+The checkout keeps the [qualification records](benchmarks/evidence/qualification)
+and the chart generators' inputs. To extract the
 archived directory from a full clone, run
 `git archive 51262325 benchmarks/evidence | tar -x -C /path/to/existing/directory`.
 The [earlier November archive](https://github.com/mewhhaha/squid-lang/tree/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements)

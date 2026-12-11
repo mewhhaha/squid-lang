@@ -54,9 +54,9 @@ builds. For example, on the Gdev benchmark's Zen 4 host:
 sh compiler-goose/build.sh --pgo --ink-root ../ink --target-cpu znver4
 ```
 
-The artifact is `compiler-goose/build/squidc-goose-pgo`. The [Gdev build
-measurements](../benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
-record the pinned training inputs and the end-to-end timing command.
+The artifact is `compiler-goose/build/squidc-goose-pgo`. For the pinned
+training inputs and end-to-end timing command, see the
+[Gdev build measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md).
 
 Builds generate the adapters from the current declarations and models.
 Use this command to materialize the adapters before invoking goosew directly.

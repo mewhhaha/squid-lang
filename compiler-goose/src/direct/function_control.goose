@@ -8156,8 +8156,37 @@ recursive fn resizeFree(
         return resizeFree(g, enclosing, m, node, left, kc_depth, captures);
     }
     match n.tag {
-        suite, block_, product, record, array, break_, construct, bind, return_, if_value, if_stmt,
-        match_, loop_, pattern_bind, update => { return m.visitOperands(id, child); },
+        suite, block_, product, record, array, break_ => {
+            for item in m.children(id) {
+                if !child(item) { return false; }
+            }
+            return true;
+        },
+        construct, bind => { return child(n.b); },
+        return_ => { return child(n.a); },
+        if_value, if_stmt => {
+            return child(n.a) &&
+                child(n.b) &&
+                child(n.c);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !child(inp) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !child(arm.guard_) ||
+                    !child(arm.body) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return child(linfo.first) &&
+                child(linfo.end) &&
+                child(linfo.body);
+        },
         comptime_for => {
             if !f { return false; }
             if m.extra[n.c + 2] == 4 {
@@ -8172,6 +8201,24 @@ recursive fn resizeFree(
             return f && child(n.a) &&
                 child(n.b) &&
                 child(n.c);
+        },
+        pattern_bind => {
+            return child(n.b) &&
+                child(n.c);
+        },
+        update => {
+            let change = m.updateInfo(id);
+            if !child(change.root) ||
+                !child(change.value) {
+                return false;
+            }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index &&
+                    !child(sel.index) {
+                    return false;
+                }
+            }
+            return true;
         },
         constant, reference, panic => { return true; },
         project => {
@@ -8692,11 +8739,51 @@ recursive fn scanLoopResize(g: const Generator&, m: const Module&, id: u32, resi
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool { return scanLoopResize(g, m, node, resized, resized_len, left); }
     match n.tag {
         constant, reference, panic => { return true; },
-        suite, block_, product, record, array, break_, bind, construct, return_, if_value, if_stmt,
-        match_, loop_, pattern_bind, update => { return m.visitOperands(id, child); },
+        suite, block_, product, record, array, break_ => {
+            for child in m.children(id) {
+                if !scanLoopResize(g, m, child, resized, resized_len, left) { return false; }
+            }
+            return true;
+        },
+        bind => { return scanLoopResize(g, m, n.b, resized, resized_len, left); },
+        construct => { return scanLoopResize(g, m, n.b, resized, resized_len, left); },
+        return_ => { return scanLoopResize(g, m, n.a, resized, resized_len, left); },
+        if_value, if_stmt => {
+            return scanLoopResize(g, m, n.a, resized, resized_len, left) &&
+                scanLoopResize(g, m, n.b, resized, resized_len, left) &&
+                scanLoopResize(g, m, n.c, resized, resized_len, left);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !scanLoopResize(g, m, inp, resized, resized_len, left) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !scanLoopResize(g, m, arm.guard_, resized, resized_len, left) ||
+                    !scanLoopResize(g, m, arm.body, resized, resized_len, left) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return scanLoopResize(g, m, linfo.first, resized, resized_len, left) &&
+                scanLoopResize(g, m, linfo.end, resized, resized_len, left) &&
+                scanLoopResize(g, m, linfo.body, resized, resized_len, left);
+        },
+        pattern_bind => {
+            return scanLoopResize(g, m, n.b, resized, resized_len, left) &&
+                scanLoopResize(g, m, n.c, resized, resized_len, left);
+        },
+        update => {
+            let change = m.updateInfo(id);
+            if !scanLoopResize(g, m, change.root, resized, resized_len, left) ||
+                !scanLoopResize(g, m, change.value, resized, resized_len, left) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index && !scanLoopResize(g, m, sel.index, resized, resized_len, left) { return false; }
+            }
+            return true;
+        },
         project => {
             if isPureScalarProject(g, m, id) { return scanLoopResize(g, m, n.a, resized, resized_len, left); }
             let proj = m.projection(n.b);
@@ -8854,10 +8941,6 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
     if id == 0 || budget <= 0 || out_len >= 4 { return; }
     budget -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool {
-        collectLoopReadArrays(m, node, out, out_len, budget);
-        return true;
-    }
     match n.tag {
         array_op => {
             let op = m.arrayOperation(id);
@@ -8891,8 +8974,31 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
             }
             for c in ch { collectLoopReadArrays(m, c, out, out_len, budget); }
         },
-        suite, block_, product, record, array, break_, bind, construct, return_, project, scalar,
-        logical, associated, apply, pattern_bind, if_stmt, if_value, match_, update, loop_ => { let _ = m.visitOperands(id, child); },
+        suite, block_, product, record, array, break_ => {
+            for c in m.children(id) { collectLoopReadArrays(m, c, out, out_len, budget); }
+        },
+        bind, construct => { collectLoopReadArrays(m, n.b, out, out_len, budget); },
+        return_, project => { collectLoopReadArrays(m, n.a, out, out_len, budget); },
+        scalar, logical, associated, apply => {
+            collectLoopReadArrays(m, n.a, out, out_len, budget);
+            collectLoopReadArrays(m, n.b, out, out_len, budget);
+        },
+        pattern_bind => {
+            collectLoopReadArrays(m, n.b, out, out_len, budget);
+            collectLoopReadArrays(m, n.c, out, out_len, budget);
+        },
+        if_stmt, if_value => {
+            collectLoopReadArrays(m, n.a, out, out_len, budget);
+            collectLoopReadArrays(m, n.b, out, out_len, budget);
+            collectLoopReadArrays(m, n.c, out, out_len, budget);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { collectLoopReadArrays(m, inp, out, out_len, budget); }
+            for arm in m.matchArms(id) {
+                collectLoopReadArrays(m, arm.guard_, out, out_len, budget);
+                collectLoopReadArrays(m, arm.body, out, out_len, budget);
+            }
+        },
         call => {
             let ci = m.call(id);
             for arg in ci.arguments {
@@ -8904,6 +9010,20 @@ recursive fn collectLoopReadArrays(m: const Module&, id: u32, out: u32[4]&, out_
                 }
                 collectLoopReadArrays(m, arg, out, out_len, budget);
             }
+        },
+        update => {
+            let u = m.updateInfo(id);
+            collectLoopReadArrays(m, u.root, out, out_len, budget);
+            collectLoopReadArrays(m, u.value, out, out_len, budget);
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index { collectLoopReadArrays(m, sel.index, out, out_len, budget); }
+            }
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            collectLoopReadArrays(m, linfo.first, out, out_len, budget);
+            collectLoopReadArrays(m, linfo.end, out, out_len, budget);
+            collectLoopReadArrays(m, linfo.body, out, out_len, budget);
         },
         _ => {},
     }
@@ -10660,16 +10780,29 @@ recursive fn usesAppendOwner(m: const Module&, id: u32, set: const u32[64]&, len
     if budget <= 0 { return true; }
     budget -= 1;
     let n = m.node(id);
-    fn unused(node: u32) -> bool { return !usesAppendOwner(m, node, set, len, budget); }
     match n.tag {
         reference => { return inBindingSet(set, len, localRef(m, id)); },
-        suite, block_, product, record, array, array_op, storage, break_, bind, construct, return_,
-        project, scalar, logical, associated, apply, pattern_bind, call => { return !m.visitOperands(id, unused); },
+        suite, block_, product, record, array, array_op, storage, break_ => {
+            for c in m.children(id) { if usesAppendOwner(m, c, set, len, budget) { return true; } }
+            return false;
+        },
+        bind, construct => { return usesAppendOwner(m, n.b, set, len, budget); },
+        return_, project => { return usesAppendOwner(m, n.a, set, len, budget); },
+        scalar, logical, associated, apply => {
+            return usesAppendOwner(m, n.a, set, len, budget) || usesAppendOwner(m, n.b, set, len, budget);
+        },
+        pattern_bind => {
+            return usesAppendOwner(m, n.b, set, len, budget) || usesAppendOwner(m, n.c, set, len, budget);
+        },
         if_stmt, if_value => {
             for merge in m.branchMerges(id) {
                 if inBindingSet(set, len, merge.then_binding) || inBindingSet(set, len, merge.else_binding) { return true; }
             }
-            return !m.visitOperands(id, unused);
+            return usesAppendOwner(m, n.a, set, len, budget) || usesAppendOwner(m, n.b, set, len, budget) || usesAppendOwner(m, n.c, set, len, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments { if usesAppendOwner(m, arg, set, len, budget) { return true; } }
+            return false;
         },
         constant => { return false; },
         _ => { return true; },
@@ -11135,19 +11268,38 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     return true, squid_direct_types::Error.none;
 }
 
-recursive fn countBodyNodes(m: const Module&, id: u32, budget: i64&, for_bounds: bool = false) -> bool {
+recursive fn countBodyNodes(m: const Module&, id: u32, budget: i64&) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
-    fn child(node: u32) -> bool { return countBodyNodes(m, node, budget, for_bounds); }
-    match m.node(id).tag {
-        suite, block_, product, record, array, array_op, storage, call, bind, construct,
-        return_, project, result_associated, scalar, logical, associated, apply,
-        if_value, if_stmt, update, match_ => { return m.visitOperands(id, child); },
-        break_, pattern_bind => { return for_bounds || m.visitOperands(id, child); },
+    let n = m.node(id);
+    match n.tag {
+        suite, block_, product, record, array, array_op, storage => {
+            for c in m.children(id) { if !countBodyNodes(m, c, budget) { return false; } }
+            return true;
+        },
+        call, break_ => {
+            for c in m.children(id) { if !countBodyNodes(m, c, budget) { return false; } }
+            return true;
+        },
+        bind, construct => { return countBodyNodes(m, n.b, budget); },
+        pattern_bind => { return countBodyNodes(m, n.b, budget) && countBodyNodes(m, n.c, budget); },
+        return_, project, result_associated => { return countBodyNodes(m, n.a, budget); },
+        scalar, logical, associated, apply => { return countBodyNodes(m, n.a, budget) && countBodyNodes(m, n.b, budget); },
+        if_value, if_stmt => { return countBodyNodes(m, n.a, budget) && countBodyNodes(m, n.b, budget) && countBodyNodes(m, n.c, budget); },
+        update => {
+            let u = m.updateInfo(id);
+            if !countBodyNodes(m, u.root, budget) || !countBodyNodes(m, u.value, budget) { return false; }
+            for s in m.updateSelectors(id) { if s.kind == squid_check_core::UpdateKind.index && !countBodyNodes(m, s.index, budget) { return false; } }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if !countBodyNodes(m, inp, budget) { return false; } }
+            for arm in m.matchArms(id) { if !countBodyNodes(m, arm.guard_, budget) || !countBodyNodes(m, arm.body, budget) { return false; } }
+            return true;
+        },
         constant, reference, panic => { return true; },
-        loop_, spark => { return false; },
-        _ => { return for_bounds; },
+        _ => { return false; },
     }
 }
 
@@ -11577,13 +11729,28 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
     if id == 0 || left <= 0 || len >= 16 { return; }
     left -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool {
-        collectLoopArrayUses(m, node, out, len, left);
-        return true;
-    }
     match n.tag {
-        suite, block_, product, record, array, break_, construct, bind, return_, project, if_value,
-        if_stmt, match_, pattern_bind, scalar, associated, logical => { let _ = m.visitOperands(id, child); },
+        suite, block_, product, record, array, break_ => {
+            for child in m.children(id) { collectLoopArrayUses(m, child, out, len, left); }
+        },
+        construct, bind => { collectLoopArrayUses(m, n.b, out, len, left); },
+        return_, project => { collectLoopArrayUses(m, n.a, out, len, left); },
+        if_value, if_stmt => {
+            collectLoopArrayUses(m, n.a, out, len, left);
+            collectLoopArrayUses(m, n.b, out, len, left);
+            collectLoopArrayUses(m, n.c, out, len, left);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { collectLoopArrayUses(m, inp, out, len, left); }
+            for arm in m.matchArms(id) {
+                collectLoopArrayUses(m, arm.guard_, out, len, left);
+                collectLoopArrayUses(m, arm.body, out, len, left);
+            }
+        },
+        pattern_bind => {
+            collectLoopArrayUses(m, n.b, out, len, left);
+            collectLoopArrayUses(m, n.c, out, len, left);
+        },
         loop_ => {
             let linfo = m.loopInfo(id);
             collectLoopArrayUses(m, linfo.first, out, len, left);
@@ -11627,6 +11794,10 @@ recursive fn collectLoopArrayUses(m: const Module&, id: u32, out: u32[16]&, len:
                 }
             }
             for child in ch { collectLoopArrayUses(m, child, out, len, left); }
+        },
+        scalar, associated, logical => {
+            collectLoopArrayUses(m, n.a, out, len, left);
+            collectLoopArrayUses(m, n.b, out, len, left);
         },
         call => {
             for arg in m.call(id).arguments {
@@ -13711,15 +13882,52 @@ fn canDeferLoopF32Nan(g: const Generator&, f: const Fn&, m: const Module&, loop_
     return has_f32_write;
 }
 
-// Pre-loop `CheckedLe` bounds hoisting helpers.
+// 4B-2: Pre-loop `CheckedLe` bounds hoisting helpers.
+recursive fn countLoopBodyNodes(m: const Module&, id: u32, count: i64&, limit: i64) -> bool {
+    if id == 0 { return true; }
+    count += 1;
+    if count > limit { return false; }
+    let n = m.node(id);
+    match n.tag {
+        suite, block_, product, record, array, array_op, storage => {
+            for ch in m.children(id) { if !countLoopBodyNodes(m, ch, count, limit) { return false; } }
+            return true;
+        },
+        bind, construct => { return countLoopBodyNodes(m, n.b, count, limit); },
+        return_, project, result_associated => { return countLoopBodyNodes(m, n.a, count, limit); },
+        scalar, associated, logical, apply => {
+            return countLoopBodyNodes(m, n.a, count, limit) && countLoopBodyNodes(m, n.b, count, limit);
+        },
+        if_value, if_stmt => {
+            return countLoopBodyNodes(m, n.a, count, limit) && countLoopBodyNodes(m, n.b, count, limit) && countLoopBodyNodes(m, n.c, count, limit);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if !countLoopBodyNodes(m, inp, count, limit) { return false; } }
+            for arm in m.matchArms(id) {
+                if !countLoopBodyNodes(m, arm.guard_, count, limit) || !countLoopBodyNodes(m, arm.body, count, limit) { return false; }
+            }
+            return true;
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            if !countLoopBodyNodes(m, uinfo.root, count, limit) || !countLoopBodyNodes(m, uinfo.value, count, limit) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == squid_check_core::UpdateKind.index && !countLoopBodyNodes(m, sel.index, count, limit) { return false; }
+            }
+            return true;
+        },
+        call => {
+            for arg in m.call(id).arguments { if !countLoopBodyNodes(m, arg, count, limit) { return false; } }
+            return true;
+        },
+        loop_, spark => { return false; },
+        _ => { return true; },
+    }
+}
 recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32[8]&, len: i64&, left: i64&) {
     if id == 0 || left <= 0 || len >= 8 { return; }
     left -= 1;
     let n = m.node(id);
-    fn child(node: u32) -> bool {
-        collectIndexedByVar(m, node, idx_b, out, len, left);
-        return true;
-    }
     match n.tag {
         array_op => {
             let ch = m.children(id);
@@ -13758,8 +13966,34 @@ recursive fn collectIndexedByVar(m: const Module&, id: u32, idx_b: u32, out: u32
                 if sel.kind == squid_check_core::UpdateKind.index { collectIndexedByVar(m, sel.index, idx_b, out, len, left); }
             }
         },
-        suite, block_, product, record, array, bind, construct, pattern_bind, return_, project,
-        result_associated, scalar, associated, logical, if_value, if_stmt, match_, call => { let _ = m.visitOperands(id, child); },
+        suite, block_, product, record, array => {
+            for ch in m.children(id) { collectIndexedByVar(m, ch, idx_b, out, len, left); }
+        },
+        bind, construct => { collectIndexedByVar(m, n.b, idx_b, out, len, left); },
+        pattern_bind => {
+            collectIndexedByVar(m, n.b, idx_b, out, len, left);
+            collectIndexedByVar(m, n.c, idx_b, out, len, left);
+        },
+        return_, project, result_associated => { collectIndexedByVar(m, n.a, idx_b, out, len, left); },
+        scalar, associated, logical => {
+            collectIndexedByVar(m, n.a, idx_b, out, len, left);
+            collectIndexedByVar(m, n.b, idx_b, out, len, left);
+        },
+        if_value, if_stmt => {
+            collectIndexedByVar(m, n.a, idx_b, out, len, left);
+            collectIndexedByVar(m, n.b, idx_b, out, len, left);
+            collectIndexedByVar(m, n.c, idx_b, out, len, left);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { collectIndexedByVar(m, inp, idx_b, out, len, left); }
+            for arm in m.matchArms(id) {
+                collectIndexedByVar(m, arm.guard_, idx_b, out, len, left);
+                collectIndexedByVar(m, arm.body, idx_b, out, len, left);
+            }
+        },
+        call => {
+            for arg in m.call(id).arguments { collectIndexedByVar(m, arg, idx_b, out, len, left); }
+        },
         _ => {},
     }
 }
@@ -14208,8 +14442,8 @@ fn collectLoopPreBounds(
     extra_bnd_count: i64&,
     max_nodes: i64 = 320,
 ) {
-    var node_budget = max_nodes;
-    if !countBodyNodes(m, info.body, node_budget, true) { return; }
+    var nodes: i64 = 0;
+    if !countLoopBodyNodes(m, info.body, nodes, max_nodes) { return; }
     if info.kind == squid_check_core::LoopKind.range && range.end_local != 0xffffffff && info.pattern != 0 {
         let pat = m.pattern(info.pattern);
         if pat.tag != squid_check_core::PatternTag.bind { return; }

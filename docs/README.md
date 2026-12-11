@@ -19,9 +19,9 @@ for active task tracks.
 - [scripts/integration](../scripts/integration) contains the Python Gdev and Pen
   integration runners.
 - [benchmarks/](../benchmarks) contains workloads, Goose comparisons and tools.
-  The checkout keeps chart inputs in [benchmarks/evidence](../benchmarks/evidence).
-  See the [archived evidence](https://github.com/mewhhaha/squid-lang/tree/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence)
-  for historical qualification, measurement and integration records.
+  The checkout keeps chart inputs and [qualification records](../benchmarks/evidence/qualification).
+  Historical benchmark measurements are available in
+  [pinned Git history](https://github.com/mewhhaha/squid-lang/tree/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements).
 
 ## Documentation
 
