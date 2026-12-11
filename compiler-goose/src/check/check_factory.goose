@@ -217,7 +217,10 @@ fn checkEngineBody(engine:Engine&,checked_owner:CheckedOwner&,imports:const Impo
 }
 fn checkEngineSemantic(engine:Engine&,checked_owner:CheckedOwner&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],allow_imports:bool,options:ModuleOptions,source_validation:bool)->Checked,Error {let error=engine.collectModuleHeaders(imports,headers,catalogs,source_catalogs,allow_imports);if error!=Error.none {return default<Checked>(),error;}let retained .= options.retained_core;
 if retained {
+ let start=engine.types.nodes.len;
  let error=engine.seedRetainedGlobals(retained,options.skip_root);
+ if error!=Error.none {return default<Checked>(),error;}
+ let error=engine.completeNominals(start);
  if error!=Error.none {return default<Checked>(),error;}
 }
 let error=engine.validateModuleBodies(options.skip_root);

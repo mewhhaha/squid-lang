@@ -2966,14 +2966,25 @@ fn addParallelPool(g: Generator&, key: InstanceKey, ty: Ty, site_unit: u32) -> u
     return pushProvisionalInstance(g, key, Env {}, Tys {}, ty, false, Tys {}, false, site_unit, ev_idx);
 }
 
-fn addParallelLambda(g: Generator&, key: InstanceKey, env: Env, orig_head: u32, parameters: Tys, result: Ty, captures: Tys, site_unit: u32) -> u32 {
+// A worker may inline code from another unit. The site names the unit
+// owning the closure, while the parent supplies the base type environment.
+// A provisional parent has no coordinator ID yet, so retry that body there.
+fn addParallelLambda(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty,
+                     captures: Tys, site_unit: u32, poly_start: i64) -> u32 {
+    var parent = key.parent;
+    var orig_head: u32 = 0;
+    if parent != 0xffffffff {
+        orig_head = g.s.instances[parent].env.head;
+        parent = workerToParentInst(parent);
+        if parent == 0xffffffff { g.s.parallel_aborted = true; }
+    }
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
     par_ev_bytes.push(PAR_EV_LAMBDA);
     packU32Grow(par_ev_bytes, key.unit);
     packU32Grow(par_ev_bytes, key.id);
     packTyGrow(g.types, key.ty, par_ev_bytes);
-    packU32Grow(par_ev_bytes, if key.parent == 0xffffffff { 0xffffffff } else { workerToParentInst(key.parent) });
+    packU32Grow(par_ev_bytes, parent);
     packU32Grow(par_ev_bytes, key.evidence_context);
     packU32Grow(par_ev_bytes, site_unit);
     var full_env: u8 = 0;
@@ -2995,6 +3006,12 @@ fn addParallelLambda(g: Generator&, key: InstanceKey, env: Env, orig_head: u32, 
     packU32Grow(par_ev_bytes, captures.len);
     for ci in 0..(captures.len as i64) {
         packTyGrow(g.types, g.s.tys[captures.start + ci], par_ev_bytes);
+    }
+    packU32Grow(par_ev_bytes, (par_parent_poly.len - poly_start) as u32);
+    for pi in poly_start..par_parent_poly.len {
+        let captured = par_parent_poly[pi];
+        packU32Grow(par_ev_bytes, captured.binding);
+        packU32Grow(par_ev_bytes, captured.init_node);
     }
     return pushProvisionalInstance(g, key, env, parameters, result, true, captures, false, site_unit, ev_idx);
 }
@@ -4081,6 +4098,10 @@ fn replayParallelEvents(
                 if !ok { return false, Error.none; }
                 ptmp.push(ct);
             }
+            if pos + 4 > ev_slice.len { return false, Error.none; }
+            let poly_count = squid_bytes::get_u32(ev_slice, pos) as i64;
+            pos += 4;
+            if pos + poly_count * 8 > ev_slice.len { return false, Error.none; }
             let key = InstanceKey { InstanceKind.lambda, unit, node_id, ty, parent_id, ev_ctx };
             var real_id, present = find(g, key);
             if !present {
@@ -4098,7 +4119,14 @@ fn replayParallelEvents(
                 let made, err = addInstanceWith(g, key, env, parameters, arrow.b, true, Tys { cap_start, cap_len as u32 }, g.units[site_unit - 1], 0);
                 if err != Error.none { return false, err; }
                 real_id = made;
+                for pi in 0..poly_count {
+                    let binding = squid_bytes::get_u32(ev_slice, pos + pi * 8);
+                    let init_node = squid_bytes::get_u32(ev_slice, pos + pi * 8 + 4);
+                    g.s.polymorphic.put(key64(0x80000000 | real_id, binding), init_node);
+                    recordParentPoly(real_id, binding, init_node);
+                }
             }
+            pos += poly_count * 8;
             ev_vals.push(g.s.instances[real_id].slot);
             ev_insts.push(real_id);
         } else {

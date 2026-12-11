@@ -2493,8 +2493,13 @@ fn polyCaptureKey(instance_id: u32, binding: u32) -> u64 {
 recursive fn recordPolyCapture(g: Generator&, f: const Fn&, target_instance: u32, binding: u32, init_node: u32, depth: i64) {
     if depth >= 32 { return; }
     let m .= g.units[f.unit - 1];
-    g.s.polymorphic.put(polyCaptureKey(target_instance, binding), init_node);
-    emit::recordParentPoly(target_instance, binding, init_node);
+    if g.s.parallel_readonly {
+        // Only the coordinator can assign the final instance ID.
+        emit::par_parent_poly.push(emit::ParPolyEntry { binding: binding, init_node: init_node });
+    } else {
+        g.s.polymorphic.put(polyCaptureKey(target_instance, binding), init_node);
+        emit::recordParentPoly(target_instance, binding, init_node);
+    }
     if m.node(init_node).tag != core::Tag.closure { return; }
     for c in m.closureCaptures(init_node) {
         let _, bound_here = bindGet(g, f, c);

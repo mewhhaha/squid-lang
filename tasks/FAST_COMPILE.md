@@ -3,6 +3,86 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Cold builds with deferred types and closures, 11 December 2026
+
+Median full compilation time fell from 642 to 633 ms on the shared
+Ryzen 7 7800X3D. The optional profile-guided build took 580 ms, 1.11×
+faster than the previous standard release. The 10× target is 64 ms.
+
+| Compiler | Median wall ms | Range ms | Median child CPU ms | Faster than previous release |
+| --- | ---: | ---: | ---: | ---: |
+| Before lazy value imports, `6a8f50a4` | 661 | 597–964 | 3,119 | 10/24 |
+| Previous release, `1e3a1f25` | 642 | 599–846 | 3,027 | — |
+| New release | 633 | 559–773 | 2,956 | 17/24 |
+| New release with Ink training on Zen 4 | 580 | 516–767 | 2,668 | 21/24 |
+
+[Measurements](../benchmarks/evidence/measurements/2026-12-11-gdev-workers/results.json)
+cover fresh processes from project open through delivery of the complete Wasm.
+The compiler read 339 modules per build with eight frontend workers and
+warm filesystem caches. There was no artifact, module or syntax reuse.
+Each of the 24 orders ran once with profiling off. Child CPU includes
+disposal. Four additional profiled rounds per compiler reported zero
+worker retries. The new checker produced 2,033,925 type nodes, down
+from 2,198,883. Worker replies fell from 78,342,996 to 69,841,471 bytes.
+The four phase samples varied with load and did not establish a separate
+wall-time gain for either phase.
+
+The standard releases used the same pinned Goose and Clang toolchain.
+The optional Zen 4 build used the existing Ink training suite. Gdev was
+held out. We froze the working Gdev sources at `e0b93a3` with local edits
+and Ink at `5727822` during concurrent changes. The digest covers
+the paths described below and matched the live inputs before the edits.
+
+Both old compilers emitted two Wasm variants. Both new compilers
+emitted two smaller variants of 8,506,672 and 8,506,741 bytes. WABT
+validated all four and each produced the same inspected 640×480 startup
+frame in Pen on NVIDIA Vulkan. This checks startup only. The lighting
+edit, rejection and recovery comparison passed with one worker. With
+eight workers the previous and new releases both failed the byte equality
+check between fresh opens. Parallel output remains nondeterministic.
+
+### What changed
+
+Project workers can now leave closed record definitions in their defining
+module. They follow nominal references in newly imported types, including
+nested payloads and retained signatures. This requires a complete source
+graph. Standalone archives keep their definitions. The checker uses the
+certificate from import time to skip normalization of immutable constructor
+types, even after speculative inference invalidates its general cache.
+This reduces the inference budget consumed by some programs. The recorded
+counts for three fixtures fell by 448 steps each. The two existing exact
+budget cutoffs still pass.
+
+On a focused project, an owner defined 500 two-field records. A bridge
+returned one record and 80 consumers read its first field. In eight
+alternating pairs with profiling on, median cold time fell from 38.9 to
+26.7 ms and total checker and lowering CPU from 88.1 to 37.1 ms. Replies
+fell from 8,278,342 to 728,526 bytes. All Wasm hashes matched.
+
+Parallel Wasm emission now delays creating small closures until they need
+a runtime representation. Workers report polymorphic captures and the
+coordinator installs them under the final instance ID. This also handles a
+lambda owned by an inlined callee in a different module. In a separate
+project with 32 non-inlined functions calling captured lambdas, the old
+four-worker build emitted 11,073 bytes. Both worker counts now emit the
+same 6,990 bytes as the serial reference.
+
+### Remaining work
+
+For immediate use, the optional Zen 4 compiler saved another 53 ms
+over the new release. It requires two Clang builds and a compatible
+CPU. A trial assigning shared IDs to types in the Wasm worker protocol
+showed no consistent CPU gain and was dropped.
+
+The larger change would publish independently verified function signatures
+before checking bodies, then schedule consumers as soon as their inputs
+are ready. The earlier dependency simulation below suggests a saving on
+the order of 100 ms. That is an estimate. It needs a new representation
+for inferred effects, ownership and recursive groups plus deterministic
+diagnostic ordering. Even eliminating the entire frontend would leave
+about 203 ms of profiled backend time in the fastest build. Reaching
+64 ms would also require reducing specialization and code generation work.
+
 ## Cold Gdev builds, 11 December 2026
 
 The standard release reduced median time from 634 to 621 ms. The optional

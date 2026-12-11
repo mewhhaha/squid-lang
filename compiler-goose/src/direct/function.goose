@@ -3994,9 +3994,13 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
                 let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
                 for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
                 let parameters = g.saveTys([arrow.a]);
-                let made, err = g.addInstanceWith(key, lambda_env, parameters, arrow.b, true, capture_types, m, kc.site_id);
-                if err != Error.none { return err; }
-                found = made;
+                if g.s.parallel_readonly {
+                    found = g.addParallelLambda(key, lambda_env, parameters, arrow.b, capture_types, m.unit, emit::par_parent_poly.len);
+                } else {
+                    let made, err = g.addInstanceWith(key, lambda_env, parameters, arrow.b, true, capture_types, m, kc.site_id);
+                    if err != Error.none { return err; }
+                    found = made;
+                }
             }
             instance = found;
         }
@@ -4302,7 +4306,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return neverVal(), error; }
         g.s.vals[captures.start + at] = value;
     }
-    if capture_ids.len <= 4 && !g.s.parallel_readonly && !g.s.replaying &&
+    if capture_ids.len <= 4 && !g.s.replaying &&
         f.known_closures_len < 64 && g.types.concrete(ty, 0) {
         var defer_ok = true;
         for binding, at in capture_ids {
@@ -4363,12 +4367,12 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     if !present {
         let next_instance = g.s.instances.len as u32;
+        let poly_start = emit::par_parent_poly.len;
         for binding in capture_ids {
             let _, bound_here = bindGet(g, f, binding);
             if bound_here { continue; }
             let init_node, is_poly = g.s.polymorphic.get(polyKey(f, binding));
             if is_poly && m.node(init_node).tag == core::Tag.closure {
-                if g.s.parallel_readonly { g.s.parallel_aborted = true; return neverVal(), Error.unsupported; }
                 recordPolyCapture(g, f, next_instance, binding, init_node, 0);
             }
         }
@@ -4376,12 +4380,7 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         for at in 0..(captures.len as i64) { g.s.tys.push(g.s.vals[captures.start + at].ty); }
         let parameters = g.saveTys([arrow.a]);
         if g.s.parallel_readonly {
-            if m.unit != g.s.instances[f.instance_id].key.unit {
-                g.s.parallel_aborted = true;
-                return neverVal(), Error.unsupported;
-            }
-            let orig_head = if lambda_parent == 0xffffffff { 0 } else { g.s.instances[f.instance_id].env.head };
-            instance = g.addParallelLambda(key, lambda_env, orig_head, parameters, arrow.b, capture_types, m.unit);
+            instance = g.addParallelLambda(key, lambda_env, parameters, arrow.b, capture_types, m.unit, poly_start);
         } else {
             let made, error = g.addInstanceWith(key, lambda_env, parameters, arrow.b, true, capture_types, m, id);
             if error != Error.none { return neverVal(), error; }

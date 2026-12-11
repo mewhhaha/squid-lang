@@ -1251,8 +1251,8 @@
      "body_lowerings": 1625,
      "check_occurs_steps": 25113,
      "checker": {
-      "associated_steps": 387233,
-      "inference_steps": 430295,
+      "associated_steps": 386785,
+      "inference_steps": 429847,
       "instantiations": 5301,
       "memo_declined": 0,
       "memo_hits": 17,
@@ -1331,8 +1331,8 @@
      "body_lowerings": 1623,
      "check_occurs_steps": 25110,
      "checker": {
-      "associated_steps": 386951,
-      "inference_steps": 430049,
+      "associated_steps": 386503,
+      "inference_steps": 429601,
       "instantiations": 5317,
       "memo_declined": 0,
       "memo_hits": 17,
@@ -1451,8 +1451,8 @@
      "body_lowerings": 1625,
      "check_occurs_steps": 25100,
      "checker": {
-      "associated_steps": 386810,
-      "inference_steps": 429961,
+      "associated_steps": 386362,
+      "inference_steps": 429513,
       "instantiations": 5302,
       "memo_declined": 1,
       "memo_hits": 17,

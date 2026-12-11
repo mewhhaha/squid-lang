@@ -214,6 +214,58 @@ func make () => return $Point { other: 90, @FIELD@: @VALUE@ }
 }
 
 #[test]
+fn workers_follow_nested_payloads_first_seen_in_an_imported_result() {
+    let project = TempProject::new().unwrap();
+    project
+        .write(
+            "leaf.sq",
+            "type Leaf is data = $Leaf { first: U32, value: U32 }\nfunc leaf n => return $Leaf {first: 9, value: n}\n",
+        )
+        .unwrap();
+    project
+        .write(
+            "outer.sq",
+            r#"import { Leaf, leaf } from "./leaf"
+type Outer is data = $Outer { child: Leaf }
+func make n => return $Outer {child: leaf n}
+"#,
+        )
+        .unwrap();
+    project
+        .write(
+            "bridge.sq",
+            "import { make } from \"./outer\"\nfunc carry n => return make n\n",
+        )
+        .unwrap();
+    write_forwarded_readers(
+        &project,
+        "import { carry } from \"./bridge\"\nfunc read (n: U32): U32 => return (carry n).child.value\n",
+    );
+    let mut builds = Vec::new();
+    for workers in [1, 4] {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    profile_backend: true,
+                    ..no_prelude()
+                },
+            )
+            .unwrap();
+        let result = client.build().unwrap();
+        result.assert_ok();
+        if cfg!(target_os = "linux") && workers > 1 {
+            assert_eq!(checking_stat(&result, "parallel_worker_jobs"), 20);
+            assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+        }
+        assert_eq!(call(&mut guest(&result), "answer", U32(7)), U32(112));
+        builds.push(result);
+    }
+    assert_same_build(&builds[0], &builds[1]);
+}
+
+#[test]
 fn forwarded_constructor_calls_preserve_projection_budget_at_cutoff() {
     let project = TempProject::new().unwrap();
     project

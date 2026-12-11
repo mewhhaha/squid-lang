@@ -1028,6 +1028,8 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
     var assoc_keys:ImportedAssociated[>..<]=[];
     var assoc_count:i64=0;
     for &imported in catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}
+    let completed=self_.completeNominals(0);
+    if completed!=Error.none {return completed;}
     for &imported in imports {
         let err=self_.importBinding(imported);
         if err!=Error.none {return err;}
@@ -1277,7 +1279,12 @@ recursive fn importScheme(self_:Engine&,interface:const SchemeInterface&,target:
 recursive fn importSchemeBody(self_:Engine&,interface:const SchemeInterface&,target:ExternalTarget,name:u32,origin:u32,depth:i64,callee_mark:i64,variable_mark:i64)->opt::Option<u32>,Error {
     self_.frontend_work.import_requests+=1;let scalar_lookup_17 .= self_.catalogs.external_targets.get(target);if scalar_lookup_17 {let existing:u32=scalar_lookup_17;return opt::some(existing),Error.none;}self_.frontend_work.imported_schemes+=1;let range=interface.scheme.obligations;let constraints=interface.obligations[range.start..range.start+range.len];
     for constraint in constraints {if constraint.kind!=types::ObligationKind.callee_use {continue;}let callee_interface=interface.callees.interface(constraint.identity.decl);if !callee_interface.present || depth>=256 {let err=self_.diagnostic(Code.nesting_limit,origin);return opt::none<u32>(),err;}let callee,err=self_.importScheme(callee_interface.value,ExternalTarget{target.unit,constraint.identity.decl, ..},0,origin,depth+1);if err!=Error.none || !callee.present {return callee,err;}self_.import_callees.push(callee.value);}
-    var copier=squid_check_check_scheme_import::init(interface.types,self_.types,self_.import_tables);let result,err=importSchemeCopied(self_,copier,interface,target,name,origin,callee_mark,variable_mark);copier.reset();return result,err;
+    let start=self_.types.nodes.len;
+    var copier=squid_check_check_scheme_import::init(interface.types,self_.types,self_.import_tables);
+    let result,err=importSchemeCopied(self_,copier,interface,target,name,origin,callee_mark,variable_mark);
+    copier.reset();
+    if err!=Error.none {return result,err;}
+    return result,self_.completeNominals(start);
 }
 fn importSchemeCopied(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,interface:const SchemeInterface&,target:ExternalTarget,name:u32,origin:u32,callee_mark:i64,variable_mark:i64)->opt::Option<u32>,Error {
     for old in copier.source.list(interface.scheme.variables) {let fresh,err=self_.types.fresh();if err!=Error.none {return opt::none<u32>(),err;}copier.mapping.insert(copier.source.head(old,0),fresh);self_.import_variables.push(fresh);}
@@ -1739,6 +1746,38 @@ recursive fn collectAnnotationNames(self_:Engine&,id:u32,depth:i64)->Error {if i
 }
 recursive fn collectEffectArgumentNames(self_:Engine&,id:u32,depth:i64)->Error {if depth>=1024 {return Error.type_limit;}let node=self_.tree.node(id);if node.tag==ast::tag_type_apply {let err=self_.collectEffectArgumentNames(node.a,depth+1);if err!=Error.none {return err;}return self_.collectAnnotationNames(node.b,depth+1);}return Error.none;}
 fn nominalIndex(self_:const Engine&,identity:Identity)->opt::Option<u32> {let scalar_lookup_24 .= self_.catalogs.nominal_identities.get(identity);if scalar_lookup_24 {let value:u32=scalar_lookup_24;return opt::some<u32>(value);}return opt::none<u32>();}
+// Only project workers with a complete graph can recover a definition
+// directly from its owner. Standalone interfaces must remain self-contained.
+fn sparseCatalogs(self_:const Engine&)->bool {
+    if !self_.producer_storage.present || self_.source_validation || self_.editor_marker.present {return false;}
+    let project .= self_.producer_storage.value.context.borrow();
+    return project!=null && project.persistent_cache!=0 && project.source.compiled_modules.len==0;
+}
+
+// The newly copied nodes are also the work queue. Copying a declaration
+// can append payload types, including a reference back to an earlier one.
+// copyNominalBody installs the identity before we visit those new nodes.
+// Run outside the scheme copier so its substitutions never cross owners.
+fn completeNominals(self_:Engine&,first:i64)->Error {
+    if !self_.sparseCatalogs() {return Error.none;}
+    let project .= self_.producer_storage.value.context.borrow();
+    if !project {return Error.invalid_artifact;}
+    let units=project.source.units.len;
+    var at=first;
+    while at<self_.types.nodes.len {
+        let n=self_.types.nodes.items[at];
+        at+=1;
+        if n.tag!=types::Tag.nominal || n.a==0 || n.a==self_.unit || n.a>units {continue;}
+        let identity=Identity{n.a,n.b};
+        if self_.catalogs.nominal_identities.contains(identity) {continue;}
+        // A speculative rollback would discard the payload nodes but leave
+        // their constructor IDs in the catalog.
+        if self_.mark_depth!=0 {return Error.invalid_artifact;}
+        let index,error=self_.copyForwardedNominal(identity);
+        if error!=Error.none {return error;}
+    }
+    return Error.none;
+}
 fn copyNominal(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,Error {
     var source=producer.nominals[source_index];
     let known=self_.nominalIndex(source.identity);
@@ -1809,6 +1848,12 @@ fn copyNominalBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&
         let parameter,err=copier.copy(old,0);if err!=Error.none {return 0,err;}
         if src_params.len<=16 {params_buf[params_len]=parameter;params_len++;} else {params_heap.push(parameter);}
     }
+    // Before freezing strips the parameters, certify the same closed
+    // constructor graphs that finishNormalized can leave untouched. The
+    // local heights survive invalidation of the general inference cache.
+    var closed=self_.sparseCatalogs() && source.identity.unit==producer.unit &&
+        source.variables.len==0 && source.parameters.len==0 && source.constructors.len!=0 &&
+        !source.is_opaque && source.alias==0 && !source.private;
     let index=self_.nominals.len as u32;
     var quantified=types::List{..};var q_err=Error.none;
     if src_vars.len<=16 {let q,e=self_.types.saveList(vars_buf[..vars_len]);quantified=q;q_err=e;} else {let q,e=self_.types.saveList(vars_heap);quantified=q;q_err=e;}
@@ -1856,6 +1901,7 @@ fn copyNominalBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&
         self_.constructors.push(Constructor{identity:ctor.identity,nominal:index,tag:ctor.tag,name:ctor.name,scheme:types::Scheme{root:root,variables:quantified,..},payload:payload,declared_record:ctor.declared_record,deferred_result:delayed,..});
         let signature_height=self_.copiedConstructorHeight(root);
         let payload_height=self_.copiedConstructorHeight(payload);
+        if payload==0 || signature_height==0 || payload_height==0 {closed=false;}
         // Editor completion can load another projected scheme after finalization.
         if !self_.editor_marker.present && signature_height!=0 && payload_height!=0 {
             while self_.imported_constructor_heights.len<own {self_.imported_constructor_heights.push(0);}
@@ -1866,7 +1912,9 @@ fn copyNominalBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&
     }
     var catalog=types::List{..};var c_err=Error.none;
     if src_ctors.len<=16 {let c,e=self_.types.saveList(ctors_buf[..ctors_len]);catalog=c;c_err=e;} else {let c,e=self_.types.saveList(ctors_heap);catalog=c;c_err=e;}
-    if c_err!=Error.none {return 0,c_err;}self_.nominals[index].constructors=catalog;return index,Error.none;
+    if c_err!=Error.none {return 0,c_err;}
+    if closed {self_.nominals[index].closed_storage=true;}
+    self_.nominals[index].constructors=catalog;return index,Error.none;
 }
 fn copyEffectFamily(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,Error {let source=producer.effect_families[source_index];let scalar_lookup_25 .= self_.catalogs.effect_family_identities.get(source.identity);if scalar_lookup_25 {let known:u32=scalar_lookup_25;return known,Error.none;}var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);let family,err=copyEffectFamilyBody(self_,copier,producer,source);copier.reset();return family,err;}
 fn copyEffectFamilyBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:EffectFamily)->u32,Error {
@@ -1949,7 +1997,18 @@ inline fn assocInsert(tags:u32[>..<]&,keys:ImportedAssociated[>..<]&,count:i64&,
 }
 fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_keys:ImportedAssociated[>..<]&,assoc_count:i64&)->Error {
     let producer=imported.catalog();if imported.kind==ImportedCatalog_kind.catalog {
-        for index in 1..producer.nominals.len {if producer.nominals[index].private {continue;}let copied,err=self_.copyNominal(producer,index as u32);if err!=Error.none {return err;}}
+        // Explicit imports below still establish every visible name. Preserve
+        // parameterized definitions for builtin lookup. Aliases and opaque
+        // types follow their own representation rules.
+        let sparse=self_.sparseCatalogs();
+        for index in 1..producer.nominals.len {
+            let item .= producer.nominals[index];
+            if item.private {continue;}
+            if sparse && item.identity.unit!=producer.unit && item.identity.unit!=self_.prelude_unit &&
+               item.closed_storage && item.alias==0 && !item.is_opaque {continue;}
+            let copied,err=self_.copyNominal(producer,index as u32);
+            if err!=Error.none {return err;}
+        }
         for index in 1..producer.effect_families.len {if producer.effect_families[index].private {continue;}let copied,err=self_.copyEffectFamily(producer,index as u32);if err!=Error.none {return err;}}
         for index in 0..producer.contracts.len {if producer.contracts[index].private {continue;}let copied,err=self_.copyContract(producer,index as u32);if err!=Error.none {return err;}}
         for implementation,index in producer.implementations {if implementation.private {continue;}let copied,err=self_.copyImplementation(producer,index as u32);if err!=Error.none {return err;}}
@@ -12619,7 +12678,11 @@ if constructor.deferred_result && self_.types.has_projections {
 let index=offset+1;
 var height:u8=0;
 if index<self_.imported_constructor_heights.len {height=self_.imported_constructor_heights[index];}
-if self_.types.has_projections || height==0 || height>self_.types.resolution_depth_limit {
+// An imported closed graph was certified before inference and cannot
+// acquire substitutions on rollback. Give it the same zero projection
+// cost whether the consumer loaded the definition or left it at its owner.
+// Nullary constructors still visit the absent payload in a projected store.
+if height==0 || height>self_.types.resolution_depth_limit || (self_.types.has_projections && constructor.payload==0) {
 {let value,err=self_.types.resolve(constructor.scheme.root,0);if err!=Error.none {return err;}constructor.scheme.root=value;}
 {let value,err=self_.types.resolve(constructor.payload,0);if err!=Error.none {return err;}constructor.payload=value;}
 }
