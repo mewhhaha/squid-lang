@@ -3463,7 +3463,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     let len = local32(g, f);
     let next_len = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     ltee(g, len);
     i32Const(g, count as u32);
     op(g, OP_i32_add);
@@ -3476,7 +3476,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     let cap = local32(g, f);
     let wm = findWorkerM(f, w(g, dest, 0), w(g, dest, 1));
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    loadI32(g, squid_direct_runtime::entry_capacity);
     if wm >= 0 || knownMutable(g, f, dest) {
         i32Const(g, squid_direct_runtime::capacity_mask);
         op(g, OP_i32_and);
@@ -3512,7 +3512,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     close(g, f);
     let base = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, base);
     let ptr = emitOffsetAddress(g, f, base, len, step);
     for j in 0..count {
@@ -3521,7 +3521,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     }
     lget(g, entry);
     lget(g, next_len);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     invalidateCheckedOwner(g, f, dest);
     if last_bind { return unitVal(), count, squid_direct_types::Error.none; }
     return dest, count, squid_direct_types::Error.none;
@@ -3574,13 +3574,13 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
             lget(g, out_gen);
             callf(g, rt.check);
             ltee(g, entry_ptr);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, old_base);
             lget(g, entry_ptr);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            loadI32(g, squid_direct_runtime::entry_length);
             lset(g, old_len);
             lget(g, entry_ptr);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            loadI32(g, squid_direct_runtime::entry_capacity);
             ltee(g, cap_word);
             i32Const(g, squid_direct_runtime::flag_mask);
             op(g, OP_i32_and);
@@ -3626,7 +3626,7 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
             // all other scratch without freeing `old_base`, then re-open with zero copy.
             lget(g, entry_ptr);
             i32Const(g, 0);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            storeI32(g, squid_direct_runtime::entry_capacity);
             releaseTo(g, owner_mark, stack_mark);
             lget(g, old_base);
             lget(g, old_len);
@@ -5709,7 +5709,7 @@ fn tryEmitVec3MaybeLoop4x(
         let contig_if = open(g, f, OP_if_);
 
         let base_off = local32(g, f);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        lget(g, ids_ptr); loadI32(g);
         i32Const(g, 4); op(g, OP_i32_shl); lset(g, base_off);
         let cp_ptr = local32(g, f);
         lget(g, pos_base); lget(g, base_off); op(g, OP_i32_add); lset(g, cp_ptr);
@@ -5782,10 +5782,10 @@ fn tryEmitVec3MaybeLoop4x(
         lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, p_exit);
 
         // Descending `ids` loads (12, 8, 4, 0) => 1 wtime bounds check per 4 IDs!
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12); i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[3]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[2]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[1]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[0]);
+        lget(g, ids_ptr); loadI32(g, 12); i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[3]);
+        lget(g, ids_ptr); loadI32(g, 8);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[2]);
+        lget(g, ids_ptr); loadI32(g, 4);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[1]);
+        lget(g, ids_ptr); loadI32(g);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[0]);
 
         for s in 0..4 {
             lget(g, pos_base); lget(g, id_l[s]); op(g, OP_i32_add); ltee(g, pa_l[s]);
@@ -5838,10 +5838,10 @@ fn tryEmitVec3MaybeLoop4x(
     let s_top = open(g, f, OP_loop);
     lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, s_exit);
 
-    lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12); i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[3]);
-    lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[2]);
-    lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[1]);
-    lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[0]);
+    lget(g, ids_ptr); loadI32(g, 12); i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[3]);
+    lget(g, ids_ptr); loadI32(g, 8);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[2]);
+    lget(g, ids_ptr); loadI32(g, 4);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[1]);
+    lget(g, ids_ptr); loadI32(g);  i32Const(g, 4); op(g, OP_i32_shl); lset(g, id_l[0]);
 
     for s in 0..4 {
         lget(g, pos_base); lget(g, id_l[s]); op(g, OP_i32_add); ltee(g, pa_l[0]);
@@ -6371,7 +6371,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if is_out {
                             let ptr = local32(g, f);
                             lget(g, elem_addr);
-                            op(g, OP_i32_load); uleb(g, 2); uleb(g, lazy_payload_off);
+                            loadI32(g, lazy_payload_off);
                             lset(g, ptr);
                             let loaded, lerr = readOutlinedPayload(g, f, ptr, payload_ty, id);
                             if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
@@ -6463,7 +6463,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if is_out {
                         let ptr = local32(g, f);
                         lget(g, elem_addr);
-                        op(g, OP_i32_load); uleb(g, 2); uleb(g, lazy_payload_off);
+                        loadI32(g, lazy_payload_off);
                         lset(g, ptr);
                         let loaded, lerr = readOutlinedPayload(g, f, ptr, payload_ty, id);
                         if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
@@ -7880,24 +7880,18 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         lget(g, w(g, target, 0));
         lget(g, cursor);
         op(g, OP_i32_add);
-        op(g, OP_i32_load);
-        uleb(g, 2);
-        uleb(g, 0);
+        loadI32(g);
         lget(g, w(g, value, 0));
         lget(g, cursor);
         op(g, OP_i32_add);
-        op(g, OP_i32_load);
-        uleb(g, 2);
-        uleb(g, 0);
+        loadI32(g);
         op(g, OP_i32_ne);
         let found = open(g, f, OP_if_);
         for mark in [owner_mark, stack_mark] {
             lget(g, w(g, value, 0));
             lget(g, cursor);
             op(g, OP_i32_add);
-            op(g, OP_i32_load);
-            uleb(g, 2);
-            uleb(g, 0);
+            loadI32(g);
             lget(g, mark);
             op(g, OP_i32_ge_u);
             let inside = open(g, f, OP_if_);
@@ -7963,7 +7957,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     op(g, OP_i32_shr_u);
     i32Const(g, 2);
     op(g, OP_i32_shl);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, rt.layout.owner_table);
+    loadI32(g, rt.layout.owner_table);
     ltee(g, block_ptr);
     let block_ok = open(g, f, OP_if_);
     let entry = local32(g, f);
@@ -7975,7 +7969,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     op(g, OP_i32_shl);
     op(g, OP_i32_add);
     ltee(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_generation);
+    loadI32(g, squid_direct_runtime::entry_generation);
     lget(g, vgen);
     op(g, OP_i32_eq);
     let gen_ok = open(g, f, OP_if_);
@@ -7988,12 +7982,12 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     op(g, OP_i32_ge_u);
     lget(g, end_pos);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     op(g, OP_i32_le_u);
     op(g, OP_i32_and);
     if require_immutable {
         lget(g, entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         i32Const(g, squid_direct_runtime::flag_mask);
         op(g, OP_i32_and);
         i32Const(g, squid_direct_runtime::state_static);
@@ -8003,7 +7997,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     let bounds_ok = open(g, f, OP_if_);
     let elem_base = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, elem_base);
     let shifted = emitOffsetAddress(g, f, elem_base, vstart, step);
     lget(g, shifted);
@@ -10184,7 +10178,7 @@ fn tryEmitArrayCopyRangeLoop(
         let s_exit = open(g, f, OP_block);
         let s_top = open(g, f, OP_loop);
         lget(g, rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, s_exit);
-        lget(g, dp); lget(g, sp); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        lget(g, dp); lget(g, sp); loadI32(g);
         op(g, squid_direct_writer::OP_i32_store); uleb(g, 2); uleb(g, 0);
         lget(g, dp); i32Const(g, 4); op(g, OP_i32_add); lset(g, dp);
         lget(g, sp); i32Const(g, 4); op(g, OP_i32_add); lset(g, sp);
@@ -11223,10 +11217,10 @@ recursive fn tryEmitSingleAppendLoop(
     let cap_bytes = local32(g, f);
     let trip = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, orig_len);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    loadI32(g, squid_direct_runtime::entry_capacity);
     i32Const(g, squid_direct_runtime::capacity_mask);
     op(g, OP_i32_and);
     lset(g, cap_bytes);
@@ -11262,7 +11256,7 @@ recursive fn tryEmitSingleAppendLoop(
     let base_loc = local32(g, f);
     let cur_len = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, base_loc);
     lget(g, orig_len);
     lset(g, cur_len);
@@ -11410,7 +11404,7 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     let entry = ensureCheckedGrow(g, f, dest);
     let cap = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    loadI32(g, squid_direct_runtime::entry_capacity);
     ltee(g, cap);
     i32Const(g, squid_direct_runtime::mutable_flag);
     op(g, OP_i32_and);
@@ -11419,7 +11413,7 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     let old_len = local32(g, f);
     let new_len = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     ltee(g, old_len);
     lget(g, count);
     op(g, OP_i32_add);
@@ -11466,7 +11460,7 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     lset(g, fresh_base);
     let old_base = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, old_base);
     let old_bytes = emitScaledBytes(g, f, old_len, step);
     lget(g, fresh_base);
@@ -11487,12 +11481,12 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     close(g, f);
     lget(g, entry);
     lget(g, fresh_base);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    storeI32(g, squid_direct_runtime::entry_base);
     lget(g, entry);
     lget(g, fresh_size);
     i32Const(g, squid_direct_runtime::state_heap);
     op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    storeI32(g, squid_direct_runtime::entry_capacity);
     close(g, f);
 
     // Resolve source base address after any growth of `dest`.
@@ -11524,13 +11518,13 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
             op(g, OP_i32_lt_u);
             lget(g, vend);
             lget(g, src_entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            loadI32(g, squid_direct_runtime::entry_length);
             op(g, OP_i32_gt_u);
             op(g, OP_i32_or);
             trap(g, f);
             let raw_base = local32(g, f);
             lget(g, src_entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, raw_base);
             src_base = emitOffsetAddress(g, f, raw_base, vstart, step);
         }
@@ -11538,13 +11532,13 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
         let src_entry = ensureCheckedGrow(g, f, source);
         src_base = local32(g, f);
         lget(g, src_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        loadI32(g, squid_direct_runtime::entry_base);
         lset(g, src_base);
     }
 
     let dst_base = local32(g, f);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, dst_base);
     let dst_addr = emitOffsetAddress(g, f, dst_base, old_len, step);
     let copy_bytes = emitScaledBytes(g, f, count, step);
@@ -11554,7 +11548,7 @@ recursive fn tryBulkPushLoop(g: Generator&, f: Fn&, id: u32, info: squid_check_c
     memoryCopyOp(g);
     lget(g, entry);
     lget(g, new_len);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     close(g, f);
     if carry_outgoing != 0 {
         bindPut(g, f, carry_outgoing, dest);
@@ -15719,7 +15713,7 @@ fn tryEmitHalvingBinarySearchLoop(
                     i32Const(g, 0);
                 }
                 lget(g, arr_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, half * 4);
+                loadI32(g, half * 4);
                 lget(g, needle_loc);
                 op(g, wcmp);
                 op(g, OP_select);
@@ -15742,7 +15736,7 @@ fn tryEmitHalvingBinarySearchLoop(
                 i32Const(g, 2);
                 op(g, OP_i32_shl);
                 op(g, OP_i32_add);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+                loadI32(g);
                 lget(g, needle_loc);
                 op(g, wcmp);
                 op(g, OP_select);
@@ -15781,7 +15775,7 @@ fn tryEmitHalvingBinarySearchLoop(
     }
     lget(g, arr_base);
     lget(g, mid_loc); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    loadI32(g);
     lget(g, needle_loc); op(g, wcmp);
     op(g, OP_select); lset(g, base_loc);
     lget(g, size_loc); lget(g, half_loc); op(g, OP_i32_sub); ltee(g, size_loc);
@@ -16293,22 +16287,22 @@ fn tryEmitFastMergeLoop(
         op(g, OP_i32_or);
         br(g, f, OP_br_if, m2_exit);
         // Step 0
-        lget(g, pi); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vi);
-        lget(g, pj); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vj);
+        lget(g, pi); loadI32(g); ltee(g, vi);
+        lget(g, pj); loadI32(g); ltee(g, vj);
         op(g, cmp_wop); lset(g, cmp);
         lget(g, vi); lget(g, vj); lget(g, cmp); op(g, OP_select); lset(g, v0);
         lget(g, pi); i32Const(g, 4); op(g, OP_i32_add); lget(g, pi); lget(g, cmp); op(g, OP_select); lset(g, pi);
         lget(g, pj); lget(g, pj); i32Const(g, 4); op(g, OP_i32_add); lget(g, cmp); op(g, OP_select); lset(g, pj);
         // Step 1
-        lget(g, pi); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vi);
-        lget(g, pj); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vj);
+        lget(g, pi); loadI32(g); ltee(g, vi);
+        lget(g, pj); loadI32(g); ltee(g, vj);
         op(g, cmp_wop); lset(g, cmp);
         lget(g, vi); lget(g, vj); lget(g, cmp); op(g, OP_select); lset(g, v1);
         lget(g, pi); i32Const(g, 4); op(g, OP_i32_add); lget(g, pi); lget(g, cmp); op(g, OP_select); lset(g, pi);
         lget(g, pj); lget(g, pj); i32Const(g, 4); op(g, OP_i32_add); lget(g, cmp); op(g, OP_select); lset(g, pj);
         // Descending stores +4, +0
-        lget(g, pk); lget(g, v1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-        lget(g, pk); lget(g, v0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        lget(g, pk); lget(g, v1); storeI32(g, 4);
+        lget(g, pk); lget(g, v0); storeI32(g);
         lget(g, pk); i32Const(g, 8); op(g, OP_i32_add); lset(g, pk);
         br(g, f, OP_br, m2_top);
         close(g, f);
@@ -16320,10 +16314,10 @@ fn tryEmitFastMergeLoop(
         lget(g, pj); lget(g, p_hi); op(g, OP_i32_ge_u);
         op(g, OP_i32_or);
         br(g, f, OP_br_if, m1_exit);
-        lget(g, pi); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vi);
-        lget(g, pj); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, vj);
+        lget(g, pi); loadI32(g); ltee(g, vi);
+        lget(g, pj); loadI32(g); ltee(g, vj);
         op(g, cmp_wop); lset(g, cmp);
-        lget(g, pk); lget(g, vi); lget(g, vj); lget(g, cmp); op(g, OP_select); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        lget(g, pk); lget(g, vi); lget(g, vj); lget(g, cmp); op(g, OP_select); storeI32(g);
         lget(g, pi); i32Const(g, 4); op(g, OP_i32_add); lget(g, pi); lget(g, cmp); op(g, OP_select); lset(g, pi);
         lget(g, pj); lget(g, pj); i32Const(g, 4); op(g, OP_i32_add); lget(g, cmp); op(g, OP_select); lset(g, pj);
         lget(g, pk); i32Const(g, 4); op(g, OP_i32_add); lset(g, pk);
@@ -16634,11 +16628,11 @@ fn tryEmitStridedFillLoop(
         lget(g, ptr);
         lget(g, val_loc);
         if elem_tag == squid_direct_types::Tag.boolean {
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+            memOp(g, OP_i32_store8, 0, 0);
         } else if elem_tag == squid_direct_types::Tag.f32_ {
-            op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
+            memOp(g, OP_f32_store, 2, 0);
         } else {
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+            storeI32(g);
         }
         lget(g, ptr);
         lget(g, step_bytes);
@@ -17177,23 +17171,23 @@ fn tryEmitStridedU32DotLoop(
 
     // 4-way unrolled multiply-accumulate with zero index multiplies!
     lget(g, acc_loc);
-    lget(g, a_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-    lget(g, b_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lget(g, a_ptr); loadI32(g);
+    lget(g, b_ptr); loadI32(g);
     op(g, OP_i32_mul);
     op(g, OP_i32_add);
 
-    lget(g, a_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
-    lget(g, b_ptr); lget(g, b_step); op(g, OP_i32_add); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lget(g, a_ptr); loadI32(g, 4);
+    lget(g, b_ptr); lget(g, b_step); op(g, OP_i32_add); loadI32(g);
     op(g, OP_i32_mul);
     op(g, OP_i32_add);
 
-    lget(g, a_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);
-    lget(g, b_ptr); lget(g, b_step2); op(g, OP_i32_add); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lget(g, a_ptr); loadI32(g, 8);
+    lget(g, b_ptr); lget(g, b_step2); op(g, OP_i32_add); loadI32(g);
     op(g, OP_i32_mul);
     op(g, OP_i32_add);
 
-    lget(g, a_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12);
-    lget(g, b_ptr); lget(g, b_step3); op(g, OP_i32_add); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    lget(g, a_ptr); loadI32(g, 12);
+    lget(g, b_ptr); lget(g, b_step3); op(g, OP_i32_add); loadI32(g);
     op(g, OP_i32_mul);
     op(g, OP_i32_add);
     lset(g, acc_loc);
@@ -17713,7 +17707,7 @@ fn tryEmitBlockedMatmulKLoop(
     lget(g, col_i); lget(g, m_loc); op(g, OP_i32_ge_u); br(g, f, OP_br_if, tail_exit);
 
     lget(g, c_ptr); lget(g, col_byte); op(g, OP_i32_add); lset(g, c_tile);
-    lget(g, c_tile); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sacc);
+    lget(g, c_tile); memOp(g, OP_f32_load, 2, 0); lset(g, sacc);
     lget(g, a_ptr); lset(g, a_cur);
     lget(g, b_base); lget(g, col_byte); op(g, OP_i32_add); lset(g, b_cur);
     i32Const(g, 0); lset(g, k_i);
@@ -17722,8 +17716,8 @@ fn tryEmitBlockedMatmulKLoop(
     let tk_top = open(g, f, OP_loop);
     lget(g, k_i); lget(g, n_loc); op(g, OP_i32_ge_u); br(g, f, OP_br_if, tk_exit);
     lget(g, sacc);
-    lget(g, a_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0);
-    lget(g, b_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0);
+    lget(g, a_cur); memOp(g, OP_f32_load, 2, 0);
+    lget(g, b_cur); memOp(g, OP_f32_load, 2, 0);
     op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sacc);
     lget(g, a_cur); i32Const(g, 4); op(g, OP_i32_add); lset(g, a_cur);
     lget(g, b_cur); lget(g, stride_bytes); op(g, OP_i32_add); lset(g, b_cur);
@@ -17735,7 +17729,7 @@ fn tryEmitBlockedMatmulKLoop(
     lget(g, c_tile);
     lget(g, sacc);
     if !f.defer_f32_nan { canonicalizeF32Stack(g, f); }
-    op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
+    memOp(g, OP_f32_store, 2, 0);
 
     lget(g, col_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, col_i);
     lget(g, col_byte); i32Const(g, 4); op(g, OP_i32_add); lset(g, col_byte);
@@ -17993,7 +17987,7 @@ fn tryEmitBlockedMatmulRowLoop(
     lget(g, k4_i); lget(g, n_q4); op(g, OP_i32_ge_u); br(g, f, OP_br_if, k4_exit);
 
     for r in 0..4 {
-        lget(g, ac4[r]); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12); lset(g, a3_bits[r]);
+        lget(g, ac4[r]); loadI32(g, 12); lset(g, a3_bits[r]);
     }
     for ks in 0..4 {
         lget(g, b4_cur); simdMemOp(g, SIMD_v128_load, 2, 16); lset(g, vb4_1);
@@ -18053,7 +18047,7 @@ fn tryEmitBlockedMatmulRowLoop(
     lget(g, col4_i); lget(g, m_loc); op(g, OP_i32_ge_u); br(g, f, OP_br_if, st4_exit);
     for r in 0..4 {
         lget(g, cr4[r]); lget(g, col4_byte); op(g, OP_i32_add); ltee(g, ct4[r]);
-        op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sc4[r]);
+        memOp(g, OP_f32_load, 2, 0); lset(g, sc4[r]);
         lget(g, ar4[r]); lset(g, ac4[r]);
     }
     lget(g, b_base); lget(g, col4_byte); op(g, OP_i32_add); lset(g, b4_cur);
@@ -18061,9 +18055,9 @@ fn tryEmitBlockedMatmulRowLoop(
     let tk4_exit = open(g, f, OP_block);
     let tk4_top = open(g, f, OP_loop);
     lget(g, k4_i); lget(g, n_loc); op(g, OP_i32_ge_u); br(g, f, OP_br_if, tk4_exit);
-    lget(g, b4_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sb4);
+    lget(g, b4_cur); memOp(g, OP_f32_load, 2, 0); lset(g, sb4);
     for r in 0..4 {
-        lget(g, sc4[r]); lget(g, ac4[r]); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lget(g, sb4); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sc4[r]);
+        lget(g, sc4[r]); lget(g, ac4[r]); memOp(g, OP_f32_load, 2, 0); lget(g, sb4); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sc4[r]);
         lget(g, ac4[r]); i32Const(g, 4); op(g, OP_i32_add); lset(g, ac4[r]);
     }
     lget(g, b4_cur); lget(g, b_str_bytes); op(g, OP_i32_add); lset(g, b4_cur);
@@ -18072,7 +18066,7 @@ fn tryEmitBlockedMatmulRowLoop(
     close(g, f);
     close(g, f);
     for r in 0..4 {
-        lget(g, ct4[r]); lget(g, sc4[r]); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
+        lget(g, ct4[r]); lget(g, sc4[r]); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } memOp(g, OP_f32_store, 2, 0);
     }
     lget(g, col4_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, col4_i);
     lget(g, col4_byte); i32Const(g, 4); op(g, OP_i32_add); lset(g, col4_byte);
@@ -18263,8 +18257,8 @@ fn tryEmitBlockedMatmulRowLoop(
 
     lget(g, c_row0); lget(g, col_byte); op(g, OP_i32_add); lset(g, c_tile0);
     lget(g, c_row1); lget(g, col_byte); op(g, OP_i32_add); lset(g, c_tile1);
-    lget(g, c_tile0); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sacc0);
-    lget(g, c_tile1); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sacc1);
+    lget(g, c_tile0); memOp(g, OP_f32_load, 2, 0); lset(g, sacc0);
+    lget(g, c_tile1); memOp(g, OP_f32_load, 2, 0); lset(g, sacc1);
 
     lget(g, a_row0); lset(g, a0_cur);
     lget(g, a_row1); lset(g, a1_cur);
@@ -18274,9 +18268,9 @@ fn tryEmitBlockedMatmulRowLoop(
     let tk_exit = open(g, f, OP_block);
     let tk_top = open(g, f, OP_loop);
     lget(g, k_i); lget(g, n_loc); op(g, OP_i32_ge_u); br(g, f, OP_br_if, tk_exit);
-    lget(g, b_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lset(g, sb);
-    lget(g, sacc0); lget(g, a0_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lget(g, sb); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sacc0);
-    lget(g, sacc1); lget(g, a1_cur); op(g, OP_f32_load); uleb(g, 2); uleb(g, 0); lget(g, sb); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sacc1);
+    lget(g, b_cur); memOp(g, OP_f32_load, 2, 0); lset(g, sb);
+    lget(g, sacc0); lget(g, a0_cur); memOp(g, OP_f32_load, 2, 0); lget(g, sb); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sacc0);
+    lget(g, sacc1); lget(g, a1_cur); memOp(g, OP_f32_load, 2, 0); lget(g, sb); op(g, OP_f32_mul); op(g, OP_f32_add); lset(g, sacc1);
     lget(g, a0_cur); i32Const(g, 4); op(g, OP_i32_add); lset(g, a0_cur);
     lget(g, a1_cur); i32Const(g, 4); op(g, OP_i32_add); lset(g, a1_cur);
     lget(g, b_cur); lget(g, b_str_bytes); op(g, OP_i32_add); lset(g, b_cur);
@@ -18285,8 +18279,8 @@ fn tryEmitBlockedMatmulRowLoop(
     close(g, f);
     close(g, f);
 
-    lget(g, c_tile0); lget(g, sacc0); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, c_tile1); lget(g, sacc1); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, c_tile0); lget(g, sacc0); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } memOp(g, OP_f32_store, 2, 0);
+    lget(g, c_tile1); lget(g, sacc1); if !f.defer_f32_nan { canonicalizeF32Stack(g, f); } memOp(g, OP_f32_store, 2, 0);
 
     lget(g, col_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, col_i);
     lget(g, col_byte); i32Const(g, 4); op(g, OP_i32_add); lset(g, col_byte);
@@ -18850,16 +18844,16 @@ fn hoistSequenceRamp(g: Generator&, f: Fn&, m: const Module&, id: u32, body: u32
     let step = local32(g, f);
     i32Const(g, 0); lset(g, active);
     let done = open(g, f, OP_block);
-    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, root);
+    lget(g, base); loadI32(g, SEQ_HDR_ROOT); ltee(g, root);
     op(g, OP_i32_eqz); br(g, f, OP_br_if, done);
     lget(g, root); i32Const(g, 1); op(g, OP_i32_and);
-    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); op(g, OP_i32_or);
-    lget(g, base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); op(g, OP_i32_or);
+    lget(g, base); loadI32(g, SEQ_HDR_FOCUS); op(g, OP_i32_or);
+    lget(g, base); loadI32(g, SEQ_HDR_REV); op(g, OP_i32_or);
     br(g, f, OP_br_if, done);
-    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META);
+    lget(g, root); loadI32(g, SEQ_LEAF_META);
     i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_ne); br(g, f, OP_br_if, done);
-    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START); lset(g, start);
-    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, step);
+    lget(g, root); loadI32(g, SEQ_RAMP_START); lset(g, start);
+    lget(g, root); loadI32(g, SEQ_RAMP_STEP); lset(g, step);
     i32Const(g, 1); lset(g, active);
     close(g, f);
     f.read_ramp_base = base;
@@ -21248,7 +21242,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             i32Const(g, 2);
             op(g, OP_i32_shl);
             op(g, OP_i32_add);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+            loadI32(g);
             ltee(g, cur_id);
             lget(g, min_len);
             op(g, OP_i32_ge_u);
@@ -21763,7 +21757,7 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
                 for i in 0..count {
                     let off = items[i];
                     lget(g, w(g, value, 0));
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+                    loadI32(g, off);
                     ltee(g, src_slot);
                     i32Const(g, rt.layout.persistent_split);
                     op(g, OP_i32_lt_u);
@@ -23036,9 +23030,9 @@ fn emitParRunHelper(g: Generator&) -> u32 {
     let end_loc = local32(g, f);
     let rc = local32(g, f);
 
-    lget(g, desc_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, slot);
-    lget(g, desc_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, total_len);
-    lget(g, desc_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8); lset(g, chunk_count);
+    lget(g, desc_ptr); loadI32(g); lset(g, slot);
+    lget(g, desc_ptr); loadI32(g, 4); lset(g, total_len);
+    lget(g, desc_ptr); loadI32(g, 8); lset(g, chunk_count);
 
     i32Const(g, 0); lset(g, k);
     let exit = open(g, f, OP_block);
@@ -23517,12 +23511,12 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
 
     let out_base = local32(g, f);
     lget(g, desc_ptr);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 16);
+    loadI32(g, 16);
     lset(g, out_base);
 
     let range_start = local32(g, f);
     lget(g, desc_ptr);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 20);
+    loadI32(g, 20);
     lset(g, range_start);
 
     var off: u32 = 32;
@@ -23586,7 +23580,7 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
                 for s in 0..sp.stream_count {
                     let cb = local32(g, f);
                     lget(g, src_base);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(sp, s));
+                    loadI32(g, packedSoaColBaseOff(sp, s));
                     lset(g, cb);
                     src_soa_cols[s] = cb;
                 }
@@ -23639,8 +23633,8 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
     for dim in 0..edims {
         let ds = local32(g, f);
         let dc = local32(g, f);
-        lget(g, desc_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off); lset(g, ds);
-        lget(g, desc_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4); lset(g, dc);
+        lget(g, desc_ptr); loadI32(g, off); lset(g, ds);
+        lget(g, desc_ptr); loadI32(g, off + 4); lset(g, dc);
         d_starts[dim] = ds;
         d_counts[dim] = dc;
         off += 8;
@@ -23661,7 +23655,7 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
             for s in 0..dp.stream_count {
                 let cb = local32(g, f);
                 lget(g, out_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(dp, s));
+                loadI32(g, packedSoaColBaseOff(dp, s));
                 lset(g, cb);
                 dst_soa_cols[s] = cb;
             }
@@ -23972,12 +23966,12 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
     }
 
     // Populate descriptor header (+0..+24).
-    lget(g, desc_ptr); i32Const(g, worker_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, desc_ptr); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-    lget(g, desc_ptr); lget(g, chunk_count); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-    lget(g, desc_ptr); i32Const(g, if is_reduce { 1 } else { 0 }); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-    lget(g, desc_ptr); lget(g, out_base_loc); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-    lget(g, desc_ptr); if info.is_range { lget(g, start_local); } else { i32Const(g, 0); } op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+    lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
+    lget(g, desc_ptr); lget(g, count); storeI32(g, 4);
+    lget(g, desc_ptr); lget(g, chunk_count); storeI32(g, 8);
+    lget(g, desc_ptr); i32Const(g, if is_reduce { 1 } else { 0 }); storeI32(g, 12);
+    lget(g, desc_ptr); lget(g, out_base_loc); storeI32(g, 16);
+    lget(g, desc_ptr); if info.is_range { lget(g, start_local); } else { i32Const(g, 0); } storeI32(g, 20);
 
     var pack_off: u32 = 32;
     if !info.is_range {
@@ -23993,8 +23987,8 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         pack_off += parAlignUp8(cbytes);
     }
     for dim in 0..edims {
-        lget(g, desc_ptr); lget(g, d_starts[dim]); op(g, OP_i32_store); uleb(g, 2); uleb(g, pack_off);
-        lget(g, desc_ptr); lget(g, d_counts[dim]); op(g, OP_i32_store); uleb(g, 2); uleb(g, pack_off + 4);
+        lget(g, desc_ptr); lget(g, d_starts[dim]); storeI32(g, pack_off);
+        lget(g, desc_ptr); lget(g, d_counts[dim]); storeI32(g, pack_off + 4);
         pack_off += 8;
     }
 
@@ -24207,7 +24201,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for s in 0..dst_soa_plan.stream_count {
                 let cb = local32(g, f);
                 lget(g, base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(dst_soa_plan, s));
+                loadI32(g, packedSoaColBaseOff(dst_soa_plan, s));
                 lset(g, cb);
                 dst_soa_cols[s] = cb;
             }
@@ -24356,7 +24350,7 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for s in 0..sp.stream_count {
                 let cb = local32(g, f);
                 lget(g, src_h_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(sp, s));
+                loadI32(g, packedSoaColBaseOff(sp, s));
                 lset(g, cb);
                 src_soa_cols[s] = cb;
             }
@@ -24526,9 +24520,7 @@ recursive fn flatOpNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for wi in 0..7 {
                 lget(g, blk);
                 lget(g, vals[wi]);
-                op(g, OP_i32_store);
-                uleb(g, 2);
-                uleb(g, (wi * 4) as u32);
+                storeI32(g, (wi * 4) as u32);
             }
             return valOf1(g, ty, blk), squid_direct_types::Error.none;
         }
@@ -24555,9 +24547,7 @@ recursive fn flatOpNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             for wi in 0..3 {
                 lget(g, blk);
                 lget(g, vals[wi]);
-                op(g, OP_i32_store);
-                uleb(g, 2);
-                uleb(g, (wi * 4) as u32);
+                storeI32(g, (wi * 4) as u32);
             }
             return valOf1(g, ty, blk), squid_direct_types::Error.none;
         }
@@ -24572,9 +24562,7 @@ recursive fn flatOpNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if boxed {
             let res = local32(g, f);
             lget(g, w(g, kval, 0));
-            op(g, OP_i32_load);
-            uleb(g, 2);
-            uleb(g, 0);
+            loadI32(g);
             lset(g, res);
             return valOf1(g, squid_direct_types::u32_, res), squid_direct_types::Error.none;
         }
@@ -24595,15 +24583,11 @@ recursive fn flatOpNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if boxed {
             lo = local32(g, f);
             lget(g, w(g, kval, 0));
-            op(g, OP_i32_load);
-            uleb(g, 2);
-            uleb(g, (word_base * 4) as u32);
+            loadI32(g, (word_base * 4) as u32);
             lset(g, lo);
             hi = local32(g, f);
             lget(g, w(g, kval, 0));
-            op(g, OP_i32_load);
-            uleb(g, 2);
-            uleb(g, ((word_base + 1) * 4) as u32);
+            loadI32(g, ((word_base + 1) * 4) as u32);
             lset(g, hi);
         } else {
             lo = w(g, kval, word_base);

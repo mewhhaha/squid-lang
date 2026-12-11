@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 LAWS = ROOT / "tests/direct"
 UPSTREAM_GOOSE = REPOSITORY / "build/goose-port/upstream-d5ae5bb"
-GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.4-8")
+GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.5-4")
 
 
 def default_goose() -> Path:

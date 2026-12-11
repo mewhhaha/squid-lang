@@ -194,7 +194,7 @@ recursive fn emitPackFlatNumeric(
         u32_, boolean => {
             lget(g, dst_cursor);
             lget(g, w(g, val, 0));
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+            storeI32(g);
             lget(g, dst_cursor);
             i32Const(g, 4);
             op(g, OP_i32_add);
@@ -204,7 +204,7 @@ recursive fn emitPackFlatNumeric(
         f32_ => {
             lget(g, dst_cursor);
             lget(g, w(g, val, 0));
-            op(g, OP_f32_store); uleb(g, 2); uleb(g, 0);
+            memOp(g, OP_f32_store, 2, 0);
             lget(g, dst_cursor);
             i32Const(g, 4);
             op(g, OP_i32_add);
@@ -278,12 +278,12 @@ recursive fn emitPackFlatNumeric(
             lget(g, w(g, val, 1));
             callf(g, rt.check);
             ltee(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            loadI32(g, squid_direct_runtime::entry_length);
             i32Const(g, k);
             op(g, OP_i32_ne);
             trap(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, src_base);
             let etag = tagOf(g, elem_ty);
             if etag == squid_direct_types::Tag.u32_ || etag == squid_direct_types::Tag.f32_ {
@@ -386,7 +386,7 @@ recursive fn emitUnpackFlatNumeric(
         u32_ => {
             let res = local32(g, f);
             lget(g, src_cursor);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+            loadI32(g);
             lset(g, res);
             lget(g, src_cursor); i32Const(g, 4); op(g, OP_i32_add); lset(g, src_cursor);
             return valOf1(g, ty, res), squid_direct_types::Error.none;
@@ -394,7 +394,7 @@ recursive fn emitUnpackFlatNumeric(
         f32_ => {
             let res = local(g, f, VT_f32);
             lget(g, src_cursor);
-            op(g, OP_f32_load); uleb(g, 2); uleb(g, 0);
+            memOp(g, OP_f32_load, 2, 0);
             lset(g, res);
             lget(g, src_cursor); i32Const(g, 4); op(g, OP_i32_add); lset(g, src_cursor);
             return valOf1(g, ty, res), squid_direct_types::Error.none;
@@ -402,7 +402,7 @@ recursive fn emitUnpackFlatNumeric(
         boolean => {
             let res = local32(g, f);
             lget(g, src_cursor);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+            loadI32(g);
             ltee(g, res);
             i32Const(g, 1);
             op(g, OP_i32_gt_u);
@@ -689,7 +689,7 @@ fn emitFlatDecodeVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, maybe
     lget(g, w(g, src, 1));
     callf(g, rt.check);
     ltee(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     i32Const(g, words);
     op(g, OP_i32_eq);
     let len_if = open(g, f, OP_if_);
@@ -697,7 +697,7 @@ fn emitFlatDecodeVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, maybe
     let src_cursor = local32(g, f);
     let bad_bool = constLocal(g, f, 0);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, src_cursor);
     let unpacked, uerr = emitUnpackFlatNumeric(g, f, f.unit, target_core_ty, target_ty, src_cursor, false, false, bad_bool, subst, id, 0);
     if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
@@ -783,11 +783,11 @@ fn emitCopyWordsArray(g: Generator&, f: Fn&, src: Val, out_ty: Ty, id: u32) -> V
     lset(g, src_entry);
     let len = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, len);
     let src_base = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, src_base);
     let handle, dst_base, cerr = createUninit(g, f, out_ty, len, id);
     if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
@@ -830,7 +830,7 @@ fn emitFlatDecodeWireVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, m
         lget(g, w(g, src, 0));
         lget(g, w(g, src, 1));
         callf(g, rt.check);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        loadI32(g, squid_direct_runtime::entry_length);
         op(g, OP_i32_eqz);
         let ok_if = open(g, f, OP_if_);
         let sv, swerr = wrapVariant(g, f, maybe_ty, some_tag, unitVal(), id);
@@ -877,11 +877,11 @@ fn emitFlatEncodeBatchVal(g: Generator&, f: Fn&, src: Val, arg_core_ty: TId, out
     lset(g, src_entry);
     let count = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, count);
     let src_base = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, src_base);
     let elem_step, serr = stride(g, f, elem_ty, id);
     if serr != squid_direct_types::Error.none { return neverVal(), serr; }
@@ -912,7 +912,7 @@ fn emitFlatEncodeBatchVal(g: Generator&, f: Fn&, src: Val, arg_core_ty: TId, out
                 lget(g, w(g, first_elem, 1));
                 callf(g, rt.check);
                 let k_words = local32(g, f);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                loadI32(g, squid_direct_runtime::entry_length);
                 lset(g, k_words);
                 let total_words = local32(g, f);
                 lget(g, count);
@@ -946,13 +946,13 @@ fn emitFlatEncodeBatchVal(g: Generator&, f: Fn&, src: Val, arg_core_ty: TId, out
                 lget(g, w(g, row_val, 1));
                 callf(g, rt.check);
                 ltee(g, row_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                loadI32(g, squid_direct_runtime::entry_length);
                 lget(g, k_words);
                 op(g, OP_i32_ne);
                 trap(g, f);
                 lget(g, dst_cursor);
                 lget(g, row_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+                loadI32(g, squid_direct_runtime::entry_base);
                 lget(g, k_bytes);
                 memoryCopyOp(g);
                 lget(g, dst_cursor);
@@ -1047,11 +1047,11 @@ fn emitFlatDecodeBatchVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, 
     lset(g, src_entry);
     let src_len = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, src_len);
     let src_base = local32(g, f);
     lget(g, src_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, src_base);
     let outer_step, oserr = stride(g, f, elem_ty, id);
     if oserr != squid_direct_types::Error.none { return neverVal(), oserr; }
@@ -1076,7 +1076,7 @@ fn emitFlatDecodeBatchVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, 
             i32Const(g, 2);
             op(g, OP_i32_shl);
             op(g, OP_i32_add);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+            loadI32(g);
             lset(g, rlen);
             let rem = local32(g, f);
             lget(g, src_len);
@@ -1128,7 +1128,7 @@ fn emitFlatDecodeBatchVal(g: Generator&, f: Fn&, src: Val, result_core_ty: TId, 
             i32Const(g, 2);
             op(g, OP_i32_shl);
             op(g, OP_i32_add);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+            loadI32(g);
             lset(g, rlen2);
             let inner_handle, inner_base, icerr = createUninit(g, f, elem_ty, rlen2, id);
             if icerr != squid_direct_types::Error.none { return neverVal(), icerr; }
@@ -1522,7 +1522,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 lset(g, out_pin);
                 lget(g, out_base);
                 lget(g, out_words);
-                op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                storeI32(g);
 
                 let dst_cursor = local32(g, f);
                 lget(g, out_base);
@@ -1634,17 +1634,17 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     lget(g, w(g, row_val, 1));
                     callf(g, rt.check);
                     ltee(g, row_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                    loadI32(g, squid_direct_runtime::entry_length);
                     lset(g, row_len);
                     lget(g, row_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+                    loadI32(g, squid_direct_runtime::entry_base);
                     lset(g, row_base);
 
                     lget(g, acc_slot);
                     lget(g, acc_gen);
                     callf(g, rt.check);
                     ltee(g, acc_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                    loadI32(g, squid_direct_runtime::entry_length);
                     lset(g, acc_len);
 
                     // Check overflow: row_len > max_out_words || acc_len + 1 + row_len > max_out_words + 1.
@@ -1672,7 +1672,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     callf(g, rt.push);
                     ltee(g, hdr_addr);
                     lget(g, row_len);
-                    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                    storeI32(g);
 
                     // Bulk-append row_len payload words onto acc.
                     lget(g, row_len);
@@ -1681,7 +1681,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     lget(g, acc_gen);
                     callf(g, rt.check);
                     ltee(g, acc_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                    loadI32(g, squid_direct_runtime::entry_length);
                     ltee(g, cur_len);
                     lget(g, row_len);
                     op(g, OP_i32_add);
@@ -1690,7 +1690,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     op(g, OP_i32_shl);
                     lset(g, need);
                     lget(g, acc_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                    loadI32(g, squid_direct_runtime::entry_capacity);
                     i32Const(g, squid_direct_runtime::capacity_mask);
                     op(g, OP_i32_and);
                     lset(g, cap_bytes);
@@ -1702,18 +1702,18 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     lget(g, need); lget(g, dbl); lget(g, need); lget(g, dbl); op(g, OP_i32_gt_u); op(g, OP_select);
                     callf(g, rt.heap_alloc);
                     lset(g, nc); lset(g, nb);
-                    lget(g, acc_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, ob);
+                    lget(g, acc_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, ob);
                     lget(g, nb); lget(g, ob); lget(g, cur_len); i32Const(g, 2); op(g, OP_i32_shl); memoryCopyOp(g);
                     lget(g, ob); lget(g, cap_bytes); callf(g, rt.heap_free);
-                    lget(g, acc_entry); lget(g, nb); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-                    lget(g, acc_entry); lget(g, nc); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_or); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                    lget(g, acc_entry); lget(g, nb); storeI32(g, squid_direct_runtime::entry_base);
+                    lget(g, acc_entry); lget(g, nc); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_or); storeI32(g, squid_direct_runtime::entry_capacity);
                     close(g, f); // gr_if
-                    lget(g, acc_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+                    lget(g, acc_entry); loadI32(g, squid_direct_runtime::entry_base);
                     lget(g, cur_len); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
                     lget(g, row_base);
                     lget(g, row_len); i32Const(g, 2); op(g, OP_i32_shl);
                     memoryCopyOp(g);
-                    lget(g, acc_entry); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                    lget(g, acc_entry); lget(g, new_len); storeI32(g, squid_direct_runtime::entry_length);
                     close(g, f); // has_words
 
                     releaseTo(g, loop_om, loop_sm);
@@ -1748,7 +1748,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 gget(g, rt.transport_base);
                 ltee(g, out_pkt);
                 i32Const(g, 0xffffffff);
-                op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                storeI32(g);
                 lget(g, out_pkt);
                 i32Const(g, 4);
                 op(g, OP_i32_add);
@@ -1758,10 +1758,10 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 let acc_base = local32(g, f);
                 let acc_bytes = local32(g, f);
                 lget(g, acc_slot); lget(g, acc_gen); callf(g, rt.check); ltee(g, acc_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, acc_base);
-                lget(g, acc_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, acc_len);
+                loadI32(g, squid_direct_runtime::entry_base); lset(g, acc_base);
+                lget(g, acc_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, acc_len);
                 lget(g, acc_base); lget(g, acc_len); i32Const(g, 1); op(g, OP_i32_sub);
-                op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                storeI32(g);
                 lget(g, acc_len); i32Const(g, 2); op(g, OP_i32_shl); ltee(g, acc_bytes);
                 gget(g, rt.transport_cap);
                 op(g, OP_i32_le_u);
@@ -1982,7 +1982,7 @@ fn emitProcessExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, E
                         lget(g, rep_words); i32Const(g, 2); op(g, OP_i32_shl); i32Const(g, 4); op(g, OP_i32_add); lset(g, reply_bytes);
                         lget(g, reply_bytes); callf(g, rt.open_transport_pin);
                         lset(g, reply_cap); lset(g, reply_base); op(g, OP_drop); lset(g, reply_pin_slot);
-                        lget(g, reply_base); lget(g, rep_words); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                        lget(g, reply_base); lget(g, rep_words); storeI32(g);
                         lget(g, rep_words);
                         let ne = open(g, f, OP_if_);
                         let rsrc = baseOf(g, f, reply_val);
@@ -1996,7 +1996,7 @@ fn emitProcessExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, E
                         i32Const(g, 4 + pinfo.reply_schema.stride * 4); lset(g, reply_bytes);
                         lget(g, reply_bytes); callf(g, rt.open_transport_pin);
                         lset(g, reply_cap); lset(g, reply_base); op(g, OP_drop); lset(g, reply_pin_slot);
-                        lget(g, reply_base); lget(g, rep_words); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+                        lget(g, reply_base); lget(g, rep_words); storeI32(g);
                         let cursor = local32(g, f);
                         lget(g, reply_base); i32Const(g, 4); op(g, OP_i32_add); lset(g, cursor);
                         let pkerr = emitPackFlatNumeric(g, f, m.unit, decl.reply_type, rep_ty, reply_val, cursor, subst, 0, 0);

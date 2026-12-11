@@ -150,6 +150,29 @@ fn seqValFromParams(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
 
 // ---- Lazy Seq runtime: globals, 16-byte-aligned bump slab, release, SIMD routing ----
 
+// A nested helper body temporarily shares the enclosing emitter's buffers.
+struct SeqScratchMark {
+    code: i64, relocations: i64, locals: i64,
+    labels: i64, handles: i64, handle_cells: i64
+}
+
+fn markSeqScratch(s: const squid_direct_emit::State&) -> SeqScratchMark {
+    return SeqScratchMark {
+        code: s.code.len, relocations: squid_direct_relocations::mark(),
+        locals: s.locals.len, labels: s.labels.len,
+        handles: s.handles.len, handle_cells: s.handle_cells_len
+    };
+}
+
+fn rewindSeqScratch(s: squid_direct_emit::State&, mark: SeqScratchMark) {
+    squid_direct_relocations::rewind(mark.relocations);
+    s.code.resize(mark.code);
+    s.locals.resize(mark.locals);
+    s.labels.resize(mark.labels);
+    s.handles.resize(mark.handles);
+    s.handle_cells_len = mark.handle_cells;
+}
+
 fn ensureSeqRuntime(g: Generator&) -> Error {
     if g.s.seq_rt_ready { return squid_direct_types::Error.none; }
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return squid_direct_types::Error.unsupported; }
@@ -169,12 +192,7 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
     g.s.seq_rt_ready = true;
 
     let s .= g.s;
-    let code_mark = s.code.len;
-    let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len;
-    let labels_mark = s.labels.len;
-    let handles_mark = s.handles.len;
-    let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
 
     // 1. seq_alloc(bytes) -> 16-byte-aligned ptr
     {
@@ -242,10 +260,10 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         // Link chunk header: +0 = prev head, +4 = actual csize
         lget(g, cbase);
         gget(g, g.s.seq_slab_head);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        storeI32(g);
         lget(g, cbase);
         lget(g, csize);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+        storeI32(g, 4);
         lget(g, cbase);
         gset(g, g.s.seq_slab_head);
         lget(g, cbase);
@@ -263,8 +281,7 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         lget(g, ptr);
         op(g, OP_end);
         finishWith(g, alloc_fn, nf, false, 0, 0, 0);
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
     }
 
     // 2. seq_release_slabs() -> void
@@ -286,10 +303,10 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         op(g, OP_i32_eqz);
         br(g, nf, OP_br_if, exit);
         lget(g, cur);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        loadI32(g);
         lset(g, nxt);
         lget(g, cur);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+        loadI32(g, 4);
         lset(g, sz);
         lget(g, cur);
         lget(g, sz);
@@ -301,8 +318,7 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         close(g, nf);
         op(g, OP_end);
         finishWith(g, release_fn, nf, false, 0, 0, 0);
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
     }
 
     // 3. seq_simd_find(node_ptr, p) -> j (branchless 16-way v128 prefix search!)
@@ -350,8 +366,7 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         op(g, OP_i32_ctz);
         op(g, OP_end);
         finishWith(g, simd_fn, nf, false, 0, 0, 0);
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
     }
     return squid_direct_types::Error.none;
 }
@@ -516,8 +531,7 @@ fn ensureSeqNextEpoch(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let ep = local32(g, nf);
     gget(g, g.s.seq_epoch);
@@ -528,8 +542,7 @@ fn ensureSeqNextEpoch(g: Generator&) -> u32, Error {
     lget(g, ep);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -543,8 +556,7 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let node = local(g, nf, VT_i32);
     nf.parameter_words = 1;
@@ -556,7 +568,7 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     let c0_len = local32(g, nf);
     let uniform = local32(g, nf);
     let sh = local32(g, nf);
-    lget(g, node); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, node); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 8); op(g, OP_i32_shr_u);
     i32Const(g, 255); op(g, OP_i32_and);
     lset(g, count);
@@ -568,14 +580,14 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     let l1 = open(g, nf, OP_loop);
     lget(g, i); lget(g, count); op(g, OP_i32_ge_u); br(g, nf, OP_br_if, b1);
     lget(g, node); lget(g, i); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     i32Const(g, 0xfffffffe); op(g, OP_i32_and);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    loadI32(g, SEQ_NODE_LEN);
     ltee(g, clen);
     lget(g, acc); op(g, OP_i32_add); lset(g, acc);
     lget(g, node); lget(g, i); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, acc);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    storeI32(g, SEQ_NODE_PREFIXES);
     lget(g, i); op(g, OP_i32_eqz);
     let is_first = open(g, nf, OP_if_);
     lget(g, clen); lset(g, c0_len);
@@ -594,7 +606,7 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     lget(g, i); i32Const(g, 1); op(g, OP_i32_add); lset(g, i);
     br(g, nf, OP_br, l1);
     close(g, nf); close(g, nf);
-    lget(g, node); lget(g, acc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    lget(g, node); lget(g, acc); storeI32(g, SEQ_NODE_LEN);
     // Pack dense radix shift (1..30) into bits 24..30 of SEQ_NODE_META when uniform power-of-2 children!
     lget(g, c0_len); op(g, OP_i32_ctz);
     i32Const(g, 0);
@@ -604,21 +616,20 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     lget(g, node);
     lget(g, meta); i32Const(g, 0x00ffffff); op(g, OP_i32_and);
     lget(g, sh); i32Const(g, 24); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    storeI32(g, SEQ_NODE_META);
     // Fill inactive lanes count..15 with 0xffffffff
     let b2 = open(g, nf, OP_block);
     let l2 = open(g, nf, OP_loop);
     lget(g, i); i32Const(g, 16); op(g, OP_i32_ge_u); br(g, nf, OP_br_if, b2);
     lget(g, node); lget(g, i); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     i32Const(g, 0xffffffff);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    storeI32(g, SEQ_NODE_PREFIXES);
     lget(g, i); i32Const(g, 1); op(g, OP_i32_add); lset(g, i);
     br(g, nf, OP_br, l2);
     close(g, nf); close(g, nf);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -632,8 +643,7 @@ fn ensureSeqNodeNew2(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let c0 = local(g, nf, VT_i32);
     let c1 = local(g, nf, VT_i32);
@@ -647,16 +657,15 @@ fn ensureSeqNodeNew2(g: Generator&) -> u32, Error {
     // meta = (2 << 8) | (height << 16)
     i32Const(g, 512);
     lget(g, height); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, node); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
-    lget(g, node); lget(g, c0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, node); lget(g, c1); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN + 4);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, node); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
+    lget(g, node); lget(g, c0); storeI32(g, SEQ_NODE_CHILDREN);
+    lget(g, node); lget(g, c1); storeI32(g, SEQ_NODE_CHILDREN + 4);
     lget(g, node); callf(g, rebuild_fn);
     lget(g, node);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -670,8 +679,7 @@ fn ensureSeqNodeClone(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let src = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -683,12 +691,11 @@ fn ensureSeqNodeClone(g: Generator&) -> u32, Error {
     lget(g, src);
     i32Const(g, SEQ_NODE_BYTES);
     memoryCopyOp(g);
-    lget(g, dst); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, dst); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     lget(g, dst);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -702,8 +709,7 @@ fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -719,11 +725,11 @@ fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     lget(g, edge); op(g, OP_return_);
     close(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, count);
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, dst);
-    lget(g, dst); lget(g, meta); i32Const(g, 0x00ffffff); op(g, OP_i32_and); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, dst); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, dst); lget(g, meta); i32Const(g, 0x00ffffff); op(g, OP_i32_and); storeI32(g, SEQ_NODE_META);
+    lget(g, dst); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     i32Const(g, 0); lset(g, i);
     let b1 = open(g, nf, OP_block);
     let l1 = open(g, nf, OP_loop);
@@ -732,9 +738,9 @@ fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     lget(g, ptr);
     lget(g, count); i32Const(g, 1); op(g, OP_i32_sub); lget(g, i); op(g, OP_i32_sub);
     i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     i32Const(g, 1); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    storeI32(g, SEQ_NODE_CHILDREN);
     lget(g, i); i32Const(g, 1); op(g, OP_i32_add); lset(g, i);
     br(g, nf, OP_br, l1);
     close(g, nf); close(g, nf);
@@ -742,8 +748,7 @@ fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     lget(g, dst);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -759,8 +764,7 @@ fn ensureSeqNodeSlice(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let node = local(g, nf, VT_i32);
     let start = local(g, nf, VT_i32);
@@ -778,16 +782,16 @@ fn ensureSeqNodeSlice(g: Generator&) -> u32, Error {
     i32Const(g, 1); op(g, OP_i32_eq);
     let oif = open(g, nf, OP_if_);
     lget(g, node); lget(g, start); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     op(g, OP_return_);
     close(g, nf);
-    lget(g, node); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, node); loadI32(g, SEQ_NODE_META);
     i32Const(g, 0x00ff0000); op(g, OP_i32_and); lset(g, height);
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, dst);
     lget(g, dst);
     lget(g, cnt); i32Const(g, 8); op(g, OP_i32_shl); lget(g, height); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, dst); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, dst); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     lget(g, dst); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add);
     lget(g, node); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add);
     lget(g, start); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
@@ -797,8 +801,7 @@ fn ensureSeqNodeSlice(g: Generator&) -> u32, Error {
     lget(g, dst);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -813,8 +816,7 @@ fn ensureSeqHdrOpen(g: Generator&) -> u32, Error {
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let root_edge = local(g, nf, VT_i32);
     let total_len = local(g, nf, VT_i32);
@@ -824,18 +826,17 @@ fn ensureSeqHdrOpen(g: Generator&) -> u32, Error {
     let hdr = local32(g, nf);
     i32Const(g, SEQ_HDR_BYTES); callf(g, g.s.seq_alloc_fn); ltee(g, hdr);
     i32Const(g, 0); i32Const(g, SEQ_HDR_BYTES); memoryFillOp(g);
-    lget(g, hdr); lget(g, root_edge); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-    lget(g, hdr); lget(g, total_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, hdr); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, hdr); lget(g, root_rev); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_REV);
+    lget(g, hdr); lget(g, root_edge); storeI32(g, SEQ_HDR_ROOT);
+    lget(g, hdr); lget(g, total_len); storeI32(g, SEQ_HDR_LEN);
+    lget(g, hdr); lget(g, epoch); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, hdr); lget(g, root_rev); storeI32(g, SEQ_HDR_REV);
     lget(g, hdr);
     lget(g, total_len);
     i32Const(g, SEQ_HDR_BYTES);
     callf(g, rt.open);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -852,8 +853,7 @@ fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let slot = local(g, nf, VT_i32);
     let gen = local(g, nf, VT_i32);
@@ -863,26 +863,25 @@ fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
     let dst_hdr = local32(g, nf);
     let len = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, src_hdr);
     // Mark source shared (unlogged write to owner_epoch/fast_epochs = 0 -> safe even across fork!).
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     i32Const(g, SEQ_HDR_BYTES); callf(g, g.s.seq_alloc_fn); ltee(g, dst_hdr);
     lget(g, src_hdr); i32Const(g, SEQ_HDR_BYTES); memoryCopyOp(g);
-    lget(g, dst_hdr); callf(g, ep_fn); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
+    lget(g, dst_hdr); callf(g, ep_fn); storeI32(g, SEQ_HDR_EPOCH);
     lget(g, dst_hdr);
-    lget(g, dst_hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV);
+    lget(g, dst_hdr); loadI32(g, SEQ_HDR_REV);
     lget(g, flip); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_REV);
-    lget(g, dst_hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, len);
+    storeI32(g, SEQ_HDR_REV);
+    lget(g, dst_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, len);
     lget(g, dst_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES);
     callf(g, rt.open);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -900,8 +899,7 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let slot = local(g, nf, VT_i32);
     let gen = local(g, nf, VT_i32);
@@ -910,11 +908,11 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     let hdr = local32(g, nf);
     let ep = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, rt.check); ltee(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    loadI32(g, squid_direct_runtime::entry_capacity);
     i32Const(g, squid_direct_runtime::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz);
     trap(g, nf);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hdr);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH); ltee(g, ep);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, hdr); loadI32(g, SEQ_HDR_EPOCH); ltee(g, ep);
     gget(g, g.s.seq_min_mutable_epoch);
     op(g, OP_i32_lt_u);
     let need_ep = open(g, nf, OP_if_);
@@ -923,13 +921,12 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
         recordBeforeWrite(g, nf, slot, entry, squid_direct_runtime::entry_length, 4);
     }
     callf(g, ep_fn); lset(g, ep);
-    lget(g, hdr); lget(g, ep); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
+    lget(g, hdr); lget(g, ep); storeI32(g, SEQ_HDR_EPOCH);
     close(g, nf);
     lget(g, entry); lget(g, hdr); lget(g, ep);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -945,8 +942,7 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let stack = local(g, nf, VT_i32);
     let sp = local(g, nf, VT_i32);
@@ -967,10 +963,10 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     close(g, nf);
     lget(g, stack); lget(g, sp); i32Const(g, 1); op(g, OP_i32_sub);
     i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, edge);
+    loadI32(g); ltee(g, edge);
     i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
     lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); i32Const(g, 1); op(g, OP_i32_eq);
     op(g, OP_i32_or);
@@ -980,7 +976,7 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     op(g, OP_return_);
     close(g, nf);
     // Internal node
-    lget(g, frame); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, pos);
+    lget(g, frame); loadI32(g, 4); lset(g, pos);
     lget(g, meta); i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, count);
     lget(g, pos); lget(g, count); op(g, OP_i32_ge_u);
     let done_node = open(g, nf, OP_if_);
@@ -988,7 +984,7 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     br(g, nf, OP_br, lp);
     close(g, nf);
     // Advance parent frame pos
-    lget(g, frame); lget(g, pos); i32Const(g, 1); op(g, OP_i32_add); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    lget(g, frame); lget(g, pos); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, 4);
     // phys_j = rev ? (count - 1 - pos) : pos
     lget(g, count); i32Const(g, 1); op(g, OP_i32_sub); lget(g, pos); op(g, OP_i32_sub);
     lget(g, pos);
@@ -996,20 +992,19 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     op(g, OP_select);
     lset(g, phys_j);
     lget(g, ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, rev); op(g, OP_i32_xor); lset(g, child);
     // Push child onto stack
     lget(g, stack); lget(g, sp); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    lget(g, child); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, frame); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    lget(g, child); storeI32(g);
+    lget(g, frame); i32Const(g, 0); storeI32(g, 4);
     lget(g, sp); i32Const(g, 1); op(g, OP_i32_add); lset(g, sp);
     br(g, nf, OP_br, lp);
     close(g, nf);
     i32Const(g, 0); i32Const(g, 0);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1081,9 +1076,9 @@ fn emitSeqSumEnsureCap(g: Generator&, f: Fn&, leaf_ptr: u32, sp: const SeqPlan&,
     let sub_cap = local32(g, f);
     let new_cap = local32(g, f);
     let new_ptr = local32(g, f);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + si * 4); lset(g, sub_ptr);
-    lget(g, leaf_ptr); op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + si); lset(g, sub_len);
-    lget(g, leaf_ptr); op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, sp.sum_sub_caps_off + si); lset(g, sub_cap);
+    lget(g, leaf_ptr); loadI32(g, SEQ_SUM_SUB_PTRS + si * 4); lset(g, sub_ptr);
+    lget(g, leaf_ptr); memOp(g, OP_i32_load8_u, 0, sp.sum_sub_lens_off + si); lset(g, sub_len);
+    lget(g, leaf_ptr); memOp(g, OP_i32_load8_u, 0, sp.sum_sub_caps_off + si); lset(g, sub_cap);
     lget(g, sub_len); lget(g, sub_cap); op(g, OP_i32_ge_u);
     let grow = open(g, f, OP_if_);
     lget(g, sub_cap); i32Const(g, 1); op(g, OP_i32_shl);
@@ -1103,8 +1098,8 @@ fn emitSeqSumEnsureCap(g: Generator&, f: Fn&, leaf_ptr: u32, sp: const SeqPlan&,
     lget(g, new_ptr); lget(g, sub_ptr); lget(g, copy_b); memoryCopyOp(g);
     close(g, f);
     lget(g, new_ptr); lset(g, sub_ptr);
-    lget(g, leaf_ptr); lget(g, new_ptr); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + si * 4);
-    lget(g, leaf_ptr); lget(g, new_cap); op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_caps_off + si);
+    lget(g, leaf_ptr); lget(g, new_ptr); storeI32(g, SEQ_SUM_SUB_PTRS + si * 4);
+    lget(g, leaf_ptr); lget(g, new_cap); memOp(g, OP_i32_store8, 0, sp.sum_sub_caps_off + si);
     close(g, f);
     return sub_ptr, sub_len;
 }
@@ -1120,8 +1115,7 @@ fn ensureSeqLeafCreate(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let epoch = local(g, nf, VT_i32);
     nf.parameter_words = 1;
@@ -1135,14 +1129,13 @@ fn ensureSeqLeafCreate(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, leaf); i32Const(g, SEQ_SUM_TAGS); op(g, OP_i32_add);
         i32Const(g, 0xff); i32Const(g, SEQ_SUM_CAP); memoryFillOp(g);
     }
-    lget(g, leaf); i32Const(g, sp.leaf_kind); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, leaf); i32Const(g, sp.leaf_kind); storeI32(g, SEQ_LEAF_META);
+    lget(g, leaf); lget(g, epoch); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); i32Const(g, 0); storeI32(g, SEQ_LEAF_LEN);
     lget(g, leaf);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1157,8 +1150,7 @@ fn ensureSeqLeafClone(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let src = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -1169,7 +1161,7 @@ fn ensureSeqLeafClone(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     else if sp.leaf_kind == SEQ_KIND_PACKED_SOA { alloc_bytes = sp.soa_leaf_bytes; }
     i32Const(g, alloc_bytes); callf(g, g.s.seq_alloc_fn); ltee(g, dst);
     lget(g, src); i32Const(g, alloc_bytes); memoryCopyOp(g);
-    lget(g, dst); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
+    lget(g, dst); lget(g, epoch); storeI32(g, SEQ_LEAF_EPOCH);
     if sp.leaf_kind == SEQ_KIND_PACKED_SUM {
         for st in 1..sp.packed.stream_count {
             let si = (st - 1) as u32;
@@ -1177,21 +1169,20 @@ fn ensureSeqLeafClone(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let old_p = local32(g, nf);
             let old_c = local32(g, nf);
             let new_p = local32(g, nf);
-            lget(g, src); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + si * 4); ltee(g, old_p);
+            lget(g, src); loadI32(g, SEQ_SUM_SUB_PTRS + si * 4); ltee(g, old_p);
             let nz = open(g, nf, OP_if_);
-            lget(g, src); op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, sp.sum_sub_caps_off + si); lset(g, old_c);
+            lget(g, src); memOp(g, OP_i32_load8_u, 0, sp.sum_sub_caps_off + si); lset(g, old_c);
             let cbytes = emitScaledBytes(g, nf, old_c, step);
             lget(g, cbytes); callf(g, g.s.seq_alloc_fn); ltee(g, new_p);
             lget(g, old_p); lget(g, cbytes); memoryCopyOp(g);
-            lget(g, dst); lget(g, new_p); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + si * 4);
+            lget(g, dst); lget(g, new_p); storeI32(g, SEQ_SUM_SUB_PTRS + si * 4);
             close(g, nf);
         }
     }
     lget(g, dst);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1208,8 +1199,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let p_in = local(g, nf, VT_i32);
@@ -1219,8 +1209,8 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let kind = local32(g, nf);
     let p = local32(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, len);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, kind);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_LEN); lset(g, len);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, kind);
     // p = (edge & 1) ? (len - 1 - p_in) : p_in
     lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); lget(g, p_in); op(g, OP_i32_sub);
     lget(g, p_in);
@@ -1240,8 +1230,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let addr = emitOffsetAddress(g, nf, base, p, sp.elem_bytes);
             let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
             if err2 != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, err2;
             }
             seqPushVal(g, loaded);
@@ -1260,8 +1249,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 let addr = emitOffsetAddress(g, nf, col_base, p, sp.packed.stream_stride[st]);
                 let loaded, err2 = loadElement(g, nf, addr, 0, fty, 0);
                 if err2 != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, err2;
                 }
                 g.s.vals[fvals.start + fi] = loaded;
@@ -1269,8 +1257,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         }
         let assembled, aerr = assembleSoaVal(g, nf, sp.packed, fvals, 0);
         if aerr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, aerr;
         }
         seqPushVal(g, assembled);
@@ -1279,13 +1266,12 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         // SEQ_KIND_PACKED_SUM: load ci = tags[p], compute SIMD rank, decode variant!
         let cases, cerr = g.types.variants(sp.elem_ty);
         if cerr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
         let ci_loc = local32(g, nf);
         lget(g, ptr); lget(g, p); op(g, OP_i32_add);
-        op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, SEQ_SUM_TAGS);
+        memOp(g, OP_i32_load8_u, 0, SEQ_SUM_TAGS);
         lset(g, ci_loc);
         for ci in 0..(cases.len as i64) {
             let vtag = g.types.variant_tags[cases.tags + ci];
@@ -1297,21 +1283,19 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             if st >= 1 {
                 let rank = emitSeqSumRank(g, nf, ptr, ci_loc, p);
                 let sub_base = local32(g, nf);
-                lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
+                lget(g, ptr); loadI32(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
                 lset(g, sub_base);
                 let addr = emitOffsetAddress(g, nf, sub_base, rank, sp.packed.stream_stride[st]);
                 let loaded, err2 = loadElement(g, nf, addr, 0, pty, 0);
                 if err2 != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, err2;
                 }
                 payload = loaded;
             }
             let wrapped, werr = wrapVariant(g, nf, sp.elem_ty, vtag, payload, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
             seqPushVal(g, wrapped);
@@ -1329,12 +1313,11 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         op(g, OP_return_);
     } else {
         let sbase = local32(g, nf);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_PTR); lset(g, sbase);
+        lget(g, ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, sbase);
         let addr = emitOffsetAddress(g, nf, sbase, p, sp.elem_bytes);
         let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
         if err2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, err2;
         }
         seqPushVal(g, loaded);
@@ -1352,8 +1335,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, rbase);
         let loaded, err2 = loadElement(g, nf, rbase, 0, sp.elem_ty, 0);
         if err2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, err2;
         }
         seqPushVal(g, loaded);
@@ -1363,9 +1345,9 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 
     // LEAF_RAMP (kind == 6, U32 only)
     if sp.elem_ty == squid_direct_types::u32_ {
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_START);
         lget(g, p);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
         op(g, OP_i32_mul);
         op(g, OP_i32_add);
         op(g, OP_return_);
@@ -1373,8 +1355,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_unreachable_);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1393,20 +1374,18 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let leaf = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     nf.parameter_words = (1 + lay.len) as u32;
     let idx = local32(g, nf);
     let nlen = local32(g, nf);
-    lget(g, leaf); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, idx);
+    lget(g, leaf); loadI32(g, SEQ_LEAF_LEN); lset(g, idx);
     if sp.leaf_kind == SEQ_KIND_FLAT {
         if sp.elem_bytes != 0 {
             let base = local32(g, nf);
@@ -1414,8 +1393,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let addr = emitOffsetAddress(g, nf, base, idx, sp.elem_bytes);
             let werr = writeElement(g, nf, addr, 0, val, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
         }
@@ -1424,8 +1402,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, val, sp.packed.soa_nominal_tag, 0);
             if uerr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             inner_val = uw;
@@ -1437,16 +1414,14 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
@@ -1456,8 +1431,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let addr = emitOffsetAddress(g, nf, cbase, idx, sp.packed.stream_stride[st]);
             let werr = writeElement(g, nf, addr, 0, fv, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
         }
@@ -1465,15 +1439,13 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         // SEQ_KIND_PACKED_SUM
         let cases, cerr = g.types.variants(sp.elem_ty);
         if cerr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
         let vtag_loc = local32(g, nf);
         let terr = emitValueTag(g, nf, val, 0);
         if terr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, terr;
         }
         lset(g, vtag_loc);
@@ -1485,25 +1457,23 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let arm = open(g, nf, OP_if_);
             lget(g, leaf); lget(g, idx); op(g, OP_i32_add);
             i32Const(g, ci as u32);
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, SEQ_SUM_TAGS);
+            memOp(g, OP_i32_store8, 0, SEQ_SUM_TAGS);
             if st >= 1 {
                 let si = (st - 1) as u32;
                 let sub_ptr, sub_len = emitSeqSumEnsureCap(g, nf, leaf, sp, st);
                 let addr = emitOffsetAddress(g, nf, sub_ptr, sub_len, sp.packed.stream_stride[st]);
                 let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
                 if uerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, uerr;
                 }
                 let werr = writeElement(g, nf, addr, 0, uw, 0);
                 if werr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, werr;
                 }
                 lget(g, leaf); lget(g, sub_len); i32Const(g, 1); op(g, OP_i32_add);
-                op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + si);
+                memOp(g, OP_i32_store8, 0, sp.sum_sub_lens_off + si);
             }
             br(g, nf, OP_br, done);
             close(g, nf);
@@ -1511,11 +1481,10 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         close(g, nf);
     }
     lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, nlen);
-    lget(g, leaf); lget(g, nlen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, leaf); lget(g, nlen); storeI32(g, SEQ_LEAF_LEN);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1535,15 +1504,13 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let p_in = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     let epoch = local(g, nf, VT_i32);
@@ -1554,11 +1521,11 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let p = local32(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, len);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_LEN); lset(g, len);
     lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); lget(g, p_in); op(g, OP_i32_sub);
     lget(g, p_in); lget(g, rev); op(g, OP_select); lset(g, p);
     // CoW clone if leaf.epoch != epoch
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_EPOCH);
     lget(g, epoch); op(g, OP_i32_ne);
     let cow = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, epoch); callf(g, clone_fn); lset(g, ptr);
@@ -1571,8 +1538,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let addr = emitOffsetAddress(g, nf, base, p, sp.elem_bytes);
             let werr = writeElement(g, nf, addr, 0, val, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
         }
@@ -1581,8 +1547,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, val, sp.packed.soa_nominal_tag, 0);
             if uerr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             inner_val = uw;
@@ -1594,16 +1559,14 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
@@ -1613,8 +1576,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let addr = emitOffsetAddress(g, nf, cbase, p, sp.packed.stream_stride[st]);
             let werr = writeElement(g, nf, addr, 0, fv, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
         }
@@ -1622,19 +1584,17 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         // SEQ_KIND_PACKED_SUM: update old/new variant payload using SIMD rank!
         let cases, cerr2 = g.types.variants(sp.elem_ty);
         if cerr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, cerr2;
         }
         let old_ci = local32(g, nf);
         let new_ci = local32(g, nf);
         let vtag_loc = local32(g, nf);
         lget(g, ptr); lget(g, p); op(g, OP_i32_add);
-        op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, SEQ_SUM_TAGS); lset(g, old_ci);
+        memOp(g, OP_i32_load8_u, 0, SEQ_SUM_TAGS); lset(g, old_ci);
         let terr = emitValueTag(g, nf, val, 0);
         if terr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, terr;
         }
         lset(g, vtag_loc);
@@ -1657,18 +1617,16 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let arm = open(g, nf, OP_if_);
             let rank = emitSeqSumRank(g, nf, ptr, new_ci, p);
             let sub_base = local32(g, nf);
-            lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4); lset(g, sub_base);
+            lget(g, ptr); loadI32(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4); lset(g, sub_base);
             let addr = emitOffsetAddress(g, nf, sub_base, rank, sp.packed.stream_stride[st]);
             let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
             if uerr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             let werr = writeElement(g, nf, addr, 0, uw, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
             close(g, nf);
@@ -1686,8 +1644,8 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let sub_base = local32(g, nf);
             let sub_len = local32(g, nf);
             let tail = local32(g, nf);
-            lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + si * 4); lset(g, sub_base);
-            lget(g, ptr); op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + si); lset(g, sub_len);
+            lget(g, ptr); loadI32(g, SEQ_SUM_SUB_PTRS + si * 4); lset(g, sub_base);
+            lget(g, ptr); memOp(g, OP_i32_load8_u, 0, sp.sum_sub_lens_off + si); lset(g, sub_len);
             lget(g, sub_len); i32Const(g, 1); op(g, OP_i32_sub); lset(g, sub_len);
             lget(g, sub_len); lget(g, r_old); op(g, OP_i32_sub); ltee(g, tail);
             let mv = open(g, nf, OP_if_);
@@ -1697,7 +1655,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let mbytes = emitScaledBytes(g, nf, tail, step);
             lget(g, dst_a); lget(g, src_a); lget(g, mbytes); memoryCopyOp(g);
             close(g, nf);
-            lget(g, ptr); lget(g, sub_len); op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + si);
+            lget(g, ptr); lget(g, sub_len); memOp(g, OP_i32_store8, 0, sp.sum_sub_lens_off + si);
             close(g, nf);
         }
         for ci in 0..(cases.len as i64) {
@@ -1721,29 +1679,26 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             close(g, nf);
             let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
             if uerr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             let werr = writeElement(g, nf, src_a, 0, uw, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
             lget(g, ptr); lget(g, sub_len); i32Const(g, 1); op(g, OP_i32_add);
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + si);
+            memOp(g, OP_i32_store8, 0, sp.sum_sub_lens_off + si);
             close(g, nf);
         }
         lget(g, ptr); lget(g, p); op(g, OP_i32_add); lget(g, new_ci);
-        op(g, OP_i32_store8); uleb(g, 0); uleb(g, SEQ_SUM_TAGS);
+        memOp(g, OP_i32_store8, 0, SEQ_SUM_TAGS);
         close(g, nf);
     }
     lget(g, ptr); lget(g, rev); op(g, OP_i32_or);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1762,8 +1717,7 @@ fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let a_edge = local(g, nf, VT_i32);
     let b_edge = local(g, nf, VT_i32);
@@ -1773,8 +1727,8 @@ fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let la = local32(g, nf);
     let lb = local32(g, nf);
     let i = local32(g, nf);
-    lget(g, a_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, la);
-    lget(g, b_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, lb);
+    lget(g, a_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_LEAF_LEN); lset(g, la);
+    lget(g, b_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_LEAF_LEN); lset(g, lb);
     lget(g, epoch); callf(g, create_fn); lset(g, out);
     // Fast bulk memcpy when LEAF_FLAT and both unreversed
     if sp.leaf_kind == SEQ_KIND_FLAT && sp.elem_bytes != 0 {
@@ -1791,7 +1745,7 @@ fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, b_edge); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
         lget(g, bb); memoryCopyOp(g);
         lget(g, la); lget(g, lb); op(g, OP_i32_add); lset(g, tot);
-        lget(g, out); lget(g, tot); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, out); lget(g, tot); storeI32(g, SEQ_LEAF_LEN);
         lget(g, out); op(g, OP_return_);
         close(g, nf);
     }
@@ -1812,8 +1766,7 @@ fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, out);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1833,8 +1786,7 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let k = local(g, nf, VT_i32);
@@ -1851,7 +1803,7 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     i32Const(g, 0); lget(g, edge); op(g, OP_return_);
     close(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, len);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_LEN); lset(g, len);
     lget(g, k); lget(g, len); op(g, OP_i32_ge_u);
     let kn = open(g, nf, OP_if_);
     lget(g, edge); i32Const(g, 0); op(g, OP_return_);
@@ -1867,7 +1819,7 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_return_);
     close(g, nf);
 
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, kind);
+    lget(g, ptr); loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, kind);
 
     // LEAF_SPAN: O(1) two 32-byte spans!
     lget(g, kind); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_eq);
@@ -1875,24 +1827,24 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let sptr = local32(g, nf);
     let sslot = local32(g, nf);
     let sgen = local32(g, nf);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_PTR); lset(g, sptr);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_SLOT); lset(g, sslot);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_GEN); lset(g, sgen);
+    lget(g, ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, sptr);
+    lget(g, ptr); loadI32(g, SEQ_SPAN_SLOT); lset(g, sslot);
+    lget(g, ptr); loadI32(g, SEQ_SPAN_GEN); lset(g, sgen);
     i32Const(g, SEQ_SPAN_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, lout);
-    lget(g, lout); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, lout); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, lout); lget(g, k); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, lout); lget(g, sptr); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_PTR);
-    lget(g, lout); lget(g, sslot); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_SLOT);
-    lget(g, lout); lget(g, sgen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_GEN);
+    lget(g, lout); i32Const(g, SEQ_KIND_SPAN); storeI32(g, SEQ_LEAF_META);
+    lget(g, lout); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, lout); lget(g, k); storeI32(g, SEQ_LEAF_LEN);
+    lget(g, lout); lget(g, sptr); storeI32(g, SEQ_SPAN_PTR);
+    lget(g, lout); lget(g, sslot); storeI32(g, SEQ_SPAN_SLOT);
+    lget(g, lout); lget(g, sgen); storeI32(g, SEQ_SPAN_GEN);
     i32Const(g, SEQ_SPAN_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, rout);
-    lget(g, rout); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, rout); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, rout); i32Const(g, SEQ_KIND_SPAN); storeI32(g, SEQ_LEAF_META);
+    lget(g, rout); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); storeI32(g, SEQ_LEAF_LEN);
     let rptr = if sp.elem_bytes == 0 { sptr } else { emitOffsetAddress(g, nf, sptr, k, sp.elem_bytes) };
-    lget(g, rout); lget(g, rptr); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_PTR);
-    lget(g, rout); lget(g, sslot); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_SLOT);
-    lget(g, rout); lget(g, sgen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_GEN);
+    lget(g, rout); lget(g, rptr); storeI32(g, SEQ_SPAN_PTR);
+    lget(g, rout); lget(g, sslot); storeI32(g, SEQ_SPAN_SLOT);
+    lget(g, rout); lget(g, sgen); storeI32(g, SEQ_SPAN_GEN);
     lget(g, lout); lget(g, rout); op(g, OP_return_);
     close(g, nf);
 
@@ -1902,10 +1854,10 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let rbytes = align16(16 + sp.elem_bytes);
     i32Const(g, rbytes); callf(g, g.s.seq_alloc_fn); ltee(g, lout);
     lget(g, ptr); i32Const(g, rbytes); memoryCopyOp(g);
-    lget(g, lout); lget(g, k); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, lout); lget(g, k); storeI32(g, SEQ_LEAF_LEN);
     i32Const(g, rbytes); callf(g, g.s.seq_alloc_fn); ltee(g, rout);
     lget(g, ptr); i32Const(g, rbytes); memoryCopyOp(g);
-    lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); storeI32(g, SEQ_LEAF_LEN);
     lget(g, lout); lget(g, rout); op(g, OP_return_);
     close(g, nf);
 
@@ -1915,21 +1867,21 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let ramp_if = open(g, nf, OP_if_);
         let rstart = local32(g, nf);
         let rstep = local32(g, nf);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START); lset(g, rstart);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, rstep);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_START); lset(g, rstart);
+        lget(g, ptr); loadI32(g, SEQ_RAMP_STEP); lset(g, rstep);
         i32Const(g, SEQ_RAMP_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, lout);
-        lget(g, lout); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-        lget(g, lout); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-        lget(g, lout); lget(g, k); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-        lget(g, lout); lget(g, rstart); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_START);
-        lget(g, lout); lget(g, rstep); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+        lget(g, lout); i32Const(g, SEQ_KIND_RAMP); storeI32(g, SEQ_LEAF_META);
+        lget(g, lout); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+        lget(g, lout); lget(g, k); storeI32(g, SEQ_LEAF_LEN);
+        lget(g, lout); lget(g, rstart); storeI32(g, SEQ_RAMP_START);
+        lget(g, lout); lget(g, rstep); storeI32(g, SEQ_RAMP_STEP);
         i32Const(g, SEQ_RAMP_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, rout);
-        lget(g, rout); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-        lget(g, rout); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-        lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, rout); i32Const(g, SEQ_KIND_RAMP); storeI32(g, SEQ_LEAF_META);
+        lget(g, rout); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+        lget(g, rout); lget(g, len); lget(g, k); op(g, OP_i32_sub); storeI32(g, SEQ_LEAF_LEN);
         lget(g, rout); lget(g, rstart); lget(g, k); lget(g, rstep); op(g, OP_i32_mul); op(g, OP_i32_add);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_START);
-        lget(g, rout); lget(g, rstep); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+        storeI32(g, SEQ_RAMP_START);
+        lget(g, rout); lget(g, rstep); storeI32(g, SEQ_RAMP_STEP);
         lget(g, lout); lget(g, rout); op(g, OP_return_);
         close(g, nf);
     }
@@ -1945,11 +1897,11 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, lout); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
         lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
         lget(g, bl); memoryCopyOp(g);
-        lget(g, lout); lget(g, k); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, lout); lget(g, k); storeI32(g, SEQ_LEAF_LEN);
         lget(g, rout); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add);
         lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lget(g, bl); op(g, OP_i32_add);
         lget(g, br_b); memoryCopyOp(g);
-        lget(g, rout); lget(g, rcnt); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, rout); lget(g, rcnt); storeI32(g, SEQ_LEAF_LEN);
         lget(g, lout); lget(g, rout); op(g, OP_return_);
     } else {
         i32Const(g, 0); lset(g, i);
@@ -1969,8 +1921,7 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -1989,8 +1940,7 @@ fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -1998,7 +1948,7 @@ fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let out = local32(g, nf);
     let len = local32(g, nf);
     let i = local32(g, nf);
-    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, len);
+    lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_LEAF_LEN); lset(g, len);
     lget(g, epoch); callf(g, create_fn); lset(g, out);
     i32Const(g, 0); lset(g, i);
     let b1 = open(g, nf, OP_block); let l1 = open(g, nf, OP_loop);
@@ -2010,8 +1960,7 @@ fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, out);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2030,8 +1979,7 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
@@ -2045,7 +1993,7 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let prev = local32(g, nf);
     let lp = open(g, nf, OP_loop);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
     let is_leaf = open(g, nf, OP_if_);
     lget(g, edge); lget(g, idx); callf(g, leaf_get_fn); op(g, OP_return_);
@@ -2058,12 +2006,12 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, idx); lget(g, sh); op(g, OP_i32_shr_u); lset(g, j);
     lget(g, idx); lget(g, j); lget(g, sh); op(g, OP_i32_shl); op(g, OP_i32_sub); lset(g, idx);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lset(g, edge);
     br(g, nf, OP_br, lp);
     close(g, nf);
     // Reversed or relaxed internal node
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN); lset(g, len);
+    lget(g, ptr); loadI32(g, SEQ_NODE_LEN); lset(g, len);
     lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); lget(g, idx); op(g, OP_i32_sub);
     lget(g, idx);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and);
@@ -2077,7 +2025,7 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ptr); lget(g, p); callf(g, g.s.seq_simd_find_fn); ltee(g, j);
     let has_prev = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, j); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    loadI32(g, SEQ_NODE_PREFIXES);
     lset(g, prev);
     op(g, OP_else_);
     i32Const(g, 0); lset(g, prev);
@@ -2085,15 +2033,14 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, p); lget(g, prev); op(g, OP_i32_sub); lset(g, idx);
     close(g, nf);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lset(g, edge);
     br(g, nf, OP_br, lp);
     close(g, nf);
     op(g, OP_unreachable_);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2117,8 +2064,7 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let a = local(g, nf, VT_i32);
     let b = local(g, nf, VT_i32);
@@ -2139,10 +2085,10 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let reuse_node = constLocal(g, nf, 0);
 
     lget(g, a); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, pa);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, ma);
+    loadI32(g, SEQ_NODE_META); ltee(g, ma);
     i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, ha);
     lget(g, b); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, pb);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, mb);
+    loadI32(g, SEQ_NODE_META); ltee(g, mb);
     i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, hb);
 
     // Base: ha == 0 && hb == 0 (both leaves)
@@ -2154,8 +2100,8 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ka); i32Const(g, sp.leaf_kind); op(g, OP_i32_eq);
     lget(g, kb); i32Const(g, sp.leaf_kind); op(g, OP_i32_eq);
     op(g, OP_i32_and);
-    lget(g, pa); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, pa); loadI32(g, SEQ_LEAF_LEN);
+    lget(g, pb); loadI32(g, SEQ_LEAF_LEN);
     op(g, OP_i32_add);
     i32Const(g, sp.leaf_cap); op(g, OP_i32_le_u);
     op(g, OP_i32_and);
@@ -2178,12 +2124,12 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let gt_if = open(g, nf, OP_if_);
     lget(g, ha); lset(g, h_out);
     lget(g, a); lget(g, epoch); callf(g, unrev_fn); lset(g, pa);
-    lget(g, pa); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
+    lget(g, pa); loadI32(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
     let rn_gt = open(g, nf, OP_if_); lget(g, pa); lset(g, reuse_node); close(g, nf);
-    lget(g, pa); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, pa); loadI32(g, SEQ_NODE_META);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, na);
     lget(g, pa); lget(g, na); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, b); lget(g, epoch); callf(g, fn_id);
     lset(g, m2); lset(g, m1);
     // Copy a.children[0..na-1] into buf
@@ -2195,12 +2141,12 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     memoryCopyOp(g);
     close(g, nf);
     lget(g, buf); lget(g, tot); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, m1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, m1); storeI32(g);
     lget(g, tot); i32Const(g, 1); op(g, OP_i32_add); lset(g, tot);
     lget(g, m2);
     let has_m2a = open(g, nf, OP_if_);
     lget(g, buf); lget(g, tot); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, m2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, m2); storeI32(g);
     lget(g, tot); i32Const(g, 1); op(g, OP_i32_add); lset(g, tot);
     close(g, nf);
     op(g, OP_else_);
@@ -2210,19 +2156,19 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let lt_if = open(g, nf, OP_if_);
     lget(g, hb); lset(g, h_out);
     lget(g, b); lget(g, epoch); callf(g, unrev_fn); lset(g, pb);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
+    lget(g, pb); loadI32(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
     let rn_lt = open(g, nf, OP_if_); lget(g, pb); lset(g, reuse_node); close(g, nf);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, pb); loadI32(g, SEQ_NODE_META);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, nb);
     lget(g, a);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, pb); loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, epoch); callf(g, fn_id);
     lset(g, m2); lset(g, m1);
-    lget(g, buf); lget(g, m1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, buf); lget(g, m1); storeI32(g);
     i32Const(g, 1); lset(g, tot);
     lget(g, m2);
     let has_m2b = open(g, nf, OP_if_);
-    lget(g, buf); lget(g, m2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    lget(g, buf); lget(g, m2); storeI32(g, 4);
     i32Const(g, 2); lset(g, tot);
     close(g, nf);
     lget(g, nb); i32Const(g, 1); op(g, OP_i32_sub);
@@ -2239,17 +2185,17 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ha); lset(g, h_out);
     lget(g, a); lget(g, epoch); callf(g, unrev_fn); lset(g, pa);
     lget(g, b); lget(g, epoch); callf(g, unrev_fn); lset(g, pb);
-    lget(g, pa); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
+    lget(g, pa); loadI32(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
     lget(g, pa); lget(g, pb); op(g, OP_i32_ne); op(g, OP_i32_and);
     let rn_eq = open(g, nf, OP_if_); lget(g, pa); lset(g, reuse_node); close(g, nf);
-    lget(g, pa); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, pa); loadI32(g, SEQ_NODE_META);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, na);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, pb); loadI32(g, SEQ_NODE_META);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, nb);
     // Recursively merge boundary pair (a.last, b.first)
     lget(g, pa); lget(g, na); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, pb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
+    lget(g, pb); loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, epoch); callf(g, fn_id);
     lset(g, m2); lset(g, m1);
     lget(g, na); i32Const(g, 1); op(g, OP_i32_sub); ltee(g, tot);
@@ -2260,12 +2206,12 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     memoryCopyOp(g);
     close(g, nf);
     lget(g, buf); lget(g, tot); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, m1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, m1); storeI32(g);
     lget(g, tot); i32Const(g, 1); op(g, OP_i32_add); lset(g, tot);
     lget(g, m2);
     let has_m2eq = open(g, nf, OP_if_);
     lget(g, buf); lget(g, tot); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, m2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, m2); storeI32(g);
     lget(g, tot); i32Const(g, 1); op(g, OP_i32_add); lset(g, tot);
     close(g, nf);
     lget(g, nb); i32Const(g, 1); op(g, OP_i32_sub);
@@ -2290,8 +2236,8 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
     lget(g, n1); lget(g, tot); i32Const(g, 8); op(g, OP_i32_shl);
     lget(g, h_out); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, n1); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, n1); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     lget(g, n1); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add);
     lget(g, buf); lget(g, tot); i32Const(g, 2); op(g, OP_i32_shl); memoryCopyOp(g);
     lget(g, n1); callf(g, rebuild_fn);
@@ -2305,16 +2251,16 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, n1);
     lget(g, n1); lget(g, left_k); i32Const(g, 8); op(g, OP_i32_shl);
     lget(g, h_out); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, n1); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, n1); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     lget(g, n1); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add);
     lget(g, buf); lget(g, left_k); i32Const(g, 2); op(g, OP_i32_shl); memoryCopyOp(g);
     lget(g, n1); callf(g, rebuild_fn);
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, n2);
     lget(g, n2); lget(g, right_k); i32Const(g, 8); op(g, OP_i32_shl);
     lget(g, h_out); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, n2); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, n2); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
     lget(g, n2); i32Const(g, SEQ_NODE_CHILDREN); op(g, OP_i32_add);
     lget(g, buf); lget(g, left_k); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, right_k); i32Const(g, 2); op(g, OP_i32_shl); memoryCopyOp(g);
@@ -2323,8 +2269,7 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, n1); lget(g, n2);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2341,8 +2286,7 @@ fn ensureSeqTreeConcat(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let a = local(g, nf, VT_i32);
     let b = local(g, nf, VT_i32);
@@ -2360,14 +2304,13 @@ fn ensureSeqTreeConcat(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, r2); op(g, OP_i32_eqz);
     let one = open(g, nf, OP_if_); lget(g, r1); op(g, OP_return_); close(g, nf);
     lget(g, r1); i32Const(g, 0xfffffffe); op(g, OP_i32_and);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    loadI32(g, SEQ_NODE_META);
     i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
     i32Const(g, 1); op(g, OP_i32_add); lset(g, h);
     lget(g, r1); lget(g, r2); lget(g, h); lget(g, epoch); callf(g, new2_fn);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2386,8 +2329,7 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let k = local(g, nf, VT_i32);
@@ -2410,7 +2352,7 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, k); op(g, OP_i32_eqz);
     let k0 = open(g, nf, OP_if_); i32Const(g, 0); lget(g, edge); op(g, OP_return_); close(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN); lset(g, len);
+    lget(g, ptr); loadI32(g, SEQ_NODE_LEN); lset(g, len);
     lget(g, k); lget(g, len); op(g, OP_i32_ge_u);
     let kn = open(g, nf, OP_if_); lget(g, edge); i32Const(g, 0); op(g, OP_return_); close(g, nf);
 
@@ -2432,7 +2374,7 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
 
     // Leaf?
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
     let leaf_if = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, k); lget(g, epoch); callf(g, leaf_split_fn); op(g, OP_return_);
@@ -2443,13 +2385,13 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ptr); lget(g, k); callf(g, g.s.seq_simd_find_fn); ltee(g, j);
     let hp = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, j); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES); lset(g, prev);
+    loadI32(g, SEQ_NODE_PREFIXES); lset(g, prev);
     op(g, OP_else_);
     i32Const(g, 0); lset(g, prev);
     close(g, nf);
     lget(g, k); lget(g, prev); op(g, OP_i32_sub); lset(g, u);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, u); lget(g, epoch); callf(g, fn_id);
     lset(g, mid_r); lset(g, mid_l);
     lget(g, ptr); i32Const(g, 0); lget(g, j); lget(g, epoch); callf(g, slice_fn); lset(g, lpre);
@@ -2458,8 +2400,7 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, mid_r); lget(g, rsuf); lget(g, epoch); callf(g, concat_fn);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2481,15 +2422,13 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     let epoch = local(g, nf, VT_i32);
@@ -2507,7 +2446,7 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let new_ch = local32(g, nf);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, ptr);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, rev);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and); ltee(g, kind);
     let is_leaf = open(g, nf, OP_if_);
     lget(g, kind); i32Const(g, sp.leaf_kind); op(g, OP_i32_eq);
@@ -2520,7 +2459,7 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     // Internal node: mirror if rev, then use dense radix shift when available!
     lget(g, rev);
     let is_rev = open(g, nf, OP_if_);
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    lget(g, ptr); loadI32(g, SEQ_NODE_LEN);
     i32Const(g, 1); op(g, OP_i32_sub); lget(g, idx); op(g, OP_i32_sub); lset(g, p);
     op(g, OP_else_);
     lget(g, idx); lset(g, p);
@@ -2533,31 +2472,30 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ptr); lget(g, p); callf(g, g.s.seq_simd_find_fn); ltee(g, j);
     let hp = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, j); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES); lset(g, prev);
+    loadI32(g, SEQ_NODE_PREFIXES); lset(g, prev);
     op(g, OP_else_);
     i32Const(g, 0); lset(g, prev);
     close(g, nf);
     lget(g, p); lget(g, prev); op(g, OP_i32_sub); lset(g, sub_i);
     close(g, nf);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN); lset(g, old_ch);
+    loadI32(g, SEQ_NODE_CHILDREN); lset(g, old_ch);
     lget(g, old_ch); lget(g, sub_i); seqPushVal(g, val); lget(g, epoch);
     callf(g, fn_id);
     ltee(g, new_ch);
     op(g, OP_i32_eqz);
     let fallback = open(g, nf, OP_if_); i32Const(g, 0); op(g, OP_return_); close(g, nf);
     // Update child pointer (CoW node if epoch differs)
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
+    lget(g, ptr); loadI32(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
     let cow = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, epoch); callf(g, clone_node_fn); lset(g, ptr);
     close(g, nf);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, new_ch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    lget(g, new_ch); storeI32(g, SEQ_NODE_CHILDREN);
     lget(g, ptr); lget(g, rev); op(g, OP_i32_or);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2585,15 +2523,13 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let edge = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     let epoch = local(g, nf, VT_i32);
@@ -2617,8 +2553,7 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, right); lget(g, epoch); callf(g, concat_fn);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2630,11 +2565,11 @@ fn emitSeqFocusMoveGap(g: Generator&, f: Fn&, sp: const SeqPlan&, focus: u32, ta
     let ge = local32(g, f);
     let glen = local32(g, f);
     let delta = local32(g, f);
-    lget(g, focus); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, focus); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
     lget(g, target); lget(g, gs); op(g, OP_i32_eq);
     let same = open(g, f, OP_if_);
     op(g, OP_else_);
-    lget(g, focus); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, focus); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
     lget(g, ge); lget(g, gs); op(g, OP_i32_sub); lset(g, glen);
     lget(g, target); lget(g, gs); op(g, OP_i32_lt_u);
     let left_if = open(g, f, OP_if_);
@@ -2662,9 +2597,9 @@ fn emitSeqFocusMoveGap(g: Generator&, f: Fn&, sp: const SeqPlan&, focus: u32, ta
         lget(g, dst_a); lget(g, src_a); lget(g, bytes); memoryCopyOp(g);
     }
     close(g, f);
-    lget(g, focus); lget(g, target); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
+    lget(g, focus); lget(g, target); storeI32(g, SEQ_FOC_GSTART);
     lget(g, focus); lget(g, target); lget(g, glen); op(g, OP_i32_add);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
+    storeI32(g, SEQ_FOC_GEND);
     close(g, f);
 }
 
@@ -2679,8 +2614,7 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let focus = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -2692,9 +2626,9 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let out = local32(g, nf);
     let dbase = local32(g, nf);
     let i = local32(g, nf);
-    lget(g, focus); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, focus); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
-    lget(g, focus); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP); lset(g, cap);
+    lget(g, focus); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, focus); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, focus); loadI32(g, SEQ_FOC_CAP); lset(g, cap);
     lget(g, cap); lget(g, ge); lget(g, gs); op(g, OP_i32_sub); op(g, OP_i32_sub); ltee(g, live);
     op(g, OP_i32_eqz);
     let zif = open(g, nf, OP_if_); i32Const(g, 0); op(g, OP_return_); close(g, nf);
@@ -2718,7 +2652,7 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, rsrc); lget(g, br_b); memoryCopyOp(g);
             close(g, nf);
         }
-        lget(g, out); lget(g, live); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, out); lget(g, live); storeI32(g, SEQ_LEAF_LEN);
     } else if sp.leaf_kind == SEQ_KIND_PACKED_SOA {
         // Inline SoA transpose directly into column pointers (zero per-element calls!).
         var col_ptrs: u32[16] = [0; 16];
@@ -2739,16 +2673,14 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let a1 = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let v1, err1 = readFlat(g, nf, a1, 0, sp.elem_ty, 0);
         if err1 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, err1;
         }
         var inner_val = v1;
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, v1, sp.packed.soa_nominal_tag, 0);
             if uerr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             inner_val = uw;
@@ -2760,24 +2692,21 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
                 if gerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             }
             let werr = writeElement(g, nf, col_ptrs[st], 0, fv, 0);
             if werr != squid_direct_types::Error.none {
-                squid_direct_relocations::rewind(sites_mark);
-                s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
             lget(g, col_ptrs[st]); i32Const(g, sp.packed.stream_stride[st]); op(g, OP_i32_add); lset(g, col_ptrs[st]);
@@ -2785,13 +2714,12 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, i); i32Const(g, 1); op(g, OP_i32_add); lset(g, i);
         br(g, nf, OP_br, l1);
         close(g, nf); close(g, nf);
-        lget(g, out); lget(g, live); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, out); lget(g, live); storeI32(g, SEQ_LEAF_LEN);
     } else {
         // Inline SEQ_KIND_PACKED_SUM packing with in-register sub-stream pointers/lens/caps (zero app_fn calls!).
         let cases, cerr = g.types.variants(sp.elem_ty);
         if cerr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
         var sub_ptrs: u32[16] = [0; 16];
@@ -2819,14 +2747,12 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let a1 = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let v1, err1 = readFlat(g, nf, a1, 0, sp.elem_ty, 0);
         if err1 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, err1;
         }
         let terr = emitValueTag(g, nf, v1, 0);
         if terr != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, terr;
         }
         lset(g, vtag_loc);
@@ -2838,7 +2764,7 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             let arm = open(g, nf, OP_if_);
             lget(g, tags_dst); lget(g, i); op(g, OP_i32_add);
             i32Const(g, ci as u32);
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+            memOp(g, OP_i32_store8, 0, 0);
             if st >= 1 {
                 let si = st - 1;
                 let step = sp.packed.stream_stride[st];
@@ -2866,14 +2792,12 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 let paddr = emitOffsetAddress(g, nf, sub_ptrs[si], sub_lens[si], step);
                 let uw, uerr = unwrapVariant(g, nf, v1, vtag, 0);
                 if uerr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, uerr;
                 }
                 let werr = writeElement(g, nf, paddr, 0, uw, 0);
                 if werr != squid_direct_types::Error.none {
-                    squid_direct_relocations::rewind(sites_mark);
-                    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+                    rewindSeqScratch(s, scratch);
                     return 0, werr;
                 }
                 lget(g, sub_lens[si]); i32Const(g, 1); op(g, OP_i32_add); lset(g, sub_lens[si]);
@@ -2888,17 +2812,16 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         for st in 1..sp.packed.stream_count {
             let si = st - 1;
             let siu = si as u32;
-            lget(g, out); lget(g, sub_ptrs[si]); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + siu * 4);
-            lget(g, out); lget(g, sub_lens[si]); op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_lens_off + siu);
-            lget(g, out); lget(g, sub_caps[si]); op(g, OP_i32_store8); uleb(g, 0); uleb(g, sp.sum_sub_caps_off + siu);
+            lget(g, out); lget(g, sub_ptrs[si]); storeI32(g, SEQ_SUM_SUB_PTRS + siu * 4);
+            lget(g, out); lget(g, sub_lens[si]); memOp(g, OP_i32_store8, 0, sp.sum_sub_lens_off + siu);
+            lget(g, out); lget(g, sub_caps[si]); memOp(g, OP_i32_store8, 0, sp.sum_sub_caps_off + siu);
         }
-        lget(g, out); lget(g, live); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, out); lget(g, live); storeI32(g, SEQ_LEAF_LEN);
     }
     lget(g, out);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2917,8 +2840,7 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let hdr = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -2933,9 +2855,9 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let rest = local32(g, nf);
     let right = local32(g, nf);
     let merged = local32(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, rev);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); lset(g, rev);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     op(g, OP_i32_eqz);
     let no_foc = open(g, nf, OP_if_);
     lget(g, root); lget(g, rev); op(g, OP_i32_xor);
@@ -2944,8 +2866,8 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_select);
     op(g, OP_return_);
     close(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, fold);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, fold);
     lget(g, foc); lget(g, epoch); callf(g, f2l_fn); lset(g, fleaf);
     lget(g, root); lget(g, fstart); lget(g, epoch); callf(g, split_fn);
     lset(g, rest); lset(g, left);
@@ -2965,8 +2887,7 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_select);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -2984,8 +2905,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let root = local(g, nf, VT_i32);
     let fleaf = local(g, nf, VT_i32);
@@ -3012,17 +2932,17 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let anc2 = constLocal(g, nf, 0);
     let anc3 = constLocal(g, nf, 0);
     let depth = constLocal(g, nf, 0);
-    lget(g, fleaf); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, flen);
+    lget(g, fleaf); loadI32(g, SEQ_LEAF_LEN); lset(g, flen);
     lget(g, root); lset(g, cur);
     let do_bump = open(g, nf, OP_block);
     let lp = open(g, nf, OP_loop);
     // Reject reversed node, leaf root, or shared epoch
     lget(g, cur); i32Const(g, 1); op(g, OP_i32_and);
     let is_rev = open(g, nf, OP_if_); i32Const(g, 0); op(g, OP_return_); close(g, nf);
-    lget(g, cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, cur); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and);
     let is_leaf = open(g, nf, OP_if_); i32Const(g, 0); op(g, OP_return_); close(g, nf);
-    lget(g, cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
+    lget(g, cur); loadI32(g, SEQ_NODE_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
     let is_shared = open(g, nf, OP_if_); i32Const(g, 0); op(g, OP_return_); close(g, nf);
     lget(g, meta); i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, cnt);
     lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, h);
@@ -3032,16 +2952,16 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let has_room = open(g, nf, OP_if_);
     // Fast path (15/16 of flushes): append fleaf directly into cur.children[cnt]!
     lget(g, cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, fleaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN); ltee(g, old_len);
+    lget(g, fleaf); storeI32(g, SEQ_NODE_CHILDREN);
+    lget(g, cur); loadI32(g, SEQ_NODE_LEN); ltee(g, old_len);
     lget(g, flen); op(g, OP_i32_add); lset(g, new_len);
     lget(g, cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
-    lget(g, cur); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    lget(g, new_len); storeI32(g, SEQ_NODE_PREFIXES);
+    lget(g, cur); lget(g, new_len); storeI32(g, SEQ_NODE_LEN);
     lget(g, meta); i32Const(g, 24); op(g, OP_i32_shr_u); lset(g, sh);
     lget(g, cnt); i32Const(g, 1); op(g, OP_i32_eq);
     let was_one = open(g, nf, OP_if_);
-    lget(g, cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES); lset(g, c0);
+    lget(g, cur); loadI32(g, SEQ_NODE_PREFIXES); lset(g, c0);
     lget(g, c0); op(g, OP_i32_ctz);
     i32Const(g, 0);
     lget(g, c0); i32Const(g, 2); op(g, OP_i32_ge_u);
@@ -3053,7 +2973,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let had_sh = open(g, nf, OP_if_);
     lget(g, old_len);
     lget(g, cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    loadI32(g, SEQ_NODE_PREFIXES);
     op(g, OP_i32_sub); lset(g, prev_last);
     i32Const(g, 1); lget(g, sh); op(g, OP_i32_shl); lset(g, unit);
     lget(g, prev_last); lget(g, unit); op(g, OP_i32_ne);
@@ -3065,18 +2985,18 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     lget(g, cnt); i32Const(g, 1); op(g, OP_i32_add); i32Const(g, 8); op(g, OP_i32_shl);
     i32Const(g, 1 << 16); op(g, OP_i32_or);
     lget(g, sh); i32Const(g, 24); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    storeI32(g, SEQ_NODE_META);
     lget(g, depth); lset(g, bump_n);
     br(g, nf, OP_br, do_bump);
     close(g, nf);
     // Dense 16+1 carry propagation (1/16 of flushes): keeps EVERY internal node full 16-way
     // and preserves exact power-of-2 radix_shift at EVERY tree level!
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, carry);
-    lget(g, carry); i32Const(g, (1 << 8) | (1 << 16)); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, carry); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
-    lget(g, carry); lget(g, flen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
-    lget(g, carry); lget(g, fleaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, carry); lget(g, flen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    lget(g, carry); i32Const(g, (1 << 8) | (1 << 16)); storeI32(g, SEQ_NODE_META);
+    lget(g, carry); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
+    lget(g, carry); lget(g, flen); storeI32(g, SEQ_NODE_LEN);
+    lget(g, carry); lget(g, fleaf); storeI32(g, SEQ_NODE_CHILDREN);
+    lget(g, carry); lget(g, flen); storeI32(g, SEQ_NODE_PREFIXES);
     lget(g, carry); i32Const(g, SEQ_NODE_PREFIXES + 4); op(g, OP_i32_add);
     i32Const(g, 0xff); i32Const(g, 60); memoryFillOp(g);
     lget(g, depth); lset(g, lvl);
@@ -3088,22 +3008,22 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     lget(g, lvl); i32Const(g, 1); op(g, OP_i32_eq); let l1 = open(g, nf, OP_if_); lget(g, anc1); lset(g, a_cur); close(g, nf);
     lget(g, lvl); i32Const(g, 2); op(g, OP_i32_eq); let l2 = open(g, nf, OP_if_); lget(g, anc2); lset(g, a_cur); close(g, nf);
     lget(g, lvl); i32Const(g, 3); op(g, OP_i32_eq); let l3 = open(g, nf, OP_if_); lget(g, anc3); lset(g, a_cur); close(g, nf);
-    lget(g, a_cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, a_cur); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, cnt);
     lget(g, meta); i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, h);
     lget(g, cnt); i32Const(g, 16); op(g, OP_i32_lt_u);
     let a_room = open(g, nf, OP_if_);
     lget(g, a_cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, carry); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, a_cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN); ltee(g, old_len);
+    lget(g, carry); storeI32(g, SEQ_NODE_CHILDREN);
+    lget(g, a_cur); loadI32(g, SEQ_NODE_LEN); ltee(g, old_len);
     lget(g, flen); op(g, OP_i32_add); lset(g, new_len);
     lget(g, a_cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
-    lget(g, a_cur); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    lget(g, new_len); storeI32(g, SEQ_NODE_PREFIXES);
+    lget(g, a_cur); lget(g, new_len); storeI32(g, SEQ_NODE_LEN);
     lget(g, meta); i32Const(g, 24); op(g, OP_i32_shr_u); lset(g, sh);
     lget(g, cnt); i32Const(g, 1); op(g, OP_i32_eq);
     let a_was_one = open(g, nf, OP_if_);
-    lget(g, a_cur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES); lset(g, c0);
+    lget(g, a_cur); loadI32(g, SEQ_NODE_PREFIXES); lset(g, c0);
     lget(g, c0); op(g, OP_i32_ctz);
     i32Const(g, 0);
     lget(g, c0); i32Const(g, 2); op(g, OP_i32_ge_u);
@@ -3115,7 +3035,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let a_had_sh = open(g, nf, OP_if_);
     lget(g, old_len);
     lget(g, a_cur); lget(g, cnt); i32Const(g, 2); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    loadI32(g, SEQ_NODE_PREFIXES);
     op(g, OP_i32_sub); lset(g, prev_last);
     i32Const(g, 1); lget(g, sh); op(g, OP_i32_shl); lset(g, unit);
     lget(g, prev_last); lget(g, unit); op(g, OP_i32_ne);
@@ -3127,18 +3047,18 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     lget(g, cnt); i32Const(g, 1); op(g, OP_i32_add); i32Const(g, 8); op(g, OP_i32_shl);
     lget(g, h); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
     lget(g, sh); i32Const(g, 24); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    storeI32(g, SEQ_NODE_META);
     lget(g, lvl); lset(g, bump_n);
     br(g, nf, OP_br, do_bump);
     close(g, nf);
     // Ancestor also full: wrap carry in 1-child node of height `h` and continue up!
     i32Const(g, SEQ_NODE_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, nn);
     lget(g, nn); i32Const(g, 1 << 8); lget(g, h); i32Const(g, 16); op(g, OP_i32_shl); op(g, OP_i32_or);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
-    lget(g, nn); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
-    lget(g, nn); lget(g, flen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
-    lget(g, nn); lget(g, carry); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
-    lget(g, nn); lget(g, flen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    storeI32(g, SEQ_NODE_META);
+    lget(g, nn); lget(g, epoch); storeI32(g, SEQ_NODE_EPOCH);
+    lget(g, nn); lget(g, flen); storeI32(g, SEQ_NODE_LEN);
+    lget(g, nn); lget(g, carry); storeI32(g, SEQ_NODE_CHILDREN);
+    lget(g, nn); lget(g, flen); storeI32(g, SEQ_NODE_PREFIXES);
     lget(g, nn); i32Const(g, SEQ_NODE_PREFIXES + 4); op(g, OP_i32_add);
     i32Const(g, 0xff); i32Const(g, 60); memoryFillOp(g);
     lget(g, nn); lset(g, carry);
@@ -3146,7 +3066,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     close(g, nf); close(g, nf);
     // Root itself was full: grow tree height by 1 with [root, carry]!
     lget(g, root); lget(g, carry);
-    lget(g, root); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, root); loadI32(g, SEQ_NODE_META);
     i32Const(g, 16); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
     i32Const(g, 1); op(g, OP_i32_add);
     lget(g, epoch); callf(g, new2_fn);
@@ -3161,7 +3081,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     lget(g, depth); i32Const(g, 3); op(g, OP_i32_eq); let d3 = open(g, nf, OP_if_); lget(g, cur); lset(g, anc3); close(g, nf);
     lget(g, depth); i32Const(g, 1); op(g, OP_i32_add); lset(g, depth);
     lget(g, cur); lget(g, cnt); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN); lset(g, cur);
+    loadI32(g, SEQ_NODE_CHILDREN); lset(g, cur);
     br(g, nf, OP_br, lp);
     close(g, nf);
     i32Const(g, 0); op(g, OP_return_);
@@ -3177,20 +3097,20 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
         let alen = local32(g, nf);
         let ash = local32(g, nf);
         let aprev = local32(g, nf);
-        lget(g, a_loc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, ameta);
+        lget(g, a_loc); loadI32(g, SEQ_NODE_META); ltee(g, ameta);
         i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and);
         i32Const(g, 1); op(g, OP_i32_sub); lset(g, alast);
-        lget(g, a_loc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+        lget(g, a_loc); loadI32(g, SEQ_NODE_LEN);
         lget(g, flen); op(g, OP_i32_add); lset(g, alen);
-        lget(g, a_loc); lget(g, alen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+        lget(g, a_loc); lget(g, alen); storeI32(g, SEQ_NODE_LEN);
         lget(g, a_loc); lget(g, alast); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-        lget(g, alen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+        lget(g, alen); storeI32(g, SEQ_NODE_PREFIXES);
         lget(g, ameta); i32Const(g, 24); op(g, OP_i32_shr_u); ltee(g, ash);
         let has_ash = open(g, nf, OP_if_);
         lget(g, alast);
         let has_ap = open(g, nf, OP_if_);
         lget(g, a_loc); lget(g, alast); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES); lset(g, aprev);
+        loadI32(g, SEQ_NODE_PREFIXES); lset(g, aprev);
         op(g, OP_else_);
         i32Const(g, 0); lset(g, aprev);
         close(g, nf);
@@ -3199,7 +3119,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
         op(g, OP_i32_gt_u);
         let clr_a = open(g, nf, OP_if_);
         lget(g, a_loc); lget(g, ameta); i32Const(g, 0x00ffffff); op(g, OP_i32_and);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_META);
+        storeI32(g, SEQ_NODE_META);
         close(g, nf);
         close(g, nf);
         close(g, nf);
@@ -3207,8 +3127,7 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     lget(g, root);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -3229,8 +3148,7 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let hdr = local(g, nf, VT_i32);
     let epoch = local(g, nf, VT_i32);
@@ -3245,14 +3163,14 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let right = local32(g, nf);
     let merged = local32(g, nf);
     let fast_r = local32(g, nf);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     op(g, OP_i32_eqz);
     let zif = open(g, nf, OP_if_); op(g, OP_return_); close(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, fold);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, fold);
     // Zero-copy in-place FocusGap -> LEAF_FLAT promotion when exclusively owned and contiguous at offset 0
     // (100% of sequential `push` and full `push_front` flushes: ZERO memory.copy, ZERO extra allocation!).
     if sp.leaf_kind == SEQ_KIND_FLAT {
@@ -3261,10 +3179,10 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let f_ge = local32(g, nf);
         let f_cap = local32(g, nf);
         let f_live = local32(g, nf);
-        lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lset(g, f_ep);
-        lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, f_gs);
-        lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, f_ge);
-        lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP); lset(g, f_cap);
+        lget(g, foc); loadI32(g, SEQ_FOC_EPOCH); lset(g, f_ep);
+        lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, f_gs);
+        lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, f_ge);
+        lget(g, foc); loadI32(g, SEQ_FOC_CAP); lset(g, f_cap);
         lget(g, f_cap); lget(g, f_ge); lget(g, f_gs); op(g, OP_i32_sub); op(g, OP_i32_sub); lset(g, f_live);
         lget(g, f_ep); lget(g, epoch); op(g, OP_i32_eq);
         lget(g, f_live); i32Const(g, 0); op(g, OP_i32_gt_u); op(g, OP_i32_and);
@@ -3273,11 +3191,11 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         op(g, OP_i32_or);
         op(g, OP_i32_and);
         let can_promote = open(g, nf, OP_if_);
-        lget(g, foc); i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-        lget(g, foc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-        lget(g, foc); lget(g, f_live); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, foc); i32Const(g, SEQ_KIND_FLAT); storeI32(g, SEQ_LEAF_META);
+        lget(g, foc); lget(g, epoch); storeI32(g, SEQ_LEAF_EPOCH);
+        lget(g, foc); lget(g, f_live); storeI32(g, SEQ_LEAF_LEN);
         // Zero offset +12 (old SEQ_FOC_CAP) so ensureSeqHdrInsert never reuses a promoted leaf as a FocusGap!
-        lget(g, foc); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+        lget(g, foc); i32Const(g, 0); storeI32(g, SEQ_FOC_CAP);
         lget(g, foc); lset(g, fleaf);
         op(g, OP_else_);
         lget(g, foc); lget(g, epoch); callf(g, f2l_fn); lset(g, fleaf);
@@ -3293,7 +3211,7 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, fold); op(g, OP_i32_eqz);
     lget(g, fleaf); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
     lget(g, fstart);
-    lget(g, root); i32Const(g, 0xfffffffe); op(g, OP_i32_and); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN);
+    lget(g, root); i32Const(g, 0xfffffffe); op(g, OP_i32_and); loadI32(g, SEQ_NODE_LEN);
     op(g, OP_i32_eq); op(g, OP_i32_and);
     let right_end = open(g, nf, OP_if_);
     lget(g, root); lget(g, fleaf); lget(g, epoch); callf(g, push_leaf_fn); ltee(g, fast_r);
@@ -3325,14 +3243,13 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
     close(g, nf);
     close(g, nf);
-    lget(g, hdr); lget(g, merged); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
+    lget(g, hdr); lget(g, merged); storeI32(g, SEQ_HDR_ROOT);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOCUS);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FSTART);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOLDLEN);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -3353,8 +3270,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let hdr = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
@@ -3381,21 +3297,21 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let prev = local32(g, nf);
     let vp = local(g, nf, VT_v128);
     let mask = local32(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, idx); lget(g, total); op(g, OP_i32_ge_u); trap(g, nf);
     lget(g, idx); lset(g, p);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); ltee(g, rev);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); ltee(g, rev);
     let rev_if = open(g, nf, OP_if_);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_sub); lget(g, idx); op(g, OP_i32_sub); lset(g, p);
     close(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     let has_foc = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
     lget(g, p); lget(g, fstart); op(g, OP_i32_ge_u);
     let ge_start = open(g, nf, OP_if_);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, foc); loadI32(g, SEQ_FOC_CAP);
     lget(g, ge); lget(g, gs); op(g, OP_i32_sub); op(g, OP_i32_sub); lset(g, flive);
     lget(g, p); lget(g, fstart); op(g, OP_i32_sub); ltee(g, k);
     lget(g, flive); op(g, OP_i32_lt_u);
@@ -3413,8 +3329,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let addr = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
         if err2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, err2;
         }
         seqPushVal(g, loaded);
@@ -3422,16 +3337,16 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
     close(g, nf);
     // p >= fstart + flive -> translate into tree coordinate: p = p - flive + fold
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, fold);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, fold);
     lget(g, p); lget(g, flive); op(g, OP_i32_sub); lget(g, fold); op(g, OP_i32_add); lset(g, p);
     close(g, nf);
     close(g, nf);
     // Inline tree descent: check dense unreversed internal radix-16 FIRST
     // (must check `(meta & 15) == 0` because persistent `LEAF_SPAN` sets bit 24!).
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, edge);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, edge);
     let lp = open(g, nf, OP_loop);
     lget(g, edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, ptr);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and); ltee(g, kind); op(g, OP_i32_eqz);
     lget(g, meta); i32Const(g, 24); op(g, OP_i32_shr_u); ltee(g, sh);
     i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
@@ -3441,7 +3356,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, p); lget(g, sh); op(g, OP_i32_shr_u); lset(g, j);
     lget(g, p); lget(g, j); lget(g, sh); op(g, OP_i32_shl); op(g, OP_i32_sub); lset(g, p);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lset(g, edge);
     br(g, nf, OP_br, lp);
     close(g, nf);
@@ -3456,7 +3371,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, p); lset(g, lpos);
         lget(g, edge); i32Const(g, 1); op(g, OP_i32_and);
         let rev_f = open(g, nf, OP_if_);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, ptr); loadI32(g, SEQ_LEAF_LEN);
         i32Const(g, 1); op(g, OP_i32_sub); lget(g, p); op(g, OP_i32_sub); lset(g, lpos);
         close(g, nf);
         let lbase = local32(g, nf);
@@ -3464,8 +3379,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let laddr = emitOffsetAddress(g, nf, lbase, lpos, sp.elem_bytes);
         let loaded_f, ferr2 = loadElement(g, nf, laddr, 0, sp.elem_ty, 0);
         if ferr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, ferr2;
         }
         seqPushVal(g, loaded_f);
@@ -3474,18 +3388,17 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, kind); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_eq);
         let is_span = open(g, nf, OP_if_);
         let spos = local32(g, nf);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+        lget(g, ptr); loadI32(g, SEQ_LEAF_LEN);
         i32Const(g, 1); op(g, OP_i32_sub); lget(g, p); op(g, OP_i32_sub);
         lget(g, p);
         lget(g, edge); i32Const(g, 1); op(g, OP_i32_and);
         op(g, OP_select); lset(g, spos);
         let sbase = local32(g, nf);
-        lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_PTR); lset(g, sbase);
+        lget(g, ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, sbase);
         let saddr = emitOffsetAddress(g, nf, sbase, spos, sp.elem_bytes);
         let loaded_s, serr2 = loadElement(g, nf, saddr, 0, sp.elem_ty, 0);
         if serr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, serr2;
         }
         seqPushVal(g, loaded_s);
@@ -3495,14 +3408,14 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
             let is_ramp = open(g, nf, OP_if_);
             let rpos = local32(g, nf);
-            lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+            lget(g, ptr); loadI32(g, SEQ_LEAF_LEN);
             i32Const(g, 1); op(g, OP_i32_sub); lget(g, p); op(g, OP_i32_sub);
             lget(g, p);
             lget(g, edge); i32Const(g, 1); op(g, OP_i32_and);
             op(g, OP_select); lset(g, rpos);
-            lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START);
+            lget(g, ptr); loadI32(g, SEQ_RAMP_START);
             lget(g, rpos);
-            lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+            lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
             op(g, OP_i32_mul); op(g, OP_i32_add);
             op(g, OP_return_);
             close(g, nf);
@@ -3511,7 +3424,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
     close(g, nf);
     // Reversed or relaxed internal node
-    lget(g, ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_LEN); lset(g, nlen);
+    lget(g, ptr); loadI32(g, SEQ_NODE_LEN); lset(g, nlen);
     lget(g, nlen); i32Const(g, 1); op(g, OP_i32_sub); lget(g, p); op(g, OP_i32_sub);
     lget(g, p);
     lget(g, edge); i32Const(g, 1); op(g, OP_i32_and);
@@ -3525,7 +3438,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     emitSeqSimdFindInline(g, nf, ptr, np, vp, mask); ltee(g, j);
     let has_prev = open(g, nf, OP_if_);
     lget(g, ptr); lget(g, j); i32Const(g, 1); op(g, OP_i32_sub); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_PREFIXES);
+    loadI32(g, SEQ_NODE_PREFIXES);
     lset(g, prev);
     op(g, OP_else_);
     i32Const(g, 0); lset(g, prev);
@@ -3533,15 +3446,14 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, np); lget(g, prev); op(g, OP_i32_sub); lset(g, p);
     close(g, nf);
     lget(g, ptr); lget(g, j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lset(g, edge);
     br(g, nf, OP_br, lp);
     close(g, nf);
     op(g, OP_unreachable_);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -3562,16 +3474,14 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let slot = local(g, nf, VT_i32);
     let gen = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     nf.parameter_words = (3 + lay.len) as u32;
@@ -3591,33 +3501,33 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let phys = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, wr_fn);
     lset(g, epoch); lset(g, hdr); lset(g, entry);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, idx); lget(g, total); op(g, OP_i32_ge_u); trap(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, rev);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); lset(g, rev);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_sub); lget(g, idx); op(g, OP_i32_sub);
     lget(g, idx); lget(g, rev); op(g, OP_select); lset(g, p);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     let has_foc = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
     lget(g, p); lget(g, fstart); op(g, OP_i32_ge_u);
     let ge_start = open(g, nf, OP_if_);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, foc); loadI32(g, SEQ_FOC_CAP);
     lget(g, ge); lget(g, gs); op(g, OP_i32_sub); op(g, OP_i32_sub); lset(g, flive);
     lget(g, p); lget(g, fstart); op(g, OP_i32_sub); ltee(g, k);
     lget(g, flive); op(g, OP_i32_lt_u);
     let in_foc = open(g, nf, OP_if_);
     // CoW-clone FocusGap if foc.epoch != epoch
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
+    lget(g, foc); loadI32(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
     let cow_f = open(g, nf, OP_if_);
     let nfoc = local32(g, nf);
     i32Const(g, sp.focus_bytes); callf(g, g.s.seq_alloc_fn); ltee(g, nfoc);
     lget(g, foc); i32Const(g, sp.focus_bytes); memoryCopyOp(g);
-    lget(g, nfoc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-    lget(g, hdr); lget(g, nfoc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, nfoc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+    lget(g, hdr); lget(g, nfoc); storeI32(g, SEQ_HDR_FOCUS);
     lget(g, nfoc); lset(g, foc);
     close(g, nf);
     if sp.elem_bytes != 0 {
@@ -3630,25 +3540,23 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let addr = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
         if werr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
     }
     op(g, OP_return_);
     close(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, fold);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, fold);
     lget(g, p); lget(g, flive); op(g, OP_i32_sub); lget(g, fold); op(g, OP_i32_add); lset(g, p);
     close(g, nf);
     close(g, nf);
     lget(g, hdr);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT);
     lget(g, p); seqPushVal(g, val); lget(g, epoch); callf(g, tset_fn);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    storeI32(g, SEQ_HDR_ROOT);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -3669,16 +3577,14 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let slot = local(g, nf, VT_i32);
     let gen = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
     if verr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, verr;
     }
     nf.parameter_words = (3 + lay.len) as u32;
@@ -3697,20 +3603,20 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let ntotal = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, wr_fn);
     lset(g, epoch); lset(g, hdr); lset(g, entry);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, idx); lget(g, total); op(g, OP_i32_gt_u); trap(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, rev);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); lset(g, rev);
     // cut in unreversed base frame: rev ? (total - idx) : idx
     lget(g, total); lget(g, idx); op(g, OP_i32_sub);
     lget(g, idx); lget(g, rev); op(g, OP_select); lset(g, cut);
     // Check if existing focus can absorb this insert in O(1)!
     let need_new = local32(g, nf);
     i32Const(g, 1); lset(g, need_new);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     let has_foc = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
     i32Const(g, sp.leaf_cap); lget(g, ge); lget(g, gs); op(g, OP_i32_sub); op(g, OP_i32_sub); lset(g, flive);
     lget(g, flive); i32Const(g, sp.leaf_cap); op(g, OP_i32_lt_u);
     lget(g, cut); lget(g, fstart); op(g, OP_i32_ge_u); op(g, OP_i32_and);
@@ -3718,13 +3624,13 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let hit = open(g, nf, OP_if_);
     i32Const(g, 0); lset(g, need_new);
     // CoW-clone FocusGap if foc.epoch != epoch
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
+    lget(g, foc); loadI32(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
     let cow_f = open(g, nf, OP_if_);
     let nfoc = local32(g, nf);
     i32Const(g, sp.focus_bytes); callf(g, g.s.seq_alloc_fn); ltee(g, nfoc);
     lget(g, foc); i32Const(g, sp.focus_bytes); memoryCopyOp(g);
-    lget(g, nfoc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-    lget(g, hdr); lget(g, nfoc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, nfoc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+    lget(g, hdr); lget(g, nfoc); storeI32(g, SEQ_HDR_FOCUS);
     lget(g, nfoc); lset(g, foc);
     close(g, nf);
     lget(g, cut); lget(g, fstart); op(g, OP_i32_sub); lset(g, target);
@@ -3746,9 +3652,9 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     i32Const(g, 0); lset(g, reused_foc);
     lget(g, old_foc);
     let chk_reuse = open(g, nf, OP_if_);
-    lget(g, old_foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+    lget(g, old_foc); loadI32(g, SEQ_FOC_CAP);
     i32Const(g, 0); op(g, OP_i32_ne);
-    lget(g, old_foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
+    lget(g, old_foc); loadI32(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
     op(g, OP_i32_and);
     let can_reuse = open(g, nf, OP_if_);
     lget(g, old_foc); lset(g, foc);
@@ -3759,19 +3665,19 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let alloc_foc = open(g, nf, OP_if_);
     i32Const(g, sp.focus_bytes); callf(g, g.s.seq_alloc_fn); lset(g, foc);
     close(g, nf);
-    lget(g, foc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-    lget(g, foc); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
-    lget(g, foc); i32Const(g, sp.leaf_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
-    lget(g, foc); i32Const(g, sp.leaf_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
-    lget(g, hdr); lget(g, foc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-    lget(g, hdr); lget(g, cut); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
+    lget(g, foc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+    lget(g, foc); i32Const(g, 0); storeI32(g, SEQ_FOC_GSTART);
+    lget(g, foc); i32Const(g, sp.leaf_cap); storeI32(g, SEQ_FOC_GEND);
+    lget(g, foc); i32Const(g, sp.leaf_cap); storeI32(g, SEQ_FOC_CAP);
+    lget(g, hdr); lget(g, foc); storeI32(g, SEQ_HDR_FOCUS);
+    lget(g, hdr); lget(g, cut); storeI32(g, SEQ_HDR_FSTART);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOLDLEN);
     close(g, nf);
 
     // Head-prepend fast layout: when inserting at cut == 0 of a non-empty seq with gap at 0,
     // write into `ge - 1` and decrement `ge` so subsequent `push_front`s stay shift-free at gs == 0!
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
     lget(g, cut); op(g, OP_i32_eqz);
     lget(g, total); i32Const(g, 0); op(g, OP_i32_gt_u); op(g, OP_i32_and);
     lget(g, gs); op(g, OP_i32_eqz); op(g, OP_i32_and);
@@ -3784,12 +3690,11 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let addr = emitOffsetAddress(g, nf, dbase, ge, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
         if werr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
     }
-    lget(g, foc); lget(g, ge); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
+    lget(g, foc); lget(g, ge); storeI32(g, SEQ_FOC_GEND);
     op(g, OP_else_);
     if sp.elem_bytes != 0 {
         let dbase = local32(g, nf);
@@ -3797,22 +3702,21 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let addr = emitOffsetAddress(g, nf, dbase, gs, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
         if werr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
     }
     lget(g, gs); i32Const(g, 1); op(g, OP_i32_add); lset(g, gs);
-    lget(g, foc); lget(g, gs); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
+    lget(g, foc); lget(g, gs); storeI32(g, SEQ_FOC_GSTART);
     close(g, nf);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     // Arm fast-append / fast-prepend cached epochs in SeqHeader for O(1) inline push/push_front/pop_front!
     let cur_fstart = local32(g, nf);
     let cur_fold = local32(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, cur_fstart);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, cur_fold);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, cur_fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, cur_fold);
     lget(g, hdr);
     lget(g, epoch); i32Const(g, 0);
     lget(g, rev); op(g, OP_i32_eqz);
@@ -3820,25 +3724,24 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, ge); i32Const(g, sp.leaf_cap); op(g, OP_i32_eq); op(g, OP_i32_and);
     lget(g, cur_fstart); lget(g, gs); op(g, OP_i32_add); lget(g, ntotal); op(g, OP_i32_eq); op(g, OP_i32_and);
     op(g, OP_select);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
+    storeI32(g, SEQ_HDR_FAST_APPEND_EP);
     lget(g, hdr);
     lget(g, epoch); i32Const(g, 0);
     lget(g, rev); op(g, OP_i32_eqz);
     lget(g, cur_fstart); op(g, OP_i32_eqz); op(g, OP_i32_and);
     lget(g, gs); op(g, OP_i32_eqz); op(g, OP_i32_and);
     op(g, OP_select);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
 // Write the next count U32s following the removed first element of a ramp.
 fn emitSeqRampRefill(g: Generator&, f: Fn&, dst: u32, count: u32, first: u32, leaf: u32) {
     let stride = local32(g, f);
-    lget(g, leaf); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, stride);
+    lget(g, leaf); loadI32(g, SEQ_RAMP_STEP); lset(g, stride);
     let ptr = local32(g, f);
     lget(g, dst); lset(g, ptr);
     let at = local32(g, f);
@@ -3850,7 +3753,7 @@ fn emitSeqRampRefill(g: Generator&, f: Fn&, dst: u32, count: u32, first: u32, le
     let prefix = open(g, f, OP_loop);
     lget(g, ptr); lget(g, scalar_end); op(g, OP_i32_eq); br(g, f, OP_br_if, done);
     lget(g, ptr); lget(g, at); lget(g, stride); op(g, OP_i32_add); ltee(g, at);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    storeI32(g);
     lget(g, ptr); i32Const(g, 4); op(g, OP_i32_add); lset(g, ptr);
     br(g, f, OP_br, prefix);
     close(g, f); close(g, f);
@@ -3889,8 +3792,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let slot = local(g, nf, VT_i32);
     let gen = local(g, nf, VT_i32);
@@ -3914,27 +3816,26 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let tlen = local32(g, nf);
     let res_val, rverr = fresh(g, nf, sp.elem_ty, 0);
     if rverr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, rverr;
     }
     lget(g, slot); lget(g, gen); callf(g, wr_fn);
     lset(g, epoch); lset(g, hdr); lset(g, entry);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, idx); lget(g, total); op(g, OP_i32_ge_u); trap(g, nf);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, rev);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); lset(g, rev);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_sub); lget(g, idx); op(g, OP_i32_sub);
     lget(g, idx); lget(g, rev); op(g, OP_select); lset(g, p);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_sub); lset(g, ntotal);
 
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
     let has_foc = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FSTART); lset(g, fstart);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN); lset(g, fold);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); lset(g, gs);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FSTART); lset(g, fstart);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOLDLEN); lset(g, fold);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); lset(g, gs);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
     i32Const(g, sp.leaf_cap); lget(g, ge); lget(g, gs); op(g, OP_i32_sub); op(g, OP_i32_sub); lset(g, flive);
 
     // Case 1: p inside active FocusGap [fstart .. fstart + flive) -> O(1) delete from gap!
@@ -3942,42 +3843,41 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, p); lget(g, fstart); lget(g, flive); op(g, OP_i32_add); op(g, OP_i32_lt_u);
     op(g, OP_i32_and);
     let in_foc = open(g, nf, OP_if_);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
+    lget(g, foc); loadI32(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_ne);
     let cow_f = open(g, nf, OP_if_);
     let nfoc = local32(g, nf);
     i32Const(g, sp.focus_bytes); callf(g, g.s.seq_alloc_fn); ltee(g, nfoc);
     lget(g, foc); i32Const(g, sp.focus_bytes); memoryCopyOp(g);
-    lget(g, nfoc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-    lget(g, hdr); lget(g, nfoc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, nfoc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+    lget(g, hdr); lget(g, nfoc); storeI32(g, SEQ_HDR_FOCUS);
     lget(g, nfoc); lset(g, foc);
     close(g, nf);
     lget(g, p); lget(g, fstart); op(g, OP_i32_sub); lset(g, k);
     emitSeqFocusMoveGap(g, nf, sp, foc, k);
     // Element to remove is now right at gap_end!
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); lset(g, ge);
+    lget(g, foc); loadI32(g, SEQ_FOC_GEND); lset(g, ge);
     if sp.elem_bytes != 0 {
         let dbase = local32(g, nf);
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, ge, sp.elem_bytes);
         let loaded, lerr2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
         if lerr2 != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, lerr2;
         }
         let _ = copy(g, nf, loaded, res_val, 0);
     }
-    lget(g, foc); lget(g, ge); i32Const(g, 1); op(g, OP_i32_add); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, foc); lget(g, ge); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_FOC_GEND);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     // Re-arm fast prepend/pop_front when removing from front of focus!
     lget(g, hdr);
     lget(g, epoch); i32Const(g, 0);
     lget(g, rev); op(g, OP_i32_eqz);
     lget(g, fstart); op(g, OP_i32_eqz); op(g, OP_i32_and);
-    lget(g, foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); op(g, OP_i32_eqz); op(g, OP_i32_and);
+    lget(g, foc); loadI32(g, SEQ_FOC_GSTART); op(g, OP_i32_eqz); op(g, OP_i32_and);
     op(g, OP_select);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     seqPushVal(g, res_val); op(g, OP_return_);
     close(g, nf);
 
@@ -3992,18 +3892,17 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         op(g, OP_i32_and);
     }
     let fwd_del = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, fstart); lget(g, fold); op(g, OP_i32_add); callf(g, tget_fn);
     let loaded_f, lferr = pop(g, nf, sp.elem_ty, 0);
     if lferr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, lferr;
     }
     let _ = copy(g, nf, loaded_f, res_val, 0);
-    lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_HDR_FOLDLEN);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     seqPushVal(g, res_val); op(g, OP_return_);
     close(g, nf);
 
@@ -4011,19 +3910,18 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, p); i32Const(g, 1); op(g, OP_i32_add); lget(g, fstart); op(g, OP_i32_eq);
     lget(g, fold); i32Const(g, sp.leaf_cap); op(g, OP_i32_lt_u); op(g, OP_i32_and);
     let bk_del = open(g, nf, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, p); callf(g, tget_fn);
     let loaded_b, lberr = pop(g, nf, sp.elem_ty, 0);
     if lberr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, lberr;
     }
     let _ = copy(g, nf, loaded_b, res_val, 0);
-    lget(g, hdr); lget(g, p); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-    lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, p); storeI32(g, SEQ_HDR_FSTART);
+    lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_HDR_FOLDLEN);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     seqPushVal(g, res_val); op(g, OP_return_);
     close(g, nf);
 
@@ -4046,12 +3944,12 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let lcur = local32(g, nf);
         let lmeta = local32(g, nf);
         let llen = local32(g, nf);
-        lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, lcur);
+        lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, lcur);
         let r_done = open(g, nf, OP_block);
         let r_lp = open(g, nf, OP_loop);
         lget(g, lcur); op(g, OP_i32_eqz); br(g, nf, OP_br_if, r_done);
         lget(g, lcur); i32Const(g, 1); op(g, OP_i32_and); br(g, nf, OP_br_if, r_done);
-        lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, lmeta);
+        lget(g, lcur); loadI32(g, SEQ_NODE_META); ltee(g, lmeta);
         i32Const(g, 15); op(g, OP_i32_and);
         let is_lf = open(g, nf, OP_if_);
         lget(g, lmeta); i32Const(g, 15); op(g, OP_i32_and); lset(g, lmeta);
@@ -4060,7 +3958,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq); op(g, OP_i32_or);
         }
         let refillable = open(g, nf, OP_if_);
-        lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, llen);
+        lget(g, lcur); loadI32(g, SEQ_LEAF_LEN); lset(g, llen);
         if sp.elem_ty == squid_direct_types::u32_ {
             // A ramp can span arbitrarily many words. Shadow only one focus-sized prefix.
             lget(g, llen); i32Const(g, sp.leaf_cap); op(g, OP_i32_gt_u);
@@ -4075,8 +3973,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         // Both FLAT and RAMP store their first U32 at SEQ_LEAF_DATA.
         let loaded_0, l0err = loadElement(g, nf, lcur, SEQ_LEAF_DATA, sp.elem_ty, 0);
         if l0err != squid_direct_types::Error.none {
-            squid_direct_relocations::rewind(sites_mark);
-            s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+            rewindSeqScratch(s, scratch);
             return 0, l0err;
         }
         let _ = copy(g, nf, loaded_0, res_val, 0);
@@ -4084,9 +3981,9 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         i32Const(g, 0); lset(g, reused_f);
         lget(g, saved_foc);
         let chk_rf = open(g, nf, OP_if_);
-        lget(g, saved_foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+        lget(g, saved_foc); loadI32(g, SEQ_FOC_CAP);
         i32Const(g, 0); op(g, OP_i32_ne);
-        lget(g, saved_foc); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
+        lget(g, saved_foc); loadI32(g, SEQ_FOC_EPOCH); lget(g, epoch); op(g, OP_i32_eq);
         op(g, OP_i32_and);
         let can_rf = open(g, nf, OP_if_);
         lget(g, saved_foc); lset(g, foc);
@@ -4116,22 +4013,22 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, cbytes);
         memoryCopyOp(g);
         if sp.elem_ty == squid_direct_types::u32_ { close(g, nf); }
-        lget(g, foc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-        lget(g, foc); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
-        lget(g, foc); lget(g, new_ge); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
-        lget(g, foc); i32Const(g, sp.leaf_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
-        lget(g, hdr); lget(g, foc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-        lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-        lget(g, hdr); lget(g, llen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
-        lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-        lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
-        lget(g, hdr); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+        lget(g, foc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+        lget(g, foc); i32Const(g, 0); storeI32(g, SEQ_FOC_GSTART);
+        lget(g, foc); lget(g, new_ge); storeI32(g, SEQ_FOC_GEND);
+        lget(g, foc); i32Const(g, sp.leaf_cap); storeI32(g, SEQ_FOC_CAP);
+        lget(g, hdr); lget(g, foc); storeI32(g, SEQ_HDR_FOCUS);
+        lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FSTART);
+        lget(g, hdr); lget(g, llen); storeI32(g, SEQ_HDR_FOLDLEN);
+        lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+        lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+        lget(g, hdr); lget(g, epoch); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
         seqPushVal(g, res_val); op(g, OP_return_);
         close(g, nf);
         close(g, nf);
         br(g, nf, OP_br, r_done);
         close(g, nf);
-        lget(g, lcur); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN); lset(g, lcur);
+        lget(g, lcur); loadI32(g, SEQ_NODE_CHILDREN); lset(g, lcur);
         br(g, nf, OP_br, r_lp);
         close(g, nf);
         close(g, nf);
@@ -4139,39 +4036,37 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
 
     // Read element p from tree, then open empty shadow FocusGap at (fstart = p, fold = 1)!
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, p); callf(g, tget_fn);
     let loaded_t, lterr = pop(g, nf, sp.elem_ty, 0);
     if lterr != squid_direct_types::Error.none {
-        squid_direct_relocations::rewind(sites_mark);
-        s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+        rewindSeqScratch(s, scratch);
         return 0, lterr;
     }
     let _ = copy(g, nf, loaded_t, res_val, 0);
     // If sequence just became empty, clear root & focus directly!
     lget(g, ntotal); op(g, OP_i32_eqz);
     let now_empty = open(g, nf, OP_if_);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_ROOT);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOCUS);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FSTART);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOLDLEN);
     op(g, OP_else_);
     i32Const(g, sp.focus_bytes); callf(g, g.s.seq_alloc_fn); lset(g, foc);
-    lget(g, foc); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_EPOCH);
-    lget(g, foc); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
-    lget(g, foc); i32Const(g, sp.leaf_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
-    lget(g, foc); i32Const(g, sp.leaf_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
-    lget(g, hdr); lget(g, foc); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-    lget(g, hdr); lget(g, p); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-    lget(g, hdr); i32Const(g, 1); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
+    lget(g, foc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
+    lget(g, foc); i32Const(g, 0); storeI32(g, SEQ_FOC_GSTART);
+    lget(g, foc); i32Const(g, sp.leaf_cap); storeI32(g, SEQ_FOC_GEND);
+    lget(g, foc); i32Const(g, sp.leaf_cap); storeI32(g, SEQ_FOC_CAP);
+    lget(g, hdr); lget(g, foc); storeI32(g, SEQ_HDR_FOCUS);
+    lget(g, hdr); lget(g, p); storeI32(g, SEQ_HDR_FSTART);
+    lget(g, hdr); i32Const(g, 1); storeI32(g, SEQ_HDR_FOLDLEN);
     close(g, nf);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     seqPushVal(g, res_val);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -4307,13 +4202,13 @@ fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, se
     let total = local32(g, f);
     let foc = local32(g, f);
     let gs = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
     let push_done = open(g, f, OP_block);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FAST_APPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
     let ep_ok = open(g, f, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GSTART); ltee(g, gs);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    loadI32(g, SEQ_FOC_GSTART); ltee(g, gs);
     i32Const(g, sp.leaf_cap); op(g, OP_i32_lt_u);
     let do_fast = open(g, f, OP_if_);
     if sp.elem_bytes != 0 {
@@ -4324,16 +4219,16 @@ fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, se
         if werr != squid_direct_types::Error.none { return neverVal(), werr; }
     }
     lget(g, foc); lget(g, gs); i32Const(g, 1); op(g, OP_i32_add);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GSTART);
+    storeI32(g, SEQ_FOC_GSTART);
     let ntotal = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
     i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     br(g, f, OP_br, push_done);
     close(g, f);
     close(g, f);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     lget(g, total);
@@ -4357,13 +4252,13 @@ fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u3
     let hdr = local32(g, f);
     let foc = local32(g, f);
     let ge = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
     let push_done = open(g, f, OP_block);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
     let ep_ok = open(g, f, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); ltee(g, ge);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    loadI32(g, SEQ_FOC_GEND); ltee(g, ge);
     i32Const(g, 0); op(g, OP_i32_gt_u);
     let do_fast = open(g, f, OP_if_);
     lget(g, ge); i32Const(g, 1); op(g, OP_i32_sub); lset(g, ge);
@@ -4374,12 +4269,12 @@ fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u3
         let werr = writeElement(g, f, addr, 0, value, id);
         if werr != squid_direct_types::Error.none { return neverVal(), werr; }
     }
-    lget(g, foc); lget(g, ge); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
+    lget(g, foc); lget(g, ge); storeI32(g, SEQ_FOC_GEND);
     let ntotal = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
     i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     br(g, f, OP_br, push_done);
     close(g, f);
     close(g, f);
@@ -4433,13 +4328,13 @@ fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, se
     let hdr = local32(g, f);
     let foc = local32(g, f);
     let ge = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
     let pop_done = open(g, f, OP_block);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
     let ep_ok = open(g, f, OP_if_);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS); ltee(g, foc);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_FOC_GEND); ltee(g, ge);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS); ltee(g, foc);
+    loadI32(g, SEQ_FOC_GEND); ltee(g, ge);
     i32Const(g, sp.leaf_cap); op(g, OP_i32_lt_u);
     let do_fast = open(g, f, OP_if_);
     if sp.elem_bytes != 0 {
@@ -4451,12 +4346,12 @@ fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, se
         let _ = copy(g, f, loaded, out, id);
     }
     lget(g, foc); lget(g, ge); i32Const(g, 1); op(g, OP_i32_add);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_GEND);
+    storeI32(g, SEQ_FOC_GEND);
     let ntotal = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
     i32Const(g, 1); op(g, OP_i32_sub); lset(g, ntotal);
-    lget(g, hdr); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
     br(g, f, OP_br, pop_done);
     close(g, f);
     close(g, f);
@@ -4544,13 +4439,13 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     let l_len = local32(g, f);
     let r_len = local32(g, f);
     lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
-    lget(g, src_hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, index); lget(g, total); op(g, OP_i32_gt_u); trap(g, f);
     // Mark source shared (unlogged)
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     callf(g, ep_fn); lset(g, ep);
     lget(g, src_hdr); lget(g, ep); callf(g, norm_fn); lset(g, root);
     lget(g, root); lget(g, index); lget(g, ep); callf(g, split_fn);
@@ -4596,19 +4491,19 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     let ra = local32(g, f); let rb = local32(g, f);
     let merged = local32(g, f);
     lget(g, w(g, left, 0)); lget(g, w(g, left, 1)); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, ha);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, ha);
     lget(g, w(g, right, 0)); lget(g, w(g, right, 1)); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, hb);
-    lget(g, ha); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, la);
-    lget(g, hb); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, lb);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, hb);
+    lget(g, ha); loadI32(g, SEQ_HDR_LEN); lset(g, la);
+    lget(g, hb); loadI32(g, SEQ_HDR_LEN); lset(g, lb);
     lget(g, la); lget(g, lb); op(g, OP_i32_add); ltee(g, tot);
     lget(g, la); op(g, OP_i32_lt_u); trap(g, f);
-    lget(g, ha); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, ha); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, ha); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-    lget(g, hb); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, hb); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hb); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, ha); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, ha); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, ha); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hb); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, hb); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hb); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     callf(g, ep_fn); lset(g, ep);
     lget(g, ha); lget(g, ep); callf(g, norm_fn); lset(g, ra);
     lget(g, hb); lget(g, ep); callf(g, norm_fn); lset(g, rb);
@@ -4644,16 +4539,16 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     let mid = local32(g, f);
     let slen = local32(g, f);
     lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
-    lget(g, src_hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, total);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, start_idx); lget(g, end_idx); op(g, OP_i32_gt_u);
     lget(g, end_idx); lget(g, total); op(g, OP_i32_gt_u);
     op(g, OP_i32_or);
     trap(g, f);
     lget(g, end_idx); lget(g, start_idx); op(g, OP_i32_sub); lset(g, slen);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, src_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
     callf(g, ep_fn); lset(g, ep);
     lget(g, src_hdr); lget(g, ep); callf(g, norm_fn); lset(g, root);
     lget(g, root); lget(g, start_idx); lget(g, ep); callf(g, split_fn);
@@ -4684,9 +4579,9 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
     let nz = open(g, f, OP_if_);
     let rbytes = align16(16 + sp.elem_bytes);
     i32Const(g, rbytes); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
-    lget(g, leaf); i32Const(g, SEQ_KIND_REPEAT); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, leaf); i32Const(g, SEQ_KIND_REPEAT); storeI32(g, SEQ_LEAF_META);
+    lget(g, leaf); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); lget(g, count); storeI32(g, SEQ_LEAF_LEN);
     if sp.elem_bytes != 0 {
         let werr = writeElement(g, f, leaf, SEQ_LEAF_DATA, val, id);
         if werr != squid_direct_types::Error.none { return neverVal(), werr; }
@@ -4704,11 +4599,11 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
 fn emitSeqRampLeaf(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32) -> u32 {
     let leaf = local32(g, f);
     i32Const(g, SEQ_RAMP_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
-    lget(g, leaf); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, leaf); lget(g, start_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_START);
-    lget(g, leaf); lget(g, step_v); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+    lget(g, leaf); i32Const(g, SEQ_KIND_RAMP); storeI32(g, SEQ_LEAF_META);
+    lget(g, leaf); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); lget(g, count); storeI32(g, SEQ_LEAF_LEN);
+    lget(g, leaf); lget(g, start_v); storeI32(g, SEQ_RAMP_START);
+    lget(g, leaf); lget(g, step_v); storeI32(g, SEQ_RAMP_STEP);
     return leaf;
 }
 
@@ -4746,12 +4641,12 @@ fn emitSeqFromFrozenVal(g: Generator&, f: Fn&, arr: Val, ty: Ty, id: u32) -> Val
     lget(g, len);
     let nz = open(g, f, OP_if_);
     i32Const(g, SEQ_SPAN_BYTES); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
-    lget(g, leaf); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); lget(g, len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, leaf); lget(g, base); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_PTR);
-    lget(g, leaf); lget(g, w(g, arr, 0)); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_SLOT);
-    lget(g, leaf); lget(g, w(g, arr, 1)); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_GEN);
+    lget(g, leaf); i32Const(g, SEQ_KIND_SPAN); storeI32(g, SEQ_LEAF_META);
+    lget(g, leaf); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); lget(g, len); storeI32(g, SEQ_LEAF_LEN);
+    lget(g, leaf); lget(g, base); storeI32(g, SEQ_SPAN_PTR);
+    lget(g, leaf); lget(g, w(g, arr, 0)); storeI32(g, SEQ_SPAN_SLOT);
+    lget(g, leaf); lget(g, w(g, arr, 1)); storeI32(g, SEQ_SPAN_GEN);
     close(g, f);
     lget(g, leaf); lget(g, len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
@@ -4793,27 +4688,27 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); callf(g, wr_fn);
         lset(g, epoch); lset(g, dhdr); lset(g, entry);
         lget(g, w(g, src, 0)); lget(g, w(g, src, 1)); callf(g, rt.check);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, shdr);
-        lget(g, shdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); ltee(g, slen);
+        loadI32(g, squid_direct_runtime::entry_base); lset(g, shdr);
+        lget(g, shdr); loadI32(g, SEQ_HDR_LEN); ltee(g, slen);
         let nz = open(g, f, OP_if_);
-        lget(g, dhdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, dlen);
+        lget(g, dhdr); loadI32(g, SEQ_HDR_LEN); lset(g, dlen);
         lget(g, dlen); lget(g, slen); op(g, OP_i32_add); ltee(g, nlen);
         lget(g, dlen); op(g, OP_i32_lt_u); trap(g, f);
-        lget(g, shdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
-        lget(g, shdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-        lget(g, shdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+        lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
+        lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+        lget(g, shdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
         lget(g, dhdr); lget(g, epoch); callf(g, norm_fn); lset(g, droot);
         lget(g, shdr); lget(g, epoch); callf(g, norm_fn); lset(g, sroot);
         lget(g, dhdr); lget(g, droot); lget(g, sroot); lget(g, epoch); callf(g, concat_fn);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_REV);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FSTART);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FOLDLEN);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-        lget(g, dhdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-        lget(g, dhdr); lget(g, nlen); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-        lget(g, entry); lget(g, nlen); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, SEQ_HDR_ROOT);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_REV);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOCUS);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FSTART);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FOLDLEN);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+        lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+        lget(g, dhdr); lget(g, nlen); storeI32(g, SEQ_HDR_LEN);
+        lget(g, entry); lget(g, nlen); storeI32(g, squid_direct_runtime::entry_length);
         close(g, f);
         if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
         return dst, squid_direct_types::Error.none;
@@ -4933,8 +4828,8 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     let p_gen = local32(g, f);
     let p_leaf = local32(g, f);
     lget(g, src_slot); lget(g, src_gen); callf(g, rt.check);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
-    lget(g, src_hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); lset(g, len);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, len);
     // Materialize a clean persistent LEAF_SPAN backed by persistent flat array of elements!
     // (100% persistent, zero slab pointers, O(1) slice/reverse/index, supports nested elem persistence!)
     i32Const(g, SEQ_HDR_BYTES); callf(g, rt.alloc_persistent); ltee(g, p_hdr);
@@ -4966,16 +4861,16 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     br(g, f, OP_br, top);
     close(g, f); close(g, f);
     i32Const(g, SEQ_SPAN_BYTES); callf(g, rt.alloc_persistent); lset(g, p_leaf);
-    lget(g, p_leaf); i32Const(g, SEQ_KIND_SPAN | (1 << 24)); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, p_leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, p_leaf); lget(g, len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
-    lget(g, p_leaf); lget(g, p_data); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_PTR);
-    lget(g, p_leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_SLOT);
-    lget(g, p_leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_SPAN_GEN);
+    lget(g, p_leaf); i32Const(g, SEQ_KIND_SPAN | (1 << 24)); storeI32(g, SEQ_LEAF_META);
+    lget(g, p_leaf); i32Const(g, 0); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, p_leaf); lget(g, len); storeI32(g, SEQ_LEAF_LEN);
+    lget(g, p_leaf); lget(g, p_data); storeI32(g, SEQ_SPAN_PTR);
+    lget(g, p_leaf); i32Const(g, 0); storeI32(g, SEQ_SPAN_SLOT);
+    lget(g, p_leaf); i32Const(g, 0); storeI32(g, SEQ_SPAN_GEN);
     close(g, f);
-    lget(g, p_hdr); lget(g, p_leaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-    lget(g, p_hdr); lget(g, len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, p_hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH);
+    lget(g, p_hdr); lget(g, p_leaf); storeI32(g, SEQ_HDR_ROOT);
+    lget(g, p_hdr); lget(g, len); storeI32(g, SEQ_HDR_LEN);
+    lget(g, p_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
     // Open persistent owner with state_static
     lget(g, p_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
     callf(g, rt.open_persistent);
@@ -4984,7 +4879,7 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     let p_entry = local32(g, f);
     lget(g, p_slot); lget(g, p_gen); callf(g, rt.check); ltee(g, p_entry);
     i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+    storeI32(g, squid_direct_runtime::entry_capacity);
     return p_slot, p_gen, squid_direct_types::Error.none;
 }
 
@@ -5195,18 +5090,18 @@ recursive fn emitSeqLoopCore(
     let rt = g.runtime_();
     let hdr_base, _ = ensureCheckedArray(g, f, source);
     let norm_root = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_FOCUS);
     let has_foc_norm = open(g, f, OP_if_);
     let hdr_ep = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_EPOCH); ltee(g, hdr_ep);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_EPOCH); ltee(g, hdr_ep);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
     let mut_flush = open(g, f, OP_if_);
     lget(g, hdr_base); lget(g, hdr_ep); callf(g, flush_fn);
     let fl_root = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, fl_root);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, fl_root);
     let nz_fl = open(g, f, OP_if_);
     lget(g, fl_root);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
     op(g, OP_i32_xor);
     lset(g, norm_root);
     op(g, OP_else_);
@@ -5217,10 +5112,10 @@ recursive fn emitSeqLoopCore(
     close(g, f);
     op(g, OP_else_);
     let raw_root = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, raw_root);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, raw_root);
     let nz_root = open(g, f, OP_if_);
     lget(g, raw_root);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV);
     op(g, OP_i32_xor);
     lset(g, norm_root);
     op(g, OP_else_);
@@ -5233,8 +5128,8 @@ recursive fn emitSeqLoopCore(
     let stack_sp = constLocal(g, f, 0);
     lget(g, norm_root);
     let has_root = open(g, f, OP_if_);
-    lget(g, stack_mem); lget(g, norm_root); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, stack_mem); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    lget(g, stack_mem); lget(g, norm_root); storeI32(g);
+    lget(g, stack_mem); i32Const(g, 0); storeI32(g, 4);
     i32Const(g, 1); lset(g, stack_sp);
     close(g, f);
 
@@ -5304,7 +5199,7 @@ recursive fn emitSeqLoopCore(
     lset(g, phys_j);
     lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, sib_i);
     lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
     op(g, OP_else_);
     let next_edge = local32(g, f);
@@ -5319,7 +5214,7 @@ recursive fn emitSeqLoopCore(
     let n_ptr = local32(g, f);
     let n_meta = local32(g, f);
     lget(g, next_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); ltee(g, n_ptr);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, n_meta);
+    loadI32(g, SEQ_NODE_META); ltee(g, n_meta);
     i32Const(g, 15); op(g, OP_i32_and); op(g, OP_i32_eqz);
     let is_h1 = open(g, f, OP_if_);
     lget(g, n_ptr); lset(g, sib_ptr);
@@ -5333,7 +5228,7 @@ recursive fn emitSeqLoopCore(
     op(g, OP_select);
     lset(g, p0);
     lget(g, sib_ptr); lget(g, p0); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
     op(g, OP_else_);
     lget(g, next_edge); lset(g, leaf_edge);
@@ -5343,8 +5238,8 @@ recursive fn emitSeqLoopCore(
     // Unpack active leaf header; skip empty leaves
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
     lget(g, leaf_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, leaf_rev);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); ltee(g, leaf_len);
+    lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_META); i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
+    lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_LEN); ltee(g, leaf_len);
     op(g, OP_i32_eqz); br(g, f, OP_br_if, leaf_top);
 
     if elem_ty == squid_direct_types::u32_ && seq_red.matched && !seq_red.is_record && !seq_red.is_xor {
@@ -5354,12 +5249,12 @@ recursive fn emitSeqLoopCore(
         let ramp_sum = open(g, f, OP_if_);
         let acc = w(g, g.s.vals[iteration.start + seq_red.carry_idx], 0);
         lget(g, acc);
-        lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START);
+        lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_START);
         lget(g, leaf_len); op(g, OP_i32_mul); op(g, OP_i32_add);
         lget(g, leaf_len); op(g, OP_i64_extend_i32_u);
         lget(g, leaf_len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
         op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
-        lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP);
+        lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_STEP);
         op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
         br(g, f, OP_br, leaf_top);
         close(g, f);
@@ -5637,7 +5532,7 @@ recursive fn emitSeqLoopCore(
         lget(g, leaf_ptr); i32Const(g, SEQ_SUM_TAGS); op(g, OP_i32_add); lset(g, sum_tags_ptr);
         for st in 1..sp.packed.stream_count {
             if cur_ptrs[st] == 0 { continue; }
-            lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
+            lget(g, leaf_ptr); loadI32(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
             lset(g, cur_ptrs[st]);
         }
         close(g, f);
@@ -5656,7 +5551,7 @@ recursive fn emitSeqLoopCore(
                 emitSplitSumHotRun16(g, f, split_hot, iteration, sum_tags_ptr, tags_end, v_hot);
             }
             lget(g, sum_tags_ptr); lget(g, tags_end); op(g, OP_i32_ge_u); br(g, f, OP_br_if, elem_exit);
-            lget(g, sum_tags_ptr); op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0); lset(g, ci_loc);
+            lget(g, sum_tags_ptr); memOp(g, OP_i32_load8_u, 0, 0); lset(g, ci_loc);
             lget(g, sum_tags_ptr); i32Const(g, 1); op(g, OP_i32_add); lset(g, sum_tags_ptr);
             let d = split_sum_depth;
             split_sum_binding[d] = split_bind_id;
@@ -5720,7 +5615,7 @@ recursive fn emitSeqLoopCore(
             lget(g, leaf_kind); i32Const(g, SEQ_KIND_PACKED_SUM); op(g, OP_i32_eq);
             let fast_sum = open(g, f, OP_if_);
             lget(g, sum_tags_ptr); lget(g, cur_li); op(g, OP_i32_add);
-            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0); lset(g, ci_loc);
+            memOp(g, OP_i32_load8_u, 0, 0); lset(g, ci_loc);
             op(g, OP_else_);
         }
         // Non-packed leaf (SPAN / REPEAT): decode into reusable 1-elem stack slot per needed stream
@@ -5792,7 +5687,7 @@ recursive fn emitSeqLoopCore(
             let f_cur = local32(g, f);
             lget(g, leaf_kind); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_eq);
             let is_sp = open(g, f, OP_if_);
-            lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_PTR); lset(g, f_cur);
+            lget(g, leaf_ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, f_cur);
             op(g, OP_else_);
             lget(g, leaf_ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, f_cur);
             close(g, f);
@@ -5859,7 +5754,7 @@ recursive fn emitSeqLoopCore(
             let base_p = local32(g, f);
             lget(g, leaf_kind); i32Const(g, SEQ_KIND_SPAN); op(g, OP_i32_eq);
             let is_sp = open(g, f, OP_if_);
-            lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SPAN_PTR); lset(g, base_p);
+            lget(g, leaf_ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, base_p);
             op(g, OP_else_);
             lget(g, leaf_ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, base_p);
             close(g, f);
@@ -5891,8 +5786,8 @@ recursive fn emitSeqLoopCore(
             let init_ramp = open(g, f, OP_if_);
             let rs = local32(g, f);
             let rstep = local32(g, f);
-            lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_START); lset(g, rs);
-            lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_RAMP_STEP); lset(g, rstep);
+            lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_START); lset(g, rs);
+            lget(g, leaf_ptr); loadI32(g, SEQ_RAMP_STEP); lset(g, rstep);
             lget(g, leaf_rev);
             let rev_r = open(g, f, OP_if_);
             lget(g, rs); lget(g, leaf_len); i32Const(g, 1); op(g, OP_i32_sub); lget(g, rstep); op(g, OP_i32_mul); op(g, OP_i32_add);
@@ -5914,7 +5809,7 @@ recursive fn emitSeqLoopCore(
             close(g, f);
             lget(g, leaf_ptr); i32Const(g, SEQ_SUM_TAGS); op(g, OP_i32_add); lset(g, sum_tags_ptr);
             for st in 1..sp.packed.stream_count {
-                lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
+                lget(g, leaf_ptr); loadI32(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4);
                 lset(g, cur_ptrs[st]);
             }
             close(g, f);
@@ -6025,8 +5920,7 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     ));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
-    let code_mark = s.code.len; let sites_mark = squid_direct_relocations::mark();
-    let locals_mark = s.locals.len; let labels_mark = s.labels.len; let handles_mark = s.handles.len; let handle_cells_mark = s.handle_cells_len;
+    let scratch = markSeqScratch(s);
     var nf = newFn(g, 1, 0);
     let hdr = local(g, nf, VT_i32);
     let hdr_rev = local(g, nf, VT_i32);
@@ -6057,7 +5951,7 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let is_root_leaf = open(g, nf, OP_if_);
     lget(g, hdr);
     lget(g, new_leaf_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    storeI32(g, SEQ_HDR_ROOT);
     i32Const(g, 0); op(g, OP_return_);
     close(g, nf);
 
@@ -6067,12 +5961,12 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     lget(g, sib_rev); op(g, OP_select);
     lset(g, phys_j);
 
-    lget(g, sib_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, sib_ptr); loadI32(g, SEQ_NODE_EPOCH);
     lget(g, ep); op(g, OP_i32_eq);
     let sib_mut = open(g, nf, OP_if_);
     lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    storeI32(g, SEQ_NODE_CHILDREN);
     lget(g, sib_ptr); op(g, OP_return_);
     close(g, nf);
 
@@ -6080,7 +5974,7 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     lget(g, sib_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, out_sib);
     lget(g, out_sib); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, new_leaf_edge); lget(g, sib_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    storeI32(g, SEQ_NODE_CHILDREN);
     lget(g, out_sib); lget(g, sib_rev); op(g, OP_i32_or); lset(g, cur_edge);
 
     // Walk up ancestor stack frames d = sp - 1 down to 0
@@ -6091,46 +5985,45 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let at_root = open(g, nf, OP_if_);
     lget(g, hdr);
     lget(g, cur_edge); lget(g, hdr_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
+    storeI32(g, SEQ_HDR_ROOT);
     br(g, nf, OP_br, up_done);
     close(g, nf);
 
     lget(g, d); i32Const(g, 1); op(g, OP_i32_sub); lset(g, d);
     lget(g, stack); lget(g, d); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); ltee(g, frame);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); ltee(g, f_edge);
+    loadI32(g); ltee(g, f_edge);
     i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, p_ptr);
     lget(g, f_edge); i32Const(g, 1); op(g, OP_i32_and); lset(g, p_rev);
-    lget(g, frame); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, f_pos);
-    lget(g, p_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META);
+    lget(g, frame); loadI32(g, 4); lset(g, f_pos);
+    lget(g, p_ptr); loadI32(g, SEQ_NODE_META);
     i32Const(g, 8); op(g, OP_i32_shr_u); i32Const(g, 255); op(g, OP_i32_and); lset(g, p_count);
     lget(g, p_count); lget(g, f_pos); op(g, OP_i32_sub);
     lget(g, f_pos); i32Const(g, 1); op(g, OP_i32_sub);
     lget(g, p_rev); op(g, OP_select);
     lset(g, phys_j);
 
-    lget(g, p_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_EPOCH);
+    lget(g, p_ptr); loadI32(g, SEQ_NODE_EPOCH);
     lget(g, ep); op(g, OP_i32_eq);
     let p_mut = open(g, nf, OP_if_);
     lget(g, p_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    storeI32(g, SEQ_NODE_CHILDREN);
     br(g, nf, OP_br, up_done);
     close(g, nf);
 
     lget(g, p_ptr); lget(g, ep); callf(g, clone_node_fn); lset(g, new_p);
     lget(g, new_p); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
     lget(g, cur_edge); lget(g, p_rev); op(g, OP_i32_xor);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    storeI32(g, SEQ_NODE_CHILDREN);
     lget(g, new_p); lget(g, p_rev); op(g, OP_i32_or); lset(g, cur_edge);
-    lget(g, frame); lget(g, cur_edge); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    lget(g, frame); lget(g, cur_edge); storeI32(g);
     br(g, nf, OP_br, up_loop);
     close(g, nf); // up_loop
     close(g, nf); // up_done
     lget(g, out_sib);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
-    squid_direct_relocations::rewind(sites_mark);
-    s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
+    rewindSeqScratch(s, scratch);
     return fn_id, squid_direct_types::Error.none;
 }
 
@@ -6178,18 +6071,18 @@ recursive fn emitSeqUpdateLoop(
     lset(g, owner_ep);
     lset(g, hdr_base);
     lset(g, hdr_entry);
-    lget(g, hdr_base); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hdr_base); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, hdr_base); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr_base); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_FOCUS);
     let has_foc = open(g, f, OP_if_);
     lget(g, hdr_base); lget(g, owner_ep); callf(g, flush_fn);
     close(g, f);
 
     let hdr_rev = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); lset(g, hdr_rev);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_REV); lset(g, hdr_rev);
     let norm_root = local32(g, f);
     let raw_root = local32(g, f);
-    lget(g, hdr_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); ltee(g, raw_root);
+    lget(g, hdr_base); loadI32(g, SEQ_HDR_ROOT); ltee(g, raw_root);
     let nz_root = open(g, f, OP_if_);
     lget(g, raw_root); lget(g, hdr_rev); op(g, OP_i32_xor); lset(g, norm_root);
     op(g, OP_else_);
@@ -6201,8 +6094,8 @@ recursive fn emitSeqUpdateLoop(
     let stack_sp = constLocal(g, f, 0);
     lget(g, norm_root);
     let has_root = open(g, f, OP_if_);
-    lget(g, stack_mem); lget(g, norm_root); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, stack_mem); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    lget(g, stack_mem); lget(g, norm_root); storeI32(g);
+    lget(g, stack_mem); i32Const(g, 0); storeI32(g, 4);
     i32Const(g, 1); lset(g, stack_sp);
     close(g, f);
 
@@ -6232,7 +6125,7 @@ recursive fn emitSeqUpdateLoop(
     lset(g, phys_j);
     lget(g, sib_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, sib_i);
     lget(g, sib_ptr); lget(g, phys_j); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_CHILDREN);
+    loadI32(g, SEQ_NODE_CHILDREN);
     lget(g, sib_rev); op(g, OP_i32_xor); lset(g, leaf_edge);
     br(g, f, OP_br, got_leaf);
     close(g, f);
@@ -6243,7 +6136,7 @@ recursive fn emitSeqUpdateLoop(
     lget(g, leaf_edge); op(g, OP_i32_eqz); br(g, f, OP_br_if, normal_done);
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
     let meta = local32(g, f);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_NODE_META); ltee(g, meta);
+    lget(g, leaf_ptr); loadI32(g, SEQ_NODE_META); ltee(g, meta);
     i32Const(g, 15); op(g, OP_i32_and); op(g, OP_i32_eqz);
     let is_h1 = open(g, f, OP_if_);
     lget(g, leaf_ptr); lset(g, sib_ptr);
@@ -6258,9 +6151,9 @@ recursive fn emitSeqUpdateLoop(
     close(g, f); // got_leaf
 
     lget(g, leaf_edge); i32Const(g, 0xfffffffe); op(g, OP_i32_and); lset(g, leaf_ptr);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_META);
+    lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_META);
     i32Const(g, 15); op(g, OP_i32_and); lset(g, leaf_kind);
-    lget(g, leaf_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_LEAF_LEN); lset(g, leaf_len);
+    lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_LEN); lset(g, leaf_len);
     i32Const(g, 0); lset(g, li);
 
     let elem_done = open(g, f, OP_block);

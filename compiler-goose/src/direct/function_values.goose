@@ -1885,19 +1885,19 @@ fn scalarOp(g: Generator&, f: const Fn&, op_: Op, operand: Ty, id: u32, canonica
         }
         if tag == squid_direct_types::Tag.u8_ {
             i32Const(g, 0);
-            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 776);
+            memOp(g, OP_i32_load8_u, 0, 776);
             op(g, OP_i32_xor);
             return squid_direct_types::Error.none;
         }
         if tag == squid_direct_types::Tag.u32_ {
             i32Const(g, 0);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, 776);
+            loadI32(g, 776);
             op(g, OP_i32_xor);
             return squid_direct_types::Error.none;
         }
         if tag == squid_direct_types::Tag.u64_ {
             i32Const(g, 0);
-            op(g, OP_i64_load); uleb(g, 3); uleb(g, 776);
+            memOp(g, OP_i64_load, 3, 776);
             op(g, OP_i64_xor);
             return squid_direct_types::Error.none;
         }

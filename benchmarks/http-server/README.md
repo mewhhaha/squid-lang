@@ -23,8 +23,8 @@ throughput change is the median of the paired ratios.
 The current and earlier series used the same pinned upstream build. Absolute
 throughput varied across runs. The comparison measures a path-handling
 replacement inside an existing server, including the guest call on each
-request. [Current results](compact-catalog-results.json) · [Previous idiomatic series](results-idiomatic.json) ·
-[Earlier repeat](results.json) · [Initial series](results-initial.json)
+request. [Current results](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/compact-catalog-results.json) · [Previous idiomatic series](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/results-idiomatic.json) ·
+[Earlier repeat](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/results.json) · [Initial series](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/results-initial.json)
 
 A follow-up checked whether the normalizer could copy the unchanged portion
 of a path as a single slice. The direct probe saved 5 ns on the small-file
@@ -35,7 +35,7 @@ normalizer on the three workloads in table order. The original normalizer
 was 0.3% and 1.0% behind Rust on the small-file workloads and 2.8% ahead on
 mixed files in this repeat. A second prototype that copied each unescaped
 segment separately increased direct call time on both profiles.
-[Samples and artifact hashes](boundary-profile.json)
+[Samples and artifact hashes](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/boundary-profile.json)
 
 ## Workloads
 
@@ -55,6 +55,8 @@ requests in total. Latency runs from sending each request to consuming its body.
 Four upstream filesystem tests and a byte-for-byte comparison against upstream path normalization over 4,096 generated inputs run before the benchmark. The runner also checks 283 HTTP responses, including headers other than `Date`, body hashes, and expected file bytes. It validates every timed response's status and length. The Rust FFI code lives in one benchmark adapter module. The upstream checkout is restored after building and testing the port.
 
 ## Reproduce
+
+The [raw JSON reports](https://github.com/mewhhaha/squid-lang/tree/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server) are pinned to the revision that recorded them. From a full clone, restore these reports with `git restore --source=1c93c4653744 -- 'benchmarks/http-server/*.json'`.
 
 Use Linux x64, Python 3.11 or later, Go 1.22 or later, Git, `taskset`, Rust 1.99.0, and the extracted Squid 0.8.2 Linux x64 bundle. Choose server and load-driver CPU lists on disjoint physical cores. [Squid release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.8.2)
 

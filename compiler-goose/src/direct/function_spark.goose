@@ -3380,7 +3380,7 @@ fn tryEmitVectorSoaSparkChunkImpl(
             if s >= 0 && plan.soa_rec_used[fi] {
                 let cb = local32(g, f);
                 lget(g, src_h_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(src_plan, s));
+                loadI32(g, packedSoaColBaseOff(src_plan, s));
                 lset(g, cb);
                 src_cols[fi] = cb;
                 plan.soa_rec_vlocals[fi] = local(g, f, VT_v128);
@@ -3393,7 +3393,7 @@ fn tryEmitVectorSoaSparkChunkImpl(
         if s >= 0 {
             let cb = local32(g, f);
             lget(g, out_h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(out_plan, s));
+            loadI32(g, packedSoaColBaseOff(out_plan, s));
             lset(g, cb);
             dst_cols[fi] = cb;
         }
@@ -4901,7 +4901,7 @@ fn tryEmitVectorReductionLoop(
         for k in 0..8 {
             let slot = 7 - k;
             lget(g, ptr);
-            op(g, OP_f32_load); uleb(g, 2); uleb(g, (slot as u32) * 4);
+            memOp(g, OP_f32_load, 2, (slot as u32) * 4);
             lset(g, fl[slot]);
         }
         lget(g, cloc);
@@ -8813,21 +8813,21 @@ fn emitAosF32ScalarElemOp(
         li -= 1;
         let off = (li as u32) * 4;
         lget(g, dst_addr);
-        lget(g, a_addr); op(g, OP_f32_load); uleb(g, 2); uleb(g, off);
+        lget(g, a_addr); memOp(g, OP_f32_load, 2, off);
         if mode == 0 {
-            lget(g, b_addr); op(g, OP_f32_load); uleb(g, 2); uleb(g, off);
+            lget(g, b_addr); memOp(g, OP_f32_load, 2, off);
             op(g, OP_f32_add);
         } else if mode == 1 {
-            lget(g, b_addr); op(g, OP_f32_load); uleb(g, 2); uleb(g, off);
+            lget(g, b_addr); memOp(g, OP_f32_load, 2, off);
             op(g, squid_direct_writer::OP_f32_sub);
         } else if mode == 2 {
-            lget(g, b_addr); op(g, OP_f32_load); uleb(g, 2); uleb(g, off);
+            lget(g, b_addr); memOp(g, OP_f32_load, 2, off);
             op(g, squid_direct_writer::OP_f32_mul);
         } else if mode == 3 {
             lget(g, scale_f32);
             op(g, squid_direct_writer::OP_f32_mul);
         } else {
-            lget(g, b_addr); op(g, OP_f32_load); uleb(g, 2); uleb(g, off);
+            lget(g, b_addr); memOp(g, OP_f32_load, 2, off);
             lget(g, scale_f32);
             op(g, squid_direct_writer::OP_f32_mul);
             if mode == 4 { op(g, OP_f32_add); } else { op(g, squid_direct_writer::OP_f32_sub); }
@@ -9184,7 +9184,7 @@ fn tryEmitAosF32RecordLoop(
             lget(g, contig_ok);
             let contig_if = open(g, f, OP_if_);
             let id0 = local32(g, f);
-            lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, id0);
+            lget(g, ids_ptr); loadI32(g); lset(g, id0);
             let base_off = emitScaledBytes(g, f, id0, step);
             let cp_dst = local32(g, f);
             lget(g, dst_base); lget(g, base_off); op(g, OP_i32_add); lset(g, cp_dst);
@@ -9211,10 +9211,10 @@ fn tryEmitAosF32RecordLoop(
         let sp_top = open(g, f, OP_loop);
         lget(g, rem); i32Const(g, 4); op(g, OP_i32_lt_u);
         br(g, f, OP_br_if, sp_exit);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12); lset(g, id_l[3]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);  lset(g, id_l[2]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);  lset(g, id_l[1]);
-        lget(g, ids_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);  lset(g, id_l[0]);
+        lget(g, ids_ptr); loadI32(g, 12); lset(g, id_l[3]);
+        lget(g, ids_ptr); loadI32(g, 8);  lset(g, id_l[2]);
+        lget(g, ids_ptr); loadI32(g, 4);  lset(g, id_l[1]);
+        lget(g, ids_ptr); loadI32(g);  lset(g, id_l[0]);
         for s in 0..4 {
             let off = emitScaledBytes(g, f, id_l[s], step);
             lget(g, dst_base); lget(g, off); op(g, OP_i32_add); lset(g, da);
@@ -10600,11 +10600,11 @@ recursive fn emitFastPushFlatBackend(
     lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
     let entry = ensureCheckedGrow(g, f, dest);
     let cap = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity); ltee(g, cap);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_capacity); ltee(g, cap);
     i32Const(g, squid_direct_runtime::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
     let old_len = local32(g, f);
     let new_len = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); ltee(g, old_len);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length); ltee(g, old_len);
     lget(g, count); op(g, OP_i32_add); ltee(g, new_len);
     lget(g, old_len); op(g, OP_i32_lt_u);
     let max_count = if squid_direct_runtime::capacity_mask / plan.elem_step < squid_direct_runtime::max_elements { squid_direct_runtime::capacity_mask / plan.elem_step } else { squid_direct_runtime::max_elements };
@@ -10619,7 +10619,7 @@ recursive fn emitFastPushFlatBackend(
     close(g, f);
 
     let arr_base = local32(g, f);
-    lget(g, entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, arr_base);
+    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, arr_base);
     let dst_ptr = emitOffsetAddress(g, f, arr_base, old_len, plan.elem_step);
 
     if !plan.is_rec_lit {
@@ -10646,7 +10646,7 @@ recursive fn emitFastPushFlatBackend(
         if aerr != squid_direct_types::Error.none { return aerr; }
     }
 
-    lget(g, entry); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, new_len); storeI32(g, squid_direct_runtime::entry_length);
     lget(g, end_local); lset(g, index);
     popCheckedArraysAt(f, run_if);
     close(g, f);
@@ -10675,7 +10675,7 @@ recursive fn emitFastPushSoaBackend(
     lget(g, old_len); op(g, OP_i32_lt_u); trap(g, f);
     let cur_cap = local32(g, f);
     lget(g, new_len);
-    lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_SOA_HDR_CAP); ltee(g, cur_cap);
+    lget(g, h_base); loadI32(g, PACKED_SOA_HDR_CAP); ltee(g, cur_cap);
     op(g, OP_i32_gt_u);
     let need_grow = open(g, f, OP_if_);
     emitPackedSoaSyncSubLens(g, f, pplan, h_base, old_len);
@@ -10703,7 +10703,7 @@ recursive fn emitFastPushSoaBackend(
         if s < 0 { continue; }
         let fstep = pplan.stream_stride[s];
         let col_base = local32(g, f);
-        lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(pplan, s)); lset(g, col_base);
+        lget(g, h_base); loadI32(g, packedSoaColBaseOff(pplan, s)); lset(g, col_base);
         let dst_ptr = emitOffsetAddress(g, f, col_base, old_len, fstep);
         var inv_val = neverVal();
         var inv_vsplat: u32 = 0xffffffff;
@@ -10717,7 +10717,7 @@ recursive fn emitFastPushSoaBackend(
         if cerr != squid_direct_types::Error.none { return cerr; }
     }
 
-    lget(g, h_entry); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, h_entry); lget(g, new_len); storeI32(g, squid_direct_runtime::entry_length);
     lget(g, end_local); lset(g, index);
     popCheckedArraysAt(f, run_if);
     close(g, f);
@@ -10758,13 +10758,13 @@ recursive fn emitFastPushSeqBackend(
     lget(g, w(g, dest, 0)); lget(g, w(g, dest, 1)); callf(g, wr_fn);
     lset(g, epoch); lset(g, hdr); lset(g, entry);
 
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_REV); op(g, OP_i32_eqz);
+    lget(g, hdr); loadI32(g, SEQ_HDR_REV); op(g, OP_i32_eqz);
     let not_rev = open(g, f, OP_if_);
 
     // A pure affine append or prepend to an empty sequence has the same representation
     // as Seq.ramp. Reads, snapshots and later edits use the normal leaf code.
     if plan.elem_ty == squid_direct_types::u32_ && plan.scalar_is_aff {
-        lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); op(g, OP_i32_eqz);
+        lget(g, hdr); loadI32(g, SEQ_HDR_LEN); op(g, OP_i32_eqz);
         let empty = open(g, f, OP_if_);
         let first = local32(g, f);
         if plan.is_push_front {
@@ -10779,9 +10779,9 @@ recursive fn emitFastPushSeqBackend(
         // A sequence emptied by pops can still have an allocated focus.
         lget(g, hdr); i32Const(g, SEQ_HDR_FOCUS); op(g, OP_i32_add);
         i32Const(g, 0); i32Const(g, SEQ_HDR_BYTES - SEQ_HDR_FOCUS); memoryFillOp(g);
-        lget(g, hdr); lget(g, leaf); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-        lget(g, hdr); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-        lget(g, entry); lget(g, count); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, hdr); lget(g, leaf); storeI32(g, SEQ_HDR_ROOT);
+        lget(g, hdr); lget(g, count); storeI32(g, SEQ_HDR_LEN);
+        lget(g, entry); lget(g, count); storeI32(g, squid_direct_runtime::entry_length);
         lget(g, end_local); lset(g, index);
         br(g, f, OP_br, big_enough);
         close(g, f);
@@ -10793,17 +10793,17 @@ recursive fn emitFastPushSeqBackend(
     lget(g, chunks); i32Const(g, lcap); op(g, squid_direct_writer::OP_i32_mul); lset(g, fast_n);
     let old_len = local32(g, f);
     let new_len = local32(g, f);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_LEN); ltee(g, old_len);
+    lget(g, hdr); loadI32(g, SEQ_HDR_LEN); ltee(g, old_len);
     lget(g, fast_n); op(g, OP_i32_add); ltee(g, new_len);
     lget(g, old_len); op(g, OP_i32_lt_u); trap(g, f);
 
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_FOCUS);
+    lget(g, hdr); loadI32(g, SEQ_HDR_FOCUS);
     let has_foc = open(g, f, OP_if_);
     lget(g, hdr); lget(g, epoch); callf(g, flush_fn);
     popCheckedArraysAt(f, has_foc);
     close(g, f);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_APPEND_EP);
-    lget(g, hdr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_FAST_PREPEND_EP);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
+    lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
 
     var sc_inv_val = neverVal();
     var sc_inv_vsplat: u32 = 0xffffffff;
@@ -10831,7 +10831,7 @@ recursive fn emitFastPushSeqBackend(
     }
 
     let root = local32(g, f);
-    lget(g, hdr); op(g, OP_i32_load); uleb(g, 2); uleb(g, SEQ_HDR_ROOT); lset(g, root);
+    lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     let cur_i = local32(g, f);
     lget(g, index); lset(g, cur_i);
     let c_rem = local32(g, f);
@@ -10846,11 +10846,11 @@ recursive fn emitFastPushSeqBackend(
     lget(g, c_rem); op(g, OP_i32_eqz); br(g, f, OP_br_if, ch_exit);
 
     i32Const(g, leaf_bytes); callf(g, g.s.seq_alloc_fn); lset(g, leaf);
-    lget(g, leaf); i32Const(g, splan.leaf_kind); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_META);
-    lget(g, leaf); lget(g, epoch); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_EPOCH);
-    lget(g, leaf); i32Const(g, lcap); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_LEAF_LEN);
+    lget(g, leaf); i32Const(g, splan.leaf_kind); storeI32(g, SEQ_LEAF_META);
+    lget(g, leaf); lget(g, epoch); storeI32(g, SEQ_LEAF_EPOCH);
+    lget(g, leaf); i32Const(g, lcap); storeI32(g, SEQ_LEAF_LEN);
     if splan.leaf_kind == SEQ_KIND_FLAT {
-        lget(g, leaf); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_FOC_CAP);
+        lget(g, leaf); i32Const(g, 0); storeI32(g, SEQ_FOC_CAP);
         let ldata = local32(g, f);
         lget(g, leaf); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, ldata);
         if plan.is_push_front {
@@ -10930,9 +10930,9 @@ recursive fn emitFastPushSeqBackend(
     br(g, f, OP_br, ch_top);
     close(g, f); close(g, f);
 
-    lget(g, hdr); lget(g, root); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_ROOT);
-    lget(g, hdr); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, new_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, hdr); lget(g, root); storeI32(g, SEQ_HDR_ROOT);
+    lget(g, hdr); lget(g, new_len); storeI32(g, SEQ_HDR_LEN);
+    lget(g, entry); lget(g, new_len); storeI32(g, squid_direct_runtime::entry_length);
     lget(g, cur_i); lset(g, index);
 
     popCheckedArraysAt(f, not_rev);

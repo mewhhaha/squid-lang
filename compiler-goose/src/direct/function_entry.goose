@@ -55,9 +55,7 @@ fn emitPacketLength(g: Generator&, f: Fn&, packet: u32, elem_step: u32) -> u32 {
     op(g, OP_i32_or);
     trap(g, f);
     lget(g, packet);
-    op(g, OP_i32_load);
-    uleb(g, 2);
-    uleb(g, 0);
+    loadI32(g);
     ltee(g, length);
     lget(g, end);
     lget(g, packet);
@@ -90,9 +88,7 @@ fn fromPacket(g: Generator&, f: Fn&, ty: Ty, packet: u32, zero_copy: bool = fals
     if zero_copy && single_shot {
         length = local32(g, f);
         lget(g, packet);
-        op(g, OP_i32_load);
-        uleb(g, 2);
-        uleb(g, 0);
+        loadI32(g);
         lset(g, length);
     } else {
         length = emitPacketLength(g, f, packet, elem_step);
@@ -119,8 +115,8 @@ fn fromPacket(g: Generator&, f: Fn&, ty: Ty, packet: u32, zero_copy: bool = fals
         br(g, f, OP_br_if, exit);
         lget(g, dst_ptr);
         lget(g, src_ptr);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+        loadI32(g);
+        memOp(g, OP_i32_store8, 0, 0);
         lget(g, src_ptr); i32Const(g, 4); op(g, OP_i32_add); lset(g, src_ptr);
         lget(g, dst_ptr); i32Const(g, 1); op(g, OP_i32_add); lset(g, dst_ptr);
         lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
@@ -200,8 +196,8 @@ fn emitCopyArrayToPacket(g: Generator&, f: Fn&, dst_packet: u32, src_base: u32, 
     br(g, f, OP_br_if, exit);
     lget(g, dst_ptr);
     lget(g, src_ptr);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
+    storeI32(g);
     lget(g, dst_ptr); i32Const(g, 4); op(g, OP_i32_add); lset(g, dst_ptr);
     lget(g, src_ptr); i32Const(g, 1); op(g, OP_i32_add); lset(g, src_ptr);
     lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
@@ -254,9 +250,7 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
         close(g, f);
         lget(g, packet);
         lget(g, length);
-        op(g, OP_i32_store);
-        uleb(g, 2);
-        uleb(g, 0);
+        storeI32(g);
         return packet, squid_direct_types::Error.none;
     }
     let has_fast_block = try_response || (reuse_packet != 0xffffffff && !is_bool_arr);
@@ -376,9 +370,7 @@ fn toPacket(g: Generator&, f: Fn&, value: Val, id: u32, try_response: bool = fal
     if has_fast_block { close(g, f); }
     lget(g, packet);
     lget(g, length);
-    op(g, OP_i32_store);
-    uleb(g, 2);
-    uleb(g, 0);
+    storeI32(g);
     return packet, squid_direct_types::Error.none;
 }
 // A closure calling host callback `slot` of table 1.
@@ -3697,7 +3689,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                     lget(g, w(g, pval, 1));
                     callf(g, rt.check);
                     ltee(g, entry_loc);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                    loadI32(g, squid_direct_runtime::entry_capacity);
                     i32Const(g, squid_direct_runtime::mutable_flag);
                     op(g, OP_i32_and);
                     op(g, OP_i32_eqz);
@@ -3710,16 +3702,16 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                     callf(g, rt.check);
                     ltee(g, entry_loc);
                     if pmode == 2 {
-                        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                        loadI32(g, squid_direct_runtime::entry_capacity);
                         i32Const(g, squid_direct_runtime::mutable_flag);
                         op(g, OP_i32_and);
                         op(g, OP_i32_eqz);
                         trap(g, wf);
                         lget(g, entry_loc);
                     }
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+                    loadI32(g, squid_direct_runtime::entry_base);
                     lget(g, entry_loc);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                    loadI32(g, squid_direct_runtime::entry_length);
                 } else if pmode == 4 {
                     for vi in 0..((pval.len as i64) / 4) {
                         let vloc = packF32x4Cached(g, wf, w(g, pval, vi * 4), w(g, pval, vi * 4 + 1), w(g, pval, vi * 4 + 2), w(g, pval, vi * 4 + 3));

@@ -12,8 +12,8 @@ use squid_cli::wasm_abi::GuestError;
 
 use super::helpers::{assert_callback_panic, assert_float_array, call, no_prelude, run, run_with};
 
-const BOTTOM: &str = include_str!("fixtures/bottom_bindings.sq");
-const FALLBACKS: &str = include_str!("fixtures/let_fallbacks.sq");
+const BOTTOM: &str = include_str!("../../../../compiler-goose/tests/fixtures/bottom_bindings.sq");
+const FALLBACKS: &str = include_str!("../../../../compiler-goose/tests/fixtures/fallbacks.sq");
 
 fn observed(
     guest: &mut GuestInstance,

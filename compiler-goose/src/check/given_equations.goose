@@ -74,16 +74,16 @@ fn normalize(self_: Rewrite&,root: u32) -> u32,Error { if self_.equations.len==0
 fn scratchFailed(self_:Rewrite&,error:Error)->bool {if error==squid_error::Error.none {return false;}if self_.failure==squid_error::Error.none {self_.failure=error;}return true;}
 struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var scratch_Words:u32[>..]=[];
-fn push(self_:Words&,value:u32) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,scratch_Words);self_.len=self_.items.len;}
-fn append(self_:Words&,values:const u32[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,scratch_Words);self_.len=self_.items.len;}
+fn push(self_:Words&,value:u32) { squid_support_pooled_buffer::pushChecked(self_, value, scratch_Words); }
+fn append(self_:Words&,values:const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, scratch_Words); }
 fn deinit(self_:Words&) {squid_support_pooled_buffer::deinit(self_,scratch_Words);self_.len=0;self_.failure=squid_error::Error.none;}
 struct Fields {storage:squid_check_types::Field[:]=default<squid_check_types::Field[:]>(),items:squid_check_types::Field[:]=default<squid_check_types::Field[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var scratch_Fields:squid_check_types::Field[>..]=[];
-fn push(self_:Fields&,value:squid_check_types::Field) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,scratch_Fields);self_.len=self_.items.len;}
-fn append(self_:Fields&,values:const squid_check_types::Field[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,scratch_Fields);self_.len=self_.items.len;}
+fn push(self_:Fields&,value:squid_check_types::Field) { squid_support_pooled_buffer::pushChecked(self_, value, scratch_Fields); }
+fn append(self_:Fields&,values:const squid_check_types::Field[:]) { squid_support_pooled_buffer::appendChecked(self_, values, scratch_Fields); }
 fn deinit(self_:Fields&) {squid_support_pooled_buffer::deinit(self_,scratch_Fields);self_.len=0;self_.failure=squid_error::Error.none;}
 struct Equations {storage:Equation[:]=default<Equation[:]>(),items:Equation[:]=default<Equation[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var scratch_Equations:Equation[>..]=[];
-fn push(self_:Equations&,value:Equation) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,scratch_Equations);self_.len=self_.items.len;}
-fn append(self_:Equations&,values:const Equation[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,scratch_Equations);self_.len=self_.items.len;}
+fn push(self_:Equations&,value:Equation) { squid_support_pooled_buffer::pushChecked(self_, value, scratch_Equations); }
+fn append(self_:Equations&,values:const Equation[:]) { squid_support_pooled_buffer::appendChecked(self_, values, scratch_Equations); }
 fn deinit(self_:Equations&) {squid_support_pooled_buffer::deinit(self_,scratch_Equations);self_.len=0;self_.failure=squid_error::Error.none;}

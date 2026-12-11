@@ -1520,6 +1520,12 @@ fn emitMemArg(g: Generator&, align: u32, offset: u32, mem_idx: u32 = 0) {
         uleb(g, offset);
     }
 }
+fn memOp(g: Generator&, opcode: u8, align: u32, offset: u32) {
+    op(g, opcode);
+    emitMemArg(g, align, offset);
+}
+fn loadI32(g: Generator&, offset: u32 = 0) { memOp(g, OP_i32_load, 2, offset); }
+fn storeI32(g: Generator&, offset: u32 = 0) { memOp(g, OP_i32_store, 2, offset); }
 fn memoryCopyMemOp(g: Generator&, dst_mem: u32, src_mem: u32) {
     op(g, OP_prefix_fc);
     uleb(g, 10);
@@ -2791,17 +2797,13 @@ fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars) {
         op(g, OP_i32_const);
         squid_direct_emit::recordParallelTrapPatch(g.s.code.len as u32, ev_idx);
         op(g, 0);
-        op(g, OP_i32_store);
-        uleb(g, 2);
-        uleb(g, 0);
+        storeI32(g);
         return;
     }
     let trap_id = recordTrapEntry(g, kind, g.units[f.unit - 1].unit, sp_start, sp_end, message);
     i32Const(g, squid_direct_runtime::trap_site_offset);
     i32Const(g, trap_id);
-    op(g, OP_i32_store);
-    uleb(g, 2);
-    uleb(g, 0);
+    storeI32(g);
 }
 fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
     if !g.module.has_memory {
@@ -2823,17 +2825,13 @@ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
         op(g, OP_i32_const);
         squid_direct_emit::recordParallelTrapPatch(g.s.code.len as u32, ev_idx);
         op(g, 0);
-        op(g, OP_i32_store);
-        uleb(g, 2);
-        uleb(g, 0);
+        storeI32(g);
         return;
     }
     let trap_id = recordTrapEntry(g, 1, g.units[f.unit - 1].unit, sp_start, sp_end, g.units[f.unit - 1].panicMessage(id));
     i32Const(g, squid_direct_runtime::trap_site_offset);
     i32Const(g, trap_id);
-    op(g, OP_i32_store);
-    uleb(g, 2);
-    uleb(g, 0);
+    storeI32(g);
 }
 fn isUniqueOwnedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = squid_support_intmap::get(g.s.map_pool, f.unique_owned, binding);

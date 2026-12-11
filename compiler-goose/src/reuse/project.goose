@@ -101,7 +101,7 @@ fn deinit(self_: Unit&) {self_.tree.deinit();self_.parser_tree.deinit();squid_re
 struct UnitBuffer {storage:Unit[:]=default<Unit[:]>(),items:Unit[:]=default<Unit[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var project_UnitBuffer_runs:Unit[>..]=[];
 var inactive_UnitBuffer:UnitBuffer=UnitBuffer {..};
-fn ensure(self_:UnitBuffer&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,project_UnitBuffer_runs);return self_.failure;}
+fn ensure(self_:UnitBuffer&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, project_UnitBuffer_runs); }
 fn push(self_:UnitBuffer&,value:Unit)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let length=self_.items.len;self_.failure=squid_support_pooled_buffer::ensure(self_,length+1,project_UnitBuffer_runs);if self_.failure!=squid_error::Error.none {return self_.failure;}let storage=project_UnitBuffer_runs.realloc_slice(self_.storage,self_.storage.len);assert(squid_support::same_slice_identity(storage,self_.storage));storage[length]=canonicalUnit(value);self_.items=storage[..length+1];self_.len=self_.items.len;return self_.failure;}
 fn append(self_:UnitBuffer&,values:const Unit[:])->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let length=self_.items.len;if values.len>0x7fffffffffffffff-length {self_.failure=squid_error::Error.out_of_memory;return self_.failure;}self_.failure=squid_support_pooled_buffer::ensure(self_,length+values.len,project_UnitBuffer_runs);if self_.failure!=squid_error::Error.none {return self_.failure;}let storage=project_UnitBuffer_runs.realloc_slice(self_.storage,self_.storage.len);assert(squid_support::same_slice_identity(storage,self_.storage));for value,index in values {storage[length+index]=canonicalUnit(value);}self_.items=storage[..length+values.len];self_.len=self_.items.len;return self_.failure;}
 fn resize(self_:UnitBuffer&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
@@ -110,7 +110,7 @@ fn deinit(self_:UnitBuffer&) {squid_support_pooled_buffer::deinit(self_,project_
 struct WordBuffer {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var project_WordBuffer_runs:u32[>..]=[];
 var inactive_WordBuffer:WordBuffer=WordBuffer {..};
-fn ensure(self_:WordBuffer&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,project_WordBuffer_runs);return self_.failure;}
+fn ensure(self_:WordBuffer&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, project_WordBuffer_runs); }
 fn push(self_:WordBuffer&,value:u32)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::push(self_,value,project_WordBuffer_runs);self_.len=self_.items.len;return self_.failure;}
 fn append(self_:WordBuffer&,values:const u32[:])->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::append(self_,values,project_WordBuffer_runs);self_.len=self_.items.len;return self_.failure;}
 fn resize(self_:WordBuffer&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
@@ -119,7 +119,7 @@ fn deinit(self_:WordBuffer&) {squid_support_pooled_buffer::deinit(self_,project_
 struct ImportBuffer {storage:Import[:]=default<Import[:]>(),items:Import[:]=default<Import[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var project_ImportBuffer_runs:Import[>..]=[];
 var inactive_ImportBuffer:ImportBuffer=ImportBuffer {..};
-fn ensure(self_:ImportBuffer&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,project_ImportBuffer_runs);return self_.failure;}
+fn ensure(self_:ImportBuffer&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, project_ImportBuffer_runs); }
 fn push(self_:ImportBuffer&,value:Import)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::push(self_,value,project_ImportBuffer_runs);self_.len=self_.items.len;return self_.failure;}
 fn append(self_:ImportBuffer&,values:const Import[:])->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::append(self_,values,project_ImportBuffer_runs);self_.len=self_.items.len;return self_.failure;}
 fn resize(self_:ImportBuffer&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
@@ -128,7 +128,7 @@ fn deinit(self_:ImportBuffer&) {squid_support_pooled_buffer::deinit(self_,projec
 struct DiagnosticBuffer {storage:Diagnostic[:]=default<Diagnostic[:]>(),items:Diagnostic[:]=default<Diagnostic[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var project_DiagnosticBuffer_runs:Diagnostic[>..]=[];
 var inactive_DiagnosticBuffer:DiagnosticBuffer=DiagnosticBuffer {..};
-fn ensure(self_:DiagnosticBuffer&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,project_DiagnosticBuffer_runs);return self_.failure;}
+fn ensure(self_:DiagnosticBuffer&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, project_DiagnosticBuffer_runs); }
 fn push(self_:DiagnosticBuffer&,value:Diagnostic)->Error {let length=self_.items.len;let error=self_.ensure(length+1);if error!=squid_error::Error.none {return error;}self_.storage[length]=ownDiagnostic(value);self_.items=self_.storage[..length+1];self_.len=self_.items.len;return squid_error::Error.none;}
 // Admit storage before snapshotting a lexer scratch slice into an owned record.
 fn pushLexical(self_:DiagnosticBuffer&,unit:UnitId,span:Span,lex_code:squid_parse_lexer::Code,publication:squid_parse_syntax_diagnostics::Publication,lexical:const squid_parse_lexer::Diagnostic[:])->Error {

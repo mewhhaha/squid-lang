@@ -198,108 +198,108 @@ type TreeError = squid_error::Error;
 struct NodeBuffer { storage: Node[:]=default<Node[:]>(), items: Node[:]=default<Node[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_NodeBuffer_runs: Node[>..]=[];
 var inactive_NodeBuffer: NodeBuffer=NodeBuffer {..};
-fn ensure(self_: NodeBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_NodeBuffer_runs); return self_.failure; }
-fn ensureExact(self_: NodeBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_NodeBuffer_runs); return self_.failure; }
-fn push(self_: NodeBuffer&, value: Node) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_NodeBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: NodeBuffer&, values: const Node[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_NodeBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: NodeBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_NodeBuffer_runs); }
+fn ensureExact(self_: NodeBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_NodeBuffer_runs); }
+fn push(self_: NodeBuffer&, value: Node) { squid_support_pooled_buffer::pushChecked(self_, value, tree_NodeBuffer_runs); }
+fn append(self_: NodeBuffer&, values: const Node[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_NodeBuffer_runs); }
 fn resize(self_: NodeBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: NodeBuffer&, length: i64, value: Node) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: NodeBuffer&, length: i64, value: Node) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: NodeBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: NodeBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_NodeBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct SpanBuffer { storage: Span[:]=default<Span[:]>(), items: Span[:]=default<Span[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_SpanBuffer_runs: Span[>..]=[];
 var inactive_SpanBuffer: SpanBuffer=SpanBuffer {..};
-fn ensure(self_: SpanBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_SpanBuffer_runs); return self_.failure; }
-fn ensureExact(self_: SpanBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_SpanBuffer_runs); return self_.failure; }
-fn push(self_: SpanBuffer&, value: Span) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_SpanBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: SpanBuffer&, values: const Span[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_SpanBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: SpanBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_SpanBuffer_runs); }
+fn ensureExact(self_: SpanBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_SpanBuffer_runs); }
+fn push(self_: SpanBuffer&, value: Span) { squid_support_pooled_buffer::pushChecked(self_, value, tree_SpanBuffer_runs); }
+fn append(self_: SpanBuffer&, values: const Span[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_SpanBuffer_runs); }
 fn resize(self_: SpanBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: SpanBuffer&, length: i64, value: Span) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: SpanBuffer&, length: i64, value: Span) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: SpanBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: SpanBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_SpanBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct WordBuffer { storage: u32[:]=default<u32[:]>(), items: u32[:]=default<u32[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_WordBuffer_runs: u32[>..]=[];
 var inactive_WordBuffer: WordBuffer=WordBuffer {..};
-fn ensure(self_: WordBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_WordBuffer_runs); return self_.failure; }
-fn ensureExact(self_: WordBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_WordBuffer_runs); return self_.failure; }
-fn push(self_: WordBuffer&, value: u32) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_WordBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: WordBuffer&, values: const u32[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_WordBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: WordBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_WordBuffer_runs); }
+fn ensureExact(self_: WordBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_WordBuffer_runs); }
+fn push(self_: WordBuffer&, value: u32) { squid_support_pooled_buffer::pushChecked(self_, value, tree_WordBuffer_runs); }
+fn append(self_: WordBuffer&, values: const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_WordBuffer_runs); }
 fn resize(self_: WordBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: WordBuffer&, length: i64, value: u32) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: WordBuffer&, length: i64, value: u32) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: WordBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: WordBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_WordBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct NameBuffer { storage: RuntimeName[:]=default<RuntimeName[:]>(), items: RuntimeName[:]=default<RuntimeName[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_NameBuffer_runs: RuntimeName[>..]=[];
 var inactive_NameBuffer: NameBuffer=NameBuffer {..};
-fn ensure(self_: NameBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_NameBuffer_runs); return self_.failure; }
-fn ensureExact(self_: NameBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_NameBuffer_runs); return self_.failure; }
-fn push(self_: NameBuffer&, value: RuntimeName) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_NameBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: NameBuffer&, values: const RuntimeName[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_NameBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: NameBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_NameBuffer_runs); }
+fn ensureExact(self_: NameBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_NameBuffer_runs); }
+fn push(self_: NameBuffer&, value: RuntimeName) { squid_support_pooled_buffer::pushChecked(self_, value, tree_NameBuffer_runs); }
+fn append(self_: NameBuffer&, values: const RuntimeName[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_NameBuffer_runs); }
 fn resize(self_: NameBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: NameBuffer&, length: i64, value: RuntimeName) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: NameBuffer&, length: i64, value: RuntimeName) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: NameBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: NameBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_NameBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct TraitsBuffer { storage: DeclarationTraits[:]=default<DeclarationTraits[:]>(), items: DeclarationTraits[:]=default<DeclarationTraits[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_TraitsBuffer_runs: DeclarationTraits[>..]=[];
 var inactive_TraitsBuffer: TraitsBuffer=TraitsBuffer {..};
-fn ensure(self_: TraitsBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_TraitsBuffer_runs); return self_.failure; }
-fn ensureExact(self_: TraitsBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_TraitsBuffer_runs); return self_.failure; }
-fn push(self_: TraitsBuffer&, value: DeclarationTraits) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_TraitsBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: TraitsBuffer&, values: const DeclarationTraits[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_TraitsBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: TraitsBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_TraitsBuffer_runs); }
+fn ensureExact(self_: TraitsBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_TraitsBuffer_runs); }
+fn push(self_: TraitsBuffer&, value: DeclarationTraits) { squid_support_pooled_buffer::pushChecked(self_, value, tree_TraitsBuffer_runs); }
+fn append(self_: TraitsBuffer&, values: const DeclarationTraits[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_TraitsBuffer_runs); }
 fn resize(self_: TraitsBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: TraitsBuffer&, length: i64, value: DeclarationTraits) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: TraitsBuffer&, length: i64, value: DeclarationTraits) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: TraitsBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: TraitsBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_TraitsBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct TestBuffer { storage: TestMeta[:]=default<TestMeta[:]>(), items: TestMeta[:]=default<TestMeta[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_TestBuffer_runs: TestMeta[>..]=[];
 var inactive_TestBuffer: TestBuffer=TestBuffer {..};
-fn ensure(self_: TestBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_TestBuffer_runs); return self_.failure; }
-fn ensureExact(self_: TestBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_TestBuffer_runs); return self_.failure; }
+fn ensure(self_: TestBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_TestBuffer_runs); }
+fn ensureExact(self_: TestBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_TestBuffer_runs); }
 fn clear(self_: TestBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
-fn push(self_: TestBuffer&, value: TestMeta) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_TestBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: TestBuffer&, values: const TestMeta[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_TestBuffer_runs); self_.len=self_.items.len; }
+fn push(self_: TestBuffer&, value: TestMeta) { squid_support_pooled_buffer::pushChecked(self_, value, tree_TestBuffer_runs); }
+fn append(self_: TestBuffer&, values: const TestMeta[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_TestBuffer_runs); }
 fn deinit(self_: TestBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_TestBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct DeclarationBuffer { storage: DeclarationNodes[:]=default<DeclarationNodes[:]>(), items: DeclarationNodes[:]=default<DeclarationNodes[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_DeclarationBuffer_runs: DeclarationNodes[>..]=[];
 var inactive_DeclarationBuffer: DeclarationBuffer=DeclarationBuffer {..};
-fn ensure(self_: DeclarationBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_DeclarationBuffer_runs); return self_.failure; }
-fn ensureExact(self_: DeclarationBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_DeclarationBuffer_runs); return self_.failure; }
-fn push(self_: DeclarationBuffer&, value: DeclarationNodes) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_DeclarationBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: DeclarationBuffer&, values: const DeclarationNodes[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_DeclarationBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: DeclarationBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_DeclarationBuffer_runs); }
+fn ensureExact(self_: DeclarationBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_DeclarationBuffer_runs); }
+fn push(self_: DeclarationBuffer&, value: DeclarationNodes) { squid_support_pooled_buffer::pushChecked(self_, value, tree_DeclarationBuffer_runs); }
+fn append(self_: DeclarationBuffer&, values: const DeclarationNodes[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_DeclarationBuffer_runs); }
 fn resize(self_: DeclarationBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: DeclarationBuffer&, length: i64, value: DeclarationNodes) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: DeclarationBuffer&, length: i64, value: DeclarationNodes) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: DeclarationBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: DeclarationBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_DeclarationBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct DiagnosticBuffer { storage: Diagnostic[:]=default<Diagnostic[:]>(), items: Diagnostic[:]=default<Diagnostic[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_DiagnosticBuffer_runs: Diagnostic[>..]=[];
 var inactive_DiagnosticBuffer: DiagnosticBuffer=DiagnosticBuffer {..};
-fn ensure(self_: DiagnosticBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_DiagnosticBuffer_runs); return self_.failure; }
-fn push(self_: DiagnosticBuffer&, value: Diagnostic) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_DiagnosticBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: DiagnosticBuffer&, values: const Diagnostic[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_DiagnosticBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: DiagnosticBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_DiagnosticBuffer_runs); }
+fn push(self_: DiagnosticBuffer&, value: Diagnostic) { squid_support_pooled_buffer::pushChecked(self_, value, tree_DiagnosticBuffer_runs); }
+fn append(self_: DiagnosticBuffer&, values: const Diagnostic[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_DiagnosticBuffer_runs); }
 fn resize(self_: DiagnosticBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: DiagnosticBuffer&, length: i64, value: Diagnostic) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: DiagnosticBuffer&, length: i64, value: Diagnostic) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: DiagnosticBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: DiagnosticBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_DiagnosticBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct OperatorBuffer { storage: OperatorOrigin[:]=default<OperatorOrigin[:]>(), items: OperatorOrigin[:]=default<OperatorOrigin[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_OperatorBuffer_runs: OperatorOrigin[>..]=[];
 var inactive_OperatorBuffer: OperatorBuffer=OperatorBuffer {..};
-fn ensure(self_: OperatorBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_OperatorBuffer_runs); return self_.failure; }
-fn ensureExact(self_: OperatorBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_OperatorBuffer_runs); return self_.failure; }
-fn push(self_: OperatorBuffer&, value: OperatorOrigin) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_OperatorBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: OperatorBuffer&, values: const OperatorOrigin[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_OperatorBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: OperatorBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_OperatorBuffer_runs); }
+fn ensureExact(self_: OperatorBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_OperatorBuffer_runs); }
+fn push(self_: OperatorBuffer&, value: OperatorOrigin) { squid_support_pooled_buffer::pushChecked(self_, value, tree_OperatorBuffer_runs); }
+fn append(self_: OperatorBuffer&, values: const OperatorOrigin[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_OperatorBuffer_runs); }
 fn resize(self_: OperatorBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: OperatorBuffer&, length: i64, value: OperatorOrigin) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: OperatorBuffer&, length: i64, value: OperatorOrigin) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: OperatorBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: OperatorBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_OperatorBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct ConversionBuffer { storage: TypeConversionOrigin[:]=default<TypeConversionOrigin[:]>(), items: TypeConversionOrigin[:]=default<TypeConversionOrigin[:]>(), len: i64=0, failure: TreeError=squid_error::Error.none }
 reusable[] var tree_ConversionBuffer_runs: TypeConversionOrigin[>..]=[];
 var inactive_ConversionBuffer: ConversionBuffer=ConversionBuffer {..};
-fn ensure(self_: ConversionBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensure(self_,minimum,tree_ConversionBuffer_runs); return self_.failure; }
-fn ensureExact(self_: ConversionBuffer&, minimum: i64) -> TreeError { if self_.failure!=squid_error::Error.none { return self_.failure; } self_.failure=squid_support_pooled_buffer::ensureExact(self_,minimum,tree_ConversionBuffer_runs); return self_.failure; }
-fn push(self_: ConversionBuffer&, value: TypeConversionOrigin) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,tree_ConversionBuffer_runs); self_.len=self_.items.len; }
-fn append(self_: ConversionBuffer&, values: const TypeConversionOrigin[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,tree_ConversionBuffer_runs); self_.len=self_.items.len; }
+fn ensure(self_: ConversionBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureChecked(self_, minimum, tree_ConversionBuffer_runs); }
+fn ensureExact(self_: ConversionBuffer&, minimum: i64) -> TreeError { return squid_support_pooled_buffer::ensureExactChecked(self_, minimum, tree_ConversionBuffer_runs); }
+fn push(self_: ConversionBuffer&, value: TypeConversionOrigin) { squid_support_pooled_buffer::pushChecked(self_, value, tree_ConversionBuffer_runs); }
+fn append(self_: ConversionBuffer&, values: const TypeConversionOrigin[:]) { squid_support_pooled_buffer::appendChecked(self_, values, tree_ConversionBuffer_runs); }
 fn resize(self_: ConversionBuffer&, length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: ConversionBuffer&, length: i64, value: TypeConversionOrigin) { if length<=self_.len { self_.resize(length); return; } if self_.ensure(length)!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: ConversionBuffer&, length: i64, value: TypeConversionOrigin) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: ConversionBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: ConversionBuffer&) { squid_support_pooled_buffer::deinit(self_,tree_ConversionBuffer_runs); self_.len=0; self_.failure=squid_error::Error.none; }
 struct TreeState {

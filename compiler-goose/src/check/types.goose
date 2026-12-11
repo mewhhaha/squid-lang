@@ -3051,11 +3051,11 @@ var next_owner_generation:u64=1;
 
 struct Table_nodes {storage:Node[:]=default<Node[:]>(),items:Node[:]=default<Node[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_nodes:Node[>..];
-fn ensure(self_:Table_nodes&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_nodes);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_nodes&,value:Node) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_nodes);self_.len=self_.items.len;}
-fn append(self_:Table_nodes&,values:const Node[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_nodes);self_.len=self_.items.len;}
+fn ensure(self_:Table_nodes&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_nodes); }
+fn push(self_:Table_nodes&,value:Node) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_nodes); }
+fn append(self_:Table_nodes&,values:const Node[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_nodes); }
 fn resize(self_:Table_nodes&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_nodes&,length:i64,value:Node) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_nodes&,length:i64,value:Node) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_nodes&)->Node {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_nodes&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3065,11 +3065,11 @@ fn restore(self_:Table_nodes&,values:const Node[:])->Error {self_.clear();self_.
 
 struct Table_extra {storage:Id[:]=default<Id[:]>(),items:Id[:]=default<Id[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_extra:Id[>..];
-fn ensure(self_:Table_extra&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_extra);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_extra&,value:Id) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_extra);self_.len=self_.items.len;}
-fn append(self_:Table_extra&,values:const Id[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_extra);self_.len=self_.items.len;}
+fn ensure(self_:Table_extra&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_extra); }
+fn push(self_:Table_extra&,value:Id) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_extra); }
+fn append(self_:Table_extra&,values:const Id[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_extra); }
 fn resize(self_:Table_extra&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_extra&,length:i64,value:Id) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_extra&,length:i64,value:Id) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_extra&)->Id {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_extra&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_extra&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3079,11 +3079,11 @@ fn restore(self_:Table_extra&,values:const Id[:])->Error {self_.clear();self_.ap
 
 struct Table_variables {storage:Variable[:]=default<Variable[:]>(),items:Variable[:]=default<Variable[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_variables:Variable[>..];
-fn ensure(self_:Table_variables&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_variables);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_variables&,value:Variable) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_variables);self_.len=self_.items.len;}
-fn append(self_:Table_variables&,values:const Variable[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_variables);self_.len=self_.items.len;}
+fn ensure(self_:Table_variables&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_variables); }
+fn push(self_:Table_variables&,value:Variable) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_variables); }
+fn append(self_:Table_variables&,values:const Variable[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_variables); }
 fn resize(self_:Table_variables&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_variables&,length:i64,value:Variable) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_variables&,length:i64,value:Variable) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_variables&)->Variable {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_variables&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_variables&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3093,11 +3093,11 @@ fn restore(self_:Table_variables&,values:const Variable[:])->Error {self_.clear(
 
 struct Table_versions {storage:Version[:]=default<Version[:]>(),items:Version[:]=default<Version[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_versions:Version[>..];
-fn ensure(self_:Table_versions&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_versions);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_versions&,value:Version) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_versions);self_.len=self_.items.len;}
-fn append(self_:Table_versions&,values:const Version[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_versions);self_.len=self_.items.len;}
+fn ensure(self_:Table_versions&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_versions); }
+fn push(self_:Table_versions&,value:Version) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_versions); }
+fn append(self_:Table_versions&,values:const Version[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_versions); }
 fn resize(self_:Table_versions&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_versions&,length:i64,value:Version) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_versions&,length:i64,value:Version) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_versions&)->Version {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_versions&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_versions&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3107,11 +3107,11 @@ fn restore(self_:Table_versions&,values:const Version[:])->Error {self_.clear();
 
 struct Table_operations {storage:Operation[:]=default<Operation[:]>(),items:Operation[:]=default<Operation[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_operations:Operation[>..];
-fn ensure(self_:Table_operations&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_operations);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_operations&,value:Operation) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_operations);self_.len=self_.items.len;}
-fn append(self_:Table_operations&,values:const Operation[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_operations);self_.len=self_.items.len;}
+fn ensure(self_:Table_operations&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_operations); }
+fn push(self_:Table_operations&,value:Operation) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_operations); }
+fn append(self_:Table_operations&,values:const Operation[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_operations); }
 fn resize(self_:Table_operations&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_operations&,length:i64,value:Operation) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_operations&,length:i64,value:Operation) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_operations&)->Operation {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_operations&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_operations&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3121,11 +3121,11 @@ fn restore(self_:Table_operations&,values:const Operation[:])->Error {self_.clea
 
 struct Table_operation_links {storage:OperationLink[:]=default<OperationLink[:]>(),items:OperationLink[:]=default<OperationLink[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_operation_links:OperationLink[>..];
-fn ensure(self_:Table_operation_links&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_operation_links);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_operation_links&,value:OperationLink) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_operation_links);self_.len=self_.items.len;}
-fn append(self_:Table_operation_links&,values:const OperationLink[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_operation_links);self_.len=self_.items.len;}
+fn ensure(self_:Table_operation_links&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_operation_links); }
+fn push(self_:Table_operation_links&,value:OperationLink) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_operation_links); }
+fn append(self_:Table_operation_links&,values:const OperationLink[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_operation_links); }
 fn resize(self_:Table_operation_links&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_operation_links&,length:i64,value:OperationLink) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_operation_links&,length:i64,value:OperationLink) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_operation_links&)->OperationLink {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_operation_links&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_operation_links&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3135,11 +3135,11 @@ fn restore(self_:Table_operation_links&,values:const OperationLink[:])->Error {s
 
 struct Table_occurs_seen {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_occurs_seen:u32[>..];
-fn ensure(self_:Table_occurs_seen&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_occurs_seen);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_occurs_seen&,value:u32) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_occurs_seen);self_.len=self_.items.len;}
-fn append(self_:Table_occurs_seen&,values:const u32[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_occurs_seen);self_.len=self_.items.len;}
+fn ensure(self_:Table_occurs_seen&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_occurs_seen); }
+fn push(self_:Table_occurs_seen&,value:u32) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_occurs_seen); }
+fn append(self_:Table_occurs_seen&,values:const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_occurs_seen); }
 fn resize(self_:Table_occurs_seen&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_occurs_seen&,length:i64,value:u32) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_occurs_seen&,length:i64,value:u32) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_occurs_seen&)->u32 {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_occurs_seen&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_occurs_seen&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3149,11 +3149,11 @@ fn restore(self_:Table_occurs_seen&,values:const u32[:])->Error {self_.clear();s
 
 struct Table_closed_row_index {storage:RowCertificate[:]=default<RowCertificate[:]>(),items:RowCertificate[:]=default<RowCertificate[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_closed_row_index:RowCertificate[>..];
-fn ensure(self_:Table_closed_row_index&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_closed_row_index);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_closed_row_index&,value:RowCertificate) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_closed_row_index);self_.len=self_.items.len;}
-fn append(self_:Table_closed_row_index&,values:const RowCertificate[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_closed_row_index);self_.len=self_.items.len;}
+fn ensure(self_:Table_closed_row_index&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_closed_row_index); }
+fn push(self_:Table_closed_row_index&,value:RowCertificate) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_closed_row_index); }
+fn append(self_:Table_closed_row_index&,values:const RowCertificate[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_closed_row_index); }
 fn resize(self_:Table_closed_row_index&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_closed_row_index&,length:i64,value:RowCertificate) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_closed_row_index&,length:i64,value:RowCertificate) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_closed_row_index&)->RowCertificate {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_closed_row_index&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_closed_row_index&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -3163,11 +3163,11 @@ fn restore(self_:Table_closed_row_index&,values:const RowCertificate[:])->Error 
 
 struct Table_closed_operation_index {storage:RowCertificate[:]=default<RowCertificate[:]>(),items:RowCertificate[:]=default<RowCertificate[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Table_closed_operation_index:RowCertificate[>..];
-fn ensure(self_:Table_closed_operation_index&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Table_closed_operation_index);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Table_closed_operation_index&,value:RowCertificate) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Table_closed_operation_index);self_.len=self_.items.len;}
-fn append(self_:Table_closed_operation_index&,values:const RowCertificate[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Table_closed_operation_index);self_.len=self_.items.len;}
+fn ensure(self_:Table_closed_operation_index&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Table_closed_operation_index); }
+fn push(self_:Table_closed_operation_index&,value:RowCertificate) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Table_closed_operation_index); }
+fn append(self_:Table_closed_operation_index&,values:const RowCertificate[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Table_closed_operation_index); }
 fn resize(self_:Table_closed_operation_index&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Table_closed_operation_index&,length:i64,value:RowCertificate) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Table_closed_operation_index&,length:i64,value:RowCertificate) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Table_closed_operation_index&)->RowCertificate {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Table_closed_operation_index&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_closed_operation_index&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}

@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: squid-lang/compiler-goose/build/goosew
-          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.4-8
+          key: goosew-${{ runner.os }}-${{ runner.arch }}-v2026.5-4
       - name: Cache Rust dependencies
         uses: actions/cache@v4
         with:
