@@ -59,6 +59,8 @@ pub struct BuildOptions {
     /// None disables the prelude. Defaults to the repo's std/prelude.sq.
     pub prelude: Option<PathBuf>,
     pub dependencies: Option<PathBuf>,
+    /// Private cache root for project builds. None forces a cold first build.
+    pub cache_dir: Option<PathBuf>,
     pub aliases: BTreeMap<String, PathBuf>,
     pub runtime_index_checks: bool,
     pub require_index_proofs: bool,
@@ -98,6 +100,10 @@ impl Default for BuildOptions {
             prelude: Some(std.join("prelude.sq")),
             std_root: Some(std),
             dependencies: None,
+            cache_dir: std::env::var_os("SQUID_CACHE_DIR")
+                .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+                .map(PathBuf::from)
+                .or_else(|| std::env::home_dir().map(|home| home.join(".cache"))),
             aliases: BTreeMap::new(),
             runtime_index_checks: false,
             require_index_proofs: false,
@@ -547,11 +553,16 @@ struct Process {
 }
 
 impl Process {
-    fn spawn(bin: &Path, args: &[String]) -> Result<Self, String> {
-        let mut child = Command::new(bin)
+    fn spawn(bin: &Path, args: &[String], cache: Option<&Path>) -> Result<Self, String> {
+        // As in Pen, expose only the cache root to the compiler process.
+        let mut command = Command::new(bin);
+        command.env_clear();
+        if let Some(root) = cache.filter(|path| path.is_absolute()) {
+            command.env("SQUID_CACHE_DIR", root);
+        }
+        let mut child = command
             .arg("serve-project")
             .args(args)
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -771,7 +782,11 @@ impl ProjectClient {
             args.push("--runtime-index-checks".into());
         }
         args.extend(self.options.extra_args.iter().cloned());
-        self.process = Some(Process::spawn(&self.compiler, &args)?);
+        self.process = Some(Process::spawn(
+            &self.compiler,
+            &args,
+            self.options.cache_dir.as_deref(),
+        )?);
         self.last_stderr.clear();
         let frame = self.receive_frame()?;
         let hello = &frame.metadata;

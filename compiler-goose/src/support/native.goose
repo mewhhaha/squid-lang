@@ -42,6 +42,7 @@ fn debug_write(bytes: const u8[:]) {
 extern fn argument_count()->i64="squid_argument_count";
 extern fn argument_size(index:i64)->i64="squid_argument_size";
 extern fn argument_copy(index:i64,out:u8&,capacity:u64)->i64="squid_argument_copy";
+extern fn project_cache_dir(out:u8&, capacity:u64, create:bool)->i64="squid_project_cache_dir";
 extern fn environment_size(name:const u8&)->i64="squid_environment_size";
 extern fn truncate(fd:i32,length:u64)->i32="squid_truncate";
 extern fn available_workers()->u8="squid_available_workers";

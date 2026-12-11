@@ -55,8 +55,10 @@ error name.
   progress records. When the process stops on an error, its last line is
   `squidc: <ErrorName>`. The reference client keeps the last 64 KiB of it to put
   in its error messages.
-- **Environment.** The server reads no environment variables. The reference
-  client starts the child with a cleared environment.
+- **Environment.** The reference client clears the environment and passes
+  only an absolute `SQUID_CACHE_DIR` when configured. The Rust client and
+  Gdev build runner default to `XDG_CACHE_HOME` or `~/.cache`. Set
+  `SQUID_CACHE_DIR` to an empty string to disable disk reuse.
 - **Compiler executable.** The Rust client can open a specific executable with
   `ProjectClient::open_with_compiler`. The hello's `compilerIdentity` identifies
   the binary's compiler configuration.
@@ -209,8 +211,25 @@ bundle cannot be used for a build, or loading, checking or lowering with it
 rejects, the build loads and checks every module from source, and that result is
 the reply.
 
-A session opened without a bundle retains the checked interfaces, inference
-budget used per module, and Core from its latest successful build. This also
+On Unix a session without a bundle can reuse a previous process's Wasm
+before it has retained Core. The compiler stores up to 16 builds of at least
+256 KiB of source under `$SQUID_CACHE_DIR/squid-project`. Each slot holds
+at most 32 MiB of Wasm and a 2 MiB manifest. Use a trusted local cache root.
+A private directory, atomic replacement and checksums protect against partial
+writes and accidental damage. Cache errors are misses.
+
+A hit requires the same compiler identity, entry, import settings and worker
+policy. The server prepares native assets again, rechecks canonical paths
+and hashes every source file, including generated modules. It recreates the
+reply with the current request ID, revision and assets. Source or asset
+overlays, staged native inputs, test builds and tracing bypass this cache.
+No intermediate compiler state is restored on a hit. The first changed
+revision must compile from source. For retained-edit measurements, leave
+`SQUID_CACHE_DIR` unset in the compiler process or set the Rust client's
+`BuildOptions.cache_dir` to `None`.
+
+After compiling from source, a session without a bundle retains the checked
+interfaces, inference budget used per module and Core. This also
 applies when the first build used multiple workers. Each build resolves and
 reads the current inputs again. It can reuse checked
 modules and Core when the module graph and symbol slots still match. A changed
@@ -329,7 +348,7 @@ Successful builds report the following work in `stats`.
   and `imported_schemes` for the modules this build checked and lowered, and
   `normalization`, an object of checker normalization counters;
 - integers: `sourceBytes`, `freshModules` (modules this build checked),
-  `cachedModules` (modules reused from the session or its dependency bundle)
+  `cachedModules` (modules reused from the session, a bundle or disk)
   and `emittedFunctions`;
 - `sourceLoad.sourceReads` counts distinct source acquisitions in the revision,
   including overlays. `sourceLoad.reusedSyntaxModules` counts unchanged parsed
@@ -337,6 +356,11 @@ Successful builds report the following work in `stats`.
   omit `sourceLoad`.
 - `phaseProfile`: an object, empty unless the session opened with
   `profileBackend`.
+
+A build served from disk reports `artifactHit: true`, zero fresh modules
+and zero frontend work. Its profiled load time includes input verification
+and reading the Wasm. Use client wall time to include cache publication
+on misses and delivery of the full reply.
 
 A build served from the session's committed Wasm image also reports
 `relocatedOperands`. It counts scalar instruction operands rewritten in that

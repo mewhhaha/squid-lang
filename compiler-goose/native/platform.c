@@ -97,6 +97,28 @@ int64_t squid_environment_size(const uint8_t *name) {
     return (int64_t)strlen(value);
 }
 
+/* Keep disposable compiler artifacts outside the source tree. Return zero
+ * on unsupported hosts or when a private cache directory is unavailable. */
+int64_t squid_project_cache_dir(uint8_t *out, uint64_t capacity, _Bool create) {
+#if defined(_WIN32)
+    return 0;
+#else
+    const char *root = getenv("SQUID_CACHE_DIR");
+    if (!root || root[0] != '/') return 0;
+    char *dir = (char *)out;
+    int n = snprintf(dir, capacity, "%s", root);
+    if (n <= 0 || (uint64_t)n >= capacity) return 0;
+    if (create && mkdir(dir, 0700) && errno != EEXIST) return 0;
+    int m = snprintf(dir + n, capacity - n, "/squid-project");
+    if (m <= 0 || (uint64_t)m >= capacity - n) return 0;
+    if (create && mkdir(dir, 0700) && errno != EEXIST) return 0;
+    struct stat status;
+    if (lstat(dir, &status) || !S_ISDIR(status.st_mode) ||
+        status.st_uid != geteuid() || (status.st_mode & 077)) return 0;
+    return n + m;
+#endif
+}
+
 #if defined(_WIN32)
 int64_t squid_read(int32_t fd, uint8_t *out, uint64_t count) {
     if (count > (uint64_t)INT_MAX) count = (uint64_t)INT_MAX;

@@ -11,6 +11,17 @@
   --expected-wasm-sha256 HASH`, using the reviewed artifact's SHA-256, and
   inspect the frame PNG.
 
+## Project compilation (11 December 2026)
+
+- Use `python3 scripts/integration/build_gdev.py --frontend-workers 8 --no-cache`
+  for a full build. The runner and Pen can now reuse verified Wasm across
+  processes. Check `stats.artifactHit` before comparing timings. A disk hit
+  restores no Core, so the first edit still needs a full compile.
+- [Gdev measurements and identities](tasks/FAST_COMPILE.md#gdev-project-builds-11-december-2026)
+  record 33 ms median for unchanged restarts and 1,012 ms for full builds.
+  Both observed Wasm variants rendered the golden PNG. Full builds can
+  still vary in bytes, as they did before disk reuse.
+
 ## Current frontier (6 December 2026)
 
 - **Deferred Independent `use` Batches (`<~` — `parse/{token,lexer,ast,parser,syntax_diagnostics,source_operators}.goose`, `check/{check,core,core_builder,uniqueness,frozen_core_*,wire_schema}.goose`, `direct/{direct,emit,function,function_batch,function_calls,function_control,function_effects,function_staging,lambda_sets}.goose`, `std/sys_wire.sq`, `tools/squid-cli/src/{sys_host,diag,fmt,lint,lsp,lsp_features,spec_docs}.rs`, `tests/lang/batch_d/lazy_use_batch_execution.sq`, `tests/lang/batch_d/rejected/lazy_use_*.sq`, `tools/squid-cli/tests/lazy_use_batch.rs`, and updated guides/spec/idioms/cheatsheet/skills):**

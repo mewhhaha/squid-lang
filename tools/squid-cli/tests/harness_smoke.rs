@@ -457,3 +457,57 @@ io bad (_: Unit): U32 => return false
     assert_eq!(results.code, Some(1));
     assert!(results.stderr.contains("bad_flag.sq: line 1"));
 }
+
+#[test]
+#[cfg(unix)]
+fn fresh_process_validates_project_artifact_before_reuse() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let project = TempProject::new().unwrap();
+    // Cross the threshold for caching large projects without expensive code.
+    let entry = project
+        .write("main.sq", format!("{ENTRY}{}", " ".repeat(262144)))
+        .unwrap();
+    let helper = project.write("a.sq", SAVED).unwrap();
+    let other = project.write("b.sq", EDITED).unwrap();
+    let link = project.path().join("helper.sq");
+    symlink(&helper, &link).unwrap();
+    let cache = project.path().join("cache");
+    let options = BuildOptions {
+        cache_dir: Some(cache.clone()),
+        ..BuildOptions::default()
+    };
+    let open = |options| ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
+    let build = || open(options.clone()).build().unwrap();
+    let first = build();
+    let mut warm = open(options.clone());
+    let hit = warm.build().unwrap();
+    assert_eq!(hit.metrics.cache_misses, Some(0));
+    assert_eq!(hit.wasm(), first.wasm());
+    assert_eq!(read_result(hit.wasm()), AbiValue::U32(12));
+
+    warm.update("main.sq", "io result (_: Unit): U32 => return 17\n");
+    assert_eq!(read_result(warm.build().unwrap().wasm()), AbiValue::U32(17));
+    assert_eq!(warm.revision(), 2);
+
+    let mut changed = options.clone();
+    changed.runtime_index_checks = true;
+    assert!(open(changed).build().unwrap().metrics.cache_misses.unwrap() > 0);
+    fs::remove_file(&link).unwrap();
+    assert!(!build().ok);
+    symlink(&other, &link).unwrap();
+    assert_eq!(read_result(build().wasm()), AbiValue::U32(23));
+    assert_eq!(build().metrics.cache_misses, Some(0));
+    fs::write(&other, SAVED).unwrap();
+    assert_eq!(read_result(build().wasm()), AbiValue::U32(12));
+
+    for file in fs::read_dir(cache.join("squid-project")).unwrap() {
+        let path = file.unwrap().path();
+        let mut data = fs::read(&path).unwrap();
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(path, data).unwrap();
+    }
+    let recovered = build();
+    assert!(recovered.metrics.cache_misses.unwrap() > 0);
+    assert_eq!(read_result(recovered.wasm()), AbiValue::U32(12));
+}

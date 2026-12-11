@@ -76,6 +76,25 @@ The adapter generators also read two hand-maintained models.
   of each variant (bare value vs object). An enum that is not listed writes
   objects.
 
+## Timing project builds
+
+Run these from the repository root with the release compiler. Each command
+starts a new process and measures session open through receipt of the full
+Wasm. The first run measures compilation without disk reuse. The next two
+use the same empty-then-populated directory.
+
+```sh
+cache=$(mktemp -d)
+python3 scripts/integration/build_gdev.py --frontend-workers 8 --no-cache
+SQUID_CACHE_DIR="$cache" python3 scripts/integration/build_gdev.py --frontend-workers 8
+SQUID_CACHE_DIR="$cache" python3 scripts/integration/build_gdev.py --frontend-workers 8
+```
+
+Compare `totalCompileMs`. Check `stats.freshModules` and `stats.artifactHit`
+before comparing runs. The last two Wasm files should match byte for byte.
+Use `--profile` for phase counters. The [project protocol](../docs/compiler/PROJECT_PROTOCOL.md)
+describes invalidation and the first edit after a hit.
+
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling

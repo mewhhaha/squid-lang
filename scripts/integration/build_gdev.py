@@ -25,6 +25,7 @@ def main(argv=None):
     parser.add_argument("--gdev-root", default="../gdev")
     parser.add_argument("--std-root", default="std")
     parser.add_argument("--timeout-ms", type=bounded_int("--timeout-ms", 100, 3_600_000), default=5000)
+    parser.add_argument("--no-cache", action="store_true", help="force a full compilation")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--frontend-workers", type=bounded_int("--frontend-workers", 1, 16))
@@ -46,11 +47,15 @@ def main(argv=None):
     evidence = Path(tempfile.mkdtemp(dir=parent, prefix="main-"))
     started = time.perf_counter()
     profile_backend = args.profile or args.trace
+    cache = os.getenv("SQUID_CACHE_DIR")
+    if cache is None:
+        cache = os.getenv("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    cache_dir = None if args.no_cache or not os.path.isabs(cache) else cache
     compiler = build_start = build_ms = session_open_ms = None
     try:
         compiler = ProjectClient(**project, startup_timeout_ms=min(args.timeout_ms, 5000),
                                  profile_backend=profile_backend, profile_trace=args.trace,
-                                 frontend_workers=args.frontend_workers)
+                                 frontend_workers=args.frontend_workers, cache_dir=cache_dir)
         with compiler:
             build_start = time.perf_counter()
             session_open_ms = (build_start - started) * 1000

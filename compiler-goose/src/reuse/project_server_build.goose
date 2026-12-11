@@ -11,9 +11,10 @@ struct AssetRange {id:u32,path:const u8[:],mediaType:const u8[:],sha256:const u8
 struct AssetDependency {path:const u8[:],sha256:Text}
 struct DefinitionRead {filename:const u8[:],start:u32,end:u32}
 struct SourceLoad {sourceReads:i64=0,reusedSyntaxModules:i64=0}
-struct BuildStats {sourceLoad:SourceLoad=SourceLoad{},relocatedOperands:i64=-1,reusedStagedWasm:bool=false,stagedDefinitions:const DefinitionRead[:]=default<const DefinitionRead[:]>(),frontend:squid_reuse_dependency_consumer::Stats,sourceBytes:i64,freshModules:i64,cachedModules:i64,emittedFunctions:i64,sparksVectorized:i64=0,sparksScalarFallback:i64=0,phaseProfile:squid_phase_profile::Record}
+struct BuildStats {artifactHit:bool=false,sourceLoad:SourceLoad=SourceLoad{},relocatedOperands:i64=-1,reusedStagedWasm:bool=false,stagedDefinitions:const DefinitionRead[:]=default<const DefinitionRead[:]>(),frontend:squid_reuse_dependency_consumer::Stats,sourceBytes:i64,freshModules:i64,cachedModules:i64,emittedFunctions:i64,sparksVectorized:i64=0,sparksScalarFallback:i64=0,phaseProfile:squid_phase_profile::Record}
 struct BuildReply {id:u32,revision:u64,stats:BuildStats,wasm_bytes:i64,ranges:const AssetRange[:]=default<const AssetRange[:]>(),dependencies:const AssetDependency[:]=default<const AssetDependency[:]>(),assets:squid_backend_native_assets::Candidate?=null}
 fn jsonStringify(self_:BuildReply,writer:Writer&)->Error {writer.beginObject();writer.field("kind","build");writer.field("id",self_.id);writer.field("epoch",epoch);writer.field("revision",self_.revision);writer.field("success",true);writer.key("stats");writer.beginObject();
+    if self_.stats.artifactHit {writer.field("artifactHit",true);}
     writer.field("frontend",self_.stats.frontend);writer.field("sourceBytes",self_.stats.sourceBytes);
     writer.field("freshModules",self_.stats.freshModules);writer.field("cachedModules",self_.stats.cachedModules);
     writer.field("sourceLoad",self_.stats.sourceLoad);
@@ -40,16 +41,30 @@ fn buildAssets(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_bo
         let timing=squid_phase_profile::enter(squid_phase_profile::Phase.assets);let candidate,error=opened.assets.value.prepare(opened.entry,sources,asset_sources);timing.exit();if error!=Error.none {return operationFailure(writer,opened,id,err::error_name(error),"Unable to prepare native asset inputs");}assert(candidate);assets .= candidate;
         if assets.issue.present {let found=assets.issue.value;let error=reject(writer,id,opened.revisions,Diagnostic{filename:found.filename,stage:"asset",code:found.code,start:found.start,end:found.end,message:found.message,..});assets.deinit();return error;}
     }
-    let committed,error=buildSources(writer,opened,replay,id,sources,assets,profile);if assets {if !committed {assets.deinit();}}return error;
+    let committed,error=buildSources(writer,opened,replay,id,sources,assets,profile,asset_sources.len==0);if assets {if !committed {assets.deinit();}}return error;
 }
 // All successful builds commit a revision. The asset session takes its
 // candidate at that same point.
-fn buildSources(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,sources:const Source[:],assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&)->bool,Error {
+fn buildSources(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,sources:const Source[:],assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,disk_assets:bool)->bool,Error {
     var merged:Source[>..]=[];let complete_sources=composeSources(sources,assets,merged);
+    let cacheable=disk_assets && sources.len==0 && artifactEligible(opened,assets);
+    if cacheable {
+        var wasm:u8[>..]=[];
+        var stats=BuildStats{..};
+        let timing=squid_phase_profile::enter(squid_phase_profile::Phase.load);
+        let hit=loadArtifact(artifactKey(opened),opened.options_owner.options(),complete_sources,stats,wasm);
+        timing.exit();
+        if hit {
+            if profile.key.slot!=0 {stats.phaseProfile=profile.record();}
+            return sendBuild(writer,opened,id,assets,stats,wasm[..],null);
+        }
+    }
     var snapshot,error=squid_reuse_revision_inputs::initWithSources(opened.options_owner.options(),complete_sources);if error!=Error.none {if error==Error.out_of_memory {return false,error;}return false,operationFailure(writer,opened,id,err::error_name(error),"Compiler operation failed");}
-    let committed,failure=buildSnapshot(writer,opened,replay,id,assets,profile,snapshot);snapshot.deinit();return committed,failure;
+    let committed,failure=buildSnapshot(writer,opened,replay,id,assets,profile,snapshot,cacheable);snapshot.deinit();return committed,failure;
 }
-fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,snapshot:squid_reuse_revision_inputs::Snapshot&)->bool,Error {
+fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,snapshot:squid_reuse_revision_inputs::Snapshot&,cacheable:bool)->bool,Error {
+    var record:const squid_reuse_revision_inputs::Snapshot?=null;
+    if cacheable {record .= snapshot;}
     var allow_reuse=true;
     loop {
         var candidate=Retained{..};var reused=false;var load=SourceLoad{};
@@ -57,7 +72,7 @@ fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         load.sourceReads=snapshot.counts().source_reads;
         if error!=Error.none {candidate.deinit();if error==Error.out_of_memory {return false,error;}return false,operationFailure(writer,opened,id,err::error_name(error),"Compiler operation failed");}
         var retry=false;
-        let committed,failure=buildPrepared(writer,opened,replay,id,assets,profile,preparation,reused,candidate.source.lease!=0,load,retry);
+        let committed,failure=buildPrepared(writer,opened,replay,id,assets,profile,preparation,reused,candidate.source.lease!=0,load,retry,record);
         if committed && candidate.source.lease!=0 {
             if reused {candidate.completeFrom(opened.checked);}
             match preparation {ready payload=>{
@@ -72,7 +87,7 @@ fn buildSnapshot(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         allow_reuse=false;
     }
 }
-fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,preparation:Preparation&,reused:bool,retainable:bool,load:SourceLoad,retry:bool&)->bool,Error {
+fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_body_image::Replay&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,preparation:Preparation&,reused:bool,retainable:bool,load:SourceLoad,retry:bool&,snapshot:const squid_reuse_revision_inputs::Snapshot?)->bool,Error {
     match preparation {
         inactive=>{return false,Error.missing_rejection_diagnostic;},
         rejected payload=>{let diagnostic,error=issue(payload.value,opened.entry);if error!=Error.none {return false,error;}return false,reject(writer,id,opened.revisions,diagnostic);},
@@ -206,7 +221,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             timing.exit();
             if reused && result.result.compiled.failed { if replay.used { replay.valid=false; replay.needs_reset=true; } pending.deinit();result.deinit();retry=true;return false,Error.none; }
-            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track);
+            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,snapshot);
             if committed {
                 if operands<0 {
                     var preserved_receipt=squid_reuse_body_image::LayoutReceipt{};
@@ -249,7 +264,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         }
     }
 }
-fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1,store_staged_wasm:bool=true)->bool,Error {
+fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1,store_staged_wasm:bool=true,snapshot:const squid_reuse_revision_inputs::Snapshot?=null)->bool,Error {
     if result.result.compiled.failed {let diagnostic,error=issue(result,opened.entry);if error!=Error.none {return false,error;}return false,reject(writer,id,opened.revisions,diagnostic);}
     let wasm:const u8[:]=result.result.compiled.bytes;var phases=squid_phase_profile::Record{..};if profile.key.slot!=0 {phases=profile.record();}
     var reads:DefinitionRead[>..]=[];var reused_wasm=false;
@@ -262,6 +277,9 @@ fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_
         let saved=assets.keepStagedWasm(wasm,result.result.compiled.emitted_functions,receipt,store_staged_wasm);if saved!=Error.none {return false,saved;}
     }
     let stats=BuildStats{sourceLoad:load,relocatedOperands:operands,reusedStagedWasm:reused_wasm,stagedDefinitions:reads[..],frontend:result.result.stats,sourceBytes:result.source_bytes,freshModules:result.fresh_modules,cachedModules:result.cached_modules,emittedFunctions:result.result.compiled.emitted_functions,sparksVectorized:result.result.compiled.sparks_vectorized,sparksScalarFallback:result.result.compiled.sparks_scalar_fallback,phaseProfile:phases};
+    return sendBuild(writer,opened,id,assets,stats,wasm,snapshot);
+}
+fn sendBuild(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,stats:BuildStats,wasm:const u8[:],snapshot:const squid_reuse_revision_inputs::Snapshot?)->bool,Error {
     var ranges:AssetRange[>..]=[];var dependencies:AssetDependency[>..]=[];var payload_size=wasm.len;
     if assets {
         if payload_size>squid_reuse_project_frames::max_frame_bytes-8 {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
@@ -272,6 +290,9 @@ fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_
     var metadata:u8[>..]=[];let encoded=encodeMetadata(BuildReply{id:id,revision:opened.revisions+1,stats:stats,wasm_bytes:wasm.len,ranges:ranges[..],dependencies:dependencies[..],assets:assets,..},metadata);if encoded!=Error.none {return false,operationFailure(writer,opened,id,err::error_name(encoded),"Unable to encode build reply");}
     let bounded=squid_reuse_project_frames::checkLengths(metadata.len,payload_size);if bounded!=Error.none {return false,operationFailure(writer,opened,id,"response_limit","Build reply exceeds protocol limits");}
     var parts:const u8[:][>..<]=[];if assets {parts.push(wasm);for index in 0..assets.resources.items.len {parts.push(assets.resources.items[index].bytes);}}
+    if snapshot && stats.cachedModules==0 {
+        saveArtifact(artifactKey(opened),snapshot,stats,wasm);
+    }
     // Metadata and all segment lengths are encoded and bounded before the
     // revision commits. The asset commit keeps the borrowed asset bytes
     // through the final write.

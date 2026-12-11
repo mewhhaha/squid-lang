@@ -37,6 +37,7 @@ import support.json;
 import support.json_adapters;
 import .project_server_inputs;
 import .project_server_build;
+import .project_artifact;
 import .project_server_check;
 import .project_server_completion;
 import .project_server_loop;

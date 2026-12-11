@@ -3,6 +3,44 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Gdev project builds, 11 December 2026
+
+Reopening an unchanged Gdev project in a **new process** took 33 ms median
+with the disk cache. The median of the ten paired speedups over `ff1c8c0f`
+was 30.3×, with a minimum of 14.1×. A full compilation still takes about a
+second. The 10× goal for compiling from scratch remains open.
+
+| Mode | Median wall ms | Range ms | Median child CPU ms |
+| --- | ---: | ---: | ---: |
+| Original release (`base`) | 1,127 | 920–1,841 | 4,000 |
+| New release, disk reuse disabled (`cold`) | 1,012 | 888–1,606 | 3,937 |
+| New release, empty cache (`write`) | 1,033 | 933–1,744 | 3,961 |
+| New release, populated cache (`hit`) | 33 | 30–89 | 43 |
+| Experimental profile-guided build, disk reuse disabled (`pgo`) | 1,181 | 871–1,709 | 3,650 |
+
+The [raw measurements](../benchmarks/evidence/measurements/2026-12-11-gdev-project-cache/results.json)
+cover ten rounds of the five modes in rotating order on a busy 7800X3D.
+Each observation used eight frontend workers and a fresh project client,
+with warm filesystem caches. Timing started before opening the compiler and
+ended on receipt of all 8,537,224 bytes. Child CPU sums user and system time
+through disposal. Separate phase profiles and the initial cache fill are
+excluded from the medians. Wall times varied enough that the full builds
+show no clear gain. The optional PGO experiment used the standard five
+training programs and `--target-cpu znver4` before the final asset-overlay
+exclusion. It saved CPU time but did not justify changing release defaults.
+
+The Gdev working tree had local edits. To verify the inputs stayed fixed
+across the rounds, we hashed each relative path followed by its binary
+SHA-256 digest, starting with `../gdev/pen.json` and then the sorted files
+under each of `../gdev/devtools`, `../gdev/pen`, `../gdev/src`, `../ink/lib`
+and `std`, in that order. Both releases independently emitted the same two
+Wasm hashes. Every disk hit matched its own seed exactly. Both variants
+passed WABT validation and produced the same 640×480 golden frame in Pen
+on NVIDIA Vulkan. That frame checks startup only.
+
+[Timing commands](../compiler-goose/README.md#timing-project-builds) ·
+[Cache behavior](../docs/compiler/PROJECT_PROTOCOL.md#open)
+
 ## Choosing the edit after initial emission
 
 The experimental Gdev baseline records lookup events while emitting all named

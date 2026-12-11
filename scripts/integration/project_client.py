@@ -283,7 +283,8 @@ class ProjectClient:
     def __init__(self, *, executable, entry, prelude=None, std_root=None, imports=None,
                  dependencies=None, native_assets=None, storage=None, inference_budget=None,
                  runtime_index_checks=False, frontend_workers=None, semantic_workers=None,
-                 profile_backend=False, profile_trace=False, startup_timeout_ms=30_000):
+                 profile_backend=False, profile_trace=False, startup_timeout_ms=30_000,
+                 cache_dir=None):
         self.entry = _absolute(entry)
         self.revision = 0
         self.compiler_identity = None
@@ -328,7 +329,10 @@ class ProjectClient:
         if not _natural(startup_timeout_ms, 300_000) or startup_timeout_ms == 0:
             raise ValueError("startup_timeout_ms must be 1..300000")
 
-        self._child = subprocess.Popen(command, env={}, stdin=subprocess.PIPE,
+        # Keep retained-edit and cold benchmarks isolated unless the caller
+        # explicitly supplies a cache directory, as Pen does.
+        env = {"SQUID_CACHE_DIR": _absolute(cache_dir)} if cache_dir else {}
+        self._child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="squid-project")
         self._stderr_thread = threading.Thread(target=self._collect_stderr, daemon=True)
