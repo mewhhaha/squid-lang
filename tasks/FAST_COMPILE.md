@@ -3,6 +3,100 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Where cold checking time goes, 12 December 2026
+
+**Try publishing verified groups of declarations as soon as they are ready.**
+On Gdev, a worker currently waits for every imported module to finish
+checking and publish its interface. A consumer that needs two functions
+can wait for hundreds of unrelated declarations. Adding workers alone
+did little in a scheduling simulation.
+
+### What the clock measures
+
+The previous four profiles of the Ink-trained compiler measured a median
+336 ms in `check`. The counters correspond to 4.88–5.03 CPU cores of work
+during that interval, with eight workers configured. The
+[phase](../compiler-goose/src/reuse/persistent_project.goose#L77)
+also includes launching the workers and collecting their results.
+[Each worker](../compiler-goose/src/reuse/persistent_unit.goose#L164)
+times three operations. A consumer can start after interface publication,
+while the producer is still lowering to Core.
+
+| Operation | Median summed worker CPU | Median share |
+| --- | ---: | ---: |
+| Check modules, including imports | 1,673 ms | 81.1% |
+| Freeze and publish interfaces | 58 ms | 2.8% |
+| Lower to Core | 332 ms | 16.0% |
+
+These medians come from 26 fresh builds of the same frozen inputs and PGO
+binary. CPU time overlaps across workers. The machine was busier during
+this investigation. Median phase wall time was 627 ms (475–949 ms).
+An average of 5.07 workers had modules in progress, including time when
+the OS had descheduled them. All eight had work for 33% of the phase.
+Fourteen builds of the live checkout gave essentially the same CPU split
+(81.0%, 2.9%, 16.2%). Both workloads compiled 339 modules without reuse.
+
+### What limits progress
+
+In 24 separately instrumented builds, 47.3% of module checking CPU
+went to inferring declaration bodies, 14.0% to finishing globals and
+inferring their reusable types, 23.2% to preparing imports and headers,
+and 6.3% to final type normalization. Five live traces put the first
+two together at 61.5%. These are shares within checking alone. The
+instrumented compiler ran slower, so its absolute times stay separate.
+
+We recorded 3,039 dependency edges. About 96% of idle worker time
+between jobs, including startup and shutdown, coincided with an empty
+ready queue. The median longest chain spanned 28 modules and 527 ms
+of worker CPU. Evenly distributing all the work over eight cores
+without dependencies would take 345 ms on this instrumented build.
+
+`world/salt.sq` had 28 direct consumers and lay on the longest chain
+in all 24 frozen and all five live traces. Two branches then competed
+to finish last. The frozen chain passed through `world_storage.sq` in
+19 runs and `actors/robots.sq` in five. The last local functions directly
+referenced by `buildings/cannon.sq` and `player/interaction.sq` had
+returned from `finishGlobal` after 12.4 and 16.9 ms of producer CPU.
+The full interface took 63.4 ms. Those return points are opportunities
+to investigate. Types, effects and ownership can still depend on later
+work.
+
+### Which change to try
+
+| Change in a CPU scheduling simulation | Median reduction in stage time |
+| --- | ---: |
+| Raise worker count from 8 to 12 | 1.6% |
+| Release just the two consumers above at those return points | 2.1% |
+| Release all consumers of `salt.sq` after its headers | 10.6% |
+| Release consumers after headers across the graph | 32.5% |
+
+These are optimistic estimates. The simulation keeps all the body work
+and assumes free early publication. Start with a compiler prototype for
+highly imported modules. Group mutually recursive declarations, record
+which groups each consumer needs, and release a group only when its types,
+effects, ownership and obligations are settled. Keep other groups behind
+the existing module boundary. This requires substantial checker and
+scheduler changes, including retaining deterministic diagnostics and
+budget accounting. Compare cold wall time, worker CPU and diagnostics
+against the current compiler before extending it across the graph.
+
+A smaller opportunity is to index unresolved literals by owner and
+current type variable. [Generalization](../compiler-goose/src/check/check.goose#L6329)
+visits the pending literals for each group. [Defaulting](../compiler-goose/src/check/check.goose#L10049)
+also scans them to find literals sharing a type. With 400, 800 and 1,600
+independent integer constants the slowest module took 7.3, 20.9 and 74.9
+ms of checking CPU. Explicit U32 types gave 2.5, 3.9 and 6.4 ms.
+An index would have to follow unification and rollback.
+
+On Gdev, a temporary source overlay specifying U32 for 911 decimal
+constants cut `pen/protocol.sq` checking CPU from 36.1 to 10.3 ms in
+six instrumented pairs. Both conditions emitted the same set of two
+known Wasm variants. In 20 PGO pairs the median paired phase saving was
+5.4 ms (95% bootstrap interval −5.1 to +10.0 ms). That leaves a real
+project-wide benefit uncertain. No source changes were applied.
+
+[Measurements, scheduler inputs and methods](../benchmarks/evidence/measurements/2026-12-12-gdev-checking/README.md)
+
 ## Cold builds with deferred types and closures, 11 December 2026
 
 Median full compilation time fell from 642 to 633 ms on the shared

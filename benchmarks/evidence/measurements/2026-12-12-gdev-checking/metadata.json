@@ -1,0 +1,62 @@
+{
+  "compilers": {
+    "t": "471c49fe0191f3306046f55cbbdcd887460379d965c322c800a5368060b1764e",
+    "p": "ae928f9694d743f3c1d1e76548f203ec2e54a1a43ff187dda01c5e4abb8b52d5",
+    "r": "6b48f98a88fe4557ba82017d94f8ed94ae623a628d56cb15ce4fcc35f590ad24"
+  },
+  "before": {
+    "build/boil/locked": "613f0e8f26a3fffc36d13db3d003056cfc9d620ba5bfb39cfc717358b732cee9",
+    "..": "52500b361cd882284dad97535b33e9dac05e06b3067cf61fc9b8bc6231b9e159"
+  },
+  "after": {
+    "build/boil/locked": "613f0e8f26a3fffc36d13db3d003056cfc9d620ba5bfb39cfc717358b732cee9",
+    "..": "52500b361cd882284dad97535b33e9dac05e06b3067cf61fc9b8bc6231b9e159"
+  },
+  "base": "60b71c5319f00726daa9b4b2a2b5d29357f56fb8",
+  "stageOrder": [
+    "setup",
+    "importPrep",
+    "names",
+    "catalogs",
+    "bindings",
+    "ownHeaders",
+    "operators",
+    "scheduling",
+    "inferBody",
+    "finishGlobal",
+    "finishFacts",
+    "normalize",
+    "visibility",
+    "literal",
+    "publish",
+    "cleanup",
+    "freeze",
+    "lower",
+    "coreWrite",
+    "deinit"
+  ],
+  "saltMs": [
+    "header",
+    "publication",
+    "cannonLastGlobal",
+    "interactionLastGlobal",
+    "cannonOtherDepsRelativeToSaltStart",
+    "interactionOtherDepsRelativeToSaltStart"
+  ],
+  "replayMs": [
+    "base8",
+    "base12",
+    "twoEdges",
+    "earlySalt",
+    "allEarly"
+  ],
+  "stackSamples": {
+    "total": 131932,
+    "protocol": 2056,
+    "protocolResolvePendingLiterals": 729,
+    "allResolvePendingLiterals": 1590,
+    "body": 52910,
+    "finishGlobal": 15490,
+    "lower": 20744
+  }
+}
