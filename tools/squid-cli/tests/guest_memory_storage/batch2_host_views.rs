@@ -352,12 +352,17 @@ io escape_view (buf: &[U8]): &[U8] =>
 
 #[test]
 fn native_aot_bind_ro_memory_and_post_unbind_oob_trap() {
-    let wtime_aot = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
-    // Match the source suite's optional sibling AOT tool.
-    if !wtime_aot.is_file() {
-        eprintln!("AOT parity requires {}", wtime_aot.display());
-        return;
-    }
+    let wtime_aot = match std::env::var_os("WTIME_AOT_BIN") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            let sibling = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
+            if !sibling.is_file() {
+                eprintln!("AOT parity requires {}", sibling.display());
+                return;
+            }
+            sibling
+        }
+    };
     let result = build(
         r#"
 import * as simd from "std/simd"

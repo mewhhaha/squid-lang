@@ -11,6 +11,25 @@
   --expected-wasm-sha256 HASH`, using the reviewed artifact's SHA-256, and
   inspect the frame PNG.
 
+## Pure batch transfers (11 December 2026)
+
+`direct/function_batch.goose` writes an optional transfer layout after the
+result slots for independent `<~` batches. Header word 3 contains
+`0x53110000 | trailer_offset`. The table identifies the owner directory,
+result boundaries and flat array/view captures. The stride high bit marks
+a view. An all-ones span count requests a complete input copy for indirect
+captures. Worker arguments, the serial helper, ABI 8 and protocol 2 stay
+unchanged. Pen `71c54fc` copies the union of input ranges and returns only
+the assigned result slots.
+
+Release compiler SHA-256 `ee58b044e9c417bb25b2e17bb19fd3f19c0598b81e51ad38abbc221266c799ca`
+and Ink `5727822` produced Gdev Wasm
+`a54d4941117cd4ea7f8cad9c303ebaecfcaaeea5cd014d554ab09cef4f5f692e`.
+The inspected 640×480 headless frame matched PNG SHA-256
+`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`.
+The AOT tests use `WTIME_AOT_BIN` pointing to wtime `09c1269`, which
+supports both `--blot-cdylib` and `--guard-pages`.
+
 ## Project compilation (11 December 2026)
 
 - Use `python3 scripts/integration/build_gdev.py --frontend-workers 8 --no-cache`

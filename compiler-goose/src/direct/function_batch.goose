@@ -15,6 +15,7 @@ namespace collections = squid_backend_collection_ops;
 namespace core = squid_check_core;
 namespace emit = squid_direct_emit;
 namespace wasmty = squid_direct_types;
+namespace wasm = squid_direct_writer;
 import .function;
 
 // Discovers whether any unit contains a `Tag.use_batch` and locates
@@ -796,6 +797,12 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     var cap_vals: Val[32] = [Val {}; 32];
     var host_ro_cap_mask: u32 = 0;
     var guest_view_cap_mask: u32 = 0;
+    // A flat guest array/view can be replicated from its owner and element
+    // stride. Indirect storage needs a complete input image.
+    var flat_inputs = !wasm::memory64Enabled();
+    var spans: u32[32] = [0; 32];
+    var steps: u32[32] = [0; 32];
+    var span_count: i64 = 0;
     var desc_bytes: u32 = 16;
     for ci in 0..cap_len {
         let cap_b = cap_bs[ci];
@@ -813,6 +820,23 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         let vm = viewMemKind(g, f, cap_val);
         if vm == 1 { host_ro_cap_mask |= (1 << (ci as u32)); }
         else if vm == 0 && tagOf(g, cap_val.ty) == wasmty::Tag.view { guest_view_cap_mask |= (1 << (ci as u32)); }
+        let tag = tagOf(g, cap_val.ty);
+        if tag == wasmty::Tag.packed { flat_inputs = false; }
+        if tag == wasmty::Tag.array || tag == wasmty::Tag.view {
+            let elem, eerr = elementOf(g, f, cap_val.ty, id);
+            if eerr != Error.none { return neverVal(), true, eerr; }
+            let indirect, ierr = g.holdsMemory(elem);
+            if ierr != Error.none { return neverVal(), true, ierr; }
+            if vm != 0 || indirect {
+                flat_inputs = false;
+            } else {
+                let step, serr = stride(g, f, elem, id);
+                if serr != Error.none { return neverVal(), true, serr; }
+                spans[span_count] = desc_bytes;
+                steps[span_count] = if tag == wasmty::Tag.view { step | 0x80000000 } else { step };
+                span_count += 1;
+            }
+        }
         desc_bytes += parAlignUp8(cbytes);
     }
 
@@ -868,12 +892,34 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     markInto(g, g.s.code, owner_mark, stack_mark);
-    let desc_ptr = allocate(g, f, desc_bytes);
+    // ABI 8 optional SQ1 transfer layout. Header word 3 carries the tag
+    // and trailer offset. The worker and serial helper ignore this word.
+    // Trailer: owner directory, span count (or all-ones for full input),
+    // result offsets in lane order, then (capture offset, tagged stride)
+    // pairs. The trailer offset also terminates the last result slot.
+    if !flat_inputs { span_count = 0; }
+    let has_layout = desc_bytes <= 0xffff;
+    let extra = if has_layout { 8 + (count as u32) * 4 + (span_count as u32) * 8 } else { 0 };
+    let desc_ptr = allocate(g, f, desc_bytes + parAlignUp8(extra));
 
     lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 4);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 8);
-    lget(g, desc_ptr); i32Const(g, 0); storeI32(g, 12);
+    lget(g, desc_ptr); i32Const(g, if has_layout { 0x53110000 | desc_bytes } else { 0 }); storeI32(g, 12);
+    if has_layout {
+        lget(g, desc_ptr); i32Const(g, g.runtime_().layout.owner_table); storeI32(g, desc_bytes);
+        lget(g, desc_ptr); i32Const(g, if flat_inputs { span_count as u32 } else { 0xffffffff }); storeI32(g, desc_bytes + 4);
+        var at = desc_bytes + 8;
+        for i in 0..count {
+            lget(g, desc_ptr); i32Const(g, res_offs[i]); storeI32(g, at);
+            at += 4;
+        }
+        for i in 0..span_count {
+            lget(g, desc_ptr); i32Const(g, spans[i]); storeI32(g, at);
+            lget(g, desc_ptr); i32Const(g, steps[i]); storeI32(g, at + 4);
+            at += 8;
+        }
+    }
 
     var pack_off: u32 = 16;
     for ci in 0..cap_len {
