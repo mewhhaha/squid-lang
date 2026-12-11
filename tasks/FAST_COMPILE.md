@@ -3,6 +3,59 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Cold Gdev builds, 11 December 2026
+
+The standard release reduced median time from 634 to 621 ms. The optional
+Zen 4 profile-guided build took 585 ms, a 1.08× speedup over the original
+release. A 10× speedup would require 63 ms. Each candidate won 10 of 12
+rounds. The median of the individual paired speedups was 1.02× for the
+standard release and 1.11× for the profile-guided build.
+
+| Compiler | Median wall ms | Range ms | Median child CPU ms | Check ms | Backend ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Release at `6a8f50a4` | 634 | 612–882 | 3,050 | 350 | 184 |
+| Lazy value imports | 621 | 577–670 | 2,912 | 338 | 188 |
+| Lazy imports and Ink training on Zen 4 | 585 | 539–993 | 2,694 | 307 | 170 |
+
+The [raw results](../benchmarks/evidence/measurements/2026-12-11-gdev-cold/results.json)
+cover all six orders twice on a shared Ryzen 7 7800X3D. Each sample opened a
+fresh compiler with the disk cache disabled and eight frontend workers.
+Timing ended on receipt of all 8,539,335 Wasm bytes. Child CPU includes
+disposal. The last two columns come from three additional profiled rounds.
+All 45 builds read and compiled 339 modules, with zero syntax or module
+reuse. Filesystem caches were warm. The input digest described below
+matched before and after the run. Both Wasm hashes occurred with all three
+compilers. WABT accepted both variants. Each produced the same inspected
+640×480 startup frame on NVIDIA Vulkan in Pen.
+
+Ordinary imported names now keep a producer and binding ID until the checker
+needs the scheme. Methods with adjusted ownership keep their own interface.
+In a focused project, 120 modules each imported a namespace of 2,000
+constants and read one. Median checking and lowering CPU across workers
+fell from 100 to 60 ms in ten alternating pairs. On Gdev, a further trial
+reserving the lookup tables saved under 1 ms in median checking time and
+was dropped.
+
+The [optional compiler build](../compiler-goose/README.md) uses five
+standalone programs and seven Ink projects. It requires two Clang builds
+and targets the chosen CPU. Gdev was held out. To time a full compilation
+with that binary, run
+
+```sh
+python3 scripts/integration/build_gdev.py --no-cache --frontend-workers 8 \
+  --compiler compiler-goose/build/squidc-goose-pgo
+```
+
+In a separate instrumented run, the longest dependency chain spanned 27
+modules. A scheduling simulation using median module CPU costs estimated
+439 ms for eight workers and 437 ms with exact costs for prioritization.
+Publishing every interface immediately while still charging body work
+gave an optimistic 315 ms. That would require separating signatures from
+inference of effects and ownership in bodies. Even this estimate leaves
+the checker above the entire 63 ms budget. The backend alone took 170 ms.
+Further work needs to reduce type traversal and code generation costs
+alongside earlier publication.
+
 ## Gdev project builds, 11 December 2026
 
 Reopening an unchanged Gdev project in a **new process** took 33 ms median

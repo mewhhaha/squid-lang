@@ -232,12 +232,16 @@ struct ImportedBinding {
     namespace_: squid_parse_symbols::Symbol = 0,
     member: squid_parse_symbols::Symbol = 0,
     target: ExternalTarget,
-    interface: SchemeInterface,
     origin: ast::Id,
-    expose: bool = true
+    // Zero for ordinary imports. Otherwise a one-based slot in ImportArena.
+    method: u32 = 0
 }
-// One invocation owns the grow-only metadata arena outside fixed-size Engine.
-struct ImportArena {records:ImportedBinding[>..]}
+// Keep only the producer identity for ordinary imports until first use.
+// Methods may have adjusted ownership or a forwarded scheme local to this check.
+root struct ImportArena {
+    records: ImportedBinding[>..],
+    methods: SchemeInterface[>..]
+}
 struct SourceHeader {
     capability_parameters: squid_check_capability_flow::Parameters = squid_check_capability_flow::Parameters {..},
     name: squid_parse_symbols::Symbol = 0,
@@ -1024,7 +1028,10 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
     var assoc_keys:ImportedAssociated[>..<]=[];
     var assoc_count:i64=0;
     for &imported in catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}
-    for &imported in imports {var err=Error.none;if self_.source_validation {err=self_.importHeader(SourceHeader{ capability_parameters:imported.interface.capability_parameters, name:imported.name, namespace_:imported.namespace_, member:imported.member, target:imported.target, named_function:imported.interface.named_function, origin:imported.origin, expose:imported.expose, .. });}else {err=self_.importBinding(imported);}if err!=Error.none {return err;}}
+    for &imported in imports {
+        let err=self_.importBinding(imported);
+        if err!=Error.none {return err;}
+    }
     for imported in headers {let err=self_.importHeader(imported);if err!=Error.none {return err;}}let err=self_.effectHeaders();if err!=Error.none {return err;}
     {let err=self_.ownParameterHeaders();if err!=Error.none {return err;}}
     let err=self_.dataBodies();if err!=Error.none {return err;}self_.prepareOpaqueStorage();for index in 0..self_.contracts.len {let err=self_.resolveContract(index as u32);if err!=Error.none {return err;}}
@@ -1127,8 +1134,7 @@ fn associatedBinding(self_:Engine&,index:u32)->u32,Error {
     var interface=published.value;
     let owned=self_.producerCapability(target);
     if owned.present {interface.capability_parameters=owned.value.parameters.withOwnership(interface.capability_parameters);}
-    let imp_rec=ImportedBinding{target:target,interface:interface,origin:0,expose:false, ..};
-    let imp_err=self_.importBinding(imp_rec);
+    let imp_err=self_.registerMethod(target,0,interface);
     if imp_err!=Error.none {return 0,imp_err;}
     let resolved,rerr=self_.importedBinding(target);
     if rerr!=Error.none {return 0,rerr;}
@@ -1144,14 +1150,32 @@ fn publishPendingAssociated(self_:Engine&)->Error {
   let known .= self_.catalogs.external_targets.get(target);if known {let existing:u32=known;self_.associated[index].binding=existing;self_.associated[index].target=target;continue;}
   if compact {self_.associated[index].binding=0;self_.associated[index].target=target;continue;}
   let found .= self_.imported_values.get(target);if !found {return Error.type_limit;}let record:u32=found;let imported=self_.import_arena.records[record];
-  let forwarded,err=self_.addBinding(Binding{name:0,declaration:imported.origin,owner:imported.origin,kind:iface::Kind.external,ty:types::unit,capability_parameters:imported.interface.capability_parameters,named_function:imported.interface.named_function,external:opt::some(target), ..});if err!=Error.none {return err;}self_.associated[index].binding=forwarded;}
+  let interface,error=self_.importInterface(imported);if error!=Error.none {return error;}
+  let forwarded,err=self_.addBinding(Binding{name:0,declaration:imported.origin,owner:imported.origin,kind:iface::Kind.external,ty:types::unit,capability_parameters:interface.capability_parameters,named_function:interface.named_function,external:opt::some(target), ..});if err!=Error.none {return err;}self_.associated[index].binding=forwarded;}
  self_.associated_pending.clear();return Error.none;
 }
 fn importHeader(self_:Engine&,imported:SourceHeader)->Error {assert(self_.source_validation);let key=Qualified{imported.namespace_,imported.member, ..};if imported.expose && ((imported.namespace_==0 && self_.hasGlobal(imported.name)) || (imported.namespace_!=0 && self_.hasQualified(key))) {return self_.diagnostic(Code.duplicate_name,imported.origin);}let scalar_lookup_14 .= self_.catalogs.external_targets.get(imported.target);var binding:u32=0;if scalar_lookup_14 {let existing:u32=scalar_lookup_14;binding=existing;}else {var name=imported.name;if imported.namespace_!=0 {name=imported.member;}let ty,err=self_.types.fresh();if err!=Error.none {return err;}let fresh,err=self_.addBinding(Binding{ capability_parameters:imported.capability_parameters, name:name, declaration:imported.origin, owner:imported.origin, kind:iface::Kind.external, named_function:imported.named_function, ty:ty, external:opt::some(imported.target), .. });if err!=Error.none {return err;}self_.catalogs.external_targets.insert(imported.target,fresh);binding=fresh;}if !imported.expose {return Error.none;}if imported.namespace_==0 {self_.catalogs.globals.insert(imported.name,binding);intmap::put(self_.source_orders,self_.global_order,imported.name,0);}else {self_.catalogs.qualified.insert(key,binding);}return Error.none;}
 fn hasGlobal(self_:const Engine&,name:u32)->bool {return self_.catalogs.globals.contains(name) || self_.imported_globals.contains(name);}
 fn hasQualified(self_:const Engine&,key:Qualified)->bool {return self_.catalogs.qualified.contains(key) || self_.imported_qualified.contains(key);}
 fn hasCatalogBinding(self_:const Engine&,name:u32)->bool {return self_.hasGlobal(name) || self_.hasQualified(self_.catalogKey(name));}
-fn importedBinding(self_:Engine&,target:ExternalTarget)->opt::Option<u32>,Error {let scalar_lookup_15 .= self_.catalogs.external_targets.get(target);if scalar_lookup_15 {let binding:u32=scalar_lookup_15;return opt::some(binding),Error.none;}let found .= self_.imported_values.get(target);if !found {return opt::none<u32>(),Error.none;}let index:u32=found;let imported=self_.import_arena.records[index];var name=imported.name;if imported.namespace_!=0 {name=imported.member;}return self_.importScheme(imported.interface,target,name,imported.origin,0);}
+fn importInterface(self_:const Engine&,imported:ImportedBinding)->SchemeInterface,Error {
+    if imported.method!=0 {return self_.import_arena.methods[imported.method-1],Error.none;}
+    let published=self_.producerInterface(imported.target);
+    if !published.present {return default<SchemeInterface>(),Error.invalid_artifact;}
+    return published.value,Error.none;
+}
+fn importedBinding(self_:Engine&,target:ExternalTarget)->opt::Option<u32>,Error {
+    let existing .= self_.catalogs.external_targets.get(target);
+    if existing {let binding:u32=existing;return opt::some(binding),Error.none;}
+    let found .= self_.imported_values.get(target);
+    if !found {return opt::none<u32>(),Error.none;}
+    let index:u32=found;
+    let imported=self_.import_arena.records[index];
+    let name=if imported.namespace_!=0 {imported.member} else {imported.name};
+    let interface,error=self_.importInterface(imported);
+    if error!=Error.none {return opt::none<u32>(),error;}
+    return self_.importScheme(interface,target,name,imported.origin,0);
+}
 fn qualifiedImportBinding(self_:Engine&,key:Qualified)->opt::Option<u32>,Error {let scalar_lookup_16 .= self_.catalogs.qualified.get(key);if scalar_lookup_16 {let binding:u32=scalar_lookup_16;return opt::some(binding),Error.none;}let target .= self_.imported_qualified.get(key);if !target {return opt::none<u32>(),Error.none;}return self_.importedBinding(target);}
 // Explicit parser context adapters retain all source authority hooks.
 fn source_duplicate_name(self_:const Engine&)->u32,bool {let value=self_.sourceDuplicateName();return value.value,value.present;}
@@ -1217,7 +1241,38 @@ fn squid_check_check::squidStructuralHash<S>(value:check::TypeApplication,sink:S
 fn diagnosticContextKindCode(value:DiagnosticContextKind)->u32 {match value {callee=>{return 0;},argument=>{return 1;},left_operand=>{return 2;},right_operand=>{return 3;},}}
 fn squid_structural::equal(left:check::DiagnosticContextKind,right:check::DiagnosticContextKind)->bool {return left==right;}
 fn squid_check_check::squidStructuralHash<S>(value:check::DiagnosticContextKind,sink:S&) {squid_structural::hash(sink,check::diagnosticContextKindCode(value) as! u8);}
-fn importBinding(self_:Engine&,imported:const ImportedBinding&)->Error {let key=Qualified{imported.namespace_,imported.member, ..};if imported.expose && ((imported.namespace_==0 && self_.hasGlobal(imported.name)) || (imported.namespace_!=0 && self_.hasQualified(key))) {return self_.diagnostic(Code.duplicate_name,imported.origin);}self_.frontend_work.import_requests+=1;if !self_.imported_values.contains(imported.target) {let index=self_.import_arena.records.len as u32;self_.import_arena.records.push(imported);self_.imported_values.insert(imported.target,index);}if !imported.expose {return Error.none;}if imported.namespace_==0 {self_.imported_globals.insert(imported.name,imported.target);intmap::put(self_.source_orders,self_.imported_global_order,imported.name,0);}else {self_.imported_qualified.insert(key,imported.target);}return Error.none;}
+fn registerImport(self_:Engine&,imported:ImportedBinding,method:const SchemeInterface?=null)->Error {
+    self_.frontend_work.import_requests+=1;
+    if self_.imported_values.contains(imported.target) {return Error.none;}
+    let arena .= self_.import_arena;
+    if arena.records.len>=0xffffffff {return Error.type_limit;}
+    var record=imported;
+    if method {
+        arena.methods.push(method);
+        record.method=arena.methods.len as u32;
+    }
+    let index=arena.records.len as u32;
+    arena.records.push(record);
+    self_.imported_values.insert(record.target,index);
+    return Error.none;
+}
+fn registerMethod(self_:Engine&,target:ExternalTarget,origin:ast::Id,interface:const SchemeInterface&)->Error {
+    return self_.registerImport(ImportedBinding{target:target,origin:origin,..},interface);
+}
+fn importBinding(self_:Engine&,imported:const ImportedBinding&)->Error {
+    let key=Qualified{imported.namespace_,imported.member,..};
+    if (imported.namespace_==0 && self_.hasGlobal(imported.name)) ||
+       (imported.namespace_!=0 && self_.hasQualified(key)) {
+        return self_.diagnostic(Code.duplicate_name,imported.origin);
+    }
+    let error=self_.registerImport(imported);
+    if error!=Error.none {return error;}
+    if imported.namespace_==0 {
+        self_.imported_globals.insert(imported.name,imported.target);
+        intmap::put(self_.source_orders,self_.imported_global_order,imported.name,0);
+    } else {self_.imported_qualified.insert(key,imported.target);}
+    return Error.none;
+}
 recursive fn importScheme(self_:Engine&,interface:const SchemeInterface&,target:ExternalTarget,name:u32,origin:u32,depth:i64)->opt::Option<u32>,Error {let callee_mark=self_.import_callees.len;let variable_mark=self_.import_variables.len;let result,err=importSchemeBody(self_,interface,target,name,origin,depth,callee_mark,variable_mark);self_.import_callees.resize(callee_mark);self_.import_variables.resize(variable_mark);return result,err;}
 recursive fn importSchemeBody(self_:Engine&,interface:const SchemeInterface&,target:ExternalTarget,name:u32,origin:u32,depth:i64,callee_mark:i64,variable_mark:i64)->opt::Option<u32>,Error {
     self_.frontend_work.import_requests+=1;let scalar_lookup_17 .= self_.catalogs.external_targets.get(target);if scalar_lookup_17 {let existing:u32=scalar_lookup_17;return opt::some(existing),Error.none;}self_.frontend_work.imported_schemes+=1;let range=interface.scheme.obligations;let constraints=interface.obligations[range.start..range.start+range.len];
@@ -1830,7 +1885,7 @@ fn importMethod(self_:const ImportedCatalog&,engine:Engine&,definition:SourceDec
  // the producer's own scheme is preferred.
  var interface=default<SchemeInterface>();var produced=false;if definition.external.present {let published=engine.producerInterface(target);if published.present {interface=published.value;produced=true;}}if !produced {interface=self_.interface(binding);}
  if definition.external.present && interface.scheme.root==0 {return 0,false,Error.none;}
- if owned.present {let facts=owned.value;interface.capability_parameters=facts.parameters.withOwnership(interface.capability_parameters);}let imported=ImportedBinding{target:target,interface:interface,origin:self_.origin,expose:false, ..};let err=engine.importBinding(imported);if err!=Error.none {return 0,false,err;}
+ if owned.present {let facts=owned.value;interface.capability_parameters=facts.parameters.withOwnership(interface.capability_parameters);}let err=engine.registerMethod(target,self_.origin,interface);if err!=Error.none {return 0,false,err;}
  if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,Error.none;}
  return importedMethodBinding(engine,target);}
 fn importForwardedMethod(self_:const ImportedCatalog&,engine:Engine&,target:ExternalTarget,owned:opt::Option<ProducerCapability>)->u32,bool,Error {
@@ -1838,8 +1893,7 @@ fn importForwardedMethod(self_:const ImportedCatalog&,engine:Engine&,target:Exte
  if !published.present || published.value.scheme.root==0 {return 0,false,Error.none;}
  var interface=published.value;
  if owned.present {let facts=owned.value;interface.capability_parameters=facts.parameters.withOwnership(interface.capability_parameters);}
- let imported=ImportedBinding{target:target,interface:interface,origin:self_.origin,expose:false, ..};
- let err=engine.importBinding(imported);if err!=Error.none {return 0,false,err;}
+ let err=engine.registerMethod(target,self_.origin,interface);if err!=Error.none {return 0,false,err;}
  if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,Error.none;}
  return importedMethodBinding(engine,target);
 }
@@ -13210,7 +13264,20 @@ fn canonicalDiagnostic(value:Diagnostic)->Diagnostic{var result=Diagnostic{origi
 fn deinitDiagnosticPayloads(diagnostics:const Diagnostic[:]) {for diagnostic in diagnostics {if diagnostic.purity.present && diagnostic.purity.value.operation_name.present {freeDiagnosticText(diagnostic.purity.value.operation_name.value);}if diagnostic.detail.present {freeDiagnosticText(diagnostic.detail.value);}if diagnostic.case_completion.present {freeDiagnosticText(diagnostic.case_completion.value.patterns);}if diagnostic.hole.present {var hole=diagnostic.hole.value;hole.deinit();}if diagnostic.explanation.present {var explanation=diagnostic.explanation.value;explanation.deinit();}}}
 fn cloneDiagnostics(owner:CheckedOwner,diagnostics:const Diagnostic[:])->Diagnostic[:],Error {let result=ownChecked_diagnostics(owner,diagnostics);let diagnostic_count=diagnostics.len;for index in 0..diagnostic_count {let diagnostic=diagnostics[index];let target .= result[index];if diagnostic.purity.present {target.purity=opt::Option<PurityWitness>{true,cloneDiagnosticPurity(diagnostic.purity.value)};}if diagnostic.detail.present {target.detail=opt::some<const u8[:]>(ownDiagnosticText(diagnostic.detail.value));}if diagnostic.case_completion.present {target.case_completion=opt::some(caseCompletionWithPatterns(diagnostic.case_completion.value,copyCasePatterns(diagnostic.case_completion.value.patterns)));}if diagnostic.hole.present {let hole,error=diagnostic.hole.value.clone();if error!=Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.hole=opt::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(hole)};}if diagnostic.explanation.present {let explanation,error=diagnostic.explanation.value.clone();if error!=Error.none {deinitDiagnosticPayloads(result[..index+1]);return default<Diagnostic[:]>(),error;}target.explanation=opt::Option<squid_reuse_dispatch_explanation::Explanation>{true,squid_reuse_dispatch_explanation::canonicalOwned(explanation)};}}return result,Error.none;}
 fn rejectedSource(diagnostics:const Diagnostic[:])->Checked,Error {let initial,error=types::init();if error!=Error.none {return default<Checked>(),error;}var types=initial;let owner,error=newCheckedOwner();if error!=Error.none {types.deinit();return default<Checked>(),error;}let bindings=ownChecked_bindings(owner,[Binding{name:0,declaration:0,owner:0,kind:iface::Kind.local,ty:0, ..}]);let owned,error=cloneDiagnostics(owner,diagnostics);if error!=Error.none {var release=owner;release.deinit();types.deinit();return default<Checked>(),error;}let patterns,error=squid_check_parameter_patterns::initPooled();if error!=Error.none {var release=owner;release.deinit();types.deinit();return default<Checked>(),error;}return Checked{owner:owner,types:types,parameter_patterns:patterns,expr_types:default<types::Id[:]>(),resolved:default<check::BindingId[:]>(),bindings:bindings,merges:default<check::Merge[:]>(),obligations:default<types::Obligation[:]>(),diagnostics:owned,body_elaborations:0, ..},Error.none;}
-fn rejectNumericSource(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],catalogs:const ImportedCatalog[:],unit:u32,options:ModuleOptions)->Checked,Error {var headers:SourceHeader[>..]=[];for imported in imports {headers.push(SourceHeader{ capability_parameters:imported.interface.capability_parameters, name:imported.name, namespace_:imported.namespace_, member:imported.member, target:imported.target, named_function:imported.interface.named_function, origin:imported.origin, expose:imported.expose, .. });}var source_catalogs:SourceCatalog[>..]=[];var declarations:SourceDeclaration[>..]=[];var spans:types::List[>..]=[];for imported in catalogs {if declarations.len>0xffffffff || imported.bindingCount()>0xffffffff-declarations.len {return default<Checked>(),Error.type_limit;}let start=declarations.len as u32;for index in 0..imported.bindingCount() {declarations.push(imported.declaration(index as u32));}spans.push(types::List{start,imported.bindingCount() as u32, ..});}for imported,index in catalogs {let span=spans[index];source_catalogs.push(SourceCatalog{producer:imported.catalog(),declarations:declarations[span.start..span.start+span.len],namespace_:imported.namespace_,name:imported.name,kind:imported.kind,index:imported.index,origin:imported.origin, ..});}let value,error=validateModuleSource(tree,pool,headers,source_catalogs,unit,options);if error!=Error.none {return default<Checked>(),error;}var validation=value;if validation.diagnostics.len==0 {validation.deinit();return default<Checked>(),Error.numeric_validation_incomplete;}let result,error=rejectedSource(validation.diagnostics);validation.deinit();return result,error;}
+fn rejectNumericSource(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],catalogs:const ImportedCatalog[:],unit:u32,options:ModuleOptions)->Checked,Error {
+    var headers:SourceHeader[>..]=[];
+    for imported in imports {
+        if !options.producer_capabilities.present {return default<Checked>(),Error.invalid_artifact;}
+        let published=options.producer_capabilities.value.published(imported.target);
+        if !published.present {return default<Checked>(),Error.invalid_artifact;}
+        headers.push(SourceHeader{
+            capability_parameters:published.value.capability_parameters,
+            named_function:published.value.named_function, target:imported.target,
+            name:imported.name, namespace_:imported.namespace_, member:imported.member,
+            origin:imported.origin, ..
+        });
+    }
+    var source_catalogs:SourceCatalog[>..]=[];var declarations:SourceDeclaration[>..]=[];var spans:types::List[>..]=[];for imported in catalogs {if declarations.len>0xffffffff || imported.bindingCount()>0xffffffff-declarations.len {return default<Checked>(),Error.type_limit;}let start=declarations.len as u32;for index in 0..imported.bindingCount() {declarations.push(imported.declaration(index as u32));}spans.push(types::List{start,imported.bindingCount() as u32, ..});}for imported,index in catalogs {let span=spans[index];source_catalogs.push(SourceCatalog{producer:imported.catalog(),declarations:declarations[span.start..span.start+span.len],namespace_:imported.namespace_,name:imported.name,kind:imported.kind,index:imported.index,origin:imported.origin, ..});}let value,error=validateModuleSource(tree,pool,headers,source_catalogs,unit,options);if error!=Error.none {return default<Checked>(),error;}var validation=value;if validation.diagnostics.len==0 {validation.deinit();return default<Checked>(),Error.numeric_validation_incomplete;}let result,error=rejectedSource(validation.diagnostics);validation.deinit();return result,error;}
 fn inferenceBudget(options:ModuleOptions)->i64 {
  if options.max_inference_transitions.present {return options.max_inference_transitions.value;}
  let configured=squid_inference_limits::configured();if configured>0x7fffffffffffffff {return 0x7fffffffffffffff;}return configured as i64;

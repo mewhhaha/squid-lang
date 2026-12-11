@@ -26,7 +26,7 @@ import .check_owners;
 import dictionary;
 fn checkEngine(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool,exhaustion:BudgetExhaustion&)->Checked,Error {
 resetWithState();
-var owner_import_arena=ImportArena{records:[]};
+var owner_import_arena=ImportArena{methods:[],records:[]};
 var owner_import_callees:u32[>..<]=[];
 var owner_import_variables:u32[>..<]=[];
 var owner_order_entries:OrderEntry[>..<]=[];

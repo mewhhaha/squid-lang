@@ -46,9 +46,15 @@ are declined as stale.
   regenerates `src/source_identity.goose`.
 
 For a local profile-guided build, use `sh compiler-goose/build.sh --pgo`.
-The `--ink-root DIR` option adds the Ink project tests to the training
-corpus, and `--target-cpu CPU` passes a Clang architecture target to both
-builds. For example, on the Gdev benchmark's Zen 4 host:
+The `--ink-root DIR` option adds seven Ink test projects to the five
+standalone training programs. They run through `serve-project` with test
+exports and runtime index checks. Training uses one worker so the compiler
+can save all execution counts on exit. The resulting executable can use
+multiple workers. Gdev stays outside the training set.
+
+`--target-cpu CPU` passes a Clang architecture target to both builds.
+Choose a CPU supported by the machine that will run the compiler. To
+reproduce the local build on the Gdev benchmark's Zen 4 host, run
 
 ```bash
 sh compiler-goose/build.sh --pgo --ink-root ../ink --target-cpu znver4

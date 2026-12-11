@@ -66,21 +66,6 @@ fn catalogModule(self_:const Engine&,unit:u32)->opt::Option<CatalogModule> {
  else {let module .= self_.checkedModule(unit);if module {return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}
  return opt::none<CatalogModule>();
 }
-fn valueImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::ImportedBinding,Error {
- assert(!self_.source_validation);let compiled .= self_.source.compiledModule(target.unit);var interface=default<check::SchemeInterface>();
- if compiled {interface=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(compiled.interface)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}else {
-  let producer .= self_.persistentProducer(target.unit);
-  if producer {interface=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(producer.interface,producer.summaries)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}
-  else {
-   if self_.persistent_cache!=0 {
-    let failure=self_.persistentCache().error;
-    if failure!=Error.none {return default<check::ImportedBinding>(),failure;}
-    return default<check::ImportedBinding>(),Error.invalid_artifact;
-   }
-   let module .= self_.checkedModule(target.unit);assert(module);interface=checkedInterface(module.checked,target);
-  }
- }return check::ImportedBinding{ target:target, interface:interface, origin:origin, .. },Error.none;
-}
 fn headerImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::SourceHeader {
  assert(self_.source_validation);let module=self_.catalogModule(target.unit);assert(module.present);let declaration=module.value.declaration(target.binding);return check::SourceHeader{ capability_parameters:declaration.capability_parameters, target:target, named_function:declaration.named_function, origin:origin, .. };
 }

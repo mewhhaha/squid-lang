@@ -28,6 +28,24 @@ INK_TRAINING = (
 )
 
 
+def train_ink(trainer, ink):
+    # Use the same runtime index checks and test exports as the project client.
+    # A single worker keeps the profile counters in the process that writes them.
+    sys.path.insert(0, str(ROOT))
+    from scripts.integration.project_client import ProjectClient
+
+    for name in INK_TRAINING:
+        with ProjectClient(executable=trainer, entry=ink / "tests" / name,
+                           std_root=ROOT / "std", prelude=ROOT / "std/prelude.sq",
+                           imports={"ink/": ink / "lib"}, inference_budget=20_000_000,
+                           test_mode=True, runtime_index_checks=True, frontend_workers=1) as client:
+            result = client.build(timeout_ms=60_000)
+            if not result.success:
+                sys.exit(f"Training failed on {name}\n{result.diagnostics}")
+            # A normal exit flushes Clang's profile before the next test.
+            client.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--goose", required=True)
@@ -40,15 +58,12 @@ def main():
     profdata = shutil.which("llvm-profdata")
     if not profdata:
         parser.error("llvm-profdata from the Clang toolchain is required")
-    training = [(ROOT / "benchmarks" / source, []) for source in TRAINING]
+    training = [ROOT / "benchmarks" / source for source in TRAINING]
+    sources = training.copy()
     if args.ink_root:
         ink = args.ink_root.resolve()
-        ink_options = [
-            "--test", "--alias", f"ink/={ink / 'lib'}",
-            "--inference-budget", "20000000",
-        ]
-        training.extend((ink / "tests" / source, ink_options) for source in INK_TRAINING)
-    for source, _ in training:
+        sources.extend(ink / "tests" / name for name in INK_TRAINING)
+    for source in sources:
         if not source.is_file():
             parser.error(f"missing training source {source}")
 
@@ -73,7 +88,11 @@ def main():
             build.append(f"--cflag=-march={args.target_cpu}")
         trainer = work / "trainer"
         if args.ink_root:
-            generation = ["--cflag=-fprofile-generate", "--cflag=-fprofile-update=atomic"]
+            # ProjectClient isolates the child environment. Give the trainer
+            # a private default profile directory for the project sessions.
+            project_profiles = work / "projects"
+            generation = [f"--cflag=-fprofile-generate={project_profiles}",
+                          "--cflag=-fprofile-update=atomic"]
             # Clang 23 can crash in jump threading on the compiler's profile.
             optimization = [
                 "--cflag=-mllvm", "--cflag=-jump-threading-threshold=0",
@@ -86,18 +105,26 @@ def main():
             use = "-fprofile-instr-use"
         subprocess.run([*build, *generation, "--output", trainer], check=True)
         profiles = []
-        for index, (source, options) in enumerate(training):
+        for index, source in enumerate(training):
             profile = work / f"train-{index}.profraw"
             result = subprocess.run(
                 [trainer, "build-project", source,
                  work / "training.wasm", "--std-root", ROOT / "std",
-                 "--prelude", ROOT / "std/prelude.sq", "--frontend-workers", "1",
-                 *options],
+                 "--prelude", ROOT / "std/prelude.sq", "--frontend-workers", "1"],
                 timeout=20, capture_output=True, text=True,
                 env={**os.environ, "LLVM_PROFILE_FILE": str(profile)})
             if result.returncode:
                 sys.exit(f"Training failed on {source}\n{result.stdout}{result.stderr}")
             profiles.append(profile)
+        if args.ink_root:
+            # Exclude the bootstrap's prepare-prelude profile.
+            for path in project_profiles.glob("*.profraw"):
+                path.unlink()
+            train_ink(trainer, ink)
+            generated = sorted(project_profiles.glob("*.profraw"))
+            if not generated:
+                sys.exit("Ink training produced no profile")
+            profiles.extend(generated)
 
         merged = work / "training.profdata"
         subprocess.run([profdata, "merge", "-o", merged, *profiles], check=True, timeout=30)
