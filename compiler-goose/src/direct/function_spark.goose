@@ -12035,33 +12035,7 @@ fn matchU8PopcntExpr(g: const Generator&, m: const Module&, env: const Env&, id_
 
 // Resolves a `#[U8]` or `&[U8]` value to (base_loc, len_loc, need_nonzero, mem_idx, ok) without emitting traps for views.
 fn loadU8BufPtrLen(g: Generator&, f: Fn&, val: Val) -> u32, u32, bool, u32, bool {
-    let tg = tagOf(g, val.ty);
-    if tg == squid_direct_types::Tag.array {
-        if tagOf(g, g.types.node(val.ty).a) != squid_direct_types::Tag.u8_ { return 0, 0, false, 0, false; }
-        let ada = findDirectArrayBySlot(f, w(g, val, 0));
-        if ada >= 0 && f.direct_arrays[ada].scalar_packed { return 0, 0, false, 0, false; }
-        let b, l = ensureCheckedArray(g, f, val);
-        return b, l, false, 0, true;
-    }
-    if tg == squid_direct_types::Tag.view {
-        if tagOf(g, g.types.node(val.ty).a) != squid_direct_types::Tag.u8_ { return 0, 0, false, 0, false; }
-        let vm = viewMemKind(g, f, val);
-        if vm == 1 {
-            return w(g, val, 2), w(g, val, 3), false, 1, true;
-        }
-        if vm != 0 { return 0, 0, false, 0, false; }
-        let vslot = w(g, val, 0);
-        let vgen = w(g, val, 1);
-        let vstart = w(g, val, 2);
-        let vlen = w(g, val, 3);
-        let cv = findCheckedView(f, vslot, vgen, vstart, vlen);
-        if cv >= 0 {
-            return f.checked_views[cv].base, vlen, false, 0, true;
-        }
-        let b = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, 1, false);
-        return b, vlen, true, 0, true;
-    }
-    return 0, 0, false, 0, false;
+    return loadScalarBufPtrLen(g, f, val, squid_direct_types::Tag.u8_, 1);
 }
 
 fn isValidU8BufVal(g: const Generator&, f: const Fn&, val: Val) -> bool {
@@ -12370,6 +12344,146 @@ recursive fn emitU8VecExpr(g: Generator&, f: Fn&, m: const Module&, plan: const 
     }
 }
 
+// Materialize one vector input and conjoin its bounds and overlap checks.
+fn emitLaneSource(g: Generator&, f: Fn&, val: Val, off: u32, index: u32, count: u32, guard_local: u32,
+    dst_ptr: u32, wide: bool,
+) -> u32, u32, bool, Error {
+    let elem = if wide { squid_direct_types::Tag.u64_ } else { squid_direct_types::Tag.u8_ };
+    let bytes: u32 = if wide { 8 } else { 1 };
+    let base, length, need_base, mem, ready = loadScalarBufPtrLen(g, f, val, elem, bytes);
+    if !ready { return 0, 0, false, squid_direct_types::Error.none; }
+    let start = local32(g, f);
+    if off == 0 {
+        lget(g, index); lset(g, start);
+    } else {
+        let offset, err = expr(g, f, off);
+        if err != squid_direct_types::Error.none { return 0, 0, false, err; }
+        lget(g, w(g, offset, 0)); lget(g, index); op(g, OP_i32_add); lset(g, start);
+    }
+    let ptr = local32(g, f);
+    lget(g, base); lget(g, start);
+    if wide { i32Const(g, 3); op(g, OP_i32_shl); }
+    op(g, OP_i32_add); lset(g, ptr);
+
+    let end = local32(g, f);
+    lget(g, guard_local);
+    if need_base { lget(g, base); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); }
+    if off != 0 { lget(g, start); lget(g, index); op(g, OP_i32_ge_u); op(g, OP_i32_and); }
+    lget(g, start); lget(g, count); op(g, OP_i32_add); ltee(g, end);
+    lget(g, start); op(g, OP_i32_ge_u); op(g, OP_i32_and);
+    lget(g, end); lget(g, length); op(g, OP_i32_le_u); op(g, OP_i32_and);
+    if dst_ptr != 0xffffffff && mem == 0 {
+        // A source chunk before the write pointer must end before the write begins.
+        lget(g, ptr); lget(g, dst_ptr); op(g, OP_i32_ge_u);
+        lget(g, dst_ptr); lget(g, ptr); op(g, OP_i32_sub); i32Const(g, 16); op(g, OP_i32_ge_u);
+        op(g, OP_i32_or);
+        op(g, OP_i32_and);
+    }
+    lset(g, guard_local);
+    return ptr, mem, true, squid_direct_types::Error.none;
+}
+
+fn emitLaneCount(g: Generator&, f: Fn&, index: u32, end_local: u32) -> u32 {
+    let count = local32(g, f);
+    lget(g, end_local); lget(g, index); op(g, OP_i32_gt_u);
+    let cnt_if = open(g, f, OP_if_);
+    lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
+    popCheckedArraysAt(f, cnt_if);
+    op(g, OP_else_);
+    i32Const(g, 0); lset(g, count);
+    close(g, f);
+    return count;
+}
+
+fn planByteLoopSource(g: const Generator&, f: const Fn&, m: const Module&, info: squid_check_core::LoopInfo,
+    source: Val, zipped_views: Vals, plan: U8VecPlan&,
+) -> bool {
+    let is_array = info.kind == squid_check_core::LoopKind.array;
+    let pat = m.pattern(info.pattern);
+    if is_array {
+        if zipped_views.len != 0 {
+            if zipped_views.len > 4 || pat.tag != squid_check_core::PatternTag.product {
+                return false;
+            }
+            let pch = m.patternChildren(info.pattern);
+            if pch.len != (zipped_views.len as i64) { return false; }
+            for zi in 0..pch.len {
+                let cp = m.pattern(pch[zi]);
+                if cp.tag != squid_check_core::PatternTag.bind { return false; }
+                let zv = g.s.vals[zipped_views.start + zi];
+                if !isValidU8BufVal(g, f, zv) { return false; }
+                plan.src_vals[zi] = zv;
+                plan.src_offs[zi] = 0;
+                plan.elem_bs[zi] = cp.a;
+            }
+            plan.src_len = pch.len;
+            plan.elem_len = pch.len;
+        } else {
+            if pat.tag != squid_check_core::PatternTag.bind || !isValidU8BufVal(g, f, source) {
+                return false;
+            }
+            plan.src_vals[0] = source;
+            plan.src_offs[0] = 0;
+            plan.elem_bs[0] = pat.a;
+            plan.src_len = 1;
+            plan.elem_len = 1;
+        }
+    } else {
+        if pat.tag != squid_check_core::PatternTag.bind { return false; }
+        plan.iter_b = pat.a;
+    }
+    return true;
+}
+
+fn laneLoopStatements(m: const Module&, body: u32, stmts: u32[8]&) -> i64 {
+    var stmts_len: i64 = 0;
+    let bn = m.node(body);
+    if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
+        let ch = m.children(body);
+        if ch.len == 0 || ch.len > 8 { return 0; }
+        for si in 0..ch.len { stmts[si] = ch[si]; }
+        stmts_len = ch.len;
+    } else {
+        stmts[0] = body;
+        stmts_len = 1;
+    }
+    return stmts_len;
+}
+
+fn planByteAliases(g: const Generator&, f: const Fn&, m: const Module&, plan: U8VecPlan&, aliases: const u32[:]) -> bool {
+    for stmt in aliases {
+        let cn = m.node(stmt);
+        if cn.tag != squid_check_core::Tag.bind || cn.c != 0 || m.binding(cn.a).scheme.variables.len != 0 {
+            return false;
+        }
+        let aok, aoff = matchU8LinearIndex(g, f, m, cn.b, plan);
+        if aok {
+            if plan.idx_alias_len >= 4 { return false; }
+            plan.idx_alias_bs[plan.idx_alias_len] = cn.a;
+            plan.idx_alias_offs[plan.idx_alias_len] = aoff;
+            plan.idx_alias_len += 1;
+            continue;
+        }
+        if plan.alias_len >= 4 || !checkU8VecExpr(g, f, m, plan, cn.b, 0) {
+            return false;
+        }
+        plan.alias_bs[plan.alias_len] = cn.a;
+        plan.alias_exprs[plan.alias_len] = cn.b;
+        plan.alias_len += 1;
+    }
+    return true;
+}
+
+fn materializeByteLookup(g: Generator&, f: Fn&, plan: U8VecPlan&) {
+    for k in 0..plan.inlined_len {
+        g.recordInlined(plan.inlined_ts[k].unit, plan.inlined_ts[k].binding);
+    }
+    if plan.has_lut {
+        recordU8CaseLutFold(g, plan.lut);
+        plan.lut_locs = initU8CaseLutLocals(g, f, plan.lut, true);
+    }
+}
+
 // 16-wide U8 elementwise in-place loop vectorizer:
 //   for i in start..end: dst[d_off + i] := u8_expr
 fn tryEmitU8ElementwiseForLoop(
@@ -12406,17 +12520,8 @@ fn tryEmitU8ElementwiseForLoop(
         }
 
         var stmts: u32[8] = [0; 8];
-        var stmts_len: i64 = 0;
-        let bn = m.node(info.body);
-        if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
-            let ch = m.children(info.body);
-            if ch.len == 0 || ch.len > 8 { return squid_direct_types::Error.none; }
-            for si in 0..ch.len { stmts[si] = ch[si]; }
-            stmts_len = ch.len;
-        } else {
-            stmts[0] = info.body;
-            stmts_len = 1;
-        }
+        let stmts_len = laneLoopStatements(m, info.body, stmts);
+        if stmts_len == 0 { return squid_direct_types::Error.none; }
 
         let last_n = m.node(stmts[stmts_len - 1]);
         var uid: u32 = 0;
@@ -12446,25 +12551,8 @@ fn tryEmitU8ElementwiseForLoop(
         dst_val = dv;
 
         // Leading statements: affine U32 index aliases or pure U8 aliases.
-        for si in 0..(stmts_len - 1) {
-            let cn = m.node(stmts[si]);
-            if cn.tag != squid_check_core::Tag.bind || cn.c != 0 || m.binding(cn.a).scheme.variables.len != 0 {
-                return squid_direct_types::Error.none;
-            }
-            let aok, aoff = matchU8LinearIndex(g, f, m, cn.b, plan);
-            if aok {
-                if plan.idx_alias_len >= 4 { return squid_direct_types::Error.none; }
-                plan.idx_alias_bs[plan.idx_alias_len] = cn.a;
-                plan.idx_alias_offs[plan.idx_alias_len] = aoff;
-                plan.idx_alias_len += 1;
-                continue;
-            }
-            if plan.alias_len >= 4 || !checkU8VecExpr(g, f, m, plan, cn.b, 0) {
-                return squid_direct_types::Error.none;
-            }
-            plan.alias_bs[plan.alias_len] = cn.a;
-            plan.alias_exprs[plan.alias_len] = cn.b;
-            plan.alias_len += 1;
+        if !planByteAliases(g, f, m, plan, stmts[..stmts_len - 1]) {
+            return squid_direct_types::Error.none;
         }
 
         let d_ok, d_off = matchU8LinearIndex(g, f, m, sels[0].index, plan);
@@ -12513,13 +12601,7 @@ fn tryEmitU8ElementwiseForLoop(
 
     if !matched { return squid_direct_types::Error.none; }
 
-    for k in 0..plan.inlined_len {
-        g.recordInlined(plan.inlined_ts[k].unit, plan.inlined_ts[k].binding);
-    }
-    if plan.has_lut {
-        recordU8CaseLutFold(g, plan.lut);
-        plan.lut_locs = initU8CaseLutLocals(g, f, plan.lut, true);
-    }
+    materializeByteLookup(g, f, plan);
 
     // Evaluate invariant U8 operands and splat.
     for k in 0..plan.inv_len {
@@ -12532,14 +12614,7 @@ fn tryEmitU8ElementwiseForLoop(
         plan.inv_vlocs[k] = vl;
     }
 
-    let count = local32(g, f);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_gt_u);
-    let cnt_if = open(g, f, OP_if_);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
-    popCheckedArraysAt(f, cnt_if);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, count);
-    close(g, f);
+    let count = emitLaneCount(g, f, index, end_local);
 
     let simd_n = local32(g, f);
     lget(g, count); i32Const(g, 0xfffffff0); op(g, OP_i32_and); lset(g, simd_n);
@@ -12576,40 +12651,11 @@ fn tryEmitU8ElementwiseForLoop(
             plan.src_mems[k] = 0;
             continue;
         }
-        let sbase, slen, snz, smem, sok = loadU8BufPtrLen(g, f, plan.src_vals[k]);
-        if !sok { return squid_direct_types::Error.none; }
-        let sstart = local32(g, f);
-        if plan.src_offs[k] == 0 {
-            lget(g, index); lset(g, sstart);
-        } else {
-            let sov, soerr = expr(g, f, plan.src_offs[k]);
-            if soerr != squid_direct_types::Error.none { return soerr; }
-            lget(g, w(g, sov, 0)); lget(g, index); op(g, OP_i32_add); lset(g, sstart);
-        }
-        let sptr = local32(g, f);
-        lget(g, sbase); lget(g, sstart); op(g, OP_i32_add); lset(g, sptr);
-        plan.src_ptrs[k] = sptr;
-        plan.src_mems[k] = smem;
-
-        let send_idx = local32(g, f);
-        lget(g, guard_loc);
-        if snz {
-            lget(g, sbase); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
-        }
-        if plan.src_offs[k] != 0 {
-            lget(g, sstart); lget(g, index); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        }
-        lget(g, sstart); lget(g, count); op(g, OP_i32_add); ltee(g, send_idx);
-        lget(g, sstart); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        lget(g, send_idx); lget(g, slen); op(g, OP_i32_le_u); op(g, OP_i32_and);
-        if smem == 0 {
-            // Exact alias safety: sptr >= dst_ptr || (dst_ptr - sptr) >= 16
-            lget(g, sptr); lget(g, dst_ptr); op(g, OP_i32_ge_u);
-            lget(g, dst_ptr); lget(g, sptr); op(g, OP_i32_sub); i32Const(g, 16); op(g, OP_i32_ge_u);
-            op(g, OP_i32_or);
-            op(g, OP_i32_and);
-        }
-        lset(g, guard_loc);
+        let ptr, mem, ready, err = emitLaneSource(g, f, plan.src_vals[k], plan.src_offs[k], index, count, guard_loc, dst_ptr, false);
+        if err != squid_direct_types::Error.none { return err; }
+        if !ready { return squid_direct_types::Error.none; }
+        plan.src_ptrs[k] = ptr;
+        plan.src_mems[k] = mem;
     }
 
     for k in 0..plan.alias_len {
@@ -12795,39 +12841,7 @@ fn tryEmitU8PopcntAndLoop(
 
     {
         let m .= g.units[f.unit - 1];
-        let pat = m.pattern(info.pattern);
-        if is_array {
-            if zipped_views.len != 0 {
-                if zipped_views.len > 4 || pat.tag != squid_check_core::PatternTag.product {
-                    return squid_direct_types::Error.none;
-                }
-                let pch = m.patternChildren(info.pattern);
-                if pch.len != (zipped_views.len as i64) { return squid_direct_types::Error.none; }
-                for zi in 0..pch.len {
-                    let cp = m.pattern(pch[zi]);
-                    if cp.tag != squid_check_core::PatternTag.bind { return squid_direct_types::Error.none; }
-                    let zv = g.s.vals[zipped_views.start + zi];
-                    if !isValidU8BufVal(g, f, zv) { return squid_direct_types::Error.none; }
-                    plan.src_vals[zi] = zv;
-                    plan.src_offs[zi] = 0;
-                    plan.elem_bs[zi] = cp.a;
-                }
-                plan.src_len = pch.len;
-                plan.elem_len = pch.len;
-            } else {
-                if pat.tag != squid_check_core::PatternTag.bind || !isValidU8BufVal(g, f, source) {
-                    return squid_direct_types::Error.none;
-                }
-                plan.src_vals[0] = source;
-                plan.src_offs[0] = 0;
-                plan.elem_bs[0] = pat.a;
-                plan.src_len = 1;
-                plan.elem_len = 1;
-            }
-        } else {
-            if pat.tag != squid_check_core::PatternTag.bind { return squid_direct_types::Error.none; }
-            plan.iter_b = pat.a;
-        }
+        if !planByteLoopSource(g, f, m, info, source, zipped_views, plan) { return squid_direct_types::Error.none; }
 
         let carries = m.loopCarries(loop_id);
         if carries.len == 0 || carries.len > 64 { return squid_direct_types::Error.none; }
@@ -12848,37 +12862,11 @@ fn tryEmitU8PopcntAndLoop(
         let red_back = carries[red_ci].backedge;
 
         var stmts: u32[8] = [0; 8];
-        var stmts_len: i64 = 0;
-        let bn = m.node(info.body);
-        if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
-            let ch = m.children(info.body);
-            if ch.len == 0 || ch.len > 8 { return squid_direct_types::Error.none; }
-            for si in 0..ch.len { stmts[si] = ch[si]; }
-            stmts_len = ch.len;
-        } else {
-            stmts[0] = info.body;
-            stmts_len = 1;
-        }
+        let stmts_len = laneLoopStatements(m, info.body, stmts);
+        if stmts_len == 0 { return squid_direct_types::Error.none; }
 
-        for si in 0..(stmts_len - 1) {
-            let cn = m.node(stmts[si]);
-            if cn.tag != squid_check_core::Tag.bind || cn.c != 0 || m.binding(cn.a).scheme.variables.len != 0 {
-                return squid_direct_types::Error.none;
-            }
-            let aok, aoff = matchU8LinearIndex(g, f, m, cn.b, plan);
-            if aok {
-                if plan.idx_alias_len >= 4 { return squid_direct_types::Error.none; }
-                plan.idx_alias_bs[plan.idx_alias_len] = cn.a;
-                plan.idx_alias_offs[plan.idx_alias_len] = aoff;
-                plan.idx_alias_len += 1;
-                continue;
-            }
-            if plan.alias_len >= 4 || !checkU8VecExpr(g, f, m, plan, cn.b, 0) {
-                return squid_direct_types::Error.none;
-            }
-            plan.alias_bs[plan.alias_len] = cn.a;
-            plan.alias_exprs[plan.alias_len] = cn.b;
-            plan.alias_len += 1;
+        if !planByteAliases(g, f, m, plan, stmts[..stmts_len - 1]) {
+            return squid_direct_types::Error.none;
         }
 
         let last_n = m.node(stmts[stmts_len - 1]);
@@ -12920,13 +12908,7 @@ fn tryEmitU8PopcntAndLoop(
     if popcnt_target.binding != 0 {
         g.recordInlined(popcnt_target.unit, popcnt_target.binding);
     }
-    for k in 0..plan.inlined_len {
-        g.recordInlined(plan.inlined_ts[k].unit, plan.inlined_ts[k].binding);
-    }
-    if plan.has_lut {
-        recordU8CaseLutFold(g, plan.lut);
-        plan.lut_locs = initU8CaseLutLocals(g, f, plan.lut, true);
-    }
+    materializeByteLookup(g, f, plan);
     var inv_slocs: u32[4] = [0; 4];
     for k in 0..plan.inv_len {
         let iv, ierr = expr(g, f, plan.inv_ids[k]);
@@ -12941,14 +12923,7 @@ fn tryEmitU8PopcntAndLoop(
 
     let pure_bw = plan.alias_len == 0 && !plan.has_lut && isPureBitwiseU8Expr(g, f, g.units[f.unit - 1], plan, u8_root);
 
-    let count = local32(g, f);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_gt_u);
-    let cnt_if = open(g, f, OP_if_);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
-    popCheckedArraysAt(f, cnt_if);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, count);
-    close(g, f);
+    let count = emitLaneCount(g, f, index, end_local);
 
     let step_n = local32(g, f);
     lget(g, count); i32Const(g, if pure_bw { 0xfffffffc } else { 0xfffffff0 }); op(g, OP_i32_and); lset(g, step_n);
@@ -12964,33 +12939,11 @@ fn tryEmitU8PopcntAndLoop(
             plan.src_mems[0] = 1;
             continue;
         }
-        let sbase, slen, snz, smem, sok = loadU8BufPtrLen(g, f, plan.src_vals[k]);
-        if !sok { return squid_direct_types::Error.none; }
-        let sstart = local32(g, f);
-        if plan.src_offs[k] == 0 {
-            lget(g, index); lset(g, sstart);
-        } else {
-            let sov, soerr = expr(g, f, plan.src_offs[k]);
-            if soerr != squid_direct_types::Error.none { return soerr; }
-            lget(g, w(g, sov, 0)); lget(g, index); op(g, OP_i32_add); lset(g, sstart);
-        }
-        let sptr = local32(g, f);
-        lget(g, sbase); lget(g, sstart); op(g, OP_i32_add); lset(g, sptr);
-        plan.src_ptrs[k] = sptr;
-        plan.src_mems[k] = smem;
-
-        let send_idx = local32(g, f);
-        lget(g, guard_loc);
-        if snz {
-            lget(g, sbase); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
-        }
-        if plan.src_offs[k] != 0 {
-            lget(g, sstart); lget(g, index); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        }
-        lget(g, sstart); lget(g, count); op(g, OP_i32_add); ltee(g, send_idx);
-        lget(g, sstart); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        lget(g, send_idx); lget(g, slen); op(g, OP_i32_le_u); op(g, OP_i32_and);
-        lset(g, guard_loc);
+        let ptr, mem, ready, err = emitLaneSource(g, f, plan.src_vals[k], plan.src_offs[k], index, count, guard_loc, 0xffffffff, false);
+        if err != squid_direct_types::Error.none { return err; }
+        if !ready { return squid_direct_types::Error.none; }
+        plan.src_ptrs[k] = ptr;
+        plan.src_mems[k] = mem;
     }
 
     for k in 0..plan.alias_len {
@@ -14767,72 +14720,14 @@ fn tryEmitU8EarlyExitLoop(
 
     {
         let m .= g.units[f.unit - 1];
-        let pat = m.pattern(info.pattern);
-        if is_array {
-            if zipped_views.len != 0 {
-                if zipped_views.len > 4 || pat.tag != squid_check_core::PatternTag.product {
-                    return squid_direct_types::Error.none;
-                }
-                let pch = m.patternChildren(info.pattern);
-                if pch.len != (zipped_views.len as i64) { return squid_direct_types::Error.none; }
-                for zi in 0..pch.len {
-                    let cp = m.pattern(pch[zi]);
-                    if cp.tag != squid_check_core::PatternTag.bind { return squid_direct_types::Error.none; }
-                    let zv = g.s.vals[zipped_views.start + zi];
-                    if !isValidU8BufVal(g, f, zv) { return squid_direct_types::Error.none; }
-                    plan.src_vals[zi] = zv;
-                    plan.src_offs[zi] = 0;
-                    plan.elem_bs[zi] = cp.a;
-                }
-                plan.src_len = pch.len;
-                plan.elem_len = pch.len;
-            } else {
-                if pat.tag != squid_check_core::PatternTag.bind || !isValidU8BufVal(g, f, source) {
-                    return squid_direct_types::Error.none;
-                }
-                plan.src_vals[0] = source;
-                plan.src_offs[0] = 0;
-                plan.elem_bs[0] = pat.a;
-                plan.src_len = 1;
-                plan.elem_len = 1;
-            }
-        } else {
-            if pat.tag != squid_check_core::PatternTag.bind { return squid_direct_types::Error.none; }
-            plan.iter_b = pat.a;
-        }
+        if !planByteLoopSource(g, f, m, info, source, zipped_views, plan) { return squid_direct_types::Error.none; }
 
         var stmts: u32[8] = [0; 8];
-        var stmts_len: i64 = 0;
-        let bn = m.node(info.body);
-        if bn.tag == squid_check_core::Tag.suite || bn.tag == squid_check_core::Tag.block_ {
-            let ch = m.children(info.body);
-            if ch.len == 0 || ch.len > 8 { return squid_direct_types::Error.none; }
-            for si in 0..ch.len { stmts[si] = ch[si]; }
-            stmts_len = ch.len;
-        } else {
-            stmts[0] = info.body;
-            stmts_len = 1;
-        }
+        let stmts_len = laneLoopStatements(m, info.body, stmts);
+        if stmts_len == 0 { return squid_direct_types::Error.none; }
 
-        for si in 0..(stmts_len - 1) {
-            let cn = m.node(stmts[si]);
-            if cn.tag != squid_check_core::Tag.bind || cn.c != 0 || m.binding(cn.a).scheme.variables.len != 0 {
-                return squid_direct_types::Error.none;
-            }
-            let aok, aoff = matchU8LinearIndex(g, f, m, cn.b, plan);
-            if aok {
-                if plan.idx_alias_len >= 4 { return squid_direct_types::Error.none; }
-                plan.idx_alias_bs[plan.idx_alias_len] = cn.a;
-                plan.idx_alias_offs[plan.idx_alias_len] = aoff;
-                plan.idx_alias_len += 1;
-                continue;
-            }
-            if plan.alias_len >= 4 || !checkU8VecExpr(g, f, m, plan, cn.b, 0) {
-                return squid_direct_types::Error.none;
-            }
-            plan.alias_bs[plan.alias_len] = cn.a;
-            plan.alias_exprs[plan.alias_len] = cn.b;
-            plan.alias_len += 1;
+        if !planByteAliases(g, f, m, plan, stmts[..stmts_len - 1]) {
+            return squid_direct_types::Error.none;
         }
 
         let last_id = stmts[stmts_len - 1];
@@ -14865,13 +14760,7 @@ fn tryEmitU8EarlyExitLoop(
 
     if !matched { return squid_direct_types::Error.none; }
 
-    for k in 0..plan.inlined_len {
-        g.recordInlined(plan.inlined_ts[k].unit, plan.inlined_ts[k].binding);
-    }
-    if plan.has_lut {
-        recordU8CaseLutFold(g, plan.lut);
-        plan.lut_locs = initU8CaseLutLocals(g, f, plan.lut, true);
-    }
+    materializeByteLookup(g, f, plan);
     for k in 0..plan.inv_len {
         let iv, ierr = expr(g, f, plan.inv_ids[k]);
         if ierr != squid_direct_types::Error.none { return ierr; }
@@ -14882,14 +14771,7 @@ fn tryEmitU8EarlyExitLoop(
         plan.inv_vlocs[k] = vl;
     }
 
-    let count = local32(g, f);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_gt_u);
-    let cnt_if = open(g, f, OP_if_);
-    lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
-    popCheckedArraysAt(f, cnt_if);
-    op(g, OP_else_);
-    i32Const(g, 0); lset(g, count);
-    close(g, f);
+    let count = emitLaneCount(g, f, index, end_local);
 
     let simd_n = local32(g, f);
     lget(g, count); i32Const(g, 0xfffffff0); op(g, OP_i32_and); lset(g, simd_n);
@@ -14905,33 +14787,11 @@ fn tryEmitU8EarlyExitLoop(
             plan.src_mems[0] = 1;
             continue;
         }
-        let sbase, slen, snz, smem, sok = loadU8BufPtrLen(g, f, plan.src_vals[k]);
-        if !sok { return squid_direct_types::Error.none; }
-        let sstart = local32(g, f);
-        if plan.src_offs[k] == 0 {
-            lget(g, index); lset(g, sstart);
-        } else {
-            let sov, soerr = expr(g, f, plan.src_offs[k]);
-            if soerr != squid_direct_types::Error.none { return soerr; }
-            lget(g, w(g, sov, 0)); lget(g, index); op(g, OP_i32_add); lset(g, sstart);
-        }
-        let sptr = local32(g, f);
-        lget(g, sbase); lget(g, sstart); op(g, OP_i32_add); lset(g, sptr);
-        plan.src_ptrs[k] = sptr;
-        plan.src_mems[k] = smem;
-
-        let send_idx = local32(g, f);
-        lget(g, guard_loc);
-        if snz {
-            lget(g, sbase); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
-        }
-        if plan.src_offs[k] != 0 {
-            lget(g, sstart); lget(g, index); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        }
-        lget(g, sstart); lget(g, count); op(g, OP_i32_add); ltee(g, send_idx);
-        lget(g, sstart); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        lget(g, send_idx); lget(g, slen); op(g, OP_i32_le_u); op(g, OP_i32_and);
-        lset(g, guard_loc);
+        let ptr, mem, ready, err = emitLaneSource(g, f, plan.src_vals[k], plan.src_offs[k], index, count, guard_loc, 0xffffffff, false);
+        if err != squid_direct_types::Error.none { return err; }
+        if !ready { return squid_direct_types::Error.none; }
+        plan.src_ptrs[k] = ptr;
+        plan.src_mems[k] = mem;
     }
 
     for k in 0..plan.alias_len {
@@ -17267,36 +17127,11 @@ fn tryEmitU64BitwiseForLoop(
         let s_arr_val, s_ok, serr = materializeU64ArrVal(g, f, plan.srcs[k], loop_id);
         if serr != squid_direct_types::Error.none { return serr; }
         if !s_ok { return squid_direct_types::Error.none; }
-        let sbase, slen, snz, smem, sbok = loadScalarBufPtrLen(g, f, s_arr_val, squid_direct_types::Tag.u64_, 8);
-        if !sbok { return squid_direct_types::Error.none; }
-        let sstart = local32(g, f);
-        if plan.srcs[k].off_id == 0 {
-            lget(g, index); lset(g, sstart);
-        } else {
-            let sov, soerr = expr(g, f, plan.srcs[k].off_id);
-            if soerr != squid_direct_types::Error.none { return soerr; }
-            lget(g, w(g, sov, 0)); lget(g, index); op(g, OP_i32_add); lset(g, sstart);
-        }
-        let sptr = local32(g, f);
-        lget(g, sbase); lget(g, sstart); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, sptr);
-        plan.srcs[k].ptr_loc = sptr;
-        plan.srcs[k].mem_idx = smem;
-
-        let send = local32(g, f);
-        lget(g, guard_loc);
-        if snz { lget(g, sbase); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); }
-        if plan.srcs[k].off_id != 0 { lget(g, sstart); lget(g, index); op(g, OP_i32_ge_u); op(g, OP_i32_and); }
-        lget(g, sstart); lget(g, avail_n); op(g, OP_i32_add); ltee(g, send);
-        lget(g, sstart); op(g, OP_i32_ge_u); op(g, OP_i32_and);
-        lget(g, send); lget(g, slen); op(g, OP_i32_le_u); op(g, OP_i32_and);
-        if smem == 0 {
-            // Exact alias safety: sptr >= dst_ptr || (dst_ptr - sptr) >= 16
-            lget(g, sptr); lget(g, dst_ptr); op(g, OP_i32_ge_u);
-            lget(g, dst_ptr); lget(g, sptr); op(g, OP_i32_sub); i32Const(g, 16); op(g, OP_i32_ge_u);
-            op(g, OP_i32_or);
-            op(g, OP_i32_and);
-        }
-        lset(g, guard_loc);
+        let ptr, mem, ready, err = emitLaneSource(g, f, s_arr_val, plan.srcs[k].off_id, index, avail_n, guard_loc, dst_ptr, true);
+        if err != squid_direct_types::Error.none { return err; }
+        if !ready { return squid_direct_types::Error.none; }
+        plan.srcs[k].ptr_loc = ptr;
+        plan.srcs[k].mem_idx = mem;
     }
 
     for k in 0..plan.inv_len {

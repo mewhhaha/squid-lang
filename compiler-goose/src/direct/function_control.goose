@@ -21323,115 +21323,6 @@ fn noteStore(g: Generator&, f: Fn&, value: Val) -> Error {
     }
     return squid_direct_types::Error.none;
 }
-// Collect byte offsets of plain-element owner/view handles inside the flat memory
-// layout of a non-recursive copied-box value (`copiedBox == true`). Returns `false`
-// if any memory-holding part is recursive, nested-owner, closure, multi-variant sum,
-// or exceeds the fixed 16-slot buffer.
-recursive fn collectFlatPlainOwnerOffsets(g: Generator&, ty: Ty, base_off: u32, out: u32[16]&, out_len: i64&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
-    if !holds { return true, squid_direct_types::Error.none; }
-    let rec, rerr = g.types.isRecursive(ty);
-    if rerr != squid_direct_types::Error.none { return false, rerr; }
-    if rec { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
-        array, packed, seq, view, ref, link => {
-            let elem_holds, herr = g.contentsHoldMemory(n.a);
-            if herr != squid_direct_types::Error.none { return false, herr; }
-            if elem_holds || out_len >= 16 { return false, squid_direct_types::Error.none; }
-            out[out_len] = base_off;
-            out_len += 1;
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let ioff, ierr = g.types.tupleItemByteOffset(ty, index);
-                if ierr != squid_direct_types::Error.none { return false, ierr; }
-                let ok, oerr = collectFlatPlainOwnerOffsets(g, item, base_off + ioff, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        record => {
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let foff, ferr = g.types.recordFieldByteOffset(ty, index);
-                if ferr != squid_direct_types::Error.none { return false, ferr; }
-                let ok, oerr = collectFlatPlainOwnerOffsets(g, field, base_off + foff, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
-            if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectFlatPlainOwnerOffsets(g, payload, base_off, out, out_len);
-        },
-        _ => { return false, squid_direct_types::Error.none; },
-    }
-}
-// Collect owner-slot locals of plain-element owner/view handles inside an unboxed Val.
-recursive fn collectRegPlainOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[16]&, out_len: i64&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
-    if !holds { return true, squid_direct_types::Error.none; }
-    let boxed, berr = g.types.boxed(ty);
-    if berr != squid_direct_types::Error.none { return false, berr; }
-    if boxed { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
-        array, packed, seq, view, ref, link => {
-            let elem_holds, herr = g.contentsHoldMemory(n.a);
-            if herr != squid_direct_types::Error.none { return false, herr; }
-            if elem_holds || out_len >= 16 { return false, squid_direct_types::Error.none; }
-            out[out_len] = g.s.words[words];
-            out_len += 1;
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            var at: u32 = 0;
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let layout, lerr = g.types.layout(item);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                let width = layout.len as u32;
-                let ok, oerr = collectRegPlainOwnerSlots(g, item, words + at, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                at += width;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        record => {
-            var at: u32 = 0;
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let layout, lerr = g.types.layout(field);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                let width = layout.len as u32;
-                let ok, oerr = collectRegPlainOwnerSlots(g, field, words + at, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                at += width;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
-            if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectRegPlainOwnerSlots(g, payload, words, out, out_len);
-        },
-        _ => { return false, squid_direct_types::Error.none; },
-    }
-}
 // Records a store into the owner at `dst_slot`, propagating normalized age into `rt.escape_min_slot`.
 // When `value` is a non-recursive flat value whose only memory-holding leaves are plain-element
 // owners/views (such as `render.Draw` holding static `&no_extra[0..0]`), only a leaf temporary
@@ -21458,7 +21349,7 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
     var items: u32[16] = [0; 16];
     var count: i64 = 0;
     if boxed && !rec {
-        let ok, cerr = collectFlatPlainOwnerOffsets(g, value.ty, 0, items, count);
+        let ok, cerr = collectBoundedOwnerLocations(g, value.ty, 0, items[..], count, OwnerLocationMode.flat_plain_handles);
         if cerr != squid_direct_types::Error.none { return cerr; }
         if ok {
             if count > 0 {
@@ -21482,7 +21373,7 @@ fn noteStoreToSlot(g: Generator&, f: Fn&, dst_slot: u32, value: Val) -> Error {
             return squid_direct_types::Error.none;
         }
     } else if !boxed {
-        let ok, cerr = collectRegPlainOwnerSlots(g, value.ty, value.start, items, count);
+        let ok, cerr = collectBoundedOwnerLocations(g, value.ty, value.start, items[..], count, OwnerLocationMode.slot_plain_handles);
         if cerr != squid_direct_types::Error.none { return cerr; }
         if ok {
             if count > 0 {
