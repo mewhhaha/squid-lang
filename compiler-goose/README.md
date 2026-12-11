@@ -65,7 +65,7 @@ Use this command to materialize the adapters before invoking goosew directly.
 python3 compiler-goose/build.py --generate-only
 ```
 
-Two of them read a model that is edited by hand:
+The adapter generators also read two hand-maintained models.
 
 - `tools/dependency-wire-model.json` declares the format of dependency
   bundles: each type on the wire, its fields in wire order, and the fields

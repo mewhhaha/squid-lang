@@ -151,7 +151,7 @@ lambda-set analysis. Goosew took 7.22 ms. Each compiler had 25 measured runs
 per port with warm files, one pinned CPU, a fresh process and a fresh output.
 All seven Squid output digests matched the baseline. The measurements include
 individual samples, phase times, commands and input and binary hashes.
-[Cold compiler measurements](../evidence/measurements/2026-12-10-cold-compiler/prelude.json)
+[Cold compiler measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-10-cold-compiler/prelude.json)
 
 A second comparison included demand-driven imports of associated methods.
 The host load had fallen by the final run, so all four binaries were measured
@@ -160,14 +160,14 @@ per compiler were 9.02 ms at `8b503eff`, 7.93 ms at `51b42e55`, 7.73 ms with
 the checker change, and 4.47 ms for goosew. The checker change won 113 of its
 175 pairs against `51b42e55`, with a median paired saving of 0.22 ms. Sieve
 imported 3 type schemes instead of 109. All seven Squid output hashes matched.
-[Four-way measurements](../evidence/measurements/2026-12-10-cold-compiler/checker.json)
+[Four-way measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-10-cold-compiler/checker.json)
 
 With CPUs 0–7 available, fresh Sieve builds took 7.86 ms at one frontend worker
 and 28.20 ms at four. CRC32 and merge sort also slowed at four workers. On
 Gdev's multi-module build, eight workers reduced the median time from 2.21 s
 to 0.59 s. One-worker Gdev outputs matched the baseline. Eight workers
 produced both previously observed Wasm hashes across the three retained
-builds. [Worker measurements](../evidence/measurements/2026-12-10-cold-compiler/workers.json)
+builds. [Worker measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-10-cold-compiler/workers.json)
 
 Single-worker builds can resolve imported associated methods in their
 defining modules. With that change the median across 175 fresh compiles fell
@@ -177,4 +177,4 @@ Six of the seven port medians improved. Mandelbrot F32 rose from 8.13 to
 digests matched. A separate experiment that omitted imported signatures during
 lowering lost a tag during variant reflection. The measured release uses
 the original lowering path.
-[Associated method measurements](../evidence/measurements/2026-12-10-cold-compiler/associated-targets.json)
+[Associated method measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-10-cold-compiler/associated-targets.json)

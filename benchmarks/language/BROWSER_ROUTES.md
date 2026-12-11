@@ -26,7 +26,7 @@ SQUID_ROUTE_WASM=build/routes.wasm deno run -A benchmarks/language/spark_spawn.t
 python3 benchmarks/language/bench_browser_routes.py --chrome /path/to/chrome --wasm build/routes.wasm --output build/browser-routes.json.gz
 ```
 
-[Raw frames, Chrome version, affinity and cold setup](../evidence/measurements/spark-browser/routes.json.gz)
+[Raw frames, Chrome version, affinity and cold setup](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/spark-browser/routes.json.gz)
 
 ## Compiling and editing the fixtures
 

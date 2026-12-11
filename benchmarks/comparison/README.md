@@ -62,7 +62,7 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
 
 ## Recorded Evidence
 
-- [2026-12-02-par-macro-lang/results.json](../evidence/measurements/2026-12-02-par-macro-lang/results.json):
+- [2026-12-02-par-macro-lang/results.json](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-par-macro-lang/results.json):
   Post-language-upgrade `par_macro_bench` steady-state in-process medians (`9`
   rounds × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) with packed SoA
   `@spark %[...]` / `@par_spark %[...]` SIMD + FBIP reuse, 2D/3D `par_spark`,
@@ -70,13 +70,13 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
   SIMD checksums, and 32-byte AVX2 `&[U8]` literal-prefix fast-skip (**12/12
   clean sweep** across 1T/4T/8T vs Rust 1.99 `-O3` & C++20 `-O3`; cold compile
   `37.2 ms` fast vs Rust `1,415.9 ms` / C++20 `890.1 ms`).
-- [2026-12-02-par-macro-ab/results.json](../evidence/measurements/2026-12-02-par-macro-ab/results.json):
+- [2026-12-02-par-macro-ab/results.json](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-par-macro-ab/results.json):
   Post-Batch-A/B `par_macro_bench` steady-state in-process medians (`9` rounds
   × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) with hoisted
   `emitParWorker` checks, `U8` `spark` SIMD fill, and `wtime-aot` `f1dafd8`
   x64 `host_ro` optimization (Squid fast `2.0–2.4×` faster on `ripgrep_par`;
   Squid peak beats C++20 on both `thumbnail_par` and `ripgrep_par` at 8T).
-- [2026-12-02-par-macro/results.json](../evidence/measurements/2026-12-02-par-macro/results.json):
+- [2026-12-02-par-macro/results.json](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-par-macro/results.json):
   Baseline head-to-head `par_macro_bench` steady-state in-process medians (`9`
   rounds × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) comparing Squid
   `fast` / `peak`, native Rust `1.99.0 -O3`, and Clang `23.1.5` C++20 `-O3`.

@@ -22,7 +22,7 @@
 
 <sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot</code> AOT-compiled Wasm &amp; Deno/V8 · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
 
-Squid compiled all 326 Gdev modules from scratch in a **607 ms** median (down from **901 ms** in 0.7.0) and reached **471 ms** with an opt-in Zen 4 profile-guided build on the Ryzen 7 7800X3D. [Gdev compile measurements](benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
+Squid compiled all 326 Gdev modules from scratch in a **607 ms** median (down from **901 ms** in 0.7.0) and reached **471 ms** with an opt-in Zen 4 profile-guided build on the Ryzen 7 7800X3D. [Gdev compile measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -258,7 +258,7 @@ In the 16-workload medium Suite 1 bundle comparison, Squid led 13 of 16 workload
 
 <img src="benchmarks/evidence/measurements/2026-11-30-squid-0.7/summary_overview.svg" width="100%" alt="Squid Suite 1 runtime, peak memory, and cold build comparison with Goose, Rust, and C++">
 
-In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` led every reference at all three sizes. With the bundled AOT, medium `blur` took 19.72 ms versus Goose's 18.61 ms. [Graph and blur paired measurements](benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
+In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` led every reference at all three sizes. With the bundled AOT, medium `blur` took 19.72 ms versus Goose's 18.61 ms. [Graph and blur paired measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
 
 | Reference workload | Squid | Comparison | Result |
 |---|---:|---:|---|
