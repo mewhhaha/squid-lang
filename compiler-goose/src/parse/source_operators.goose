@@ -630,29 +630,29 @@ fn validate<C>(tree: const Tree&,pool: const Pool&,context: C&,skip_root:const b
 
 struct ScratchIdBuffer { storage: Id[:]=default<Id[:]>(),items: Id[:]=default<Id[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_ScratchIdBuffer: Id[>..]=[];
-fn ensure(self_: ScratchIdBuffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_ScratchIdBuffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: ScratchIdBuffer&,value: Id) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_ScratchIdBuffer); self_.len=self_.items.len; }
-fn append(self_: ScratchIdBuffer&,values: const Id[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_ScratchIdBuffer); self_.len=self_.items.len; }
+fn ensure(self_: ScratchIdBuffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_ScratchIdBuffer); }
+fn push(self_: ScratchIdBuffer&,value: Id) { squid_support_pooled_buffer::pushChecked(self_, value, pool_ScratchIdBuffer); }
+fn append(self_: ScratchIdBuffer&,values: const Id[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_ScratchIdBuffer); }
 fn resize(self_: ScratchIdBuffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: ScratchIdBuffer&,length: i64,value: Id) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: ScratchIdBuffer&,length: i64,value: Id) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: ScratchIdBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: ScratchIdBuffer&) { squid_support_pooled_buffer::deinit(self_,pool_ScratchIdBuffer); self_.len=0; self_.failure=squid_error::Error.none; }
 struct ScratchDeferredBuffer { storage: Deferred[:]=default<Deferred[:]>(),items: Deferred[:]=default<Deferred[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_ScratchDeferredBuffer: Deferred[>..]=[];
-fn ensure(self_: ScratchDeferredBuffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_ScratchDeferredBuffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: ScratchDeferredBuffer&,value: Deferred) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_ScratchDeferredBuffer); self_.len=self_.items.len; }
-fn append(self_: ScratchDeferredBuffer&,values: const Deferred[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_ScratchDeferredBuffer); self_.len=self_.items.len; }
+fn ensure(self_: ScratchDeferredBuffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_ScratchDeferredBuffer); }
+fn push(self_: ScratchDeferredBuffer&,value: Deferred) { squid_support_pooled_buffer::pushChecked(self_, value, pool_ScratchDeferredBuffer); }
+fn append(self_: ScratchDeferredBuffer&,values: const Deferred[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_ScratchDeferredBuffer); }
 fn resize(self_: ScratchDeferredBuffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: ScratchDeferredBuffer&,length: i64,value: Deferred) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: ScratchDeferredBuffer&,length: i64,value: Deferred) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: ScratchDeferredBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: ScratchDeferredBuffer&) { squid_support_pooled_buffer::deinit(self_,pool_ScratchDeferredBuffer); self_.len=0; self_.failure=squid_error::Error.none; }
 struct Scratchi64Buffer { storage: i64[:]=default<i64[:]>(),items: i64[:]=default<i64[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_Scratchi64Buffer: i64[>..]=[];
-fn ensure(self_: Scratchi64Buffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Scratchi64Buffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: Scratchi64Buffer&,value: i64) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Scratchi64Buffer); self_.len=self_.items.len; }
-fn append(self_: Scratchi64Buffer&,values: const i64[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Scratchi64Buffer); self_.len=self_.items.len; }
+fn ensure(self_: Scratchi64Buffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Scratchi64Buffer); }
+fn push(self_: Scratchi64Buffer&,value: i64) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Scratchi64Buffer); }
+fn append(self_: Scratchi64Buffer&,values: const i64[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Scratchi64Buffer); }
 fn resize(self_: Scratchi64Buffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: Scratchi64Buffer&,length: i64,value: i64) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: Scratchi64Buffer&,length: i64,value: i64) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: Scratchi64Buffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: Scratchi64Buffer&) { squid_support_pooled_buffer::deinit(self_,pool_Scratchi64Buffer); self_.len=0; self_.failure=squid_error::Error.none; }
 

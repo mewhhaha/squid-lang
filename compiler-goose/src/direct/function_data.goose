@@ -192,10 +192,10 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
                 let new_slot = local32(g, f);
                 for off in offs {
                     lget(g, w(g, replacement, 0));
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+                    loadI32(g, off);
                     ltee(g, new_slot);
                     lget(g, w(g, old, 0));
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+                    loadI32(g, off);
                     op(g, OP_i32_ne);
                     lget(g, new_slot);
                     i32Const(g, rt.layout.persistent_split);
@@ -336,12 +336,12 @@ fn tryEmitDirectArrayScalarRmw(g: Generator&, f: Fn&, addr: u32, off: u32, elem_
     }
     lget(g, addr);
     lget(g, addr);
-    if is_u8 { op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, off); }
-    else if is_i8 { op(g, OP_i32_load8_s); uleb(g, 0); uleb(g, off); }
-    else if is_u16 { op(g, OP_i32_load16_u); uleb(g, 1); uleb(g, off); }
-    else if is_i16 { op(g, OP_i32_load16_s); uleb(g, 1); uleb(g, off); }
-    else if is_32 { op(g, OP_i32_load); uleb(g, 2); uleb(g, off); }
-    else { op(g, OP_i64_load); uleb(g, 2); uleb(g, off); }
+    if is_u8 { memOp(g, OP_i32_load8_u, 0, off); }
+    else if is_i8 { memOp(g, OP_i32_load8_s, 0, off); }
+    else if is_u16 { memOp(g, OP_i32_load16_u, 1, off); }
+    else if is_i16 { memOp(g, OP_i32_load16_s, 1, off); }
+    else if is_32 { loadI32(g, off); }
+    else { memOp(g, OP_i64_load, 2, off); }
     if other_const {
         squid_direct_relocations::operand(m.unit, other, g.s.code.len);
         pushConstant(g, elem_ty, on.a, on.b);
@@ -356,7 +356,7 @@ fn tryEmitDirectArrayScalarRmw(g: Generator&, f: Fn&, addr: u32, off: u32, elem_
             bit_or => { op(g, OP_i64_or); },
             _ => { op(g, OP_i64_xor); },
         }
-        op(g, OP_i64_store); uleb(g, 2); uleb(g, off);
+        memOp(g, OP_i64_store, 2, off);
     } else {
         match op_kind {
             add => { op(g, OP_i32_add); },
@@ -365,9 +365,9 @@ fn tryEmitDirectArrayScalarRmw(g: Generator&, f: Fn&, addr: u32, off: u32, elem_
             bit_or => { op(g, OP_i32_or); },
             _ => { op(g, OP_i32_xor); },
         }
-        if is_u8 || is_i8 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, off); }
-        else if is_u16 || is_i16 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, off); }
-        else { op(g, OP_i32_store); uleb(g, 2); uleb(g, off); }
+        if is_u8 || is_i8 { memOp(g, OP_i32_store8, 0, off); }
+        else if is_u16 || is_i16 { memOp(g, OP_i32_store16, 1, off); }
+        else { storeI32(g, off); }
     }
     return true;
 }
@@ -1686,17 +1686,17 @@ fn emitStoreBitFieldScalar(g: Generator&, f: const Fn&, blk: u32, offset: u32, f
     let kind = localType(g, f, w(g, fval, 0));
     lget(g, blk);
     lget(g, w(g, fval, 0));
-    if kind == VT_f32 { op(g, OP_f32_store); uleb(g, 2); uleb(g, offset); }
-    else if kind == VT_f64 { op(g, OP_f64_store); uleb(g, 2); uleb(g, offset); }
+    if kind == VT_f32 { memOp(g, OP_f32_store, 2, offset); }
+    else if kind == VT_f64 { memOp(g, OP_f64_store, 2, offset); }
     else if kind == VT_i64 {
-        if bytes == 1 { op(g, OP_i64_store8); uleb(g, 0); uleb(g, offset); }
-        else if bytes == 2 { op(g, OP_i64_store16); uleb(g, 1); uleb(g, offset); }
-        else if bytes == 4 { op(g, OP_i64_store32); uleb(g, 2); uleb(g, offset); }
-        else { op(g, OP_i64_store); uleb(g, 2); uleb(g, offset); }
+        if bytes == 1 { memOp(g, OP_i64_store8, 0, offset); }
+        else if bytes == 2 { memOp(g, OP_i64_store16, 1, offset); }
+        else if bytes == 4 { memOp(g, OP_i64_store32, 2, offset); }
+        else { memOp(g, OP_i64_store, 2, offset); }
     } else {
-        if bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
-        else if bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
-        else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+        if bytes == 1 { memOp(g, OP_i32_store8, 0, offset); }
+        else if bytes == 2 { memOp(g, OP_i32_store16, 1, offset); }
+        else { storeI32(g, offset); }
     }
     return squid_direct_types::Error.none;
 }
@@ -1937,7 +1937,7 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
             if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
             lget(g, memory_block);
             lget(g, ptr);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+            storeI32(g, offset);
         } else {
             let written = writeFlat(g, f, memory_block, offset, payload, id);
             if written != squid_direct_types::Error.none { return neverVal(), written; }
@@ -2091,7 +2091,7 @@ fn unwrapVariant(g: Generator&, f: const Fn&, value: Val, tag: u32, id: u32) -> 
         if is_out {
             let ptr = local32(g, f);
             lget(g, w(g, value, 0));
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+            loadI32(g, offset);
             lset(g, ptr);
             return readOutlinedPayload(g, f, ptr, payload_ty, id);
         }

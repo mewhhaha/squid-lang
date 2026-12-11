@@ -48,12 +48,12 @@ fn deinit(self_:Copier&) {
 }
 struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var word_scratch:u32[>..]=[];
-fn push(self_:Words&,value:u32) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,word_scratch);self_.len=self_.items.len;}
-fn append(self_:Words&,values:const u32[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,word_scratch);self_.len=self_.items.len;}
+fn push(self_:Words&,value:u32) { squid_support_pooled_buffer::pushChecked(self_, value, word_scratch); }
+fn append(self_:Words&,values:const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, word_scratch); }
 fn deinit(self_:Words&) {squid_support_pooled_buffer::deinit(self_,word_scratch);self_.len=0;self_.failure=squid_error::Error.none;}
 struct Fields {storage:squid_check_types::Field[:]=default<squid_check_types::Field[:]>(),items:squid_check_types::Field[:]=default<squid_check_types::Field[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var field_scratch:squid_check_types::Field[>..]=[];
-fn push(self_:Fields&,value:squid_check_types::Field) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,field_scratch);self_.len=self_.items.len;}
+fn push(self_:Fields&,value:squid_check_types::Field) { squid_support_pooled_buffer::pushChecked(self_, value, field_scratch); }
 fn deinit(self_:Fields&) {squid_support_pooled_buffer::deinit(self_,field_scratch);self_.len=0;self_.failure=squid_error::Error.none;}
 fn charge(self_: Copier&) -> Error {
     { let optional_source_23 .= self_.remaining; if optional_source_23 { let remaining .= optional_source_23;

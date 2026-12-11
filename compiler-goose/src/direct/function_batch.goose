@@ -866,10 +866,10 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     markInto(g, g.s.code, owner_mark, stack_mark);
     let desc_ptr = allocate(g, f, desc_bytes);
 
-    lget(g, desc_ptr); i32Const(g, worker_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-    lget(g, desc_ptr); i32Const(g, count as u32); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-    lget(g, desc_ptr); i32Const(g, count as u32); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-    lget(g, desc_ptr); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
+    lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
+    lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 4);
+    lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 8);
+    lget(g, desc_ptr); i32Const(g, 0); storeI32(g, 12);
 
     var pack_off: u32 = 16;
     for ci in 0..cap_len {

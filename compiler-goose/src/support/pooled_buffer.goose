@@ -30,3 +30,34 @@ fn append<T,B>(buffer: B&,values: const T[:],pool: T[>..]&) -> Error { let lengt
 inline fn resize<B>(buffer: B&,length: i64) { assert(length >= 0 && length <= buffer.items.len); buffer.items = buffer.storage[..length]; }
 inline fn clear<B>(buffer: B&) { buffer.items = buffer.storage[..0]; }
 fn deinit<T,B>(buffer: B&,pool: T[>..]&) { if buffer.storage.len != 0 { pool.free_slice(buffer.storage); } buffer.storage = default<T[:]>(); buffer.items = default<T[:]>(); }
+
+// Parser and checker buffers retain their first error and expose the initialized length.
+fn ensureChecked<T,B>(buffer: B&, minimum: i64, pool: T[>..]&) -> Error {
+    if buffer.failure == squid_error::Error.none { buffer.failure = ensure(buffer, minimum, pool); }
+    return buffer.failure;
+}
+
+fn ensureExactChecked<T,B>(buffer: B&, minimum: i64, pool: T[>..]&) -> Error {
+    if buffer.failure == squid_error::Error.none { buffer.failure = ensureExact(buffer, minimum, pool); }
+    return buffer.failure;
+}
+
+fn pushChecked<T,B>(buffer: B&, value: T, pool: T[>..]&) {
+    if buffer.failure != squid_error::Error.none { return; }
+    buffer.failure = push(buffer, value, pool);
+    buffer.len = buffer.items.len;
+}
+
+fn appendChecked<T,B>(buffer: B&, values: const T[:], pool: T[>..]&) {
+    if buffer.failure != squid_error::Error.none { return; }
+    buffer.failure = append(buffer, values, pool);
+    buffer.len = buffer.items.len;
+}
+
+fn resizeFill<T,B>(buffer: B&, length: i64, value: T) {
+    if length <= buffer.len { buffer.resize(length); return; }
+    if buffer.ensure(length) != squid_error::Error.none { return; }
+    for index in buffer.len..length { buffer.storage[index] = value; }
+    buffer.items = buffer.storage[..length];
+    buffer.len = length;
+}

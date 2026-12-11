@@ -17,29 +17,29 @@ struct Link { key: u64, item: u32, previous: u32 = none, next: u32 = none, owner
 type Error=squid_error::Error;
 struct EntryBuffer { storage: Entry[:]=default<Entry[:]>(),items: Entry[:]=default<Entry[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_EntryBuffer: Entry[>..]=[];
-fn ensure(self_: EntryBuffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_EntryBuffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: EntryBuffer&,value: Entry) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_EntryBuffer); self_.len=self_.items.len; }
-fn append(self_: EntryBuffer&,values: const Entry[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_EntryBuffer); self_.len=self_.items.len; }
+fn ensure(self_: EntryBuffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_EntryBuffer); }
+fn push(self_: EntryBuffer&,value: Entry) { squid_support_pooled_buffer::pushChecked(self_, value, pool_EntryBuffer); }
+fn append(self_: EntryBuffer&,values: const Entry[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_EntryBuffer); }
 fn resize(self_: EntryBuffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: EntryBuffer&,length: i64,value: Entry) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: EntryBuffer&,length: i64,value: Entry) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: EntryBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: EntryBuffer&) { squid_support_pooled_buffer::deinit(self_,pool_EntryBuffer); self_.len=0; self_.failure=squid_error::Error.none; }
 struct WordBuffer { storage: u64[:]=default<u64[:]>(),items: u64[:]=default<u64[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_WordBuffer: u64[>..]=[];
-fn ensure(self_: WordBuffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_WordBuffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: WordBuffer&,value: u64) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_WordBuffer); self_.len=self_.items.len; }
-fn append(self_: WordBuffer&,values: const u64[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_WordBuffer); self_.len=self_.items.len; }
+fn ensure(self_: WordBuffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_WordBuffer); }
+fn push(self_: WordBuffer&,value: u64) { squid_support_pooled_buffer::pushChecked(self_, value, pool_WordBuffer); }
+fn append(self_: WordBuffer&,values: const u64[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_WordBuffer); }
 fn resize(self_: WordBuffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: WordBuffer&,length: i64,value: u64) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: WordBuffer&,length: i64,value: u64) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: WordBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: WordBuffer&) { squid_support_pooled_buffer::deinit(self_,pool_WordBuffer); self_.len=0; self_.failure=squid_error::Error.none; }
 struct LinkBuffer { storage: Link[:]=default<Link[:]>(),items: Link[:]=default<Link[:]>(),len: i64=0,failure: Error=squid_error::Error.none }
 reusable[] var pool_LinkBuffer: Link[>..]=[];
-fn ensure(self_: LinkBuffer&,minimum: i64) -> Error { if self_.failure!=squid_error::Error.none { return self_.failure; } let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_LinkBuffer); if error!=squid_error::Error.none { self_.failure=error; } return error; }
-fn push(self_: LinkBuffer&,value: Link) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::push(self_,value,pool_LinkBuffer); self_.len=self_.items.len; }
-fn append(self_: LinkBuffer&,values: const Link[:]) { if self_.failure!=squid_error::Error.none { return; } self_.failure=squid_support_pooled_buffer::append(self_,values,pool_LinkBuffer); self_.len=self_.items.len; }
+fn ensure(self_: LinkBuffer&,minimum: i64) -> Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_LinkBuffer); }
+fn push(self_: LinkBuffer&,value: Link) { squid_support_pooled_buffer::pushChecked(self_, value, pool_LinkBuffer); }
+fn append(self_: LinkBuffer&,values: const Link[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_LinkBuffer); }
 fn resize(self_: LinkBuffer&,length: i64) { squid_support_pooled_buffer::resize(self_,length); self_.len=length; }
-fn resize(self_: LinkBuffer&,length: i64,value: Link) { if length<=self_.len { resize(self_,length); return; } let error=ensure(self_,length); if error!=squid_error::Error.none { return; } for index in self_.len..length { self_.storage[index]=value; } self_.items=self_.storage[..length]; self_.len=length; }
+fn resize(self_: LinkBuffer&,length: i64,value: Link) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn clear(self_: LinkBuffer&) { squid_support_pooled_buffer::clear(self_); self_.len=0; self_.failure=squid_error::Error.none; }
 fn deinit(self_: LinkBuffer&) { squid_support_pooled_buffer::deinit(self_,pool_LinkBuffer); self_.len=0; self_.failure=squid_error::Error.none; }
 struct Heads { count: i64=0,slots: dictionary_slot<u64,u32>[:]=default<dictionary_slot<u64,u32>[:]>() }

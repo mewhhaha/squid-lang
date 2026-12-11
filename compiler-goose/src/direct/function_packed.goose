@@ -222,7 +222,7 @@ fn emitBitpackedLoadAt(g: Generator&, f: const Fn&, base: u32, idx_local: u32, e
     i32Const(g, shift);
     op(g, OP_i32_shr_u);
     op(g, OP_i32_add);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     lget(g, idx_local);
     i32Const(g, ppb - 1);
     op(g, OP_i32_and);
@@ -259,11 +259,11 @@ fn emitBitpackedStoreAt(g: Generator&, f: Fn&, base: u32, idx_local: u32, val_lo
     lget(g, val_loc);
     i32Const(g, mask);
     op(g, OP_i32_and);
-    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_store8, 0, 0);
     op(g, OP_else_);
     lget(g, addr);
     lget(g, addr);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     i32Const(g, mask);
     lget(g, bshift);
     op(g, OP_i32_shl);
@@ -276,42 +276,42 @@ fn emitBitpackedStoreAt(g: Generator&, f: Fn&, base: u32, idx_local: u32, val_lo
     lget(g, bshift);
     op(g, OP_i32_shl);
     op(g, OP_i32_or);
-    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_store8, 0, 0);
     close(g, f);
 }
 
 fn emitPackedBitpackedSyncSubLen(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, h_len: u32) {
     let sub_slot = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    loadI32(g);
     lset(g, sub_slot);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
     let nbytes = emitBitpackedBytes(g, f, h_len, plan.bit_width);
     lget(g, sub_entry);
     lget(g, nbytes);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
 }
 
 fn emitPackedBitpackedRefreshCache(g: Generator&, f: const Fn&, h_base: u32, zero_cap: bool) {
     let sub_slot = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    loadI32(g);
     lset(g, sub_slot);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
     lget(g, h_base);
     lget(g, sub_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+    loadI32(g, squid_direct_runtime::entry_base);
+    storeI32(g, PACKED_BP_HDR_BASE);
     lget(g, h_base);
     if zero_cap {
         i32Const(g, 0);
     } else {
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         i32Const(g, squid_direct_runtime::capacity_mask);
         op(g, OP_i32_and);
     }
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, PACKED_BP_HDR_CAP);
+    storeI32(g, PACKED_BP_HDR_CAP);
 }
 
 fn computePackedPlan(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> PackedPlan, Error {
@@ -392,7 +392,7 @@ fn emitCheckPackedHeaderMutable(g: Generator&, f: Fn&, container: Val) -> u32, u
     let h_entry = ensureCheckedGrow(g, f, container);
     if !knownMutable(g, f, container) {
         lget(g, h_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         i32Const(g, squid_direct_runtime::mutable_flag);
         op(g, OP_i32_and);
         op(g, OP_i32_eqz);
@@ -401,10 +401,10 @@ fn emitCheckPackedHeaderMutable(g: Generator&, f: Fn&, container: Val) -> u32, u
     let h_base = local32(g, f);
     let h_len = local32(g, f);
     lget(g, h_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, h_base);
     lget(g, h_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, h_len);
     return h_entry, h_base, h_len;
 }
@@ -417,7 +417,7 @@ fn emitPackedSubEntryAddr(g: Generator&, f: const Fn&, sub_slot: u32) -> u32 {
     op(g, OP_i32_shr_u);
     i32Const(g, 2);
     op(g, OP_i32_shl);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, g.runtime_().layout.owner_table);
+    loadI32(g, g.runtime_().layout.owner_table);
     lget(g, sub_slot);
     i32Const(g, 255);
     op(g, OP_i32_and);
@@ -436,21 +436,21 @@ fn emitPackedSubPushFast(g: Generator&, f: Fn&, h_base: u32, s: i64, step: u32) 
     let sub_slot = local32(g, f);
     let addr = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+    loadI32(g, off);
     lset(g, sub_slot);
     if !rt.has_fork && step > 0 && step <= 65536 {
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
         let slen = local32(g, f);
         let next_len = local32(g, f);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        loadI32(g, squid_direct_runtime::entry_length);
         ltee(g, slen);
         i32Const(g, 1);
         op(g, OP_i32_add);
         lset(g, next_len);
         let need = emitScaledBytes(g, f, next_len, step);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         i32Const(g, squid_direct_runtime::capacity_mask);
         op(g, OP_i32_and);
         lget(g, need);
@@ -458,10 +458,10 @@ fn emitPackedSubPushFast(g: Generator&, f: Fn&, h_base: u32, s: i64, step: u32) 
         let fast = open(g, f, OP_if_);
         lget(g, sub_entry);
         lget(g, next_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         let sbase = local32(g, f);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        loadI32(g, squid_direct_runtime::entry_base);
         lset(g, sbase);
         let fast_addr = emitOffsetAddress(g, f, sbase, slen, step);
         lget(g, fast_addr);
@@ -470,7 +470,7 @@ fn emitPackedSubPushFast(g: Generator&, f: Fn&, h_base: u32, s: i64, step: u32) 
         op(g, OP_else_);
         lget(g, sub_slot);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4);
+        loadI32(g, off + 4);
         i32Const(g, step);
         callf(g, rt.push);
         lset(g, addr);
@@ -478,7 +478,7 @@ fn emitPackedSubPushFast(g: Generator&, f: Fn&, h_base: u32, s: i64, step: u32) 
     } else {
         lget(g, sub_slot);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4);
+        loadI32(g, off + 4);
         i32Const(g, step);
         callf(g, rt.push);
         lset(g, addr);
@@ -493,12 +493,12 @@ fn emitPackedSoaSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPlan&
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+        loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
         lget(g, sub_entry);
         lget(g, h_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
     }
 }
 
@@ -506,18 +506,18 @@ fn emitPackedSoaSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPlan&
 fn emitPackedSoaRefreshCache(g: Generator&, f: const Fn&, plan: const PackedPlan&, h_base: u32, cap_local: u32) {
     lget(g, h_base);
     lget(g, cap_local);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, PACKED_SOA_HDR_CAP);
+    storeI32(g, PACKED_SOA_HDR_CAP);
     for s in 0..plan.stream_count {
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+        loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
         lget(g, h_base);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSoaColBaseOff(plan, s));
+        loadI32(g, squid_direct_runtime::entry_base);
+        storeI32(g, packedSoaColBaseOff(plan, s));
     }
 }
 
@@ -528,7 +528,7 @@ fn emitPackedSplitSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPla
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+        loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
         lget(g, sub_entry);
@@ -536,9 +536,9 @@ fn emitPackedSplitSyncSubLens(g: Generator&, f: const Fn&, plan: const PackedPla
             lget(g, h_len);
         } else {
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+            loadI32(g, packedSplitLenOff(plan, s));
         }
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
     }
 }
 
@@ -548,24 +548,24 @@ fn emitPackedSplitRefreshAll(g: Generator&, f: const Fn&, plan: const PackedPlan
         let off = packedSubOff(plan, s);
         let sub_slot = local32(g, f);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+        loadI32(g, off);
         lset(g, sub_slot);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
         lget(g, h_base);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, s));
+        loadI32(g, squid_direct_runtime::entry_base);
+        storeI32(g, packedSplitBaseOff(plan, s));
         lget(g, h_base);
         lget(g, sub_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+        loadI32(g, squid_direct_runtime::entry_length);
+        storeI32(g, packedSplitLenOff(plan, s));
         lget(g, h_base);
         if zero_caps {
             i32Const(g, 0);
         } else {
             let step = plan.stream_stride[s];
             lget(g, sub_entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            loadI32(g, squid_direct_runtime::entry_capacity);
             i32Const(g, squid_direct_runtime::capacity_mask);
             op(g, OP_i32_and);
             if step > 1 {
@@ -573,7 +573,7 @@ fn emitPackedSplitRefreshAll(g: Generator&, f: const Fn&, plan: const PackedPlan
                 op(g, squid_direct_writer::OP_i32_div_u);
             }
         }
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitCapOff(plan, s));
+        storeI32(g, packedSplitCapOff(plan, s));
     }
 }
 
@@ -596,7 +596,7 @@ fn emitPackedSplitStreamPushCached(
     op(g, OP_i32_add);
     ltee(g, next_len);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitCapOff(plan, s));
+    loadI32(g, packedSplitCapOff(plan, s));
     ltee(g, cur_cap);
     op(g, OP_i32_gt_u);
     let need_grow = open(g, f, OP_if_);
@@ -613,19 +613,19 @@ fn emitPackedSplitStreamPushCached(
     close(g, f);
     let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, s);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
-    lget(g, sub_entry); lget(g, cur_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, sub_entry); lget(g, cur_len); storeI32(g, squid_direct_runtime::entry_length);
     lget(g, sub_slot); lget(g, sub_gen); lget(g, new_cap); i32Const(g, step); callf(g, rt.reserve);
     lget(g, h_base);
-    lget(g, sub_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, s));
-    lget(g, h_base); lget(g, new_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitCapOff(plan, s));
+    lget(g, sub_entry); loadI32(g, squid_direct_runtime::entry_base);
+    storeI32(g, packedSplitBaseOff(plan, s));
+    lget(g, h_base); lget(g, new_cap); storeI32(g, packedSplitCapOff(plan, s));
     popCheckedArraysAt(f, need_grow);
     close(g, f);
     if s >= 1 {
-        lget(g, h_base); lget(g, next_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+        lget(g, h_base); lget(g, next_len); storeI32(g, packedSplitLenOff(plan, s));
     }
     let sbase = local32(g, f);
-    lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, s)); lset(g, sbase);
+    lget(g, h_base); loadI32(g, packedSplitBaseOff(plan, s)); lset(g, sbase);
     return emitOffsetAddress(g, f, sbase, cur_len, step);
 }
 
@@ -635,10 +635,10 @@ fn emitLoadPackedSubHandle(g: Generator&, f: const Fn&, plan: const PackedPlan&,
     let sub_slot = local32(g, f);
     let sub_gen = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+    loadI32(g, off);
     lset(g, sub_slot);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4);
+    loadI32(g, off + 4);
     lset(g, sub_gen);
     return sub_slot, sub_gen;
 }
@@ -648,13 +648,13 @@ fn emitLoadPackedSubBase(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base:
     if !g.runtime_().has_fork {
         if plan.mode == PACKED_SOA {
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(plan, s));
+            loadI32(g, packedSoaColBaseOff(plan, s));
             lset(g, sub_base);
             return sub_base;
         }
         if plan.mode == PACKED_SPLIT_SUM {
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, s));
+            loadI32(g, packedSplitBaseOff(plan, s));
             lset(g, sub_base);
             return sub_base;
         }
@@ -662,11 +662,11 @@ fn emitLoadPackedSubBase(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base:
     let off = packedSubOff(plan, s);
     let sub_slot = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+    loadI32(g, off);
     lset(g, sub_slot);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
     lget(g, sub_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, sub_base);
     return sub_base;
 }
@@ -761,8 +761,8 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         lset(g, h_base);
         let init_bytes = if has_cap { emitBitpackedBytes(g, f, cap_local, plan.bit_width) } else { constLocal(g, f, 0) };
         let sub_slot, sub_gen = emitPackedCreateSub(g, f, init_bytes, has_cap, 1);
-        lget(g, h_base); lget(g, sub_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-        lget(g, h_base); lget(g, sub_gen); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+        lget(g, h_base); lget(g, sub_slot); storeI32(g);
+        lget(g, h_base); lget(g, sub_gen); storeI32(g, 4);
         emitPackedBitpackedRefreshCache(g, f, h_base, false);
         lget(g, h_base);
         i32Const(g, 0);
@@ -784,10 +784,10 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         let off = packedSubOff(plan, s);
         lget(g, h_base);
         lget(g, sub_slot);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, off);
+        storeI32(g, off);
         lget(g, h_base);
         lget(g, sub_gen);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, off + 4);
+        storeI32(g, off + 4);
     }
     if plan.mode == PACKED_SOA {
         let init_cap = if has_cap { cap_local } else { constLocal(g, f, 0) };
@@ -796,15 +796,15 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         for s in 0..plan.stream_count {
             let off = packedSubOff(plan, s);
             let sub_slot = local32(g, f);
-            lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, off); lset(g, sub_slot);
+            lget(g, h_base); loadI32(g, off); lset(g, sub_slot);
             let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
             lget(g, h_base);
-            lget(g, sub_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, s));
-            lget(g, h_base); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+            lget(g, sub_entry); loadI32(g, squid_direct_runtime::entry_base);
+            storeI32(g, packedSplitBaseOff(plan, s));
+            lget(g, h_base); i32Const(g, 0); storeI32(g, packedSplitLenOff(plan, s));
             lget(g, h_base);
             if s == 0 && has_cap { lget(g, cap_local); } else { i32Const(g, 0); }
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitCapOff(plan, s));
+            storeI32(g, packedSplitCapOff(plan, s));
         }
     }
     lget(g, h_base);
@@ -830,10 +830,10 @@ fn emitPackedCreateUninit(g: Generator&, f: Fn&, ty: Ty, count_local: u32, id: u
     let h_entry = emitPackedSubEntryAddr(g, f, w(g, handle, 0));
     lget(g, h_entry);
     lget(g, count_local);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     let h_base = local32(g, f);
     lget(g, h_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, h_base);
     if plan.mode == PACKED_SOA {
         emitPackedSoaSyncSubLens(g, f, plan, h_base, count_local);
@@ -982,18 +982,18 @@ fn emitPackedSplitCase(g: Generator&, f: Fn&, plan: const PackedPlan&, h_base: u
     tag_address: u32, ci: i64, vtag: u32, value: Val, id: u32) -> Error {
     lget(g, tag_address);
     i32Const(g, ci as u32);
-    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_store8, 0, 0);
     let s = plan.variant_stream[ci];
     if s >= 0 {
         let payload, uerr = unwrapVariant(g, f, value, vtag, id);
         if uerr != squid_direct_types::Error.none { return uerr; }
         let step = plan.stream_stride[s];
         let slen = local32(g, f);
-        lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s)); lset(g, slen);
+        lget(g, h_base); loadI32(g, packedSplitLenOff(plan, s)); lset(g, slen);
         let p_addr = emitPackedSplitStreamPushCached(g, f, plan, h_base, s, slen, step);
         if holdsContainer(g, payload.ty, 0) {
             let p_slot = local32(g, f);
-            lget(g, h_base); op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSubOff(plan, s)); lset(g, p_slot);
+            lget(g, h_base); loadI32(g, packedSubOff(plan, s)); lset(g, p_slot);
             let noted = noteStoreToSlot(g, f, p_slot, payload);
             if noted != squid_direct_types::Error.none { return noted; }
         }
@@ -1018,7 +1018,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             let len = local32(g, f);
             let next_len = local32(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            loadI32(g, squid_direct_runtime::entry_length);
             ltee(g, len);
             i32Const(g, 1);
             op(g, OP_i32_add);
@@ -1026,7 +1026,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             let need = emitScaledBytes(g, f, next_len, step);
             let cap = local32(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            loadI32(g, squid_direct_runtime::entry_capacity);
             if knownMutable(g, f, container) {
                 i32Const(g, squid_direct_runtime::capacity_mask);
                 op(g, OP_i32_and);
@@ -1046,10 +1046,10 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             let fast = open(g, f, OP_if_);
             lget(g, entry);
             lget(g, next_len);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             let elem_base = local32(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, elem_base);
             let fast_addr = emitOffsetAddress(g, f, elem_base, len, step);
             lget(g, fast_addr);
@@ -1092,7 +1092,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         lset(g, need_bytes);
         if !rt.has_fork {
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_CAP);
+            loadI32(g, PACKED_BP_HDR_CAP);
             lget(g, need_bytes);
             op(g, OP_i32_lt_u);
             let grow_if = open(g, f, OP_if_);
@@ -1102,7 +1102,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             emitPackedBitpackedRefreshCache(g, f, h_base, false);
             close(g, f);
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+            loadI32(g, PACKED_BP_HDR_BASE);
             lset(g, buf_base);
         } else {
             let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
@@ -1110,12 +1110,12 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             lget(g, sub_slot); lget(g, sub_gen); callf(g, rt.check); lset(g, sub_entry);
             let old_bytes = emitBitpackedBytes(g, f, h_len, plan.bit_width);
             recordBeforeWrite(g, f, sub_slot, sub_entry, squid_direct_runtime::entry_length, 4);
-            lget(g, sub_entry); lget(g, old_bytes); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            lget(g, sub_entry); lget(g, old_bytes); storeI32(g, squid_direct_runtime::entry_length);
             lget(g, sub_slot); lget(g, sub_gen); lget(g, need_bytes); i32Const(g, 1); callf(g, rt.reserve);
-            lget(g, sub_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, buf_base);
+            lget(g, sub_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, buf_base);
             recordBeforeWrite(g, f, sub_slot, buf_base, 0, 1);
             recordBeforeWrite(g, f, sub_slot, sub_entry, squid_direct_runtime::entry_length, 4);
-            lget(g, sub_entry); lget(g, need_bytes); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            lget(g, sub_entry); lget(g, need_bytes); storeI32(g, squid_direct_runtime::entry_length);
             recordBeforeWrite(g, f, w(g, container, 0), h_entry, squid_direct_runtime::entry_length, 4);
         }
         emitBitpackedStoreAt(g, f, buf_base, h_len, w(g, value, 0), plan.bit_width);
@@ -1123,7 +1123,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         lget(g, h_len);
         i32Const(g, 1);
         op(g, OP_i32_add);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, squid_direct_types::Error.none;
     }
@@ -1142,7 +1142,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             op(g, OP_i32_add);
             ltee(g, next_len);
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_SOA_HDR_CAP);
+            loadI32(g, PACKED_SOA_HDR_CAP);
             ltee(g, cur_cap);
             op(g, OP_i32_gt_u);
             let need_grow = open(g, f, OP_if_);
@@ -1191,13 +1191,13 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
                 let step = plan.stream_stride[s];
                 let col_base = local32(g, f);
                 lget(g, h_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(plan, s));
+                loadI32(g, packedSoaColBaseOff(plan, s));
                 lset(g, col_base);
                 let addr = emitOffsetAddress(g, f, col_base, h_len, step);
                 if holdsContainer(g, fval.ty, 0) {
                     let sub_slot = local32(g, f);
                     lget(g, h_base);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSubOff(plan, s));
+                    loadI32(g, packedSubOff(plan, s));
                     lset(g, sub_slot);
                     let noted = noteStoreToSlot(g, f, sub_slot, fval);
                     if noted != squid_direct_types::Error.none { return neverVal(), noted; }
@@ -1207,7 +1207,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             }
             lget(g, h_entry);
             lget(g, next_len);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
             return container, squid_direct_types::Error.none;
         }
@@ -1242,7 +1242,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         lget(g, h_len);
         i32Const(g, 1);
         op(g, OP_i32_add);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, squid_direct_types::Error.none;
     }
@@ -1306,7 +1306,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         lget(g, h_len);
         i32Const(g, 1);
         op(g, OP_i32_add);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return container, squid_direct_types::Error.none;
     }
@@ -1326,7 +1326,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         br(g, f, OP_br_if, next);
         lget(g, t_addr);
         i32Const(g, ci as u32);
-        op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+        memOp(g, OP_i32_store8, 0, 0);
         let s = plan.variant_stream[ci];
         if s >= 0 {
             let payload, uerr = unwrapVariant(g, f, value, vtag, id);
@@ -1349,7 +1349,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
     lget(g, h_len);
     i32Const(g, 1);
     op(g, OP_i32_add);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
     return container, squid_direct_types::Error.none;
 }
@@ -1429,7 +1429,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         let buf_base = local32(g, f);
         if !rt.has_fork {
             lget(g, h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_BP_HDR_BASE);
+            loadI32(g, PACKED_BP_HDR_BASE);
             lset(g, buf_base);
         } else {
             let b = emitLoadPackedSubBase(g, f, plan, h_base, 0);
@@ -1440,7 +1440,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         let res = emitBitpackedLoadAt(g, f, buf_base, new_len, ty, plan.bit_width);
         lget(g, h_entry);
         lget(g, new_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return res, squid_direct_types::Error.none;
     }
@@ -1463,7 +1463,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
             if !rt.has_fork {
                 let col_base = local32(g, f);
                 lget(g, h_base);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSoaColBaseOff(plan, s));
+                loadI32(g, packedSoaColBaseOff(plan, s));
                 lset(g, col_base);
                 let a = emitOffsetAddress(g, f, col_base, new_len, step);
                 lget(g, a);
@@ -1485,7 +1485,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         }
         lget(g, h_entry);
         lget(g, new_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
         return assembleSoaVal(g, f, plan, field_vals, id);
     }
@@ -1503,7 +1503,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
     i32Const(g, 1);
     callf(g, rt.pop);
     ltee(g, t_addr);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     lset(g, ci_loc);
     if rt.has_fork {
         recordBeforeWrite(g, f, w(g, container, 0), h_entry, squid_direct_runtime::entry_length, 4);
@@ -1512,7 +1512,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
     lget(g, h_len);
     i32Const(g, 1);
     op(g, OP_i32_sub);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     let result, rerr = fresh(g, f, ty, id);
     if rerr != squid_direct_types::Error.none { return result, rerr; }
     let done = open(g, f, OP_block);
@@ -1538,8 +1538,8 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
             if !rt.has_fork {
                 let p_entry = emitPackedSubEntryAddr(g, f, p_slot);
                 lget(g, h_base);
-                lget(g, p_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
-                op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+                lget(g, p_entry); loadI32(g, squid_direct_runtime::entry_length);
+                storeI32(g, packedSplitLenOff(plan, s));
             }
             let loaded, lerr = loadElement(g, f, p_addr, 0, pty, id);
             if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
@@ -1610,7 +1610,7 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
     if plan.mode == PACKED_SOA && !rt.has_fork {
         lget(g, need);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_SOA_HDR_CAP);
+        loadI32(g, PACKED_SOA_HDR_CAP);
         op(g, OP_i32_gt_u);
         let need_r = open(g, f, OP_if_);
         emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
@@ -1627,17 +1627,17 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
     } else if plan.mode == PACKED_SPLIT_SUM && !rt.has_fork {
         lget(g, need);
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitCapOff(plan, 0));
+        loadI32(g, packedSplitCapOff(plan, 0));
         op(g, OP_i32_gt_u);
         let need_r = open(g, f, OP_if_);
         let sub_slot, sub_gen = emitLoadPackedSubHandle(g, f, plan, h_base, 0);
         let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
-        lget(g, sub_entry); lget(g, h_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, sub_entry); lget(g, h_len); storeI32(g, squid_direct_runtime::entry_length);
         lget(g, sub_slot); lget(g, sub_gen); lget(g, need); i32Const(g, 1); callf(g, rt.reserve);
         lget(g, h_base);
-        lget(g, sub_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitBaseOff(plan, 0));
-        lget(g, h_base); lget(g, need); op(g, OP_i32_store); uleb(g, 2); uleb(g, packedSplitCapOff(plan, 0));
+        lget(g, sub_entry); loadI32(g, squid_direct_runtime::entry_base);
+        storeI32(g, packedSplitBaseOff(plan, 0));
+        lget(g, h_base); lget(g, need); storeI32(g, packedSplitCapOff(plan, 0));
         close(g, f);
     } else {
         let limit = if plan.mode == PACKED_SOA { plan.stream_count } else { 1 };
@@ -1685,7 +1685,7 @@ fn emitPackedDecodeStep(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_ptrs
     lget(g, tags_base);
     lget(g, idx_local);
     op(g, OP_i32_add);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     lset(g, ci_loc);
     let result, rerr = fresh(g, f, plan.elem_ty, id);
     if rerr != squid_direct_types::Error.none { return result, rerr; }
@@ -1754,7 +1754,7 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     lset(g, dst_entry);
     let dst_base = local32(g, f);
     lget(g, dst_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, dst_base);
     let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
     var src_ptr: u32 = 0;
@@ -1775,7 +1775,7 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     memoryCopyOp(g);
     lget(g, dst_entry);
     lget(g, next_len);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    storeI32(g, squid_direct_runtime::entry_length);
     close(g, f);
     if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
     return dst, squid_direct_types::Error.none;
@@ -1830,9 +1830,9 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             let ss_len = local32(g, f);
             let next_sub = local32(g, f);
             lget(g, ds_slot); lget(g, ds_gen); callf(g, rt.check); ltee(g, ds_entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, ds_len);
+            loadI32(g, squid_direct_runtime::entry_length); lset(g, ds_len);
             lget(g, ss_slot); lget(g, ss_gen); callf(g, rt.check); ltee(g, ss_entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, ss_len);
+            loadI32(g, squid_direct_runtime::entry_length); lset(g, ss_len);
             let sub_ne = open(g, f, OP_block);
             lget(g, ss_len);
             op(g, OP_i32_eqz);
@@ -1842,8 +1842,8 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             lget(g, ds_slot); lget(g, ds_gen); lget(g, next_sub); i32Const(g, step); callf(g, rt.reserve);
             let ds_base = local32(g, f);
             let ss_base = local32(g, f);
-            lget(g, ds_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, ds_base);
-            lget(g, ss_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, ss_base);
+            lget(g, ds_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, ds_base);
+            lget(g, ss_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, ss_base);
             let dst_ptr = emitOffsetAddress(g, f, ds_base, ds_len, step);
             let copy_bytes = emitScaledBytes(g, f, ss_len, step);
             if rt.has_fork {
@@ -1855,14 +1855,14 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
             memoryCopyOp(g);
             lget(g, ds_entry);
             lget(g, next_sub);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             close(g, f);
         }
         if plan.mode == PACKED_SOA && !rt.has_fork {
             let cur_cap = local32(g, f);
             let final_cap = local32(g, f);
             lget(g, dst_h_base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, PACKED_SOA_HDR_CAP);
+            loadI32(g, PACKED_SOA_HDR_CAP);
             ltee(g, cur_cap);
             lget(g, next_h_len);
             lget(g, cur_cap);
@@ -1879,7 +1879,7 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
         }
         lget(g, dst_h_entry);
         lget(g, next_h_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
         close(g, f);
         if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
         return dst, squid_direct_types::Error.none;
@@ -2029,13 +2029,13 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
         let src_buf = emitLoadPackedSubBase(g, f, plan, src_h_base, 0);
         let dst_h_entry = emitPackedSubEntryAddr(g, f, w(g, dst, 0));
         let dst_h_base = local32(g, f);
-        lget(g, dst_h_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, dst_h_base);
+        lget(g, dst_h_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, dst_h_base);
         let dst_buf = emitLoadPackedSubBase(g, f, plan, dst_h_base, 0);
         let ne = open(g, f, OP_block);
         lget(g, nbytes); op(g, OP_i32_eqz); opIndex(g, OP_br_if, 0);
         lget(g, dst_buf); lget(g, src_buf); lget(g, nbytes); memoryCopyOp(g);
         close(g, f);
-        lget(g, dst_h_entry); lget(g, length); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, dst_h_entry); lget(g, length); storeI32(g, squid_direct_runtime::entry_length);
         emitPackedBitpackedSyncSubLen(g, f, plan, dst_h_base, length);
         return dst, squid_direct_types::Error.none;
     }
@@ -2062,8 +2062,8 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
             lset(g, ng);
             lset(g, ns);
             let off = packedSubOff(plan, s);
-            lget(g, new_h_base); lget(g, ns); op(g, OP_i32_store); uleb(g, 2); uleb(g, off);
-            lget(g, new_h_base); lget(g, ng); op(g, OP_i32_store); uleb(g, 2); uleb(g, off + 4);
+            lget(g, new_h_base); lget(g, ns); storeI32(g, off);
+            lget(g, new_h_base); lget(g, ng); storeI32(g, off + 4);
         }
         if plan.mode == PACKED_SOA {
             emitPackedSoaRefreshCache(g, f, plan, new_h_base, length);
@@ -2138,9 +2138,9 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
     let h_base = local32(g, f);
     let h_len = local32(g, f);
     lget(g, src_slot); lget(g, src_gen); callf(g, rt.check); ltee(g, h_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, h_base);
+    loadI32(g, squid_direct_runtime::entry_base); lset(g, h_base);
     lget(g, h_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, h_len);
+    loadI32(g, squid_direct_runtime::entry_length); lset(g, h_len);
     if plan.mode == PACKED_SOA && !rt.has_fork {
         emitPackedSoaSyncSubLens(g, f, plan, h_base, h_len);
     } else if plan.mode == PACKED_SPLIT_SUM && !rt.has_fork {
@@ -2165,8 +2165,8 @@ recursive fn emitPackedPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u3
         lset(g, pg);
         lset(g, ps);
         let off = packedSubOff(plan, s);
-        lget(g, p_h_base); lget(g, ps); op(g, OP_i32_store); uleb(g, 2); uleb(g, off);
-        lget(g, p_h_base); lget(g, pg); op(g, OP_i32_store); uleb(g, 2); uleb(g, off + 4);
+        lget(g, p_h_base); lget(g, ps); storeI32(g, off);
+        lget(g, p_h_base); lget(g, pg); storeI32(g, off + 4);
         let sholds, sherr = g.contentsHoldMemory(plan.stream_ty[s]);
         if sherr != squid_direct_types::Error.none { return 0, 0, sherr; }
         if sholds {
@@ -3417,7 +3417,7 @@ recursive fn emitPackedLoopCore(
         if split_fused {
             let ci_loc = local32(g, f);
             lget(g, tags_cur);
-            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+            memOp(g, OP_i32_load8_u, 0, 0);
             lset(g, ci_loc);
             lget(g, tags_cur);
             i32Const(g, 1);
@@ -3515,18 +3515,18 @@ fn emitLoadPackedSplitStreamLen(g: Generator&, f: Fn&, plan: const PackedPlan&, 
     let sub_len = local32(g, f);
     if !g.runtime_().has_fork {
         lget(g, h_base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, packedSplitLenOff(plan, s));
+        loadI32(g, packedSplitLenOff(plan, s));
         lset(g, sub_len);
         return sub_len;
     }
     let off = packedSubOff(plan, s);
     let sub_slot = local32(g, f);
     lget(g, h_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+    loadI32(g, off);
     lset(g, sub_slot);
     let sub_entry = emitPackedSubEntryAddr(g, f, sub_slot);
     lget(g, sub_entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, sub_len);
     return sub_len;
 }
@@ -3539,7 +3539,7 @@ fn emitPackedDecodeStepBack(g: Generator&, f: Fn&, plan: const PackedPlan&, cur_
     lget(g, tags_base);
     lget(g, idx_local);
     op(g, OP_i32_add);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     lset(g, ci_loc);
     let result, rerr = fresh(g, f, plan.elem_ty, id);
     if rerr != squid_direct_types::Error.none { return result, rerr; }
@@ -3793,7 +3793,7 @@ fn emitBitpackedOverwriteAt(g: Generator&, f: Fn&, sub_slot: u32, base: u32, idx
     recordBeforeWrite(g, f, sub_slot, addr, 0, 1);
     lget(g, addr);
     lget(g, addr);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     i32Const(g, mask);
     lget(g, bshift);
     op(g, OP_i32_shl);
@@ -3806,7 +3806,7 @@ fn emitBitpackedOverwriteAt(g: Generator&, f: Fn&, sub_slot: u32, base: u32, idx
     lget(g, bshift);
     op(g, OP_i32_shl);
     op(g, OP_i32_or);
-    op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_store8, 0, 0);
 }
 
 // Statically checks if a whole-element SoA update loop (`for t := in xs:`) only updates
@@ -3977,17 +3977,17 @@ fn emitPackedSplitCopySlice(
     let dst_t_entry = emitPackedSubEntryAddr(g, f, dst_t_slot);
     let dst_t_old = local32(g, f);
     let dst_t_new = local32(g, f);
-    lget(g, dst_t_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); ltee(g, dst_t_old);
+    lget(g, dst_t_entry); loadI32(g, squid_direct_runtime::entry_length); ltee(g, dst_t_old);
     lget(g, tag_count); op(g, OP_i32_add); lset(g, dst_t_new);
     lget(g, dst_t_slot); lget(g, dst_t_gen); lget(g, dst_t_new); i32Const(g, 1); callf(g, rt.reserve);
     let dst_t_base = local32(g, f);
-    lget(g, dst_t_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, dst_t_base);
+    lget(g, dst_t_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, dst_t_base);
     lget(g, dst_t_base); lget(g, dst_t_old); op(g, OP_i32_add);
     lget(g, src_tag_ptr);
     lget(g, tag_count);
     memoryCopyOp(g);
-    lget(g, dst_t_entry); lget(g, dst_t_new); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
-    lget(g, dst_entry); lget(g, dst_len); lget(g, tag_count); op(g, OP_i32_add); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    lget(g, dst_t_entry); lget(g, dst_t_new); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, dst_entry); lget(g, dst_len); lget(g, tag_count); op(g, OP_i32_add); storeI32(g, squid_direct_runtime::entry_length);
     close(g, f);
     // Streams 1..S-1: payloads
     for s in 1..plan.stream_count {
@@ -3998,18 +3998,18 @@ fn emitPackedSplitCopySlice(
         let dst_s_entry = emitPackedSubEntryAddr(g, f, dst_s_slot);
         let dst_s_old = local32(g, f);
         let dst_s_new = local32(g, f);
-        lget(g, dst_s_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); ltee(g, dst_s_old);
+        lget(g, dst_s_entry); loadI32(g, squid_direct_runtime::entry_length); ltee(g, dst_s_old);
         lget(g, sc); op(g, OP_i32_add); lset(g, dst_s_new);
         lget(g, dst_s_slot); lget(g, dst_s_gen); lget(g, dst_s_new); i32Const(g, plan.stream_stride[s]); callf(g, rt.reserve);
         let dst_s_base = local32(g, f);
-        lget(g, dst_s_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, dst_s_base);
+        lget(g, dst_s_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, dst_s_base);
         let dst_off = emitOffsetAddress(g, f, dst_s_base, dst_s_old, plan.stream_stride[s]);
         let nbytes = emitScaledBytes(g, f, sc, plan.stream_stride[s]);
         lget(g, dst_off);
         lget(g, src_stream_ptrs[s]);
         lget(g, nbytes);
         memoryCopyOp(g);
-        lget(g, dst_s_entry); lget(g, dst_s_new); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, dst_s_entry); lget(g, dst_s_new); storeI32(g, squid_direct_runtime::entry_length);
         close(g, f);
     }
     emitPackedSplitRefreshAll(g, f, plan, dst_base, false);
@@ -4418,7 +4418,7 @@ recursive fn emitPackedUpdateLoop(
         lget(g, consumed[s]); lset(g, prev_consumed[s]);
     }
     lget(g, tags_base); lget(g, cur_idx); op(g, OP_i32_add);
-    op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
+    memOp(g, OP_i32_load8_u, 0, 0);
     lset(g, old_ci);
     let orig_item, oerr = fresh(g, f, elem_ty, id);
     if oerr != squid_direct_types::Error.none { return oerr; }
@@ -4538,7 +4538,7 @@ recursive fn emitPackedUpdateLoop(
         let t_addr = local32(g, f);
         lget(g, tags_base); lget(g, cur_idx); op(g, OP_i32_add); lset(g, t_addr);
         recordBeforeWrite(g, f, tags_slot, t_addr, 0, 1);
-        lget(g, t_addr); lget(g, new_ci); op(g, OP_i32_store8); uleb(g, 0); uleb(g, 0);
+        lget(g, t_addr); lget(g, new_ci); memOp(g, OP_i32_store8, 0, 0);
         op(g, OP_else_);
         // Case 3: cross-stream tag change -> O(n) lazy upgrade to streaming rebuild!
         let fresh_dst, fderr = emitPackedWithCapacity(g, f, source.ty, h_len, true, id);

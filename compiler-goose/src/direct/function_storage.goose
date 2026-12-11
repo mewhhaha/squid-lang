@@ -75,11 +75,11 @@ fn emitTagLoad(g: Generator&, ty: Ty, offset: u32) -> Error {
     let tag_bytes, _, err = g.types.sumTagInfo(ty);
     if err != squid_direct_types::Error.none { return err; }
     if tag_bytes == 1 {
-        op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, offset);
+        memOp(g, OP_i32_load8_u, 0, offset);
     } else if tag_bytes == 2 {
-        op(g, OP_i32_load16_u); uleb(g, 1); uleb(g, offset);
+        memOp(g, OP_i32_load16_u, 1, offset);
     } else {
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+        loadI32(g, offset);
     }
     return squid_direct_types::Error.none;
 }
@@ -88,11 +88,11 @@ fn emitTagStore(g: Generator&, ty: Ty, offset: u32) -> Error {
     let tag_bytes, _, err = g.types.sumTagInfo(ty);
     if err != squid_direct_types::Error.none { return err; }
     if tag_bytes == 1 {
-        op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset);
+        memOp(g, OP_i32_store8, 0, offset);
     } else if tag_bytes == 2 {
-        op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset);
+        memOp(g, OP_i32_store16, 1, offset);
     } else {
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+        storeI32(g, offset);
     }
     return squid_direct_types::Error.none;
 }
@@ -308,12 +308,12 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
         boolean, u8_, i8_ => {
             lget(g, address);
             lget(g, w(g, value, 0));
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset);
+            memOp(g, OP_i32_store8, 0, offset);
         },
         u16_, i16_ => {
             lget(g, address);
             lget(g, w(g, value, 0));
-            op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset);
+            memOp(g, OP_i32_store16, 1, offset);
         },
         domain => {
             let mbytes = g.types.domainMemBytes(value.ty);
@@ -329,7 +329,7 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             } else if mbytes == 4 {
                 op(g, if wide { OP_i64_store32 } else { OP_i32_store }); uleb(g, 2); uleb(g, offset);
             } else {
-                op(g, OP_i64_store); uleb(g, 2); uleb(g, offset);
+                memOp(g, OP_i64_store, 2, offset);
             }
         },
         record => {
@@ -362,10 +362,10 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             if pk_err == squid_direct_types::Error.none && is_pk {
                 lget(g, address);
                 lget(g, w(g, value, 0));
-                if pk_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
-                else if pk_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
-                else if pk_bytes == 4 { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
-                else { op(g, OP_i64_store); uleb(g, 2); uleb(g, offset); }
+                if pk_bytes == 1 { memOp(g, OP_i32_store8, 0, offset); }
+                else if pk_bytes == 2 { memOp(g, OP_i32_store16, 1, offset); }
+                else if pk_bytes == 4 { storeI32(g, offset); }
+                else { memOp(g, OP_i64_store, 2, offset); }
                 return;
             }
             let cases, cerr = g.types.variants(value.ty);
@@ -379,9 +379,9 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             if sn_err == squid_direct_types::Error.none && is_sn {
                 lget(g, address);
                 lget(g, w(g, value, 0));
-                if sn_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
-                else if sn_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
-                else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+                if sn_bytes == 1 { memOp(g, OP_i32_store8, 0, offset); }
+                else if sn_bytes == 2 { memOp(g, OP_i32_store16, 1, offset); }
+                else { storeI32(g, offset); }
                 return;
             }
             let is_fn, _, _, fn_some_pty, _, _, fn_err = g.types.fieldNiche(value.ty);
@@ -393,9 +393,9 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
             if dn_err == squid_direct_types::Error.none && is_dn {
                 lget(g, address);
                 lget(g, w(g, value, 0));
-                if dn_bytes == 1 { op(g, OP_i32_store8); uleb(g, 0); uleb(g, offset); }
-                else if dn_bytes == 2 { op(g, OP_i32_store16); uleb(g, 1); uleb(g, offset); }
-                else { op(g, OP_i32_store); uleb(g, 2); uleb(g, offset); }
+                if dn_bytes == 1 { memOp(g, OP_i32_store8, 0, offset); }
+                else if dn_bytes == 2 { memOp(g, OP_i32_store16, 1, offset); }
+                else { storeI32(g, offset); }
                 return;
             }
             let _, payload_off, serr = g.types.sumTagInfo(value.ty);
@@ -425,7 +425,7 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
                         lget(g, address);
                         lget(g, w(g, value, 1));
                         if slots[1] == VT_i64 { op(g, OP_i32_wrap_i64); }
-                        op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + payload_off);
+                        storeI32(g, offset + payload_off);
                     }
                     return;
                 }
@@ -451,7 +451,7 @@ recursive fn storeAt(g: Generator&, f: const Fn&, address: u32, offset: u32, val
                         lget(g, address);
                         lget(g, w(g, value, 1));
                         if slots[1] == VT_i64 { op(g, OP_i32_wrap_i64); }
-                        op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + payload_off);
+                        storeI32(g, offset + payload_off);
                     }
                 } else {
                     let unwrapped, uerr = unwrapVariant(g, f, value, ctag, 0);
@@ -789,7 +789,7 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
                     let slots, slerr = g.types.layout(ty);
                     if slerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
                     lget(g, address);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + payload_off);
+                    loadI32(g, offset + payload_off);
                     if slots[1] == VT_i64 { op(g, OP_i64_extend_i32_u); }
                     lset(g, w(g, result, 1));
                     return result, squid_direct_types::Error.none;
@@ -815,7 +815,7 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
                     let slots, slerr = g.types.layout(ty);
                     if slerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
                     lget(g, address);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + payload_off);
+                    loadI32(g, offset + payload_off);
                     if slots[1] == VT_i64 { op(g, OP_i64_extend_i32_u); }
                     lset(g, w(g, result, 1));
                 } else {
@@ -930,14 +930,10 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     }
     let base = local32(g, f);
     let length = local32(g, f);
-    op(g, OP_i32_load);
-    uleb(g, 2);
-    uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, base);
     lget(g, entry);
-    op(g, OP_i32_load);
-    uleb(g, 2);
-    uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, length);
     recordCheckedArray(f, slot, generation, base, length);
     return base, length;
@@ -1012,13 +1008,13 @@ fn emitResponseAllocation(g: Generator&, f: Fn&, bytes: u32, base: u32) {
     i32Const(g, rt.layout.transport_free_lists);
     op(g, OP_i32_add);
     ltee(g, head);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+    loadI32(g);
     ltee(g, cached_base);
     let have = open(g, f, OP_if_);
     lget(g, head);
     lget(g, cached_base);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    loadI32(g);
+    storeI32(g);
     lget(g, cached_base);
     gset(g, rt.response_packet);
     i32Const(g, 1);
@@ -1147,9 +1143,7 @@ fn baseOf(g: Generator&, f: Fn&, handle: Val) -> u32 {
     lget(g, w(g, handle, 0));
     lget(g, w(g, handle, 1));
     callf(g, check);
-    op(g, OP_i32_load);
-    uleb(g, 2);
-    uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, base);
     return base;
 }
@@ -1624,9 +1618,7 @@ fn checkMutableOwner(g: Generator&, f: Fn&, container: Val) {
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     callf(g, rt.check);
-    op(g, OP_i32_load);
-    uleb(g, 2);
-    uleb(g, squid_direct_runtime::entry_capacity);
+    loadI32(g, squid_direct_runtime::entry_capacity);
     i32Const(g, squid_direct_runtime::mutable_flag);
     op(g, OP_i32_and);
     op(g, OP_i32_eqz);
@@ -2673,7 +2665,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         dst_entry = ensureCheckedGrow(g, f, dst);
         dst_len = local32(g, f);
         lget(g, dst_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        loadI32(g, squid_direct_runtime::entry_length);
         lset(g, dst_len);
     } else {
         let dl, dlerr = lengthOf(g, f, dst, id);
@@ -2696,7 +2688,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         let need_bytes = emitScaledBytes(g, f, next_len, step);
         let cap = local32(g, f);
         lget(g, dst_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         if knownMutable(g, f, dst) {
             i32Const(g, squid_direct_runtime::capacity_mask);
             op(g, OP_i32_and);
@@ -2747,7 +2739,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         }
         let dst_base = local32(g, f);
         lget(g, dst_entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        loadI32(g, squid_direct_runtime::entry_base);
         lset(g, dst_base);
         let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
         if rt.has_fork {
@@ -2771,7 +2763,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
                         ((g.module.data[di + 7] as u64) << 56);
                     lget(g, dst_ptr);
                     i64Const(g, v64 as! i64);
-                    op(g, OP_i64_store); uleb(g, 0); uleb(g, off);
+                    memOp(g, OP_i64_store, 0, off);
                     off += 8;
                 } else if rem >= 4 {
                     let v32: u32 =
@@ -2781,18 +2773,18 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
                         ((g.module.data[di + 3] as u32) << 24);
                     lget(g, dst_ptr);
                     i32Const(g, v32);
-                    op(g, OP_i32_store); uleb(g, 0); uleb(g, off);
+                    memOp(g, OP_i32_store, 0, off);
                     off += 4;
                 } else if rem >= 2 {
                     let v16: u32 = (g.module.data[di] as u32) | ((g.module.data[di + 1] as u32) << 8);
                     lget(g, dst_ptr);
                     i32Const(g, v16);
-                    op(g, OP_i32_store16); uleb(g, 0); uleb(g, off);
+                    memOp(g, OP_i32_store16, 0, off);
                     off += 2;
                 } else {
                     lget(g, dst_ptr);
                     i32Const(g, g.module.data[di] as u32);
-                    op(g, OP_i32_store8); uleb(g, 0); uleb(g, off);
+                    memOp(g, OP_i32_store8, 0, off);
                     off += 1;
                 }
             }
@@ -2804,7 +2796,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: sq
         }
         lget(g, dst_entry);
         lget(g, next_len);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
     }
     if is_direct && tagOf(g, dst.ty) == squid_direct_types::Tag.array {
         invalidateCheckedOwner(g, f, dst);
@@ -4371,7 +4363,7 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
         br(g, f, OP_br_if, exit);
         lget(g, ptr);
         lget(g, bits);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        storeI32(g);
         lget(g, ptr);
         i32Const(g, 4);
         op(g, OP_i32_add);
@@ -4537,14 +4529,14 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         i32Const(g, 1);
         op(g, OP_i32_add);
         ltee(g, f.append_length);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        storeI32(g, squid_direct_runtime::entry_length);
     } else if !g.runtime_().has_fork && step > 0 && step <= 65536 && ctag == squid_direct_types::Tag.array {
         let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
         let entry = ensureCheckedGrow(g, f, container);
         let len = local32(g, f);
         let next_len = local32(g, f);
         lget(g, entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        loadI32(g, squid_direct_runtime::entry_length);
         ltee(g, len);
         i32Const(g, 1);
         op(g, OP_i32_add);
@@ -4552,7 +4544,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         let need = emitScaledBytes(g, f, next_len, step);
         let cap = local32(g, f);
         lget(g, entry);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+        loadI32(g, squid_direct_runtime::entry_capacity);
         let is_mut = wm >= 0 || knownMutable(g, f, container);
         if is_mut {
             ltee(g, cap);
@@ -4572,10 +4564,10 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
             close(g, f);
             lget(g, entry);
             lget(g, next_len);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             let elem_base = local32(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, elem_base);
             let fast_addr = emitOffsetAddress(g, f, elem_base, len, step);
             lget(g, fast_addr);
@@ -4593,10 +4585,10 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
             let fast = open(g, f, OP_if_);
             lget(g, entry);
             lget(g, next_len);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             let elem_base = local32(g, f);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             lset(g, elem_base);
             let fast_addr = emitOffsetAddress(g, f, elem_base, len, step);
             lget(g, fast_addr);
@@ -5163,9 +5155,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let address = emitOffsetAddress(g, f, base, index_local, 4);
             lget(g, address);
             lget(g, index_local);
-            op(g, OP_i32_store);
-            uleb(g, 2);
-            uleb(g, 0);
+            storeI32(g);
             lget(g, index_local);
             i32Const(g, 1);
             op(g, OP_i32_add);
@@ -5341,7 +5331,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lget(g, w(g, container, 1));
             callf(g, rt.check);
             ltee(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+            loadI32(g, squid_direct_runtime::entry_capacity);
             ltee(g, cap);
             i32Const(g, squid_direct_runtime::mutable_flag);
             op(g, OP_i32_and);
@@ -5352,20 +5342,20 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             ltee(g, wipe_bytes);
             let has_bytes = open(g, f, OP_if_);
             lget(g, entry);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+            loadI32(g, squid_direct_runtime::entry_base);
             ltee(g, base);
             i32Const(g, 0);
-            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 776);
+            memOp(g, OP_i32_load8_u, 0, 776);
             lget(g, wipe_bytes);
             memoryFillOp(g);
             i32Const(g, 0);
             lget(g, base);
-            op(g, OP_i32_load8_u); uleb(g, 0); uleb(g, 0);
-            op(g, OP_i32_store8); uleb(g, 0); uleb(g, 784);
+            memOp(g, OP_i32_load8_u, 0, 0);
+            memOp(g, OP_i32_store8, 0, 784);
             close(g, f);
             lget(g, entry);
             i32Const(g, 0);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+            storeI32(g, squid_direct_runtime::entry_length);
             close(g, f);
             close(g, f);
             if is_direct && tagOf(g, container.ty) == squid_direct_types::Tag.array {
@@ -5502,7 +5492,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let need_bytes = emitScaledBytes(g, f, need_elems, step);
                 let cap = local32(g, f);
                 lget(g, entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                loadI32(g, squid_direct_runtime::entry_capacity);
                 ltee(g, cap);
                 i32Const(g, 0);
                 op(g, OP_i32_lt_s);
@@ -5569,7 +5559,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 dst_entry = ensureCheckedGrow(g, f, dst);
                 dst_len = local32(g, f);
                 lget(g, dst_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                loadI32(g, squid_direct_runtime::entry_length);
                 lset(g, dst_len);
             } else {
                 let dl, dlerr = lengthOf(g, f, dst, id);
@@ -5590,7 +5580,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let cap = local32(g, f);
                 let skip_flags = knownMutable(g, f, dst);
                 lget(g, dst_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity);
+                loadI32(g, squid_direct_runtime::entry_capacity);
                 if skip_flags {
                     i32Const(g, squid_direct_runtime::capacity_mask);
                     op(g, OP_i32_and);
@@ -5645,7 +5635,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 let dst_base = local32(g, f);
                 lget(g, dst_entry);
-                op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+                loadI32(g, squid_direct_runtime::entry_base);
                 lset(g, dst_base);
                 let dst_ptr = emitOffsetAddress(g, f, dst_base, dst_len, step);
                 let copy_bytes = emitScaledBytes(g, f, src_len, step);
@@ -5696,7 +5686,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 }
                 lget(g, dst_entry);
                 lget(g, next_len);
-                op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+                storeI32(g, squid_direct_runtime::entry_length);
                 close(g, f);
             } else {
                 let idx = constLocal(g, f, 0);

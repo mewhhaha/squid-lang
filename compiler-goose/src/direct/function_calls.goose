@@ -1325,12 +1325,12 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
         if aerr != squid_direct_types::Error.none { return aerr; }
         let old_p = local32(g, f);
         lget(g, base);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+        loadI32(g, offset);
         lset(g, old_p);
         lget(g, base);
         lget(g, old_p);
         callf(g, helper_fn);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+        storeI32(g, offset);
         return squid_direct_types::Error.none;
     }
     let n = g.types.node(ty);
@@ -1341,10 +1341,10 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
             let p_slot = local32(g, f);
             let p_gen = local32(g, f);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+            loadI32(g, offset);
             lset(g, c_slot);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + 4);
+            loadI32(g, offset + 4);
             lset(g, c_gen);
             let elem_ty = n.a;
             let elem_step, serr = stride(g, f, elem_ty, id);
@@ -1358,10 +1358,10 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
             lset(g, p_slot);
             lget(g, base);
             lget(g, p_slot);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+            storeI32(g, offset);
             lget(g, base);
             lget(g, p_gen);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + 4);
+            storeI32(g, offset + 4);
             let elem_holds, eherr = g.contentsHoldMemory(elem_ty);
             if eherr != squid_direct_types::Error.none { return eherr; }
             if elem_holds {
@@ -1374,52 +1374,52 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
             let c_slot = local32(g, f);
             let c_gen = local32(g, f);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+            loadI32(g, offset);
             lset(g, c_slot);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + 4);
+            loadI32(g, offset + 4);
             lset(g, c_gen);
             let p_slot, p_gen, perr = emitPackedPersist(g, f, c_slot, c_gen, ty, id, depth);
             if perr != squid_direct_types::Error.none { return perr; }
             lget(g, base);
             lget(g, p_slot);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+            storeI32(g, offset);
             lget(g, base);
             lget(g, p_gen);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + 4);
+            storeI32(g, offset + 4);
             return squid_direct_types::Error.none;
         },
         seq => {
             let c_slot = local32(g, f);
             let c_gen = local32(g, f);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+            loadI32(g, offset);
             lset(g, c_slot);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + 4);
+            loadI32(g, offset + 4);
             lset(g, c_gen);
             let p_slot, p_gen, perr = emitSeqPersist(g, f, c_slot, c_gen, ty, id, depth);
             if perr != squid_direct_types::Error.none { return perr; }
             lget(g, base);
             lget(g, p_slot);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+            storeI32(g, offset);
             lget(g, base);
             lget(g, p_gen);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + 4);
+            storeI32(g, offset + 4);
             return squid_direct_types::Error.none;
         },
         ref, link, view => {
             let c_slot = local32(g, f);
             let c_gen = local32(g, f);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+            loadI32(g, offset);
             lset(g, c_slot);
             lget(g, c_slot);
             i32Const(g, g.runtime_().layout.persistent_split);
             op(g, OP_i32_lt_u);
             let _ = open(g, f, OP_if_);
             lget(g, base);
-            op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + 4);
+            loadI32(g, offset + 4);
             lset(g, c_gen);
             let elem_ty = n.a;
             let elem_step, serr = stride(g, f, elem_ty, id);
@@ -1435,10 +1435,10 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
             lset(g, p_slot);
             lget(g, base);
             lget(g, p_slot);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+            storeI32(g, offset);
             lget(g, base);
             lget(g, p_gen);
-            op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + 4);
+            storeI32(g, offset + 4);
             let elem_holds, eherr = g.contentsHoldMemory(elem_ty);
             if eherr != squid_direct_types::Error.none { return eherr; }
             if elem_holds {
@@ -1489,12 +1489,12 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
                     if aerr != squid_direct_types::Error.none { return aerr; }
                     let old_p = local32(g, f);
                     lget(g, base);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, offset);
+                    loadI32(g, offset);
                     lset(g, old_p);
                     lget(g, base);
                     lget(g, old_p);
                     callf(g, helper_fn);
-                    op(g, OP_i32_store); uleb(g, 2); uleb(g, offset);
+                    storeI32(g, offset);
                     return squid_direct_types::Error.none;
                 }
                 let _, payload_off, serr = g.types.sumTagInfo(ty);
@@ -1520,12 +1520,12 @@ recursive fn persistFlatAt(g: Generator&, f: Fn&, base: u32, offset: u32, ty: Ty
                         if aerr != squid_direct_types::Error.none { return aerr; }
                         let old_p = local32(g, f);
                         lget(g, base);
-                        op(g, OP_i32_load); uleb(g, 2); uleb(g, offset + payload_off);
+                        loadI32(g, offset + payload_off);
                         lset(g, old_p);
                         lget(g, base);
                         lget(g, old_p);
                         callf(g, helper_fn);
-                        op(g, OP_i32_store); uleb(g, 2); uleb(g, offset + payload_off);
+                        storeI32(g, offset + payload_off);
                     } else {
                         let perr = persistFlatAt(g, f, base, offset + payload_off, pty, id, depth + 1);
                         if perr != squid_direct_types::Error.none { return perr; }
@@ -1550,10 +1550,10 @@ recursive fn persistArrayElements(g: Generator&, f: Fn&, p_slot: u32, p_gen: u32
     lget(g, p_gen);
     callf(g, rt.check);
     ltee(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+    loadI32(g, squid_direct_runtime::entry_base);
     lset(g, arr_base);
     lget(g, entry);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+    loadI32(g, squid_direct_runtime::entry_length);
     lset(g, arr_len);
     i32Const(g, 0);
     lset(g, idx);

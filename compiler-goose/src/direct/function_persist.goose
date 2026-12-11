@@ -125,9 +125,9 @@ fn emitClearRoot(g: Generator&, f: Fn&, root: PersistRoot) -> Error {
         op(g, OP_i32_shl);
         op(g, OP_i32_add);
         ltee(g, cell);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        loadI32(g);
         lget(g, cell);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+        loadI32(g, 4);
         callf(g, rt.free_persistent);
         lget(g, i);
         i32Const(g, 1);
@@ -164,9 +164,9 @@ fn emitClearRoot(g: Generator&, f: Fn&, root: PersistRoot) -> Error {
         op(g, OP_i32_shl);
         op(g, OP_i32_add);
         ltee(g, bcell);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        loadI32(g);
         lget(g, bcell);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 12);
+        loadI32(g, 12);
         callf(g, rt.heap_free);
         lget(g, i);
         i32Const(g, 1);
@@ -267,7 +267,7 @@ fn emitLoadTempEntry(g: Generator&, slot_local: u32, entry_local: u32) {
     op(g, OP_i32_shr_u);
     i32Const(g, 2);
     op(g, OP_i32_shl);
-    op(g, OP_i32_load); uleb(g, 2); uleb(g, ot);
+    loadI32(g, ot);
     lget(g, slot_local);
     i32Const(g, 255);
     op(g, OP_i32_and);
@@ -285,16 +285,16 @@ fn emitPushWork(g: Generator&, work_slot: u32, kind: u32, a_loc: u32, b_loc: u32
     callf(g, rt.scratch_push);
     ltee(g, dst_tmp);
     i32Const(g, kind);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    storeI32(g);
     lget(g, dst_tmp);
     lget(g, a_loc);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    storeI32(g, 4);
     lget(g, dst_tmp);
     lget(g, b_loc);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
+    storeI32(g, 8);
     lget(g, dst_tmp);
     i32Const(g, cty_id);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
+    storeI32(g, 12);
 }
 
 // Helper: push an 8-byte fixup `(patch_addr, val)` onto a fixup vector.
@@ -305,10 +305,10 @@ fn emitPushFixup(g: Generator&, vec_slot: u32, addr_loc: u32, val_loc: u32, dst_
     callf(g, rt.scratch_push);
     ltee(g, dst_tmp);
     lget(g, addr_loc);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+    storeI32(g);
     lget(g, dst_tmp);
     lget(g, val_loc);
-    op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+    storeI32(g, 4);
 }
 
 // Emits a child field push from flat container at `base_addr + offset`.
@@ -325,7 +325,7 @@ fn emitPushFlatChild(g: Generator&, f: Fn&, work_slot: u32, base_addr: u32, offs
     lset(g, tmp_a);
     if is_rec {
         lget(g, tmp_a);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        loadI32(g);
         lset(g, tmp_b);
         emitPushWork(g, work_slot, 1, tmp_a, tmp_b, cidx as u32, dst_tmp);
     } else {
@@ -572,12 +572,12 @@ fn emitStageRoot(
                 for oi in 0..owner_count {
                     let off = owner_offs[oi];
                     lget(g, fast_ok);
-                    lget(g, new_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
-                    lget(g, old_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off);
+                    lget(g, new_ptr); loadI32(g, off);
+                    lget(g, old_ptr); loadI32(g, off);
                     op(g, OP_i32_eq);
                     op(g, OP_i32_and);
-                    lget(g, new_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4);
-                    lget(g, old_ptr); op(g, OP_i32_load); uleb(g, 2); uleb(g, off + 4);
+                    lget(g, new_ptr); loadI32(g, off + 4);
+                    lget(g, old_ptr); loadI32(g, off + 4);
                     op(g, OP_i32_eq);
                     op(g, OP_i32_and);
                     lset(g, fast_ok);
@@ -692,8 +692,8 @@ fn emitStageRoot(
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, blk_end);
         lget(g, lptr); lget(g, li); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
         lget(g, old_owners_map);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+        lget(g, lcell); loadI32(g);
+        lget(g, lcell); loadI32(g, 4);
         i32Const(g, 0);
         i32Const(g, 1);
         callf(g, rt.hmap_put);
@@ -711,9 +711,9 @@ fn emitStageRoot(
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, blk_end);
         lget(g, lptr); lget(g, li); i32Const(g, 4); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
         lget(g, old_blocks_map);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);
+        lget(g, lcell); loadI32(g);
+        lget(g, lcell); loadI32(g, 4);
+        lget(g, lcell); loadI32(g, 8);
         lget(g, li);
         callf(g, rt.hmap_put);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
@@ -730,7 +730,7 @@ fn emitStageRoot(
     if rberr != squid_direct_types::Error.none { return rberr; }
     if root_boxed {
         lget(g, root_buf); lset(g, tmp_a);
-        lget(g, root_buf); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, tmp_b);
+        lget(g, root_buf); loadI32(g); lset(g, tmp_b);
         emitPushWork(g, work_slot, 1, tmp_a, tmp_b, 0, dst_tmp);
     } else {
         lget(g, root_buf); lset(g, tmp_a);
@@ -769,20 +769,20 @@ fn emitStageRoot(
         let w_exit = open(g, f, OP_block);
         let w_loop = open(g, f, OP_loop);
         emitLoadTempEntry(g, work_slot, w_entry);
-        lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
+        lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length);
         ltee(g, w_len);
         op(g, OP_i32_eqz);
         br(g, f, OP_br_if, w_exit);
         // Pop last work item.
         lget(g, w_len); i32Const(g, 1); op(g, OP_i32_sub); lset(g, w_len);
-        lget(g, w_entry); lget(g, w_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length);
-        lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        lget(g, w_entry); lget(g, w_len); storeI32(g, squid_direct_runtime::entry_length);
+        lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base);
         lget(g, w_len); i32Const(g, 4); op(g, OP_i32_shl); op(g, OP_i32_add);
         ltee(g, w_cell);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, w_kind);
-        lget(g, w_cell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, w_a);
-        lget(g, w_cell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8); lset(g, w_b);
-        lget(g, w_cell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12); lset(g, w_ty);
+        loadI32(g); lset(g, w_kind);
+        lget(g, w_cell); loadI32(g, 4); lset(g, w_a);
+        lget(g, w_cell); loadI32(g, 8); lset(g, w_b);
+        lget(g, w_cell); loadI32(g, 12); lset(g, w_ty);
 
         lget(g, w_kind);
         op(g, OP_i32_eqz);
@@ -801,12 +801,12 @@ fn emitStageRoot(
                     if serr != squid_direct_types::Error.none { return serr; }
                     let elem_cidx = findCollectedTy(tys[..], elem_ty);
                     // Read (slot, gen) at w_a and check handle.
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, o_slot);
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, o_gen);
+                    lget(g, w_a); loadI32(g); lset(g, o_slot);
+                    lget(g, w_a); loadI32(g, 4); lset(g, o_gen);
                     lget(g, o_slot); lget(g, o_gen); callf(g, rt.check); ltee(g, o_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, o_base);
-                    lget(g, o_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, o_len);
-                    lget(g, o_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity); lset(g, o_cap);
+                    loadI32(g, squid_direct_runtime::entry_base); lset(g, o_base);
+                    lget(g, o_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, o_len);
+                    lget(g, o_entry); loadI32(g, squid_direct_runtime::entry_capacity); lset(g, o_cap);
 
                     // Branch: persistent (>= persistent_split) vs temporary (< persistent_split).
                     lget(g, o_slot);
@@ -858,7 +858,7 @@ fn emitStageRoot(
                     op(g, OP_else_);
                     // New temp owner: allocate next steal_idx.
                     emitLoadTempEntry(g, steal_slot, dst_tmp);
-                    lget(g, dst_tmp); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, steal_idx);
+                    lget(g, dst_tmp); loadI32(g, squid_direct_runtime::entry_length); lset(g, steal_idx);
                     lget(g, temp_owner_map); lget(g, o_slot); i32Const(g, 0); i32Const(g, 0);
                     lget(g, steal_idx); i32Const(g, 1); op(g, OP_i32_add);
                     callf(g, rt.hmap_put);
@@ -868,23 +868,23 @@ fn emitStageRoot(
                     let empty_o_if = open(g, f, OP_if_);
                     // Empty: steal_kind = 0, src_slot = o_slot (NOT detached in Phase 2!).
                     lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                    lget(g, dst_tmp); lget(g, o_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g);
+                    lget(g, dst_tmp); lget(g, o_slot); storeI32(g, 4);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 8);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 12);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 16);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                     op(g, OP_else_);
                     lget(g, o_cap); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_ge_u);
                     let heap_o_if = open(g, f, OP_if_);
                     // StealHeap: steal_kind = 1, src_slot = o_slot, dst_base = o_base.
                     lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                    lget(g, dst_tmp); i32Const(g, 1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                    lget(g, dst_tmp); lget(g, o_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                    lget(g, dst_tmp); lget(g, o_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                    lget(g, dst_tmp); lget(g, o_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                    lget(g, dst_tmp); lget(g, o_cap); i32Const(g, squid_direct_runtime::capacity_mask); op(g, OP_i32_and); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                    lget(g, dst_tmp); i32Const(g, 1); storeI32(g);
+                    lget(g, dst_tmp); lget(g, o_slot); storeI32(g, 4);
+                    lget(g, dst_tmp); lget(g, o_base); storeI32(g, 8);
+                    lget(g, dst_tmp); lget(g, o_len); storeI32(g, 12);
+                    lget(g, dst_tmp); lget(g, o_cap); i32Const(g, squid_direct_runtime::capacity_mask); op(g, OP_i32_and); storeI32(g, 16);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                     lget(g, o_base); lset(g, dst_base);
                     op(g, OP_else_);
                     // CopiedHeap: allocate via rt.open_heap, copy raw bytes, queue steal_kind = 2 with pin_slot!
@@ -893,12 +893,12 @@ fn emitStageRoot(
                     lset(g, dst_cap); lset(g, dst_base); op(g, OP_drop); lset(g, pin_slot);
                     lget(g, dst_base); lget(g, o_base); lget(g, copy_bytes); memoryCopyOp(g);
                     lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                    lget(g, dst_tmp); i32Const(g, 2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                    lget(g, dst_tmp); lget(g, pin_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                    lget(g, dst_tmp); lget(g, dst_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                    lget(g, dst_tmp); lget(g, o_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                    lget(g, dst_tmp); lget(g, dst_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                    lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                    lget(g, dst_tmp); i32Const(g, 2); storeI32(g);
+                    lget(g, dst_tmp); lget(g, pin_slot); storeI32(g, 4);
+                    lget(g, dst_tmp); lget(g, dst_base); storeI32(g, 8);
+                    lget(g, dst_tmp); lget(g, o_len); storeI32(g, 12);
+                    lget(g, dst_tmp); lget(g, dst_cap); storeI32(g, 16);
+                    lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                     close(g, f); // heap_o_if
                     if elem_cidx >= 0 {
                         // Push InlineRow strictly targeting destination buffer `dst_base`!
@@ -919,14 +919,14 @@ fn emitStageRoot(
                     close(g, f); // p_if
                 },
                 seq => {
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, o_slot);
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, o_gen);
+                    lget(g, w_a); loadI32(g); lset(g, o_slot);
+                    lget(g, w_a); loadI32(g, 4); lset(g, o_gen);
                     lget(g, o_slot); i32Const(g, rt.layout.persistent_split); op(g, OP_i32_lt_u);
                     let temp_seq = open(g, f, OP_if_);
                     let p_slot, p_gen, perr = emitSeqPersist(g, f, o_slot, o_gen, t, 0, 0);
                     if perr != squid_direct_types::Error.none { return perr; }
-                    lget(g, w_a); lget(g, p_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                    lget(g, w_a); lget(g, p_gen); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+                    lget(g, w_a); lget(g, p_slot); storeI32(g);
+                    lget(g, w_a); lget(g, p_gen); storeI32(g, 4);
                     close(g, f);
                 },
                 packed => {
@@ -941,12 +941,12 @@ fn emitStageRoot(
                     };
                     let header_bytes = (plan.stream_count as u32) * 8;
                     let elem_cidx = if is_multi { -1 as i64 } else { findCollectedTy(tys[..], elem_ty) };
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, o_slot);
-                    lget(g, w_a); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, o_gen);
+                    lget(g, w_a); loadI32(g); lset(g, o_slot);
+                    lget(g, w_a); loadI32(g, 4); lset(g, o_gen);
                     lget(g, o_slot); lget(g, o_gen); callf(g, rt.check); ltee(g, o_entry);
-                    op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, o_base);
-                    lget(g, o_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, o_len);
-                    lget(g, o_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_capacity); lset(g, o_cap);
+                    loadI32(g, squid_direct_runtime::entry_base); lset(g, o_base);
+                    lget(g, o_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, o_len);
+                    lget(g, o_entry); loadI32(g, squid_direct_runtime::entry_capacity); lset(g, o_cap);
 
                     lget(g, o_slot); i32Const(g, rt.layout.persistent_split); op(g, OP_i32_ge_u);
                     let p_if = open(g, f, OP_if_);
@@ -993,7 +993,7 @@ fn emitStageRoot(
                     emitPushFixup(g, owner_fix_slot, w_a, steal_idx, dst_tmp);
                     op(g, OP_else_);
                     emitLoadTempEntry(g, steal_slot, dst_tmp);
-                    lget(g, dst_tmp); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, steal_idx);
+                    lget(g, dst_tmp); loadI32(g, squid_direct_runtime::entry_length); lset(g, steal_idx);
                     lget(g, temp_owner_map); lget(g, o_slot); i32Const(g, 0); i32Const(g, 0);
                     lget(g, steal_idx); i32Const(g, 1); op(g, OP_i32_add); callf(g, rt.hmap_put);
                     emitPushFixup(g, owner_fix_slot, w_a, steal_idx, dst_tmp);
@@ -1003,12 +1003,12 @@ fn emitStageRoot(
                         lset(g, dst_cap); lset(g, dst_base); op(g, OP_drop); lset(g, pin_slot);
                         lget(g, dst_base); lget(g, o_base); i32Const(g, header_bytes); memoryCopyOp(g);
                         lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                        lget(g, dst_tmp); i32Const(g, 2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                        lget(g, dst_tmp); lget(g, pin_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                        lget(g, dst_tmp); lget(g, dst_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                        lget(g, dst_tmp); lget(g, o_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                        lget(g, dst_tmp); lget(g, dst_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                        lget(g, dst_tmp); i32Const(g, 2); storeI32(g);
+                        lget(g, dst_tmp); lget(g, pin_slot); storeI32(g, 4);
+                        lget(g, dst_tmp); lget(g, dst_base); storeI32(g, 8);
+                        lget(g, dst_tmp); lget(g, o_len); storeI32(g, 12);
+                        lget(g, dst_tmp); lget(g, dst_cap); storeI32(g, 16);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                         for s in 0..plan.stream_count {
                             let sub_arr, ierr = g.types.intern(squid_direct_types::Tag.array, [plan.stream_ty[s]]);
                             if ierr != squid_direct_types::Error.none { return ierr; }
@@ -1022,22 +1022,22 @@ fn emitStageRoot(
                         lget(g, o_len); op(g, OP_i32_eqz);
                         let empty_o_if = open(g, f, OP_if_);
                         lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                        lget(g, dst_tmp); lget(g, o_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g);
+                        lget(g, dst_tmp); lget(g, o_slot); storeI32(g, 4);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 8);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 12);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 16);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                         op(g, OP_else_);
                         lget(g, o_cap); i32Const(g, squid_direct_runtime::state_heap); op(g, OP_i32_ge_u);
                         let heap_o_if = open(g, f, OP_if_);
                         lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                        lget(g, dst_tmp); i32Const(g, 1); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                        lget(g, dst_tmp); lget(g, o_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                        lget(g, dst_tmp); lget(g, o_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                        lget(g, dst_tmp); lget(g, o_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                        lget(g, dst_tmp); lget(g, o_cap); i32Const(g, squid_direct_runtime::capacity_mask); op(g, OP_i32_and); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                        lget(g, dst_tmp); i32Const(g, 1); storeI32(g);
+                        lget(g, dst_tmp); lget(g, o_slot); storeI32(g, 4);
+                        lget(g, dst_tmp); lget(g, o_base); storeI32(g, 8);
+                        lget(g, dst_tmp); lget(g, o_len); storeI32(g, 12);
+                        lget(g, dst_tmp); lget(g, o_cap); i32Const(g, squid_direct_runtime::capacity_mask); op(g, OP_i32_and); storeI32(g, 16);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                         lget(g, o_base); lset(g, dst_base);
                         op(g, OP_else_);
                         let copy_bytes = emitScaledBytes(g, f, o_len, elem_step);
@@ -1045,12 +1045,12 @@ fn emitStageRoot(
                         lset(g, dst_cap); lset(g, dst_base); op(g, OP_drop); lset(g, pin_slot);
                         lget(g, dst_base); lget(g, o_base); lget(g, copy_bytes); memoryCopyOp(g);
                         lget(g, steal_slot); i32Const(g, 32); callf(g, rt.scratch_push); lset(g, dst_tmp);
-                        lget(g, dst_tmp); i32Const(g, 2); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-                        lget(g, dst_tmp); lget(g, pin_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-                        lget(g, dst_tmp); lget(g, dst_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-                        lget(g, dst_tmp); lget(g, o_len); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-                        lget(g, dst_tmp); lget(g, dst_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
-                        lget(g, dst_tmp); i32Const(g, 0); op(g, OP_i32_store); uleb(g, 2); uleb(g, 20);
+                        lget(g, dst_tmp); i32Const(g, 2); storeI32(g);
+                        lget(g, dst_tmp); lget(g, pin_slot); storeI32(g, 4);
+                        lget(g, dst_tmp); lget(g, dst_base); storeI32(g, 8);
+                        lget(g, dst_tmp); lget(g, o_len); storeI32(g, 12);
+                        lget(g, dst_tmp); lget(g, dst_cap); storeI32(g, 16);
+                        lget(g, dst_tmp); i32Const(g, 0); storeI32(g, 20);
                         close(g, f);
                         if elem_cidx >= 0 {
                             i32Const(g, 0); lset(g, elem_i);
@@ -1107,7 +1107,7 @@ fn emitStageRoot(
                             let pidx = findCollectedTy(tys[..], some_pty);
                             if pidx >= 0 {
                                 lget(g, w_a);
-                                op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+                                loadI32(g);
                                 ltee(g, tmp_b);
                                 let nz_if = open(g, f, OP_if_);
                                 emitPushWork(g, work_slot, 1, w_a, tmp_b, pidx as u32, dst_tmp);
@@ -1137,7 +1137,7 @@ fn emitStageRoot(
                                         op(g, OP_i32_add);
                                     }
                                     ltee(g, tmp_a);
-                                    op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+                                    loadI32(g);
                                     lset(g, tmp_b);
                                     emitPushWork(g, work_slot, 1, tmp_a, tmp_b, pidx as u32, dst_tmp);
                                 } else {
@@ -1188,9 +1188,9 @@ fn emitStageRoot(
                 let sl = open(g, f, OP_loop);
                 lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, sb);
                 lget(g, lptr); lget(g, li); i32Const(g, 12); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, lcell);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lget(g, w_b); op(g, OP_i32_eq);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); i32Const(g, logical_bytes); op(g, OP_i32_eq); op(g, OP_i32_and);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8); i32Const(g, t); op(g, OP_i32_eq); op(g, OP_i32_and);
+                lget(g, lcell); loadI32(g); lget(g, w_b); op(g, OP_i32_eq);
+                lget(g, lcell); loadI32(g, 4); i32Const(g, logical_bytes); op(g, OP_i32_eq); op(g, OP_i32_and);
+                lget(g, lcell); loadI32(g, 8); i32Const(g, t); op(g, OP_i32_eq); op(g, OP_i32_and);
                 let sm = open(g, f, OP_if_);
                 i32Const(g, 1); lset(g, box_ok);
                 br(g, f, OP_br, sb);
@@ -1244,10 +1244,10 @@ fn emitStageRoot(
                 let ol2 = open(g, f, OP_loop);
                 lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, ob2);
                 lget(g, lptr); lget(g, li); i32Const(g, 4); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
-                lget(g, w_b); lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); op(g, OP_i32_ge_u);
+                lget(g, w_b); lget(g, lcell); loadI32(g); op(g, OP_i32_ge_u);
                 lget(g, box_end);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+                lget(g, lcell); loadI32(g);
+                lget(g, lcell); loadI32(g, 4);
                 op(g, OP_i32_add);
                 op(g, OP_i32_le_u);
                 op(g, OP_i32_and);
@@ -1269,10 +1269,10 @@ fn emitStageRoot(
                 let sl2 = open(g, f, OP_loop);
                 lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, sb2);
                 lget(g, lptr); lget(g, li); i32Const(g, 12); op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, lcell);
-                lget(g, w_b); lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); op(g, OP_i32_ge_u);
+                lget(g, w_b); lget(g, lcell); loadI32(g); op(g, OP_i32_ge_u);
                 lget(g, box_end);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-                lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+                lget(g, lcell); loadI32(g);
+                lget(g, lcell); loadI32(g, 4);
                 op(g, OP_i32_add);
                 op(g, OP_i32_le_u);
                 op(g, OP_i32_and);
@@ -1292,11 +1292,11 @@ fn emitStageRoot(
             lset(g, dst_cap); lset(g, dst_base); op(g, OP_drop); lset(g, pin_slot);
             lget(g, dst_base); lget(g, w_b); i32Const(g, logical_bytes); memoryCopyOp(g);
             lget(g, new_blocks_slot); i32Const(g, 20); callf(g, rt.scratch_push); lset(g, dst_tmp);
-            lget(g, dst_tmp); lget(g, pin_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-            lget(g, dst_tmp); lget(g, dst_base); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
-            lget(g, dst_tmp); i32Const(g, logical_bytes); op(g, OP_i32_store); uleb(g, 2); uleb(g, 8);
-            lget(g, dst_tmp); i32Const(g, t); op(g, OP_i32_store); uleb(g, 2); uleb(g, 12);
-            lget(g, dst_tmp); lget(g, dst_cap); op(g, OP_i32_store); uleb(g, 2); uleb(g, 16);
+            lget(g, dst_tmp); lget(g, pin_slot); storeI32(g);
+            lget(g, dst_tmp); lget(g, dst_base); storeI32(g, 4);
+            lget(g, dst_tmp); i32Const(g, logical_bytes); storeI32(g, 8);
+            lget(g, dst_tmp); i32Const(g, t); storeI32(g, 12);
+            lget(g, dst_tmp); lget(g, dst_cap); storeI32(g, 16);
             lget(g, visited_block_map); lget(g, w_b); i32Const(g, logical_bytes); i32Const(g, t); lget(g, dst_base);
             callf(g, rt.hmap_put);
             emitPushFixup(g, box_fix_slot, w_a, dst_base, dst_tmp);
@@ -1328,9 +1328,9 @@ fn emitStageRoot(
     let next_b_cap = local32(g, f);
 
     emitLoadTempEntry(g, ret_owners_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, ret_o_len);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, ret_o_len);
     emitLoadTempEntry(g, steal_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, steal_len);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, steal_len);
     lget(g, ret_o_len); lget(g, steal_len); op(g, OP_i32_add); lset(g, total_o);
     i32Const(g, 0); lset(g, next_o_slot);
     i32Const(g, 0); lset(g, next_o_ptr);
@@ -1345,9 +1345,9 @@ fn emitStageRoot(
     }
 
     emitLoadTempEntry(g, ret_blocks_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, ret_b_len);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, ret_b_len);
     emitLoadTempEntry(g, new_blocks_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, new_b_len);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, new_b_len);
     lget(g, ret_b_len); lget(g, new_b_len); op(g, OP_i32_add); lset(g, total_b);
     i32Const(g, 0); lset(g, next_b_slot);
     i32Const(g, 0); lset(g, next_b_ptr);
@@ -1370,40 +1370,40 @@ fn emitStageRoot(
 
     // 1. Open persistent slots for every entry in steal_list; detach ONLY StealHeap (1) and CopiedHeap (2)!
     emitLoadTempEntry(g, steal_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, lptr);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, lptr);
     i32Const(g, 0); lset(g, li);
     {
         let sb = open(g, f, OP_block);
         let sl = open(g, f, OP_loop);
         lget(g, li); lget(g, steal_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, sb);
         lget(g, lptr); lget(g, li); i32Const(g, 5); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); // steal_kind
+        lget(g, lcell); loadI32(g); // steal_kind
         op(g, OP_i32_eqz);
         let is_emp = open(g, f, OP_if_);
         // Empty: open persistent (0, 0, state_stack) and DO NOT detach src_slot!
         i32Const(g, 0);
         i32Const(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 20);
+        lget(g, lcell); loadI32(g, 20);
         i32Const(g, squid_direct_runtime::state_stack);
         op(g, OP_i32_or);
         callf(g, rt.open_persistent);
         lset(g, o_gen); lset(g, o_slot);
         op(g, OP_else_);
         // StealHeap or CopiedHeap: open persistent with heap backing AND detach src_slot immediately!
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 16);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 20);
+        lget(g, lcell); loadI32(g, 8);
+        lget(g, lcell); loadI32(g, 12);
+        lget(g, lcell); loadI32(g, 16);
+        lget(g, lcell); loadI32(g, 20);
         op(g, OP_i32_or);
         i32Const(g, squid_direct_runtime::state_heap);
         op(g, OP_i32_or);
         callf(g, rt.open_persistent);
         lset(g, o_gen); lset(g, o_slot);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
+        lget(g, lcell); loadI32(g, 4);
         callf(g, rt.detach_temp_slot);
         close(g, f); // is_emp
-        lget(g, lcell); lget(g, o_slot); op(g, OP_i32_store); uleb(g, 2); uleb(g, 24);
-        lget(g, lcell); lget(g, o_gen); op(g, OP_i32_store); uleb(g, 2); uleb(g, 28);
+        lget(g, lcell); lget(g, o_slot); storeI32(g, 24);
+        lget(g, lcell); lget(g, o_gen); storeI32(g, 28);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, sl);
         close(g, f);
@@ -1412,14 +1412,14 @@ fn emitStageRoot(
 
     // 2. Detach every new_block_pins pin slot.
     emitLoadTempEntry(g, new_blocks_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, lptr);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, lptr);
     i32Const(g, 0); lset(g, li);
     {
         let nb = open(g, f, OP_block);
         let nl = open(g, f, OP_loop);
         lget(g, li); lget(g, new_b_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, nb);
         lget(g, lptr); lget(g, li); i32Const(g, 20); op(g, OP_i32_mul); op(g, OP_i32_add);
-        op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
+        loadI32(g);
         callf(g, rt.detach_temp_slot);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, nl);
@@ -1429,17 +1429,17 @@ fn emitStageRoot(
 
     // 3. Apply box_fixups.
     emitLoadTempEntry(g, box_fix_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, lptr);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, llen);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, lptr);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, llen);
     i32Const(g, 0); lset(g, li);
     {
         let fb = open(g, f, OP_block);
         let fl = open(g, f, OP_loop);
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, fb);
         lget(g, lptr); lget(g, li); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
-        op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
+        lget(g, lcell); loadI32(g);
+        lget(g, lcell); loadI32(g, 4);
+        storeI32(g);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, fl);
         close(g, f);
@@ -1448,22 +1448,22 @@ fn emitStageRoot(
 
     // 4. Apply owner_fixups.
     emitLoadTempEntry(g, steal_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, o_base);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, o_base);
     emitLoadTempEntry(g, owner_fix_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, lptr);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_length); lset(g, llen);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, lptr);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_length); lset(g, llen);
     i32Const(g, 0); lset(g, li);
     {
         let fb = open(g, f, OP_block);
         let fl = open(g, f, OP_loop);
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, fb);
         lget(g, lptr); lget(g, li); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, dst_tmp); // patch_addr
+        lget(g, lcell); loadI32(g); lset(g, dst_tmp); // patch_addr
         lget(g, o_base);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); // steal_idx
+        lget(g, lcell); loadI32(g, 4); // steal_idx
         i32Const(g, 5); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, w_cell);
-        lget(g, dst_tmp); lget(g, w_cell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 24); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-        lget(g, dst_tmp); lget(g, w_cell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 28); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+        lget(g, dst_tmp); lget(g, w_cell); loadI32(g, 24); storeI32(g);
+        lget(g, dst_tmp); lget(g, w_cell); loadI32(g, 28); storeI32(g, 4);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, fl);
         close(g, f);
@@ -1476,7 +1476,7 @@ fn emitStageRoot(
         let cp_ro = open(g, f, OP_if_);
         emitLoadTempEntry(g, ret_owners_slot, w_entry);
         lget(g, next_o_ptr);
-        lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base);
         lget(g, ret_o_len); i32Const(g, 3); op(g, OP_i32_shl);
         memoryCopyOp(g);
         close(g, f);
@@ -1488,8 +1488,8 @@ fn emitStageRoot(
         lget(g, li); lget(g, steal_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, fb);
         lget(g, o_base); lget(g, li); i32Const(g, 5); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
         lget(g, next_o_ptr); lget(g, ret_o_len); lget(g, li); op(g, OP_i32_add); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, dst_tmp);
-        lget(g, dst_tmp); lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 24); op(g, OP_i32_store); uleb(g, 2); uleb(g, 0);
-        lget(g, dst_tmp); lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 28); op(g, OP_i32_store); uleb(g, 2); uleb(g, 4);
+        lget(g, dst_tmp); lget(g, lcell); loadI32(g, 24); storeI32(g);
+        lget(g, dst_tmp); lget(g, lcell); loadI32(g, 28); storeI32(g, 4);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, fl);
         close(g, f);
@@ -1508,13 +1508,13 @@ fn emitStageRoot(
         let cp_rb = open(g, f, OP_if_);
         emitLoadTempEntry(g, ret_blocks_slot, w_entry);
         lget(g, next_b_ptr);
-        lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base);
+        lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base);
         lget(g, ret_b_len); i32Const(g, 4); op(g, OP_i32_shl);
         memoryCopyOp(g);
         close(g, f);
     }
     emitLoadTempEntry(g, new_blocks_slot, w_entry);
-    lget(g, w_entry); op(g, OP_i32_load); uleb(g, 2); uleb(g, squid_direct_runtime::entry_base); lset(g, lptr);
+    lget(g, w_entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, lptr);
     i32Const(g, 0); lset(g, li);
     {
         let fb = open(g, f, OP_block);
@@ -1559,8 +1559,8 @@ fn emitStageRoot(
         let fl = open(g, f, OP_loop);
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, fb);
         lget(g, lptr); lget(g, li); i32Const(g, 3); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0); lset(g, o_slot);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4); lset(g, o_gen);
+        lget(g, lcell); loadI32(g); lset(g, o_slot);
+        lget(g, lcell); loadI32(g, 4); lset(g, o_gen);
         lget(g, ret_owners_map); lget(g, o_slot); lget(g, o_gen); i32Const(g, 0);
         callf(g, rt.hmap_get);
         lset(g, m_found); op(g, OP_drop);
@@ -1590,15 +1590,15 @@ fn emitStageRoot(
         lget(g, li); lget(g, llen); op(g, OP_i32_ge_u); br(g, f, OP_br_if, fb);
         lget(g, lptr); lget(g, li); i32Const(g, 4); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, lcell);
         lget(g, ret_blocks_map);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 4);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 8);
+        lget(g, lcell); loadI32(g);
+        lget(g, lcell); loadI32(g, 4);
+        lget(g, lcell); loadI32(g, 8);
         callf(g, rt.hmap_get);
         lset(g, m_found); op(g, OP_drop);
         lget(g, m_found); op(g, OP_i32_eqz);
         let drop_b = open(g, f, OP_if_);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 0);
-        lget(g, lcell); op(g, OP_i32_load); uleb(g, 2); uleb(g, 12);
+        lget(g, lcell); loadI32(g);
+        lget(g, lcell); loadI32(g, 12);
         callf(g, rt.heap_free);
         close(g, f);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);

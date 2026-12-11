@@ -72,11 +72,11 @@ type Error=squid_error::Error;
 
 struct Nodes {storage:Node[:]=default<Node[:]>(),items:Node[:]=default<Node[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Nodes:Node[>..];
-fn ensure(self_:Nodes&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Nodes);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Nodes&,value:Node) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Nodes);self_.len=self_.items.len;}
-fn append(self_:Nodes&,values:const Node[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Nodes);self_.len=self_.items.len;}
+fn ensure(self_:Nodes&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Nodes); }
+fn push(self_:Nodes&,value:Node) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Nodes); }
+fn append(self_:Nodes&,values:const Node[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Nodes); }
 fn resize(self_:Nodes&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Nodes&,length:i64,value:Node) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Nodes&,length:i64,value:Node) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Nodes&)->Node {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Nodes&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
@@ -86,11 +86,11 @@ fn restore(self_:Nodes&,values:const Node[:])->Error {self_.clear();self_.append
 
 struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
 reusable[] var pool_Words:u32[>..];
-fn ensure(self_:Words&,minimum:i64)->Error {if self_.failure!=squid_error::Error.none {return self_.failure;}let error=squid_support_pooled_buffer::ensure(self_,minimum,pool_Words);if error!=squid_error::Error.none {self_.failure=error;}return error;}
-fn push(self_:Words&,value:u32) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::push(self_,value,pool_Words);self_.len=self_.items.len;}
-fn append(self_:Words&,values:const u32[:]) {if self_.failure!=squid_error::Error.none {return;}self_.failure=squid_support_pooled_buffer::append(self_,values,pool_Words);self_.len=self_.items.len;}
+fn ensure(self_:Words&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Words); }
+fn push(self_:Words&,value:u32) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Words); }
+fn append(self_:Words&,values:const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Words); }
 fn resize(self_:Words&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Words&,length:i64,value:u32) {if length<=self_.len {self_.resize(length);return;}let error=self_.ensure(length);if error!=squid_error::Error.none {return;}for index in self_.len..length {self_.storage[index]=value;}self_.items=self_.storage[..length];self_.len=length;}
+fn resize(self_:Words&,length:i64,value:u32) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
 fn pop(self_:Words&)->u32 {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Words&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Words&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
