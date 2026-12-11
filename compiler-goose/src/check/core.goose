@@ -582,6 +582,42 @@ fn children(self_: const Module&, id: Id) -> const Id[:] {
         _ => { return self_.extra[..0]; },
     }
 }
+
+// Visit operands in the order used by structural analyses. Callers handle
+// binding, merge and call-target facts before using this for a node.
+fn visitOperands<Visitor>(self_: const Module&, id: Id, visit: Visitor) -> bool {
+    let node = self_.node(id);
+    match node.tag {
+        suite, block_, product, record, array, array_op, storage, call, break_ => {
+            for child in self_.children(id) { if !visit(child) { return false; } }
+        },
+        bind, construct => { return visit(node.b); },
+        return_, project, result_associated => { return visit(node.a); },
+        scalar, logical, associated, apply => { return visit(node.a) && visit(node.b); },
+        pattern_bind => { return visit(node.b) && visit(node.c); },
+        if_value, if_stmt => { return visit(node.a) && visit(node.b) && visit(node.c); },
+        match_ => {
+            for input in self_.matchInputs(id) { if !visit(input) { return false; } }
+            for arm in self_.matchArms(id) {
+                if !visit(arm.guard_) || !visit(arm.body) { return false; }
+            }
+        },
+        update => {
+            let change = self_.updateInfo(id);
+            if !visit(change.root) || !visit(change.value) { return false; }
+            for selector in self_.updateSelectors(id) {
+                if selector.kind == UpdateKind.index && !visit(selector.index) { return false; }
+            }
+        },
+        loop_ => {
+            let info = self_.loopInfo(id);
+            return visit(info.first) && visit(info.end) && visit(info.body);
+        },
+        _ => {},
+    }
+    return true;
+}
+
 fn call(self_: const Module&, id: Id) -> Call {
     let value = self_.node(id); assert(value.tag == Tag.call); let target = self_.calls[value.a];
     return Call { target.target, target.callee_type, self_.children(id), target.own, ..};
