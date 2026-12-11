@@ -60,17 +60,11 @@ The artifact is `compiler-goose/build/squidc-goose-pgo`. The [Gdev build
 measurements](../benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
 record the pinned training inputs and the end-to-end timing command.
 
-After a module, a struct or a field is added or removed, regenerate the
-adapters before building:
+Builds generate the adapters from the current declarations and models.
+Use this command to materialize the adapters before invoking goosew directly.
 
 ```bash
-python3 compiler-goose/tools/write_structural_adapters.py
-python3 compiler-goose/tools/write_json_adapters.py
-python3 compiler-goose/tools/write_project_packet.py
-python3 compiler-goose/tools/write_project_packet_contexts.py
-python3 compiler-goose/tools/write_dependency_codecs.py
-python3 compiler-goose/tools/write_dependency_owned_headers.py
-python3 compiler-goose/tools/write_dependency_payload.py
+python3 compiler-goose/build.py --generate-only
 ```
 
 Two of them read a model that is edited by hand:

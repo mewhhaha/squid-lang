@@ -26,6 +26,38 @@ ROOT = Path(__file__).resolve().parent
 IDENTITY = ROOT / "src/source_identity.goose"
 MANIFEST = ROOT / "build/source-identity.json"
 DOMAIN = b"squid-goose-compiler-source-v1\0"
+GENERATORS = (
+    "write_checked_views.py",
+    "write_body_shape.py",
+    "write_dependency_payload.py",
+    "write_dependency_codecs.py",
+    "write_dependency_owned_headers.py",
+    "write_project_packet.py",
+    "write_project_packet_contexts.py",
+    "write_structural_adapters.py",
+    "write_json_adapters.py",
+)
+GENERATOR_SUPPORT = (
+    "dependency-wire-model.json",
+    "dispatch_hooks.py",
+    "json-union-model.json",
+    "normalize_syntax.py",
+    "source_model.py",
+)
+GENERATED_SOURCES = (
+    "src/check/checked_views.goose",
+    "src/reuse/body_shape.goose",
+    "src/reuse/dependency_format_codecs.goose",
+    "src/reuse/dependency_format_owners.goose",
+    "src/reuse/dependency_owned_headers.goose",
+    "src/reuse/dependency_payload.goose",
+    "src/reuse/payload_bytes.goose",
+    "src/support/json_adapters.goose",
+    "src/support/project_packet_codecs.goose",
+    "src/support/project_packet_contexts.goose",
+    "src/support/project_packet_owners.goose",
+    "src/support/structural_adapters.goose",
+)
 
 
 def digest_file(path: Path) -> str:
@@ -47,6 +79,48 @@ def source_inputs() -> list[Path]:
     paths.add(Path(__file__).resolve())
     paths.discard(IDENTITY)
     return sorted(paths, key=lambda path: path.relative_to(ROOT).as_posix())
+
+
+def generate_sources(timeout: float) -> None:
+    # Start from declarations and models so stale adapters cannot feed discovery.
+    generated = {ROOT / name for name in GENERATED_SOURCES}
+    tools = [ROOT / "tools" / name for name in (*GENERATORS, *GENERATOR_SUPPORT)]
+    inputs = [p for p in source_inputs() if p not in generated and p.suffix == ".goose"]
+    inputs.extend(tools)
+    build = ROOT / "build"
+    stamp = build / "generated-sources.json"
+
+    def files_digest(paths) -> dict[str, str]:
+        return {p.relative_to(ROOT).as_posix(): digest_file(p) for p in sorted(paths)}
+
+    inputs_digest = files_digest(inputs)
+    if stamp.is_file() and all(path.is_file() for path in generated):
+        try:
+            previous = json.loads(stamp.read_bytes())
+        except ValueError:
+            previous = None
+        if previous == {"inputs": inputs_digest, "outputs": files_digest(generated)}:
+            return
+
+    build.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=build, prefix="generate-") as directory:
+        staged = Path(directory) / "compiler-goose"
+        (staged / "build").mkdir(parents=True)
+        for path in inputs:
+            target = staged / path.relative_to(ROOT)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+        for generator in GENERATORS:
+            call(Path(generator).stem, [sys.executable, str(staged / "tools" / generator)], timeout)
+        for name in GENERATED_SOURCES:
+            if not (staged / name).is_file():
+                raise RuntimeError(f"source generation did not produce {name}")
+        for name in GENERATED_SOURCES:
+            (staged / name).replace(ROOT / name)
+        written = staged / stamp.name
+        record = {"inputs": inputs_digest, "outputs": files_digest(generated)}
+        written.write_text(json.dumps(record, sort_keys=True) + "\n")
+        written.replace(stamp)
 
 
 def executable(command: str) -> Path:
@@ -316,6 +390,8 @@ def main() -> None:
     parser.add_argument("--artifact-replay", action="store_true")
     parser.add_argument("--identity-only", action="store_true",
                         help="write a source-only identity without executing toolchains")
+    parser.add_argument("--generate-only", action="store_true",
+                        help="materialize generated Goose sources without building")
     args = parser.parse_args()
     if args.stdlib is not None:
         selected_stdlib = Path(args.stdlib).resolve(strict=True)
@@ -323,7 +399,7 @@ def main() -> None:
             parser.error("--stdlib must name a directory")
         args.stdlib = str(selected_stdlib)
         args.resource_root.append(str(selected_stdlib))
-    elif not args.identity_only:
+    elif not (args.identity_only or args.generate_only):
         parser.error("--stdlib (or GOOSE_STDLIB) must select the library fingerprinted and loaded by this build")
     if args.inference_budget < 1 or args.inference_budget > (1 << 64) - 1:
         parser.error("inference budget must be 1..18446744073709551615")
@@ -332,6 +408,9 @@ def main() -> None:
     if not math.isfinite(args.total_timeout) or args.total_timeout <= 0:
         parser.error("total timeout must be positive and finite")
     BUILD_DEADLINE = time.monotonic() + args.total_timeout
+    generate_sources(args.stage_timeout)
+    if args.generate_only:
+        return
     optimization = "-O0"
     if args.release:
         optimization = "-O2"

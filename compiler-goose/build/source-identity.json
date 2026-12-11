@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
   },
-  "digest": "0b66245083a527958bfaa36c36e8b7d7b5a5350b7fe52a663e810e9251fe716f",
+  "digest": "b7c7bf937988c1a70cc031cc37cc15ae158a232d19d59aaf099a73847c46c9ca",
   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -135,9 +135,9 @@
   ],
   "sources": [
     {
-      "bytes": 19139,
+      "bytes": 22375,
       "path": "build.py",
-      "sha256": "dcaa039a0194dd320ed9a2f3160c9ff55dd821b853f3f50fb191855293b9c728"
+      "sha256": "55bfd5ecd005aeca25e18505970302904bdbe040120a7531690180f5a397616f"
     },
     {
       "bytes": 5746,

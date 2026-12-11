@@ -63,6 +63,8 @@ def main():
         work.mkdir()
         shutil.copytree(COMPILER / "src", work / "src")
         shutil.copytree(COMPILER / "native", work / "native")
+        shutil.copytree(COMPILER / "tools", work / "tools",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(COMPILER / "build.py", work)
         build = [sys.executable, str(work / "build.py"), "--release",
                  "--goose", args.goose, "--stdlib", args.stdlib, "--cc", "clang",

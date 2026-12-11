@@ -8,5 +8,18 @@ __pycache__/
 /editor/tree-sitter-squid/*.dylib
 /editor/tree-sitter-squid/*.dll
 /tools/squid-cli/target/
+/compiler-goose/build/generated-sources.json
+/compiler-goose/src/check/checked_views.goose
+/compiler-goose/src/reuse/body_shape.goose
+/compiler-goose/src/reuse/dependency_format_codecs.goose
+/compiler-goose/src/reuse/dependency_format_owners.goose
+/compiler-goose/src/reuse/dependency_owned_headers.goose
+/compiler-goose/src/reuse/dependency_payload.goose
+/compiler-goose/src/reuse/payload_bytes.goose
+/compiler-goose/src/support/json_adapters.goose
+/compiler-goose/src/support/project_packet_codecs.goose
+/compiler-goose/src/support/project_packet_contexts.goose
+/compiler-goose/src/support/project_packet_owners.goose
+/compiler-goose/src/support/structural_adapters.goose
 
 *.orig

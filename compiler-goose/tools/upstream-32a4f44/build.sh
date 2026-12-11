@@ -46,6 +46,7 @@ if [ -n "${GOOSE_PGO:-}" ]; then
   # (the real workload, about as long as one build.py emit), and the
   # release build is optimized for that profile. Output is unchanged.
   gen=$work/build-precision-pgo-gen
+  python3 "$root/compiler-goose/build.py" --generate-only
   rm -rf "$gen" && mkdir -p "$gen/profile" "$gen/train"
   configure "$gen" -fprofile-instr-generate -fprofile-instr-generate
   ninja -C "$gen" -j "$jobs" goose > "$gen/build.log" 2>&1
