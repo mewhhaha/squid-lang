@@ -9,7 +9,7 @@ The November 30 run uses Squid source `affe8601`, wtime-aot `52f073e`, and nativ
 | `levenshtein` | 45.11 | 46.14 | 54.18 | 51.61 | 39.94 |
 | `hello-world` | 0.383 | 0.359 | 0.295 | 0.642 | 0.361 |
 
-![bddicken results](../evidence/measurements/2026-11-30-bddicken/bddicken_chart.svg)
+![bddicken results](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-bddicken/bddicken_chart.svg)
 
 ## Protocol & Verification
 
@@ -27,4 +27,4 @@ WTIME_AOT_BIN="$PWD/../wtime/tools/wtime-aot/target/release/wtime-aot" \
   --run-ms 2000 --warmup-ms 500 --reps 3 --hello-runs 100 --out-dir build/bddicken-rerun
 ```
 
-[November 30 samples and hashes](../evidence/measurements/2026-11-30-bddicken/results.json) · [November 29 run](../evidence/measurements/2026-11-29-bddicken/results.json) · [November 28 run](../evidence/measurements/2026-11-28-bddicken/results.json).
+[November 30 samples and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-bddicken/results.json) · [November 29 run](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-bddicken/results.json) · [November 28 run](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-bddicken/results.json).

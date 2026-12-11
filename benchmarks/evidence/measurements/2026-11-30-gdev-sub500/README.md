@@ -35,7 +35,7 @@ at least 128 constant-to-local pairs and their bodies total 271,314 bytes.
 Matching raw bodies with identical signature indices yield an upper bound
 of 76,116 bytes before checking identity or relocation constraints.
 
-[Raw samples and code-size measurements](baseline.json).
+[Raw samples and code-size measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/baseline.json).
 
 ## First emitter changes
 
@@ -67,7 +67,7 @@ to about 131 ms. The median unprofiled reduction within five pairs was
 its first frame from the pinned Wasm on NVIDIA Vulkan. The inspected
 640×480 PNG and trace matched the recorded golden frame.
 
-[Paired samples, wave counters, and Pen receipt](emit-first-pass.json).
+[Paired samples, wave counters, and Pen receipt](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/emit-first-pass.json).
 
 With both changes applied, seven paired runs on pinned Gdev and Ink
 archives took 709 ms median with six workers, down from 833 ms for the
@@ -78,7 +78,7 @@ library assertions passed. Pen compiled the project and rendered a
 matching 640×480 golden PNG and frame trace on NVIDIA Vulkan. The
 six-worker candidate still needs 210 ms to get below 500 ms.
 
-[Combined measurements and Pen receipt](combined.json).
+[Combined measurements and Pen receipt](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/combined.json).
 
 ## Overlapping checking and Core collection
 
@@ -102,7 +102,7 @@ about 1 ms in the same series. It remains a size experiment. A CPU-specific
 `-O3 -march=x86-64-v3` build saved 17–20 ms in two series. The checked
 compiler uses the release build flags.
 
-[Core transfer, emitter scheduling, and native build samples](parallel-stages.json).
+[Core transfer, emitter scheduling, and native build samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/parallel-stages.json).
 
 ## Ordering emission and checking specialization on workers
 
@@ -120,7 +120,7 @@ altered body bytes. The Wasm imports, exports, memory, and ABI metadata
 matched. The compiler gate passed, and Pen compiled Gdev and rendered
 the golden frame.
 
-[Emitter timing, ABI comparison, and Pen receipt](ordered-emitter.json).
+[Emitter timing, ABI comparison, and Pen receipt](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/ordered-emitter.json).
 
 ## Applying ready body replies
 
@@ -140,7 +140,7 @@ A local `-O3 -march=x86-64-v3` build reached a 540 ms median at eight
 workers in a separate sweep. The default worker policy took 597 ms in
 that sweep. At this checkpoint the tuned build was 40 ms from the target.
 
-[Per-body reply timings and worker-width sweep](streamed-emission.json).
+[Per-body reply timings and worker-width sweep](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/streamed-emission.json).
 
 ## Default worker count
 
@@ -157,7 +157,7 @@ exact Wasm. The full compiler gate passed and Pen compiled and rendered
 the recorded frame. A separate 80-module Gdev Devtools build went from
 930 to 892 ms with exact Wasm.
 
-[Default-width samples and Pen receipt](default-workers.json).
+[Default-width samples and Pen receipt](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/default-workers.json).
 
 ## Profile-guided Zen 4 build
 
@@ -195,7 +195,7 @@ deno run --no-prompt --allow-read --allow-write --allow-run --allow-env \
 Each run reports `totalCompileMs` through receipt of complete Wasm. Check
 that it reports 326 fresh modules and zero cached modules.
 
-[Independent timings, hashes, and integration receipt](profile-guided.json).
+[Independent timings, hashes, and integration receipt](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/profile-guided.json).
 
 ## Evidence for further improvements
 

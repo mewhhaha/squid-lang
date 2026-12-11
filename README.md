@@ -271,7 +271,7 @@ In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` 
 | PLB `merkletrees` | 647.5 ms | Rust 1.27 s · Go 1.60 s | Fastest measured |
 | `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
-In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
+In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
 
 | Iteration speed | Time |
 |---|---:|
@@ -284,13 +284,13 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 <details>
 <summary>November 28 PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
+<img src="https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-post-04/plb_runtime.svg" width="100%" alt="Programming-Language-Benchmarks runtime comparison across 17 problems for Squid, Go, Rust, C, C++, and Node.js">
 </details>
 
 <details>
 <summary>November 28 collection families chart (Squid <code>#[T]</code> / <code>%[T]</code> / <code>~[T]</code> vs C++20, Rust &amp; <code>imbl::Vector</code>)</summary>
 
-<img src="benchmarks/evidence/measurements/2026-11-28-collections-deque/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
+<img src="https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections-deque/collections_cross_lang.svg" width="100%" alt="Cross-language collections benchmark comparing Squid #[T], %[T], and ~[T] against C++20 std::vector/deque and Rust Vec/VecDeque/imbl::Vector">
 </details>
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.

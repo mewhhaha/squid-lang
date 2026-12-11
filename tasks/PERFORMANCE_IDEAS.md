@@ -33,7 +33,7 @@ reductions of 20% in `blur`, 20% in `bintrees`, 16% in `tree`, 15% in
 `respond`, 13% in `scene`, and 10% in `records` projects **0.945×**. Those
 reductions are estimates. The calculation uses equal benchmark weights and
 assumes the other ten workloads hold their timing ratios.
-[Final suite samples](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-batched.json).
+[Final suite samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-batched.json).
 
 ### Measured native-code headroom
 
@@ -50,7 +50,7 @@ measurements of the identical wtime binary ranged from 0.995× to 1.004×.
 | `scene` | 47.61 ms | 42.10 ms | 42.61 ms | −12.2% |
 | `records` | 105.27 ms | 126.97 ms | 102.74 ms | +20.6% |
 
-[Current Wasm and native control samples](../benchmarks/evidence/measurements/2026-11-30-high-value-pilots/next-native-control.json).
+[Current Wasm and native control samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/next-native-control.json).
 
 Astra’s separate CPU 4 screen found about 42% more instructions in `blur`,
 25% more in `bintrees`, and 54% more in `respond` than Goose in four

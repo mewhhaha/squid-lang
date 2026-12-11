@@ -18,7 +18,7 @@ Across all 16 workloads, the geometric mean relative to Goose moved from
 1.078× to 1.074×. All outputs matched. Each workload used one warmup and
 10 rotated CPU-time rounds on logical CPU 5. The 14 identical binaries
 were timed once per round after verifying the output from both builds.
-[Inputs, executable hashes, and raw samples](comparison.json).
+[Inputs, executable hashes, and raw samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-calc-x64/comparison.json).
 
 ## Block-frequency experiment
 
@@ -39,7 +39,7 @@ reduction was 6.28% with 31/32 wins. Goose took 128.26 ms in that run.
 Adding weighting saved less than 1% in the median pair for `scene` and
 `blur`, and increased `bintrees` time by 1.05%. The existing function-level
 PGO control was also flat in the initial `calc` run. Block weighting remains
-an experiment. [Focused and cross-workload samples](profile-controls.json).
+an experiment. [Focused and cross-workload samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-calc-x64/profile-controls.json).
 
 ## Verification
 
@@ -48,4 +48,4 @@ ignored. Formatting, Clippy, opcode coverage, and the portable release audit
 passed. The local release audit flagged six stale binary fingerprints in
 release evidence. Pen ran the pinned Gdev Wasm with this AOT binary on NVIDIA
 Vulkan. All six checks passed and the inspected PNG matched the golden hash.
-[Candidate identities and verification](verification.json).
+[Candidate identities and verification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-calc-x64/verification.json).

@@ -22,8 +22,8 @@ median paired ratios. The resident build processes during the final sweep
 shifted the unchanged executables as well. `blur`, `bintrees`, `tree`,
 `respond`, `scene`, and `records` lagged Goose in every sweep. The focused runs
 below estimate the effect on each edited workload under tighter conditions.
-[First sweep](suite-initial.json) · [Lower-load repeat](suite-confirm.json) ·
-[Final build](suite-batched.json).
+[First sweep](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-initial.json) · [Lower-load repeat](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-confirm.json) ·
+[Final build](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/suite-batched.json).
 
 ## Byte scanning and particle tiling
 
@@ -46,7 +46,7 @@ A register-only schedule for all 200 steps lost 36.7% of paired CPU time.
 Smaller and larger tile sizes saved 13% and roughly 4%, respectively, in
 the initial screen. The selected tile won all eight confirmation pairs.
 
-[Text samples](text.json) · [Words and particles confirmation](text-particles-confirmation.json).
+[Text samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/text.json) · [Words and particles confirmation](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/text-particles-confirmation.json).
 
 ## Packed LRU, queue spans and postorder reductions
 
@@ -68,7 +68,7 @@ three overflow pages and compacted once. It and a deletion-heavy trace
 matched the linked reference. The 32-million-operation run matched Goose
 at the default stack setting and used 100.27 MiB peak RSS. With a common
 384 MiB stack budget, the paired CPU reduction versus the linked baseline
-was 56.79%. [Large LRU samples](lru-large.json) · [Default stack run](default-stack.json).
+was 56.79%. [Large LRU samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/lru-large.json) · [Default stack run](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/default-stack.json).
 
 Graph queues opaque adjacency spans obtained from one immutable CSR graph.
 The helper only unpacks the span, and the queue cannot mix spans from different
@@ -78,7 +78,7 @@ the two temporary endpoint arrays and lets the large candidate run at the
 default stack budget. The exported benchmark has no API to shrink or substitute
 the graph while a span is queued. General owner-associated index types and
 interprocedural storage-effect inference remain compiler design work.
-[Large graph samples with an expanded comparison stack](graph-regenerate-large-comparison.json).
+[Large graph samples with an expanded comparison stack](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/graph-regenerate-large-comparison.json).
 
 Calc keeps the AST and stores its value or error with each node. The root
 uses the cached result after syntax validation. S-expressions accumulate
@@ -92,11 +92,11 @@ was within 0.4% of the previous medium implementation in the median pair.
 At 300,000 forms Squid used 40.95% less paired CPU time than Goose and about
 109 MiB peak RSS versus 374 MiB. The small and medium parser witnesses also
 matched on malformed inputs and a separate node-layout checksum.
-[Focused samples](final-focus.json) · [Large calc](calc-large.json) ·
-[Scanner-only versus fused sexp](sexp-stream-reduce.json) ·
-[Medium batching samples](sexp-chunks.json) · [Large batching samples](sexp-large-batches.json) ·
-[Batch boundary checks](sexp-batch-boundaries.json) ·
-[Correctness witnesses](extra-correctness.json).
+[Focused samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/final-focus.json) · [Large calc](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/calc-large.json) ·
+[Scanner-only versus fused sexp](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/sexp-stream-reduce.json) ·
+[Medium batching samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/sexp-chunks.json) · [Large batching samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/sexp-large-batches.json) ·
+[Batch boundary checks](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/sexp-batch-boundaries.json) ·
+[Correctness witnesses](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/extra-correctness.json).
 
 The words control-byte variant uses a SIMD fingerprint and empty-slot mask
 on collisions. It was 4.21% slower than the scanner version and lost all 16
@@ -104,8 +104,8 @@ pairs. It saved under 0.08% of full span comparisons on the generated and
 mixed UTF-8 corpora. The high-repetition corpus performed the same comparisons
 and read the same number of input bytes. All three outputs matched. Apply the
 control with `git apply --unidiff-zero` to reproduce the comparison.
-[Control-byte implementation](words-fingerprints.patch) · [Samples](fingerprint-final.json) ·
-[Corpus counters](fingerprint-corpus.json).
+[Control-byte implementation](words-fingerprints.patch) · [Samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/fingerprint-final.json) ·
+[Corpus counters](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/fingerprint-corpus.json).
 
 ## Trace model
 
@@ -119,12 +119,12 @@ Both packed layouts beat linked on the matching native run. The model gives
 the same counts for the ring and linear log, while the measured ring took
 3.68% more paired CPU time. The model omits instruction costs, prefetching,
 and parallel memory requests. Use it to diagnose large layout differences.
-[Replay counters](replay-cache-small.json) · [Native layout comparison](lru-native-layouts.json).
+[Replay counters](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/replay-cache-small.json) · [Native layout comparison](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/lru-native-layouts.json).
 
 The guest and host gate passed, all 111 recorded compiler fixtures matched,
 and the native standard library passed 32 tests with 321 assertions. Both
 table hashes agreed with Goose on the small LRU and words probe counts.
-[Hash controls](hash-controls-small.json).
+[Hash controls](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-high-value-pilots/hash-controls-small.json).
 
 Gdev produced Wasm SHA-256
 `9d61a3899aedb2bb4fd5e43d2e89ac6ba7f40e562533e9655521be6dcea16830`.

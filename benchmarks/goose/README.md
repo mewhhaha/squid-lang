@@ -32,7 +32,7 @@ Goose merge sort hit its activation-stack limit with the default
 `--maximum-pages 4096` in the Goose build and default storage in Squid.
 On the official test inputs, Squid also trailed on the F32 Mandelbrot
 control, 0.312 ms vs 0.259 ms. The bounded Mandelbrot run was effectively
-tied. [Raw outputs, build commands, hashes, and samples](../evidence/measurements/2026-11-30-goose-direct-wasm/results.json).
+tied. [Raw outputs, build commands, hashes, and samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-goose-direct-wasm/results.json).
 
 For this runtime rerun, build the Squid ports with `squidc-goose build`
 using `--prelude std/prelude.sq --std-root std`. Build the matching Goose

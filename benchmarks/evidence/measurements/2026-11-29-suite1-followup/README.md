@@ -1,6 +1,6 @@
 # Suite 1 compiler changes and index experiments
 
-The compiler checkpoint is `e514db54`. All 16 medium workloads produced their reference output. The compiler changed the native executables for `calc`, `tree` and `bintrees`. The other 13, including `interp` and the ordinary-array version of `records`, have identical SHA-256s. The inputs, reference variants, CPU samples and hashes are in [the full comparison](comparison.json). The independent focused runs, peak memory samples and compiler identities are in [the paired measurements](focus.json).
+The compiler checkpoint is `e514db54`. All 16 medium workloads produced their reference output. The compiler changed the native executables for `calc`, `tree` and `bintrees`. The other 13, including `interp` and the ordinary-array version of `records`, have identical SHA-256s. The inputs, reference variants, CPU samples and hashes are in [the full comparison](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-suite1-followup/comparison.json). The independent focused runs, peak memory samples and compiler identities are in [the paired measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-suite1-followup/focus.json).
 
 ## Changes in the production compiler
 

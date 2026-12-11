@@ -67,7 +67,7 @@ deadline.
 ## Reproduce
 
 These diagnostic timings were collected separately from the
-[untraced comparison](../evidence/measurements/2026-11-20-spark-process-drivers.json).
+[untraced comparison](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-spark-process-drivers.json).
 The trace uses Pen `360f2c4`, Rust 1.99.0, Wasmtime 49.0.3 and the debug host
 profile on a Ryzen 7 3800X. The restricted run uses CPU 0 and CPU 1, two
 physical cores. Module SHA-256 is `02c5435658143507729872b6b6636b1a4e9e479cc7c0e01296b8a59aec2f2a69`.
@@ -81,4 +81,4 @@ target/debug/examples/compare_routes ../squid-lang/build/issue-qualification/rou
 taskset -c 0,1 target/debug/examples/compare_routes ../squid-lang/build/issue-qualification/routes-final.wasm --stages
 ```
 
-[Per-job timings, per-site copy counts and paired samples](../evidence/measurements/2026-11-20-native-route-stages.raw.json.gz)
+[Per-job timings, per-site copy counts and paired samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-native-route-stages.raw.json.gz)

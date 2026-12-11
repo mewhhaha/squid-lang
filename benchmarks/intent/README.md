@@ -46,7 +46,7 @@ warms the kernel and checks 100 results. Concatenation copies two spans in
 reverse order and checks the resulting sequence with an order-sensitive hash.
 
 These measurements describe three isolated layouts for sequential traversal of
-varying-width values. [Raw measurements](../evidence/measurements/2026-11-18-intent-layout.json)
+varying-width values. [Raw measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-intent-layout.json)
 
 
 ## Earlier counted-list measurements
@@ -101,7 +101,7 @@ boundary. [Measurements](../evidence/measurements/2026-11-18-squid-list-builders
 Two `case` arms select Deliver and Rest home IDs from 4,096 mixed Gdev intents.
 Both spellings return the same 1,171 words in order.
 
-![Copy traffic and build time for 1,171 home IDs](../evidence/measurements/2026-11-18-exclusive-appends.png)
+![Copy traffic and build time for 1,171 home IDs](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-exclusive-appends.png)
 
 | Compiler and source | Time to build | Bulk bytes copied | List owners at end of build |
 | --- | ---: | ---: | ---: |
@@ -119,4 +119,4 @@ and a path that skips the append.
 
 Three pairs of processes timed the two optimized compiler outputs with the
 same source. Each build time excludes input construction and the final scan.
-The game uses a different planner. [Samples and qualification](../evidence/measurements/2026-11-18-exclusive-appends.json)
+The game uses a different planner. [Samples and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-exclusive-appends.json)

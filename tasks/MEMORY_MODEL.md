@@ -10,7 +10,7 @@ the count and credit. The Wasm probe observes the pile rows, active index and
 cleanup journal at lengths 8, 6 and 7. All three keep their original payload
 address, capacity and generation. Run
 `deno run -A benchmarks/language/salt_ownership.ts ../gdev` from the Squid root.
-[Source revisions, probes and comparison](../benchmarks/evidence/measurements/2026-11-19-owned-salt-insertion.json)
+[Source revisions, probes and comparison](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-owned-salt-insertion.json)
 
 Editing an existing pile now takes and returns the same salt owner. Its sorted
 active index and its separate render and cleanup journals move with it. The
@@ -18,14 +18,14 @@ checker rejects use of a saved active-index alias after an edit. A copied pile
 snapshot retains its original contents. Miner throws check their landings
 before publishing edits, and later workers see each successful withdrawal in
 order.
-[Existing-pile tests and measurements](../benchmarks/evidence/measurements/2026-11-19-owned-pile-edits.json)
+[Existing-pile tests and measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-owned-pile-edits.json)
 
 Whole-pile replacement takes the salt owner and a fixed input array. It
 writes rows and ordered active slots into reusable buffers and rebuilds the
 spatial grid through its owner. Lazy preparation after restore uses the
 same rebuild. Replacement assigns fresh IDs and restore recovers the saved
 IDs. Reading an alias of the old grid after replacement is rejected.
-[Whole-pile ownership qualification](../benchmarks/evidence/measurements/2026-11-19-owned-pile-replacement.json)
+[Whole-pile ownership qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-owned-pile-replacement.json)
 
 On 19 November 2026 the last four Ink `lent` declarations became read-only
 scene and prepared-physics ranges. Gdev had already removed its last two
@@ -35,7 +35,7 @@ including a slice passed to a generic field writer. Ordinary borrowed
 `@storage.push` and `@storage.truncate`. The executed three-way comparison
 covers a borrowed helper, an `own` helper with a live alias, and the same
 owning call with an explicit snapshot.
-[Qualification and source witnesses](../benchmarks/evidence/measurements/2026-11-19-read-only-slices.json)
+[Qualification and source witnesses](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-read-only-slices.json)
 
 The owner's direction (14 November 2026): "Just immutable and then our goal
 is to reuse as much memory as possible", aiming at "efficient immutability.
@@ -189,7 +189,7 @@ full gate green, and moves std, ../ink and ../gdev itself.
 
 `wip/memory-phase2-own` (0afccb55) fails 585 guest cases. The cause is the
 breadth of its rules, with one bug beside it. Nothing is migrated yet.
-[The record](../benchmarks/evidence/measurements/2026-11-15-memory-phase2-borrow-rules.json)
+[The record](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-15-memory-phase2-borrow-rules.json)
 has the commands and every count, and the patch next to it rebuilds the
 variants.
 
@@ -677,7 +677,7 @@ owned style use up that stack:
 
 With both, Gdev runs 200,000 frames, at 0.072 ms of guest time a frame
 (median of 600 after 120; 0.071 before this layer, 0.076 with the copies)
-([record](../benchmarks/evidence/measurements/2026-11-16-owned-world-runtime.json)).
+([record](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-16-owned-world-runtime.json)).
 tests/guest/own_parameter_execution.test.ts has the loop that failed.
 
 Open, and it will matter as the systems are converted: an iteration that

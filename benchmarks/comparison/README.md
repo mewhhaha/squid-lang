@@ -86,20 +86,20 @@ deno run --allow-read --allow-write --allow-run --allow-env=SQUID_CLIENT_TEST_AM
   AMD Ryzen 7 7800X3D with `squidc-goose` (`e508d586`), `wtime-aot 0.1.11`
   (`--backend x64 --target-cpu native --guard-pages`, `x64-v4`, `91d6cfe`),
   `rustc 1.96.0-nightly`, and `bevy_ecs 0.20.1`.
-- [2026-11-26-rust-and-bevy-ecs-wtime-0.1.7.json](../evidence/measurements/2026-11-26-rust-and-bevy-ecs-wtime-0.1.7.json):
+- [2026-11-26-rust-and-bevy-ecs-wtime-0.1.7.json](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-26-rust-and-bevy-ecs-wtime-0.1.7.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on
   AMD Ryzen 7 7800X3D with `squidc-goose` (`c79a8354`), `wtime-aot 0.1.7`
   (`--backend x64`, `x64-v4`, `4aee74d`), `rustc 1.96.0-nightly`, and
   `bevy_ecs 0.20.1`.
-- [2026-11-26-rust-and-bevy-ecs-wtime-0.1.6.json](../evidence/measurements/2026-11-26-rust-and-bevy-ecs-wtime-0.1.6.json):
+- [2026-11-26-rust-and-bevy-ecs-wtime-0.1.6.json](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-26-rust-and-bevy-ecs-wtime-0.1.6.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on
   AMD Ryzen 7 7800X3D with `squidc-goose` (`785e9798`), `wtime-aot 0.1.6`
   (`--backend x64`, `x64-v3`, `ca3c2fc`), `rustc 1.96.0-nightly`, and
   `bevy_ecs 0.20.1`.
-- [2026-11-25-rust-and-bevy-ecs-wtime-0.1.3.json](../evidence/measurements/2026-11-25-rust-and-bevy-ecs-wtime-0.1.3.json):
+- [2026-11-25-rust-and-bevy-ecs-wtime-0.1.3.json](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-25-rust-and-bevy-ecs-wtime-0.1.3.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on
   AMD Ryzen 7 7800X3D with `squidc-goose` (Batch C + Batch C2 FBIP reuse),
   `wtime-aot 0.1.3` (`--backend x64`, `x64-v3`, `1125fd5`, native 256-opcode
   register SIMD + `--wasm3`), `rustc 1.96.0-nightly`, and `bevy_ecs 0.20.1`.
-- [2026-11-24-rust-and-bevy-ecs.json](../evidence/measurements/2026-11-24-rust-and-bevy-ecs.json):
+- [2026-11-24-rust-and-bevy-ecs.json](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-24-rust-and-bevy-ecs.json):
   Earlier baseline on `wtime-aot 0.1.2` (`ad175d5`).

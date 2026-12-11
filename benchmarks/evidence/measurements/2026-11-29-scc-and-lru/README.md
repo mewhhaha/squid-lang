@@ -12,7 +12,7 @@ mean of paired CPU times by **4.20%**. The other 14 executables were
 identical. All outputs matched. The geometric mean relative to Goose
 moved from **1.094× to 1.043×** in this session. Host load varied, so the
 focused runs below are the main per-workload estimates.
-[Full suite samples](suite-prototypes.json).
+[Full suite samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/suite-prototypes.json).
 
 ## Calc
 
@@ -45,7 +45,7 @@ node's tag, operands and operator, including partially built trees, and
 matched on both layouts. The 16-round screen saved 13.67% and the
 confirmation saved 13.05%. The confirmation left a 1.68% paired CPU-time gap
 to Goose.
-[Calc samples and artifact hashes](calc-prototypes.json) ·
+[Calc samples and artifact hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/calc-prototypes.json) ·
 [Source prototype](calc-fused.patch).
 
 The earlier screens ran under variable host load. The 36-round confirmation
@@ -99,7 +99,7 @@ An instrumented build forced 92 ring compactions and 7,016,579 full-width
 counter writes with the same packet. At 32 million operations, the stock
 and packed LRU runs both matched Goose with a 384 MiB guest stack
 (`--stack-mb 384`). The stock large run traps at its default budget.
-[LRU samples](lru-prototypes.json) · [Qualification](lru-qualification.json).
+[LRU samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/lru-prototypes.json) · [Qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/lru-qualification.json).
 
 Apply the [medium ring diff](flat-hash-pack-ring.patch) or
 [linear log diff](flat-hash-pack.patch) with `git apply --unidiff-zero` to
@@ -116,4 +116,4 @@ and ran 2.91% behind the pinned Goose binary. The packed ring cut paired
 LRU CPU time by 40.82% and ran 10.63% behind Goose in this session. The
 packaged toolchain and the local wtime build above have different native
 code, and the samples came from separate sessions.
-[Bundle control samples and binary identities](release-aot-controls.json).
+[Bundle control samples and binary identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-scc-and-lru/release-aot-controls.json).
