@@ -56,110 +56,108 @@ fn canDeferredReuseBoxed(g: Generator&, f: Fn&, m: const Module&, id: u32, value
     return rb_ok && rb_val.len == 1 && rb_val.ty == value.ty && w(g, rb_val, 0) == w(g, value, 0);
 }
 
-// Collect byte offsets of owner/view handle slot words inside the flat layout
-// of a non-recursive copied-box value (`copiedBox == true`). Unlike
-// `collectFlatPlainOwnerOffsets`, this accepts containers whose element type
-// holds memory (e.g. `#[render.Draw]`, `ecs.Pool brush.Stored`) and has no
-// 16-slot cap: any store INTO an existing owner already called `noteStoreToSlot`,
-// so an in-place boxed write only escapes if a handle slot word itself changes.
-recursive fn collectFlatAnyOwnerOffsets(g: Generator&, ty: Ty, base_off: u32, out: u32[>..<]&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
+enum OwnerLocationMode { flat_handles, flat_plain_handles, flat_arrays, slot_handles, slot_plain_handles, array_words }
+
+struct BoundedOwnerLocations {
+    items: u32[:],
+    len: i64,
+}
+
+fn addOwnerLocation(out: BoundedOwnerLocations&, loc: u32) -> bool {
+    if out.len >= out.items.len { return false; }
+    out.items[out.len] = loc;
+    out.len += 1;
+    return true;
+}
+
+fn addOwnerLocation(out: u32[>..<]&, loc: u32) -> bool {
+    out.push(loc);
+    return true;
+}
+
+fn ownerWordWidth(g: Generator&, ty: Ty) -> u32, Error {
+    let layout, err = g.types.layout(ty);
+    if err != squid_direct_types::Error.none { return 0, err; }
+    return layout.len as u32, squid_direct_types::Error.none;
+}
+
+// Walk one value layout in field order. Byte offsets address boxed values,
+// word offsets address the persistent layout, and slots name Wasm locals.
+recursive fn collectOwnerLocations<O>(
+    g: Generator&, ty: Ty, loc: u32, out: O&, mode: OwnerLocationMode,
+) -> bool, Error {
+    let holds, err = g.contentsHoldMemory(ty);
+    if err != squid_direct_types::Error.none { return false, err; }
     if !holds { return true, squid_direct_types::Error.none; }
-    let rec, rerr = g.types.isRecursive(ty);
-    if rerr != squid_direct_types::Error.none { return false, rerr; }
-    if rec { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
+
+    let flat = mode == OwnerLocationMode.flat_handles || mode == OwnerLocationMode.flat_plain_handles ||
+        mode == OwnerLocationMode.flat_arrays;
+    let blocked, layout_err = if flat { g.types.isRecursive(ty) } else { g.types.boxed(ty) };
+    if layout_err != squid_direct_types::Error.none { return false, layout_err; }
+    if blocked { return false, squid_direct_types::Error.none; }
+
+    let node = g.types.node(ty);
+    match node.tag {
         array, packed, seq, view, ref, link => {
-            out.push(base_off);
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let ioff, ierr = g.types.tupleItemByteOffset(ty, index);
-                if ierr != squid_direct_types::Error.none { return false, ierr; }
-                let ok, oerr = collectFlatAnyOwnerOffsets(g, item, base_off + ioff, out);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
+            if (mode == OwnerLocationMode.flat_arrays || mode == OwnerLocationMode.array_words) &&
+                node.tag != squid_direct_types::Tag.array { return false, squid_direct_types::Error.none; }
+            if mode != OwnerLocationMode.flat_handles && mode != OwnerLocationMode.slot_handles {
+                let elem_holds, elem_err = g.contentsHoldMemory(node.a);
+                if elem_err != squid_direct_types::Error.none { return false, elem_err; }
+                if elem_holds { return false, squid_direct_types::Error.none; }
             }
-            return true, squid_direct_types::Error.none;
+            let answer = if flat || mode == OwnerLocationMode.array_words { loc } else { g.s.words[loc] };
+            return addOwnerLocation(out, answer), squid_direct_types::Error.none;
         },
-        record => {
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let foff, ferr = g.types.recordFieldByteOffset(ty, index);
-                if ferr != squid_direct_types::Error.none { return false, ferr; }
-                let ok, oerr = collectFlatAnyOwnerOffsets(g, field, base_off + foff, out);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
+        tuple, record => {
+            let tuple_layout = node.tag == squid_direct_types::Tag.tuple;
+            var word = loc;
+            for index in 0..(node.b as i64) {
+                let child = if tuple_layout { g.types.words[node.a + index] } else { g.types.recordField(ty, index).ty };
+                if flat {
+                    let offset, offset_err = if tuple_layout { g.types.tupleItemByteOffset(ty, index) }
+                        else { g.types.recordFieldByteOffset(ty, index) };
+                    if offset_err != squid_direct_types::Error.none { return false, offset_err; }
+                    let ok, child_err = collectOwnerLocations(g, child, loc + offset, out, mode);
+                    if !ok || child_err != squid_direct_types::Error.none { return ok, child_err; }
+                } else {
+                    // Persistence discovers unsupported children before asking for their widths.
+                    var width: u32 = 0;
+                    if mode != OwnerLocationMode.array_words {
+                        let count, width_err = ownerWordWidth(g, child);
+                        if width_err != squid_direct_types::Error.none { return false, width_err; }
+                        width = count;
+                    }
+                    let ok, child_err = collectOwnerLocations(g, child, word, out, mode);
+                    if !ok || child_err != squid_direct_types::Error.none { return ok, child_err; }
+                    if mode == OwnerLocationMode.array_words {
+                        let count, width_err = ownerWordWidth(g, child);
+                        if width_err != squid_direct_types::Error.none { return false, width_err; }
+                        width = count;
+                    }
+                    word += width;
+                }
             }
             return true, squid_direct_types::Error.none;
         },
         nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
+            let cases, variant_err = g.types.variants(ty);
+            if variant_err != squid_direct_types::Error.none { return false, variant_err; }
             if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectFlatAnyOwnerOffsets(g, payload, base_off, out);
+            return collectOwnerLocations(g, g.types.variant_payloads[cases.payloads], loc, out, mode);
         },
         _ => { return false, squid_direct_types::Error.none; },
     }
 }
 
-// Collect owner/view handle slot locals inside an unboxed Val, accepting
-// containers whose elements hold memory (already tracked by `noteStoreToSlot`).
-recursive fn collectRegAnyOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[>..<]&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
-    if !holds { return true, squid_direct_types::Error.none; }
-    let boxed, berr = g.types.boxed(ty);
-    if berr != squid_direct_types::Error.none { return false, berr; }
-    if boxed { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
-        array, packed, seq, view, ref, link => {
-            out.push(g.s.words[words]);
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            var at: u32 = 0;
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let layout, lerr = g.types.layout(item);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                let width = layout.len as u32;
-                let ok, oerr = collectRegAnyOwnerSlots(g, item, words + at, out);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                at += width;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        record => {
-            var at: u32 = 0;
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let layout, lerr = g.types.layout(field);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                let width = layout.len as u32;
-                let ok, oerr = collectRegAnyOwnerSlots(g, field, words + at, out);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                at += width;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
-            if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectRegAnyOwnerSlots(g, payload, words, out);
-        },
-        _ => { return false, squid_direct_types::Error.none; },
-    }
+// Plain and persistent collectors never allocate a temporary buffer.
+fn collectBoundedOwnerLocations(
+    g: Generator&, ty: Ty, loc: u32, items: u32[:], len: i64&, mode: OwnerLocationMode,
+) -> bool, Error {
+    var out = BoundedOwnerLocations {items, len};
+    let ok, err = collectOwnerLocations(g, ty, loc, out, mode);
+    len = out.len;
+    return ok, err;
 }
 
 // Records an in-place write of `replacement` over `old` inside an existing
@@ -185,7 +183,7 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
         op(g, OP_i32_ne);
         let diff_ptr = open(g, f, OP_if_);
         var offs: u32[>..<] = [];
-        let ok, cerr = collectFlatAnyOwnerOffsets(g, replacement.ty, 0, offs);
+        let ok, cerr = collectOwnerLocations(g, replacement.ty, 0, offs, OwnerLocationMode.flat_handles);
         if cerr != squid_direct_types::Error.none { close(g, f); return cerr; }
         if ok {
             if offs.len > 0 {
@@ -215,10 +213,10 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, old: Val, replacement: Val) -> E
         return squid_direct_types::Error.none;
     } else if !boxed {
         var old_slots: u32[>..<] = [];
-        let ok1, cerr1 = collectRegAnyOwnerSlots(g, old.ty, old.start, old_slots);
+        let ok1, cerr1 = collectOwnerLocations(g, old.ty, old.start, old_slots, OwnerLocationMode.slot_handles);
         if cerr1 != squid_direct_types::Error.none { return cerr1; }
         var new_slots: u32[>..<] = [];
-        let ok2, cerr2 = collectRegAnyOwnerSlots(g, replacement.ty, replacement.start, new_slots);
+        let ok2, cerr2 = collectOwnerLocations(g, replacement.ty, replacement.start, new_slots, OwnerLocationMode.slot_handles);
         if cerr2 != squid_direct_types::Error.none { return cerr2; }
         if ok1 && ok2 && old_slots.len == new_slots.len {
             for i in 0..new_slots.len {

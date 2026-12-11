@@ -2,7 +2,7 @@
 
 Gdev's largest measured frame cost was Pen's render phase. In the mature carrying scene, Squid guest execution was nearly as expensive and included repeated packet packing, falling-brick collision tests and spatial queries. Ink's largest identified opportunities were source and data-layout changes. A Gdev source experiment also exposed a compiler issue that recomputes an immutable aggregate on each field access.
 
-The inputs were committed archives of Gdev `968dc5d` and Ink `bf7c4ca`. Local asset edits were outside the benchmark inputs. The Linux x64 0.8.1 CI compiler was byte-identical to the 0.8.0 compiler used for the initial measurements and rebuilt the same Gdev Wasm. Ink's native runner built all seven measured fixtures with the 0.8.1 compiler and checked the catalog's independent witnesses. Tests ran on a Ryzen 7 7800X3D and, where applicable, an RTX 4080 SUPER with Vulkan. [Measurements, samples and hashes](measurements.json).
+The inputs were committed archives of Gdev `968dc5d` and Ink `bf7c4ca`. Local asset edits were outside the benchmark inputs. The Linux x64 0.8.1 CI compiler was byte-identical to the 0.8.0 compiler used for the initial measurements and rebuilt the same Gdev Wasm. Ink's native runner built all seven measured fixtures with the 0.8.1 compiler and checked the catalog's independent witnesses. Tests ran on a Ryzen 7 7800X3D and, where applicable, an RTX 4080 SUPER with Vulkan. [Measurements, samples and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-gdev-ink-profile/measurements.json).
 
 ## Gdev runtime
 

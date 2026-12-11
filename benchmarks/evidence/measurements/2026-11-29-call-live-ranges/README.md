@@ -9,7 +9,7 @@ output. Across the suite, the geometric mean relative to Goose moved from
 1.0724× to 1.0708×. Each workload used one warmup and 10 rotated CPU-time
 rounds on logical CPU 5 of a Ryzen 7 7800X3D. The byte-identical binaries
 were timed once per round after checking both builds' output.
-[Inputs, identities, and raw samples](comparison.json).
+[Inputs, identities, and raw samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-call-live-ranges/comparison.json).
 
 wtime now forwards a spilled integer parameter from its incoming ABI register
 when a direct entry-block call can consume it in that same register. The
@@ -31,7 +31,7 @@ code changes. A separate experiment added a post-call copy for repeated address
 uses and saved another 0.46–0.47% on `calc` in two rounds of paired timing. The
 checkpoint uses the loop-exit split and entry forwarding. The same `calc`
 binary improved by 1.0% and 1.8% in separate 40-round and 32-round runs.
-[Focused controls](calc-controls.json).
+[Focused controls](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-call-live-ranges/calc-controls.json).
 
 ## Verification
 
@@ -42,4 +42,4 @@ Clippy, opcode coverage, and the portable release audit passed. The local
 release audit flagged the same six stale release-evidence binary fingerprints
 as the baseline. Pen used the measured release AOT binary to run the pinned
 Gdev Wasm on NVIDIA Vulkan. All six runner checks passed and the inspected PNG
-matched the golden hash. [Verification and exact artifact identities](verification.json).
+matched the golden hash. [Verification and exact artifact identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-call-live-ranges/verification.json).

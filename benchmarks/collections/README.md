@@ -1,20 +1,20 @@
 # Collection Families Benchmark Suite: Squid (`#[T]`, `%[T]`, `~[T]`) vs C++20 & Rust
 
-The fastest Squid collection led 12 of 12 workloads. All implementations agreed on each workload’s checksum. Times are in-process medians of 21 samples after five warmups on a Ryzen 7 7800X3D with concurrent CPU load. [Full measurements](../evidence/measurements/2026-11-28-collections-deque/results.json)
+The fastest Squid collection led 12 of 12 workloads. All implementations agreed on each workload’s checksum. Times are in-process medians of 21 samples after five warmups on a Ryzen 7 7800X3D with concurrent CPU load. [Full measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections-deque/results.json)
 
-The compiler stores qualifying arithmetic progressions as a starting value and a stride. On 200,000 scattered reads from such a sequence, `~[U32]` took 241.2 µs, down from 2.03 ms in the release baseline. C++ `vector` took 301.5 µs and Rust `Vec` took 334.0 µs. The 5,000 front insertions and 2,500 removals took 6.2 µs, against Rust `VecDeque` at 7.0 µs and C++ `deque` at 10.8 µs. Across 15 alternating comparisons, batching front removals cut the ordinary deque workload from 9.5 to 6.4 µs. Draining the same values from an explicit `Seq.ramp` fell from 1.08 ms to 16.5 µs using fresh instances on both compilers. [Paired measurements](../evidence/measurements/2026-11-28-collections-deque/paired.json)
+The compiler stores qualifying arithmetic progressions as a starting value and a stride. On 200,000 scattered reads from such a sequence, `~[U32]` took 241.2 µs, down from 2.03 ms in the release baseline. C++ `vector` took 301.5 µs and Rust `Vec` took 334.0 µs. The 5,000 front insertions and 2,500 removals took 6.2 µs, against Rust `VecDeque` at 7.0 µs and C++ `deque` at 10.8 µs. Across 15 alternating comparisons, batching front removals cut the ordinary deque workload from 9.5 to 6.4 µs. Draining the same values from an explicit `Seq.ramp` fell from 1.08 ms to 16.5 µs using fresh instances on both compilers. [Paired measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections-deque/paired.json)
 
-Earlier [indexed-loop measurements](../evidence/measurements/2026-11-28-collections-post-04/results.json) record the compiler before batched removal.
+Earlier [indexed-loop measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections-post-04/results.json) record the compiler before batched removal.
 
 ### Release baseline and focused runs
 
 Cross-language collection suite comparing Squid's three one-symbol storage families—`#[T]` (`Array T`), `%[T]` (`Packed T` automatic SoA / split-stream), and `~[T]` (`Seq T` Design H reversible generative SIMD-RRB with FocusGap & packed leaves)—compiled by `squidc-goose` (`8bf76dff`) and executed via `wtime-aot 0.1.17` (`--backend x64 --target-cpu native --guard-pages --blot-cdylib`) against bit-exact native C++20 (`clang++ -std=c++20 -O3 -march=native`: `std::vector`, `std::deque`, manual SoA / split-stream) and Rust (`rustc -O` thin LTO: `Vec`, `VecDeque`, manual SoA / split-stream, and `imbl::Vector` persistent RRB-tree). Squid finishes **#1 fastest overall on 11/12 workloads** (with `front_deque` `~[T]` improved `5.97×` to `6.3 µs`, beating C++ `std::deque` `8.2 µs` and within `0.1 µs` of Rust `VecDeque` `6.2 µs`), `%[T]` beats hand-written C++20/Rust manual split-stream (`1.89×–2.03×`) and manual SoA (`4.70×–4.73×`), and `~[T]` sweeps `imbl::Vector` **12/12** (`1.53×–2,341×`).
 
-![Squid 3-way Collection Families](../evidence/measurements/2026-11-28-collections/collections_3way.svg)
+![Squid 3-way Collection Families](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_3way.svg)
 
-![Cross-Language Collections Benchmark](../evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
+![Cross-Language Collections Benchmark](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
 
-In the [post-0.4 compiler run](../evidence/measurements/2026-11-28-collections-ramp/results.json),
+In the [post-0.4 compiler run](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections-ramp/results.json),
 the unchanged affine `~[U32]` build and ten sums took 0.12 µs, near the timer
 floor. The compiler represents the progression with its first value, step and
 length and can sum it directly. The 200,000 random lookups took 0.668 ms, down
@@ -46,6 +46,6 @@ deno run -A benchmarks/tools/bench_collections_3way.ts --wtime-aot --samples 11
 
 ## Recorded Evidence
 
-- [`2026-11-28-collections/results.json`](../evidence/measurements/2026-11-28-collections/results.json) (Nov 27 baseline preserved in [`2026-11-27-collections/`](../evidence/measurements/2026-11-27-collections/results.json))
-- [`2026-11-28-collections/collections_3way.svg`](../evidence/measurements/2026-11-28-collections/collections_3way.svg)
-- [`2026-11-28-collections/collections_cross_lang.svg`](../evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)
+- [`2026-11-28-collections/results.json`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/results.json) (Nov 27 baseline preserved in [`2026-11-27-collections/`](../evidence/measurements/2026-11-27-collections/results.json))
+- [`2026-11-28-collections/collections_3way.svg`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_3way.svg)
+- [`2026-11-28-collections/collections_cross_lang.svg`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-collections/collections_cross_lang.svg)

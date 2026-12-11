@@ -1,6 +1,6 @@
 # Programming-Language-Benchmarks (PLB): Squid vs Official Go, Rust, C, C++ & Node.js
 
-The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](../evidence/measurements/2026-11-28-plb-post-04/results.json)
+The post-0.4 full run covers 17 of 18 PLB workloads on the Ryzen 7 7800X3D. Squid was faster on 14 of 15 non-startup Go comparisons, with a 3.33× geometric mean speedup. All 35 official fixtures and all 17 full-input output comparisons passed. The table uses best process CPU time in milliseconds. Other CPU-intensive jobs were active on this host. In the separate seven-run check, Squid led Rust on spectral norm and C on n-body. Both rankings reversed in the full run. [Raw measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-post-04/results.json)
 
 ### Decimal formatter and sieve code generation
 
@@ -16,7 +16,7 @@ The marking loop's Wasm instructions were identical before and after the
 formatter change. In the x64 output its register assignment and instruction
 placement differed, and the marking loop took about 98% of sampled CPU time.
 Use `nsieve 12` to check changes in how the backend compiles hot loops
-alongside formatting code. [Four-way comparison and confirmation](../evidence/measurements/2026-11-30-nsieve-formatting.json)
+alongside formatting code. [Four-way comparison and confirmation](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-nsieve-formatting.json)
 
 ### Release baseline and focused runs
 
@@ -24,13 +24,13 @@ Seventeen problems (**17/18** of [Programming-Language-Benchmarks (`hanabi1224/P
 
 Every program passes all official PLB `*_out` unittests (**35/35 fixtures**) and produces a **100% identical full-input stdout SHA-256** across every language on the full benchmark inputs.
 
-![PLB Runtime](../evidence/measurements/2026-11-28-plb-17/plb_runtime.svg)
+![PLB Runtime](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-17/plb_runtime.svg)
 
-![PLB Peak Memory](../evidence/measurements/2026-11-28-plb-17/plb_memory.svg)
+![PLB Peak Memory](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-17/plb_memory.svg)
 
-The subsequent [five-run sieve and digit measurements](../evidence/measurements/2026-11-28-plb-digits-sieve/results.json) use the same upstream references and inputs. The odd-only Eratosthenes sieve uses `std/bitset`, starts marking at each prime's square, and counts the marked bits. It ran in 62.9 ms against C++ at 182.4 ms and Go at 252.5 ms. The pi spigot combines consecutive term transformations and uses `bigint.sum_less_limbs` to test digit stability without constructing a sum. It ran in 311.2 ms against Go at 740.1 ms. Both passed the official fixtures and full-output checks.
+The subsequent [five-run sieve and digit measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-digits-sieve/results.json) use the same upstream references and inputs. The odd-only Eratosthenes sieve uses `std/bitset`, starts marking at each prime's square, and counts the marked bits. It ran in 62.9 ms against C++ at 182.4 ms and Go at 252.5 ms. The pi spigot combines consecutive term transformations and uses `bigint.sum_less_limbs` to test digit stability without constructing a sum. It ran in 311.2 ms against Go at 740.1 ms. Both passed the official fixtures and full-output checks.
 
-In the [seven-run floating-point and digit benchmarks](../evidence/measurements/2026-11-28-plb-arithmetic/results.json),
+In the [seven-run floating-point and digit benchmarks](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-arithmetic/results.json),
 `spectral-norm(4000)` took 400.2 ms versus Rust at 439.4 ms. Eight matrix rows
 share the triangular-number table and one tile of coefficients for both parts
 of each power iteration. Working storage remains linear. Direct two-lane F64
@@ -38,7 +38,7 @@ square root and division brought `nbody` to 206.5 ms, ahead of C and Go.
 Prepared word divisors and high-word quotient estimates reduced bignum
 division work in `edigits`. Its median on the same compiler fell from 96.8 ms
 to 72.3 ms in nine alternating runs of the release and revised Squid sources.
-Go remained faster. [Paired source measurements](../evidence/measurements/2026-11-28-plb-arithmetic/paired.json)
+Go remained faster. [Paired source measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-arithmetic/paired.json)
 
 ## Methodology & Fairness Notes
 
@@ -67,4 +67,4 @@ Go remained faster. [Paired source measurements](../evidence/measurements/2026-1
 python3 benchmarks/plb/run_plb.py --out-dir benchmarks/evidence/measurements/2026-11-28-plb-17
 ```
 
-- **Raw evidence**: [`results.json`](../evidence/measurements/2026-11-28-plb-17/results.json) (earlier baselines preserved in [`2026-11-28-plb/`](../evidence/measurements/2026-11-28-plb/results.json), [`2026-11-27-plb/`](../evidence/measurements/2026-11-27-plb/results.json), and [`2026-11-26-plb/`](../evidence/measurements/2026-11-26-plb/results.json))
+- **Raw evidence**: [`results.json`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb-17/results.json) (earlier baselines preserved in [`2026-11-28-plb/`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-28-plb/results.json), [`2026-11-27-plb/`](../evidence/measurements/2026-11-27-plb/results.json), and [`2026-11-26-plb/`](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-26-plb/results.json))

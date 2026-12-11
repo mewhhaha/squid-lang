@@ -39,4 +39,4 @@ of each edit produced the same Wasm as a fresh build of that source. The
 edited entry point returned the expected value in all 24 executions.
 
 Reproduce with `deno run -A benchmarks/language/spark_compile.ts ../gdev`.
-[Individual builds, module counts and hashes](../evidence/measurements/2026-11-20-spark-compile.json)
+[Individual builds, module counts and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-spark-compile.json)

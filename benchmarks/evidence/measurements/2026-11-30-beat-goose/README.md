@@ -27,7 +27,7 @@ and from 0.980× to 1.018× in the second. The six changed workloads beat
 Goose in both runs. The ten other Squid binaries matched the baseline
 byte-for-byte. Of those, `graph` and `push` trailed Goose in both runs.
 
-[CPU 7 raw samples and hashes](suite-cpu7.json) · [CPU 5 raw samples and hashes](suite-cpu5.json).
+[CPU 7 raw samples and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/suite-cpu7.json) · [CPU 5 raw samples and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/suite-cpu5.json).
 
 ## Response serialization
 
@@ -45,8 +45,8 @@ byte loop on all 400,000 medium inputs. Interleaving two independent hashes
 saved 19.3% in the first screen. Interleaving three or four saved less, and
 the fixed fragments performed better at all three sizes.
 
-[Medium samples](respond-confirm.json) · [Small samples](respond-small.json) ·
-[Large samples](respond-large.json) · [Correctness witness](respond-verify.json).
+[Medium samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/respond-confirm.json) · [Small samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/respond-small.json) ·
+[Large samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/respond-large.json) · [Correctness witness](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/respond-verify.json).
 
 ## Tree construction, transform propagation, and scanning
 
@@ -89,12 +89,12 @@ matched in four pairs with a common 640 MiB stack and 512 MiB heap.
 The large scene reproduces the baseline trap, including with those
 expanded budgets. This branch's suite target uses the medium workloads.
 
-[Tree and scene focus](trees-scene.json) · [Packed tree focus](tree-pack16.json) ·
-[Tree and scene witnesses](tree-witness.json) · [Blur focus](blur-confirm.json) ·
-[Blur output checks](blur-witness.json) · [Small workloads](small.json) ·
-[Large binary trees](bintrees-large.json) · [Records focus](records-dense.json) ·
-[Small records](records-small.json) · [Large records](records-large.json) ·
-[Ordered record witness](records-witness.json) · [Large default-budget witnesses](large-default-witness.json).
+[Tree and scene focus](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/trees-scene.json) · [Packed tree focus](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/tree-pack16.json) ·
+[Tree and scene witnesses](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/tree-witness.json) · [Blur focus](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/blur-confirm.json) ·
+[Blur output checks](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/blur-witness.json) · [Small workloads](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/small.json) ·
+[Large binary trees](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/bintrees-large.json) · [Records focus](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/records-dense.json) ·
+[Small records](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/records-small.json) · [Large records](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/records-large.json) ·
+[Ordered record witness](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/records-witness.json) · [Large default-budget witnesses](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/large-default-witness.json).
 
 ## Remaining workload follow-up
 
@@ -111,8 +111,8 @@ The median paired reduction was 26.3%, with 14 of 14 pairs faster.
 A separate witness compared every key, value and index around the
 64-record and 97-value boundaries, including the empty input. The 64-million
 record case matched Goose with a 384 MiB stack.
-[Medium samples](push-confirm.json) · [Small samples](push-small.json) ·
-[Record and index witness](push-witness.json) · [Large output witness](push-large-witness.json).
+[Medium samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/push-confirm.json) · [Small samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/push-small.json) ·
+[Record and index witness](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/push-witness.json) · [Large output witness](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/push-large-witness.json).
 
 ### Words and LRU
 
@@ -136,9 +136,9 @@ operation run matches Goose at the default storage budget.
 | `words` | 135.26 ms | 114.51 ms | 131.46 ms | 14.8% |
 | `lru` | 167.35 ms | 99.50 ms | 188.44 ms | 38.3% |
 
-[Words samples](words-confirm.json) · [LRU samples](lru-confirm.json) ·
-[Small words](words-small.json) · [Small LRU](lru-small.json) · [Large LRU](lru-large.json) ·
-[Correctness witnesses](lookup-witness.json) · [Matched hash and probe controls](hash-controls.json).
+[Words samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/words-confirm.json) · [LRU samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/lru-confirm.json) ·
+[Small words](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/words-small.json) · [Small LRU](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/lru-small.json) · [Large LRU](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/lru-large.json) ·
+[Correctness witnesses](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/lookup-witness.json) · [Matched hash and probe controls](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/hash-controls.json).
 
 ### Graph and calc
 
@@ -167,10 +167,10 @@ edge blocks also ran slower than the existing layout. The chosen change
 keeps each graph adjacency list in generation order and retains the four
 separate searches. The table uses the same-session variant comparison.
 
-[Graph comparison and ordered CSR digest](graph-choice.json) · [Per-source distances](graph-witness.json) ·
-[Small graph](graph-small.json) · [Large graph](graph-large.json) ·
-[Calc samples](calc-confirm.json) · [Small calc](calc-small.json) ·
-[Large calc](calc-large.json) · [Source, AST and error witness](calc-witness.json).
+[Graph comparison and ordered CSR digest](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/graph-choice.json) · [Per-source distances](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/graph-witness.json) ·
+[Small graph](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/graph-small.json) · [Large graph](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/graph-large.json) ·
+[Calc samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/calc-confirm.json) · [Small calc](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/calc-small.json) ·
+[Large calc](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/calc-large.json) · [Source, AST and error witness](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/calc-witness.json).
 
 ### Final medium confirmation
 
@@ -189,7 +189,7 @@ Both the ratio of medians and the median of same-round CPU ratios put every
 workload ahead. The overall duplicate-binary ratios were 1.001× and 1.002×.
 Eleven native binaries match the prior PR byte-for-byte.
 
-[CPU 5 raw samples, outputs and hashes](remaining-suite-cpu5.json) · [CPU 6 raw samples, outputs and hashes](remaining-suite-cpu6.json).
+[CPU 5 raw samples, outputs and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/remaining-suite-cpu5.json) · [CPU 6 raw samples, outputs and hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/remaining-suite-cpu6.json).
 
 Rebuild the named medium inputs from the two source checkpoints with the
 pinned compiler and AOT identities in the samples. Use the runner and
@@ -225,7 +225,7 @@ default stack and heap settings. Retesting the seven default failures with
 268,435,455-byte owner capacity. The measured traps for `strlist` and
 `scene` establish their failure under the tested budgets.
 
-[CPU 5 small and large raw samples](other-sizes-cpu5.json) · [CPU 6 small repeat](other-sizes-cpu6.json).
+[CPU 5 small and large raw samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/other-sizes-cpu5.json) · [CPU 6 small repeat](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/other-sizes-cpu6.json).
 
 To stage these historical default builds on the pinned Linux x86-64
 toolchains, run the suite driver from the repository root at `92165cbb`.
@@ -278,5 +278,5 @@ The small and medium `strlist` cases use 13.1% and 13.7% less paired CPU time
 than their baseline. The paired changes for small and medium `sum` and
 `scene` range from 0.4% more to 0.6% less CPU time. V8 independently
 reproduced the full Goose outputs for the three repaired large cases.
-[Paired samples and V8 checks](storage-fix-pairs.json) ·
-[All 48 stock runner cases](storage-fix-suite.json).
+[Paired samples and V8 checks](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/storage-fix-pairs.json) ·
+[All 48 stock runner cases](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-beat-goose/storage-fix-suite.json).

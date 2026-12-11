@@ -1,11 +1,10 @@
 #!/bin/sh
 # Build the Squid compiler written in Goose: compiler-goose/build/squidc-goose.
-# All builds (dev, --release, --pgo) default to goosew (mewhhaha/goose-to-wasm):
+# All builds (dev, --release, --pgo) use goosew (mewhhaha/goose-to-wasm):
 #   1. $GOOSEW_BIN if set
 #   2. ../goose-to-wasm/build/bin/goosew (sibling checkout)
 #   3. goosew on PATH
 #   4. Auto-fetched pinned release in compiler-goose/build/goosew/<version>/
-# Set GOOSE_USE_UPSTREAM=1 only to opt into the legacy patched C++ Goose build.
 #   sh compiler-goose/build.sh            debug build
 #   sh compiler-goose/build.sh --release  optimized build
 #   sh compiler-goose/build.sh --pgo      profile-guided optimized build
@@ -135,17 +134,8 @@ resolve_stdlib() {
   exit 1
 }
 
-if [ "${GOOSE_USE_UPSTREAM:-0}" = "1" ]; then
-  goose_root=$root/build/goose-port/upstream-d5ae5bb
-  goose_bin=$goose_root/build-precision/goose
-  stdlib=$goose_root/source-precision/stdlib
-  if [ ! -x "$goose_bin" ] || [ ! -s "$goose_bin" ]; then
-    sh "$here/tools/upstream-32a4f44/build.sh"
-  fi
-else
-  goose_bin=$(resolve_goosew)
-  stdlib=$(resolve_stdlib "$goose_bin")
-fi
+goose_bin=$(resolve_goosew)
+stdlib=$(resolve_stdlib "$goose_bin")
 
 if [ "${1:-}" = "--pgo" ]; then
   shift

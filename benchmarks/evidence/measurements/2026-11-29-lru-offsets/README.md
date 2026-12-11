@@ -75,4 +75,4 @@ final occupancy, recency checksum and sum of cached values. CPU times are
 user plus system time on an AMD Ryzen 7 7800X3D. Each comparison used a warmup
 and an interleaved, rotating order on one logical core. Compare within each
 run. The raw samples, emitted artifact hashes and compiler identities are in
-[comparison.json](comparison.json).
+[comparison.json](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-lru-offsets/comparison.json).

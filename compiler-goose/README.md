@@ -38,12 +38,10 @@ The regular builds run `compiler-goose/build.sh`, which takes `--release`,
 compiler has a new identity, so dependency bundles made by the previous build
 are declined as stale.
 
-- All builds default to `goosew` (`mewhhaha/goose-to-wasm`), resolved from
+- All builds use `goosew` (`mewhhaha/goose-to-wasm`), resolved from
   `$GOOSEW_BIN`, a sibling checkout at `../goose-to-wasm/build/bin/goosew`,
   `goosew` on `PATH`, or an auto-fetched pinned release cached under
-  `compiler-goose/build/goosew/`. Set `GOOSE_USE_UPSTREAM=1` only to opt into
-  the legacy patched C++ Goose build (`tools/upstream-32a4f44/`, requiring
-  `cmake` and `ninja`).
+  `compiler-goose/build/goosew/`.
 - Then `build.py` has `goosew` emit C and compiles it with `clang`. It
   regenerates `src/source_identity.goose`.
 
@@ -60,17 +58,11 @@ The artifact is `compiler-goose/build/squidc-goose-pgo`. The [Gdev build
 measurements](../benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
 record the pinned training inputs and the end-to-end timing command.
 
-After a module, a struct or a field is added or removed, regenerate the
-adapters before building:
+Builds generate the adapters from the current declarations and models.
+Use this command to materialize the adapters before invoking goosew directly.
 
 ```bash
-python3 compiler-goose/tools/write_structural_adapters.py
-python3 compiler-goose/tools/write_json_adapters.py
-python3 compiler-goose/tools/write_project_packet.py
-python3 compiler-goose/tools/write_project_packet_contexts.py
-python3 compiler-goose/tools/write_dependency_codecs.py
-python3 compiler-goose/tools/write_dependency_owned_headers.py
-python3 compiler-goose/tools/write_dependency_payload.py
+python3 compiler-goose/build.py --generate-only
 ```
 
 Two of them read a model that is edited by hand:
@@ -106,9 +98,9 @@ Two of them read a model that is edited by hand:
 
   After a deliberate change of behavior, `--record EXE` rewrites the first
   two from that compiler.
-- `tests/checker_tools`, `tests/copied_argument_contents` and
-  `tests/global_empty_facts` test the patches to the Goose compiler, not
-  this compiler.
+
+The retired patched C++ Goose bootstrap, its patches, and their tests are
+available in [the archived compiler tree](https://github.com/mewhhaha/squid-lang/tree/9be4210ab286141b31a23e4e6b2f4cf147efcc4b/compiler-goose).
 
 ## Checking published types
 

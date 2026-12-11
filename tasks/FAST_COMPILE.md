@@ -27,7 +27,7 @@ writing the entire candidate. Packet loading and decoding alone measured
 after the fresh reference finishes. Production edit-to-Wasm time was last
 measured at 182 ms for this edit.
 
-![First-time Gdev edits from a retained checkpoint](../benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.png)
+![First-time Gdev edits from a retained checkpoint](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.png)
 
 The original Gdev checkpoint recorded 7,162 lookup events across
 5,394 named emission entries. The instrumentation retains a
@@ -54,8 +54,8 @@ experiment exercises siblings from one baseline. Advancing the baseline through 
 remains unqualified.
 
 [Benchmark and reproduction](../benchmarks/tools/structural_body/README.md) ·
-[Measured medians and input identities](../benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.json) ·
-[Checkpoint and edit timings](../benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.raw.json.gz)
+[Measured medians and input identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.json) ·
+[Checkpoint and edit timings](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-late-edit.raw.json.gz)
 
 ## Replaying a structural edit
 
@@ -70,7 +70,7 @@ same complete 2,741,594-byte Wasm as an independent fresh build.
 | Add an input condition | 100.1 ms | 6.8 ms | 6.9 ms |
 | Take the absolute value of elapsed time | 98.8 ms | 6.9 ms | 6.9 ms |
 
-![Median backend time for three first-time Gdev edits](../benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.png)
+![Median backend time for three first-time Gdev edits](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.png)
 
 Twelve counterbalanced trials per direction started with decoded checked
 modules. The full and replay paths used the same instrumented standalone
@@ -107,8 +107,8 @@ forwarding into other bodies. This first version recorded lookups for the known 
 emission. The later checkpoint above records them before the target is known.
 
 [Benchmark and reproduction](../benchmarks/tools/structural_body/README.md) ·
-[Checksums and medians](../benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.json) ·
-[Paired trial timings](../benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.raw.json.gz)
+[Checksums and medians](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.json) ·
+[Paired trial timings](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-21-gdev-structural-replay.raw.json.gz)
 
 ## Checking game stages independently
 
@@ -137,7 +137,7 @@ restored its original Wasm. Both layouts ran with the same profile-guided
 compiler, eight workers and a warm filesystem. The cold comparison exchanged
 the two equal-length source directories halfway through.
 
-![Complete Wasm rebuild after three game-stage edits](../benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.png)
+![Complete Wasm rebuild after three game-stage edits](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.png)
 
 In five separately traced pairs, the time between starting `game.sq` and
 publishing its interface fell from 48 to 11 ms. Whole-project checking
@@ -162,8 +162,8 @@ renderers matched frames and final saved state over another 24 frames each.
 Pen project and codegen checks passed. Across 15 affected guest test files,
 106 tests passed and 22 failures reproduced on the baseline. The title
 autosave test checks the documented 15-second interval through the real game.
-[Build identities, phase timings and edit inputs](../benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.json) ·
-[Raw timings, checker paths, test outcomes and packet hashes](../benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.raw.json.gz)
+[Build identities, phase timings and edit inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.json) ·
+[Raw timings, checker paths, test outcomes and packet hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-game-stages.raw.json.gz)
 
 ## Checking scene startup and the station dialog
 
@@ -189,7 +189,7 @@ went from 240 modules to 208 and review scenes from 195 to 175. Main checks
 all gameplay plus the two new modules (287 → 289). The more tightly matched
 Main comparison gives a smaller estimate with an interval that includes zero.
 
-![Fresh Main and isolated import compilation times](../benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.png)
+![Fresh Main and isolated import compilation times](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.png)
 
 In three separately instrumented pairs at equal-length paths, checking fell
 from **327 to 308 ms** median while total checker worker CPU rose from
@@ -205,8 +205,8 @@ codegen checks passed. Both versions produced the same first hardware frame,
 focused recruitment screenshot, frame traces and all 242 files from the
 120-frame replay. All 105 named outcomes across 13 affected guest test files
 agreed (90 passed, 15 existing failures). All four review-scene tests passed.
-[Identities, phases and sample summaries](../benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.json) ·
-[Raw pairs, queue traces, test outcomes and replay hashes](../benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.raw.json.gz)
+[Identities, phases and sample summaries](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.json) ·
+[Raw pairs, queue traces, test outcomes and replay hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-scene-imports.raw.json.gz)
 
 ## Checking the game and session independently
 
@@ -272,7 +272,7 @@ and all 242 files from a 120-frame replay matched the original layout.
 Both reference renderers matched their original frames and final save
 across 24 more frames each. Pen project and codegen checks passed, and all
 176 targeted Gdev outcomes matched, including 18 existing failures.
-[Inputs, native build identities, raw paired samples and qualification](../benchmarks/evidence/measurements/2026-11-20-gdev-profile-guided.json)
+[Inputs, native build identities, raw paired samples and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-profile-guided.json)
 
 ## Checking Gdev storage and rendering without the robot simulation
 
@@ -313,7 +313,7 @@ value and codec. These are a candidate for the next boundary. The
 written signatures across six modules on the new path. Publishing a
 compiler interface earlier will need to account for those inferred
 signatures and any effects or ownership facts computed from bodies.
-[Paired timings, isolation witnesses and queue traces](../benchmarks/evidence/measurements/2026-11-20-gdev-storage-presentation.json)
+[Paired timings, isolation witnesses and queue traces](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-gdev-storage-presentation.json)
 
 ## Reusing unchanged types during substitution
 
@@ -355,7 +355,7 @@ references retain their Wasm and diagnostics, with 28 recorded changes to
 type-node or effect-row counts. The native substitution law verified that
 two uses can reuse the same return type while inferring different parameter
 types. All 283 Ink outcomes and the inspected Gdev frame and trace matched.
-[Compiler identities and paired results](../benchmarks/evidence/measurements/2026-11-20-unchanged-substitutions.json)
+[Compiler identities and paired results](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-unchanged-substitutions.json)
 
 ## Native compiler size and checker work
 
@@ -372,7 +372,7 @@ Stripping symbols alone brought the release executable to 11.16 MB.
 The size experiment used Clang `-Oz`, removed unused sections, folded
 eligible identical code, and reused the release runtime objects. The
 ordinary release remains the default. [Build identities, flags and paired
-samples](../benchmarks/evidence/measurements/2026-11-20-native-compiler-size.json)
+samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-native-compiler-size.json)
 
 Theo's ts-rust demonstration identifies three different Neon builds. The
 `int-size9` executable (`a30b80c14`) went from 47.44 to 7.97 MB against
@@ -449,7 +449,7 @@ in eight separate profiled pairs. Its paired interval was −24 to +44 ms.
 These trials establish a reduction in resolver work and isolated CPU cost.
 The end-to-end timing difference remains inconclusive.
 
-![Unification resolver entries and Gdev release timings](../benchmarks/evidence/measurements/2026-11-20-unification-operands.png)
+![Unification resolver entries and Gdev release timings](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-unification-operands.png)
 
 The full compiler gate passed with 1,119 guest and host tests passing and
 100 ignored. Both compiler versions passed the native ordered-substitution,
@@ -464,7 +464,7 @@ Unchanged function operands still account for 540,795 of the 718,381
 remaining recursive entries inside the operand reads. Sample release CPU
 inside these functions, distinguishing variable substitution and effect-row
 resolution, before choosing the next change.
-[Paired measurements and fingerprints](../benchmarks/evidence/measurements/2026-11-20-unification-operands.json) ·
+[Paired measurements and fingerprints](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-unification-operands.json) ·
 [Per-module profiler with `--unification`](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
 [Isolated CPU benchmark](../benchmarks/evidence/measurements/experiments/2026-11-20-unification-operands.goose)
 
@@ -512,7 +512,7 @@ All three timing intervals include zero. The small 16-reader forwarding
 benchmark still took 1,572 type-resolution visits at each catalog width
 (1, 16 and 128) on both compilers.
 
-![Constructor resolution visits and fresh Gdev build timings](../benchmarks/evidence/measurements/2026-11-20-constructor-finalization.png)
+![Constructor resolution visits and fresh Gdev build timings](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-constructor-finalization.png)
 
 All three revisions emitted the same Wasm as the control. The full compiler
 gate passed, as did all 283 Ink checks. The pinned Gdev frame, trace and
@@ -526,9 +526,9 @@ shape and outcome. Its explicit reads of the two operand types account for
 868,219 visits. The remaining 124,821 occur in related work such as checking
 whether a variable would contain itself. Salt, robots and world storage
 account for 128,512 unification visits on the fixed dependency chain.
-[Measurements, controls and compiler identities](../benchmarks/evidence/measurements/2026-11-20-constructor-finalization.json) ·
+[Measurements, controls and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-constructor-finalization.json) ·
 [Per-module work profiler](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
-[Forwarding benchmark](../benchmarks/tools/bench_forwarded_constructors.ts)
+[Forwarding benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_forwarded_constructors.ts)
 
 ## Type resolution on the module dependency chain
 
@@ -585,14 +585,14 @@ the newer committed 279-module Gdev snapshot (`33aab6e`) measured **705 → 700 
 Its paired interval was −28 to +34 ms. Both compiler binaries emitted the
 same 2,733,364-byte Wasm for that snapshot.
 
-![Cache work and release times for pinned Gdev Main](../benchmarks/evidence/measurements/2026-11-20-resolution-chain.png)
+![Cache work and release times for pinned Gdev Main](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-resolution-chain.png)
 
 The full compiler gate passed. All 22 general checker programs preserved Wasm
 or diagnostics, as did retained edits, three rejected revisions and recovery.
 All 283 Ink checks passed. Gdev's 2,754,496-byte Wasm, hardware frame and
 242 replay files matched the previous release. Native tests cover rehashing,
 restoring partial tables, and exact inference charges on a restored cache hit.
-[Raw measurements, controls and source identities](../benchmarks/evidence/measurements/2026-11-20-resolution-chain.json) ·
+[Raw measurements, controls and source identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-resolution-chain.json) ·
 [Per-module work profiler](../benchmarks/evidence/measurements/experiments/2026-11-20-resolution-work.py) ·
 [Isolated cache workload](../benchmarks/evidence/measurements/experiments/2026-11-20-cache-epochs.goose)
 
@@ -611,7 +611,7 @@ parent. The checker walks backward to mark reachable terms, then forward to
 replace each mark with the resulting ID. It still validates the complete
 input and charges each reachable term in its original order.
 
-![Thread CPU per contract instantiation across five contract sizes](../benchmarks/evidence/measurements/2026-11-19-general-type-checker.png)
+![Thread CPU per contract instantiation across five contract sizes](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-general-type-checker.png)
 
 Nineteen independent source workloads cover polymorphic operators, callbacks,
 field access, shared pairs, imports, ownership, sorting and rejection. The
@@ -629,7 +629,7 @@ profiled runs measured the checker stage at 521 → 544 ms. Retained edit,
 rejection and recovery all matched fresh builds. All 18 valid benchmark
 programs ran and returned the expected values, the invalid program kept its
 diagnostic, and Gdev's Wasm, hardware frame and 120-frame replay matched.
-[Samples, work counts and identities](../benchmarks/evidence/measurements/2026-11-19-general-type-checker.json) · [Paired source benchmark](../benchmarks/tools/bench_type_checker.py)
+[Samples, work counts and identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-general-type-checker.json) · [Paired source benchmark](../benchmarks/tools/bench_type_checker.py)
 
 ### Sharing inferred tuple and record signatures
 
@@ -663,7 +663,7 @@ Each declaration was checked, and every build emitted the same Wasm for the
 constant entry. A separate executed guest calls a generic from another module
 at two distinct types and reads both positions of its result.
 
-![Type nodes created while inferring nested generic pairs](../benchmarks/evidence/measurements/2026-11-19-inferred-signatures.png)
+![Type nodes created while inferring nested generic pairs](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-inferred-signatures.png)
 
 With 22 declarations, the new checker took 7.2 ms in a separate check-only
 run. The previous process exceeded the one-second deadline. At 16 declarations
@@ -683,7 +683,7 @@ pairs. The 95% interval for paired savings was −72 to +137 ms. Both compilers
 created 1,377,766 type nodes. The full compiler gate and all 283 configured Ink
 guest checks passed. Gdev's Wasm, hardware frame, trace and all 242 replay files
 matched. An edit and three rejected revisions matched fresh compiler sessions.
-[Samples, source and compiler identities](../benchmarks/evidence/measurements/2026-11-19-inferred-signatures.json) · [Reproducible scaling families](../benchmarks/tools/bench_type_scaling.ts)
+[Samples, source and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-inferred-signatures.json) · [Reproducible scaling families](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts)
 
 ### Final types, generic calls and imported definitions
 
@@ -749,9 +749,9 @@ public types. The full gate passed, including 1,113 guest and host tests with
 packet replay matched the references, and four retained-source edit results
 matched independent fresh builds.
 
-![Fresh Gdev compile time across 18 paired runs](../benchmarks/evidence/measurements/2026-11-19-checker-finalization-and-imports.png)
+![Fresh Gdev compile time across 18 paired runs](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-checker-finalization-and-imports.png)
 
-[Matched measurements, toolchain identities and import experiments](../benchmarks/evidence/measurements/2026-11-19-checker-finalization-and-imports.json)
+[Matched measurements, toolchain identities and import experiments](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-checker-finalization-and-imports.json)
 
 ### Forwarding constructor signatures between workers
 
@@ -789,9 +789,9 @@ from the 120-frame replay matched the control on current Gdev source.
 A valid edit, three rejected revisions and recovery matched the control;
 the edited output and each rejection also matched independent fresh sessions.
 
-![Worker reply bytes and 18 fresh Gdev build pairs](../benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.png)
+![Worker reply bytes and 18 fresh Gdev build pairs](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.png)
 
-[Raw paired measurements and inputs](../benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.json) · [Worker benchmark](../benchmarks/tools/bench_forwarded_constructors.ts)
+[Raw paired measurements and inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-forwarded-constructors.json) · [Worker benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_forwarded_constructors.ts)
 
 ### Deferring imported constructor results
 
@@ -828,9 +828,9 @@ Gdev hardware frame and trace, and 242 files from the 120-frame replay matched
 the baseline. A valid edit, three different failing edits and recovery matched
 fresh compiles. Three exact inference-budget boundaries held.
 
-![Imported types read by each compiler phase and nodes saved on Gdev](../benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.png)
+![Imported types read by each compiler phase and nodes saved on Gdev](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.png)
 
-[Paired release measurements and phase counts](../benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.json) ·
+[Paired release measurements and phase counts](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-local-constructor-signatures.json) ·
 [Reproduce the baseline read trace](../benchmarks/evidence/measurements/experiments/2026-11-20-import-read-trace.py)
 
 ### Constructor signatures in Wasm compilation
@@ -867,7 +867,7 @@ checking took **616 → 585 ms** and gathering Core **45 → 40 ms**. The checke
 still made 3.82 million type-resolution visits. Measure which of those visits
 delay the modules on the longest dependency chain.
 
-![Worker traffic and fresh Gdev build times across two timing windows](../benchmarks/evidence/measurements/2026-11-20-core-constructor-reads.png)
+![Worker traffic and fresh Gdev build times across two timing windows](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-core-constructor-reads.png)
 
 The separate 128-record, 16-reader test sent **986,746 → 801,892 bytes**.
 Both compilers checked 19 modules and the Wasm returned 112. The earlier
@@ -885,7 +885,7 @@ median, with an interval from 4 ms slower to 28 ms faster. The released
 compiler uses the smaller constructor representation directly.
 
 [Constructor read trace](../benchmarks/evidence/measurements/experiments/2026-11-20-core-constructor-reads.py) ·
-[Raw measurements and compiler identities](../benchmarks/evidence/measurements/2026-11-20-core-constructor-reads.json)
+[Raw measurements and compiler identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-20-core-constructor-reads.json)
 
 ### Measurement plan
 
@@ -913,7 +913,7 @@ compiler uses the smaller constructor representation directly.
 
 Earlier measurements attributed 167 ms of sampled CPU to resolving final type
 facts and 122 ms to copying named types during module header collection. These
-are aggregate CPU observations from one Gdev run. [Profile and input identities](../benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.json)
+are aggregate CPU observations from one Gdev run. [Profile and input identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.json)
 
 ## Earlier robot interfaces, 19 November 2026
 
@@ -938,7 +938,7 @@ the OS cache. Checker work stayed close: imported schemes rose from 18,446
 to 18,696, while total checker-worker CPU including publication and lowering
 went from 2,004 to 1,983 ms. The gain came from overlapping more work.
 
-![When dependent modules start checking relative to robot interface publication](../benchmarks/evidence/measurements/2026-11-19-robot-interfaces.png)
+![When dependent modules start checking relative to robot interface publication](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-robot-interfaces.png)
 
 Moving functions into two files and reexporting them through the original
 module left `minors` and `village` waiting for robots in all three control
@@ -960,7 +960,7 @@ Three of four final completion traces followed robots → kites → world storag
 and one followed robots → cannon → world storage. Cannon uses the picked
 state constructor and the wake drawing helper. Kites still uses robot
 presentation and builder state. These dependencies are the next candidates
-for earlier publication. [Pinned sources, samples and queue traces](../benchmarks/evidence/measurements/2026-11-19-robot-interfaces.json)
+for earlier publication. [Pinned sources, samples and queue traces](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-robot-interfaces.json)
 
 ## Fresh Gdev compilation under CPU contention, 19 November 2026
 
@@ -975,7 +975,7 @@ including 2,488 ms in the check stage, with 7,473 ms of aggregate runnable wait.
 CPU time also rose on the busy host. The earlier 2.29-second samples have no
 scheduler trace.
 
-![Gdev compilation phases under ordinary load, constrained CPU availability and busy host conditions](../benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.png)
+![Gdev compilation phases under ordinary load, constrained CPU availability and busy host conditions](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.png)
 
 On the current source, six ordinary profiled builds took **854 ms** at the
 median. The module check stage took **492 ms** and the Wasm backend took
@@ -1002,7 +1002,7 @@ estimate. Timing the other proposed target directly found 188 MB of large
 zero fills in capability contract instantiation on the current source. The
 calls took **16 ms** at the median summed across workers. The executable,
 Wasm hashes, source revisions, controlled runs, per-module costs and six
-queue traces are in the [diagnostic measurements](../benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.json).
+queue traces are in the [diagnostic measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-checker-diagnosis.json).
 
 ## Export signatures and module boundaries, 19 November 2026
 
@@ -1042,7 +1042,7 @@ save `git show 3f2e603:lib/motion.sq` and
 The runner derives the private annotations and checks Wasm bytes against
 both worker counts and all three source variants.
 
-[Raw trials, inputs and qualification](../benchmarks/evidence/measurements/2026-11-19-language-design.json)
+[Raw trials, inputs and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-language-design.json)
 
 ## Shared types in ownership analysis, 19 November 2026
 
@@ -1082,8 +1082,8 @@ still allocates 32,934 nodes for 13 layers of structural pairs and 1,043 for
 the named type. The later signature-sharing experiment addresses that growth.
 [Current measurements](#sharing-inferred-tuple-and-record-signatures)
 
-[Measurements and qualification](../benchmarks/evidence/measurements/2026-11-19-shared-ownership.json) ·
-[Reproducible scaling cases](../benchmarks/tools/bench_type_scaling.ts)
+[Measurements and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-shared-ownership.json) ·
+[Reproducible scaling cases](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts)
 
 ## Type inference and ownership, 19 November 2026
 
@@ -1165,10 +1165,10 @@ types. The Squid measurements above establish a concrete growth curve for this
 implementation. Deriving a complexity bound for the Squid language would
 require a separate proof. [Unification and ML Type Reconstruction](https://cs.brown.edu/research/pubs/techreports/reports/CS-90-26.html)
 
-![Compiler work for field readers and nested pair types](../benchmarks/evidence/measurements/2026-11-19-type-scaling.svg)
+![Compiler work for field readers and nested pair types](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-type-scaling.svg)
 
-[Generated workloads](../benchmarks/tools/bench_type_scaling.ts) ·
-[Timing pairs, compiler identities and qualification](../benchmarks/evidence/measurements/2026-11-19-type-scaling.json)
+[Generated workloads](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_type_scaling.ts) ·
+[Timing pairs, compiler identities and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-type-scaling.json)
 
 ## Cold Gdev builds, 19 November 2026
 
@@ -1205,8 +1205,8 @@ numeric inputs matched binary32 and binary64 references, including values on
 both sides of a rounding midpoint. All named application outcomes, the inspected
 frame and all 242 files in the 120-frame replay matched.
 
-[Trials, phase profiles and qualification](../benchmarks/evidence/measurements/2026-11-19-gdev-cold-decimals.json) ·
-[Paired timing runner](../scripts/integration/time_gdev_parse.ts)
+[Trials, phase profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-cold-decimals.json) ·
+[Paired timing runner](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/scripts/integration/time_gdev_parse.ts)
 
 ## Broad edits to shared modules, 19 November 2026
 
@@ -1234,8 +1234,8 @@ and the 35 ms history-capacity edit before setting a crossover. Tracking the
 public declarations each consumer actually uses could also eliminate work
 when an ordinary, unreferenced helper is added.
 
-[Raw trials and phase traces](../benchmarks/evidence/measurements/2026-11-19-gdev-invalidation.json) ·
-[Runnable benchmark](../benchmarks/tools/bench_gdev_invalidation.ts)
+[Raw trials and phase traces](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-invalidation.json) ·
+[Runnable benchmark](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_gdev_invalidation.ts)
 
 ## Reusing a checked call after an integer edit, 19 November 2026
 
@@ -1266,8 +1266,8 @@ The debug compiler still rebuilds three modules on a separate record-literal
 revert where the test expects one. That count reproduced on the parent debug
 binary and the candidate. Both optimized builds pass the test.
 
-[Trials, profiles and qualification](../benchmarks/evidence/measurements/2026-11-19-gdev-call-literals.json) ·
-[Runnable comparison](../benchmarks/tools/bench_import_boundary.ts)
+[Trials, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-call-literals.json) ·
+[Runnable comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_import_boundary.ts)
 
 ## Gdev import edits, 19 November 2026
 
@@ -1300,8 +1300,8 @@ took 49.2 ms. Checking individual declarations inside storage is the next target
 The compiler suite passed. The named Gdev, Ink and native outcomes, the hardware
 frame and all 242 files from the 120-frame replay matched the reference. All
 three performance entry modules and the actor host compiled.
-[Trials, profiles and qualification](../benchmarks/evidence/measurements/2026-11-19-gdev-import-boundary.json) ·
-[Rerun the four configurations](../benchmarks/tools/bench_import_boundary.ts)
+[Trials, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-19-gdev-import-boundary.json) ·
+[Rerun the four configurations](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_import_boundary.ts)
 
 ## Gdev Main, 18 November 2026
 
@@ -1323,7 +1323,7 @@ deno run -A benchmarks/language/terrain_owner.ts
 deno run -A benchmarks/language/staged_catalog.ts
 ```
 
-[Paired measurements and integration checks](../benchmarks/evidence/measurements/2026-11-18-language-hills.json)
+[Paired measurements and integration checks](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-language-hills.json)
 
 ### Reusing emitted function bodies after a scalar edit
 
@@ -1340,7 +1340,7 @@ catalogs. Each run returns a complete Wasm image.
 | Integer literal crosses a signed LEB128 width boundary | 107.9 ms | 2.1 ms | 1 |
 | Replacing a literal with an expression | 110.0 ms | 114.4 ms | Full fallback |
 
-![Time to emit Gdev Wasm after four edits](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.svg)
+![Time to emit Gdev Wasm after four edits](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.svg)
 
 The compiler records the Core literals consumed by each emitted function,
 including reads made while evaluating `#run` in another module. The prototype
@@ -1356,7 +1356,7 @@ reuse path, including three edits to unreachable code that required zero bodies.
 The six structural fallbacks also matched. Selecting bodies solely by their
 source module missed a staged caller in another module. The edit comparisons,
 raw records, exact inputs and runnable probe are in the evidence bundle.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.json) · [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.raw.json.gz) · [Reproducer](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse-probes.tar.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.json) · [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse.raw.json.gz) · [Reproducer](../benchmarks/evidence/measurements/2026-11-18-gdev-body-reuse-probes.tar.gz)
 
 Over 512 alternating lighting edits, mutating the same generator appended
 30,208 bytes of body storage, 4,096 temporary values and 7,680 words. Forking
@@ -1387,11 +1387,11 @@ The candidate won all eight edit pairs and one of eight fresh pairs.
 In two separately profiled sessions per compiler, backend time on the edit fell
 from 108.36 to 0.76 ms. Loading the project took 92.89 ms on the candidate.
 
-![Gdev session build times](../benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.png)
+![Gdev session build times](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.png)
 
 The named compiler, Gdev and Ink checks preserved their reference outcomes.
 The Main image, 120-frame replay and inspected hardware frame also matched.
-[Paired timings and qualification](../benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Paired timings and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-session-relocations.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Reusing parsed modules across edits
 
@@ -1428,7 +1428,7 @@ changed identifier spellings, inherited operator associativity, overlay removal
 and recovery after a rejection. The benchmark compared every revision with an
 independent fresh build and compared the replay, hardware frame and named
 Gdev and Ink outcomes with their references.
-[Raw pairs, profiles and qualification](../benchmarks/evidence/measurements/2026-11-18-gdev-syntax-reuse.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Raw pairs, profiles and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-syntax-reuse.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Checking the entry after its dependencies
 
@@ -1458,7 +1458,7 @@ shadowing an imported function, adding a local declaration, changing a
 dependency, and recovery from syntax and name errors. All 21 Gdev session
 transitions matched independent release builds or their diagnostics. The
 hardware frame, 120-frame replay and named Gdev and Ink outcomes also matched.
-[Paired trials and profiles](../benchmarks/evidence/measurements/2026-11-18-gdev-entry-symbols.json) · [Runnable comparison](../benchmarks/tools/bench_body_edits.ts)
+[Paired trials and profiles](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-entry-symbols.json) · [Runnable comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Rechecking a changed import
 
@@ -1499,7 +1499,7 @@ shadowing, an unbound name, edits to two files, a retargeted import and
 crossing the parallel checker’s project-size threshold. The release passed
 the full compiler gate and reproduced Gdev Main, its inspected hardware frame
 and every file of the 120-frame replay. All named Gdev and Ink outcomes matched.
-[Trials, phase profiles, memory and qualification](../benchmarks/evidence/measurements/2026-11-18-gdev-import-rename.json) · [Runnable edit comparison](../benchmarks/tools/bench_body_edits.ts)
+[Trials, phase profiles, memory and qualification](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-import-rename.json) · [Runnable edit comparison](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/benchmarks/tools/bench_body_edits.ts)
 
 ### Verified arrays in worker packets
 
@@ -1526,7 +1526,7 @@ The confirmation window started at 61.1%. The new compiler won
 Lighting edits were 13.1 ms slower per pair in the first window and
 8.1 ms faster in the second.
 
-![Worker packet replay and end-to-end Gdev timings](../benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.svg)
+![Worker packet replay and end-to-end Gdev timings](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.svg)
 
 Twelve alternating replay pairs each processed one interface and one Core
 module for all 269 Gdev modules. The timings exclude file I/O.
@@ -1555,8 +1555,8 @@ took 164 ms and the backend took 216 ms. Checking took just 3.5 ms and never
 dispatched a worker. The edit changed only the code section, and only the
 59-byte body at defined-function ordinal 98. All other 6,858 bodies matched
 byte for byte at the same ordinal. The [body reuse experiment](#reusing-emitted-function-bodies-after-a-scalar-edit) tests this observation against fresh compilation.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.json)
-· [Raw trials and record hashes](../benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.json)
+· [Raw trials and record hashes](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables.raw.json.gz)
 · [Packet capture and replay tools](../benchmarks/evidence/measurements/2026-11-18-gdev-worker-tables-probes.tar.gz)
 
 ### Two-word list packets
@@ -1573,7 +1573,7 @@ little-endian bytes. Near a packet limit it uses the field-by-field path. A comp
 | Lighting edit, confirmation | 247.8 ms | 246.1 ms | -0.5 ms | 5/10 |
 | Total child CPU, fresh confirmation | 2820.0 ms | 2795.5 ms | +8.8 ms | 10/20 |
 
-![Descriptor codec and Gdev compile times](../benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.svg)
+![Descriptor codec and Gdev compile times](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.svg)
 
 The isolated native benchmark alternated 20 pairs of fresh processes, each
 writing and reading 262,144 descriptors. Encoding took **12.52 → 4.13 ns**
@@ -1592,8 +1592,8 @@ The full gate passed 190 Wasm fixtures, 212 lowering references, both direct
 references and 1,088 guest and host tests. The Gdev and Ink named outcomes,
 all 242 replay files and the inspected Pen frame matched the qualified release.
 Core module packets and imported binding arrays account for the largest remaining codec samples. Profile their field and array costs before widening the fast path.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.json)
-· [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.json)
+· [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-packet-list.raw.json.gz)
 · [Codec patch, microbenchmark and probes](../benchmarks/evidence/measurements/2026-11-18-gdev-packet-list-probes.tar.gz)
 
 ### Function-pair unification
@@ -1610,7 +1610,7 @@ rotated four compilers through all four starting positions.
 | Reuse resolved child IDs | 732,106 | 791.8 ms | −6.5 ms | 6/16 |
 | Combine both | 601,703 | 803.4 ms | +12.8 ms | 10/16 |
 
-![Recursive resolver visits and fresh Gdev compile time](../benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.svg)
+![Recursive resolver visits and fresh Gdev compile time](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.svg)
 
 The combined path made 8,627 fewer type-node allocations during unification.
 All 252,160 child IDs eligible for reuse on Gdev agreed with eager resolution.
@@ -1643,8 +1643,8 @@ failure behavior. Allocation accounting is a second candidate for reducing
 call overhead while preserving counters and fault injection. The sampled
 shares describe CPU time across processes. End-to-end savings require a
 fresh timing comparison.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.json)
-· [Raw trials and samples](../benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.json)
+· [Raw trials and samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-function-unification.raw.json.gz)
 · [Patches, sampler and reproducers](../benchmarks/evidence/measurements/2026-11-18-gdev-function-unification-probes.tar.gz)
 
 ### Earlier direct Core type reader
@@ -1663,7 +1663,7 @@ all of them and produced byte-identical Wasm.
 | Stable leaves and rows | 782 ms | 778 ms | +0.2 ms | 9/18 |
 | Stable, starting order reversed | 784 ms | 776 ms | +13.6 ms | 10/18 |
 
-![Resolver allocations and fresh paired compile times](../benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.svg)
+![Resolver allocations and fresh paired compile times](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.svg)
 
 A native test reached the same function through two substitution cursors.
 The direct reader preserved the distinct `u32` and `bool` results and their
@@ -1695,8 +1695,8 @@ for **599,250 of 842,642** recursive resolver visits (71.1%) and **29,225 of
 the resolved input types, outputs and effects of both functions at pair entry,
 then feed those six facts to the existing worklist. Preserve the behavior
 when solving an argument writes a variable also present in the result.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.json)
-· [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.json)
+· [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core.raw.json.gz)
 · [Patches and native witnesses](../benchmarks/evidence/measurements/2026-11-18-gdev-cursor-core-probes.tar.gz)
 
 ### Earlier signature-sharing experiment
@@ -1711,7 +1711,7 @@ The signature-sharing experiment reduced resolver allocations **19%**, from
 | Second 24, starting order reversed | 3121 ms | 2895 ms | 14/24 |
 | Retained lighting edit | 281 ms | 283 ms | 5/8 |
 
-![Type nodes and fresh compile medians](../benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.svg)
+![Type nodes and fresh compile medians](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.svg)
 
 The second window ran under heavy contention. The host CPU pressure reached
 82% over ten seconds during the comparison. The median savings within pairs were 18.798 ms in the first window
@@ -1727,8 +1727,8 @@ A store-level witness exposes the constraint on this shortcut. If a parent is
 bound between two writes to a child's variable, the resolver selects the later
 `bool` replacement. Restarting the child's lookup at cursor zero selects the
 earlier `u32`. That witness motivated the cursor-aware projection experiments above.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.json)
-· [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.json)
+· [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions.raw.json.gz)
 · [Patches and cursor witness](../benchmarks/evidence/measurements/2026-11-18-gdev-finished-functions-prototypes.tar.gz)
 
 ### Direct variable views
@@ -1739,7 +1739,7 @@ was 22 ms, with 14 wins. In an earlier, busier three-way window the same
 change won 12 of 18 rounds with an 8 ms median paired gain. Filesystem pages
 were warm and compiler processes were fresh throughout.
 
-![Gdev compilation and resolver calls before and after direct type-variable lookup](../benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.svg)
+![Gdev compilation and resolver calls before and after direct type-variable lookup](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.svg)
 
 | Operation | Previous | Shipped |
 | --- | ---: | ---: |
@@ -1770,12 +1770,12 @@ had the same parameter, result and effect row IDs as a previously seen
 signature. Across all callers, a change to the effect row alone triggered
 141,195 function rebuilds. Checking ordinary calls produced 37,460 functions,
 but just 28 matched an earlier signature by its three IDs.
-[Allocation profile and probe source](../benchmarks/evidence/measurements/2026-11-18-gdev-resolver-allocations.json)
+[Allocation profile and probe source](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-resolver-allocations.json)
 
-![Type allocations grouped by caller and shape](../benchmarks/evidence/measurements/2026-11-18-gdev-resolver-allocations.svg)
+![Type allocations grouped by caller and shape](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-resolver-allocations.svg)
 
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.json)
-· [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.raw.json.gz)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.json)
+· [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution.raw.json.gz)
 · [Counter and cache source](../benchmarks/evidence/measurements/2026-11-18-gdev-type-resolution-probes.tar.gz)
 
 ### Parallel parser release
@@ -1785,7 +1785,7 @@ median on eight cores, about **56,000 lines/s**. The previous release took
 **919 ms** on the same alternating twelve pairs. Each fresh build checked
 269 modules. All 24 emitted the same 2,639,228 bytes.
 
-![Fresh Gdev and retained edit latency, and CPU spent in checker workers](../benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.svg)
+![Fresh Gdev and retained edit latency, and CPU spent in checker workers](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.svg)
 
 | Gdev workload | Previous release | Parallel parser |
 | --- | ---: | ---: |
@@ -1803,9 +1803,9 @@ large projects discover leading literal imports and parse independent files
 after the prelude. The loader reads the actual revision, adopts only exact
 source matches and replays symbols in the original order. Unrecognized import
 layouts and rejected speculative parses use the ordinary parser.
-[Measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.json)
-· [Raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.raw.json.gz)
-· [Benchmark runner](../scripts/integration/time_gdev_parse.ts)
+[Measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.json)
+· [Raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-parallel-parse.raw.json.gz)
+· [Benchmark runner](https://github.com/mewhhaha/squid-lang/blob/b9f434d8ddd3150e16eb403a974857b28553ca5a/scripts/integration/time_gdev_parse.ts)
 
 Four separately metered builds spent **1,413 ms of aggregate worker CPU**
 in type checking (68%), 264 ms lowering to Core, 165 ms freezing and encoding
@@ -1823,9 +1823,9 @@ twelve fresh processes, about **49,100 lines/s**. A lighting edit took
 **291 ms** median. On the same sources, an unused `#run` fell from **1,938 to
 1,031 ms**. Using it for the actual lighting field took **1,015 ms** and
 emitted byte-identical Wasm. All 269 modules used the worker queue.
-[Measurements, compiler identities and probe inputs](../benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.json)
+[Measurements, compiler identities and probe inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.json)
 
-![Fresh Gdev compile times with ordinary and staged lighting](../benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.svg)
+![Fresh Gdev compile times with ordinary and staged lighting](https://raw.githubusercontent.com/mewhhaha/squid-lang/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.svg)
 
 ### Earlier worker release
 
@@ -1833,7 +1833,7 @@ Squid `20fed713` took **0.889 s** median on fresh Main and **268 ms**
 on a lighting preset edit in an open session. Each of six fresh builds checked
 all 269 modules, emitted the same 2,639,228 bytes and finished in 870–910 ms. Both defaults used Gdev `45748aba`, Ink `3f2e603`
 and Pen `ad9766c` on the same shared eight-core Linux host.
-[Measurements and raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-compiler-workers.json)
+[Measurements and raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-compiler-workers.json)
 
 | Operation | Previous default | Current default |
 | --- | ---: | ---: |
@@ -1877,8 +1877,8 @@ and repeat. Comparing the changed module's exported interface before checking
 its importers could reduce that work. The source splits already reduced the
 inclusive dependent count for station from 12 to 3, robots from 31 to 20 and
 salt from 53 to 35.
-[Source split and serial edit measurements](../benchmarks/evidence/measurements/2026-11-18-gdev-incremental.json)
-· [Worker prototype and rejected experiments](../benchmarks/evidence/measurements/2026-11-18-gdev-persistent-workers.json)
+[Source split and serial edit measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-incremental.json)
+· [Worker prototype and rejected experiments](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-persistent-workers.json)
 
 ### What one million lines per second would take
 
@@ -1888,8 +1888,8 @@ allows **46 ms** to receive complete Wasm. The release trace spent 434 ms
 outside parallel checking and worker-side lowering. In a separate, slower
 timing window the same binary took 2.48 s with one worker, 1.30 s with eight
 and 1.50 s with sixteen on eight physical cores.
-[Worker scaling graph](../benchmarks/evidence/measurements/2026-11-18-gdev-multicore.svg)
-· [Source counts and raw trials](../benchmarks/evidence/measurements/2026-11-18-gdev-multicore.json)
+[Worker scaling graph](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-multicore.svg)
+· [Source counts and raw trials](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-multicore.json)
 
 1. **Early interfaces.** The estimate of 307 → 225 ms for the eight-worker
    checker assumed free headers for `world_storage`, `world/salt` and
@@ -1903,7 +1903,7 @@ and 1.50 s with sixteen on eight physical cores.
    `FrameAccess` hit `TypeLimit` even after reducing it to one imported field.
    This reproducer is a smaller target than adding result annotations to all
    2,923 functions that currently omit them.
-   [Pilot inputs and results](../benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.json)
+   [Pilot inputs and results](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-18-gdev-staging-interfaces.json)
 2. **Compile-time execution.** The direct backend folds supported pure scalar
    `#run` and `#do` expressions from current Core. Imported scalar functions
    and constants can run during compilation. A retained Boolean edit to an
@@ -1922,7 +1922,7 @@ and 1.50 s with sixteen on eight physical cores.
 Gdev Main took **2.04 s** median on the ordinary one-worker path. All 264
 modules were fresh and all runs produced the same 2,639,595 bytes. Two
 frontend workers took 5.76 s and four took 4.99 s. The
-[measurements](../benchmarks/evidence/measurements/2026-11-17-gdev-subsecond.json)
+[measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-17-gdev-subsecond.json)
 pin the compiler, sources, individual trials and output hashes.
 
 Four fresh command-line builds used the same generated asset sources on
@@ -1972,7 +1972,7 @@ margin. Overlapping the roughly 220 ms of Core lowering can increase it.
 Full type resolution accounted for 601 of 2,632 checker CPU samples across
 four fresh builds. The composite cache's 326 hits in 1.09 million probes make
 it a small A/B experiment. The architectural pilot addresses a larger share
-of the build. [Samples, worker replies and scheduling inputs](../benchmarks/evidence/measurements/2026-11-17-gdev-architecture.raw.json.gz)
+of the build. [Samples, worker replies and scheduling inputs](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-17-gdev-architecture.raw.json.gz)
 
 ## Decisions (14 November 2026)
 
@@ -2076,24 +2076,25 @@ the scoped backend rejects.
 
 ## Sequencing (owner, 14 November 2026)
 
-1. Phase 6 first (done 14 November 2026, tasks/DELETE_SCOPED.md): the direct
+1. Phase 6 first (done 14 November 2026): the direct
    backend becomes the only backend, and the scoped backend, `eval/`, the
    scoped `runtime/` and the reuse machinery built around scoped artifacts
    are deleted.
    - Tests of scoped internals go with the code.
-   - A test that only exercises a feature on the approved removal list in
-     tasks/LANGUAGE_COHERENCE.md goes with that feature.
+   - Tests of features on the approved removal list go with those features.
    - Kept features the direct backend lacks are implemented there.
    - The checker's eight shared `backend/` modules (`collection_ops`,
      `scalar_ops`, `simd_intrinsics`, `opaque_storage`, `loop_targets`,
      `function_facts`, `runtime_identity`, `wasm`) move to a neutral place
      or are cut.
-2. Then tasks/LANGUAGE_COHERENCE.md, memory model (item A) first, together
-   with phase 5's frontend work.
+2. Then the language coherence plan, starting with the memory model (item A)
+   and phase 5's frontend work.
 3. Phase 7 (Goose port) last.
 
+The [task index](README.md) links to the archived plans.
+
 Run-time cost, measured with `pen bench` and `pen packets`
-([evidence](../benchmarks/evidence/measurements/2026-11-14-direct-gdev-runtime.json)):
+([evidence](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-14-direct-gdev-runtime.json)):
 - Gdev Main's guest time per frame is 0.079 ms median on the direct backend
   against 2.45 ms on the scoped one; state snapshots take 0.46 ms against
   16 ms, and loading takes 3.2 s against 5.8 s.

@@ -5,7 +5,7 @@ geometric mean of paired ratios. Squid went from **1.114× to 1.091× Goose CPU
 time** using the geometric mean of the per-workload medians. All outputs
 matched the reference. The ten unaffected native binaries were byte-identical.
 Each implementation ran once to warm up and eight more times in rotating
-order on CPU 2. [Samples and identities](comparison.json).
+order on CPU 2. [Samples and identities](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-goose-bridge/comparison.json).
 
 | Workload | Before (ms) | After (ms) | Goose (ms) | Paired CPU reduction |
 |---|---:|---:|---:|---:|
@@ -42,7 +42,7 @@ order on CPU 2. [Samples and identities](comparison.json).
   reduced paired CPU time by 6.0% against Squid's original FNV hash across 12
   rotations. The separate cumulative controls ended after building text
   (68.81 ms Squid, 42.58 ms Goose) or splitting it (106.81 ms Squid, 73.81 ms
-  Goose). [Matched hashes and phase samples](hash-controls.json).
+  Goose). [Matched hashes and phase samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-goose-bridge/hash-controls.json).
 
 The bddicken `loops(40)` benchmark splits the modulo recurrence into even and
 odd chains with independent sums. Over 12 rotating samples of 100 ms each,

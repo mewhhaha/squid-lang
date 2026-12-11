@@ -8,7 +8,7 @@ cases lead Goose in all eight pairs of each run. Median peak RSS drops
 from 106.5 to 75.5 MiB for large graph and from 131.9 to 96.0 MiB for
 large blur compared with the previous Squid implementation.
 [Per-size timings](../../../../BENCHMARK.md#graph-and-blur-with-the-existing-storage-expressions) ·
-[CPU 5 samples](paired-cpu5.json) · [CPU 6 samples](paired-cpu6.json).
+[CPU 5 samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-graph-blur/paired-cpu5.json) · [CPU 6 samples](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-graph-blur/paired-cpu6.json).
 
 ## Work preserved
 
@@ -35,7 +35,7 @@ fingerprints the complete 8,192 by 8,192 result. The reference for these
 checks is the previous Squid implementation at `ad298355`. The standard
 benchmark output also matches all native references at every size, and
 the stock runner matched Goose across all 48 Suite 1 cases.
-[Exact outputs and fingerprints](witness.json).
+[Exact outputs and fingerprints](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-30-graph-blur/witness.json).
 
 ## Performance experiments
 

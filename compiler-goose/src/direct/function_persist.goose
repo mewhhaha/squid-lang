@@ -364,113 +364,6 @@ fn emitCommitReplyPin(
     op(g, OP_i32_add);
     gset(g, rt.transport_top);
 }
-// Collect flat byte offsets of every plain-element `Tag.array` handle inside a
-// non-recursive boxed root (e.g. EcsWorld). Returns false if any nested-owner
-// array, multi-variant sum, view/ref/link, closure, or >32 owners exist.
-recursive fn collectPersistFlatArrayOffsets(g: Generator&, ty: Ty, base_off: u32, out: u32[32]&, out_len: i64&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
-    if !holds { return true, squid_direct_types::Error.none; }
-    let rec, rerr = g.types.isRecursive(ty);
-    if rerr != squid_direct_types::Error.none { return false, rerr; }
-    if rec { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
-        array => {
-            let elem_holds, herr = g.contentsHoldMemory(n.a);
-            if herr != squid_direct_types::Error.none { return false, herr; }
-            if elem_holds || out_len >= 32 { return false, squid_direct_types::Error.none; }
-            out[out_len] = base_off;
-            out_len += 1;
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let ioff, ierr = g.types.tupleItemByteOffset(ty, index);
-                if ierr != squid_direct_types::Error.none { return false, ierr; }
-                let ok, oerr = collectPersistFlatArrayOffsets(g, item, base_off + ioff, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        record => {
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let foff, ferr = g.types.recordFieldByteOffset(ty, index);
-                if ferr != squid_direct_types::Error.none { return false, ferr; }
-                let ok, oerr = collectPersistFlatArrayOffsets(g, field, base_off + foff, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
-            if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectPersistFlatArrayOffsets(g, payload, base_off, out, out_len);
-        },
-        _ => { return false, squid_direct_types::Error.none; },
-    }
-}
-// Collect word indices of every plain-element `Tag.array` handle inside an
-// unboxed root (e.g. SoaWorld).
-recursive fn collectPersistRegArrayWords(g: Generator&, ty: Ty, base_word: u32, out: u32[32]&, out_len: i64&) -> bool, Error {
-    let holds, error = g.contentsHoldMemory(ty);
-    if error != squid_direct_types::Error.none { return false, error; }
-    if !holds { return true, squid_direct_types::Error.none; }
-    let boxed, berr = g.types.boxed(ty);
-    if berr != squid_direct_types::Error.none { return false, berr; }
-    if boxed { return false, squid_direct_types::Error.none; }
-    let n = g.types.node(ty);
-    match n.tag {
-        array => {
-            let elem_holds, herr = g.contentsHoldMemory(n.a);
-            if herr != squid_direct_types::Error.none { return false, herr; }
-            if elem_holds || out_len >= 32 { return false, squid_direct_types::Error.none; }
-            out[out_len] = base_word;
-            out_len += 1;
-            return true, squid_direct_types::Error.none;
-        },
-        tuple => {
-            var cur = base_word;
-            for index in 0..(n.b as i64) {
-                let item = g.types.words[n.a + index];
-                let ok, oerr = collectPersistRegArrayWords(g, item, cur, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                let layout, lerr = g.types.layout(item);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                cur += layout.len as u32;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        record => {
-            var cur = base_word;
-            for index in 0..(n.b as i64) {
-                let field = g.types.recordField(ty, index).ty;
-                let ok, oerr = collectPersistRegArrayWords(g, field, cur, out, out_len);
-                if oerr != squid_direct_types::Error.none { return false, oerr; }
-                if !ok { return false, squid_direct_types::Error.none; }
-                let layout, lerr = g.types.layout(field);
-                if lerr != squid_direct_types::Error.none { return false, lerr; }
-                cur += layout.len as u32;
-            }
-            return true, squid_direct_types::Error.none;
-        },
-        nominal => {
-            let cases, verr = g.types.variants(ty);
-            if verr != squid_direct_types::Error.none { return false, verr; }
-            if cases.len != 1 { return false, squid_direct_types::Error.none; }
-            let payload = g.types.variant_payloads[cases.payloads];
-            return collectPersistRegArrayWords(g, payload, base_word, out, out_len);
-        },
-        _ => { return false, squid_direct_types::Error.none; },
-    }
-}
 // Emits complete 100% iterative two-phase staging for `root` given `next_val`.
 // When `has_reply_pin` is true (proc_step array/multi-word reply), commits the
 // transport-pinned reply buffer into `rt.transport_*` during Phase 2 before `releaseEntry()`.
@@ -512,7 +405,7 @@ fn emitStageRoot(
         if !root_boxed {
             var owner_words: u32[32] = [0; 32];
             var owner_count: i64 = 0;
-            let fok, ferr = collectPersistRegArrayWords(g, root.state_ty, 0, owner_words, owner_count);
+            let fok, ferr = collectBoundedOwnerLocations(g, root.state_ty, 0, owner_words[..], owner_count, OwnerLocationMode.array_words);
             if ferr != squid_direct_types::Error.none { return ferr; }
             if fok && owner_count > 0 {
                 let fast_ok = local32(g, f);
@@ -546,7 +439,7 @@ fn emitStageRoot(
         } else {
             var owner_offs: u32[32] = [0; 32];
             var owner_count: i64 = 0;
-            let fok, ferr = collectPersistFlatArrayOffsets(g, root.state_ty, 0, owner_offs, owner_count);
+            let fok, ferr = collectBoundedOwnerLocations(g, root.state_ty, 0, owner_offs[..], owner_count, OwnerLocationMode.flat_arrays);
             if ferr != squid_direct_types::Error.none { return ferr; }
             if fok && owner_count > 0 && root.state_globals_len == 1 {
                 let logical_bytes, berr = blockBytes(g, f, root.state_ty, 0);
