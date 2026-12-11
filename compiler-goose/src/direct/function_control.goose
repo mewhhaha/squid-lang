@@ -8109,162 +8109,25 @@ fn rangeSizedLength(g: Generator&, f: Fn&, info: squid_check_core::LoopInfo) -> 
     return coreSizedLength(m, m.typeOf(receiver));
 }
 
-// Conservative check that a loop body cannot grow, shrink, or move a live
-// View's backing owner (allows reads, writes, branches, exits, and proved
-// scalar calls; rejects storage growth/shrink and opaque calls).
-recursive fn noStorageResize(g: const Generator&, m: const Module&, id: u32, left: i64&) -> bool {
-    if id == 0 { return true; }
-    if left <= 0 { return false; }
-    left -= 1;
-    let n = m.node(id);
-    match n.tag {
-        suite, block_, product, record, array => {
-            for child in m.children(id) {
-                if !noStorageResize(g, m, child, left) { return false; }
-            }
-            return true;
-        },
-        construct => { return noStorageResize(g, m, n.b, left); },
-        bind => { return noStorageResize(g, m, n.b, left); },
-        return_ => { return noStorageResize(g, m, n.a, left); },
-        break_ => {
-            for child in m.children(id) {
-                if !noStorageResize(g, m, child, left) { return false; }
-            }
-            return true;
-        },
-        if_value, if_stmt => {
-            return noStorageResize(g, m, n.a, left) &&
-                noStorageResize(g, m, n.b, left) &&
-                noStorageResize(g, m, n.c, left);
-        },
-        match_ => {
-            for inp in m.matchInputs(id) {
-                if !noStorageResize(g, m, inp, left) { return false; }
-            }
-            for arm in m.matchArms(id) {
-                if !noStorageResize(g, m, arm.guard_, left) || !noStorageResize(g, m, arm.body, left) { return false; }
-            }
-            return true;
-        },
-        loop_ => {
-            let linfo = m.loopInfo(id);
-            return noStorageResize(g, m, linfo.first, left) &&
-                noStorageResize(g, m, linfo.end, left) &&
-                noStorageResize(g, m, linfo.body, left);
-        },
-        pattern_bind => {
-            return noStorageResize(g, m, n.b, left) && noStorageResize(g, m, n.c, left);
-        },
-        update => {
-            let change = m.updateInfo(id);
-            if !noStorageResize(g, m, change.root, left) || !noStorageResize(g, m, change.value, left) { return false; }
-            for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !noStorageResize(g, m, sel.index, left) { return false; }
-            }
-            return true;
-        },
-        constant, reference, panic => { return true; },
-        project => {
-            if isPureScalarProject(g, m, id) { return noStorageResize(g, m, n.a, left); }
-            let proj = m.projection(n.b);
-            let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return noStorageResize(g, m, n.a, left); }
-            let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
-            if receiver_ty == squid_check_types::Tag.record || receiver_ty == squid_check_types::Tag.product {
-                return noStorageResize(g, m, n.a, left);
-            }
-            // Allow standard `.length` / `.view` projection checks conservatively by
-            // inspecting `n.a` only when it's a known pure length call.
-            let receiver_local = localRef(m, n.a);
-            if receiver_local != 0 {
-                let spelling = m.fieldSpelling(proj.field);
-                if spelling.present && spelling.value == "length" { return true; }
-            }
-            return false;
-        },
-        scalar, associated, logical => {
-            if n.tag == squid_check_core::Tag.associated && n.op == squid_check_core::Op.none { return false; }
-            return noStorageResize(g, m, n.a, left) && noStorageResize(g, m, n.b, left);
-        },
-        call => {
-            let call = m.call(id);
-            for arg in call.arguments {
-                if !noStorageResize(g, m, arg, left) { return false; }
-            }
-            if scratchScalarCallee(g, m, call) { return true; }
-            let target = g.resolve(m, call.target);
-            if !g.hasUnit(target.unit) { return false; }
-            let tm .= g.units[target.unit - 1];
-            let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.exported { return false; }
-            if tm.bodyParameters(body).len != call.arguments.len { return false; }
-            return noStorageResize(g, tm, body.root, left);
-        },
-        apply => {
-            // Allow `arr.at idx` (method call forwarding to array get/storage read).
-            if m.node(n.a).tag == squid_check_core::Tag.project {
-                let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
-                if sp.present && sp.value == "at" {
-                    return noStorageResize(g, m, m.node(n.a).a, left) && noStorageResize(g, m, n.b, left);
-                }
-            }
-            return false;
-        },
-        array_op => {
-            match m.arrayOperation(id) {
-                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
-                    for child in m.children(id) {
-                        if !noStorageResize(g, m, child, left) { return false; }
-                    }
-                    return true;
-                },
-                _ => { return false; },
-            }
-        },
-        storage => {
-            let op_kind, ok = squid_check_storage_ops::opFromCode(n.c);
-            if ok != squid_error::Error.none { return false; }
-            match op_kind {
-                length, read, view, index, index_value => {
-                    for child in m.children(id) {
-                        if !noStorageResize(g, m, child, left) { return false; }
-                    }
-                    return true;
-                },
-                _ => { return false; },
-            }
-        },
-        spark => {
-            let sinfo = m.sparkInfo(id);
-            if !(noStorageResize(g, m, sinfo.source, left) &&
-                noStorageResize(g, m, sinfo.end, left) &&
-                noStorageResize(g, m, sinfo.body, left)) { return false; }
-            let edims = m.sparkExtraDimCount(id);
-            for dim in 0..edims {
-                if !noStorageResize(g, m, m.sparkExtraDimStart(id, dim), left) ||
-                    !noStorageResize(g, m, m.sparkExtraDimEnd(id, dim), left) { return false; }
-            }
-            return true;
-        },
-        _ => { return false; },
-    }
+struct ResizeClosureBindings {
+    bindings: u32[8] = [0; 8],
+    closures: i64[8] = [0; 8],
+    count: i64 = 0
 }
+
 fn resolveKnownClosureArg(
     g: const Generator&,
     f: const Fn&,
     m: const Module&,
     id: u32,
     kc_depth: i64,
-    cap_bs: const u32[8]&,
-    cap_kcs: const i64[8]&,
-    cap_len: i64,
+    captures: const ResizeClosureBindings&,
 ) -> i64 {
     let b = localRef(m, id);
     if b == 0 { return -1; }
     if kc_depth > 0 {
-        for ci in 0..cap_len {
-            if cap_bs[ci] == b { return cap_kcs[ci]; }
+        for ci in 0..captures.count {
+            if captures.bindings[ci] == b { return captures.closures[ci]; }
         }
         return -1;
     }
@@ -8273,52 +8136,46 @@ fn resolveKnownClosureArg(
     return findKnownClosure(f, w(g, val, 0), w(g, val, 1));
 }
 
-// Like `noStorageResize`, but resolves statically known closures (`f.known_closures`)
-// on `apply` sites so inlined push-stream loops (`iter.zip_arrays`, `iter.range`, etc.)
-// hoist `runtime.check` and pre-loop bounds checks out of the loop.
-recursive fn noStorageResizeKnown(
+// Prove that evaluation cannot resize a view's backing owner. The enclosing
+// emitter lets the same walk also resolve known function values.
+recursive fn resizeFree(
     g: const Generator&,
-    f: const Fn&,
+    enclosing: const Fn?,
     m: const Module&,
     id: u32,
     left: i64&,
     kc_depth: i64,
-    cap_bs: const u32[8]&,
-    cap_kcs: const i64[8]&,
-    cap_len: i64,
+    captures: const ResizeClosureBindings&,
 ) -> bool {
     if id == 0 { return true; }
     if left <= 0 { return false; }
     left -= 1;
     let n = m.node(id);
+    let f .= enclosing;
+    fn child(node: u32) -> bool {
+        return resizeFree(g, enclosing, m, node, left, kc_depth, captures);
+    }
     match n.tag {
-        suite, block_, product, record, array => {
-            for child in m.children(id) {
-                if !noStorageResizeKnown(g, f, m, child, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+        suite, block_, product, record, array, break_ => {
+            for item in m.children(id) {
+                if !child(item) { return false; }
             }
             return true;
         },
-        construct => { return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len); },
-        bind => { return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len); },
-        return_ => { return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len); },
-        break_ => {
-            for child in m.children(id) {
-                if !noStorageResizeKnown(g, f, m, child, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
-            }
-            return true;
-        },
+        construct, bind => { return child(n.b); },
+        return_ => { return child(n.a); },
         if_value, if_stmt => {
-            return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.c, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return child(n.a) &&
+                child(n.b) &&
+                child(n.c);
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !noStorageResizeKnown(g, f, m, inp, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                if !child(inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !noStorageResizeKnown(g, f, m, arm.guard_, left, kc_depth, cap_bs, cap_kcs, cap_len) ||
-                    !noStorageResizeKnown(g, f, m, arm.body, left, kc_depth, cap_bs, cap_kcs, cap_len) {
+                if !child(arm.guard_) ||
+                    !child(arm.body) {
                     return false;
                 }
             }
@@ -8326,37 +8183,38 @@ recursive fn noStorageResizeKnown(
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            return noStorageResizeKnown(g, f, m, linfo.first, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, linfo.end, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, linfo.body, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return child(linfo.first) &&
+                child(linfo.end) &&
+                child(linfo.body);
         },
         comptime_for => {
+            if !f { return false; }
             if m.extra[n.c + 2] == 4 {
-                if !noStorageResizeKnown(g, f, m, m.extra[n.c + 3], left, kc_depth, cap_bs, cap_kcs, cap_len) ||
-                    !noStorageResizeKnown(g, f, m, m.extra[n.c + 4], left, kc_depth, cap_bs, cap_kcs, cap_len) {
+                if !child(m.extra[n.c + 3]) ||
+                    !child(m.extra[n.c + 4]) {
                     return false;
                 }
             }
-            return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return child(n.b);
         },
         comptime_if => {
-            return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.c, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return f && child(n.a) &&
+                child(n.b) &&
+                child(n.c);
         },
         pattern_bind => {
-            return noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.c, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return child(n.b) &&
+                child(n.c);
         },
         update => {
             let change = m.updateInfo(id);
-            if !noStorageResizeKnown(g, f, m, change.root, left, kc_depth, cap_bs, cap_kcs, cap_len) ||
-                !noStorageResizeKnown(g, f, m, change.value, left, kc_depth, cap_bs, cap_kcs, cap_len) {
+            if !child(change.root) ||
+                !child(change.value) {
                 return false;
             }
             for sel in m.updateSelectors(id) {
                 if sel.kind == squid_check_core::UpdateKind.index &&
-                    !noStorageResizeKnown(g, f, m, sel.index, left, kc_depth, cap_bs, cap_kcs, cap_len) {
+                    !child(sel.index) {
                     return false;
                 }
             }
@@ -8364,16 +8222,16 @@ recursive fn noStorageResizeKnown(
         },
         constant, reference, panic => { return true; },
         project => {
-            if isPureScalarProject(g, m, id) { return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len); }
+            if isPureScalarProject(g, m, id) { return child(n.a); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len); }
+            if variants.len != 0 { return child(n.a); }
             let receiver_node = m.types.node(m.typeOf(n.a));
             let receiver_ty = receiver_node.tag;
             if receiver_ty == squid_check_types::Tag.record || receiver_ty == squid_check_types::Tag.product {
-                return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len);
+                return child(n.a);
             }
-            if (squid_check_types::isNumeric(receiver_ty) || receiver_ty == squid_check_types::Tag.boolean) && kc_depth < 8 {
+            if f && (squid_check_types::isNumeric(receiver_ty) || receiver_ty == squid_check_types::Tag.boolean) && kc_depth < 8 {
                 let ident = squid_check_types::receiverIdentity(receiver_node);
                 if ident.present {
                     let target, has_target = g.dispatchTarget(m, ident.value, proj.field, squid_check_types::Operator.none);
@@ -8381,10 +8239,9 @@ recursive fn noStorageResizeKnown(
                         let tm .= g.units[target.unit - 1];
                         let body .= tm.body(target.binding);
                         if body && body.is_function && !body.exported && tm.bodyParameters(body).len == 1 {
-                            if !noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
-                            let empty_bs: u32[8] = [0; 8];
-                            let empty_kcs: i64[8] = [0; 8];
-                            return noStorageResizeKnown(g, f, tm, body.root, left, kc_depth + 1, empty_bs, empty_kcs, 0);
+                            if !child(n.a) { return false; }
+                            let empty = ResizeClosureBindings {};
+                            return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, empty);
                         }
                     }
                 }
@@ -8398,13 +8255,13 @@ recursive fn noStorageResizeKnown(
         },
         scalar, associated, logical => {
             if n.tag == squid_check_core::Tag.associated && n.op == squid_check_core::Op.none { return false; }
-            return noStorageResizeKnown(g, f, m, n.a, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            return child(n.a) &&
+                child(n.b);
         },
         call => {
             let call = m.call(id);
             for arg in call.arguments {
-                if !noStorageResizeKnown(g, f, m, arg, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                if !child(arg) { return false; }
             }
             if scratchScalarCallee(g, m, call) { return true; }
             let target = g.resolve(m, call.target);
@@ -8414,39 +8271,38 @@ recursive fn noStorageResizeKnown(
             if !body || !body.is_function || body.exported { return false; }
             let params = tm.bodyParameters(body);
             if params.len != call.arguments.len { return false; }
+            if !f { return resizeFree(g, null, tm, body.root, left, kc_depth, captures); }
             if kc_depth >= 8 { return false; }
-            var next_bs: u32[8] = [0; 8];
-            var next_kcs: i64[8] = [0; 8];
-            var next_len: i64 = 0;
+            var next = ResizeClosureBindings {};
             for arg, ai in call.arguments {
-                let ak = resolveKnownClosureArg(g, f, m, arg, kc_depth, cap_bs, cap_kcs, cap_len);
-                if ak >= 0 && next_len < 8 {
-                    next_bs[next_len] = params[ai].binding;
-                    next_kcs[next_len] = ak;
-                    next_len += 1;
+                let ak = resolveKnownClosureArg(g, f, m, arg, kc_depth, captures);
+                if ak >= 0 && next.count < 8 {
+                    next.bindings[next.count] = params[ai].binding;
+                    next.closures[next.count] = ak;
+                    next.count += 1;
                 }
             }
-            return noStorageResizeKnown(g, f, tm, body.root, left, kc_depth + 1, next_bs, next_kcs, next_len);
+            return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, next);
         },
         apply => {
             var is_st = false;
             var recv: u32 = 0;
             var a1: u32 = 0;
             var a2: u32 = 0;
-            if matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) {
-                let ok1 = noStorageResizeKnown(g, f, m, recv, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                    noStorageResizeKnown(g, f, m, a1, left, kc_depth, cap_bs, cap_kcs, cap_len);
+            if f && matchDirectArrayMethodApply(m, id, is_st, recv, a1, a2) {
+                let ok1 = child(recv) &&
+                    child(a1);
                 if !is_st { return ok1; }
-                return ok1 && noStorageResizeKnown(g, f, m, a2, left, kc_depth, cap_bs, cap_kcs, cap_len);
+                return ok1 && child(a2);
             }
             if m.node(n.a).tag == squid_check_core::Tag.project {
                 let sp = m.fieldSpelling(m.projection(m.node(n.a).b).field);
                 if sp.present && sp.value == "at" {
-                    return noStorageResizeKnown(g, f, m, m.node(n.a).a, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                        noStorageResizeKnown(g, f, m, n.b, left, kc_depth, cap_bs, cap_kcs, cap_len);
+                    return child(m.node(n.a).a) &&
+                        child(n.b);
                 }
             }
-            if kc_depth >= 8 || f.evidence_context != 0 { return false; }
+            if !f || kc_depth >= 8 || f.evidence_context != 0 { return false; }
             var head = n.a;
             var arg_nodes: u32[8] = [0; 8];
             var arg_len: i64 = 1;
@@ -8458,9 +8314,9 @@ recursive fn noStorageResizeKnown(
             }
             if m.node(head).tag == squid_check_core::Tag.apply { return false; }
             for ai in 0..arg_len {
-                if !noStorageResizeKnown(g, f, m, arg_nodes[ai], left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                if !child(arg_nodes[ai]) { return false; }
             }
-            let kc_idx = resolveKnownClosureArg(g, f, m, head, kc_depth, cap_bs, cap_kcs, cap_len);
+            let kc_idx = resolveKnownClosureArg(g, f, m, head, kc_depth, captures);
             if kc_idx < 0 {
                 if m.node(head).tag == squid_check_core::Tag.reference {
                     let target = followAliasTarget(g, g.resolve(m, m.reference(head)));
@@ -8475,9 +8331,8 @@ recursive fn noStorageResizeKnown(
                         if body && body.is_function && !body.exported {
                             let params = tm.bodyParameters(body);
                             if params.len == arg_len {
-                                let empty_bs: u32[8] = [0; 8];
-                                let empty_kcs: i64[8] = [0; 8];
-                                return noStorageResizeKnown(g, f, tm, body.root, left, kc_depth + 1, empty_bs, empty_kcs, 0);
+                                let empty = ResizeClosureBindings {};
+                                return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, empty);
                             }
                         }
                     }
@@ -8509,29 +8364,27 @@ recursive fn noStorageResizeKnown(
                 let total_args = (kc.cap_count as i64) + arg_len;
                 if total_args > params.len { return false; }
                 if total_args < params.len { return true; }
-                var next_bs: u32[8] = [0; 8];
-                var next_kcs: i64[8] = [0; 8];
-                var next_len: i64 = 0;
+                var next = ResizeClosureBindings {};
                 for ci in 0..(kc.cap_count as i64) {
                     let cv = kc.caps[ci];
                     if cv.len == 2 && tagOf(g, cv.ty) == squid_direct_types::Tag.function {
                         let ck = findKnownClosure(f, w(g, cv, 0), w(g, cv, 1));
-                        if ck >= 0 && next_len < 8 {
-                            next_bs[next_len] = params[ci].binding;
-                            next_kcs[next_len] = ck;
-                            next_len += 1;
+                        if ck >= 0 && next.count < 8 {
+                            next.bindings[next.count] = params[ci].binding;
+                            next.closures[next.count] = ck;
+                            next.count += 1;
                         }
                     }
                 }
                 for si in 0..arg_len {
-                    let ak = resolveKnownClosureArg(g, f, m, arg_nodes[arg_len - 1 - si], kc_depth, cap_bs, cap_kcs, cap_len);
-                    if ak >= 0 && next_len < 8 {
-                        next_bs[next_len] = params[(kc.cap_count as i64) + si].binding;
-                        next_kcs[next_len] = ak;
-                        next_len += 1;
+                    let ak = resolveKnownClosureArg(g, f, m, arg_nodes[arg_len - 1 - si], kc_depth, captures);
+                    if ak >= 0 && next.count < 8 {
+                        next.bindings[next.count] = params[(kc.cap_count as i64) + si].binding;
+                        next.closures[next.count] = ak;
+                        next.count += 1;
                     }
                 }
-                return noStorageResizeKnown(g, f, tm, body.root, left, kc_depth + 1, next_bs, next_kcs, next_len);
+                return resizeFree(g, enclosing, tm, body.root, left, kc_depth + 1, next);
             }
             if kc.kind == 2 {
                 if !g.hasUnit(kc.unit) { return false; }
@@ -8557,37 +8410,35 @@ recursive fn noStorageResizeKnown(
                 if peeled != arg_len || final_body == 0 { return false; }
                 let unwrapped = forwardingRoot(lm, final_body);
                 if lm.node(unwrapped).tag == squid_check_core::Tag.closure { return true; }
-                var next_bs: u32[8] = [0; 8];
-                var next_kcs: i64[8] = [0; 8];
-                var next_len: i64 = 0;
+                var next = ResizeClosureBindings {};
                 for ci in 0..(kc.cap_count as i64) {
                     let cv = kc.caps[ci];
                     if cv.len == 2 && tagOf(g, cv.ty) == squid_direct_types::Tag.function {
                         let ck = findKnownClosure(f, w(g, cv, 0), w(g, cv, 1));
-                        if ck >= 0 && next_len < 8 {
-                            next_bs[next_len] = kc.cap_bindings[ci];
-                            next_kcs[next_len] = ck;
-                            next_len += 1;
+                        if ck >= 0 && next.count < 8 {
+                            next.bindings[next.count] = kc.cap_bindings[ci];
+                            next.closures[next.count] = ck;
+                            next.count += 1;
                         }
                     }
                 }
                 for si in 0..peeled {
-                    let ak = resolveKnownClosureArg(g, f, m, arg_nodes[arg_len - 1 - si], kc_depth, cap_bs, cap_kcs, cap_len);
-                    if ak >= 0 && next_len < 8 {
-                        next_bs[next_len] = param_bs[si];
-                        next_kcs[next_len] = ak;
-                        next_len += 1;
+                    let ak = resolveKnownClosureArg(g, f, m, arg_nodes[arg_len - 1 - si], kc_depth, captures);
+                    if ak >= 0 && next.count < 8 {
+                        next.bindings[next.count] = param_bs[si];
+                        next.closures[next.count] = ak;
+                        next.count += 1;
                     }
                 }
-                return noStorageResizeKnown(g, f, lm, final_body, left, kc_depth + 1, next_bs, next_kcs, next_len);
+                return resizeFree(g, enclosing, lm, final_body, left, kc_depth + 1, next);
             }
             return false;
         },
         array_op => {
             match m.arrayOperation(id) {
                 length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
-                    for child in m.children(id) {
-                        if !noStorageResizeKnown(g, f, m, child, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                    for item in m.children(id) {
+                        if !child(item) { return false; }
                     }
                     return true;
                 },
@@ -8599,8 +8450,8 @@ recursive fn noStorageResizeKnown(
             if ok != squid_error::Error.none { return false; }
             match op_kind {
                 length, read, view, index, index_value => {
-                    for child in m.children(id) {
-                        if !noStorageResizeKnown(g, f, m, child, left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                    for item in m.children(id) {
+                        if !child(item) { return false; }
                     }
                     return true;
                 },
@@ -8609,13 +8460,13 @@ recursive fn noStorageResizeKnown(
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            if !(noStorageResizeKnown(g, f, m, sinfo.source, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, sinfo.end, left, kc_depth, cap_bs, cap_kcs, cap_len) &&
-                noStorageResizeKnown(g, f, m, sinfo.body, left, kc_depth, cap_bs, cap_kcs, cap_len)) { return false; }
+            if !(child(sinfo.source) &&
+                child(sinfo.end) &&
+                child(sinfo.body)) { return false; }
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                if !noStorageResizeKnown(g, f, m, m.sparkExtraDimStart(id, dim), left, kc_depth, cap_bs, cap_kcs, cap_len) ||
-                    !noStorageResizeKnown(g, f, m, m.sparkExtraDimEnd(id, dim), left, kc_depth, cap_bs, cap_kcs, cap_len) { return false; }
+                if !child(m.sparkExtraDimStart(id, dim)) ||
+                    !child(m.sparkExtraDimEnd(id, dim)) { return false; }
             }
             return true;
         },
@@ -8623,10 +8474,14 @@ recursive fn noStorageResizeKnown(
     }
 }
 
+fn noStorageResize(g: const Generator&, m: const Module&, id: u32, left: i64&) -> bool {
+    let empty = ResizeClosureBindings {};
+    return resizeFree(g, null, m, id, left, 0, empty);
+}
+
 fn noStorageResizeInFn(g: const Generator&, f: const Fn&, m: const Module&, id: u32, left: i64&) -> bool {
-    let empty_bs: u32[8] = [0; 8];
-    let empty_kcs: i64[8] = [0; 8];
-    return noStorageResizeKnown(g, f, m, id, left, 0, empty_bs, empty_kcs, 0);
+    let empty = ResizeClosureBindings {};
+    return resizeFree(g, f, m, id, left, 0, empty);
 }
 
 fn inResizedSet(set: const u32[16]&, len: i64, b: u32) -> bool {
@@ -9616,9 +9471,36 @@ recursive fn exprPreservesHandleWithKnown(
     return false;
 }
 
-recursive fn carryStaysInPlaceWithKnown(
+fn carryStaysInPlaceWithKnown(
     g: const Generator&,
     f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    iter_binding: u32,
+    backedge_binding: u32,
+    budget: i64&,
+    call_depth: i64 = 0,
+) -> bool {
+    return carryStaysInPlaceImpl(g, f, m, loop_id, carry_at, iter_binding, backedge_binding, budget, call_depth);
+}
+
+fn carryStaysInPlace(
+    g: const Generator&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    iter_binding: u32,
+    backedge_binding: u32,
+    budget: i64&,
+    call_depth: i64 = 0,
+) -> bool {
+    return carryStaysInPlaceImpl(g, null, m, loop_id, carry_at, iter_binding, backedge_binding, budget, call_depth);
+}
+
+recursive fn carryStaysInPlaceImpl(
+    g: const Generator&,
+    enclosing: const Fn?,
     m: const Module&,
     loop_id: u32,
     carry_at: i64,
@@ -9637,13 +9519,13 @@ recursive fn carryStaysInPlaceWithKnown(
     loops[0] = loop_id;
     carries[0] = carry_at;
     oks[0] = true;
-    if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
+    if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
     return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
 }
 
-recursive fn scanCarryInPlaceWithKnownMulti(
+recursive fn scanCarryInPlaceMulti(
     g: const Generator&,
-    f: const Fn&,
+    enclosing: const Fn?,
     m: const Module&,
     loops: u32[8]&,
     carries: i64[8]&,
@@ -9660,52 +9542,58 @@ recursive fn scanCarryInPlaceWithKnownMulti(
     if budget <= 0 { return false; }
     budget -= 1;
     let n = m.node(id);
+    let f .= enclosing;
+    fn walk(child: u32) -> bool {
+        return scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth);
+    }
+    fn preservesHandle(node: u32) -> bool {
+        let local_fn .= enclosing;
+        if local_fn { return exprPreservesHandleWithKnown(g, local_fn, m, node, same, same_len, 0, true, call_depth); }
+        return exprPreservesHandle(g, m, node, same, same_len, 0, true, call_depth);
+    }
+    fn mergeBranches() {
+        for merge in m.branchMerges(id) {
+            let then_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
+            let else_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
+            if (merge.then_binding != 0 || merge.else_binding != 0) && then_ok && else_ok {
+                addBindingSet(same, same_len, merge.result);
+            }
+        }
+    }
     match n.tag {
         suite, block_ => {
             for child in m.children(id) {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
+                if !walk(child) { return false; }
             }
             return true;
         },
         bind => {
-            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
-            if exprPreservesHandleWithKnown(g, f, m, n.b, same, same_len, 0, true, call_depth) { addBindingSet(same, same_len, n.a); }
+            if !walk(n.b) { return false; }
+            if preservesHandle(n.b) { addBindingSet(same, same_len, n.a); }
             return true;
         },
         if_stmt, if_value => {
-            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth) { return false; }
-            for merge in m.branchMerges(id) {
-                let then_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
-                let else_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
-                if (merge.then_binding != 0 || merge.else_binding != 0) && then_ok && else_ok {
-                    addBindingSet(same, same_len, merge.result);
-                }
-            }
+            if !walk(n.a) ||
+                !walk(n.b) ||
+                !walk(n.c) { return false; }
+            mergeBranches();
             return true;
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, inp, same, same_len, budget, call_depth) { return false; }
+                if !walk(inp) { return false; }
             }
             for arm in m.matchArms(id) {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arm.guard_, same, same_len, budget, call_depth) ||
-                    !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arm.body, same, same_len, budget, call_depth) { return false; }
+                if !walk(arm.guard_) ||
+                    !walk(arm.body) { return false; }
             }
-            for merge in m.branchMerges(id) {
-                let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
-                let e_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
-                if (merge.then_binding != 0 || merge.else_binding != 0) && t_ok && e_ok {
-                    addBindingSet(same, same_len, merge.result);
-                }
-            }
+            mergeBranches();
             return true;
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
-            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.first, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.end, same, same_len, budget, call_depth) { return false; }
+            if !walk(ninfo.first) ||
+                !walk(ninfo.end) { return false; }
             let ncarries = m.loopCarries(id);
             var matched_idx: i64 = -1;
             var match_count: i64 = 0;
@@ -9716,7 +9604,7 @@ recursive fn scanCarryInPlaceWithKnownMulti(
                 }
             }
             if match_count == 0 {
-                return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
+                return walk(ninfo.body);
             }
             if match_count == 1 && n_loops < 8 {
                 let nc = ncarries[matched_idx];
@@ -9726,7 +9614,7 @@ recursive fn scanCarryInPlaceWithKnownMulti(
                 carries[n_loops] = matched_idx;
                 oks[n_loops] = true;
                 outer_broken[n_loops] = false;
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
                 let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
                 if inner_ok {
                     addBindingSet(same, same_len, nc.outgoing);
@@ -9738,23 +9626,23 @@ recursive fn scanCarryInPlaceWithKnownMulti(
             }
             for nc, nc_at in ncarries {
                 if inBindingSet(same, same_len, nc.incoming) {
-                    if carryStaysInPlaceWithKnown(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
+                    if carryStaysInPlaceImpl(g, enclosing, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
                         addBindingSet(same, same_len, nc.iteration);
                         addBindingSet(same, same_len, nc.outgoing);
                     }
                 }
             }
-            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
+            return walk(ninfo.body);
         },
         break_ => {
             let vals = m.breakValues(id);
             for child in vals {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
+                if !walk(child) { return false; }
             }
             for li in 0..n_loops {
                 if n.a == loops[li] {
                     for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
-                    if carries[li] >= vals.len || !exprPreservesHandleWithKnown(g, f, m, vals[carries[li]], same, same_len, 0, true, call_depth) {
+                    if carries[li] >= vals.len || !preservesHandle(vals[carries[li]]) {
                         oks[li] = false;
                         if li == 0 { return false; }
                     }
@@ -9764,222 +9652,43 @@ recursive fn scanCarryInPlaceWithKnownMulti(
             return true;
         },
         pattern_bind => {
-            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
+            if !walk(n.b) { return false; }
             propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
-            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth);
+            return walk(n.c);
         },
         update => {
             let info = m.updateInfo(id);
-            if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, info.root, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, info.value, same, same_len, budget, call_depth) { return false; }
+            if !walk(info.root) ||
+                !walk(info.value) { return false; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, sel.index, same, same_len, budget, call_depth) { return false; }
+                if sel.kind == squid_check_core::UpdateKind.index && !walk(sel.index) { return false; }
             }
             return true;
         },
         call => {
             for arg in m.call(id).arguments {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, arg, same, same_len, budget, call_depth) { return false; }
+                if !walk(arg) { return false; }
             }
             return true;
         },
         array_op, storage, product, record, array => {
             for child in m.children(id) {
-                if !scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
+                if !walk(child) { return false; }
             }
             return true;
         },
-        construct => { return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth); },
-        return_, project, result_associated, fork_ => { return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth); },
+        construct => { return walk(n.b); },
+        return_, project, result_associated, fork_ => { return walk(n.a); },
         scalar, logical, associated, apply => {
-            return scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) &&
-                scanCarryInPlaceWithKnownMulti(g, f, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth);
+            return walk(n.a) &&
+                walk(n.b);
         },
-        constant, reference, closure, panic, comptime_for, comptime_if => { return true; },
+        constant, reference, closure, panic => { return true; },
+        comptime_for, comptime_if => { return f != null; },
         _ => { return false; },
     }
 }
 
-recursive fn carryStaysInPlace(
-    g: const Generator&,
-    m: const Module&,
-    loop_id: u32,
-    carry_at: i64,
-    iter_binding: u32,
-    backedge_binding: u32,
-    budget: i64&,
-    call_depth: i64 = 0,
-) -> bool {
-    var same: u32[64] = [0; 64];
-    var same_len: i64 = 0;
-    addBindingSet(same, same_len, iter_binding);
-    var loops: u32[8] = [0; 8];
-    var carries: i64[8] = [0; 8];
-    var oks: bool[8] = [false; 8];
-    var outer_broken: bool[8] = [false; 8];
-    loops[0] = loop_id;
-    carries[0] = carry_at;
-    oks[0] = true;
-    if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
-    return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
-}
-recursive fn scanCarryInPlaceMulti(
-    g: const Generator&,
-    m: const Module&,
-    loops: u32[8]&,
-    carries: i64[8]&,
-    oks: bool[8]&,
-    outer_broken: bool[8]&,
-    n_loops: i64,
-    id: u32,
-    same: u32[64]&,
-    same_len: i64&,
-    budget: i64&,
-    call_depth: i64 = 0,
-) -> bool {
-    if id == 0 { return true; }
-    if budget <= 0 { return false; }
-    budget -= 1;
-    let n = m.node(id);
-    match n.tag {
-        suite, block_ => {
-            for child in m.children(id) {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
-            }
-            return true;
-        },
-        bind => {
-            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
-            if exprPreservesHandle(g, m, n.b, same, same_len, 0, true, call_depth) { addBindingSet(same, same_len, n.a); }
-            return true;
-        },
-        if_stmt, if_value => {
-            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth) { return false; }
-            for merge in m.branchMerges(id) {
-                let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
-                let e_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
-                if (merge.then_binding != 0 || merge.else_binding != 0) && t_ok && e_ok {
-                    addBindingSet(same, same_len, merge.result);
-                }
-            }
-            return true;
-        },
-        match_ => {
-            for inp in m.matchInputs(id) {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, inp, same, same_len, budget, call_depth) { return false; }
-            }
-            for arm in m.matchArms(id) {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arm.guard_, same, same_len, budget, call_depth) ||
-                    !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arm.body, same, same_len, budget, call_depth) { return false; }
-            }
-            for merge in m.branchMerges(id) {
-                let t_ok = merge.then_binding == 0 || inBindingSet(same, same_len, merge.then_binding);
-                let e_ok = merge.else_binding == 0 || inBindingSet(same, same_len, merge.else_binding);
-                if (merge.then_binding != 0 || merge.else_binding != 0) && t_ok && e_ok {
-                    addBindingSet(same, same_len, merge.result);
-                }
-            }
-            return true;
-        },
-        loop_ => {
-            let ninfo = m.loopInfo(id);
-            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.first, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.end, same, same_len, budget, call_depth) { return false; }
-            let ncarries = m.loopCarries(id);
-            var matched_idx: i64 = -1;
-            var match_count: i64 = 0;
-            for nc, nc_at in ncarries {
-                if inBindingSet(same, same_len, nc.incoming) {
-                    matched_idx = nc_at;
-                    match_count += 1;
-                }
-            }
-            if match_count == 0 {
-                return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
-            }
-            if match_count == 1 && n_loops < 8 {
-                let nc = ncarries[matched_idx];
-                let same_mark = same_len;
-                addBindingSet(same, same_len, nc.iteration);
-                loops[n_loops] = id;
-                carries[n_loops] = matched_idx;
-                oks[n_loops] = true;
-                outer_broken[n_loops] = false;
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
-                let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
-                if inner_ok {
-                    addBindingSet(same, same_len, nc.outgoing);
-                } else {
-                    if outer_broken[n_loops] { return false; }
-                    same_len = same_mark;
-                }
-                return true;
-            }
-            for nc, nc_at in ncarries {
-                if inBindingSet(same, same_len, nc.incoming) {
-                    if carryStaysInPlace(g, m, id, nc_at, nc.iteration, nc.backedge, budget, call_depth) {
-                        addBindingSet(same, same_len, nc.iteration);
-                        addBindingSet(same, same_len, nc.outgoing);
-                    }
-                }
-            }
-            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, ninfo.body, same, same_len, budget, call_depth);
-        },
-        break_ => {
-            let vals = m.breakValues(id);
-            for child in vals {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
-            }
-            for li in 0..n_loops {
-                if n.a == loops[li] {
-                    for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
-                    if carries[li] >= vals.len || !exprPreservesHandle(g, m, vals[carries[li]], same, same_len, 0, true, call_depth) {
-                        oks[li] = false;
-                        if li == 0 { return false; }
-                    }
-                    break;
-                }
-            }
-            return true;
-        },
-        pattern_bind => {
-            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth) { return false; }
-            propagatePatternTuplePreserve(g, m, n.a, n.b, same, same_len, call_depth);
-            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.c, same, same_len, budget, call_depth);
-        },
-        update => {
-            let info = m.updateInfo(id);
-            if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, info.root, same, same_len, budget, call_depth) ||
-                !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, info.value, same, same_len, budget, call_depth) { return false; }
-            for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index && !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, sel.index, same, same_len, budget, call_depth) { return false; }
-            }
-            return true;
-        },
-        call => {
-            for arg in m.call(id).arguments {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, arg, same, same_len, budget, call_depth) { return false; }
-            }
-            return true;
-        },
-        product, record, array, array_op, storage => {
-            for child in m.children(id) {
-                if !scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth) { return false; }
-            }
-            return true;
-        },
-        construct => { return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth); },
-        return_, project, result_associated, fork_ => { return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth); },
-        scalar, associated, logical, apply => {
-            return scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.a, same, same_len, budget, call_depth) &&
-                scanCarryInPlaceMulti(g, m, loops, carries, oks, outer_broken, n_loops, n.b, same, same_len, budget, call_depth);
-        },
-        constant, reference, panic, closure => { return true; },
-        _ => { return false; },
-    }
-}
 fn unwrapSingleBody(m: const Module&, id: u32) -> u32 {
     var cur = id;
     for step in 0..8 {
