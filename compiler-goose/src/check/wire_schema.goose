@@ -1,6 +1,10 @@
 // Canonical FlatNumeric wire layouts, PersistentSafe validation, and FNV-1a 64-bit
 // schema / implementation / binding hashes (tasks/CONCURRENCY_VNEXT.md §2.4 & §4.2.2).
 namespace squid_check_wire_schema;
+namespace core = squid_check_core;
+namespace storage = squid_check_storage_types;
+namespace types = squid_check_types;
+namespace iface = squid_reuse_principal_interface;
 
 import std;
 import dictionary;
@@ -12,11 +16,11 @@ import check.diagnostic_code;
 import reuse.principal_interface;
 import support.option;
 
-type Module = squid_check_core::Module;
-type TId = squid_check_types::Id;
-type TTag = squid_check_types::Tag;
-type Identity = squid_check_types::NominalIdentity;
-type BindingRef = squid_check_core::BindingRef;
+type Module = core::Module;
+type TId = types::Id;
+type TTag = types::Tag;
+type Identity = types::NominalIdentity;
+type BindingRef = core::BindingRef;
 type Code = squid_check_diagnostic_code::Code;
 type Chars = const u8[:];
 
@@ -72,7 +76,7 @@ struct ProcessInfo {
 struct Issue {
     failed: bool = false,
     unit: u32 = 0,
-    span: squid_check_core::Span = squid_check_core::Span { start: 0, end: 0 },
+    span: core::Span = core::Span { start: 0, end: 0 },
     code: Code = squid_check_diagnostic_code::Code.kernel_type,
     message: Chars = "",
 }
@@ -575,7 +579,7 @@ recursive fn encodeTypeId(
         product => {
             cache.out_buf.push(0x10);
             pushUleb(cache.out_buf, node.b as u64);
-            let items = m.types.list(squid_check_types::List { start: node.a, len: node.b });
+            let items = m.types.list(types::List { start: node.a, len: node.b });
             for child in items {
                 if !encodeTypeId(units, cache, unit, child, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1) { return false; }
             }
@@ -608,7 +612,7 @@ recursive fn encodeTypeId(
             var own_flag: u8 = 0;
             var param_ty = node.a;
             let pnode = m.types.node(param_ty);
-            if pnode.tag == squid_check_types::Tag.usage && pnode.b == squid_check_types::usageCode(squid_parse_ast::usagekind_own) {
+            if pnode.tag == types::Tag.usage && pnode.b == types::usageCode(squid_parse_ast::usagekind_own) {
                 own_flag = 1;
                 param_ty = pnode.a;
             }
@@ -629,45 +633,45 @@ recursive fn encodeTypeId(
             return encodeTypeId(units, cache, unit, node.c, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
         },
         nominal => {
-            let sinfo = squid_check_storage_types::info(m.types, tid);
+            let sinfo = storage::info(m.types, tid);
             if sinfo.present {
                 let kind = sinfo.value.kind;
                 let elem = sinfo.value.element;
-                if squid_check_storage_types::isSized(kind) {
-                    let len_opt = squid_check_storage_types::lengthOf(m.types, tid);
+                if storage::isSized(kind) {
+                    let len_opt = storage::lengthOf(m.types, tid);
                     if !len_opt.present { return false; }
                     let lnode = m.types.node(len_opt.value);
-                    if lnode.tag != squid_check_types::Tag.nominal || !squid_check_storage_types::isLengthLiteral(lnode.a, lnode.b) { return false; }
-                    let k = squid_check_storage_types::lengthLiteralValue(lnode.b);
-                    if kind == squid_check_storage_types::sized_array { cache.out_buf.push(0x12); }
+                    if lnode.tag != types::Tag.nominal || !storage::isLengthLiteral(lnode.a, lnode.b) { return false; }
+                    let k = storage::lengthLiteralValue(lnode.b);
+                    if kind == storage::sized_array { cache.out_buf.push(0x12); }
                     else { return false; }
                     pushUleb(cache.out_buf, k as u64);
                     return encodeTypeId(units, cache, unit, elem, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
                 }
-                if squid_check_storage_types::isMinArray(kind) {
+                if storage::isMinArray(kind) {
                     cache.out_buf.push(0x11);
                     return encodeTypeId(units, cache, unit, elem, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
                 }
-                if kind == squid_check_storage_types::view { cache.out_buf.push(0x23); }
-                else if kind == squid_check_storage_types::shared { cache.out_buf.push(0x24); }
-                else if kind == squid_check_storage_types::ref { cache.out_buf.push(0x2a); }
-                else if kind == squid_check_storage_types::link { cache.out_buf.push(0x2b); }
-                else if kind == squid_check_storage_types::packed { cache.out_buf.push(0x2d); }
-                else if kind == squid_check_storage_types::seq { cache.out_buf.push(0x2e); }
+                if kind == storage::view { cache.out_buf.push(0x23); }
+                else if kind == storage::shared { cache.out_buf.push(0x24); }
+                else if kind == storage::ref { cache.out_buf.push(0x2a); }
+                else if kind == storage::link { cache.out_buf.push(0x2b); }
+                else if kind == storage::packed { cache.out_buf.push(0x2d); }
+                else if kind == storage::seq { cache.out_buf.push(0x2e); }
                 else { return false; }
                 return encodeTypeId(units, cache, unit, elem, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
             }
             if node.a == 0 && node.b > 1 { return false; }
             if node.a == 0xffffffff {
-                if squid_check_storage_types::isIntDomain(m.types, tid) {
-                    return encodeTypeId(units, cache, unit, squid_check_storage_types::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
+                if storage::isIntDomain(m.types, tid) {
+                    return encodeTypeId(units, cache, unit, storage::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
                 }
-                if squid_check_storage_types::isStrDomain(m.types, tid) {
-                    return encodeTypeId(units, cache, unit, squid_check_types::u32_type, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
+                if storage::isStrDomain(m.types, tid) {
+                    return encodeTypeId(units, cache, unit, types::u32_type, subst_start, subst_len, active_base, allow_generic, generic_params, generic_rows, self_unit, depth + 1);
                 }
-                if squid_check_storage_types::isLengthLiteral(node.a, node.b) {
+                if storage::isLengthLiteral(node.a, node.b) {
                     cache.out_buf.push(0x16);
-                    pushUleb(cache.out_buf, squid_check_storage_types::lengthLiteralValue(node.b) as u64);
+                    pushUleb(cache.out_buf, storage::lengthLiteralValue(node.b) as u64);
                     return true;
                 }
                 return false;
@@ -698,7 +702,7 @@ recursive fn encodeTypeId(
                 for vi in 0..vars.len {
                     var target_u = unit;
                     var target_id = args[vi];
-                    if m.types.node(target_id).tag == squid_check_types::Tag.variable {
+                    if m.types.node(target_id).tag == types::Tag.variable {
                         let mapped, ok = lookupSubstRange(cache.subst_pool[..], subst_start, subst_len, unit, target_id);
                         if ok { target_u = mapped.unit; target_id = mapped.id; }
                     }
@@ -821,7 +825,7 @@ recursive fn collectFlatNumeric(
         },
         product => {
             if node.b == 0 { return false; }
-            let items = m.types.list(squid_check_types::List { start: node.a, len: node.b });
+            let items = m.types.list(types::List { start: node.a, len: node.b });
             for child in items {
                 if !collectFlatNumeric(units, cache, unit, child, subst_start, subst_len, active_base, word_tags, all_f32, depth + 1) { return false; }
             }
@@ -848,14 +852,14 @@ recursive fn collectFlatNumeric(
             return ok;
         },
         nominal => {
-            let sinfo = squid_check_storage_types::info(m.types, tid);
+            let sinfo = storage::info(m.types, tid);
             if sinfo.present {
-                if sinfo.value.kind != squid_check_storage_types::sized_array { return false; }
-                let len_opt = squid_check_storage_types::lengthOf(m.types, tid);
+                if sinfo.value.kind != storage::sized_array { return false; }
+                let len_opt = storage::lengthOf(m.types, tid);
                 if !len_opt.present { return false; }
                 let lnode = m.types.node(len_opt.value);
-                if lnode.tag != squid_check_types::Tag.nominal || !squid_check_storage_types::isLengthLiteral(lnode.a, lnode.b) { return false; }
-                let k = squid_check_storage_types::lengthLiteralValue(lnode.b) as u64;
+                if lnode.tag != types::Tag.nominal || !storage::isLengthLiteral(lnode.a, lnode.b) { return false; }
+                let k = storage::lengthLiteralValue(lnode.b) as u64;
                 if k == 0 { return false; }
                 let tmark = word_tags.len;
                 var elem_f32 = true;
@@ -873,11 +877,11 @@ recursive fn collectFlatNumeric(
                 return true;
             }
             if node.a == 0xffffffff {
-                if squid_check_storage_types::isIntDomain(m.types, tid) {
-                    return collectFlatNumeric(units, cache, unit, squid_check_storage_types::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
+                if storage::isIntDomain(m.types, tid) {
+                    return collectFlatNumeric(units, cache, unit, storage::intDomainCarrier(m.types, tid), subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
                 }
-                if squid_check_storage_types::isStrDomain(m.types, tid) {
-                    return collectFlatNumeric(units, cache, unit, squid_check_types::u32_type, subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
+                if storage::isStrDomain(m.types, tid) {
+                    return collectFlatNumeric(units, cache, unit, types::u32_type, subst_start, subst_len, active_base, word_tags, all_f32, depth + 1);
                 }
                 return false;
             }
@@ -901,7 +905,7 @@ recursive fn collectFlatNumeric(
             for vi in 0..vars.len {
                 var target_u = unit;
                 var target_id = args[vi];
-                if m.types.node(target_id).tag == squid_check_types::Tag.variable {
+                if m.types.node(target_id).tag == types::Tag.variable {
                     let mapped, ok = lookupSubstRange(cache.subst_pool[..], subst_start, subst_len, unit, target_id);
                     if ok { target_u = mapped.unit; target_id = mapped.id; }
                 }
@@ -948,19 +952,19 @@ fn buildWireSchema(
     cache.active_pool.resize(amark);
 
     let node = m.types.node(tid);
-    if node.tag == squid_check_types::Tag.unit {
+    if node.tag == types::Tag.unit {
         if !allow_unit { return result, false; }
         result.kind = SCHEMA_KIND_UNIT;
         result.wire_tag = WIRE_TAG_UNIT;
         result.stride = 0;
-    } else if node.tag == squid_check_types::Tag.array {
+    } else if node.tag == types::Tag.array {
         if !allow_var_array { return result, false; }
         let elem = m.types.node(node.a);
-        if elem.tag == squid_check_types::Tag.unsigned32 {
+        if elem.tag == types::Tag.unsigned32 {
             result.kind = SCHEMA_KIND_VAR_U32;
             result.wire_tag = WIRE_TAG_ARRAY_U32;
             result.stride = 0;
-        } else if elem.tag == squid_check_types::Tag.floating32 {
+        } else if elem.tag == types::Tag.floating32 {
             result.kind = SCHEMA_KIND_VAR_F32;
             result.wire_tag = WIRE_TAG_ARRAY_F32;
             if var_f32_uses_u32_wire { result.wire_tag = WIRE_TAG_ARRAY_U32; }
@@ -1015,7 +1019,7 @@ fn computeSchemaHash(units: const Module[:], unit: u32, tid: TId) -> u64, bool {
         let m .= units[unit - 1];
         if (tid as i64) < m.types.nodes.len {
             let n = m.types.node(tid);
-            if n.tag == squid_check_types::Tag.nominal && hasUnit(units, n.a) && n.a != 0xffffffff {
+            if n.tag == types::Tag.nominal && hasUnit(units, n.a) && n.a != 0xffffffff {
                 let dm .= units[n.a - 1];
                 let nidx = findNominalInUnit(dm, Identity { unit: n.a, decl: n.b });
                 if nidx >= 0 && dm.name(dm.nominals[nidx].diagnostic_name) == "Type" {
@@ -1060,7 +1064,7 @@ recursive fn checkPersistentSafe(
             return checkPersistentSafe(units, cache, unit, node.a, subst_start, subst_len, active_base, depth + 1);
         },
         product => {
-            let items = m.types.list(squid_check_types::List { start: node.a, len: node.b });
+            let items = m.types.list(types::List { start: node.a, len: node.b });
             for child in items {
                 if !checkPersistentSafe(units, cache, unit, child, subst_start, subst_len, active_base, depth + 1) { return false; }
             }
@@ -1074,26 +1078,26 @@ recursive fn checkPersistentSafe(
             return true;
         },
         nominal => {
-            let sinfo = squid_check_storage_types::info(m.types, tid);
+            let sinfo = storage::info(m.types, tid);
             if sinfo.present {
                 let kind = sinfo.value.kind;
-                if kind == squid_check_storage_types::shared ||
-                   kind == squid_check_storage_types::sized_array ||
-                   kind == squid_check_storage_types::min_length_array ||
-                   kind == squid_check_storage_types::packed ||
-                   kind == squid_check_storage_types::seq {
-                    if squid_check_storage_types::isSized(kind) {
-                        let len_opt = squid_check_storage_types::lengthOf(m.types, tid);
+                if kind == storage::shared ||
+                   kind == storage::sized_array ||
+                   kind == storage::min_length_array ||
+                   kind == storage::packed ||
+                   kind == storage::seq {
+                    if storage::isSized(kind) {
+                        let len_opt = storage::lengthOf(m.types, tid);
                         if !len_opt.present { return false; }
                         let lnode = m.types.node(len_opt.value);
-                        if lnode.tag != squid_check_types::Tag.nominal || !squid_check_storage_types::isLengthLiteral(lnode.a, lnode.b) { return false; }
+                        if lnode.tag != types::Tag.nominal || !storage::isLengthLiteral(lnode.a, lnode.b) { return false; }
                     }
                     return checkPersistentSafe(units, cache, unit, sinfo.value.element, subst_start, subst_len, active_base, depth + 1);
                 }
                 return false;
             }
             if node.a == 0xffffffff {
-                return squid_check_storage_types::isDomain(m.types, tid);
+                return storage::isDomain(m.types, tid);
             }
             if node.a == 0 { return false; }
             if !hasUnit(units, node.a) { return false; }
@@ -1110,7 +1114,7 @@ recursive fn checkPersistentSafe(
             for vi in 0..vars.len {
                 var target_u = unit;
                 var target_id = args[vi];
-                if m.types.node(target_id).tag == squid_check_types::Tag.variable {
+                if m.types.node(target_id).tag == types::Tag.variable {
                     let mapped, ok = lookupSubstRange(cache.subst_pool[..], subst_start, subst_len, unit, target_id);
                     if ok { target_u = mapped.unit; target_id = mapped.id; }
                 }
@@ -1147,7 +1151,7 @@ fn resolveBindingTargetTracked(units: const Module[:], from_unit: u32, ref_: Bin
         let m .= units[u - 1];
         if (b as i64) >= m.bindings.len { return BindingRef { 0, 0 }; }
         let info = m.binding(b);
-        if info.kind == squid_reuse_principal_interface::Kind.external && info.target.binding != 0 {
+        if info.kind == iface::Kind.external && info.target.binding != 0 {
             u = info.target.unit;
             b = info.target.binding;
             continue;
@@ -1166,7 +1170,7 @@ fn resolveBindingTarget(units: const Module[:], from_unit: u32, ref_: BindingRef
         let m .= units[u - 1];
         if (b as i64) >= m.bindings.len { return BindingRef { 0, 0 }; }
         let info = m.binding(b);
-        if info.kind == squid_reuse_principal_interface::Kind.external && info.target.binding != 0 {
+        if info.kind == iface::Kind.external && info.target.binding != 0 {
             u = info.target.unit;
             b = info.target.binding;
             continue;
@@ -1270,7 +1274,7 @@ fn buildImplIndex(shared: SharedHashIndex&, units: const Module[:]) {
             while mi > 0 {
                 mi -= 1;
                 let im = u_mod.implementation_members[m_start + mi];
-                if im.kind != squid_reuse_principal_interface::ImplementationMemberKind.value { continue; }
+                if im.kind != iface::ImplementationMemberKind.value { continue; }
                 var prev: u32 = 0;
                 let found = shared.impl_heads.get(key);
                 if found { prev = found; }
@@ -1348,7 +1352,7 @@ fn recordStagingSite(ctx: ImplHashCtx&, unit: u32, node_id: u32) {
 recursive fn hashPattern(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const Module[:], m: const Module&, pid: u32, depth: i64) {
     if pid == 0 || depth > 128 || (pid as i64) >= m.patterns.len { fnvByte(ctx.h, 0); return; }
     let p = m.pattern(pid);
-    fnvByte(ctx.h, squid_check_core::patternTagCode(p.tag) as u8);
+    fnvByte(ctx.h, core::patternTagCode(p.tag) as u8);
     match p.tag {
         constant => { fnvU32Le(ctx.h, p.a); },
         value => { hashNode(ctx, shared, units, m, p.a, depth + 1); },
@@ -1373,18 +1377,18 @@ recursive fn hashPattern(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: con
 recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const Module[:], m: const Module&, id: u32, depth: i64) {
     if id == 0 || depth > 256 || (id as i64) >= m.nodes.len { fnvByte(ctx.h, 0); return; }
     let n = m.node(id);
-    fnvByte(ctx.h, squid_check_core::tagCode(n.tag) as u8);
-    fnvByte(ctx.h, squid_check_core::opCode(n.op) as u8);
+    fnvByte(ctx.h, core::tagCode(n.tag) as u8);
+    fnvByte(ctx.h, core::opCode(n.op) as u8);
     match n.tag {
         constant => {
             fnvU32Le(ctx.h, n.a);
-            fnvByte(ctx.h, squid_check_types::tagCode(m.types.node(n.ty).tag) as u8);
+            fnvByte(ctx.h, types::tagCode(m.types.node(n.ty).tag) as u8);
         },
         reference => {
             let r = m.reference(id);
             if r.unit == 0 && (r.binding as i64) < m.bindings.len {
                 let bk = m.binding(r.binding).kind;
-                if bk == squid_reuse_principal_interface::Kind.global || bk == squid_reuse_principal_interface::Kind.external {
+                if bk == iface::Kind.global || bk == iface::Kind.external {
                     fnvByte(ctx.h, 1);
                     enqueueBody(ctx, units, m.unit, r);
                 } else {
@@ -1478,7 +1482,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         primitive_function => {
             let p = m.primitive(id);
             fnvByte(ctx.h, p.arity);
-            fnvByte(ctx.h, squid_check_core::opCode(p.op) as u8);
+            fnvByte(ctx.h, core::opCode(p.op) as u8);
         },
         project => {
             let pr = m.projection(n.b);
@@ -1513,7 +1517,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         },
         loop_ => {
             let li = m.loopInfo(id);
-            fnvByte(ctx.h, squid_check_core::loopKindCode(li.kind) as u8);
+            fnvByte(ctx.h, core::loopKindCode(li.kind) as u8);
             hashNode(ctx, shared, units, m, li.first, depth + 1);
             hashNode(ctx, shared, units, m, li.end, depth + 1);
             hashPattern(ctx, shared, units, m, li.pattern, depth + 1);
@@ -1526,8 +1530,8 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
             let ui = m.updateInfo(id);
             hashNode(ctx, shared, units, m, ui.root, depth + 1);
             for st in m.updateSelectors(id) {
-                fnvByte(ctx.h, squid_check_core::updateKindCode(st.kind) as u8);
-                if st.kind == squid_check_core::UpdateKind.index { hashNode(ctx, shared, units, m, st.index, depth + 1); }
+                fnvByte(ctx.h, core::updateKindCode(st.kind) as u8);
+                if st.kind == core::UpdateKind.index { hashNode(ctx, shared, units, m, st.index, depth + 1); }
             }
             hashNode(ctx, shared, units, m, ui.value, depth + 1);
         },
@@ -1583,7 +1587,7 @@ recursive fn hashNode(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
         },
         flat_op => {
             fnvU32Le(ctx.h, n.c);
-            if squid_check_core::flatOpHasOperand(n.c) {
+            if core::flatOpHasOperand(n.c) {
                 hashNode(ctx, shared, units, m, n.a, depth + 1);
             } else {
                 fnvU32Le(ctx.h, n.a);
@@ -1615,7 +1619,7 @@ fn drainImplHashQueue(ctx: ImplHashCtx&, shared: SharedHashIndex&, units: const 
     }
 }
 
-fn computeImplHash(shared: SharedHashIndex&, units: const Module[:], entry: u32, decl: squid_check_core::KernelDecl, all_staging_sites: u64[>..]&, dep_units: u32[>..]&) -> u64 {
+fn computeImplHash(shared: SharedHashIndex&, units: const Module[:], entry: u32, decl: core::KernelDecl, all_staging_sites: u64[>..]&, dep_units: u32[>..]&) -> u64 {
     var ctx = ImplHashCtx {};
     fnvByte(ctx.h, 0x03);
     fnvByte(ctx.h, COMPILER_SEMANTICS_VERSION);
@@ -1633,7 +1637,7 @@ fn computeImplHash(shared: SharedHashIndex&, units: const Module[:], entry: u32,
     return ctx.h.h;
 }
 
-fn computeProcessClosureHash(shared: SharedHashIndex&, units: const Module[:], entry: u32, decl: squid_check_core::ProcessDecl, dep_units: u32[>..]&) -> u64 {
+fn computeProcessClosureHash(shared: SharedHashIndex&, units: const Module[:], entry: u32, decl: core::ProcessDecl, dep_units: u32[>..]&) -> u64 {
     var ctx = ImplHashCtx {};
     fnvByte(ctx.h, 0x05);
     fnvByte(ctx.h, COMPILER_SEMANTICS_VERSION);
@@ -1673,9 +1677,9 @@ fn isCoreArrayType(m: const Module&, tid: TId) -> bool {
     for _ in 0..32 {
         if cur == 0 || (cur as i64) >= m.types.nodes.len { return false; }
         let n = m.types.node(cur);
-        if n.tag == squid_check_types::Tag.usage || n.tag == squid_check_types::Tag.forall { cur = n.a; continue; }
-        if n.tag == squid_check_types::Tag.array { return true; }
-        if squid_check_storage_types::info(m.types, cur).present { return true; }
+        if n.tag == types::Tag.usage || n.tag == types::Tag.forall { cur = n.a; continue; }
+        if n.tag == types::Tag.array { return true; }
+        if storage::info(m.types, cur).present { return true; }
         return false;
     }
     return false;
@@ -1686,7 +1690,7 @@ fn unwrapCoreType(m: const Module&, tid: TId) -> TId {
     for _ in 0..32 {
         if cur == 0 || (cur as i64) >= m.types.nodes.len { return cur; }
         let n = m.types.node(cur);
-        if n.tag == squid_check_types::Tag.usage || n.tag == squid_check_types::Tag.forall { cur = n.a; continue; }
+        if n.tag == types::Tag.usage || n.tag == types::Tag.forall { cur = n.a; continue; }
         return cur;
     }
     return cur;
@@ -1704,13 +1708,13 @@ fn computeExportedStorage(units: const Module[:], entry: u32, info: const Progra
         let bty = unwrapCoreType(m, m.binding(body.binding).ty);
         if bty == 0 || (bty as i64) >= m.types.nodes.len { continue; }
         let fn_node = m.types.node(bty);
-        if fn_node.tag != squid_check_types::Tag.function { continue; }
+        if fn_node.tag != types::Tag.function { continue; }
         let param_ty = unwrapCoreType(m, fn_node.a);
         let res_ty = unwrapCoreType(m, fn_node.b);
         if isCoreArrayType(m, param_ty) || isCoreArrayType(m, res_ty) { return true; }
         if param_ty != 0 && (param_ty as i64) < m.types.nodes.len {
             let pn = m.types.node(param_ty);
-            if pn.tag == squid_check_types::Tag.function && (isCoreArrayType(m, pn.a) || isCoreArrayType(m, pn.b)) { return true; }
+            if pn.tag == types::Tag.function && (isCoreArrayType(m, pn.a) || isCoreArrayType(m, pn.b)) { return true; }
         }
     }
     return false;
@@ -1795,7 +1799,7 @@ fn analyzeWithForkFlags(units: const Module[:], entry: u32, fork_flags: const u8
                 if fork_flags[ui] == 2 { info.has_fork = true; }
             } else {
                 for node in u.nodes {
-                    if node.tag == squid_check_core::Tag.fork_ { info.has_fork = true; break; }
+                    if node.tag == core::Tag.fork_ { info.has_fork = true; break; }
                 }
             }
         }

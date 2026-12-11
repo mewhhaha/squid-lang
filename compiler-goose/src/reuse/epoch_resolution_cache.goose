@@ -1,10 +1,11 @@
 namespace squid_reuse_epoch_resolution_cache;
+namespace err = squid_error;
 import std;
 import support.error;
 import support.option;
 import support.native;
 
-type Error = squid_error::Error;
+type Error = err::Error;
 struct Entry { generation: u32 = 0, root: u32 = 0, result: u32 = 0 }
 // Fixed descriptors point only into generation-checked global owner metadata.
 // Raw EntryBuffer.restore can be called without restoring the high-water metadata.
@@ -27,9 +28,9 @@ reusable var states:State[>..]=[];
 var inactive:State=State {..};
 struct Cache {entries:EntryBuffer& =inactive.entries,generation: u32& =inactive.generation, mutation: u32& =inactive.mutation, other: u32& =inactive.other, count: i64& =inactive.count, high_water: i64& =inactive.high_water,lease:u32=0,lease_generation:u64=0}
 fn initPooled()->Cache,Error {
- if states.len>=0xffffffff {return Cache {..},squid_error::Error.out_of_memory;}
+ if states.len>=0xffffffff {return Cache {..},Error.out_of_memory;}
  let generation=squid_native::fresh_owner_id();let at=states.alloc_index(State {live:true,owner:generation, ..});let state:State& =states[at];
- return Cache {entries:state.entries,generation:state.generation, mutation:state.mutation, other:state.other, count:state.count, high_water:state.high_water,lease:(at+1) as u32,lease_generation:generation, ..},squid_error::Error.none;
+ return Cache {entries:state.entries,generation:state.generation, mutation:state.mutation, other:state.other, count:state.count, high_water:state.high_water,lease:(at+1) as u32,lease_generation:generation, ..},Error.none;
 }
 fn valid(cache:const Cache&)->bool {return cache.lease!=0&&cache.lease-1<states.len&&states[cache.lease-1].live&&states[cache.lease-1].owner==cache.lease_generation;}
 fn deinit(cache:Cache&) {if cache.lease==0 {return;}assert(valid(cache));cache.entries.clear();let at=cache.lease-1;states[at].live=false;states.free(at);cache=Cache {..};}
@@ -88,8 +89,8 @@ fn reindex(cache:Cache&,capacity:i64) {
 }
 fn grow(cache:Cache&)->Error {
  let old=cache.entries.len;
- if old>0x3fffffffffffffff {return squid_error::Error.out_of_memory;}
- reindex(cache,max(8,old*2));return squid_error::Error.none;
+ if old>0x3fffffffffffffff {return Error.out_of_memory;}
+ reindex(cache,max(8,old*2));return Error.none;
 }
 fn put(cache: Cache&, root: u32, result: u32) -> Error {
     assert(cache.lease!=0);
@@ -98,7 +99,7 @@ fn put(cache: Cache&, root: u32, result: u32) -> Error {
     let gen = st.generation;
     if gen == 0 || gen == 4294967295 { abort("inactive resolution cache"); }
     if st.entries.len == 0 {
-        let error = grow(cache); if error != squid_error::Error.none { return error; }
+        let error = grow(cache); if error != Error.none { return error; }
     }
     var entries = st.entries.items;
     var mask = entries.len - 1;
@@ -106,11 +107,11 @@ fn put(cache: Cache&, root: u32, result: u32) -> Error {
     loop {
         let e .= entries[slot];
         if e.generation != gen { break; }
-        if e.root == root { e.result = result; return squid_error::Error.none; }
+        if e.root == root { e.result = result; return Error.none; }
         slot = (slot + 1) & mask;
     }
     if st.count >= entries.len - entries.len / 4 {
-        let error = grow(cache); if error != squid_error::Error.none { return error; }
+        let error = grow(cache); if error != Error.none { return error; }
         entries = st.entries.items;
         mask = entries.len - 1;
         slot = index(root, mask);
@@ -118,5 +119,5 @@ fn put(cache: Cache&, root: u32, result: u32) -> Error {
     }
     entries[slot] = Entry { gen, root, result , ..};
     st.count++; let high_water:i64=st.high_water; st.high_water = max(high_water, root as i64 + 1);
-    return squid_error::Error.none;
+    return Error.none;
 }

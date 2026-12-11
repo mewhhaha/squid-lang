@@ -21,9 +21,9 @@ fn clone(witness: Witness, owner: u8[>..<]&) -> Witness {
 }
 fn format<O>(pool: squid_parse_symbols::Pool&, module_name: const u8[:], witness: Witness, out: O&) -> Error {
     if !witness.operation_name.present {
-        if witness.origin_unavailable { return squid_error::Error.operation_purity_origin_required; }
-        if witness.specialized { return squid_error::Error.specialized_purity_display_required; }
-        if !witness.foreign && witness.family == 0 { return squid_error::Error.operation_purity_origin_required; }
+        if witness.origin_unavailable { return Error.operation_purity_origin_required; }
+        if witness.specialized { return Error.specialized_purity_display_required; }
+        if !witness.foreign && witness.family == 0 { return Error.operation_purity_origin_required; }
     }
     out.append("pure evaluation cannot perform ");
     if witness.operation_name.present { out.append(witness.operation_name.value); }
@@ -33,5 +33,5 @@ fn format<O>(pool: squid_parse_symbols::Pool&, module_name: const u8[:], witness
         if witness.compound { out.push('.'); out.append(squid_parse_symbols::get(pool, witness.member)); }
     }
     out.append("; sequence an operation with use inside a provider scope");
-    return squid_error::Error.none;
+    return Error.none;
 }

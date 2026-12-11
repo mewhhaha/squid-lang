@@ -16,33 +16,33 @@ fn checkProjectToFirstDiagnosticTracked(source:Project,debits:ModuleDebit[:])->C
 }
 fn finishProject(engine:Engine&)->CheckedProject {engine.result.diagnostics=copyDiagnostics(engine.diagnostics);engine.diagnostics.items=engine.diagnostics.storage[..0];let result=canonicalOwnedResult(engine.result);engine.result=CheckedProject{..};return result;}
 fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:],spent:ModuleDebit=ModuleDebit{},compact_associated:bool=false)->CheckedProject,Error {
- let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
+ let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=Error.none {timing.exit();return CheckedProject{..},error;}
  engine.compact_associated=compact_associated;
  engine.resolution_remaining-=spent.resolution;engine.associated_remaining-=spent.associated;
- let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=squid_error::Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,squid_error::Error.none;
+ let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,Error.none;
 }
 fn checkProjectInto<E>(self_:Engine&,executor:E&,first_diagnostic:bool,debits:ModuleDebit[:])->Error {
  let source=self_.source;if source.diagnostics.len!=0 {return self_.appendSourceDiagnostics();}
- { let propagated_error = self_.result.allocateModules(source.units.len); if propagated_error != squid_error::Error.none { return propagated_error; } }self_.source_validation=source.input_mode==squid_reuse_project::InputMode.source && squid_check_check::sourceImportDiagnostic(source.unit(source.entry).tree).present;
+ { let propagated_error = self_.result.allocateModules(source.units.len); if propagated_error != Error.none { return propagated_error; } }self_.source_validation=source.input_mode==squid_reuse_project::InputMode.source && squid_check_check::sourceImportDiagnostic(source.unit(source.entry).tree).present;
  for unit in source.units.items {if squid_check_check::hasNumericFailure(unit.tree) {self_.source_validation=true;break;}}
  if self_.source_validation {self_.source_modules=source_module_runs.alloc_slice(source.units.len);for &value in self_.source_modules {value=squid_support::none<SourceModule>();}}
- { let propagated_error = self_.initCompiledCatalogs(); if propagated_error != squid_error::Error.none { return propagated_error; } }
- let parallel,error=self_.checkParallel(executor);{ let propagated_error = error; if propagated_error != squid_error::Error.none { return propagated_error; } }
+ { let propagated_error = self_.initCompiledCatalogs(); if propagated_error != Error.none { return propagated_error; } }
+ let parallel,error=self_.checkParallel(executor);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }
  // Diagnostics are appended in dependency order and never reordered, so the
  // first is final once it exists. Source validation still collects every
  // module's numeric diagnostics.
  if !parallel {return checkSerial(self_,first_diagnostic,debits);}
- return squid_error::Error.none;
+ return Error.none;
 }
 fn checkSerial(self_:Engine&,first_diagnostic:bool,debits:ModuleDebit[:])->Error {
  for unit in self_.source.order.items {
   let resolution=self_.resolution_remaining;
   let associated=self_.associated_remaining;
   let continued,error=self_.checkOrdered(unit);
-  if error!=squid_error::Error.none {return error;}
+  if error!=Error.none {return error;}
   if !continued {break;}
   if debits.len!=0 {debits[unit-1]=ModuleDebit{resolution-self_.resolution_remaining,associated-self_.associated_remaining,self_.source.symbols.entries.len};}
   if first_diagnostic && !self_.source_validation && self_.diagnostics.items.len!=0 {break;}
  }
- return squid_error::Error.none;
+ return Error.none;
 }

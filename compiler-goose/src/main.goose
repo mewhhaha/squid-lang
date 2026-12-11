@@ -1,5 +1,8 @@
 // C-host entry. Compiler logic remains ordinary Goose code.
 namespace squid_main;
+namespace core = squid_check_core;
+namespace types = squid_check_types;
+namespace iface = squid_reuse_principal_interface;
 import config_state;
 import driver.cli;
 import source_identity;
@@ -17,27 +20,27 @@ export "squid_goose_main" fn mainEntry()->i32 {return run(false,default<const u8
 export "squid_goose_main_with_prelude" fn preludeEntry(
  raw:const u8[:],
  t0:const u32[:], t1:u8[:], t2:squid_reuse_frozen_dependency::Export[:],
- t3:const squid_check_types::Node[:], t4:const u32[:], t5:const squid_check_effects::Row[:], t6:const u32[:], t7:const squid_check_types::Operation[:],
+ t3:const types::Node[:], t4:const u32[:], t5:const squid_check_effects::Row[:], t6:const u32[:], t7:const types::Operation[:],
  t8:const squid_check_parameter_patterns::Node[:], t9:const u32[:],
- t10:const squid_reuse_principal_interface::Binding[:], t11:const squid_check_types::Obligation[:], t12:const squid_reuse_principal_interface::Nominal[:],
- t13:const squid_reuse_principal_interface::Constructor[:], t14:const squid_reuse_principal_interface::EffectFamily[:], t15:const squid_reuse_principal_interface::EffectTemplate[:],
- t16:const squid_reuse_principal_interface::Associated[:], t17:const squid_reuse_principal_interface::Contract[:], t18:const squid_check_types::Obligation[:],
- t19:const squid_reuse_principal_interface::ContractMember[:], t20:const squid_reuse_principal_interface::Implementation[:], t21:const squid_check_types::Obligation[:],
- t22:const squid_reuse_principal_interface::ImplementationMember[:], t23:const squid_reuse_principal_interface::MemberTemplate[:],
- t24:const squid_check_types::Node[:], t25:const u32[:], t26:const squid_check_effects::Row[:], t27:const u32[:], t28:const squid_check_types::Operation[:],
- t29:squid_check_core::FieldName[:], t30:squid_check_core::RuntimeName[:], t31:squid_check_core::RuntimeName[:],
- t32:squid_check_core::DeclarationDependencies[:], t33:squid_check_core::BindingRef[:], t34:squid_check_core::DependencyMember[:],
- t35:squid_check_core::ErasedDeclarationReference[:], t36:u32[:], t37:squid_check_core::Node[:], t38:squid_parse_ast::Span[:], t39:u32[:],
- t40:squid_check_core::Binding[:], t41:squid_check_core::Body[:], t42:squid_check_core::Parameter[:], t43:squid_check_core::BindingRef[:],
- t44:squid_check_core::CallInfo[:], t45:squid_check_core::Merge[:], t46:squid_check_core::List[:], t47:u8[:],
- t48:squid_check_core::Obligation[:], t49:squid_check_core::Nominal[:], t50:squid_check_core::OperationName[:], t51:squid_check_core::Constructor[:],
- t52:squid_check_core::Projection[:], t53:squid_check_core::ProjectionVariant[:], t54:squid_check_core::Pattern[:], t55:squid_check_core::PatternRow[:],
- t56:squid_check_core::MatchArm[:], t57:squid_check_core::MatchInfo[:], t58:squid_check_core::UpdateInfo[:], t59:squid_check_core::UpdateStep[:],
- t60:squid_check_core::ClosureInfo[:], t61:squid_check_core::Associated[:], t62:squid_check_core::Contract[:], t63:squid_reuse_principal_interface::ContractMember[:],
- t64:squid_reuse_principal_interface::Implementation[:], t65:squid_reuse_principal_interface::ImplementationMember[:], t66:squid_reuse_principal_interface::MemberTemplate[:],
- t67:squid_check_core::Primitive[:], t68:squid_check_core::LoopInfo[:], t69:squid_check_core::LoopCarry[:], t70:squid_check_core::OperationValue[:],
- t71:squid_check_core::HandleEffects[:], t72:u32[:], t73:squid_check_core::TypeTag[:], t74:squid_check_core::SparkInfo[:],
- t75:squid_check_core::KernelDecl[:], t76:squid_check_core::ProcessDecl[:], t77:squid_check_core::Diagnostic[:]
+ t10:const iface::Binding[:], t11:const types::Obligation[:], t12:const iface::Nominal[:],
+ t13:const iface::Constructor[:], t14:const iface::EffectFamily[:], t15:const iface::EffectTemplate[:],
+ t16:const iface::Associated[:], t17:const iface::Contract[:], t18:const types::Obligation[:],
+ t19:const iface::ContractMember[:], t20:const iface::Implementation[:], t21:const types::Obligation[:],
+ t22:const iface::ImplementationMember[:], t23:const iface::MemberTemplate[:],
+ t24:const types::Node[:], t25:const u32[:], t26:const squid_check_effects::Row[:], t27:const u32[:], t28:const types::Operation[:],
+ t29:core::FieldName[:], t30:core::RuntimeName[:], t31:core::RuntimeName[:],
+ t32:core::DeclarationDependencies[:], t33:core::BindingRef[:], t34:core::DependencyMember[:],
+ t35:core::ErasedDeclarationReference[:], t36:u32[:], t37:core::Node[:], t38:squid_parse_ast::Span[:], t39:u32[:],
+ t40:core::Binding[:], t41:core::Body[:], t42:core::Parameter[:], t43:core::BindingRef[:],
+ t44:core::CallInfo[:], t45:core::Merge[:], t46:core::List[:], t47:u8[:],
+ t48:core::Obligation[:], t49:core::Nominal[:], t50:core::OperationName[:], t51:core::Constructor[:],
+ t52:core::Projection[:], t53:core::ProjectionVariant[:], t54:core::Pattern[:], t55:core::PatternRow[:],
+ t56:core::MatchArm[:], t57:core::MatchInfo[:], t58:core::UpdateInfo[:], t59:core::UpdateStep[:],
+ t60:core::ClosureInfo[:], t61:core::Associated[:], t62:core::Contract[:], t63:iface::ContractMember[:],
+ t64:iface::Implementation[:], t65:iface::ImplementationMember[:], t66:iface::MemberTemplate[:],
+ t67:core::Primitive[:], t68:core::LoopInfo[:], t69:core::LoopCarry[:], t70:core::OperationValue[:],
+ t71:core::HandleEffects[:], t72:u32[:], t73:core::TypeTag[:], t74:core::SparkInfo[:],
+ t75:core::KernelDecl[:], t76:core::ProcessDecl[:], t77:core::Diagnostic[:]
 )->i32 {
  var seed=default<squid_reuse_frozen_dependency::Module>();
  seed.exports=t2;
@@ -62,7 +65,7 @@ export "squid_goose_main_with_prelude" fn preludeEntry(
  return run(true,raw,t0,t1,seed);
 }
 fn run(exiting:bool,prelude:const u8[:],prelude_lengths:const u32[:],prelude_text:u8[:],prelude_module:const squid_reuse_frozen_dependency::Module?)->i32 {
- let configured=squid_config_state::configureInferenceBudget(squid_source_identity::inference_budget);if configured!=squid_error::Error.none {return failure(configured);}
- var arguments,error=squid_cli::readArguments();if error!=squid_error::Error.none {return failure(error);}let success,error=squid_cli::run(arguments.items,exiting,prelude,prelude_lengths,prelude_text,prelude_module);arguments.deinit();if error!=squid_error::Error.none {return failure(error);}if success {return 0;}return 1;
+ let configured=squid_config_state::configureInferenceBudget(squid_source_identity::inference_budget);if configured!=Error.none {return failure(configured);}
+ var arguments,error=squid_cli::readArguments();if error!=Error.none {return failure(error);}let success,error=squid_cli::run(arguments.items,exiting,prelude,prelude_lengths,prelude_text,prelude_module);arguments.deinit();if error!=Error.none {return failure(error);}if success {return 0;}return 1;
 }
 fn failure(error:Error)->i32 {var text:u8[>..<]=[];text.append("squidc: ");text.append(squid_error::error_name(error));text.push('\n');squid_io::write_all(squid_io::Writer{2},text[..]);return 1;}

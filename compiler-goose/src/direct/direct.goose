@@ -7,6 +7,11 @@
 // `compile`; the Wasm bytes and a failure's message go to the caller's
 // buffers.
 namespace squid_direct;
+namespace core = squid_check_core;
+namespace types = squid_check_types;
+namespace emit = squid_direct_emit;
+namespace wasmty = squid_direct_types;
+namespace wasm = squid_direct_writer;
 import std;
 import phase_profile;
 import check.core;
@@ -20,16 +25,16 @@ import direct.emit;
 import direct.function;
 import direct.lambda_sets;
 
-type Module = squid_check_core::Module;
-type Body = squid_check_core::Body;
+type Module = core::Module;
+type Body = core::Body;
 type Ty = u32;
-type Error = squid_direct_types::Error;
-type Generator = squid_direct_emit::Generator;
+type Error = wasmty::Error;
+type Generator = emit::Generator;
 type Code = squid_check_diagnostic_code::Code;
 
 // `failed`: `unit`, `span` and `code` describe the diagnostic and `message`
 // holds its detail. Otherwise `bytes` holds the Wasm module.
-struct Result { failed: bool = false, unit: u32 = 0, span: squid_check_core::Span = squid_check_core::Span { 0, 0 }, code: Code = squid_check_diagnostic_code::Code.storage_unsupported, emitted_functions: i64 = 0, sparks_vectorized: i64 = 0, sparks_scalar_fallback: i64 = 0, staged_dep_units_valid: bool = false, staged_value_digest: u64 = 0 }
+struct Result { failed: bool = false, unit: u32 = 0, span: core::Span = core::Span { 0, 0 }, code: Code = squid_check_diagnostic_code::Code.storage_unsupported, emitted_functions: i64 = 0, sparks_vectorized: i64 = 0, sparks_scalar_fallback: i64 = 0, staged_dep_units_valid: bool = false, staged_value_digest: u64 = 0 }
 
 fn compile(units: const Module[:], entry: u32, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
     var staged_units: u32[>..<] = [];
@@ -37,10 +42,10 @@ fn compile(units: const Module[:], entry: u32, bytes: u8[>..<]&, message: u8[>..
 }
 
 fn compileWithStaged(units: const Module[:], entry: u32, bytes: u8[>..<]&, message: u8[>..<]&, staged_units: u32[>..<]&, build_inputs:i64 = -1) -> Result {
-    var types = squid_direct_types::Types { units: units, .. };
-    squid_direct_types::init(types);
-    var module = squid_direct_writer::Module { .. };
-    var state = squid_direct_emit::State { .. };
+    var types = wasmty::Types { units: units, .. };
+    wasmty::init(types);
+    var module = wasm::Module { .. };
+    var state = emit::State { .. };
     let res = compileWith(units, entry, types, module, state, bytes, message, build_inputs);
     if !res.failed && state.staged_dep_units_valid {
         staged_units.append(state.staged_dep_units[..]);
@@ -49,10 +54,10 @@ fn compileWithStaged(units: const Module[:], entry: u32, bytes: u8[>..<]&, messa
 }
 
 fn compileWithStagedAndAnalysis(units: const Module[:], entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, staged_units: u32[>..<]&, build_inputs:i64 = -1) -> Result {
-    var types = squid_direct_types::Types { units: units, .. };
-    squid_direct_types::init(types);
-    var module = squid_direct_writer::Module { .. };
-    var state = squid_direct_emit::State { .. };
+    var types = wasmty::Types { units: units, .. };
+    wasmty::init(types);
+    var module = wasm::Module { .. };
+    var state = emit::State { .. };
     let res = compileWithAnalysis(units, entry, types, module, state, pinfo, bytes, message, build_inputs);
     if !res.failed && state.staged_dep_units_valid {
         staged_units.append(state.staged_dep_units[..]);
@@ -61,16 +66,16 @@ fn compileWithStagedAndAnalysis(units: const Module[:], entry: u32, pinfo: const
 }
 
 
-fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: squid_direct_types::Types&, module: squid_direct_writer::Module&, state: squid_direct_emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
+fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
     let r_ti = squid_phase_profile::region("direct.types_init", entry, 0, 0);
-    squid_direct_types::init(types);
+    wasmty::init(types);
     r_ti.exit();
     state.track_deps = true;
     return compileWithAnalysis(units, entry, types, module, state, pinfo, bytes, message, build_inputs);
 }
 
-fn finishCompile(entry: u32, module: const squid_direct_writer::Module&, state: const squid_direct_emit::State&, error: Error, message: u8[>..<]&) -> Result {
-    if error != squid_direct_types::Error.none {
+fn finishCompile(entry: u32, module: const wasm::Module&, state: const emit::State&, error: Error, message: u8[>..<]&) -> Result {
+    if error != Error.none {
         if !state.has_failure {
             message.append("Direct backend: unsupported program");
             return Result { failed: true, unit: entry };
@@ -82,13 +87,13 @@ fn finishCompile(entry: u32, module: const squid_direct_writer::Module&, state: 
     return Result { emitted_functions: module.functions.len, sparks_vectorized: state.sparks_vectorized, sparks_scalar_fallback: state.sparks_scalar_fallback, staged_dep_units_valid: state.staged_dep_units_valid, staged_value_digest: state.staged_value_digest };
 }
 
-fn compileWith(units: const Module[:], entry: u32, types: squid_direct_types::Types&, module: squid_direct_writer::Module&, state: squid_direct_emit::State&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
+fn compileWith(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
     var g = Generator { types: types, module: module, s: state, units: units, build_inputs:build_inputs };
     let error = build(g, entry, bytes);
     return finishCompile(entry, module, state, error, message);
 }
 
-fn compileWithAnalysis(units: const Module[:], entry: u32, types: squid_direct_types::Types&, module: squid_direct_writer::Module&, state: squid_direct_emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
+fn compileWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
     var g = Generator { types: types, module: module, s: state, units: units, build_inputs:build_inputs };
     let error = buildWithAnalysis(g, entry, pinfo, bytes);
     return finishCompile(entry, module, state, error, message);
@@ -104,7 +109,7 @@ fn poolBefore(g: const Generator&, left: u32, right: u32) -> bool {
 }
 
 fn build(g: Generator&, entry: u32, bytes: u8[>..<]&) -> Error {
-    if !g.hasUnit(entry) { return squid_direct_types::Error.unsupported; }
+    if !g.hasUnit(entry) { return Error.unsupported; }
     var pinfo = squid_check_wire_schema::ProgramInfo {};
     squid_check_wire_schema::analyze(g.units, entry, pinfo);
     if pinfo.issue.failed {
@@ -116,9 +121,9 @@ fn build(g: Generator&, entry: u32, bytes: u8[>..<]&) -> Error {
 }
 
 fn isEmittedBody(body: const Body&) -> bool {
-    return body.exported || (squid_direct_writer::testModeEnabled() && body.test_kind != 0);
+    return body.exported || (wasm::testModeEnabled() && body.test_kind != 0);
 }
-fn emitTestMetadata(module: squid_direct_writer::Module&, m: const Module&) {
+fn emitTestMetadata(module: wasm::Module&, m: const Module&) {
     var count: u32 = 0;
     for body in m.bodies {
         if body.test_kind != 0 { count++; }
@@ -126,38 +131,38 @@ fn emitTestMetadata(module: squid_direct_writer::Module&, m: const Module&) {
     if count == 0 { return; }
     var section: u8[>..<] = [];
     section.push(1);
-    squid_direct_writer::uleb(section, count);
+    wasm::uleb(section, count);
     for body in m.bodies {
         if body.test_kind == 0 { continue; }
         section.push(body.test_kind - 1);
-        squid_direct_writer::name(section, m.name(body.declaration_name));
-        squid_direct_writer::name(section, m.name(body.test_name));
-        squid_direct_writer::name(section, "");
-        squid_direct_writer::uleb(section, body.test_line);
+        wasm::name(section, m.name(body.declaration_name));
+        wasm::name(section, m.name(body.test_name));
+        wasm::name(section, "");
+        wasm::uleb(section, body.test_line);
     }
     module.custom("squid:tests", section[..]);
 }
-fn emitTrapMetadata(module: squid_direct_writer::Module&, state: const squid_direct_emit::State&) {
+fn emitTrapMetadata(module: wasm::Module&, state: const emit::State&) {
     if state.traps.len == 0 { return; }
     var section: u8[>..<] = [];
     section.push(1);
-    squid_direct_writer::word(section, state.traps.len as u32);
+    wasm::word(section, state.traps.len as u32);
     for entry in state.traps {
         section.push(entry.kind);
-        squid_direct_writer::word(section, entry.unit);
-        squid_direct_writer::word(section, entry.start);
-        squid_direct_writer::word(section, entry.end);
-        squid_direct_writer::word(section, entry.message_len);
+        wasm::word(section, entry.unit);
+        wasm::word(section, entry.start);
+        wasm::word(section, entry.end);
+        wasm::word(section, entry.message_len);
         let msg_start = entry.message_start as i64;
         let msg_end = msg_start + (entry.message_len as i64);
-        squid_direct_writer::raw(section, state.trap_text[msg_start..msg_end]);
+        wasm::raw(section, state.trap_text[msg_start..msg_end]);
     }
     module.setCustom("squid:traps", section[..]);
 }
 fn emitColdMetadata(g: Generator&) {
     var funcs: u32[>..<] = [];
     for inst in g.s.instances {
-        if inst.key.kind != squid_direct_emit::InstanceKind.named { continue; }
+        if inst.key.kind != emit::InstanceKind.named { continue; }
         if !g.hasUnit(inst.key.unit) { continue; }
         let unit .= g.units[inst.key.unit - 1];
         if inst.key.id >= unit.bindings.len { continue; }
@@ -168,24 +173,24 @@ fn emitColdMetadata(g: Generator&) {
     if funcs.len == 0 { return; }
     var section: u8[>..<] = [];
     section.push(1);
-    squid_direct_writer::uleb(section, funcs.len as! u64);
+    wasm::uleb(section, funcs.len as! u64);
     for fn_idx in funcs {
-        squid_direct_writer::uleb(section, fn_idx as! u64);
+        wasm::uleb(section, fn_idx as! u64);
     }
     g.module.setCustom("squid:cold", section[..]);
 }
 fn hasTrace(unit: const Module&) -> bool {
     for node in unit.nodes {
-        if node.tag == squid_check_core::Tag.trace { return true; }
+        if node.tag == core::Tag.trace { return true; }
     }
     return false;
 }
 fn hasSingleShotRodataView(g: const Generator&) -> bool {
-    if !squid_direct_writer::singleShotEnabled() { return false; }
+    if !wasm::singleShotEnabled() { return false; }
     for unit in g.units {
         for nid in 1..unit.nodes.len {
             let n = unit.nodes[nid];
-            if n.tag != squid_check_core::Tag.storage { continue; }
+            if n.tag != core::Tag.storage { continue; }
             let sop, sok = squid_check_storage_ops::opFromCode(n.c);
             if sok != squid_error::Error.none { continue; }
             if sop != squid_check_storage_ops::Op.full_view && sop != squid_check_storage_ops::Op.view { continue; }
@@ -193,9 +198,9 @@ fn hasSingleShotRodataView(g: const Generator&) -> bool {
             if ch.len == 0 { continue; }
             let base_n = unit.node(ch[0]);
             var ref_node: u32 = 0;
-            if base_n.tag == squid_check_core::Tag.reference {
+            if base_n.tag == core::Tag.reference {
                 ref_node = ch[0];
-            } else if base_n.tag == squid_check_core::Tag.project && unit.node(base_n.a).tag == squid_check_core::Tag.reference {
+            } else if base_n.tag == core::Tag.project && unit.node(base_n.a).tag == core::Tag.reference {
                 ref_node = base_n.a;
             }
             if ref_node != 0 {
@@ -211,7 +216,7 @@ fn hasSingleShotRodataView(g: const Generator&) -> bool {
     return false;
 }
 fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&) -> Error {
-    if !g.hasUnit(entry) { return squid_direct_types::Error.unsupported; }
+    if !g.hasUnit(entry) { return Error.unsupported; }
     g.s.rt_flags_known = true;
     g.s.rt_has_fork = pinfo.has_fork;
     g.s.rt_has_persistent = pinfo.has_persistent_state;
@@ -243,19 +248,19 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         if has_parallel_spark { break; }
     }
     if has_parallel_spark {
-        let par_sig = g.module.signature([squid_direct_writer::VT_i32], [squid_direct_writer::VT_i32]);
+        let par_sig = g.module.signature([wasm::VT_i32], [wasm::VT_i32]);
         g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
     }
     for unit in g.units {
         if !hasTrace(unit) { continue; }
-        let trace_sig = g.module.signature([squid_direct_writer::VT_i32, squid_direct_writer::VT_i32], []);
+        let trace_sig = g.module.signature([wasm::VT_i32, wasm::VT_i32], []);
         g.s.trace_import = g.module.importFunction("squid:debug", "trace", trace_sig);
         break;
     }
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
         let parameter, has_parameter, error = exportedParameter(g, m, m.bodies[at]);
-        if error != squid_direct_types::Error.none { return error; }
+        if error != Error.none { return error; }
         if !has_parameter { continue; }
         let first, second, is_callback = squid_direct_function::callbackAbi(g, parameter);
         if is_callback {
@@ -276,7 +281,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     }
     // A staged packet must be private until export return. Callback imports
     // could expose or relocate the input bank, and state/fork can outlive it.
-    if !squid_direct_writer::singleShotEnabled() && g.module.imports.len == 0 && !pinfo.has_fork && !pinfo.has_persistent_state {
+    if !wasm::singleShotEnabled() && g.module.imports.len == 0 && !pinfo.has_fork && !pinfo.has_persistent_state {
         for body in m.bodies {
             if isEmittedBody(body) && squid_direct_function::responseAllocationSite(m, body) != 0 {
                 squid_direct_function::enableResponseStaging(g, entry);
@@ -288,33 +293,33 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
         let parameter, has_parameter, error = exportedParameter(g, m, m.bodies[at]);
-        if error != squid_direct_types::Error.none { r_exp.exit(); return error; }
+        if error != Error.none { r_exp.exit(); return error; }
         if !has_parameter { continue; }
         let emitted = squid_direct_function::emitExport(g, m, m.bodies[at], entries);
-        if emitted != squid_direct_types::Error.none { r_exp.exit(); return emitted; }
+        if emitted != Error.none { r_exp.exit(); return emitted; }
         count += 1;
     }
     for at in 0..m.bodies.len {
         if !isEmittedBody(m.bodies[at]) { continue; }
         let parameter, has_parameter, error = exportedParameter(g, m, m.bodies[at]);
-        if error != squid_direct_types::Error.none { r_exp.exit(); return error; }
+        if error != Error.none { r_exp.exit(); return error; }
         if has_parameter { continue; }
         let init_function, error = squid_direct_function::emitConstantExport(g, m, m.bodies[at], constants);
-        if error != squid_direct_types::Error.none { r_exp.exit(); return error; }
+        if error != Error.none { r_exp.exit(); return error; }
         inits.push(init_function);
     }
     let kernel_exports, kerr = squid_direct_function::emitKernelExports(g, m, entries);
-    if kerr != squid_direct_types::Error.none { r_exp.exit(); return kerr; }
+    if kerr != Error.none { r_exp.exit(); return kerr; }
     count += kernel_exports;
     let process_exports, perr = squid_direct_function::emitProcessExports(g, m, entries);
-    if perr != squid_direct_types::Error.none { r_exp.exit(); return perr; }
+    if perr != Error.none { r_exp.exit(); return perr; }
     count += process_exports;
     r_exp.exit();
     if count == 0 && inits.len == 0 { return g.failCode(m, 0, squid_check_diagnostic_code::Code.no_entry, "the entry module exports nothing"); }
     let r_emit = squid_phase_profile::region("direct.emit_all", entry, 0, 0);
     let emitted = g.emitAll();
     r_emit.exitWithItems(0, g.module.functions.len);
-    if emitted != squid_direct_types::Error.none { return emitted; }
+    if emitted != Error.none { return emitted; }
     if g.s.seq_rt_ready { squid_direct_function::patchSeqReleaseEntries(g, inits[..]); }
     var starts: u32[>..<] = [];
     var pools: u32[>..<] = [];
@@ -331,7 +336,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     }
     if pools.len != 0 {
         let pool_function, error = squid_direct_function::poolInits(g, m, pools[..]);
-        if error != squid_direct_types::Error.none { return error; }
+        if error != Error.none { return error; }
         starts.push(pool_function);
     }
     for init_function in inits { starts.push(init_function); }
@@ -344,29 +349,29 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if has_summary {
         g.s.failure = failure;
         g.s.has_failure = true;
-        return squid_direct_types::Error.unsupported;
+        return Error.unsupported;
     }
     var abi: u8[>..<] = [];
     abi.push(8);
-    squid_direct_writer::uleb(abi, count);
-    squid_direct_writer::raw(abi, entries[..]);
-    squid_direct_writer::uleb(abi, inits.len as! u64);
-    squid_direct_writer::raw(abi, constants[..]);
+    wasm::uleb(abi, count);
+    wasm::raw(abi, entries[..]);
+    wasm::uleb(abi, inits.len as! u64);
+    wasm::raw(abi, constants[..]);
     g.module.custom("squid:abi", abi[..]);
-    if squid_direct_writer::testModeEnabled() { emitTestMetadata(g.module, m); }
+    if wasm::testModeEnabled() { emitTestMetadata(g.module, m); }
     emitTrapMetadata(g.module, g.s);
     emitColdMetadata(g);
     if g.s.par_dispatch_import != 0xffffffff && g.module.table.len != 0 && !g.s.exported_par_table {
         g.s.exported_par_table = true;
         let par_run = squid_direct_function::emitParRunHelper(g);
-        g.module.exportItem("squid:par_run", squid_direct_writer::EXPORT_function, par_run);
+        g.module.exportItem("squid:par_run", wasm::EXPORT_function, par_run);
     }
     let trace_memory = g.s.trace_import != 0xffffffff && g.module.has_memory;
     if trace_memory { g.module.setCustom("squid:debug", [1 as u8]); }
     if (g.s.traps.len != 0 || trace_memory) && !g.s.exported_storage && g.module.has_memory {
-        g.module.exportItem("squid:memory", squid_direct_writer::EXPORT_memory, 0);
+        g.module.exportItem("squid:memory", wasm::EXPORT_memory, 0);
     }
-    if count != 0 && !squid_direct_writer::singleShotEnabled() { squid_direct_function::emitInvocationFinish(g, m); }
+    if count != 0 && !wasm::singleShotEnabled() { squid_direct_function::emitInvocationFinish(g, m); }
     for si in 1..g.s.staged_dep_units.len {
         let key = g.s.staged_dep_units[si];
         var sj = si;
@@ -393,7 +398,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;
-            g.module.memory_max_pages = if squid_direct_writer::singleShotEnabled() { 4096 } else { 1 };
+            g.module.memory_max_pages = if wasm::singleShotEnabled() { 4096 } else { 1 };
         }
         let min_pages = (ss_rodata_end + 0xffff) / 0x10000;
         if g.module.memory_pages < min_pages { g.module.memory_pages = min_pages; }
@@ -405,7 +410,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
             }
         }
     }
-    if squid_direct_writer::singleShotEnabled() {
+    if wasm::singleShotEnabled() {
         var ss_meta: u8[5] = [1, 0, 0, 0, 0];
         ss_meta[1] = (ss_rodata_end & 0xff) as u8;
         ss_meta[2] = ((ss_rodata_end >> 8) & 0xff) as u8;
@@ -413,14 +418,14 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         ss_meta[4] = ((ss_rodata_end >> 24) & 0xff) as u8;
         g.module.custom("squid:single_shot", ss_meta[..]);
         if g.s.has_rt {
-            g.module.exportItem("squid:alloc_raw", squid_direct_writer::EXPORT_function, g.s.rt.alloc_raw);
+            g.module.exportItem("squid:alloc_raw", wasm::EXPORT_function, g.s.rt.alloc_raw);
         }
     }
-    g.module.memory64 = squid_direct_writer::memory64Enabled();
+    g.module.memory64 = wasm::memory64Enabled();
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);
-    squid_direct_writer::assemble(g.module, bytes);
+    wasm::assemble(g.module, bytes);
     r_asm.exitWithItems(g.module.functions.len, bytes.len);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 // The parameter type of an exported function, or of an exported constant
@@ -444,19 +449,19 @@ fn exportedParameter(g: Generator&, m: const Module&, body: const Body&) -> Ty, 
     if body.is_function {
         let parameters = m.bodyParameters(body);
         if parameters.len != 1 { return 0, false, g.fail(m, body.root, "io entry functions take exactly one parameter"); }
-        let lowered, error = g.types.lower(m, parameters[0].ty, squid_direct_types::Env {});
-        if error != squid_direct_types::Error.none { return 0, false, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "an exported binding needs a concrete type"); }
-        return lowered, true, squid_direct_types::Error.none;
+        let lowered, error = g.types.lower(m, parameters[0].ty, wasmty::Env {});
+        if error != Error.none { return 0, false, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "an exported binding needs a concrete type"); }
+        return lowered, true, Error.none;
     }
-    let ty, error = g.types.lower(m, m.binding(body.binding).ty, squid_direct_types::Env {});
-    if error != squid_direct_types::Error.none { return 0, false, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "an exported binding needs a concrete type"); }
+    let ty, error = g.types.lower(m, m.binding(body.binding).ty, wasmty::Env {});
+    if error != Error.none { return 0, false, g.failCode(m, body.root, squid_check_diagnostic_code::Code.entry_type, "an exported binding needs a concrete type"); }
     let n = g.types.node(ty);
-    if n.tag == squid_direct_types::Tag.function { return n.a, true, squid_direct_types::Error.none; }
-    return 0, false, squid_direct_types::Error.none;
+    if n.tag == wasmty::Tag.function { return n.a, true, Error.none; }
+    return 0, false, Error.none;
 }
 
 // Whether the outer arrow of `ty` has an effect other than Foreign, plus its diagnostic name if known.
-fn lookupOperationName(m: const Module&, id: squid_check_types::NominalIdentity) -> const u8[:] {
+fn lookupOperationName(m: const Module&, id: types::NominalIdentity) -> const u8[:] {
     for entry in m.operation_names {
         if entry.identity.unit == id.unit && entry.identity.decl == id.decl {
             if entry.diagnostic_name.len != 0 { return m.name(entry.diagnostic_name); }
@@ -464,14 +469,14 @@ fn lookupOperationName(m: const Module&, id: squid_check_types::NominalIdentity)
     }
     return "";
 }
-fn unhandledEffect(g: const Generator&, m: const Module&, ty: squid_check_types::Id) -> bool, const u8[:] {
+fn unhandledEffect(g: const Generator&, m: const Module&, ty: types::Id) -> bool, const u8[:] {
     var arrow = ty;
     var n = m.types.node(arrow);
-    while n.tag == squid_check_types::Tag.forall || n.tag == squid_check_types::Tag.usage {
+    while n.tag == types::Tag.forall || n.tag == types::Tag.usage {
         arrow = n.a;
         n = m.types.node(arrow);
     }
-    if n.tag != squid_check_types::Tag.function || n.c == 0 { return false, ""; }
+    if n.tag != types::Tag.function || n.c == 0 { return false, ""; }
     for label in m.types.rowLabels(n.c) {
         let operation = m.types.operation(label);
         let foreign = operation.identity.unit == 0 && operation.identity.decl == 1 && operation.instance.unit == 0 && operation.instance.decl == 0 && operation.arguments.len == 0;

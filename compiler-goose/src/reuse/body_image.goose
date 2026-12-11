@@ -2,6 +2,12 @@
 // Fixed-width constant edits patch bytes in place; single-unit body edits replay
 // only the changed bodies against the retained direct-backend state when sound.
 namespace squid_reuse_body_image;
+namespace core = squid_check_core;
+namespace emit = squid_direct_emit;
+namespace reloc = squid_direct_relocations;
+namespace wasmty = squid_direct_types;
+namespace wasm = squid_direct_writer;
+namespace iface = squid_reuse_principal_interface;
 import check.core;
 import check.types;
 import check.wire_schema;
@@ -20,7 +26,7 @@ import support.error;
 import support.option;
 import compile;
 
-type Core=squid_check_core::Module;
+type Core=core::Module;
 type Prepared=squid_reuse_partial_dependency::Prepared;
 type Emission=squid_reuse_partial_dependency::Result;
 
@@ -77,7 +83,7 @@ fn canReuseReceipt(prev:const LayoutReceipt&,cur:squid_check_wire_schema::NonSta
 }
 
 struct Image {
-    layout:squid_direct_relocations::Snapshot=squid_direct_relocations::Snapshot{},
+    layout:reloc::Snapshot=reloc::Snapshot{},
     bytes:u8[:]=default<u8[:]>(),
     functions:i64=0,
     sparks_vectorized:i64=0,
@@ -95,14 +101,14 @@ struct Replay {
     valid:bool=false,
     used:bool=false,
     needs_reset:bool=false,
-    types:squid_direct_types::Types&,
-    module:squid_direct_writer::Module&,
-    state:squid_direct_emit::State&
+    types:wasmty::Types&,
+    module:wasm::Module&,
+    state:emit::State&
 }
 
 fn encode(out:u8[>..<]&,opcode:u8,value:u32)->bool {
-    if opcode==squid_direct_writer::OP_i32_const { squid_direct_writer::sleb(out,value as! i32); return true; }
-    if opcode==squid_direct_writer::OP_f32_const { squid_direct_writer::word(out,value); return true; }
+    if opcode==wasm::OP_i32_const { wasm::sleb(out,value as! i32); return true; }
+    if opcode==wasm::OP_f32_const { wasm::word(out,value); return true; }
     return false;
 }
 
@@ -126,7 +132,7 @@ fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,rep
         let old .= previous.units[i];
         if previous.paths[i]!=next.paths[i] || !squid_reuse_body_shape::same_check_core_Module(old,unit) { return default<u8[:]>(),-1; }
         for node,id in unit.nodes {
-            if node.tag==squid_check_core::Tag.constant && node.a!=old.nodes[id].a {
+            if node.tag==core::Tag.constant && node.a!=old.nodes[id].a {
                 if node.ty==squid_check_types::f32_type && !isSafeF32Relocation(old.nodes[id].a,node.a) { return default<u8[:]>(),-1; }
                 changed.put(((unit.unit as u64)<<32) | id as u32,0);
             }
@@ -145,7 +151,7 @@ fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,rep
         let opcode=image.bytes[site.offset];
         let old_val=previous.units[site.unit-1].nodes[site.node].a;
         let new_val=next.units[site.unit-1].nodes[site.node].a;
-        if opcode==squid_direct_writer::OP_f32_const && !isSafeF32Relocation(old_val,new_val) { return default<u8[:]>(),-1; }
+        if opcode==wasm::OP_f32_const && !isSafeF32Relocation(old_val,new_val) { return default<u8[:]>(),-1; }
         old_bytes.clear();new_bytes.clear();
         if !encode(old_bytes,opcode,old_val) { return default<u8[:]>(),-1; }
         let encoded=encode(new_bytes,opcode,new_val);
@@ -185,23 +191,23 @@ fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,rep
 fn sameUnit(a:const Core&,b:const Core&)->bool {
     if !squid_reuse_body_shape::same_check_core_Module(a,b) { return false; }
     for n,i in a.nodes {
-        if n.tag==squid_check_core::Tag.constant && n.a!=b.nodes[i].a { return false; }
+        if n.tag==core::Tag.constant && n.a!=b.nodes[i].a { return false; }
     }
     return true;
 }
 
-fn resolveRef(units:const Core[:],m:const Core&,target:squid_check_core::BindingRef)->squid_check_core::BindingRef {
-    var current=squid_check_core::BindingRef{target.unit,target.binding};
+fn resolveRef(units:const Core[:],m:const Core&,target:core::BindingRef)->core::BindingRef {
+    var current=core::BindingRef{target.unit,target.binding};
     if current.unit==0 { current.unit=m.unit; }
     for step in 0..64 {
         if current.unit==0 || current.unit>units.len { return current; }
         let u .= units[current.unit-1];
         if current.binding>=u.bindings.len { return current; }
         let b=u.bindings[current.binding];
-        if b.kind!=squid_reuse_principal_interface::Kind.external { return current; }
+        if b.kind!=iface::Kind.external { return current; }
         var nu=b.target.unit;
         if nu==0 { nu=current.unit; }
-        current=squid_check_core::BindingRef{nu,b.target.binding};
+        current=core::BindingRef{nu,b.target.binding};
     }
     return current;
 }
@@ -213,7 +219,7 @@ fn sameImporter(old:const Core[:],updated:const Core[:],i:i64,edit:u32)->bool {
     for x,at in a.bindings {
         var y=b.bindings[at];
         if x.target!=y.target {
-            if x.kind!=squid_reuse_principal_interface::Kind.external || y.kind!=x.kind { return false; }
+            if x.kind!=iface::Kind.external || y.kind!=x.kind { return false; }
             let left=resolveRef(old,a,x.target);
             let right=resolveRef(updated,b,y.target);
             if left!=right || left.unit==edit || left.unit==a.unit || left.unit==0 { return false; }
@@ -259,7 +265,7 @@ recursive fn samePattern(a:const Core&,pa:u32,b:const Core&,pb:u32,locals:LocalM
             return true;
         },
         product,collection=>{
-            if na.tag==squid_check_core::PatternTag.collection && na.c!=nb.c { return false; }
+            if na.tag==core::PatternTag.collection && na.c!=nb.c { return false; }
             let ca=a.patternChildren(pa);
             let cb=b.patternChildren(pb);
             if ca.len!=cb.len { return false; }
@@ -269,7 +275,7 @@ recursive fn samePattern(a:const Core&,pa:u32,b:const Core&,pb:u32,locals:LocalM
             return true;
         },
         record_payload=>{
-            if !squid_check_core::sameCoreType(a,na.ty,b,nb.ty,0) { return false; }
+            if !core::sameCoreType(a,na.ty,b,nb.ty,0) { return false; }
             return samePattern(a,na.b,b,nb.b,locals,depth+1);
         },
         _=>{ return false; },
@@ -280,15 +286,15 @@ fn sameProjection(a:const Core&,pa_id:u32,b:const Core&,pb_id:u32)->bool {
     let pa=a.projection(pa_id);
     let pb=b.projection(pb_id);
     if pa.nominal!=pb.nominal || pa.variants.len!=pb.variants.len { return false; }
-    if !squid_check_core::sameCoreType(a,pa.source_type,b,pb.source_type,0) || !squid_check_core::sameCoreType(a,pa.result_type,b,pb.result_type,0) { return false; }
+    if !core::sameCoreType(a,pa.source_type,b,pb.source_type,0) || !core::sameCoreType(a,pa.result_type,b,pb.result_type,0) { return false; }
     if pa.field!=0 || pb.field!=0 {
-        if !squid_check_core::sameFieldSymbol(a,pa.field,b,pb.field) { return false; }
+        if !core::sameFieldSymbol(a,pa.field,b,pb.field) { return false; }
     }
     let va=a.projectionVariants(pa_id);
     let vb=b.projectionVariants(pb_id);
     if va.len!=vb.len { return false; }
     for i in 0..va.len {
-        if va[i].tag!=vb[i].tag || !squid_check_core::sameFieldSymbol(a,va[i].field,b,vb[i].field) { return false; }
+        if va[i].tag!=vb[i].tag || !core::sameFieldSymbol(a,va[i].field,b,vb[i].field) { return false; }
     }
     return true;
 }
@@ -299,14 +305,14 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
     let na=a.node(ia);
     let nb=b.node(ib);
     if na.tag!=nb.tag || na.op!=nb.op { return false; }
-    if !squid_check_core::sameCoreType(a,na.ty,b,nb.ty,0) { return false; }
+    if !core::sameCoreType(a,na.ty,b,nb.ty,0) { return false; }
     match na.tag {
         constant=>{ return na.a==nb.a && na.b==nb.b && na.c==nb.c; },
         reference=>{
             let ra=a.references[na.a];
             let rb=b.references[nb.a];
-            let local_a=(ra.unit==0 || ra.unit==a.unit) && a.bindings[ra.binding].kind!=squid_reuse_principal_interface::Kind.global && a.bindings[ra.binding].kind!=squid_reuse_principal_interface::Kind.external;
-            let local_b=(rb.unit==0 || rb.unit==b.unit) && b.bindings[rb.binding].kind!=squid_reuse_principal_interface::Kind.global && b.bindings[rb.binding].kind!=squid_reuse_principal_interface::Kind.external;
+            let local_a=(ra.unit==0 || ra.unit==a.unit) && a.bindings[ra.binding].kind!=iface::Kind.global && a.bindings[ra.binding].kind!=iface::Kind.external;
+            let local_b=(rb.unit==0 || rb.unit==b.unit) && b.bindings[rb.binding].kind!=iface::Kind.global && b.bindings[rb.binding].kind!=iface::Kind.external;
             if local_a!=local_b { return false; }
             if local_a {
                 let mapped,ok=lookupLocal(locals,ra.binding);
@@ -315,7 +321,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
             return resolveRef(old_units,a,ra)==resolveRef(new_units,b,rb);
         },
         scalar,logical,apply=>{
-            if na.tag==squid_check_core::Tag.scalar && na.c!=nb.c { return false; }
+            if na.tag==core::Tag.scalar && na.c!=nb.c { return false; }
             return sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1) &&
                    sameCoreExpr(old_units,a,na.b,new_units,b,nb.b,locals,blocks,depth+1);
         },
@@ -358,7 +364,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
         },
         block_,suite=>{
             let bmark=blocks.items.len;
-            if na.tag==squid_check_core::Tag.block_ { mapBind(blocks,ia,ib); }
+            if na.tag==core::Tag.block_ { mapBind(blocks,ia,ib); }
             let ca=a.children(ia);
             let cb=b.children(ib);
             if ca.len!=cb.len { blocks.items.resize(bmark); return false; }
@@ -380,7 +386,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
                 if !ok || mapped!=nb.c-2 { return false; }
             } else if na.c!=nb.c { return false; }
             if !sameCoreExpr(old_units,a,na.b,new_units,b,nb.b,locals,blocks,depth+1) { return false; }
-            if !squid_check_core::sameCoreType(a,a.binding(na.a).ty,b,b.binding(nb.a).ty,0) { return false; }
+            if !core::sameCoreType(a,a.binding(na.a).ty,b,b.binding(nb.a).ty,0) { return false; }
             mapBind(locals,na.a,nb.a);
             return true;
         },
@@ -402,7 +408,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
             return ok && mapped==nb.b;
         },
         product,array,construct=>{
-            if na.tag==squid_check_core::Tag.construct {
+            if na.tag==core::Tag.construct {
                 if na.a!=nb.a || na.c!=nb.c { return false; }
                 return sameCoreExpr(old_units,a,na.b,new_units,b,nb.b,locals,blocks,depth+1);
             }
@@ -447,10 +453,10 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
             if sa.len!=sb.len { return false; }
             for i in 0..sa.len {
                 if sa[i].kind!=sb[i].kind { return false; }
-                if !squid_check_core::sameCoreType(a,sa[i].source_type,b,sb[i].source_type,0) || !squid_check_core::sameCoreType(a,sa[i].result_type,b,sb[i].result_type,0) { return false; }
-                if sa[i].kind==squid_check_core::UpdateKind.index {
+                if !core::sameCoreType(a,sa[i].source_type,b,sb[i].source_type,0) || !core::sameCoreType(a,sa[i].result_type,b,sb[i].result_type,0) { return false; }
+                if sa[i].kind==core::UpdateKind.index {
                     if !sameCoreExpr(old_units,a,sa[i].index,new_units,b,sb[i].index,locals,blocks,depth+1) { return false; }
-                } else if sa[i].kind==squid_check_core::UpdateKind.comptime_field {
+                } else if sa[i].kind==core::UpdateKind.comptime_field {
                     let binder,found=lookupLocal(locals,sa[i].projection);
                     if !found || binder!=sb[i].projection { return false; }
                 } else {
@@ -467,7 +473,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
             let ca=a.call(ia);
             let cb=b.call(ib);
             if resolveRef(old_units,a,ca.target)!=resolveRef(new_units,b,cb.target) { return false; }
-            if ca.own!=cb.own || !squid_check_core::sameCoreType(a,ca.callee_type,b,cb.callee_type,0) { return false; }
+            if ca.own!=cb.own || !core::sameCoreType(a,ca.callee_type,b,cb.callee_type,0) { return false; }
             if ca.arguments.len!=cb.arguments.len { return false; }
             for i in 0..ca.arguments.len {
                 if !sameCoreExpr(old_units,a,ca.arguments[i],new_units,b,cb.arguments[i],locals,blocks,depth+1) { return false; }
@@ -501,14 +507,14 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
         },
         constructor_function,primitive_function=>{ return na.a==nb.a; },
         result_associated=>{
-            if !squid_check_core::sameFieldSymbol(a,na.b,b,nb.b) { return false; }
+            if !core::sameFieldSymbol(a,na.b,b,nb.b) { return false; }
             return sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1);
         },
         closure=>{
             let ca=a.closure(ia);
             let cb=b.closure(ib);
             if ca.parameter.inferred!=cb.parameter.inferred { return false; }
-            if !squid_check_core::sameCoreType(a,ca.function_type,b,cb.function_type,0) || !squid_check_core::sameCoreType(a,ca.parameter.ty,b,cb.parameter.ty,0) { return false; }
+            if !core::sameCoreType(a,ca.function_type,b,cb.function_type,0) || !core::sameCoreType(a,ca.parameter.ty,b,cb.parameter.ty,0) { return false; }
             let caps_a=a.closureCaptures(ia);
             let caps_b=b.closureCaptures(ib);
             if caps_a.len!=caps_b.len { return false; }
@@ -615,7 +621,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
         },
         associated=>{
             if na.c!=0 || nb.c!=0 {
-                if !squid_check_core::sameFieldSymbol(a,na.c,b,nb.c) { return false; }
+                if !core::sameFieldSymbol(a,na.c,b,nb.c) { return false; }
             }
             return sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1) &&
                    sameCoreExpr(old_units,a,na.b,new_units,b,nb.b,locals,blocks,depth+1);
@@ -629,18 +635,18 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
             let oa=a.operationValue(ia);
             let ob=b.operationValue(ib);
             if oa.identity!=ob.identity || oa.instance!=ob.instance || oa.arguments.len!=ob.arguments.len { return false; }
-            if !squid_check_core::sameCoreType(a,oa.signature,b,ob.signature,0) || !squid_check_core::sameCoreType(a,oa.witness_result,b,ob.witness_result,0) { return false; }
+            if !core::sameCoreType(a,oa.signature,b,ob.signature,0) || !core::sameCoreType(a,oa.witness_result,b,ob.witness_result,0) { return false; }
             if !sameCoreExpr(old_units,a,oa.witness,new_units,b,ob.witness,locals,blocks,depth+1) { return false; }
             if !sameCoreExpr(old_units,a,oa.capability,new_units,b,ob.capability,locals,blocks,depth+1) { return false; }
             let aa=a.operationValueArguments(ia);
             let bb=b.operationValueArguments(ib);
-            for i in 0..aa.len { if !squid_check_core::sameCoreType(a,aa[i],b,bb[i],0) { return false; } }
+            for i in 0..aa.len { if !core::sameCoreType(a,aa[i],b,bb[i],0) { return false; } }
             return true;
         },
         flat_op=>{
             if na.c!=nb.c { return false; }
-            if na.c==squid_check_core::flat_op_kernel_handle || na.c==squid_check_core::flat_op_process_handle { return na.a==nb.a; }
-            return squid_check_core::sameCoreType(a,na.b,b,nb.b,0) && sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1);
+            if na.c==core::flat_op_kernel_handle || na.c==core::flat_op_process_handle { return na.a==nb.a; }
+            return core::sameCoreType(a,na.b,b,nb.b,0) && sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1);
         },
         with_handle=>{
             if !sameCoreExpr(old_units,a,na.a,new_units,b,nb.a,locals,blocks,depth+1) { return false; }
@@ -677,7 +683,7 @@ recursive fn sameCoreExpr(old_units:const Core[:],a:const Core&,ia:u32,new_units
     }
 }
 
-fn sameBodyShape(old_units:const Core[:],a:const Core&,ob:squid_check_core::Body,new_units:const Core[:],b:const Core&,nb:squid_check_core::Body)->bool {
+fn sameBodyShape(old_units:const Core[:],a:const Core&,ob:core::Body,new_units:const Core[:],b:const Core&,nb:core::Body)->bool {
     if ob.scheme.variables.len!=nb.scheme.variables.len || ob.scheme.obligations.len!=nb.scheme.obligations.len { return false; }
     var locals=LocalMap{};
     var blocks=LocalMap{};
@@ -706,13 +712,13 @@ fn findEditedBindings(old_units:const Core[:],new_units:const Core[:],unit:u32,e
     }
     for i in 0..a.constructors.len {
         let ca=a.constructors[i]; let cb=b.constructors[i];
-        if ca.tag!=cb.tag || ca.nominal!=cb.nominal || !squid_check_core::sameFieldSymbol(a,ca.name,b,cb.name) { return false; }
-        if !squid_check_core::sameCoreType(a,ca.payload,b,cb.payload,0) || !squid_check_core::sameCoreType(a,ca.scheme.root,b,cb.scheme.root,0) { return false; }
+        if ca.tag!=cb.tag || ca.nominal!=cb.nominal || !core::sameFieldSymbol(a,ca.name,b,cb.name) { return false; }
+        if !core::sameCoreType(a,ca.payload,b,cb.payload,0) || !core::sameCoreType(a,ca.scheme.root,b,cb.scheme.root,0) { return false; }
     }
     for i in 0..a.associated.len {
         let aa=a.associated[i]; let ab=b.associated[i];
         if aa.identity!=ab.identity || aa.operator!=ab.operator || resolveRef(old_units,a,aa.target)!=resolveRef(new_units,b,ab.target) { return false; }
-        if (aa.member!=0 || ab.member!=0) && !squid_check_core::sameFieldSymbol(a,aa.member,b,ab.member) { return false; }
+        if (aa.member!=0 || ab.member!=0) && !core::sameFieldSymbol(a,aa.member,b,ab.member) { return false; }
     }
     if a.primitives!=b.primitives || a.operation_names!=b.operation_names || a.type_tags!=b.type_tags || a.tag_calls!=b.tag_calls { return false; }
     if a.contracts.len!=0 && (a.contracts!=b.contracts || a.contract_members!=b.contract_members) { return false; }
@@ -722,15 +728,15 @@ fn findEditedBindings(old_units:const Core[:],new_units:const Core[:],unit:u32,e
     // External bindings can shift indices when an edited function adds/removes
     // locals before a lazily-imported callee; sameCoreExpr resolves through them.
     for ob,bi in a.bindings {
-        if ob.kind!=squid_reuse_principal_interface::Kind.global { continue; }
+        if ob.kind!=iface::Kind.global { continue; }
         if bi>=b.bindings.len { return false; }
         let nb=b.bindings[bi];
         if ob.kind!=nb.kind || ob.private!=nb.private || ob.body_id!=nb.body_id ||
            ob.capability_parameters!=nb.capability_parameters || ob.has_explicit!=nb.has_explicit { return false; }
-        if !(spliced && ob.ty==nb.ty) && !squid_check_core::sameCoreType(a,ob.ty,b,nb.ty,0) { return false; }
+        if !(spliced && ob.ty==nb.ty) && !core::sameCoreType(a,ob.ty,b,nb.ty,0) { return false; }
     }
     for nb,bi in b.bindings {
-        if nb.kind!=squid_reuse_principal_interface::Kind.global { continue; }
+        if nb.kind!=iface::Kind.global { continue; }
         if bi>=a.bindings.len || a.bindings[bi].kind!=nb.kind { return false; }
     }
 
@@ -746,7 +752,7 @@ fn findEditedBindings(old_units:const Core[:],new_units:const Core[:],unit:u32,e
         let pb=b.bodyParameters(nb);
         if pa.len!=pb.len { return false; }
         for pi in 0..pa.len {
-            if pa[pi].inferred!=pb[pi].inferred || !squid_check_core::sameCoreType(a,pa[pi].ty,b,pb[pi].ty,0) { return false; }
+            if pa[pi].inferred!=pb[pi].inferred || !core::sameCoreType(a,pa[pi].ty,b,pb[pi].ty,0) { return false; }
         }
         if !sameBodyShape(old_units,a,ob,new_units,b,nb) {
             if ob.exported && !ob.is_function { return false; }
@@ -762,14 +768,14 @@ fn containsU32(list:const u32[:],value:u32)->bool {
     return false;
 }
 
-fn hasStagedUnit(sites:const squid_direct_relocations::Site[:],unit:u32)->bool {
+fn hasStagedUnit(sites:const reloc::Site[:],unit:u32)->bool {
     for site in sites {
         if site.offset==-1 && site.unit==unit { return true; }
     }
     return false;
 }
 
-fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:squid_direct_relocations::Snapshot&)->bool {
+fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
     if !replay.valid || image.bytes.len==0 { return false; }
     if previous.entry!=next.entry || previous.units.len!=next.units.len { return false; }
     var differing:u32[>..<]=[];
@@ -823,7 +829,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     for i in 0..functions { skip_fn.push(0); }
     for index in 0..instances {
         let item=s.instances[index];
-        if (item.key.kind==squid_direct_emit::InstanceKind.named || item.key.kind==squid_direct_emit::InstanceKind.partial) &&
+        if (item.key.kind==emit::InstanceKind.named || item.key.kind==emit::InstanceKind.partial) &&
            item.key.unit==changed_unit && containsU32(edited[..],item.key.id) {
             to_replay.push(index as u32);
             skip_fn[item.function-w.imports.len]=1;
@@ -831,7 +837,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     }
     var inl_queue:u64[>..<]=[];
     for eb in edited {
-        let ck=squid_direct_emit::key64(changed_unit,eb);
+        let ck=emit::key64(changed_unit,eb);
         let _,in_rodata=s.rodata_map.get(ck);
         if in_rodata { return false; }
         let _,was_inlined=s.inlined_callees.get(ck);
@@ -851,20 +857,20 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
             // Walk up enclosing lambda parents to the owning named/partial instance.
             var target_inst=edge.caller_inst;
             var steps:i64=0;
-            while s.instances[target_inst].key.kind==squid_direct_emit::InstanceKind.lambda && steps<32 {
+            while s.instances[target_inst].key.kind==emit::InstanceKind.lambda && steps<32 {
                 let p=s.instances[target_inst].key.parent;
                 if (p as i64)>=instances { break; }
                 target_inst=p;
                 steps+=1;
             }
             let caller=s.instances[target_inst];
-            if caller.key.kind!=squid_direct_emit::InstanceKind.named && caller.key.kind!=squid_direct_emit::InstanceKind.partial { return false; }
+            if caller.key.kind!=emit::InstanceKind.named && caller.key.kind!=emit::InstanceKind.partial { return false; }
             if !containsU32(to_replay[..],target_inst) {
                 to_replay.push(target_inst);
                 skip_fn[caller.function-w.imports.len]=1;
                 if to_replay.len>32 { return false; }
-                if caller.key.kind==squid_direct_emit::InstanceKind.named {
-                    let cck=squid_direct_emit::key64(caller.key.unit,caller.key.id);
+                if caller.key.kind==emit::InstanceKind.named {
+                    let cck=emit::key64(caller.key.unit,caller.key.id);
                     let _,c_inlined=s.inlined_callees.get(cck);
                     if c_inlined {
                         var seen_ck=false;
@@ -880,7 +886,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     var replay_child_lambdas:u32[>..<]=[];
     for index in 0..instances {
         let item=s.instances[index];
-        if item.key.kind==squid_direct_emit::InstanceKind.lambda && containsU32(to_replay[..],item.key.parent) {
+        if item.key.kind==emit::InstanceKind.lambda && containsU32(to_replay[..],item.key.parent) {
             replay_child_lambdas.push(index as u32);
             skip_fn[item.function-w.imports.len]=1;
         }
@@ -891,7 +897,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
         lam_scan+=1;
         for index in 0..instances {
             let item=s.instances[index];
-            if item.key.kind==squid_direct_emit::InstanceKind.lambda && item.key.parent==parent_lam && !containsU32(replay_child_lambdas[..],index as u32) {
+            if item.key.kind==emit::InstanceKind.lambda && item.key.parent==parent_lam && !containsU32(replay_child_lambdas[..],index as u32) {
                 if replay_child_lambdas.len>=64 { return false; }
                 replay_child_lambdas.push(index as u32);
                 skip_fn[item.function-w.imports.len]=1;
@@ -903,10 +909,10 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     for index in 0..instances {
         let item=s.instances[index];
         if item.key.unit!=changed_unit { continue; }
-        if item.key.kind==squid_direct_emit::InstanceKind.pool ||
-           (item.key.kind==squid_direct_emit::InstanceKind.primitive && (item.key.id & 0x80000000)==0) {
+        if item.key.kind==emit::InstanceKind.pool ||
+           (item.key.kind==emit::InstanceKind.primitive && (item.key.id & 0x80000000)==0) {
             if containsU32(edited[..],item.key.id) { return false; }
-        } else if item.key.kind==squid_direct_emit::InstanceKind.lambda && !containsU32(replay_child_lambdas[..],index as u32) {
+        } else if item.key.kind==emit::InstanceKind.lambda && !containsU32(replay_child_lambdas[..],index as u32) {
             if !is_spliced && ((item.key.id as i64)>=old_m.nodes.len || (item.key.id as i64)>=m.nodes.len || old_m.nodes[item.key.id].tag!=m.nodes[item.key.id].tag) {
                 return false;
             }
@@ -941,9 +947,9 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
         var drop_unit:u32=0;
         if old_m.nodes.len!=m.nodes.len { drop_unit=changed_unit; }
         var bytes:u8[>..<]=[];
-        squid_direct_relocations::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
-        squid_direct_writer::assemble(w,bytes);
-        pending=squid_direct_relocations::finish();
+        reloc::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
+        wasm::assemble(w,bytes);
+        pending=reloc::finish();
         out_bytes=squid_reuse_dependency_consumer::ownBytes(bytes[..]);
         return true;
     }
@@ -961,20 +967,20 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     let traps_before=s.traps.len;
     var drop_unit:u32=0;
     if old_m.nodes.len!=m.nodes.len { drop_unit=changed_unit; }
-    squid_direct_relocations::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
+    reloc::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
 
-    var g=squid_direct_emit::Generator{types:replay.types,module:w,s:s,units:next.units};
+    var g=emit::Generator{types:replay.types,module:w,s:s,units:next.units};
     var lam_worklist:u32[64]=[0; 64];
     for id in to_replay {
         let item=s.instances[id];
-        if item.key.kind==squid_direct_emit::InstanceKind.named {
+        if item.key.kind==emit::InstanceKind.named {
             let um .= next.units[item.key.unit-1];
             let body .= um.body(item.key.id);
-            if !body { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false; }
-            var env=squid_direct_types::Env{};
+            if !body { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false; }
+            var env=wasmty::Env{};
             g.types.match_(um,um.binding(item.key.id).ty,item.key.ty,env);
-            if squid_direct_emit::solveObligationsPublic(g,um,body.scheme.obligations,env)!=squid_direct_types::Error.none {
-                s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false;
+            if emit::solveObligationsPublic(g,um,body.scheme.obligations,env)!=wasmty::Error.none {
+                s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
             }
             s.instances[id].env=env;
         }
@@ -985,7 +991,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
         for lam in replay_child_lambdas {
             if s.instances[lam].key.parent==id {
                 if s.replay_lambdas_len>=32 {
-                    s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false;
+                    s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
                 }
                 s.replay_lambdas[s.replay_lambdas_len]=lam;
                 s.replay_lambdas_len+=1;
@@ -994,12 +1000,12 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
         s.instances[id].inferring=item.was_inferred;
         let err=squid_direct_function::emitInstance(g,id);
         s.instances[id].inferring=false;
-        if err!=squid_direct_types::Error.none || s.instances[id].result!=item.result || s.replay_lambda_pos!=s.replay_lambdas_len {
-            s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false;
+        if err!=wasmty::Error.none || s.instances[id].result!=item.result || s.replay_lambda_pos!=s.replay_lambdas_len {
+            s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
         }
         var lw_len:i64=0;
         for li in 0..s.replay_lambda_queue_len {
-            if lw_len>=64 { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false; }
+            if lw_len>=64 { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false; }
             lam_worklist[lw_len]=s.replay_lambda_queue[li];
             lw_len+=1;
         }
@@ -1014,7 +1020,7 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
             for child_lam in replay_child_lambdas {
                 if s.instances[child_lam].key.parent==lam {
                     if s.replay_lambdas_len>=32 {
-                        s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false;
+                        s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
                     }
                     s.replay_lambdas[s.replay_lambdas_len]=child_lam;
                     s.replay_lambdas_len+=1;
@@ -1024,11 +1030,11 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
             s.instances[lam].inferring=litem.was_inferred;
             let lerr=squid_direct_function::emitInstance(g,lam);
             s.instances[lam].inferring=false;
-            if lerr!=squid_direct_types::Error.none || s.instances[lam].result!=litem.result || s.replay_lambda_pos!=s.replay_lambdas_len {
-                s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false;
+            if lerr!=wasmty::Error.none || s.instances[lam].result!=litem.result || s.replay_lambda_pos!=s.replay_lambdas_len {
+                s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
             }
             for li in 0..s.replay_lambda_queue_len {
-                if lw_len>=64 { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; squid_direct_relocations::abortReplay(); return false; }
+                if lw_len>=64 { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false; }
                 lam_worklist[lw_len]=s.replay_lambda_queue[li];
                 lw_len+=1;
             }
@@ -1039,17 +1045,17 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
     }
     s.replaying=false;
     if s.has_failure || s.failures.len!=0 || !s.dep_match {
-        squid_direct_relocations::abortReplay();
+        reloc::abortReplay();
         return false;
     }
     if instances!=s.instances.len || functions!=w.functions.len || s.traps.len!=traps_before ||
        sections!=[w.signatures.len,w.imports.len,w.table.len,w.globals.len,w.exports.len,w.data.len,w.customs.len] {
-        squid_direct_relocations::abortReplay();
+        reloc::abortReplay();
         return false;
     }
     var bytes:u8[>..<]=[];
-    squid_direct_writer::assemble(w,bytes);
-    pending=squid_direct_relocations::finish();
+    wasm::assemble(w,bytes);
+    pending=reloc::finish();
     if hasStagedUnit(pending.sites,changed_unit) {
         pending.deinit();
         return false;

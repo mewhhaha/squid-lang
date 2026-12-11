@@ -1,5 +1,6 @@
 // Source-shaped JSON projections use typed values; ownership metadata stays private.
 namespace squid_json;
+namespace err = squid_error;
 import std;
 import .error;
 import .option;
@@ -7,9 +8,9 @@ import .bytes;
 struct Options { emit_strings_as_arrays: bool = false,emit_nonportable_numbers_as_strings: bool = false }
 enum FrameKind { object,array }
 struct Frame { kind: FrameKind = FrameKind.object,first: bool = true }
-struct Writer { out: u8[>..]&,options: Options,frames: Frame[256] = [Frame {..};256],depth: i64 = 0,failure: squid_error::Error = squid_error::Error.none }
+struct Writer { out: u8[>..]&,options: Options,frames: Frame[256] = [Frame {..};256],depth: i64 = 0,failure: err::Error = err::Error.none }
 struct Raw { bytes: const u8[:] }
-fn fail(writer: Writer&,error: squid_error::Error) -> squid_error::Error { if writer.failure == squid_error::Error.none { writer.failure = error; } return writer.failure; }
+fn fail(writer: Writer&,error: err::Error) -> err::Error { if writer.failure == err::Error.none { writer.failure = error; } return writer.failure; }
 // 1 denotes a six-byte Unicode escape. Other nonzero entries are short escape suffixes.
 let escapes: u8[256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 98, 116, 110, 1, 102, 114, 1, 1,
@@ -47,8 +48,8 @@ inline fn cleanPrefix(text: const u8[:]) -> i64 {
     for byte, i in rest { if escapes[byte] != 0 { return text.len-rest.len+i; } }
     return text.len;
 }
-fn quoted(writer: Writer&,text: const u8[:]) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
+fn quoted(writer: Writer&,text: const u8[:]) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; }
     let hex = "0123456789abcdef";
     writer.out.push('"');
     var start: i64 = 0;
@@ -73,61 +74,61 @@ fn quoted(writer: Writer&,text: const u8[:]) -> squid_error::Error {
     if text.len-start == 1 { writer.out.push(text[start]); }
     else if start < text.len { writer.out.append(text[start..]); }
     writer.out.push('"');
-    return squid_error::Error.none;
+    return err::Error.none;
 }
-fn beginObject(writer: Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } if writer.depth == 256 { return fail(writer,squid_error::Error.module_too_large); } writer.out.push('{'); writer.frames[writer.depth] = Frame { FrameKind.object,true , ..}; writer.depth++; return squid_error::Error.none; }
-fn endObject(writer: Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == FrameKind.object); writer.depth--; writer.out.push('}'); return squid_error::Error.none; }
-fn beginArray(writer: Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } if writer.depth == 256 { return fail(writer,squid_error::Error.module_too_large); } writer.out.push('['); writer.frames[writer.depth] = Frame { FrameKind.array,true , ..}; writer.depth++; return squid_error::Error.none; }
-fn endArray(writer: Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == FrameKind.array); writer.depth--; writer.out.push(']'); return squid_error::Error.none; }
-fn separator(writer: Writer&,kind: FrameKind) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == kind);
-    if !writer.frames[writer.depth - 1].first { writer.out.push(','); } writer.frames[writer.depth - 1].first = false; return squid_error::Error.none;
+fn beginObject(writer: Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } if writer.depth == 256 { return fail(writer,err::Error.module_too_large); } writer.out.push('{'); writer.frames[writer.depth] = Frame { FrameKind.object,true , ..}; writer.depth++; return err::Error.none; }
+fn endObject(writer: Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == FrameKind.object); writer.depth--; writer.out.push('}'); return err::Error.none; }
+fn beginArray(writer: Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } if writer.depth == 256 { return fail(writer,err::Error.module_too_large); } writer.out.push('['); writer.frames[writer.depth] = Frame { FrameKind.array,true , ..}; writer.depth++; return err::Error.none; }
+fn endArray(writer: Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == FrameKind.array); writer.depth--; writer.out.push(']'); return err::Error.none; }
+fn separator(writer: Writer&,kind: FrameKind) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; } assert(writer.depth != 0 && writer.frames[writer.depth - 1].kind == kind);
+    if !writer.frames[writer.depth - 1].first { writer.out.push(','); } writer.frames[writer.depth - 1].first = false; return err::Error.none;
 }
-fn key(writer: Writer&,name: const u8[:]) -> squid_error::Error { let separated = separator(writer,FrameKind.object); if separated != squid_error::Error.none { return separated; } let quoted = quoted(writer,name); if quoted != squid_error::Error.none { return quoted; } writer.out.push(':'); return squid_error::Error.none; }
-fn field<T>(writer: Writer&,name: const u8[:],value: T) -> squid_error::Error { let named = key(writer,name); if named != squid_error::Error.none { return named; } return write(writer,value); }
-fn element<T>(writer: Writer&,value: T) -> squid_error::Error { let separated = separator(writer,FrameKind.array); if separated != squid_error::Error.none { return separated; } return write(writer,value); }
-fn nullValue(writer: Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } writer.out.append("null"); return squid_error::Error.none; }
-fn squid_json::squidJsonWrite(value: bool,writer: squid_json::Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } if value { writer.out.append("true"); } else { writer.out.append("false"); } return squid_error::Error.none; }
-fn unsignedValue(writer: Writer&,value: u64) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; } let quoted = writer.options.emit_nonportable_numbers_as_strings && value > 9007199254740991;
-    if quoted { writer.out.push('"'); } format(writer.out,value); if quoted { writer.out.push('"'); } return squid_error::Error.none;
+fn key(writer: Writer&,name: const u8[:]) -> err::Error { let separated = separator(writer,FrameKind.object); if separated != err::Error.none { return separated; } let quoted = quoted(writer,name); if quoted != err::Error.none { return quoted; } writer.out.push(':'); return err::Error.none; }
+fn field<T>(writer: Writer&,name: const u8[:],value: T) -> err::Error { let named = key(writer,name); if named != err::Error.none { return named; } return write(writer,value); }
+fn element<T>(writer: Writer&,value: T) -> err::Error { let separated = separator(writer,FrameKind.array); if separated != err::Error.none { return separated; } return write(writer,value); }
+fn nullValue(writer: Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } writer.out.append("null"); return err::Error.none; }
+fn squid_json::squidJsonWrite(value: bool,writer: squid_json::Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } if value { writer.out.append("true"); } else { writer.out.append("false"); } return err::Error.none; }
+fn unsignedValue(writer: Writer&,value: u64) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; } let quoted = writer.options.emit_nonportable_numbers_as_strings && value > 9007199254740991;
+    if quoted { writer.out.push('"'); } format(writer.out,value); if quoted { writer.out.push('"'); } return err::Error.none;
 }
-fn signedValue(writer: Writer&,value: i64) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; } let quoted = writer.options.emit_nonportable_numbers_as_strings && (value < -9007199254740991 || value > 9007199254740991);
-    if quoted { writer.out.push('"'); } format(writer.out,value); if quoted { writer.out.push('"'); } return squid_error::Error.none;
+fn signedValue(writer: Writer&,value: i64) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; } let quoted = writer.options.emit_nonportable_numbers_as_strings && (value < -9007199254740991 || value > 9007199254740991);
+    if quoted { writer.out.push('"'); } format(writer.out,value); if quoted { writer.out.push('"'); } return err::Error.none;
 }
-fn squid_json::squidJsonWrite(value: u8,writer: squid_json::Writer&) -> squid_error::Error { squid_json::unsignedValue(writer,value as u64) }
-fn squid_json::squidJsonWrite(value: u16,writer: squid_json::Writer&) -> squid_error::Error { squid_json::unsignedValue(writer,value as u64) }
-fn squid_json::squidJsonWrite(value: u32,writer: squid_json::Writer&) -> squid_error::Error { squid_json::unsignedValue(writer,value as u64) }
-fn squid_json::squidJsonWrite(value: u64,writer: squid_json::Writer&) -> squid_error::Error { squid_json::unsignedValue(writer,value) }
-fn squid_json::squidJsonWrite(value: i8,writer: squid_json::Writer&) -> squid_error::Error { squid_json::signedValue(writer,value as i64) }
-fn squid_json::squidJsonWrite(value: i16,writer: squid_json::Writer&) -> squid_error::Error { squid_json::signedValue(writer,value as i64) }
-fn squid_json::squidJsonWrite(value: i32,writer: squid_json::Writer&) -> squid_error::Error { squid_json::signedValue(writer,value as i64) }
-fn squid_json::squidJsonWrite(value: i64,writer: squid_json::Writer&) -> squid_error::Error { squid_json::signedValue(writer,value) }
-fn squid_json::squidJsonWrite(value: f32,writer: squid_json::Writer&) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
+fn squid_json::squidJsonWrite(value: u8,writer: squid_json::Writer&) -> err::Error { squid_json::unsignedValue(writer,value as u64) }
+fn squid_json::squidJsonWrite(value: u16,writer: squid_json::Writer&) -> err::Error { squid_json::unsignedValue(writer,value as u64) }
+fn squid_json::squidJsonWrite(value: u32,writer: squid_json::Writer&) -> err::Error { squid_json::unsignedValue(writer,value as u64) }
+fn squid_json::squidJsonWrite(value: u64,writer: squid_json::Writer&) -> err::Error { squid_json::unsignedValue(writer,value) }
+fn squid_json::squidJsonWrite(value: i8,writer: squid_json::Writer&) -> err::Error { squid_json::signedValue(writer,value as i64) }
+fn squid_json::squidJsonWrite(value: i16,writer: squid_json::Writer&) -> err::Error { squid_json::signedValue(writer,value as i64) }
+fn squid_json::squidJsonWrite(value: i32,writer: squid_json::Writer&) -> err::Error { squid_json::signedValue(writer,value as i64) }
+fn squid_json::squidJsonWrite(value: i64,writer: squid_json::Writer&) -> err::Error { squid_json::signedValue(writer,value) }
+fn squid_json::squidJsonWrite(value: f32,writer: squid_json::Writer&) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; }
     if value != value || value - value != 0.0 {
         if !writer.options.emit_nonportable_numbers_as_strings { return squid_json::nullValue(writer); } if value != value { return squid_json::quoted(writer,"nan"); } if value < 0.0 { return squid_json::quoted(writer,"-inf"); } return squid_json::quoted(writer,"inf");
     }
-    format(writer.out,value); return squid_error::Error.none;
+    format(writer.out,value); return err::Error.none;
 }
-fn squid_json::squidJsonWrite(value: f64,writer: squid_json::Writer&) -> squid_error::Error {
-    if writer.failure != squid_error::Error.none { return writer.failure; }
+fn squid_json::squidJsonWrite(value: f64,writer: squid_json::Writer&) -> err::Error {
+    if writer.failure != err::Error.none { return writer.failure; }
     if value != value || value - value != 0.0 {
         if !writer.options.emit_nonportable_numbers_as_strings { return squid_json::nullValue(writer); } if value != value { return squid_json::quoted(writer,"nan"); } if value < 0.0 { return squid_json::quoted(writer,"-inf"); } return squid_json::quoted(writer,"inf");
     }
-    format(writer.out,value); return squid_error::Error.none;
+    format(writer.out,value); return err::Error.none;
 }
-fn squid_json::squidJsonWrite(value: const u8[:],writer: squid_json::Writer&) -> squid_error::Error {
-    if !writer.options.emit_strings_as_arrays { return squid_json::quoted(writer,value); } let opened = squid_json::beginArray(writer); if opened != squid_error::Error.none { return opened; }
-    for byte in value { let error = squid_json::element(writer,byte); if error != squid_error::Error.none { return error; } } return squid_json::endArray(writer);
+fn squid_json::squidJsonWrite(value: const u8[:],writer: squid_json::Writer&) -> err::Error {
+    if !writer.options.emit_strings_as_arrays { return squid_json::quoted(writer,value); } let opened = squid_json::beginArray(writer); if opened != err::Error.none { return opened; }
+    for byte in value { let error = squid_json::element(writer,byte); if error != err::Error.none { return error; } } return squid_json::endArray(writer);
 }
-fn squid_json::squidJsonWrite<T>(values: const T[:],writer: squid_json::Writer&) -> squid_error::Error {
-    let opened = squid_json::beginArray(writer); if opened != squid_error::Error.none { return opened; } for value in values { let error = squid_json::element(writer,value); if error != squid_error::Error.none { return error; } } return squid_json::endArray(writer);
+fn squid_json::squidJsonWrite<T>(values: const T[:],writer: squid_json::Writer&) -> err::Error {
+    let opened = squid_json::beginArray(writer); if opened != err::Error.none { return opened; } for value in values { let error = squid_json::element(writer,value); if error != err::Error.none { return error; } } return squid_json::endArray(writer);
 }
-fn squid_support::squidJsonWrite<T>(value: squid_support::Option<T>,writer: squid_json::Writer&) -> squid_error::Error { if !value.present { return squid_json::nullValue(writer); } return squid_json::write(writer,value.value); }
-fn squid_json::squidJsonWrite<T>(value: T?,writer: squid_json::Writer&) -> squid_error::Error { if value == null { return squid_json::nullValue(writer); } return squid_json::write(writer,value); }
-fn squid_json::squidJsonWrite(value: Raw,writer: squid_json::Writer&) -> squid_error::Error { if writer.failure != squid_error::Error.none { return writer.failure; } writer.out.append(value.bytes); return squid_error::Error.none; }
+fn squid_support::squidJsonWrite<T>(value: squid_support::Option<T>,writer: squid_json::Writer&) -> err::Error { if !value.present { return squid_json::nullValue(writer); } return squid_json::write(writer,value.value); }
+fn squid_json::squidJsonWrite<T>(value: T?,writer: squid_json::Writer&) -> err::Error { if value == null { return squid_json::nullValue(writer); } return squid_json::write(writer,value); }
+fn squid_json::squidJsonWrite(value: Raw,writer: squid_json::Writer&) -> err::Error { if writer.failure != err::Error.none { return writer.failure; } writer.out.append(value.bytes); return err::Error.none; }
 fn sourceName(name: const u8[:]) -> const u8[:] {
     match name.len {
         5 => { match name[0] {
@@ -202,27 +203,27 @@ fn sourceName(name: const u8[:]) -> const u8[:] {
     }
     return name;
 }
-fn enumName(writer: Writer&,name: const u8[:]) -> squid_error::Error { quoted(writer,sourceName(name)) }
-fn enumValue<T>(writer: Writer&,value: T) -> squid_error::Error {
+fn enumName(writer: Writer&,name: const u8[:]) -> err::Error { quoted(writer,sourceName(name)) }
+fn enumValue<T>(writer: Writer&,value: T) -> err::Error {
     match value { const for <N,V> in variants<T> { V payload => { return enumName(writer,N); }, } }
 }
-fn jsonStringify<T>(value: T,writer: Writer&) -> squid_error::Error {
-    let opened = beginObject(writer); if opened != squid_error::Error.none { return opened; }
-    const for <N,A> in fields<T> { let error = field(writer,sourceName(N),value.A); if error != squid_error::Error.none { return error; } } return endObject(writer);
+fn jsonStringify<T>(value: T,writer: Writer&) -> err::Error {
+    let opened = beginObject(writer); if opened != err::Error.none { return opened; }
+    const for <N,A> in fields<T> { let error = field(writer,sourceName(N),value.A); if error != err::Error.none { return error; } } return endObject(writer);
 }
-fn toBytes<T>(value: T,out: u8[>..]&,options: Options = Options {..}) -> squid_error::Error { var writer = Writer { out,options , ..}; let error = write(writer,value); if error != squid_error::Error.none { return error; } return writer.failure; }
-fn unionValue<T>(writer: Writer&,value: T) -> squid_error::Error {
+fn toBytes<T>(value: T,out: u8[>..]&,options: Options = Options {..}) -> err::Error { var writer = Writer { out,options , ..}; let error = write(writer,value); if error != err::Error.none { return error; } return writer.failure; }
+fn unionValue<T>(writer: Writer&,value: T) -> err::Error {
     match value {
         const for <N,V> in variants<T> {
             V payload => {
                 var field_count: i64 = 0; const for <FN,A> in fields<V> { field_count++; }
                 if field_count == 0 { return enumName(writer,N); }
-                let opened = beginObject(writer); if opened != squid_error::Error.none { return opened; } let named = key(writer,sourceName(N)); if named != squid_error::Error.none { return named; } let written = jsonStringify(payload,writer); if written != squid_error::Error.none { return written; } return endObject(writer);
+                let opened = beginObject(writer); if opened != err::Error.none { return opened; } let named = key(writer,sourceName(N)); if named != err::Error.none { return named; } let written = jsonStringify(payload,writer); if written != err::Error.none { return written; } return endObject(writer);
             },
         }
     }
 }
 
 
-fn write<JsonWriter,T>(writer:JsonWriter&,value:T)->squid_error::Error {return value.squidJsonWrite(writer);}
-fn write(writer:Writer&,value:const u8[:])->squid_error::Error {return squidJsonWrite(value,writer);}
+fn write<JsonWriter,T>(writer:JsonWriter&,value:T)->err::Error {return value.squidJsonWrite(writer);}
+fn write(writer:Writer&,value:const u8[:])->err::Error {return squidJsonWrite(value,writer);}

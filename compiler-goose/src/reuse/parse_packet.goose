@@ -1,6 +1,8 @@
 // A fork parses against the prelude's symbol prefix. Replay its new spellings
 // in parser order, then relocate only symbol fields in the packed syntax.
 namespace squid_reuse_parse_packet;
+namespace ast = squid_parse_ast;
+namespace token = squid_parse_token;
 import std;
 import parse.ast;
 import parse.lexer;
@@ -11,7 +13,7 @@ import support.bytes;
 import support.error;
 import support.native;
 
-type Tree = squid_parse_ast::Tree;
+type Tree = ast::Tree;
 type Pool = squid_parse_symbols::Pool;
 type Writer = squid_bytes::Writer;
 let ok = squid_error::Error.none;
@@ -101,7 +103,7 @@ fn seedLocalPool(local: Pool&, seed: const Pool&) -> bool {
     return local.bytes.failure == ok && local.entries.failure == ok && local.buckets.failure == ok;
 }
 
-fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: token::Token[>..<]&, comments: token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
     packet.clear();
     tokens.clear();
     comments.clear();
@@ -123,7 +125,7 @@ fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: squid
         }
         if local.bytes.failure!=ok || local.entries.failure!=ok || local.buckets.failure!=ok {return false;}
     }
-    if squid_parse_ast::resetPooled(tree)!=ok {return false;}
+    if ast::resetPooled(tree)!=ok {return false;}
     let parsed=squid_parse_parser::parse(source,tokens,local,tree);
     if parsed!=ok || tree.diagnostics.len!=0 {return false;}
 
@@ -142,18 +144,18 @@ fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: squid
     return true;
 }
 
-fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: squid_parse_token::Token[>..<]&, comments: squid_parse_token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
+fn encodeWithScratch(source: const u8[:], seed: const Pool&, tokens: token::Token[>..<]&, comments: token::Token[>..<]&, diagnostics: squid_parse_lexer::Diagnostic[>..<]&, local: Pool&, tree: Tree&, packet: u8[>..<]&) -> bool {
     if !seedLocalPool(local, seed) { return false; }
     return encodeWithSeededScratch(source, seed, tokens, comments, diagnostics, local, tree, packet);
 }
 
 fn encode(source: const u8[:], seed: const Pool&, packet: u8[>..<]&) -> bool {
-    var tokens: squid_parse_token::Token[>..<]=[];
-    var comments: squid_parse_token::Token[>..<]=[];
+    var tokens: token::Token[>..<]=[];
+    var comments: token::Token[>..<]=[];
     var diagnostics: squid_parse_lexer::Diagnostic[>..<]=[];
     var local,error=squid_parse_symbols::initPooled();
     if error!=ok {return false;}
-    var tree,tree_error=squid_parse_ast::initPooled();
+    var tree,tree_error=ast::initPooled();
     if tree_error!=ok {local.deinit();return false;}
     let result=encodeWithScratch(source,seed,tokens,comments,diagnostics,local,tree,packet);
     tree.deinit();
@@ -215,7 +217,7 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
     let nlen = names.len;
     for &node in nodes {
         let tag = node.tag;
-        if tag > squid_parse_ast::tag_rebind_let { return false; }
+        if tag > ast::tag_rebind_let { return false; }
         let kind = reloc_kind[tag];
         if kind == 0 { continue; }
         if kind == 1 {
@@ -294,21 +296,21 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
     if flags > 3 || prefix > symbols.entries.len { return false; }
     var lens: i64[11] = [0; 11];
     for i in 0..11 { lens[i] = squid_bytes::get_u32(packet, 9 + i * 4) as i64; }
-    var parsed, error = squid_parse_ast::initPooledEmpty();
+    var parsed, error = ast::initPooledEmpty();
     if error != ok { return false; }
     var at: i64 = header_bytes;
     let tables_ok =
-        read_table_mem(packet, at, lens[0], parsed.nodes, default<squid_parse_ast::Node>()) &&
-        read_table_mem(packet, at, lens[1], parsed.spans, default<squid_parse_ast::Span>()) &&
+        read_table_mem(packet, at, lens[0], parsed.nodes, default<ast::Node>()) &&
+        read_table_mem(packet, at, lens[1], parsed.spans, default<ast::Span>()) &&
         read_table_mem(packet, at, lens[2], parsed.extra, 0 as u32) &&
         read_table_mem(packet, at, lens[3], parsed.roots, 0 as u32) &&
-        read_table_mem(packet, at, lens[4], parsed.runtime_names, default<squid_parse_ast::RuntimeName>()) &&
-        read_table_mem(packet, at, lens[5], parsed.constant_names, default<squid_parse_ast::RuntimeName>()) &&
-        read_table_mem(packet, at, lens[6], parsed.test_meta, default<squid_parse_ast::TestMeta>()) &&
-        read_table_mem(packet, at, lens[7], parsed.declaration_traits, default<squid_parse_ast::DeclarationTraits>()) &&
-        read_table_mem(packet, at, lens[8], parsed.declaration_nodes, default<squid_parse_ast::DeclarationNodes>()) &&
-        read_table_mem(packet, at, lens[9], parsed.operator_origins, default<squid_parse_ast::OperatorOrigin>()) &&
-        read_table_mem(packet, at, lens[10], parsed.type_conversion_origins, default<squid_parse_ast::TypeConversionOrigin>()) &&
+        read_table_mem(packet, at, lens[4], parsed.runtime_names, default<ast::RuntimeName>()) &&
+        read_table_mem(packet, at, lens[5], parsed.constant_names, default<ast::RuntimeName>()) &&
+        read_table_mem(packet, at, lens[6], parsed.test_meta, default<ast::TestMeta>()) &&
+        read_table_mem(packet, at, lens[7], parsed.declaration_traits, default<ast::DeclarationTraits>()) &&
+        read_table_mem(packet, at, lens[8], parsed.declaration_nodes, default<ast::DeclarationNodes>()) &&
+        read_table_mem(packet, at, lens[9], parsed.operator_origins, default<ast::OperatorOrigin>()) &&
+        read_table_mem(packet, at, lens[10], parsed.type_conversion_origins, default<ast::TypeConversionOrigin>()) &&
         parsed.nodes.len != 0 && parsed.nodes.len == parsed.spans.len;
     if !tables_ok { parsed.deinit(); return false; }
     let tail = packet[at..];
@@ -334,7 +336,7 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
     if !names_ok || !reloc_ok { parsed.deinit(); return false; }
     parsed.has_typed_staging = (flags & 1) != 0;
     tree.deinit();
-    tree = squid_parse_ast::canonical(parsed);
+    tree = ast::canonical(parsed);
     return true;
 }
 
@@ -356,21 +358,21 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
         table_total += l;
     }
     if header_bytes + table_total > total_size { return false; }
-    var parsed, error = squid_parse_ast::initPooledEmpty();
+    var parsed, error = ast::initPooledEmpty();
     if error != ok { return false; }
     var at: i64 = header_bytes;
     let tables_ok =
-        read_table_persist(shared, id, kind, at, total_size, lens[0], parsed.nodes, default<squid_parse_ast::Node>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[1], parsed.spans, default<squid_parse_ast::Span>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[0], parsed.nodes, default<ast::Node>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[1], parsed.spans, default<ast::Span>()) &&
         read_table_persist(shared, id, kind, at, total_size, lens[2], parsed.extra, 0 as u32) &&
         read_table_persist(shared, id, kind, at, total_size, lens[3], parsed.roots, 0 as u32) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[4], parsed.runtime_names, default<squid_parse_ast::RuntimeName>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[5], parsed.constant_names, default<squid_parse_ast::RuntimeName>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[6], parsed.test_meta, default<squid_parse_ast::TestMeta>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[7], parsed.declaration_traits, default<squid_parse_ast::DeclarationTraits>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[8], parsed.declaration_nodes, default<squid_parse_ast::DeclarationNodes>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[9], parsed.operator_origins, default<squid_parse_ast::OperatorOrigin>()) &&
-        read_table_persist(shared, id, kind, at, total_size, lens[10], parsed.type_conversion_origins, default<squid_parse_ast::TypeConversionOrigin>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[4], parsed.runtime_names, default<ast::RuntimeName>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[5], parsed.constant_names, default<ast::RuntimeName>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[6], parsed.test_meta, default<ast::TestMeta>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[7], parsed.declaration_traits, default<ast::DeclarationTraits>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[8], parsed.declaration_nodes, default<ast::DeclarationNodes>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[9], parsed.operator_origins, default<ast::OperatorOrigin>()) &&
+        read_table_persist(shared, id, kind, at, total_size, lens[10], parsed.type_conversion_origins, default<ast::TypeConversionOrigin>()) &&
         parsed.nodes.len != 0 && parsed.nodes.len == parsed.spans.len;
     if !tables_ok { parsed.deinit(); return false; }
     let tail_len = total_size - at;
@@ -378,7 +380,7 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
         if tail_len != 0 { parsed.deinit(); return false; }
         parsed.has_typed_staging = (flags & 1) != 0;
         tree.deinit();
-        tree = squid_parse_ast::canonical(parsed);
+        tree = ast::canonical(parsed);
         return true;
     }
     var stack_tail: u8[4096] = [0; 4096];
@@ -434,6 +436,6 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
     if !names_ok || !reloc_ok { parsed.deinit(); return false; }
     parsed.has_typed_staging = (flags & 1) != 0;
     tree.deinit();
-    tree = squid_parse_ast::canonical(parsed);
+    tree = ast::canonical(parsed);
     return true;
 }

@@ -15,23 +15,23 @@ let job_failed:u32=2;
 fn putModule(writer:squid_project_packet::Writer&,module:Module) {squid_project_packet::put(writer,module.checked);squid_project_packet::put(writer,module.exports);squid_project_packet::put(writer,module.valid);}
 fn getModule(reader:squid_project_packet::Reader&)->Module,Error {
  var checked=default<Checked>();var exports:Export[:]=default<Export[:]>();var valid=false;squid_project_packet::get(reader,checked);squid_project_packet::get(reader,exports);squid_project_packet::get(reader,valid);
- if reader.failure!=squid_error::Error.none {checked.deinit();return default<Module>(),reader.failure;}return canonicalModule(Module{checked,copyOwned(exports),valid}),squid_error::Error.none;
+ if reader.failure!=Error.none {checked.deinit();return default<Module>(),reader.failure;}return canonicalModule(Module{checked,copyOwned(exports),valid}),Error.none;
 }
 fn encodeJob(unit:u32,job:const ParallelJob&,output:u8[>..<]&)->Error {
  var writer=squid_project_packet::Writer{output};squid_project_packet::put(writer,job_signature);squid_project_packet::put(writer,unit);squid_project_packet::put(writer,job.work);
- var outcome=job_accepted;if job.failure==squid_error::Error.out_of_memory {outcome=job_out_of_memory;}else if job.failure!=squid_error::Error.none {outcome=job_failed;}squid_project_packet::put(writer,outcome);
+ var outcome=job_accepted;if job.failure==Error.out_of_memory {outcome=job_out_of_memory;}else if job.failure!=Error.none {outcome=job_failed;}squid_project_packet::put(writer,outcome);
  squid_project_packet::put(writer,job.missing_name);squid_project_packet::put(writer,job.resolution_used);squid_project_packet::put(writer,job.associated_used);
  // A module with diagnostics is not sent: this process checks it again.
  let published=outcome==job_accepted && job.module.present && job.diagnostics.len==0;squid_project_packet::put(writer,published);if published {putModule(writer,job.module.value);}return writer.failure;
 }
 fn decodeJob(unit:u32,bytes:const u8[:],job:ParallelJob&)->Error {
- var owner,error=squid_project_packet::initOwner();if error!=squid_error::Error.none {return error;}var reader=squid_project_packet::Reader{bytes,owner};
- var signature:u32=0;var actual:u32=0;var outcome:u32=0;squid_project_packet::get(reader,signature);squid_project_packet::get(reader,actual);if reader.failure!=squid_error::Error.none || signature!=job_signature || actual!=unit {owner.deinit();return squid_error::Error.invalid_artifact;}
+ var owner,error=squid_project_packet::initOwner();if error!=Error.none {return error;}var reader=squid_project_packet::Reader{bytes,owner};
+ var signature:u32=0;var actual:u32=0;var outcome:u32=0;squid_project_packet::get(reader,signature);squid_project_packet::get(reader,actual);if reader.failure!=Error.none || signature!=job_signature || actual!=unit {owner.deinit();return Error.invalid_artifact;}
  squid_project_packet::get(reader,job.work);squid_project_packet::get(reader,outcome);squid_project_packet::get(reader,job.missing_name);squid_project_packet::get(reader,job.resolution_used);squid_project_packet::get(reader,job.associated_used);
- var published=false;squid_project_packet::get(reader,published);if reader.failure!=squid_error::Error.none || outcome>job_failed || job.resolution_used<0 || job.associated_used<0 {owner.deinit();return squid_error::Error.invalid_artifact;}
- if outcome==job_out_of_memory {job.failure=squid_error::Error.out_of_memory;}else if outcome==job_failed {job.failure=squid_error::Error.invalid_artifact;}
- if published {let module,error=getModule(reader);if error!=squid_error::Error.none {owner.deinit();return error;}job.module=squid_support::Option<Module>{true,module};}
- if reader.failure!=squid_error::Error.none || reader.at!=reader.bytes.len {job.deinit();owner.deinit();return squid_error::Error.invalid_artifact;}owner.deinit();return squid_error::Error.none;
+ var published=false;squid_project_packet::get(reader,published);if reader.failure!=Error.none || outcome>job_failed || job.resolution_used<0 || job.associated_used<0 {owner.deinit();return Error.invalid_artifact;}
+ if outcome==job_out_of_memory {job.failure=Error.out_of_memory;}else if outcome==job_failed {job.failure=Error.invalid_artifact;}
+ if published {let module,error=getModule(reader);if error!=Error.none {owner.deinit();return error;}job.module=squid_support::Option<Module>{true,module};}
+ if reader.failure!=Error.none || reader.at!=reader.bytes.len {job.deinit();owner.deinit();return Error.invalid_artifact;}owner.deinit();return Error.none;
 }
 // Runs in the copy: check, answer and end. The copy releases nothing; its
 // memory goes with its process.
@@ -42,7 +42,7 @@ fn checkTimedJob(parent:Engine&,unit:u32,job:ParallelJob&) {
     let error=executeProjectJob(parent,unit,job);
     let stopped=squid_native::clock_ns();
     let cpu_stopped=squid_native::thread_cpu_ns();
-    if error!=squid_error::Error.none {job.failure=error;}
+    if error!=Error.none {job.failure=error;}
     if stopped>=wall {job.work.parallel_worker_us=(stopped-wall)/1000;}
     if cpu_stopped>=cpu && squid_native::thread_cpu_available() {
         job.work.parallel_worker_cpu_us=(cpu_stopped-cpu)/1000;
@@ -58,7 +58,7 @@ fn answerBatch(parent:Engine&,order:const u32[:],groups:const u8[:],group:u8,rep
         if groups[index]!=group {continue;}
         output.clear();
         checkTimedJob(parent,unit,job);
-        if encodeJob(unit,job,output)!=squid_error::Error.none || output.len==0 {
+        if encodeJob(unit,job,output)!=Error.none || output.len==0 {
             squid_native::job_exit(1);
         }
         if !squid_native::check_reply_append(reply,output[0],output.len as u64) {
@@ -82,7 +82,7 @@ fn collectBatch(reply:u64,order:const u32[:],groups:const u8[:],group:u8,jobs:Pa
         let job:ParallelJob& =jobs[unit-1];
         job.deinit();
         let error=decodeJob(unit,packet[..],job);
-        if error!=squid_error::Error.none {
+        if error!=Error.none {
             job.deinit();
             job.failure=error;
         }
@@ -99,7 +99,7 @@ fn checkBatchLocally(parent:Engine&,order:const u32[:],groups:const u8[:],group:
 
 fn runProjectChecks(self_:Workers&,parent:Engine&,order:const u32[:],width:i64,jobs:ParallelJob[:])->squid_work_counters::Frontend,Error {
     var totals=squid_work_counters::Frontend{..};
-    if width<1 || width>16 || jobs.len!=parent.source.units.len {return totals,squid_error::Error.invalid_request;}
+    if width<1 || width>16 || jobs.len!=parent.source.units.len {return totals,Error.invalid_request;}
     let started=squid_native::clock_ns();
     // The caller orders larger syntax trees first. Balance their estimated
     // work across groups and give the first group to the parent.
@@ -108,8 +108,8 @@ fn runProjectChecks(self_:Workers&,parent:Engine&,order:const u32[:],width:i64,j
     seen.resize(jobs.len,false);
     var load:i64[16]=[0;16];
     for unit,position in order {
-        if unit==0 || unit>jobs.len {return totals,squid_error::Error.invalid_request;}
-        if seen[unit-1] {return totals,squid_error::Error.invalid_request;}
+        if unit==0 || unit>jobs.len {return totals,Error.invalid_request;}
+        if seen[unit-1] {return totals,Error.invalid_request;}
         seen[unit-1]=true;
         var group:i64=0;
         for index in 1..width {if load[index]<load[group] {group=index;}}
@@ -148,7 +148,7 @@ fn runProjectChecks(self_:Workers&,parent:Engine&,order:const u32[:],width:i64,j
     if ended>=started {totals.parallel_batch_us=(ended-started)/1000;}
     totals.parallel_worker_slots=width as u64;
     totals.parallel_worker_jobs=order.len as u64;
-    return totals,squid_error::Error.none;
+    return totals,Error.none;
 }
 // All child processes have ended by the time runProjectChecks returns.
 fn cancelProjectChecks(self_:Workers&) {}

@@ -1,10 +1,11 @@
 namespace squid_reuse_composite_resolution_cache;
+namespace err = squid_error;
 import std;
 import support.error;
 import support.option;
 import support.native;
 
-type Error = squid_error::Error;
+type Error = err::Error;
 struct Dependency { variable: u32=0, last: u32=0, effect: bool = false }
 struct Record {
     result: u32 = 0, dependencies: Dependency[8]=[Dependency {..};8], count: u8 = 0,
@@ -45,9 +46,9 @@ reusable var states:State[>..]=[];
 var inactive:State=State {..};
 struct Cache {entries:EntryBuffer& =inactive.entries,physical: u16& =inactive.physical, effects_physical: u64& =inactive.effects_physical,lease:u32=0,lease_generation:u64=0}
 fn initPooled()->Cache,Error {
- if states.len>=0xffffffff {return Cache {..},squid_error::Error.out_of_memory;}
+ if states.len>=0xffffffff {return Cache {..},Error.out_of_memory;}
  let generation=squid_native::fresh_owner_id();let at=states.alloc_index(State {live:true,owner:generation, ..});let state:State& =states[at];
- return Cache {entries:state.entries,physical:state.physical, effects_physical:state.effects_physical,lease:(at+1) as u32,lease_generation:generation, ..},squid_error::Error.none;
+ return Cache {entries:state.entries,physical:state.physical, effects_physical:state.effects_physical,lease:(at+1) as u32,lease_generation:generation, ..},Error.none;
 }
 fn valid(cache:const Cache&)->bool {return cache.lease!=0&&cache.lease-1<states.len&&states[cache.lease-1].live&&states[cache.lease-1].owner==cache.lease_generation;}
 fn deinit(cache:Cache&) {if cache.lease==0 {return;}assert(valid(cache));let at=cache.lease-1;let state:State& =states[at];state.entries.clear();state.live=false;states.free(at);cache=Cache {..};}
@@ -170,7 +171,7 @@ fn put(cache: Cache&, root: u32, at: u32, record: Record) -> Error {
     let head .= state.entries.items[base];
     if head.stamp!=gen && gen>state.entries.raw_through {
         state.entries.items[base]=Entry{root,at,gen,record,..};
-        state.count++;return squid_error::Error.none;
+        state.count++;return Error.none;
     }
     var empty: i64 = -1;
     for w in 0..4 {
@@ -179,7 +180,7 @@ fn put(cache: Cache&, root: u32, at: u32, record: Record) -> Error {
         if entry.stamp == gen {
             if entry.root == root && entry.at == at {
                 state.entries.items[idx] = Entry { root, at, gen, record , ..};
-                return squid_error::Error.none;
+                return Error.none;
             }
         } else if empty < 0 {
             empty = idx;
@@ -189,7 +190,7 @@ fn put(cache: Cache&, root: u32, at: u32, record: Record) -> Error {
         if empty!=base {markTail(state.entries,base);}
         state.entries.items[empty] = Entry { root, at, gen, record , ..};
         state.count += 1;
-        return squid_error::Error.none;
+        return Error.none;
     }
     if state.entries.len < 2048 {
         growEntries(state.entries, state.entries.len * 2, gen);
@@ -199,13 +200,13 @@ fn put(cache: Cache&, root: u32, at: u32, record: Record) -> Error {
                 if w!=0 {markTail(state.entries,base2);}
                 state.entries.items[base2 + w] = Entry { root, at, gen, record , ..};
                 state.count += 1;
-                return squid_error::Error.none;
+                return Error.none;
             }
         }
         state.entries.items[base2 + (((root ^ at) & 3) as i64)] = Entry { root, at, gen, record , ..};
         state.count += 1;
-        return squid_error::Error.none;
+        return Error.none;
     }
     state.entries.items[base + (((root ^ at) & 3) as i64)] = Entry { root, at, gen, record , ..};
-    return squid_error::Error.none;
+    return Error.none;
 }

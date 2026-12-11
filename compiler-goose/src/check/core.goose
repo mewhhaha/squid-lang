@@ -1,5 +1,10 @@
 // Immutable typed Core. All slices borrow lexical compilation owners.
 namespace squid_check_core;
+namespace core = squid_check_core;
+namespace effects = squid_check_effects;
+namespace types = squid_check_types;
+namespace err = squid_error;
+namespace iface = squid_reuse_principal_interface;
 import backend.collection_ops;
 import backend.opaque_storage;
 import check.capability_flow;
@@ -69,27 +74,27 @@ struct NumericIntrinsic {
     arity: u8 = 0,
 }
 fn numericSuffix(name: const u8[:]) -> u32 {
-    if name == "u8" { return squid_check_types::u8_type; }
-    if name == "i8" { return squid_check_types::i8_type; }
-    if name == "u16" { return squid_check_types::u16_type; }
-    if name == "i16" { return squid_check_types::i16_type; }
-    if name == "u32" { return squid_check_types::u32_type; }
-    if name == "i32" { return squid_check_types::i32_type; }
-    if name == "u64" { return squid_check_types::u64_type; }
-    if name == "i64" { return squid_check_types::i64_type; }
-    if name == "f32" { return squid_check_types::f32_type; }
-    if name == "f64" { return squid_check_types::f64_type; }
+    if name == "u8" { return types::u8_type; }
+    if name == "i8" { return types::i8_type; }
+    if name == "u16" { return types::u16_type; }
+    if name == "i16" { return types::i16_type; }
+    if name == "u32" { return types::u32_type; }
+    if name == "i32" { return types::i32_type; }
+    if name == "u64" { return types::u64_type; }
+    if name == "i64" { return types::i64_type; }
+    if name == "f32" { return types::f32_type; }
+    if name == "f64" { return types::f64_type; }
     return 0;
 }
 fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
     if name == "@crypto.barrier_u8" {
-        return NumericIntrinsic { squid_check_types::u8_type, squid_check_types::u8_type, Op.crypto_barrier, 1 };
+        return NumericIntrinsic { types::u8_type, types::u8_type, Op.crypto_barrier, 1 };
     }
     if name == "@crypto.barrier_u32" {
-        return NumericIntrinsic { squid_check_types::u32_type, squid_check_types::u32_type, Op.crypto_barrier, 1 };
+        return NumericIntrinsic { types::u32_type, types::u32_type, Op.crypto_barrier, 1 };
     }
     if name == "@crypto.barrier_u64" {
-        return NumericIntrinsic { squid_check_types::u64_type, squid_check_types::u64_type, Op.crypto_barrier, 1 };
+        return NumericIntrinsic { types::u64_type, types::u64_type, Op.crypto_barrier, 1 };
     }
     if name.len < 6 || name[0] != '@' { return NumericIntrinsic {..}; }
     var dot = 1;
@@ -98,28 +103,28 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
     let input = numericSuffix(name[1..dot]);
     if input == 0 { return NumericIntrinsic {..}; }
     let member = name[dot+1..];
-    let float = input == squid_check_types::f32_type || input == squid_check_types::f64_type;
-    if member == "trailing_zeros" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
-        return NumericIntrinsic { input, squid_check_types::u32_type, Op.trailing_zeros, 1 };
+    let float = input == types::f32_type || input == types::f64_type;
+    if member == "trailing_zeros" && (input == types::u32_type || input == types::u64_type) {
+        return NumericIntrinsic { input, types::u32_type, Op.trailing_zeros, 1 };
     }
-    if member == "leading_zeros" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
-        return NumericIntrinsic { input, squid_check_types::u32_type, Op.leading_zeros, 1 };
+    if member == "leading_zeros" && (input == types::u32_type || input == types::u64_type) {
+        return NumericIntrinsic { input, types::u32_type, Op.leading_zeros, 1 };
     }
-    if member == "popcnt" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
-        return NumericIntrinsic { input, squid_check_types::u32_type, Op.popcnt, 1 };
+    if member == "popcnt" && (input == types::u32_type || input == types::u64_type) {
+        return NumericIntrinsic { input, types::u32_type, Op.popcnt, 1 };
     }
-    if member == "rotl" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
+    if member == "rotl" && (input == types::u32_type || input == types::u64_type) {
         return NumericIntrinsic { input, input, Op.rotl, 2 };
     }
-    if member == "rotr" && (input == squid_check_types::u32_type || input == squid_check_types::u64_type) {
+    if member == "rotr" && (input == types::u32_type || input == types::u64_type) {
         return NumericIntrinsic { input, input, Op.rotr, 2 };
     }
     if member == "to_bits" && float {
-        let output = if input == squid_check_types::f32_type { squid_check_types::u32_type } else { squid_check_types::u64_type };
+        let output = if input == types::f32_type { types::u32_type } else { types::u64_type };
         return NumericIntrinsic { input, output, Op.bits, 1 };
     }
     if member == "from_bits" && float {
-        let bits = if input == squid_check_types::f32_type { squid_check_types::u32_type } else { squid_check_types::u64_type };
+        let bits = if input == types::f32_type { types::u32_type } else { types::u64_type };
         return NumericIntrinsic { bits, input, Op.from_bits, 1 };
     }
     if member.len > 3 && member[..3] == "to_" {
@@ -127,19 +132,19 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
         if output != 0 { return NumericIntrinsic { input, output, Op.numeric_convert, 1 }; }
     }
     // Existing U32/F32 intrinsics are recognized before this lookup.
-    if input == squid_check_types::u32_type || input == squid_check_types::f32_type { return NumericIntrinsic {..}; }
-    let signed = input == squid_check_types::i8_type || input == squid_check_types::i16_type || input == squid_check_types::i32_type || input == squid_check_types::i64_type;
+    if input == types::u32_type || input == types::f32_type { return NumericIntrinsic {..}; }
+    let signed = input == types::i8_type || input == types::i16_type || input == types::i32_type || input == types::i64_type;
     if member == "add" { return NumericIntrinsic { input, input, Op.add, 2 }; }
     if member == "sub" { return NumericIntrinsic { input, input, Op.sub, 2 }; }
     if member == "mul" { return NumericIntrinsic { input, input, Op.mul, 2 }; }
     if member == "div" { return NumericIntrinsic { input, input, Op.div, 2 }; }
     if member == "rem" && !float { return NumericIntrinsic { input, input, Op.rem, 2 }; }
-    if member == "eq" { return NumericIntrinsic { input, squid_check_types::boolean, Op.equal, 2 }; }
-    if member == "ne" { return NumericIntrinsic { input, squid_check_types::boolean, Op.not_equal, 2 }; }
-    if member == "lt" { return NumericIntrinsic { input, squid_check_types::boolean, Op.less, 2 }; }
-    if member == "le" { return NumericIntrinsic { input, squid_check_types::boolean, Op.less_equal, 2 }; }
-    if member == "gt" { return NumericIntrinsic { input, squid_check_types::boolean, Op.greater, 2 }; }
-    if member == "ge" { return NumericIntrinsic { input, squid_check_types::boolean, Op.greater_equal, 2 }; }
+    if member == "eq" { return NumericIntrinsic { input, types::boolean, Op.equal, 2 }; }
+    if member == "ne" { return NumericIntrinsic { input, types::boolean, Op.not_equal, 2 }; }
+    if member == "lt" { return NumericIntrinsic { input, types::boolean, Op.less, 2 }; }
+    if member == "le" { return NumericIntrinsic { input, types::boolean, Op.less_equal, 2 }; }
+    if member == "gt" { return NumericIntrinsic { input, types::boolean, Op.greater, 2 }; }
+    if member == "ge" { return NumericIntrinsic { input, types::boolean, Op.greater_equal, 2 }; }
     if member == "bit_and" && !float { return NumericIntrinsic { input, input, Op.bit_and, 2 }; }
     if member == "bit_or" && !float { return NumericIntrinsic { input, input, Op.bit_or, 2 }; }
     if member == "bit_xor" && !float { return NumericIntrinsic { input, input, Op.bit_xor, 2 }; }
@@ -161,14 +166,14 @@ fn numericIntrinsic(name: const u8[:]) -> NumericIntrinsic {
 struct Node {
     tag: Tag,
     op: Op = Op.none,
-    ty: squid_check_types::Id = 0,
+    ty: types::Id = 0,
     a: u32 = 0,
     b: u32 = 0,
     c: u32 = 0
 }
 struct Parameter {
     binding: BindingId,
-    ty: squid_check_types::Id,
+    ty: types::Id,
     span: Span,
     inferred: bool = false
 }
@@ -177,10 +182,10 @@ struct Binding {
     private: bool = false,
     initializer: Id = 0,
     kind: squid_check_check::Kind,
-    ty: squid_check_types::Id,
-    scheme: squid_check_types::Scheme,
-    public_variables: squid_check_types::List = squid_check_types::List {..},
-    public_rows: squid_check_types::List = squid_check_types::List {..},
+    ty: types::Id,
+    scheme: types::Scheme,
+    public_variables: types::List = types::List {..},
+    public_rows: types::List = types::List {..},
     has_explicit: bool = false,
     body_id: BodyId = 0,
     target: BindingRef,
@@ -197,7 +202,7 @@ struct DeclarationDependencies {
 }
 struct DependencyMember {
     name: u32 = 0,
-    operator: squid_check_types::Operator = squid_check_types::Operator.none
+    operator: types::Operator = types::Operator.none
 }
 struct ErasedDeclarationReference {
     node: Id,
@@ -207,8 +212,8 @@ struct Body {
     binding: BindingId = 0,
     root: Id = 0,
     parameters: List = List {..},
-    scheme: squid_check_types::Scheme = squid_check_types::Scheme {..},
-    closed_rows: squid_check_types::List = squid_check_types::List {..},
+    scheme: types::Scheme = types::Scheme {..},
+    closed_rows: types::List = types::List {..},
     span: Span = Span { start: 0, end: 0 , ..},
     declaration_name: Name = Name {..},
     export_name: Name = Name {..},
@@ -222,13 +227,13 @@ struct Body {
 }
 struct CallInfo {
     target: BindingRef,
-    callee_type: squid_check_types::Id,
+    callee_type: types::Id,
     // Bit i: the callee takes over its parameter i (`own`).
     own: u32 = 0
 }
 struct Call {
     target: BindingRef,
-    callee_type: squid_check_types::Id,
+    callee_type: types::Id,
     arguments: const Id[:],
     own: u32 = 0
 }
@@ -239,24 +244,24 @@ struct Merge {
     else_binding: BindingId
 }
 struct Obligation {
-    ty: squid_check_types::Id,
-    kind: squid_check_types::ObligationKind,
+    ty: types::Id,
+    kind: types::ObligationKind,
     span: Span,
     name: u32 = 0,
-    result: squid_check_types::Id = 0,
-    other: squid_check_types::Id = 0,
-    signature: squid_check_types::Id = 0,
-    operator: squid_check_types::Operator = squid_check_types::Operator.none,
-    identity: squid_check_types::NominalIdentity = squid_check_types::NominalIdentity { unit: 0, decl: 0 , ..},
+    result: types::Id = 0,
+    other: types::Id = 0,
+    signature: types::Id = 0,
+    operator: types::Operator = types::Operator.none,
+    identity: types::NominalIdentity = types::NominalIdentity { unit: 0, decl: 0 , ..},
     explicit: bool = false,
     qualification_span: squid_support::Option<Span>   = squid_support::Option<Span> { false, default<Span>() , ..},
     qualification_unit: u32 = 0,
     diagnostic_name: Name = Name {..}
 }
 struct Associated {
-    identity: squid_check_types::NominalIdentity,
+    identity: types::NominalIdentity,
     member: u32,
-    operator: squid_check_types::Operator,
+    operator: types::Operator,
     target: BindingRef
 }
 struct Nominal {
@@ -268,53 +273,53 @@ struct Nominal {
     storage: squid_backend_opaque_storage::Storage = squid_backend_opaque_storage::Storage {..},
     diagnostic_name: Name = Name {..},
     diagnostic_origin: Name = Name {..},
-    identity: squid_check_types::NominalIdentity,
-    parameters: squid_check_types::List,
-    variables: squid_check_types::List,
+    identity: types::NominalIdentity,
+    parameters: types::List,
+    variables: types::List,
     constructors: List,
     packed_width: u8 = 0
 }
 struct OperationName {
-    identity: squid_check_types::NominalIdentity,
+    identity: types::NominalIdentity,
     diagnostic_name: Name = Name {..},
     diagnostic_origin: Name = Name {..},
-    variables: squid_check_types::List = squid_check_types::List {..},
-    parameters: squid_check_types::List = squid_check_types::List {..},
-    parameter: squid_check_types::Id = 0,
-    result: squid_check_types::Id = 0
+    variables: types::List = types::List {..},
+    parameters: types::List = types::List {..},
+    parameter: types::Id = 0,
+    result: types::Id = 0
 }
 struct Constructor {
-    identity: squid_check_types::NominalIdentity,
+    identity: types::NominalIdentity,
     nominal: u32,
     tag: u32,
-    scheme: squid_check_types::Scheme,
-    payload: squid_check_types::Id,
+    scheme: types::Scheme,
+    payload: types::Id,
     name: u32 = 0
 }
 struct TypeTag {
-    nominal: squid_check_types::NominalIdentity,
+    nominal: types::NominalIdentity,
     constructor_tag: u32 = 0,
     field_name: u32 = 0,
     has_default: bool = false,
     value: Id = 0,
-    ty: squid_check_types::Id = 0
+    ty: types::Id = 0
 }
 struct ProjectionVariant {
     tag: u32,
     field: u32
 }
 struct Projection {
-    nominal: squid_check_types::NominalIdentity,
+    nominal: types::NominalIdentity,
     field: u32 = 0,
-    source_type: squid_check_types::Id,
-    result_type: squid_check_types::Id,
+    source_type: types::Id,
+    result_type: types::Id,
     variants: List,
     diagnostic_point: u32 = 0
 }
 enum PatternTag { invalid, wildcard, bind, constant, value, product, constructor, record_payload, collection }
 struct Pattern {
     tag: PatternTag,
-    ty: squid_check_types::Id = 0,
+    ty: types::Id = 0,
     a: u32 = 0,
     b: u32 = 0,
     c: u32 = 0,
@@ -339,8 +344,8 @@ struct UpdateStep {
     kind: UpdateKind,
     projection: u32 = 0,
     index: Id = 0,
-    source_type: squid_check_types::Id,
-    result_type: squid_check_types::Id
+    source_type: types::Id,
+    result_type: types::Id
 }
 struct UpdateInfo {
     root: Id,
@@ -354,24 +359,24 @@ struct ClosureInfo {
     body: Id,
     parameter: Parameter,
     captures: List,
-    function_type: squid_check_types::Id = 0,
-    closed_rows: squid_check_types::List = squid_check_types::List {..}
+    function_type: types::Id = 0,
+    closed_rows: types::List = types::List {..}
 }
 struct OperationValue {
-    identity: squid_check_types::NominalIdentity,
-    arguments: squid_check_types::List,
-    signature: squid_check_types::Id,
+    identity: types::NominalIdentity,
+    arguments: types::List,
+    signature: types::Id,
     witness: Id = 0,
-    witness_result: squid_check_types::Id = 0,
-    instance: squid_check_types::NominalIdentity = squid_check_types::NominalIdentity { unit: 0, decl: 0 , ..},
+    witness_result: types::Id = 0,
+    instance: types::NominalIdentity = types::NominalIdentity { unit: 0, decl: 0 , ..},
     capability: Id = 0
 }
 struct HandleEffects {
     node: Id,
-    first: squid_check_types::Id,
-    second: squid_check_types::Id = 0,
-    extended: squid_check_effects::Id,
-    residual: squid_check_effects::Id
+    first: types::Id,
+    second: types::Id = 0,
+    extended: effects::Id,
+    residual: effects::Id
 }
 enum LoopKind { forever, range, array, update_ }
 struct LoopCarry {
@@ -406,10 +411,10 @@ struct KernelDecl {
     has_context: bool = false,
     prepare_target: BindingRef = BindingRef { binding: 0, .. },
     run_target: BindingRef = BindingRef { binding: 0, .. },
-    ctx_type: squid_check_types::Id = 0,
-    prepared_type: squid_check_types::Id = 0,
-    item_type: squid_check_types::Id = 0,
-    out_type: squid_check_types::Id = 0,
+    ctx_type: types::Id = 0,
+    prepared_type: types::Id = 0,
+    item_type: types::Id = 0,
+    out_type: types::Id = 0,
     span: Span = Span { start: 0, end: 0, .. }
 }
 struct ProcessDecl {
@@ -417,10 +422,10 @@ struct ProcessDecl {
     binding: BindingId = 0,
     init_target: BindingRef = BindingRef { binding: 0, .. },
     step_target: BindingRef = BindingRef { binding: 0, .. },
-    config_type: squid_check_types::Id = 0,
-    state_type: squid_check_types::Id = 0,
-    cmd_type: squid_check_types::Id = 0,
-    reply_type: squid_check_types::Id = 0,
+    config_type: types::Id = 0,
+    state_type: types::Id = 0,
+    cmd_type: types::Id = 0,
+    reply_type: types::Id = 0,
     span: Span = Span { start: 0, end: 0, .. }
 }
 enum Code { unchecked, unsupported, unresolved_binding, invalid_call, complexity, aliased_update, spent_value, own_argument, own_function_value, result_not_owned, lent_result_value, kept_value, parallel_mutable_capture }
@@ -429,29 +434,29 @@ struct Diagnostic {
     span: Span
 }
 struct EffectRows {
-    rows: const squid_check_effects::Row[:] = default<const squid_check_effects::Row[:]>(),
-    labels: const squid_check_effects::Label[:] = default<const squid_check_effects::Label[:]>(),
+    rows: const effects::Row[:] = default<const effects::Row[:]>(),
+    labels: const effects::Label[:] = default<const effects::Label[:]>(),
     variable_count: u32 = 0
 }
 struct Contract {
     private: bool,
-    identity: squid_check_types::NominalIdentity,
+    identity: types::NominalIdentity,
     name: u32,
-    parameters: squid_check_types::List,
-    variables: squid_check_types::List,
-    row_variables: squid_check_types::List,
-    predicates: squid_check_types::List,
-    members: squid_check_types::List,
+    parameters: types::List,
+    variables: types::List,
+    row_variables: types::List,
+    predicates: types::List,
+    members: types::List,
     requires_implementation: bool,
-    row_parameter_names: squid_check_types::List = squid_check_types::List {..},
-    row_parameters: squid_check_types::List = squid_check_types::List {..}
+    row_parameter_names: types::List = types::List {..},
+    row_parameters: types::List = types::List {..}
 }
 struct Types {
     owner_id: u64 = 0,
-    nodes: const squid_check_types::Node[:],
-    extra: const squid_check_types::Id[:],
+    nodes: const types::Node[:],
+    extra: const types::Id[:],
     effects: EffectRows = EffectRows {..},
-    operations: const squid_check_types::Operation[:] = default<const squid_check_types::Operation[:]>(),
+    operations: const types::Operation[:] = default<const types::Operation[:]>(),
 }
 struct Module {
     owner_id: u64 = 0,
@@ -500,7 +505,7 @@ struct Module {
     loop_carries: LoopCarry[:] = default<LoopCarry[:]>(),
     operation_values: OperationValue[:] = default<OperationValue[:]>(),
     handle_effects: HandleEffects[:] = default<HandleEffects[:]>(),
-    dispatch_signatures: squid_check_types::Id[:] = default<squid_check_types::Id[:]>(),
+    dispatch_signatures: types::Id[:] = default<types::Id[:]>(),
     type_tags: TypeTag[:] = default<TypeTag[:]>(),
     sparks: SparkInfo[:] = default<SparkInfo[:]>(),
     kernels: KernelDecl[:] = default<KernelDecl[:]>(),
@@ -514,10 +519,10 @@ type BodyId = u32;
 type PatternId = u32;
 type Span = squid_parse_ast::Span;
 type ArrayOp = squid_backend_collection_ops::Op;
-type ContractMember = squid_reuse_principal_interface::ContractMember;
-type Implementation = squid_reuse_principal_interface::Implementation;
-type ImplementationMember = squid_reuse_principal_interface::ImplementationMember;
-type MemberTemplate = squid_reuse_principal_interface::MemberTemplate;
+type ContractMember = iface::ContractMember;
+type Implementation = iface::Implementation;
+type ImplementationMember = iface::ImplementationMember;
+type MemberTemplate = iface::MemberTemplate;
 fn message(self_: Diagnostic) -> const u8[:] {
     match self_.code {
         unchecked => { return "Typed core requires successful semantic checking"; },
@@ -535,43 +540,43 @@ fn message(self_: Diagnostic) -> const u8[:] {
         parallel_mutable_capture => { return "A parallel spark or par_reduce can only capture frozen (*T), borrowed view (&[T]), or scalar values, not mutable owners"; },
     }
 }
-inline fn node(self_: const EffectRows&, id: squid_check_effects::Id) -> squid_check_effects::Row {
-    if id == 0 && self_.rows.len == 0 { return squid_check_effects::Row {..}; }
+inline fn node(self_: const EffectRows&, id: effects::Id) -> effects::Row {
+    if id == 0 && self_.rows.len == 0 { return effects::Row {..}; }
     return self_.rows[id];
 }
-inline fn list(self_: const EffectRows&, span: squid_check_effects::List) -> const squid_check_effects::Label[:] { return self_.labels[span.start..span.start + span.len]; }
-inline fn node(self_: const Types&, id: squid_check_types::Id) -> squid_check_types::Node { return self_.nodes[id]; }
-fn withoutForall(self_: const Types&, id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+inline fn list(self_: const EffectRows&, span: effects::List) -> const effects::Label[:] { return self_.labels[span.start..span.start + span.len]; }
+inline fn node(self_: const Types&, id: types::Id) -> types::Node { return self_.nodes[id]; }
+fn withoutForall(self_: const Types&, id: types::Id) -> types::Id, err::Error {
     var current = id; var depth: i64 = 0;
-    while self_.node(current).tag == squid_check_types::Tag.forall || self_.node(current).tag == squid_check_types::Tag.usage {
-        if depth == 128 { return 0, squid_error::Error.core_limit; }
+    while self_.node(current).tag == types::Tag.forall || self_.node(current).tag == types::Tag.usage {
+        if depth == 128 { return 0, err::Error.core_limit; }
         depth += 1; current = self_.node(current).a;
     }
-    return current, squid_error::Error.none;
+    return current, err::Error.none;
 }
-inline fn head(self_: const Types&, id: squid_check_types::Id, at: squid_check_types::Cursor) -> squid_check_types::Id { return id; }
-inline fn list(self_: const Types&, span: squid_check_types::List) -> const squid_check_types::Id[:] { return self_.extra[span.start..span.start + span.len]; }
-inline fn projectionMember(self_: const Types&, value: squid_check_types::Node) -> u32 { return self_.extra[value.c + 1 + self_.extra[value.c]]; }
-inline fn nominalArguments(self_: const Types&, value: squid_check_types::Node) -> const squid_check_types::Id[:] {
-    assert(value.tag == squid_check_types::Tag.nominal || value.tag == squid_check_types::Tag.projection || value.tag == squid_check_types::Tag.instance_selection);
+inline fn head(self_: const Types&, id: types::Id, at: types::Cursor) -> types::Id { return id; }
+inline fn list(self_: const Types&, span: types::List) -> const types::Id[:] { return self_.extra[span.start..span.start + span.len]; }
+inline fn projectionMember(self_: const Types&, value: types::Node) -> u32 { return self_.extra[value.c + 1 + self_.extra[value.c]]; }
+inline fn nominalArguments(self_: const Types&, value: types::Node) -> const types::Id[:] {
+    assert(value.tag == types::Tag.nominal || value.tag == types::Tag.projection || value.tag == types::Tag.instance_selection);
     return self_.extra[value.c + 1..value.c + 1 + self_.extra[value.c]];
 }
-inline fn recordField(self_: const Types&, value: squid_check_types::Node, index: i64) -> squid_check_types::Field {
-    assert(value.tag == squid_check_types::Tag.record && index < value.b);
-    return squid_check_types::Field { self_.extra[value.a + index * 2], self_.extra[value.a + index * 2 + 1] , ..};
+inline fn recordField(self_: const Types&, value: types::Node, index: i64) -> types::Field {
+    assert(value.tag == types::Tag.record && index < value.b);
+    return types::Field { self_.extra[value.a + index * 2], self_.extra[value.a + index * 2 + 1] , ..};
 }
-inline fn row(self_: const Types&, id: squid_check_effects::Id) -> squid_check_effects::Row { return self_.effects.node(id); }
-inline fn rowLabels(self_: const Types&, id: squid_check_effects::Id) -> const squid_check_effects::Label[:] { return self_.effects.list(self_.row(id).labels); }
-inline fn operation(self_: const Types&, label: squid_check_effects::Label) -> squid_check_types::Operation { return self_.operations[label]; }
-inline fn operationArguments(self_: const Types&, label: squid_check_effects::Label) -> const squid_check_types::Id[:] { return self_.list(self_.operation(label).arguments); }
+inline fn row(self_: const Types&, id: effects::Id) -> effects::Row { return self_.effects.node(id); }
+inline fn rowLabels(self_: const Types&, id: effects::Id) -> const effects::Label[:] { return self_.effects.list(self_.row(id).labels); }
+inline fn operation(self_: const Types&, label: effects::Label) -> types::Operation { return self_.operations[label]; }
+inline fn operationArguments(self_: const Types&, label: effects::Label) -> const types::Id[:] { return self_.list(self_.operation(label).arguments); }
 inline fn node(self_: const Module&, id: Id) -> Node { return self_.nodes[id]; }
 inline fn span(self_: const Module&, id: Id) -> Span { return self_.spans[id]; }
-inline fn typeOf(self_: const Module&, id: Id) -> squid_check_types::Id { return self_.nodes[id].ty; }
+inline fn typeOf(self_: const Module&, id: Id) -> types::Id { return self_.nodes[id].ty; }
 inline fn operationValue(self_: const Module&, id: Id) -> OperationValue {
     assert(self_.node(id).tag == Tag.operation_value); return self_.operation_values[self_.node(id).a];
 }
-inline fn operationValueArguments(self_: const Module&, id: Id) -> const squid_check_types::Id[:] { return self_.types.list(self_.operationValue(id).arguments); }
-inline fn dispatchSignature(self_: const Module&, id: Id) -> squid_check_types::Id {
+inline fn operationValueArguments(self_: const Module&, id: Id) -> const types::Id[:] { return self_.types.list(self_.operationValue(id).arguments); }
+inline fn dispatchSignature(self_: const Module&, id: Id) -> types::Id {
     if self_.dispatch_signatures.len == 0 { return 0; } return self_.dispatch_signatures[id];
 }
 fn children(self_: const Module&, id: Id) -> const Id[:] {
@@ -599,6 +604,48 @@ inline fn branchMerges(self_: const Module&, id: Id) -> const Merge[:] {
 }
 fn loopInfo(self_: const Module&, id: Id) -> LoopInfo { let value = self_.node(id); assert(value.tag == Tag.loop_); return self_.loops[value.a]; }
 fn loopCarries(self_: const Module&, id: Id) -> const LoopCarry[:] { let range = self_.loopInfo(id).carries; return self_.loop_carries[range.start..range.start + range.len]; }
+// A cursor step may bind the result of next before unpacking it, or
+// unpack the call directly. Consumers still prove the callee and the carry.
+struct IteratorStep {
+    next_expr: Id = 0,
+    pattern_bind: Id = 0,
+    item: BindingId = 0, // zero for a discarded item
+    rest: BindingId = 0,
+    update_index: i64 = 0,
+}
+
+fn localBinding(m: const Module&, id: Id) -> BindingId {
+    if id == 0 || m.node(id).tag != Tag.reference { return 0; }
+    let ref = m.reference(id);
+    return if ref.unit == 0 || ref.unit == m.unit { ref.binding } else { 0 };
+}
+
+fn iteratorStep(m: const Module&, stmts: const Id[:]) -> IteratorStep {
+    if stmts.len < 2 { return IteratorStep {}; }
+    let first = m.node(stmts[0]);
+    let named = first.tag == Tag.bind;
+    let at: i64 = if named { 1 } else { 0 };
+    if at + 1 >= stmts.len { return IteratorStep {}; }
+    let unpack = m.node(stmts[at]);
+    if unpack.tag != Tag.pattern_bind || (named && m.localBinding(unpack.b) != first.a) {
+        return IteratorStep {};
+    }
+    let pat = m.pattern(unpack.a);
+    if pat.tag != PatternTag.constructor || pat.b == 0 ||
+        m.pattern(pat.b).tag != PatternTag.product { return IteratorStep {}; }
+    let pair = m.patternChildren(pat.b);
+    if pair.len != 2 { return IteratorStep {}; }
+    let item = m.pattern(pair[0]);
+    let rest = m.pattern(pair[1]);
+    if (item.tag != PatternTag.bind && item.tag != PatternTag.wildcard) ||
+        rest.tag != PatternTag.bind { return IteratorStep {}; }
+    return IteratorStep {
+        next_expr: first.b, pattern_bind: stmts[at],
+        item: if item.tag == PatternTag.bind { item.a } else { 0 },
+        rest: rest.a, update_index: at + 1,
+    };
+}
+
 fn sparkInfo(self_: const Module&, id: Id) -> SparkInfo { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.sparks[value.a]; }
 fn sparkExtraDimCount(self_: const Module&, id: Id) -> i64 { let value = self_.node(id); assert(value.tag == Tag.spark); return value.c as i64; }
 fn sparkExtraDimStart(self_: const Module&, id: Id, dim: i64) -> Id { let value = self_.node(id); assert(value.tag == Tag.spark); return self_.extra[value.b + (dim as u32) * 3]; }
@@ -635,7 +682,7 @@ fn updateSelectors(self_: const Module&, id: Id) -> const UpdateStep[:] { let ra
 fn arrayOperation(self_: const Module&, id: Id) -> ArrayOp {
     let value = self_.node(id); assert(value.tag == Tag.array_op);
     let operation, error = squid_backend_collection_ops::opFromCode(value.c);
-    assert(error == squid_error::Error.none); return operation;
+    assert(error == err::Error.none); return operation;
 }
 inline fn closure(self_: const Module&, id: Id) -> ClosureInfo { let value = self_.node(id); assert(value.tag == Tag.closure); return self_.closures[value.a]; }
 inline fn closureCaptures(self_: const Module&, id: Id) -> const BindingId[:] { let range = self_.closure(id).captures; return self_.extra[range.start..range.start + range.len]; }
@@ -695,58 +742,58 @@ fn tagCode(value: Tag) -> u32 {
         use_batch => { return 48; },
     }
 }
-fn tagFromCode(code: u32) -> Tag, squid_error::Error {
+fn tagFromCode(code: u32) -> Tag, err::Error {
     match code {
-        0 => { return Tag.invalid, squid_error::Error.none; },
-        1 => { return Tag.constant, squid_error::Error.none; },
-        2 => { return Tag.reference, squid_error::Error.none; },
-        3 => { return Tag.scalar, squid_error::Error.none; },
-        4 => { return Tag.logical, squid_error::Error.none; },
-        5 => { return Tag.call, squid_error::Error.none; },
-        6 => { return Tag.if_value, squid_error::Error.none; },
-        7 => { return Tag.block_, squid_error::Error.none; },
-        8 => { return Tag.suite, squid_error::Error.none; },
-        9 => { return Tag.bind, squid_error::Error.none; },
-        10 => { return Tag.return_, squid_error::Error.none; },
-        11 => { return Tag.if_stmt, squid_error::Error.none; },
-        12 => { return Tag.product, squid_error::Error.none; },
-        13 => { return Tag.record, squid_error::Error.none; },
-        14 => { return Tag.construct, squid_error::Error.none; },
-        15 => { return Tag.project, squid_error::Error.none; },
-        16 => { return Tag.match_, squid_error::Error.none; },
-        17 => { return Tag.pattern_bind, squid_error::Error.none; },
-        18 => { return Tag.update, squid_error::Error.none; },
-        19 => { return Tag.array, squid_error::Error.none; },
-        20 => { return Tag.array_op, squid_error::Error.none; },
-        21 => { return Tag.closure, squid_error::Error.none; },
-        22 => { return Tag.apply, squid_error::Error.none; },
-        23 => { return Tag.constructor_function, squid_error::Error.none; },
-        24 => { return Tag.associated, squid_error::Error.none; },
-        25 => { return Tag.primitive_function, squid_error::Error.none; },
-        26 => { return Tag.panic, squid_error::Error.none; },
-        27 => { return Tag.loop_, squid_error::Error.none; },
-        28 => { return Tag.break_, squid_error::Error.none; },
-        29 => { return Tag.type_same, squid_error::Error.none; },
-        30 => { return Tag.result_associated, squid_error::Error.none; },
-        31 => { return Tag.type_constructor, squid_error::Error.none; },
-        32 => { return Tag.operation_value, squid_error::Error.none; },
-        33 => { return Tag.effect_provider, squid_error::Error.none; },
-        34 => { return Tag.state_provider, squid_error::Error.none; },
-        35 => { return Tag.handle, squid_error::Error.none; },
-        36 => { return Tag.effect_reflection, squid_error::Error.none; },
-        37 => { return Tag.contract_method, squid_error::Error.none; },
-        38 => { return Tag.staging, squid_error::Error.none; },
-        39 => { return Tag.storage, squid_error::Error.none; },
-        40 => { return Tag.fork_, squid_error::Error.none; },
-        41 => { return Tag.with_handle, squid_error::Error.none; },
-        42 => { return Tag.comptime_for, squid_error::Error.none; },
-        43 => { return Tag.comptime_if, squid_error::Error.none; },
-        44 => { return Tag.comptime_meta, squid_error::Error.none; },
-        45 => { return Tag.spark, squid_error::Error.none; },
-        46 => { return Tag.flat_op, squid_error::Error.none; },
-        47 => { return Tag.trace, squid_error::Error.none; },
-        48 => { return Tag.use_batch, squid_error::Error.none; },
-        _ => { return Tag.invalid, squid_error::Error.core_limit; },
+        0 => { return Tag.invalid, err::Error.none; },
+        1 => { return Tag.constant, err::Error.none; },
+        2 => { return Tag.reference, err::Error.none; },
+        3 => { return Tag.scalar, err::Error.none; },
+        4 => { return Tag.logical, err::Error.none; },
+        5 => { return Tag.call, err::Error.none; },
+        6 => { return Tag.if_value, err::Error.none; },
+        7 => { return Tag.block_, err::Error.none; },
+        8 => { return Tag.suite, err::Error.none; },
+        9 => { return Tag.bind, err::Error.none; },
+        10 => { return Tag.return_, err::Error.none; },
+        11 => { return Tag.if_stmt, err::Error.none; },
+        12 => { return Tag.product, err::Error.none; },
+        13 => { return Tag.record, err::Error.none; },
+        14 => { return Tag.construct, err::Error.none; },
+        15 => { return Tag.project, err::Error.none; },
+        16 => { return Tag.match_, err::Error.none; },
+        17 => { return Tag.pattern_bind, err::Error.none; },
+        18 => { return Tag.update, err::Error.none; },
+        19 => { return Tag.array, err::Error.none; },
+        20 => { return Tag.array_op, err::Error.none; },
+        21 => { return Tag.closure, err::Error.none; },
+        22 => { return Tag.apply, err::Error.none; },
+        23 => { return Tag.constructor_function, err::Error.none; },
+        24 => { return Tag.associated, err::Error.none; },
+        25 => { return Tag.primitive_function, err::Error.none; },
+        26 => { return Tag.panic, err::Error.none; },
+        27 => { return Tag.loop_, err::Error.none; },
+        28 => { return Tag.break_, err::Error.none; },
+        29 => { return Tag.type_same, err::Error.none; },
+        30 => { return Tag.result_associated, err::Error.none; },
+        31 => { return Tag.type_constructor, err::Error.none; },
+        32 => { return Tag.operation_value, err::Error.none; },
+        33 => { return Tag.effect_provider, err::Error.none; },
+        34 => { return Tag.state_provider, err::Error.none; },
+        35 => { return Tag.handle, err::Error.none; },
+        36 => { return Tag.effect_reflection, err::Error.none; },
+        37 => { return Tag.contract_method, err::Error.none; },
+        38 => { return Tag.staging, err::Error.none; },
+        39 => { return Tag.storage, err::Error.none; },
+        40 => { return Tag.fork_, err::Error.none; },
+        41 => { return Tag.with_handle, err::Error.none; },
+        42 => { return Tag.comptime_for, err::Error.none; },
+        43 => { return Tag.comptime_if, err::Error.none; },
+        44 => { return Tag.comptime_meta, err::Error.none; },
+        45 => { return Tag.spark, err::Error.none; },
+        46 => { return Tag.flat_op, err::Error.none; },
+        47 => { return Tag.trace, err::Error.none; },
+        48 => { return Tag.use_batch, err::Error.none; },
+        _ => { return Tag.invalid, err::Error.core_limit; },
     }
 }
 
@@ -859,114 +906,114 @@ fn opCode(value: Op) -> u32 {
         i8x16_ge_s => { return 104; },
     }
 }
-fn opFromCode(code: u32) -> Op, squid_error::Error {
+fn opFromCode(code: u32) -> Op, err::Error {
     match code {
-        0 => { return Op.none, squid_error::Error.none; },
-        1 => { return Op.add, squid_error::Error.none; },
-        2 => { return Op.sub, squid_error::Error.none; },
-        3 => { return Op.mul, squid_error::Error.none; },
-        4 => { return Op.div, squid_error::Error.none; },
-        5 => { return Op.rem, squid_error::Error.none; },
-        6 => { return Op.equal, squid_error::Error.none; },
-        7 => { return Op.not_equal, squid_error::Error.none; },
-        8 => { return Op.less, squid_error::Error.none; },
-        9 => { return Op.less_equal, squid_error::Error.none; },
-        10 => { return Op.greater, squid_error::Error.none; },
-        11 => { return Op.greater_equal, squid_error::Error.none; },
-        12 => { return Op.bit_and, squid_error::Error.none; },
-        13 => { return Op.bit_or, squid_error::Error.none; },
-        14 => { return Op.bit_xor, squid_error::Error.none; },
-        15 => { return Op.shift_left, squid_error::Error.none; },
-        16 => { return Op.shift_right, squid_error::Error.none; },
-        17 => { return Op.and_, squid_error::Error.none; },
-        18 => { return Op.or_, squid_error::Error.none; },
-        19 => { return Op.neg, squid_error::Error.none; },
-        20 => { return Op.abs, squid_error::Error.none; },
-        21 => { return Op.ceil, squid_error::Error.none; },
-        22 => { return Op.floor, squid_error::Error.none; },
-        23 => { return Op.trunc, squid_error::Error.none; },
-        24 => { return Op.sqrt, squid_error::Error.none; },
-        25 => { return Op.convert_u32_f32, squid_error::Error.none; },
-        26 => { return Op.convert_f32_u32, squid_error::Error.none; },
-        27 => { return Op.shift_right_signed, squid_error::Error.none; },
-        28 => { return Op.min, squid_error::Error.none; },
-        29 => { return Op.max, squid_error::Error.none; },
-        30 => { return Op.bit_not, squid_error::Error.none; },
-        31 => { return Op.bit_andnot, squid_error::Error.none; },
-        32 => { return Op.any_true, squid_error::Error.none; },
-        33 => { return Op.all_true, squid_error::Error.none; },
-        34 => { return Op.select, squid_error::Error.none; },
-        35 => { return Op.shuffle, squid_error::Error.none; },
-        36 => { return Op.swizzle, squid_error::Error.none; },
-        37 => { return Op.broadcast, squid_error::Error.none; },
-        38 => { return Op.bits, squid_error::Error.none; },
-        39 => { return Op.from_bits, squid_error::Error.none; },
-        40 => { return Op.relaxed_madd, squid_error::Error.none; },
-        41 => { return Op.relaxed_nmadd, squid_error::Error.none; },
-        42 => { return Op.convert_i32_f32, squid_error::Error.none; },
-        43 => { return Op.convert_f32_i32, squid_error::Error.none; },
-        44 => { return Op.continue_, squid_error::Error.none; },
-        45 => { return Op.not_, squid_error::Error.none; },
-        46 => { return Op.numeric_convert, squid_error::Error.none; },
-        47 => { return Op.mul_wide, squid_error::Error.none; },
-        48 => { return Op.i8x16_splat, squid_error::Error.none; },
-        49 => { return Op.i8x16_add, squid_error::Error.none; },
-        50 => { return Op.i8x16_sub, squid_error::Error.none; },
-        51 => { return Op.i8x16_min_u, squid_error::Error.none; },
-        52 => { return Op.i8x16_max_u, squid_error::Error.none; },
-        53 => { return Op.i8x16_eq, squid_error::Error.none; },
-        54 => { return Op.i8x16_avgr_u, squid_error::Error.none; },
-        55 => { return Op.i8x16_bitmask, squid_error::Error.none; },
-        56 => { return Op.i8x16_narrow_u, squid_error::Error.none; },
-        57 => { return Op.i16x8_splat, squid_error::Error.none; },
-        58 => { return Op.i16x8_extend_low_u, squid_error::Error.none; },
-        59 => { return Op.i16x8_extend_high_u, squid_error::Error.none; },
-        60 => { return Op.i16x8_add, squid_error::Error.none; },
-        61 => { return Op.i16x8_sub, squid_error::Error.none; },
-        62 => { return Op.i16x8_mul, squid_error::Error.none; },
-        63 => { return Op.i16x8_shl, squid_error::Error.none; },
-        64 => { return Op.i16x8_shr_u, squid_error::Error.none; },
-        65 => { return Op.i16x8_shr_s, squid_error::Error.none; },
-        66 => { return Op.i16x8_min_u, squid_error::Error.none; },
-        67 => { return Op.i16x8_max_u, squid_error::Error.none; },
-        68 => { return Op.i8x16_swizzle, squid_error::Error.none; },
-        69 => { return Op.i8x16_ne, squid_error::Error.none; },
-        70 => { return Op.i8x16_lt_u, squid_error::Error.none; },
-        71 => { return Op.i8x16_gt_u, squid_error::Error.none; },
-        72 => { return Op.i8x16_le_u, squid_error::Error.none; },
-        73 => { return Op.i8x16_ge_u, squid_error::Error.none; },
-        74 => { return Op.trailing_zeros, squid_error::Error.none; },
-        75 => { return Op.leading_zeros, squid_error::Error.none; },
-        76 => { return Op.popcnt, squid_error::Error.none; },
-        77 => { return Op.rotl, squid_error::Error.none; },
-        78 => { return Op.rotr, squid_error::Error.none; },
-        79 => { return Op.i8x16_popcnt, squid_error::Error.none; },
-        80 => { return Op.i8x16_shuffle, squid_error::Error.none; },
-        81 => { return Op.i16x8_extadd_pairwise_u, squid_error::Error.none; },
-        82 => { return Op.v128_bitcast, squid_error::Error.none; },
-        83 => { return Op.crypto_barrier, squid_error::Error.none; },
-        84 => { return Op.i8x16_shl, squid_error::Error.none; },
-        85 => { return Op.i8x16_shr_u, squid_error::Error.none; },
-        86 => { return Op.i8x16_shr_s, squid_error::Error.none; },
-        87 => { return Op.i16x8_eq, squid_error::Error.none; },
-        88 => { return Op.i16x8_ne, squid_error::Error.none; },
-        89 => { return Op.i16x8_lt_u, squid_error::Error.none; },
-        90 => { return Op.i16x8_gt_u, squid_error::Error.none; },
-        91 => { return Op.i16x8_le_u, squid_error::Error.none; },
-        92 => { return Op.i16x8_ge_u, squid_error::Error.none; },
-        93 => { return Op.i16x8_bitmask, squid_error::Error.none; },
-        94 => { return Op.i16x8_all_true, squid_error::Error.none; },
-        95 => { return Op.i8x16_all_true, squid_error::Error.none; },
-        96 => { return Op.i32x4_dot_i16x8_s, squid_error::Error.none; },
-        97 => { return Op.i32x4_extadd_pairwise_i16x8_u, squid_error::Error.none; },
-        98 => { return Op.i8x16_extract_lane_u, squid_error::Error.none; },
-        99 => { return Op.i16x8_extract_lane_u, squid_error::Error.none; },
-        100 => { return Op.i32x4_bitmask, squid_error::Error.none; },
-        101 => { return Op.i8x16_lt_s, squid_error::Error.none; },
-        102 => { return Op.i8x16_gt_s, squid_error::Error.none; },
-        103 => { return Op.i8x16_le_s, squid_error::Error.none; },
-        104 => { return Op.i8x16_ge_s, squid_error::Error.none; },
-        _ => { return Op.none, squid_error::Error.core_limit; },
+        0 => { return Op.none, err::Error.none; },
+        1 => { return Op.add, err::Error.none; },
+        2 => { return Op.sub, err::Error.none; },
+        3 => { return Op.mul, err::Error.none; },
+        4 => { return Op.div, err::Error.none; },
+        5 => { return Op.rem, err::Error.none; },
+        6 => { return Op.equal, err::Error.none; },
+        7 => { return Op.not_equal, err::Error.none; },
+        8 => { return Op.less, err::Error.none; },
+        9 => { return Op.less_equal, err::Error.none; },
+        10 => { return Op.greater, err::Error.none; },
+        11 => { return Op.greater_equal, err::Error.none; },
+        12 => { return Op.bit_and, err::Error.none; },
+        13 => { return Op.bit_or, err::Error.none; },
+        14 => { return Op.bit_xor, err::Error.none; },
+        15 => { return Op.shift_left, err::Error.none; },
+        16 => { return Op.shift_right, err::Error.none; },
+        17 => { return Op.and_, err::Error.none; },
+        18 => { return Op.or_, err::Error.none; },
+        19 => { return Op.neg, err::Error.none; },
+        20 => { return Op.abs, err::Error.none; },
+        21 => { return Op.ceil, err::Error.none; },
+        22 => { return Op.floor, err::Error.none; },
+        23 => { return Op.trunc, err::Error.none; },
+        24 => { return Op.sqrt, err::Error.none; },
+        25 => { return Op.convert_u32_f32, err::Error.none; },
+        26 => { return Op.convert_f32_u32, err::Error.none; },
+        27 => { return Op.shift_right_signed, err::Error.none; },
+        28 => { return Op.min, err::Error.none; },
+        29 => { return Op.max, err::Error.none; },
+        30 => { return Op.bit_not, err::Error.none; },
+        31 => { return Op.bit_andnot, err::Error.none; },
+        32 => { return Op.any_true, err::Error.none; },
+        33 => { return Op.all_true, err::Error.none; },
+        34 => { return Op.select, err::Error.none; },
+        35 => { return Op.shuffle, err::Error.none; },
+        36 => { return Op.swizzle, err::Error.none; },
+        37 => { return Op.broadcast, err::Error.none; },
+        38 => { return Op.bits, err::Error.none; },
+        39 => { return Op.from_bits, err::Error.none; },
+        40 => { return Op.relaxed_madd, err::Error.none; },
+        41 => { return Op.relaxed_nmadd, err::Error.none; },
+        42 => { return Op.convert_i32_f32, err::Error.none; },
+        43 => { return Op.convert_f32_i32, err::Error.none; },
+        44 => { return Op.continue_, err::Error.none; },
+        45 => { return Op.not_, err::Error.none; },
+        46 => { return Op.numeric_convert, err::Error.none; },
+        47 => { return Op.mul_wide, err::Error.none; },
+        48 => { return Op.i8x16_splat, err::Error.none; },
+        49 => { return Op.i8x16_add, err::Error.none; },
+        50 => { return Op.i8x16_sub, err::Error.none; },
+        51 => { return Op.i8x16_min_u, err::Error.none; },
+        52 => { return Op.i8x16_max_u, err::Error.none; },
+        53 => { return Op.i8x16_eq, err::Error.none; },
+        54 => { return Op.i8x16_avgr_u, err::Error.none; },
+        55 => { return Op.i8x16_bitmask, err::Error.none; },
+        56 => { return Op.i8x16_narrow_u, err::Error.none; },
+        57 => { return Op.i16x8_splat, err::Error.none; },
+        58 => { return Op.i16x8_extend_low_u, err::Error.none; },
+        59 => { return Op.i16x8_extend_high_u, err::Error.none; },
+        60 => { return Op.i16x8_add, err::Error.none; },
+        61 => { return Op.i16x8_sub, err::Error.none; },
+        62 => { return Op.i16x8_mul, err::Error.none; },
+        63 => { return Op.i16x8_shl, err::Error.none; },
+        64 => { return Op.i16x8_shr_u, err::Error.none; },
+        65 => { return Op.i16x8_shr_s, err::Error.none; },
+        66 => { return Op.i16x8_min_u, err::Error.none; },
+        67 => { return Op.i16x8_max_u, err::Error.none; },
+        68 => { return Op.i8x16_swizzle, err::Error.none; },
+        69 => { return Op.i8x16_ne, err::Error.none; },
+        70 => { return Op.i8x16_lt_u, err::Error.none; },
+        71 => { return Op.i8x16_gt_u, err::Error.none; },
+        72 => { return Op.i8x16_le_u, err::Error.none; },
+        73 => { return Op.i8x16_ge_u, err::Error.none; },
+        74 => { return Op.trailing_zeros, err::Error.none; },
+        75 => { return Op.leading_zeros, err::Error.none; },
+        76 => { return Op.popcnt, err::Error.none; },
+        77 => { return Op.rotl, err::Error.none; },
+        78 => { return Op.rotr, err::Error.none; },
+        79 => { return Op.i8x16_popcnt, err::Error.none; },
+        80 => { return Op.i8x16_shuffle, err::Error.none; },
+        81 => { return Op.i16x8_extadd_pairwise_u, err::Error.none; },
+        82 => { return Op.v128_bitcast, err::Error.none; },
+        83 => { return Op.crypto_barrier, err::Error.none; },
+        84 => { return Op.i8x16_shl, err::Error.none; },
+        85 => { return Op.i8x16_shr_u, err::Error.none; },
+        86 => { return Op.i8x16_shr_s, err::Error.none; },
+        87 => { return Op.i16x8_eq, err::Error.none; },
+        88 => { return Op.i16x8_ne, err::Error.none; },
+        89 => { return Op.i16x8_lt_u, err::Error.none; },
+        90 => { return Op.i16x8_gt_u, err::Error.none; },
+        91 => { return Op.i16x8_le_u, err::Error.none; },
+        92 => { return Op.i16x8_ge_u, err::Error.none; },
+        93 => { return Op.i16x8_bitmask, err::Error.none; },
+        94 => { return Op.i16x8_all_true, err::Error.none; },
+        95 => { return Op.i8x16_all_true, err::Error.none; },
+        96 => { return Op.i32x4_dot_i16x8_s, err::Error.none; },
+        97 => { return Op.i32x4_extadd_pairwise_i16x8_u, err::Error.none; },
+        98 => { return Op.i8x16_extract_lane_u, err::Error.none; },
+        99 => { return Op.i16x8_extract_lane_u, err::Error.none; },
+        100 => { return Op.i32x4_bitmask, err::Error.none; },
+        101 => { return Op.i8x16_lt_s, err::Error.none; },
+        102 => { return Op.i8x16_gt_s, err::Error.none; },
+        103 => { return Op.i8x16_le_s, err::Error.none; },
+        104 => { return Op.i8x16_ge_s, err::Error.none; },
+        _ => { return Op.none, err::Error.core_limit; },
     }
 }
 
@@ -1027,87 +1074,87 @@ fn codeCode(value: Code) -> u32 {
 }
 
 fn deinit(self_: Module&) {
-    self_.field_names = default<squid_check_core::FieldName[:]>();
-    self_.runtime_names = default<squid_check_core::RuntimeName[:]>();
-    self_.source_names = default<squid_check_core::RuntimeName[:]>();
-    self_.declaration_dependencies = default<squid_check_core::DeclarationDependencies[:]>();
-    self_.dependency_references = default<squid_check_core::BindingRef[:]>();
-    self_.dependency_members = default<squid_check_core::DependencyMember[:]>();
-    self_.erased_declaration_references = default<squid_check_core::ErasedDeclarationReference[:]>();
-    self_.tag_calls = default<squid_check_core::Id[:]>();
-    self_.nodes = default<squid_check_core::Node[:]>();
-    self_.spans = default<squid_check_core::Span[:]>();
-    self_.extra = default<squid_check_core::Id[:]>();
-    self_.bindings = default<squid_check_core::Binding[:]>();
-    self_.bodies = default<squid_check_core::Body[:]>();
-    self_.parameters = default<squid_check_core::Parameter[:]>();
-    self_.references = default<squid_check_core::BindingRef[:]>();
-    self_.calls = default<squid_check_core::CallInfo[:]>();
-    self_.merges = default<squid_check_core::Merge[:]>();
-    self_.merge_ranges = default<squid_check_core::List[:]>();
+    self_.field_names = default<core::FieldName[:]>();
+    self_.runtime_names = default<core::RuntimeName[:]>();
+    self_.source_names = default<core::RuntimeName[:]>();
+    self_.declaration_dependencies = default<core::DeclarationDependencies[:]>();
+    self_.dependency_references = default<core::BindingRef[:]>();
+    self_.dependency_members = default<core::DependencyMember[:]>();
+    self_.erased_declaration_references = default<core::ErasedDeclarationReference[:]>();
+    self_.tag_calls = default<core::Id[:]>();
+    self_.nodes = default<core::Node[:]>();
+    self_.spans = default<core::Span[:]>();
+    self_.extra = default<core::Id[:]>();
+    self_.bindings = default<core::Binding[:]>();
+    self_.bodies = default<core::Body[:]>();
+    self_.parameters = default<core::Parameter[:]>();
+    self_.references = default<core::BindingRef[:]>();
+    self_.calls = default<core::CallInfo[:]>();
+    self_.merges = default<core::Merge[:]>();
+    self_.merge_ranges = default<core::List[:]>();
     self_.names = default<u8[:]>();
-    self_.obligations = default<squid_check_core::Obligation[:]>();
-    self_.nominals = default<squid_check_core::Nominal[:]>();
-    self_.operation_names = default<squid_check_core::OperationName[:]>();
-    self_.constructors = default<squid_check_core::Constructor[:]>();
-    self_.projections = default<squid_check_core::Projection[:]>();
-    self_.projection_variants = default<squid_check_core::ProjectionVariant[:]>();
-    self_.patterns = default<squid_check_core::Pattern[:]>();
-    self_.pattern_rows = default<squid_check_core::PatternRow[:]>();
-    self_.match_arms = default<squid_check_core::MatchArm[:]>();
-    self_.matches = default<squid_check_core::MatchInfo[:]>();
-    self_.updates = default<squid_check_core::UpdateInfo[:]>();
-    self_.update_steps = default<squid_check_core::UpdateStep[:]>();
-    self_.closures = default<squid_check_core::ClosureInfo[:]>();
-    self_.associated = default<squid_check_core::Associated[:]>();
-    self_.contracts = default<squid_check_core::Contract[:]>();
-    self_.contract_members = default<squid_check_core::ContractMember[:]>();
-    self_.implementations = default<squid_check_core::Implementation[:]>();
-    self_.implementation_members = default<squid_check_core::ImplementationMember[:]>();
-    self_.member_templates = default<squid_check_core::MemberTemplate[:]>();
-    self_.primitives = default<squid_check_core::Primitive[:]>();
-    self_.loops = default<squid_check_core::LoopInfo[:]>();
-    self_.loop_carries = default<squid_check_core::LoopCarry[:]>();
-    self_.operation_values = default<squid_check_core::OperationValue[:]>();
-    self_.handle_effects = default<squid_check_core::HandleEffects[:]>();
-    self_.dispatch_signatures = default<squid_check_types::Id[:]>();
-    self_.type_tags = default<squid_check_core::TypeTag[:]>();
-    self_.sparks = default<squid_check_core::SparkInfo[:]>();
-    self_.kernels = default<squid_check_core::KernelDecl[:]>();
-    self_.processes = default<squid_check_core::ProcessDecl[:]>();
-    self_.diagnostics = default<squid_check_core::Diagnostic[:]>();
-    self_.types.nodes = default<const squid_check_types::Node[:]>(); self_.types.extra = default<const squid_check_types::Id[:]>(); self_.types.effects.rows = default<const squid_check_effects::Row[:]>(); self_.types.effects.labels = default<const squid_check_effects::Label[:]>();
-    self_.types.operations = default<const squid_check_types::Operation[:]>();
+    self_.obligations = default<core::Obligation[:]>();
+    self_.nominals = default<core::Nominal[:]>();
+    self_.operation_names = default<core::OperationName[:]>();
+    self_.constructors = default<core::Constructor[:]>();
+    self_.projections = default<core::Projection[:]>();
+    self_.projection_variants = default<core::ProjectionVariant[:]>();
+    self_.patterns = default<core::Pattern[:]>();
+    self_.pattern_rows = default<core::PatternRow[:]>();
+    self_.match_arms = default<core::MatchArm[:]>();
+    self_.matches = default<core::MatchInfo[:]>();
+    self_.updates = default<core::UpdateInfo[:]>();
+    self_.update_steps = default<core::UpdateStep[:]>();
+    self_.closures = default<core::ClosureInfo[:]>();
+    self_.associated = default<core::Associated[:]>();
+    self_.contracts = default<core::Contract[:]>();
+    self_.contract_members = default<core::ContractMember[:]>();
+    self_.implementations = default<core::Implementation[:]>();
+    self_.implementation_members = default<core::ImplementationMember[:]>();
+    self_.member_templates = default<core::MemberTemplate[:]>();
+    self_.primitives = default<core::Primitive[:]>();
+    self_.loops = default<core::LoopInfo[:]>();
+    self_.loop_carries = default<core::LoopCarry[:]>();
+    self_.operation_values = default<core::OperationValue[:]>();
+    self_.handle_effects = default<core::HandleEffects[:]>();
+    self_.dispatch_signatures = default<types::Id[:]>();
+    self_.type_tags = default<core::TypeTag[:]>();
+    self_.sparks = default<core::SparkInfo[:]>();
+    self_.kernels = default<core::KernelDecl[:]>();
+    self_.processes = default<core::ProcessDecl[:]>();
+    self_.diagnostics = default<core::Diagnostic[:]>();
+    self_.types.nodes = default<const types::Node[:]>(); self_.types.extra = default<const types::Id[:]>(); self_.types.effects.rows = default<const effects::Row[:]>(); self_.types.effects.labels = default<const effects::Label[:]>();
+    self_.types.operations = default<const types::Operation[:]>();
     self_.owner_id = 0; self_.types.owner_id = 0;
 }
 
 
-fn squid_structural::equal(left: squid_check_core::Tag, right: squid_check_core::Tag) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::Tag,sink: S&) { squid_structural::hash(sink, squid_check_core::tagCode(value) as! u8); }
+fn squid_structural::equal(left: core::Tag, right: core::Tag) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::Tag,sink: S&) { squid_structural::hash(sink, core::tagCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::PrimitiveKind, right: squid_check_core::PrimitiveKind) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::PrimitiveKind,sink: S&) { squid_structural::hash(sink, squid_check_core::primitiveKindCode(value) as! u8); }
+fn squid_structural::equal(left: core::PrimitiveKind, right: core::PrimitiveKind) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::PrimitiveKind,sink: S&) { squid_structural::hash(sink, core::primitiveKindCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::Op, right: squid_check_core::Op) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::Op,sink: S&) { squid_structural::hash(sink, squid_check_core::opCode(value) as! u8); }
+fn squid_structural::equal(left: core::Op, right: core::Op) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::Op,sink: S&) { squid_structural::hash(sink, core::opCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::PatternTag, right: squid_check_core::PatternTag) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::PatternTag,sink: S&) { squid_structural::hash(sink, squid_check_core::patternTagCode(value) as! u8); }
+fn squid_structural::equal(left: core::PatternTag, right: core::PatternTag) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::PatternTag,sink: S&) { squid_structural::hash(sink, core::patternTagCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::UpdateKind, right: squid_check_core::UpdateKind) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::UpdateKind,sink: S&) { squid_structural::hash(sink, squid_check_core::updateKindCode(value) as! u8); }
+fn squid_structural::equal(left: core::UpdateKind, right: core::UpdateKind) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::UpdateKind,sink: S&) { squid_structural::hash(sink, core::updateKindCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::LoopKind, right: squid_check_core::LoopKind) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::LoopKind,sink: S&) { squid_structural::hash(sink, squid_check_core::loopKindCode(value) as! u8); }
+fn squid_structural::equal(left: core::LoopKind, right: core::LoopKind) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::LoopKind,sink: S&) { squid_structural::hash(sink, core::loopKindCode(value) as! u8); }
 
-fn squid_structural::equal(left: squid_check_core::Code, right: squid_check_core::Code) -> bool { return left == right; }
-fn squid_check_core::squidStructuralHash<S>(value: squid_check_core::Code,sink: S&) { squid_structural::hash(sink, squid_check_core::codeCode(value) as! u8); }
+fn squid_structural::equal(left: core::Code, right: core::Code) -> bool { return left == right; }
+fn squid_check_core::squidStructuralHash<S>(value: core::Code,sink: S&) { squid_structural::hash(sink, core::codeCode(value) as! u8); }
 
 struct TypesStampView {
-    nodes: const squid_check_types::Node[:],
-    extra: const squid_check_types::Id[:],
+    nodes: const types::Node[:],
+    extra: const types::Id[:],
     effects: EffectRows = EffectRows {..},
-    operations: const squid_check_types::Operation[:] = default<const squid_check_types::Operation[:]>(),
+    operations: const types::Operation[:] = default<const types::Operation[:]>(),
 }
 fn typesStampView(self_: const Types&) -> TypesStampView {
     return TypesStampView { self_.nodes, self_.extra, self_.effects, self_.operations , ..};
@@ -1159,7 +1206,7 @@ struct StampView {
     loop_carries: const LoopCarry[:] = default<const LoopCarry[:]>(),
     operation_values: const OperationValue[:] = default<const OperationValue[:]>(),
     handle_effects: const HandleEffects[:] = default<const HandleEffects[:]>(),
-    dispatch_signatures: const squid_check_types::Id[:] = default<const squid_check_types::Id[:]>(),
+    dispatch_signatures: const types::Id[:] = default<const types::Id[:]>(),
     type_tags: const TypeTag[:] = default<const TypeTag[:]>(),
     sparks: const SparkInfo[:] = default<const SparkInfo[:]>(),
     kernels: const KernelDecl[:] = default<const KernelDecl[:]>(),
@@ -1171,8 +1218,8 @@ fn stampView(self_: const Module&) -> StampView {
     return StampView { self_.field_names, self_.runtime_names, self_.source_names, self_.declaration_dependencies, self_.dependency_references, self_.dependency_members, self_.erased_declaration_references, self_.tag_calls, self_.unit, typesStampView(self_.types), self_.nodes, self_.spans, self_.extra, self_.bindings, self_.bodies, self_.parameters, self_.references, self_.calls, self_.merges, self_.merge_ranges, self_.names, self_.obligations, self_.nominals, self_.operation_names, self_.constructors, self_.projections, self_.projection_variants, self_.patterns, self_.pattern_rows, self_.match_arms, self_.matches, self_.updates, self_.update_steps, self_.closures, self_.associated, self_.contracts, self_.contract_members, self_.implementations, self_.implementation_members, self_.member_templates, self_.primitives, self_.loops, self_.loop_carries, self_.operation_values, self_.handle_effects, self_.dispatch_signatures, self_.type_tags, self_.sparks, self_.kernels, self_.processes, self_.diagnostics, self_.body_lowerings , ..};
 }
 
-type ImplementationMemberKind = squid_reuse_principal_interface::ImplementationMemberKind;
-type ContractMemberKind = squid_reuse_principal_interface::ContractMemberKind;
+type ImplementationMemberKind = iface::ImplementationMemberKind;
+type ContractMemberKind = iface::ContractMemberKind;
 
 // Named binding classification is shared by all immutable consumers.
 type BindingKind = squid_check_check::Kind;
@@ -1187,7 +1234,7 @@ fn sameFieldSymbol(a:const Module&,sa:u32,b:const Module&,sb:u32)->bool {
 
 recursive fn sameCoreType(a:const Module&,ta:u32,b:const Module&,tb:u32,depth:i64)->bool {
     if depth>64 { return false; }
-    if ta<=squid_check_types::never || tb<=squid_check_types::never { return ta==tb; }
+    if ta<=types::never || tb<=types::never { return ta==tb; }
     if ta>=a.types.nodes.len || tb>=b.types.nodes.len { return false; }
     let na=a.types.nodes[ta];
     let nb=b.types.nodes[tb];
@@ -1234,7 +1281,7 @@ recursive fn sameCoreType(a:const Module&,ta:u32,b:const Module&,tb:u32,depth:i6
             for i in 0..aa.len {
                 if !sameCoreType(a,aa[i],b,bb[i],depth+1) { return false; }
             }
-            if na.tag==squid_check_types::Tag.projection {
+            if na.tag==types::Tag.projection {
                 return sameFieldSymbol(a,a.types.projectionMember(na),b,b.types.projectionMember(nb));
             }
             return true;

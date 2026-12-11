@@ -1,6 +1,12 @@
 // Unsigned ranges describe values after evaluation. When an operation can wrap
 // or the callee has no visible scalar body, keep the full range of the result.
 namespace squid_index_proofs;
+namespace collections = squid_backend_collection_ops;
+namespace core = squid_check_core;
+namespace ops = squid_check_storage_ops;
+namespace storage = squid_check_storage_types;
+namespace types = squid_check_types;
+namespace iface = squid_reuse_principal_interface;
 import .index_proofs;
 import check.core;
 import check.types;
@@ -26,7 +32,7 @@ struct ArgumentRanges {
 }
 
 struct GuardRange {
-    op: Op = squid_check_core::Op.none,
+    op: Op = core::Op.none,
     left: u32 = 0,
     right: u32 = 0,
 }
@@ -38,16 +44,16 @@ struct ExtraGuards {
 
 fn unsignedLimit(ty: u32) -> u64 {
     match ty {
-        squid_check_types::u8_type => { return 255; },
-        squid_check_types::u16_type => { return 65535; },
-        squid_check_types::u32_type => { return 0xffffffff; },
-        squid_check_types::u64_type => { return 0xffffffffffffffff; },
+        types::u8_type => { return 255; },
+        types::u16_type => { return 65535; },
+        types::u32_type => { return 0xffffffff; },
+        types::u64_type => { return 0xffffffffffffffff; },
         _ => { return 0; },
     }
 }
 
 fn isUnsignedTypeIn(types, ty: u32) -> bool {
-    let ok, _, lo, _, signed = squid_check_storage_types::intDomainBounds(types, ty);
+    let ok, _, lo, _, signed = storage::intDomainBounds(types, ty);
     if ok && (!signed || (lo as! i64) >= 0) { return true; }
     return unsignedLimit(ty) != 0;
 }
@@ -55,11 +61,11 @@ fn isUnsignedTypeIn(types, ty: u32) -> bool {
 fn isV128PairType(types, ty: u32) -> bool {
     if ty == 0 { return false; }
     var t = ty;
-    if types.node(t).tag == squid_check_types::Tag.usage { t = types.node(t).a; }
+    if types.node(t).tag == types::Tag.usage { t = types.node(t).a; }
     let node = types.node(t);
-    if node.tag != squid_check_types::Tag.product || node.b != 2 { return false; }
-    for child in types.list(squid_check_types::List {node.a, node.b}) {
-        if child != squid_check_types::u64_type { return false; }
+    if node.tag != types::Tag.product || node.b != 2 { return false; }
+    for child in types.list(types::List {node.a, node.b}) {
+        if child != types::u64_type { return false; }
     }
     return true;
 }
@@ -67,29 +73,29 @@ fn isV128PairType(types, ty: u32) -> bool {
 fn isU32x4Type(types, ty: u32) -> bool {
     if ty == 0 { return false; }
     var t = ty;
-    if types.node(t).tag == squid_check_types::Tag.usage { t = types.node(t).a; }
+    if types.node(t).tag == types::Tag.usage { t = types.node(t).a; }
     let node = types.node(t);
-    if node.tag != squid_check_types::Tag.product || node.b != 4 { return false; }
-    for child in types.list(squid_check_types::List {node.a, node.b}) {
-        if child != squid_check_types::u32_type { return false; }
+    if node.tag != types::Tag.product || node.b != 4 { return false; }
+    for child in types.list(types::List {node.a, node.b}) {
+        if child != types::u32_type { return false; }
     }
     return true;
 }
 
-fn scalarOperator(units: const Module[:], m: const Module&, n: squid_check_core::Node) -> Op {
-    if n.tag == squid_check_core::Tag.scalar { return n.op; }
-    if n.tag != squid_check_core::Tag.associated || n.c == 0 { return squid_check_core::Op.none; }
+fn scalarOperator(units: const Module[:], m: const Module&, n: core::Node) -> Op {
+    if n.tag == core::Tag.scalar { return n.op; }
+    if n.tag != core::Tag.associated || n.c == 0 { return core::Op.none; }
     let ty = m.typeOf(n.a);
-    let ok_dom, dom_carrier, dom_lo, _, dom_signed = squid_check_storage_types::intDomainBounds(m.types, ty);
+    let ok_dom, dom_carrier, dom_lo, _, dom_signed = storage::intDomainBounds(m.types, ty);
     let carrier = if ok_dom && (!dom_signed || (dom_lo as! i64) >= 0) { dom_carrier } else { ty };
-    if unsignedLimit(carrier) == 0 { return squid_check_core::Op.none; }
-    let target = methodTarget(units, m, carrier, n.c, squid_check_types::Operator.none);
-    if target.binding == 0 { return squid_check_core::Op.none; }
+    if unsignedLimit(carrier) == 0 { return core::Op.none; }
+    let target = methodTarget(units, m, carrier, n.c, types::Operator.none);
+    if target.binding == 0 { return core::Op.none; }
     let defining .= units[target.unit - 1];
     let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
-    if !found { return squid_check_core::Op.none; }
+    if !found { return core::Op.none; }
     let primitive = defining.primitive(alias);
-    return if primitive.kind == squid_check_core::PrimitiveKind.scalar { primitive.op } else { squid_check_core::Op.none };
+    return if primitive.kind == core::PrimitiveKind.scalar { primitive.op } else { core::Op.none };
 }
 
 fn arithmetic(op: Op, left: Interval, right: Interval, max_value: u64) -> Interval {
@@ -145,7 +151,7 @@ fn referenceTarget(units: const Module[:], m: const Module&, target: BindingRef)
         if current.unit > units.len || current.binding == 0 { break; }
         let defining .= units[current.unit - 1];
         let binding = defining.binding(current.binding);
-        if binding.kind != squid_reuse_principal_interface::Kind.external { return current; }
+        if binding.kind != iface::Kind.external { return current; }
         current.binding = binding.target.binding;
         if binding.target.unit != 0 { current.unit = binding.target.unit; }
     }
@@ -173,10 +179,10 @@ fn constrainInterval(value: Interval, other: Interval, op: Op) -> Interval {
 
 fn reversedComparison(op: Op) -> Op {
     match op {
-        less => { return squid_check_core::Op.greater; },
-        less_equal => { return squid_check_core::Op.greater_equal; },
-        greater => { return squid_check_core::Op.less; },
-        greater_equal => { return squid_check_core::Op.less_equal; },
+        less => { return core::Op.greater; },
+        less_equal => { return core::Op.greater_equal; },
+        greater => { return core::Op.less; },
+        greater_equal => { return core::Op.less_equal; },
         _ => { return op; },
     }
 }
@@ -208,7 +214,7 @@ fn simdScalarOutputRange(op: Op) -> Interval, bool {
 }
 
 recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definitions: const u32[:], binding: u32, ty: u32, facts: const Fact[:], substitutions: ArgumentRanges, budget: i64&, extra: ExtraGuards = ExtraGuards {}) -> Interval {
-    let ok_dom, _, dom_lo, dom_hi, dom_signed = squid_check_storage_types::intDomainBounds(m.types, ty);
+    let ok_dom, _, dom_lo, dom_hi, dom_signed = storage::intDomainBounds(m.types, ty);
     let is_unsigned_dom = ok_dom && (!dom_signed || (dom_lo as! i64) >= 0);
     let limit = if is_unsigned_dom { dom_hi } else { unsignedLimit(ty) };
     let unknown = if is_unsigned_dom { Interval {dom_lo, dom_hi} } else { Interval {0, limit} };
@@ -257,7 +263,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
                     var acount: i64 = 0;
                     collectGuardFacts(units, m, definitions, m.node(if_id).a, true, added[..], acount);
                     for ai in 0..acount {
-                        if added[ai].comparison != squid_check_core::Op.none && next_extra.len < 12 {
+                        if added[ai].comparison != core::Op.none && next_extra.len < 12 {
                             next_extra.items[next_extra.len] = GuardRange { added[ai].comparison, added[ai].left, added[ai].right };
                             next_extra.len++;
                         }
@@ -276,7 +282,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
                     var acount2: i64 = 0;
                     collectGuardFacts(units, m, definitions, m.node(if_id).a, false, added2[..], acount2);
                     for ai in 0..acount2 {
-                        if added2[ai].comparison != squid_check_core::Op.none && next_extra2.len < 12 {
+                        if added2[ai].comparison != core::Op.none && next_extra2.len < 12 {
                             next_extra2.items[next_extra2.len] = GuardRange { added2[ai].comparison, added2[ai].left, added2[ai].right };
                             next_extra2.len++;
                         }
@@ -301,13 +307,13 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
     while fi > 0 {
         fi--;
         let bound = facts[fi];
-        if bound.comparison != squid_check_core::Op.none {
+        if bound.comparison != core::Op.none {
             let left = if aliasesBinding(m, definitions, bound.left, binding) { binding } else { 0 };
             let right = if aliasesBinding(m, definitions, bound.right, binding) { binding } else { 0 };
             if left == binding || right == binding {
                 let other_id = if left == binding { bound.right } else { bound.left };
                 let on = m.node(other_id);
-                if on.tag == squid_check_core::Tag.constant {
+                if on.tag == core::Tag.constant {
                     let compare = if left == binding { bound.comparison } else { reversedComparison(bound.comparison) };
                     let kv = (on.b as u64) << 32 | (on.a as u64);
                     value = constrainInterval(value, Interval {kv, kv}, compare);
@@ -324,7 +330,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         if left == binding || right == binding {
             let other_id = if left == binding { g.right } else { g.left };
             let on = m.node(other_id);
-            if on.tag == squid_check_core::Tag.constant {
+            if on.tag == core::Tag.constant {
                 let compare = if left == binding { g.op } else { reversedComparison(g.op) };
                 let kv = (on.b as u64) << 32 | (on.a as u64);
                 value = constrainInterval(value, Interval {kv, kv}, compare);
@@ -337,26 +343,26 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         fi--;
         let bound = facts[fi];
         if bound.index == binding && bound.const_hi < 0xffffffffffffffff {
-            value = constrainInterval(value, Interval {0, bound.const_hi}, squid_check_core::Op.less_equal);
+            value = constrainInterval(value, Interval {0, bound.const_hi}, core::Op.less_equal);
         }
         if bound.index == binding && bound.loop_end != 0 {
             let end = numberRangeImpl(units, m, definitions, bound.loop_end, facts[..fi], substitutions, budget, extra);
             if bound.upper_only {
-                value = constrainInterval(value, end, squid_check_core::Op.less_equal);
+                value = constrainInterval(value, end, core::Op.less_equal);
             } else if end.hi != 0 {
-                value = constrainInterval(value, end, squid_check_core::Op.less);
+                value = constrainInterval(value, end, core::Op.less);
             }
             if bound.loop_first != 0 && (bound.upper_only || end.hi != 0) {
                 let first = numberRangeImpl(units, m, definitions, bound.loop_first, facts[..fi], substitutions, budget, extra);
-                value = constrainInterval(value, first, squid_check_core::Op.greater_equal);
+                value = constrainInterval(value, first, core::Op.greater_equal);
             }
         }
-        if bound.comparison != squid_check_core::Op.none {
+        if bound.comparison != core::Op.none {
             let left = if aliasesBinding(m, definitions, bound.left, binding) { binding } else { 0 };
             let right = if aliasesBinding(m, definitions, bound.right, binding) { binding } else { 0 };
             if left == binding || right == binding {
                 let other_id = if left == binding { bound.right } else { bound.left };
-                if m.node(other_id).tag != squid_check_core::Tag.constant {
+                if m.node(other_id).tag != core::Tag.constant {
                     let compare = if left == binding { bound.comparison } else { reversedComparison(bound.comparison) };
                     let other = numberRangeImpl(units, m, definitions, other_id, facts[..fi], substitutions, budget, extra);
                     value = constrainInterval(value, other, compare);
@@ -372,7 +378,7 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         let right = if aliasesBinding(m, definitions, g.right, binding) { binding } else { 0 };
         if left == binding || right == binding {
             let other_id = if left == binding { g.right } else { g.left };
-            if m.node(other_id).tag != squid_check_core::Tag.constant {
+            if m.node(other_id).tag != core::Tag.constant {
                 let compare = if left == binding { g.op } else { reversedComparison(g.op) };
                 var prev_extra = extra;
                 prev_extra.len = ei;
@@ -387,37 +393,37 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
 
 recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], substitutions: ArgumentRanges, budget: i64&, extra: ExtraGuards = ExtraGuards {}) -> Interval {
     let n = m.node(id);
-    let ok_dom, _, dom_lo, dom_hi, dom_signed = squid_check_storage_types::intDomainBounds(m.types, n.ty);
+    let ok_dom, _, dom_lo, dom_hi, dom_signed = storage::intDomainBounds(m.types, n.ty);
     let is_unsigned_dom = ok_dom && (!dom_signed || (dom_lo as! i64) >= 0);
     let limit = if is_unsigned_dom { dom_hi } else { unsignedLimit(n.ty) };
     let unknown = if is_unsigned_dom { Interval {dom_lo, dom_hi} } else { Interval {0, limit} };
     if id == 0 || (limit == 0 && !is_unsigned_dom) { return unknown; }
-    if n.tag == squid_check_core::Tag.constant {
+    if n.tag == core::Tag.constant {
         let value = (n.b as u64) << 32 | (n.a as u64);
         return Interval {value, value};
     }
     if budget <= 0 { return unknown; }
     budget--;
-    if n.tag == squid_check_core::Tag.scalar &&
-        (n.op == squid_check_core::Op.trailing_zeros || n.op == squid_check_core::Op.leading_zeros || n.op == squid_check_core::Op.popcnt) {
-        let max_bits: u64 = if m.typeOf(n.a) == squid_check_types::u64_type { 64 } else { 32 };
+    if n.tag == core::Tag.scalar &&
+        (n.op == core::Op.trailing_zeros || n.op == core::Op.leading_zeros || n.op == core::Op.popcnt) {
+        let max_bits: u64 = if m.typeOf(n.a) == types::u64_type { 64 } else { 32 };
         return Interval {0, max_bits};
     }
-    if n.tag == squid_check_core::Tag.scalar {
+    if n.tag == core::Tag.scalar {
         let sr, is_simd = simdScalarOutputRange(n.op);
         if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
     }
-    if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert {
+    if n.tag == core::Tag.scalar && n.op == core::Op.numeric_convert {
         let inner = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
         if inner.hi <= limit { return if is_unsigned_dom { clampToInterval(inner, unknown) } else { inner }; }
-        let src_ok, _, src_lo, src_hi, src_signed = squid_check_storage_types::intDomainBounds(m.types, m.typeOf(n.a));
+        let src_ok, _, src_lo, src_hi, src_signed = storage::intDomainBounds(m.types, m.typeOf(n.a));
         if src_ok && (!src_signed || (src_lo as! i64) >= 0) && src_hi <= limit {
             return if is_unsigned_dom { clampToInterval(Interval {src_lo, src_hi}, unknown) } else { Interval {src_lo, src_hi} };
         }
     }
-    if n.tag == squid_check_core::Tag.reference {
+    if n.tag == core::Tag.reference {
         let binding = local(m, id);
-        if binding != 0 && m.binding(binding).kind != squid_reuse_principal_interface::Kind.global {
+        if binding != 0 && m.binding(binding).kind != iface::Kind.global {
             return bindingRangeImpl(units, m, definitions, binding, n.ty, facts, substitutions, budget, extra);
         }
         var value = unknown;
@@ -426,7 +432,7 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             let defining .= units[target.unit - 1];
             let symbol = defining.binding(target.binding);
             let body .= defining.body(target.binding);
-            if symbol.kind == squid_reuse_principal_interface::Kind.global && body && !body.runtime && !body.is_function {
+            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
                 let origin = squid_direct_function::scratchReturned(defining, body.root);
                 if origin != 0 && isUnsignedTypeIn(defining.types, defining.typeOf(origin)) {
                     value = numberRangeImpl(units, defining, [], origin, [], ArgumentRanges {}, budget);
@@ -435,13 +441,13 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         }
         return if is_unsigned_dom { clampToInterval(value, unknown) } else { value };
     }
-    if n.tag == squid_check_core::Tag.if_value {
+    if n.tag == core::Tag.if_value {
         var rt = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, extra);
         var re = numberRangeImpl(units, m, definitions, n.c, facts, substitutions, budget, extra);
         let cn = m.node(n.a);
-        if budget > 4 && (cn.tag == squid_check_core::Tag.scalar || cn.tag == squid_check_core::Tag.associated) {
+        if budget > 4 && (cn.tag == core::Tag.scalar || cn.tag == core::Tag.associated) {
             let cop = scalarOperator(units, m, cn);
-            if inverseComparison(cop) != squid_check_core::Op.none && isUnsignedTypeIn(m.types, m.typeOf(cn.a)) && m.typeOf(cn.b) == m.typeOf(cn.a) {
+            if inverseComparison(cop) != core::Op.none && isUnsignedTypeIn(m.types, m.typeOf(cn.a)) && m.typeOf(cn.b) == m.typeOf(cn.a) {
                 let tb_a = sameTerm(units, m, definitions, n.b, cn.a);
                 let tb_b = !tb_a && sameTerm(units, m, definitions, n.b, cn.b);
                 let ec_a = sameTerm(units, m, definitions, n.c, cn.a);
@@ -466,25 +472,25 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let joined = Interval { if rt.lo < re.lo { rt.lo } else { re.lo }, if rt.hi > re.hi { rt.hi } else { re.hi } };
         return if is_unsigned_dom { clampToInterval(joined, unknown) } else { joined };
     }
-    if n.tag == squid_check_core::Tag.call || n.tag == squid_check_core::Tag.apply {
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
         let mx, my, is_min = matchMinExpr(units, m, definitions, id);
         if is_min && isUnsignedTypeIn(m.types, m.typeOf(mx)) && isUnsignedTypeIn(m.types, m.typeOf(my)) {
             let rx = numberRangeImpl(units, m, definitions, mx, facts, substitutions, budget, extra);
             let ry = numberRangeImpl(units, m, definitions, my, facts, substitutions, budget, extra);
-            let res = arithmetic(squid_check_core::Op.min, rx, ry, limit);
+            let res = arithmetic(core::Op.min, rx, ry, limit);
             return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
         }
         let gx, gy, is_max = matchMaxExpr(units, m, definitions, id);
         if is_max && isUnsignedTypeIn(m.types, m.typeOf(gx)) && isUnsignedTypeIn(m.types, m.typeOf(gy)) {
             let rx = numberRangeImpl(units, m, definitions, gx, facts, substitutions, budget, extra);
             let ry = numberRangeImpl(units, m, definitions, gy, facts, substitutions, budget, extra);
-            let res = arithmetic(squid_check_core::Op.max, rx, ry, limit);
+            let res = arithmetic(core::Op.max, rx, ry, limit);
             return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
         }
         var cargs: u32[4] = [0; 4];
         var cargc: i64 = 0;
         var target = BindingRef {binding: 0, ..};
-        if n.tag == squid_check_core::Tag.call {
+        if n.tag == core::Tag.call {
             let call = m.call(id);
             if call.arguments.len > 4 || call.own != 0 { return unknown; }
             for a in call.arguments { cargs[cargc] = a; cargc++; }
@@ -499,10 +505,10 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
         if found && cargc == 1 {
             let primitive = defining.primitive(alias);
-            if primitive.kind == squid_check_core::PrimitiveKind.scalar {
+            if primitive.kind == core::PrimitiveKind.scalar {
                 let sr, is_simd = simdScalarOutputRange(primitive.op);
                 if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
-                if isUnsignedTypeIn(m.types, m.typeOf(cargs[0])) && primitive.op == squid_check_core::Op.numeric_convert {
+                if isUnsignedTypeIn(m.types, m.typeOf(cargs[0])) && primitive.op == core::Op.numeric_convert {
                     let left = numberRangeImpl(units, m, definitions, cargs[0], facts, substitutions, budget, extra);
                     if left.hi <= limit { return if is_unsigned_dom { clampToInterval(left, unknown) } else { left }; }
                     return unknown;
@@ -512,7 +518,7 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         }
         if found && cargc == 2 {
             let primitive = defining.primitive(alias);
-            if primitive.kind != squid_check_core::PrimitiveKind.scalar { return unknown; }
+            if primitive.kind != core::PrimitiveKind.scalar { return unknown; }
             let sr, is_simd = simdScalarOutputRange(primitive.op);
             if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
             if !isUnsignedTypeIn(m.types, m.typeOf(cargs[0])) || !isUnsignedTypeIn(m.types, m.typeOf(cargs[1])) { return unknown; }
@@ -527,7 +533,7 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if parameters.len != cargc { return unknown; }
         let result = squid_direct_function::scratchReturned(defining, body.root);
         if result == 0 { return unknown; }
-        if defining.node(result).tag == squid_check_core::Tag.scalar {
+        if defining.node(result).tag == core::Tag.scalar {
             let sr, is_simd = simdScalarOutputRange(defining.node(result).op);
             if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
         }
@@ -543,17 +549,17 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         let res = numberRangeImpl(units, defining, [], result, [], arguments, budget);
         return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
     }
-    if n.tag == squid_check_core::Tag.project {
+    if n.tag == core::Tag.project {
         let projection = m.projection(n.b);
         let source_ty = m.typeOf(n.a);
-        let s_ok, s_carrier, s_lo, _, s_signed = squid_check_storage_types::intDomainBounds(m.types, source_ty);
+        let s_ok, s_carrier, s_lo, _, s_signed = storage::intDomainBounds(m.types, source_ty);
         let lookup_ty = if s_ok && (!s_signed || (s_lo as! i64) >= 0) { s_carrier } else { source_ty };
         if projection.variants.len == 0 && unsignedLimit(lookup_ty) != 0 && projection.field != 0 {
-            let target = methodTarget(units, m, lookup_ty, projection.field, squid_check_types::Operator.none);
+            let target = methodTarget(units, m, lookup_ty, projection.field, types::Operator.none);
             if target.binding != 0 {
                 let defining .= units[target.unit - 1];
                 let alias, found = squid_direct_function::primitiveAlias(defining, target.binding);
-                var is_conv_or_id = found && defining.primitive(alias).op == squid_check_core::Op.numeric_convert;
+                var is_conv_or_id = found && defining.primitive(alias).op == core::Op.numeric_convert;
                 if !is_conv_or_id {
                     let body .= defining.body(target.binding);
                     if body && body.is_function {
@@ -574,21 +580,21 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if owner != 0 { return lengthRange(units, m, definitions, n.a, facts, budget); }
         return unknown;
     }
-    if n.tag == squid_check_core::Tag.array_op && m.arrayOperation(id) == squid_backend_collection_ops::Op.length {
+    if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.length {
         return lengthRange(units, m, definitions, m.children(id)[0], facts, budget);
     }
     if is_unsigned_dom { return unknown; }
-    if n.tag != squid_check_core::Tag.scalar && n.tag != squid_check_core::Tag.associated { return unknown; }
+    if n.tag != core::Tag.scalar && n.tag != core::Tag.associated { return unknown; }
     if !isUnsignedTypeIn(m.types, m.typeOf(n.a)) { return unknown; }
     let op = scalarOperator(units, m, n);
-    if op == squid_check_core::Op.none { return unknown; }
-    if op == squid_check_core::Op.numeric_convert {
+    if op == core::Op.none { return unknown; }
+    if op == core::Op.numeric_convert {
         let left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
         return if left.hi <= limit { left } else { unknown };
     }
     if n.b == 0 || !isUnsignedTypeIn(m.types, m.typeOf(n.b)) { return unknown; }
     var left = unknown;
-    if m.node(n.b).tag != squid_check_core::Tag.constant && budget > 8 {
+    if m.node(n.b).tag != core::Tag.constant && budget > 8 {
         var lbud = budget / 2;
         if budget - 20 > lbud { lbud = budget - 20; }
         let lstart = lbud;
@@ -657,14 +663,14 @@ fn constSmallInt(m: const Module&, definitions: const u32[:], local_defs: LocalD
     for _ in 0..8 {
         if cur == 0 { return 0, false; }
         let n = m.node(cur);
-        if n.tag == squid_check_core::Tag.constant {
-            if n.ty == squid_check_types::u8_type || n.ty == squid_check_types::u16_type ||
-               n.ty == squid_check_types::u32_type || squid_check_storage_types::isIntDomain(m.types, n.ty) {
+        if n.tag == core::Tag.constant {
+            if n.ty == types::u8_type || n.ty == types::u16_type ||
+               n.ty == types::u32_type || storage::isIntDomain(m.types, n.ty) {
                 return n.a, true;
             }
             return 0, false;
         }
-        if n.tag == squid_check_core::Tag.scalar && n.op == squid_check_core::Op.numeric_convert {
+        if n.tag == core::Tag.scalar && n.op == core::Op.numeric_convert {
             cur = n.a;
             continue;
         }
@@ -682,16 +688,16 @@ fn straightLineReturnedDefs(m: const Module&, id: u32, out_defs: LocalDefs&) -> 
     for _ in 0..8 {
         if cur == 0 { return 0; }
         let n = m.node(cur);
-        if n.tag == squid_check_core::Tag.return_ {
+        if n.tag == core::Tag.return_ {
             cur = n.a;
-        } else if n.tag == squid_check_core::Tag.suite || n.tag == squid_check_core::Tag.block_ {
+        } else if n.tag == core::Tag.suite || n.tag == core::Tag.block_ {
             let stmts = m.children(cur);
             if stmts.len == 0 { return 0; }
             for si in 0..(stmts.len - 1) {
                 let sn = m.node(stmts[si]);
-                if sn.tag != squid_check_core::Tag.bind && sn.tag != squid_check_core::Tag.pattern_bind { return 0; }
-                if sn.tag == squid_check_core::Tag.pattern_bind && sn.c != 0 { return 0; }
-                if sn.tag == squid_check_core::Tag.bind && sn.a != 0 && sn.b != 0 && out_defs.len < 16 {
+                if sn.tag != core::Tag.bind && sn.tag != core::Tag.pattern_bind { return 0; }
+                if sn.tag == core::Tag.pattern_bind && sn.c != 0 { return 0; }
+                if sn.tag == core::Tag.bind && sn.a != 0 && sn.b != 0 && out_defs.len < 16 {
                     out_defs.keys[out_defs.len] = sn.a;
                     out_defs.vals[out_defs.len] = sn.b;
                     out_defs.len++;
@@ -717,9 +723,9 @@ recursive fn constV128Bytes(
     if id == 0 || budget <= 0 { return false; }
     budget--;
     let n = m.node(id);
-    if n.tag == squid_check_core::Tag.reference {
+    if n.tag == core::Tag.reference {
         let b = local(m, id);
-        if b != 0 && m.binding(b).kind != squid_reuse_principal_interface::Kind.global {
+        if b != 0 && m.binding(b).kind != iface::Kind.global {
             let def = lookupDef(definitions, local_defs, b);
             if def != 0 {
                 return constV128Bytes(units, m, definitions, local_defs, def, out, budget);
@@ -731,7 +737,7 @@ recursive fn constV128Bytes(
             let dm .= units[target.unit - 1];
             let sym = dm.binding(target.binding);
             let dbody .= dm.body(target.binding);
-            if sym.kind == squid_reuse_principal_interface::Kind.global && dbody && !dbody.runtime && !dbody.is_function {
+            if sym.kind == iface::Kind.global && dbody && !dbody.runtime && !dbody.is_function {
                 var sub_defs = LocalDefs {};
                 let ret = straightLineReturnedDefs(dm, dbody.root, sub_defs);
                 if ret != 0 {
@@ -742,14 +748,14 @@ recursive fn constV128Bytes(
         }
         return false;
     }
-    if n.tag == squid_check_core::Tag.scalar {
-        if n.op == squid_check_core::Op.i8x16_splat {
+    if n.tag == core::Tag.scalar {
+        if n.op == core::Op.i8x16_splat {
             let v, ok = constSmallInt(m, definitions, local_defs, n.a);
             if !ok { return false; }
             for i in 0..16 { out[i] = (v & 0xff) as u8; }
             return true;
         }
-        if n.op == squid_check_core::Op.i16x8_splat {
+        if n.op == core::Op.i16x8_splat {
             let v, ok = constSmallInt(m, definitions, local_defs, n.a);
             if !ok { return false; }
             let lo = (v & 0xff) as u8;
@@ -762,16 +768,16 @@ recursive fn constV128Bytes(
         }
         return false;
     }
-    if n.tag == squid_check_core::Tag.array_op {
+    if n.tag == core::Tag.array_op {
         let op = m.arrayOperation(id);
         let ch = m.children(id);
         if ch.len >= 2 {
             let off, oko = constSmallInt(m, definitions, local_defs, ch[1]);
             if oko && off == 0 {
                 let arr_id = originWithLocalDefs(m, definitions, local_defs, ch[0]);
-                if arr_id != 0 && m.node(arr_id).tag == squid_check_core::Tag.array {
+                if arr_id != 0 && m.node(arr_id).tag == core::Tag.array {
                     let elems = m.children(arr_id);
-                    if op == squid_backend_collection_ops::Op.simd_load_u8x16 && elems.len == 16 {
+                    if op == collections::Op.simd_load_u8x16 && elems.len == 16 {
                         for i in 0..16 {
                             let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
                             if !eok { return false; }
@@ -779,7 +785,7 @@ recursive fn constV128Bytes(
                         }
                         return true;
                     }
-                    if op == squid_backend_collection_ops::Op.simd_load_u16x8 && elems.len == 8 {
+                    if op == collections::Op.simd_load_u16x8 && elems.len == 8 {
                         for i in 0..8 {
                             let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
                             if !eok { return false; }
@@ -793,7 +799,7 @@ recursive fn constV128Bytes(
         }
         return false;
     }
-    if n.tag == squid_check_core::Tag.call {
+    if n.tag == core::Tag.call {
         let ci = m.call(id);
         if ci.arguments.len == 1 {
             let target = referenceTarget(units, m, ci.target);
@@ -805,14 +811,14 @@ recursive fn constV128Bytes(
                     let ret = straightLineReturned(dm, dbody.root);
                     if dp.len == 1 && ret != 0 {
                         let rn = dm.node(ret);
-                        if rn.tag == squid_check_core::Tag.scalar && local(dm, rn.a) == dp[0].binding {
-                            if rn.op == squid_check_core::Op.i8x16_splat {
+                        if rn.tag == core::Tag.scalar && local(dm, rn.a) == dp[0].binding {
+                            if rn.op == core::Op.i8x16_splat {
                                 let v, ok = constSmallInt(m, definitions, local_defs, ci.arguments[0]);
                                 if ok {
                                     for i in 0..16 { out[i] = (v & 0xff) as u8; }
                                     return true;
                                 }
-                            } else if rn.op == squid_check_core::Op.i16x8_splat {
+                            } else if rn.op == core::Op.i16x8_splat {
                                 let v, ok = constSmallInt(m, definitions, local_defs, ci.arguments[0]);
                                 if ok {
                                     let lo = (v & 0xff) as u8;
@@ -821,16 +827,16 @@ recursive fn constV128Bytes(
                                     return true;
                                 }
                             }
-                        } else if rn.tag == squid_check_core::Tag.array_op {
+                        } else if rn.tag == core::Tag.array_op {
                             let rch = dm.children(ret);
                             if rch.len >= 2 && local(dm, rch[0]) == dp[0].binding {
                                 let roff, roko = constSmallInt(dm, [], LocalDefs {}, rch[1]);
                                 if roko && roff == 0 {
                                     let arr_id = originWithLocalDefs(m, definitions, local_defs, ci.arguments[0]);
-                                    if arr_id != 0 && m.node(arr_id).tag == squid_check_core::Tag.array {
+                                    if arr_id != 0 && m.node(arr_id).tag == core::Tag.array {
                                         let elems = m.children(arr_id);
                                         let rop = dm.arrayOperation(ret);
-                                        if rop == squid_backend_collection_ops::Op.simd_load_u8x16 && elems.len == 16 {
+                                        if rop == collections::Op.simd_load_u8x16 && elems.len == 16 {
                                             for i in 0..16 {
                                                 let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
                                                 if !eok { return false; }
@@ -838,7 +844,7 @@ recursive fn constV128Bytes(
                                             }
                                             return true;
                                         }
-                                        if rop == squid_backend_collection_ops::Op.simd_load_u16x8 && elems.len == 8 {
+                                        if rop == collections::Op.simd_load_u16x8 && elems.len == 8 {
                                             for i in 0..8 {
                                                 let ev, eok = constSmallInt(m, definitions, local_defs, elems[i]);
                                                 if !eok { return false; }
@@ -933,9 +939,9 @@ recursive fn simdU16x8LaneHi(
         return true;
     }
     let n = m.node(id);
-    if n.tag == squid_check_core::Tag.reference {
+    if n.tag == core::Tag.reference {
         let b = local(m, id);
-        if b != 0 && m.binding(b).kind != squid_reuse_principal_interface::Kind.global {
+        if b != 0 && m.binding(b).kind != iface::Kind.global {
             if simdU8x16ByteHi(units, m, definitions, local_defs, id, facts, v128_subs, bytes, budget) {
                 for i in 0..8 {
                     out[i] = (bytes[i * 2] as u32) | ((bytes[i * 2 + 1] as u32) << 8);
@@ -949,12 +955,12 @@ recursive fn simdU16x8LaneHi(
         }
         return false;
     }
-    var op = squid_check_core::Op.none;
+    var op = core::Op.none;
     var arg_a: u32 = 0;
     var arg_b: u32 = 0;
-    if n.tag == squid_check_core::Tag.scalar {
+    if n.tag == core::Tag.scalar {
         op = n.op; arg_a = n.a; arg_b = n.b;
-    } else if n.tag == squid_check_core::Tag.call {
+    } else if n.tag == core::Tag.call {
         let ci = m.call(id);
         let target = referenceTarget(units, m, ci.target);
         if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
@@ -965,10 +971,10 @@ recursive fn simdU16x8LaneHi(
                 let ret = straightLineReturned(dm, dbody.root);
                 if dp.len == ci.arguments.len && ret != 0 {
                     let rn = dm.node(ret);
-                    if rn.tag == squid_check_core::Tag.reference && dp.len == 1 && local(dm, ret) == dp[0].binding {
+                    if rn.tag == core::Tag.reference && dp.len == 1 && local(dm, ret) == dp[0].binding {
                         return simdU16x8LaneHi(units, m, definitions, local_defs, ci.arguments[0], facts, scalar_subs, v128_subs, out, budget);
                     }
-                    if rn.tag == squid_check_core::Tag.scalar && dp.len == 2 {
+                    if rn.tag == core::Tag.scalar && dp.len == 2 {
                         let pa = local(dm, rn.a);
                         let pb = local(dm, rn.b);
                         if pa == dp[0].binding && pb == dp[1].binding {
@@ -981,7 +987,7 @@ recursive fn simdU16x8LaneHi(
             }
         }
     }
-    if op == squid_check_core::Op.bit_and {
+    if op == core::Op.bit_and {
         var cbytes: u8[16] = [255 as u8; 16];
         var abytes: u8[16] = [255 as u8; 16];
         if constV128Bytes(units, m, definitions, local_defs, arg_b, cbytes, budget) &&
@@ -1012,7 +1018,7 @@ recursive fn simdU16x8LaneHi(
         }
         return false;
     }
-    if op == squid_check_core::Op.i16x8_shr_u {
+    if op == core::Op.i16x8_shr_u {
         let rsh = numberRangeImpl(units, m, definitions, arg_b, facts, scalar_subs, budget);
         if rsh.lo == rsh.hi {
             let sh = (rsh.lo & 15) as u32;
@@ -1029,7 +1035,7 @@ recursive fn simdU16x8LaneHi(
         }
         return false;
     }
-    if op == squid_check_core::Op.i16x8_mul {
+    if op == core::Op.i16x8_mul {
         var la: u32[8] = [65535; 8];
         var lb: u32[8] = [65535; 8];
         if simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget) &&
@@ -1043,7 +1049,7 @@ recursive fn simdU16x8LaneHi(
         }
         return false;
     }
-    if op == squid_check_core::Op.i16x8_add {
+    if op == core::Op.i16x8_add {
         var la: u32[8] = [65535; 8];
         var lb: u32[8] = [65535; 8];
         if simdU16x8LaneHi(units, m, definitions, local_defs, arg_a, facts, scalar_subs, v128_subs, la, budget) &&
@@ -1080,9 +1086,9 @@ recursive fn simdU32x4LaneHiImpl(
     if id == 0 || budget <= 0 { return 0xffffffff; }
     budget--;
     let n = m.node(id);
-    if n.tag == squid_check_core::Tag.reference {
+    if n.tag == core::Tag.reference {
         let binding = local(m, id);
-        if binding != 0 && m.binding(binding).kind != squid_reuse_principal_interface::Kind.global {
+        if binding != 0 && m.binding(binding).kind != iface::Kind.global {
             for si in 0..vec_subs.len {
                 if vec_subs.items[si].binding == binding { return vec_subs.items[si].hi; }
             }
@@ -1097,7 +1103,7 @@ recursive fn simdU32x4LaneHiImpl(
             let defining .= units[target.unit - 1];
             let symbol = defining.binding(target.binding);
             let body .= defining.body(target.binding);
-            if symbol.kind == squid_reuse_principal_interface::Kind.global && body && !body.runtime && !body.is_function {
+            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
                 var sub_defs = LocalDefs {};
                 let ret = straightLineReturnedDefs(defining, body.root, sub_defs);
                 if ret != 0 {
@@ -1110,7 +1116,7 @@ recursive fn simdU32x4LaneHiImpl(
         }
         return 0xffffffff;
     }
-    if n.tag == squid_check_core::Tag.product && n.b == 4 {
+    if n.tag == core::Tag.product && n.b == 4 {
         let ch = m.children(id);
         var max_hi: u64 = 0;
         for c in ch {
@@ -1119,7 +1125,7 @@ recursive fn simdU32x4LaneHiImpl(
         }
         return min(max_hi, 0xffffffff as u64);
     }
-    if n.tag == squid_check_core::Tag.scalar {
+    if n.tag == core::Tag.scalar {
         match n.op {
             bit_and, min => {
                 let ha = simdU32x4LaneHiImpl(units, m, definitions, local_defs, n.a, facts, scalar_subs, vec_subs, v128_subs, budget);
@@ -1204,11 +1210,11 @@ recursive fn simdU32x4LaneHiImpl(
             _ => { return 0xffffffff; },
         }
     }
-    if n.tag == squid_check_core::Tag.call || n.tag == squid_check_core::Tag.apply {
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
         var cargs: u32[8] = [0; 8];
         var cargc: i64 = 0;
         var target = BindingRef {binding: 0, ..};
-        if n.tag == squid_check_core::Tag.call {
+        if n.tag == core::Tag.call {
             let call = m.call(id);
             if call.arguments.len > 8 || call.own != 0 { return 0xffffffff; }
             for a in call.arguments { cargs[cargc] = a; cargc++; }
@@ -1230,8 +1236,8 @@ recursive fn simdU32x4LaneHiImpl(
         // Fast-path direct 1-op scalar wrappers (`i32_dot_i16`, `u16x8_as_u32x4`, `u32_extadd_pairwise_u16`)
         // whose inputs are `U16x8`/`I16x8` pairs in the caller's scope.
         let rn = defining.node(ret);
-        if rn.tag == squid_check_core::Tag.scalar {
-            if rn.op == squid_check_core::Op.v128_bitcast && cargc == 1 && local(defining, rn.a) == params[0].binding {
+        if rn.tag == core::Tag.scalar {
+            if rn.op == core::Op.v128_bitcast && cargc == 1 && local(defining, rn.a) == params[0].binding {
                 var la: u32[8] = [65535; 8];
                 if simdU16x8LaneHi(units, m, definitions, local_defs, cargs[0], facts, scalar_subs, v128_subs, la, budget) {
                     var mx: u64 = 0;
@@ -1241,7 +1247,7 @@ recursive fn simdU32x4LaneHiImpl(
                     }
                     return mx;
                 }
-            } else if rn.op == squid_check_core::Op.i32x4_extadd_pairwise_i16x8_u && cargc == 1 && local(defining, rn.a) == params[0].binding {
+            } else if rn.op == core::Op.i32x4_extadd_pairwise_i16x8_u && cargc == 1 && local(defining, rn.a) == params[0].binding {
                 var la: u32[8] = [65535; 8];
                 if simdU16x8LaneHi(units, m, definitions, local_defs, cargs[0], facts, scalar_subs, v128_subs, la, budget) {
                     var mx: u64 = 0;
@@ -1252,7 +1258,7 @@ recursive fn simdU32x4LaneHiImpl(
                     return mx;
                 }
                 return 131070;
-            } else if rn.op == squid_check_core::Op.i32x4_dot_i16x8_s && cargc == 2 &&
+            } else if rn.op == core::Op.i32x4_dot_i16x8_s && cargc == 2 &&
                 local(defining, rn.a) == params[0].binding && local(defining, rn.b) == params[1].binding {
                 var la: u32[8] = [65535; 8];
                 var lb: u32[8] = [65535; 8];
@@ -1317,7 +1323,7 @@ fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[
 recursive fn lengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, facts: const Fact[:], budget: i64&) -> Interval {
     var result = lengthRangeInner(units, m, definitions, owner, facts, budget);
     if owner != 0 {
-        let min_opt = squid_check_storage_types::minLengthOf(m.types, m.typeOf(owner));
+        let min_opt = storage::minLengthOf(m.types, m.typeOf(owner));
         if min_opt.present && (min_opt.value as u64) > result.lo && (min_opt.value as u64) <= result.hi {
             result.lo = min_opt.value as u64;
         }
@@ -1329,7 +1335,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     if owner == 0 || budget <= 0 { return unknown; }
     budget--;
     let n = m.node(owner);
-    if n.tag == squid_check_core::Tag.reference {
+    if n.tag == core::Tag.reference {
         let binding = local(m, owner);
         let inv_pos = lastOwnerInvalidation(m, definitions, binding, facts);
         var length = unknown;
@@ -1344,7 +1350,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                     let defining .= units[target.unit - 1];
                     let symbol = defining.binding(target.binding);
                     let body .= defining.body(target.binding);
-                    if symbol.kind == squid_reuse_principal_interface::Kind.global && body && !body.runtime && !body.is_function {
+                    if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
                         let init = squid_direct_function::scratchReturned(defining, body.root);
                         if init != 0 {
                             length = lengthRange(units, defining, [], init, [], budget);
@@ -1361,17 +1367,17 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             if current.exact_len_owner != 0 && keepsLength(m, definitions, binding, current.exact_len_owner) {
                 if current.exact_len_start == 0 {
                     let bound = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);
-                    length = constrainInterval(length, bound, squid_check_core::Op.equal);
+                    length = constrainInterval(length, bound, core::Op.equal);
                 } else {
                     let r_end = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);
                     let r_start = numberRangeImpl(units, m, definitions, current.exact_len_start, facts[..fi], ArgumentRanges {}, budget);
                     if r_end.lo >= r_start.hi {
                         let span_iv = Interval { r_end.lo - r_start.hi, r_end.hi - r_start.lo };
-                        length = constrainInterval(length, span_iv, squid_check_core::Op.equal);
+                        length = constrainInterval(length, span_iv, core::Op.equal);
                     }
                 }
             }
-            if current.comparison != squid_check_core::Op.none {
+            if current.comparison != core::Op.none {
                 let left = lengthOwner(units, m, current.left);
                 let right = lengthOwner(units, m, current.right);
                 if keepsLength(m, definitions, binding, left) {
@@ -1387,70 +1393,70 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     }
     let length, known = literalLength(m, owner);
     if known { return Interval {length as u64, length as u64}; }
-    if n.tag == squid_check_core::Tag.project {
+    if n.tag == core::Tag.project {
         let projection = m.projection(n.b);
         let sp = m.fieldSpelling(projection.field);
-        if sp.present && sp.value == "copy" && squid_check_storage_types::arrayElement(m.types, m.typeOf(n.a)).present {
+        if sp.present && sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(n.a)).present {
             return lengthRange(units, m, definitions, n.a, facts, budget);
         }
     }
-    if n.tag == squid_check_core::Tag.update {
+    if n.tag == core::Tag.update {
         let selectors = m.updateSelectors(owner);
-        if selectors.len != 0 && selectors[0].kind == squid_check_core::UpdateKind.index {
+        if selectors.len != 0 && selectors[0].kind == core::UpdateKind.index {
             return lengthRange(units, m, definitions, m.updateInfo(owner).root, facts, budget);
         }
     }
-    if n.tag == squid_check_core::Tag.array_op {
+    if n.tag == core::Tag.array_op {
         let op = m.arrayOperation(owner);
         let args = m.children(owner);
-        if op == squid_backend_collection_ops::Op.fill || op == squid_backend_collection_ops::Op.generate {
+        if op == collections::Op.fill || op == collections::Op.generate {
             return numberRangeImpl(units, m, definitions, args[0], facts, ArgumentRanges {}, budget);
         }
-        if op == squid_backend_collection_ops::Op.set ||
-            op == squid_backend_collection_ops::Op.simd_store ||
-            op == squid_backend_collection_ops::Op.simd_store_u8x16 ||
-            op == squid_backend_collection_ops::Op.simd_store_u16x8 ||
-            op == squid_backend_collection_ops::Op.simd_store_u64x2 ||
-            op == squid_backend_collection_ops::Op.simd_store_f64x2 ||
-            op == squid_backend_collection_ops::Op.store_u32_le ||
-            op == squid_backend_collection_ops::Op.store_u64_le {
+        if op == collections::Op.set ||
+            op == collections::Op.simd_store ||
+            op == collections::Op.simd_store_u8x16 ||
+            op == collections::Op.simd_store_u16x8 ||
+            op == collections::Op.simd_store_u64x2 ||
+            op == collections::Op.simd_store_f64x2 ||
+            op == collections::Op.store_u32_le ||
+            op == collections::Op.store_u64_le {
             return lengthRange(units, m, definitions, args[0], facts, budget);
         }
-        if op == squid_backend_collection_ops::Op.concat && args.len >= 2 {
+        if op == collections::Op.concat && args.len >= 2 {
             let left = lengthRange(units, m, definitions, args[0], facts, budget);
             let right = lengthRange(units, m, definitions, args[1], facts, budget);
-            return arithmetic(squid_check_core::Op.add, left, right, 0xffffffff);
+            return arithmetic(core::Op.add, left, right, 0xffffffff);
         }
     }
-    if n.tag == squid_check_core::Tag.storage {
+    if n.tag == core::Tag.storage {
         let args = m.children(owner);
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.with_capacity) { return Interval {0, 0}; }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.view) {
+        if n.c == ops::opCode(ops::Op.with_capacity) { return Interval {0, 0}; }
+        if n.c == ops::opCode(ops::Op.view) {
             let start = numberRangeImpl(units, m, definitions, args[1], facts, ArgumentRanges {}, budget);
             let end = numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);
-            return arithmetic(squid_check_core::Op.sub, end, start, 0xffffffff);
+            return arithmetic(core::Op.sub, end, start, 0xffffffff);
         }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.full_view) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.copy) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.reserve) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.reverse) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.from_frozen) {
+        if n.c == ops::opCode(ops::Op.full_view) ||
+            n.c == ops::opCode(ops::Op.copy) ||
+            n.c == ops::opCode(ops::Op.reserve) ||
+            n.c == ops::opCode(ops::Op.reverse) ||
+            n.c == ops::opCode(ops::Op.from_frozen) {
             return lengthRange(units, m, definitions, args[0], facts, budget);
         }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.ramp) && args.len >= 3 {
+        if n.c == ops::opCode(ops::Op.ramp) && args.len >= 3 {
             return numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);
         }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.repeat) && args.len >= 2 {
+        if n.c == ops::opCode(ops::Op.repeat) && args.len >= 2 {
             return numberRangeImpl(units, m, definitions, args[0], facts, ArgumentRanges {}, budget);
         }
-        if n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.concat) && args.len >= 2 {
+        if n.c == ops::opCode(ops::Op.concat) && args.len >= 2 {
             let left = lengthRange(units, m, definitions, args[0], facts, budget);
             let right = lengthRange(units, m, definitions, args[1], facts, budget);
-            return arithmetic(squid_check_core::Op.add, left, right, 0xffffffff);
+            return arithmetic(core::Op.add, left, right, 0xffffffff);
         }
-        if (n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push_sized) ||
-            n.c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.push_front)) && args.len != 0 {
+        if (n.c == ops::opCode(ops::Op.push) ||
+            n.c == ops::opCode(ops::Op.push_sized) ||
+            n.c == ops::opCode(ops::Op.push_front)) && args.len != 0 {
             var cut: i64 = facts.len;
             var fi: i64 = 0;
             while fi < facts.len {
@@ -1458,10 +1464,10 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                 fi++;
             }
             let prev = lengthRange(units, m, definitions, args[0], facts[..cut], budget);
-            return arithmetic(squid_check_core::Op.add, prev, Interval {1, 1}, 0xffffffff);
+            return arithmetic(core::Op.add, prev, Interval {1, 1}, 0xffffffff);
         }
     }
-    if n.tag == squid_check_core::Tag.call || n.tag == squid_check_core::Tag.apply {
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
         let same_o, exact_l, add_c = callLengthExpr(units, m, owner);
         if exact_l != 0 {
             return numberRangeImpl(units, m, definitions, exact_l, facts, ArgumentRanges {}, budget);
@@ -1469,7 +1475,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         if same_o != 0 {
             let prev = lengthRange(units, m, definitions, same_o, facts, budget);
             if add_c == 0 { return prev; }
-            return arithmetic(squid_check_core::Op.add, prev, Interval {add_c as u64, add_c as u64}, 0xffffffff);
+            return arithmetic(core::Op.add, prev, Interval {add_c as u64, add_c as u64}, 0xffffffff);
         }
         var cargs: u32[8] = [0; 8];
         var cargc: i64 = 0;
@@ -1479,7 +1485,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             if sp.present && sp.value == "concat" {
                 let left = lengthRange(units, m, definitions, cargs[0], facts, budget);
                 let right = lengthRange(units, m, definitions, cargs[1], facts, budget);
-                return arithmetic(squid_check_core::Op.add, left, right, 0xffffffff);
+                return arithmetic(core::Op.add, left, right, 0xffffffff);
             }
         }
         if target.binding != 0 {
@@ -1489,13 +1495,13 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             }
         }
     }
-    if n.tag == squid_check_core::Tag.spark {
+    if n.tag == core::Tag.spark {
         let sinfo = m.sparkInfo(owner);
         if sinfo.is_range && m.sparkExtraDimCount(owner) == 0 {
             let start = numberRangeImpl(units, m, definitions, sinfo.source, facts, ArgumentRanges {}, budget);
             let end = numberRangeImpl(units, m, definitions, sinfo.end, facts, ArgumentRanges {}, budget);
             if end.lo >= start.hi {
-                return arithmetic(squid_check_core::Op.sub, end, start, 0xffffffff);
+                return arithmetic(core::Op.sub, end, start, 0xffffffff);
             }
         }
     }

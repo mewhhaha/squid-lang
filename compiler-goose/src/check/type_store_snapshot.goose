@@ -1,5 +1,7 @@
 // Checked type store snapshot schema for copied worker packets.
 namespace squid_check_type_store_snapshot;
+namespace effects = squid_check_effects;
+namespace types = squid_check_types;
 import check.effects;
 import check.types;
 import support.error;
@@ -9,9 +11,9 @@ type Error = squid_error::Error;
 struct State {
     store_owner_id: u64,
     store_use_closed_rows: bool = true,
-    store_closed_rows: squid_check_types::ClosedRow[4] = [squid_check_types::ClosedRow {..}; 4],
+    store_closed_rows: types::ClosedRow[4] = [types::ClosedRow {..}; 4],
     store_use_operation_rows: bool = true,
-    store_operation_rows: squid_check_types::OperationRow[64] = [squid_check_types::OperationRow {..}; 64],
+    store_operation_rows: types::OperationRow[64] = [types::OperationRow {..}; 64],
     store_has_usage_types: bool = false,
     store_has_rank_types: bool = false,
     store_next_rigid_scope: u32 = 1,
@@ -47,20 +49,20 @@ struct State {
     store_operation_chains_count: i64,
 }
 struct Snapshot { state: State,
-    store_nodes: const squid_check_types::Node[:] = default<const squid_check_types::Node[:]>(),
+    store_nodes: const types::Node[:] = default<const types::Node[:]>(),
     store_extra: const u32[:] = default<const u32[:]>(),
-    store_variables: const squid_check_types::Variable[:] = default<const squid_check_types::Variable[:]>(),
-    store_versions: const squid_check_types::Version[:] = default<const squid_check_types::Version[:]>(),
-    store_operations: const squid_check_types::Operation[:] = default<const squid_check_types::Operation[:]>(),
-    store_operation_links: const squid_check_types::OperationLink[:] = default<const squid_check_types::OperationLink[:]>(),
-    store_closed_row_index: const squid_check_types::RowCertificate[:] = default<const squid_check_types::RowCertificate[:]>(),
-    store_closed_operation_index: const squid_check_types::RowCertificate[:] = default<const squid_check_types::RowCertificate[:]>(),
+    store_variables: const types::Variable[:] = default<const types::Variable[:]>(),
+    store_versions: const types::Version[:] = default<const types::Version[:]>(),
+    store_operations: const types::Operation[:] = default<const types::Operation[:]>(),
+    store_operation_links: const types::OperationLink[:] = default<const types::OperationLink[:]>(),
+    store_closed_row_index: const types::RowCertificate[:] = default<const types::RowCertificate[:]>(),
+    store_closed_operation_index: const types::RowCertificate[:] = default<const types::RowCertificate[:]>(),
     store_variable_views: const dictionary_slot<u64, u32>[:] = default<const dictionary_slot<u64, u32>[:]>(),
     store_associated_equations: const dictionary_slot<u32, u32>[:] = default<const dictionary_slot<u32, u32>[:]>(),
-    store_projection_resolutions: const dictionary_slot<squid_check_types::ProjectionResolution, u32>[:] = default<const dictionary_slot<squid_check_types::ProjectionResolution, u32>[:]>(),
-    store_operation_chains: const dictionary_slot<squid_check_types::OperationKey, squid_check_types::OperationChain>[:] = default<const dictionary_slot<squid_check_types::OperationKey, squid_check_types::OperationChain>[:]>(),
-    effects_rows: const squid_check_effects::Row[:] = default<const squid_check_effects::Row[:]>(),
+    store_projection_resolutions: const dictionary_slot<types::ProjectionResolution, u32>[:] = default<const dictionary_slot<types::ProjectionResolution, u32>[:]>(),
+    store_operation_chains: const dictionary_slot<types::OperationKey, types::OperationChain>[:] = default<const dictionary_slot<types::OperationKey, types::OperationChain>[:]>(),
+    effects_rows: const effects::Row[:] = default<const effects::Row[:]>(),
     effects_labels: const u32[:] = default<const u32[:]>(),
-    effects_variables: const squid_check_effects::Variable[:] = default<const squid_check_effects::Variable[:]>(),
-    effects_versions: const squid_check_effects::Version[:] = default<const squid_check_effects::Version[:]>(),
+    effects_variables: const effects::Variable[:] = default<const effects::Variable[:]>(),
+    effects_versions: const effects::Version[:] = default<const effects::Version[:]>(),
 }

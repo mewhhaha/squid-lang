@@ -1,5 +1,11 @@
 // Structural source dependencies survive metadata erased by execution lowering.
 namespace squid_reuse_declaration_dependencies;
+namespace check = squid_check_check;
+namespace core = squid_check_core;
+namespace types = squid_check_types;
+namespace err = squid_error;
+namespace iface = squid_reuse_principal_interface;
+namespace opt = squid_support;
 import std;
 import check.core;
 import check.types;
@@ -7,18 +13,18 @@ import check.check;
 import support.error;
 import support.option;
 import support.structural;
-type Error = squid_error::Error;
-type Module = squid_check_core::Module;
-type BindingRef = squid_check_core::BindingRef;
-type Member = squid_check_core::DependencyMember;
-type Recipe = squid_check_core::DeclarationDependencies;
+type Error = err::Error;
+type Module = core::Module;
+type BindingRef = core::BindingRef;
+type Member = core::DependencyMember;
+type Recipe = core::DeclarationDependencies;
 enum Work { node { id: u32 }, pattern { id: u32 } }
-struct SchemeFrame { scheme: squid_check_types::Scheme, next: u32 = 0 }
+struct SchemeFrame { scheme: types::Scheme, next: u32 = 0 }
 let scan_limit: i64 = 16777216;
 struct Capture {
     module: const Module&, work: Work[>..]&, references: BindingRef[>..]&, locations: u32[>..]&, members: Member[>..]&, work_top: i64 = 0,
     schemes_seen: u32[:], seen_epoch: u32 = 1, runtime_metadata: u32 = 0, watched_binding: u32 = 0,
-    watched_used: bool = false, selection: bool = false, failure: Error = squid_error::Error.none,
+    watched_used: bool = false, selection: bool = false, failure: Error = Error.none,
 }
 fn withCapture<C,F>(module: const Module&, context: C, selection: bool = false, watched: u32 = 0) {
     var work: Work[>..] = []; var references: BindingRef[>..] = []; var locations: u32[>..] = []; var members: Member[>..] = [];
@@ -27,30 +33,30 @@ fn withCapture<C,F>(module: const Module&, context: C, selection: bool = false, 
     return F(scan, context);
 }
 fn pushWork(self_: Capture&, item: Work) { if self_.work_top < self_.work.len { self_.work[self_.work_top] = item; } else { self_.work.push(item); } self_.work_top++; }
-fn node(self_: Capture&, id: u32) { if self_.failure == squid_error::Error.none && id != 0 { self_.pushWork(Work.node { id , ..}); } }
-fn pattern(self_: Capture&, id: u32) { if self_.failure == squid_error::Error.none && id != 0 { self_.pushWork(Work.pattern { id , ..}); } }
+fn node(self_: Capture&, id: u32) { if self_.failure == Error.none && id != 0 { self_.pushWork(Work.node { id , ..}); } }
+fn pattern(self_: Capture&, id: u32) { if self_.failure == Error.none && id != 0 { self_.pushWork(Work.pattern { id , ..}); } }
 fn nodes(self_: Capture&, ids: const u32[:]) { var index = ids.len; while index != 0 { index--; self_.node(ids[index]); } }
 fn reference(self_: Capture&, target: BindingRef, source: u32) {
-    if self_.failure != squid_error::Error.none { return; } if target.binding == 0 { self_.failure = squid_error::Error.core_limit; return; }
+    if self_.failure != Error.none { return; } if target.binding == 0 { self_.failure = Error.core_limit; return; }
     if target.unit == 0 || target.unit == self_.module.unit {
-        if target.binding >= self_.module.bindings.len { self_.failure = squid_error::Error.core_limit; return; }
+        if target.binding >= self_.module.bindings.len { self_.failure = Error.core_limit; return; }
         let kind = self_.module.binding(target.binding).kind;
-        if kind == squid_reuse_principal_interface::Kind.local || kind == squid_reuse_principal_interface::Kind.parameter { if target.binding == self_.watched_binding { self_.watched_used = true; } return; }
+        if kind == iface::Kind.local || kind == iface::Kind.parameter { if target.binding == self_.watched_binding { self_.watched_used = true; } return; }
     }
     self_.references.push(target); self_.locations.push(source);
 }
-fn member(self_: Capture&, name: u32, op: squid_check_types::Operator) { if self_.failure == squid_error::Error.none && (name != 0 || op != squid_check_types::Operator.none) { self_.members.push(Member { name, op , ..}); } }
-fn member(self_: Capture&, name: u32) { self_.member(name, squid_check_types::Operator.none); }
-fn scheme(self_: Capture&, value: squid_check_types::Scheme) {
-    if self_.failure != squid_error::Error.none || value.obligations.len == 0 { return; }
+fn member(self_: Capture&, name: u32, op: types::Operator) { if self_.failure == Error.none && (name != 0 || op != types::Operator.none) { self_.members.push(Member { name, op , ..}); } }
+fn member(self_: Capture&, name: u32) { self_.member(name, types::Operator.none); }
+fn scheme(self_: Capture&, value: types::Scheme) {
+    if self_.failure != Error.none || value.obligations.len == 0 { return; }
     var pending: SchemeFrame[>..<] = []; pending.push(SchemeFrame { value , ..}); var remaining = scan_limit;
     while pending.len != 0 {
         let last = pending.len - 1; let frame = pending[last]; if frame.next == frame.scheme.obligations.len { pending.pop(); continue; }
-        if remaining == 0 { self_.failure = squid_error::Error.core_limit; return; } remaining--; pending[last].next++;
+        if remaining == 0 { self_.failure = Error.core_limit; return; } remaining--; pending[last].next++;
         let obligation = self_.module.obligations[frame.scheme.obligations.start + frame.next];
-        if obligation.kind == squid_check_types::ObligationKind.callee_use {
-            if obligation.identity.unit != 0 && obligation.identity.unit != self_.module.unit { self_.failure = squid_error::Error.core_limit; return; }
-            let binding = obligation.identity.decl; if binding == 0 || binding >= self_.module.bindings.len { self_.failure = squid_error::Error.core_limit; return; }
+        if obligation.kind == types::ObligationKind.callee_use {
+            if obligation.identity.unit != 0 && obligation.identity.unit != self_.module.unit { self_.failure = Error.core_limit; return; }
+            let binding = obligation.identity.decl; if binding == 0 || binding >= self_.module.bindings.len { self_.failure = Error.core_limit; return; }
             if self_.schemes_seen[binding] != self_.seen_epoch { self_.schemes_seen[binding] = self_.seen_epoch; pending.push(SchemeFrame { self_.module.binding(binding).scheme , ..}); } continue;
         }
         if self_.selection { self_.member(obligation.name, obligation.operator); continue; } if !obligation.explicit { continue; }
@@ -61,22 +67,22 @@ fn scheme(self_: Capture&, value: squid_check_types::Scheme) {
         }
     }
 }
-fn scan(self_: Capture&, body: squid_check_core::Body) -> Recipe, Error {
+fn scan(self_: Capture&, body: core::Body) -> Recipe, Error {
     let first_reference = self_.references.len; let first_member = self_.members.len;
     if self_.seen_epoch == 0xffffffff { for &mark in self_.schemes_seen { mark = 0; } self_.seen_epoch = 1; } else { self_.seen_epoch++; } self_.runtime_metadata = 0; self_.scheme(body.scheme); self_.node(body.root); var remaining = scan_limit;
     while self_.work_top != 0 {
-        if self_.failure != squid_error::Error.none { return Recipe {..}, self_.failure; } if remaining == 0 { return Recipe {..}, squid_error::Error.core_limit; } remaining--;
+        if self_.failure != Error.none { return Recipe {..}, self_.failure; } if remaining == 0 { return Recipe {..}, Error.core_limit; } remaining--;
         self_.work_top--; let item = self_.work[self_.work_top]; match item {
             node entry => { self_.scanNode(entry.id); },
             pattern entry => { self_.scanPattern(entry.id); },
         }
     }
-    if self_.failure != squid_error::Error.none { return Recipe {..}, self_.failure; }
-    if self_.references.len > 0xffffffff || self_.members.len > 0xffffffff { return Recipe {..}, squid_error::Error.core_limit; }
-    return Recipe { references: squid_check_core::List { first_reference as u32, (self_.references.len - first_reference) as u32 , ..}, members: squid_check_core::List { first_member as u32, (self_.members.len - first_member) as u32 , ..}, runtime_metadata: self_.runtime_metadata , ..}, squid_error::Error.none;
+    if self_.failure != Error.none { return Recipe {..}, self_.failure; }
+    if self_.references.len > 0xffffffff || self_.members.len > 0xffffffff { return Recipe {..}, Error.core_limit; }
+    return Recipe { references: core::List { first_reference as u32, (self_.references.len - first_reference) as u32 , ..}, members: core::List { first_member as u32, (self_.members.len - first_member) as u32 , ..}, runtime_metadata: self_.runtime_metadata , ..}, Error.none;
 }
 fn scanNode(self_: Capture&, id: u32) {
-    if id >= self_.module.nodes.len { self_.failure = squid_error::Error.core_limit; return; }
+    if id >= self_.module.nodes.len { self_.failure = Error.core_limit; return; }
     let m .= self_.module; let n = m.node(id);
     var low: i64 = 0; var high = m.erased_declaration_references.len;
     while low < high { let middle = low + (high - low) / 2; if m.erased_declaration_references[middle].node < id { low = middle + 1; } else { high = middle; } }
@@ -94,20 +100,20 @@ fn scanNode(self_: Capture&, id: u32) {
         comptime_if => { self_.node(n.c); self_.node(n.b); self_.node(n.a); },
         comptime_meta => { if n.c == 0 { self_.node(n.a); } else if n.c == 8 || n.c == 9 { self_.node(n.b); } },
         spark => { let metadata = m.sparkInfo(id); self_.node(metadata.body); self_.pattern(metadata.pattern); let edims = m.sparkExtraDimCount(id); for dim in 0..edims { self_.pattern(m.sparkExtraDimPattern(id, dim)); self_.node(m.sparkExtraDimEnd(id, dim)); self_.node(m.sparkExtraDimStart(id, dim)); } self_.node(metadata.combine); self_.node(metadata.init); self_.node(metadata.end); self_.node(metadata.source); },
-        flat_op => { if squid_check_core::flatOpHasOperand(n.c) { self_.node(n.a); } else if n.c == squid_check_core::flat_op_kernel_handle && n.a < m.kernels.len { let k = m.kernels[n.a]; if k.has_context { self_.reference(k.prepare_target, id); } self_.reference(k.run_target, id); } else if n.c == squid_check_core::flat_op_process_handle && n.a < m.processes.len { let p = m.processes[n.a]; self_.reference(p.init_target, id); self_.reference(p.step_target, id); } },
+        flat_op => { if core::flatOpHasOperand(n.c) { self_.node(n.a); } else if n.c == core::flat_op_kernel_handle && n.a < m.kernels.len { let k = m.kernels[n.a]; if k.has_context { self_.reference(k.prepare_target, id); } self_.reference(k.run_target, id); } else if n.c == core::flat_op_process_handle && n.a < m.processes.len { let p = m.processes[n.a]; self_.reference(p.init_target, id); self_.reference(p.step_target, id); } },
         contract_method => {
             self_.nodes(m.children(id)); let template = m.member_templates[n.a];
             for implementation in m.implementations {
                 if !squid_structural::equal(implementation.contract, template.contract) { continue; }
-                for method in m.implementation_members[implementation.members.start..implementation.members.start + implementation.members.len] { if method.kind == squid_reuse_principal_interface::ImplementationMemberKind.value && method.name == template.name { self_.reference(BindingRef { method.target.unit, method.target.binding , ..}, id); } }
+                for method in m.implementation_members[implementation.members.start..implementation.members.start + implementation.members.len] { if method.kind == iface::ImplementationMemberKind.value && method.name == template.name { self_.reference(BindingRef { method.target.unit, method.target.binding , ..}, id); } }
             }
         },
         constant, primitive_function, panic, constructor_function, type_constructor => {},
         reference => { self_.reference(m.reference(id), id); },
         staging, scalar, logical, associated,
         type_same, effect_provider, handle => {
-            self_.node(n.b); self_.node(n.a); if n.tag == squid_check_core::Tag.associated { self_.member(n.c); }
-            if n.tag == squid_check_core::Tag.scalar && n.c != 0 { let op = operator(n.op); if op.present { self_.member(0, op.value); } }
+            self_.node(n.b); self_.node(n.a); if n.tag == core::Tag.associated { self_.member(n.c); }
+            if n.tag == core::Tag.scalar && n.c != 0 { let op = operator(n.op); if op.present { self_.member(0, op.value); } }
         },
         call => { self_.reference(m.call(id).target, id); self_.nodes(m.children(id)); },
         block_, suite, use_batch, product, record,
@@ -115,7 +121,7 @@ fn scanNode(self_: Capture&, id: u32) {
         if_value, if_stmt, state_provider => { self_.node(n.c); self_.node(n.b); self_.node(n.a); },
         bind => { self_.scheme(m.binding(n.a).scheme); self_.node(n.b); },
         return_, project => {
-            if self_.selection && n.tag == squid_check_core::Tag.project { if n.b >= m.projections.len { self_.failure = squid_error::Error.core_limit; return; } self_.member(m.projection(n.b).field); } self_.node(n.a);
+            if self_.selection && n.tag == core::Tag.project { if n.b >= m.projections.len { self_.failure = Error.core_limit; return; } self_.member(m.projection(n.b).field); } self_.node(n.a);
         },
         result_associated => { self_.member(n.b); self_.node(n.a); },
         construct => { self_.node(n.b); },
@@ -123,7 +129,7 @@ fn scanNode(self_: Capture&, id: u32) {
         apply => { self_.node(n.b); self_.node(n.a); },
         effect_reflection => {
             if self_.runtime_metadata == 0 { self_.runtime_metadata = id; }
-            if n.a == squid_check_check::reflectionKindCode(squid_check_check::ReflectionKind.count) || n.a == squid_check_check::reflectionKindCode(squid_check_check::ReflectionKind.has) || n.a == squid_check_check::reflectionKindCode(squid_check_check::ReflectionKind.same) { self_.node(n.c); self_.node(n.b); }
+            if n.a == check::reflectionKindCode(check::ReflectionKind.count) || n.a == check::reflectionKindCode(check::ReflectionKind.has) || n.a == check::reflectionKindCode(check::ReflectionKind.same) { self_.node(n.c); self_.node(n.b); }
         },
         operation_value => { self_.node(m.operation_values[n.a].witness); },
         pattern_bind => { self_.node(n.c); self_.node(n.b); self_.pattern(n.a); },
@@ -138,36 +144,36 @@ fn scanNode(self_: Capture&, id: u32) {
             let metadata = m.updateInfo(id); self_.node(metadata.value); let selectors = m.updateSelectors(id);
             if self_.selection {
                 for name in m.updatePath(id) { self_.member(name); }
-                for step in selectors { if step.kind == squid_check_core::UpdateKind.field { if step.projection >= m.projections.len { self_.failure = squid_error::Error.core_limit; return; } self_.member(m.projection(step.projection).field); } }
+                for step in selectors { if step.kind == core::UpdateKind.field { if step.projection >= m.projections.len { self_.failure = Error.core_limit; return; } self_.member(m.projection(step.projection).field); } }
             }
-            var index = selectors.len; while index != 0 { index--; if selectors[index].kind == squid_check_core::UpdateKind.index { self_.node(selectors[index].index); } } self_.node(metadata.root);
+            var index = selectors.len; while index != 0 { index--; if selectors[index].kind == core::UpdateKind.index { self_.node(selectors[index].index); } } self_.node(metadata.root);
         },
         loop_ => { let metadata = m.loopInfo(id); self_.node(metadata.body); self_.pattern(metadata.pattern); self_.node(metadata.end); self_.node(metadata.first); },
         break_ => { self_.nodes(m.breakValues(id)); },
-        invalid => { self_.failure = squid_error::Error.core_limit; },
+        invalid => { self_.failure = Error.core_limit; },
     }
 }
 fn scanPattern(self_: Capture&, id: u32) {
-    if id >= self_.module.patterns.len { self_.failure = squid_error::Error.core_limit; return; } let pattern = self_.module.pattern(id);
+    if id >= self_.module.patterns.len { self_.failure = Error.core_limit; return; } let pattern = self_.module.pattern(id);
     match pattern.tag {
         wildcard, bind, constant => {},
         value => { self_.node(pattern.a); },
         constructor, record_payload => { self_.pattern(pattern.b); },
         product, collection => { let children = self_.module.patternChildren(id); var index = children.len; while index != 0 { index--; self_.pattern(children[index]); } },
-        invalid => { self_.failure = squid_error::Error.core_limit; },
+        invalid => { self_.failure = Error.core_limit; },
     }
 }
-fn operator(op: squid_check_core::Op) -> squid_support::Option<squid_check_types::Operator> {
+fn operator(op: core::Op) -> opt::Option<types::Operator> {
     match op {
-        add => { return squid_support::some(squid_check_types::Operator.add); }, sub => { return squid_support::some(squid_check_types::Operator.sub); },
-        mul => { return squid_support::some(squid_check_types::Operator.mul); }, div => { return squid_support::some(squid_check_types::Operator.div); },
-        rem => { return squid_support::some(squid_check_types::Operator.rem); }, equal => { return squid_support::some(squid_check_types::Operator.equal); },
-        not_equal => { return squid_support::some(squid_check_types::Operator.not_equal); }, less => { return squid_support::some(squid_check_types::Operator.less); },
-        less_equal => { return squid_support::some(squid_check_types::Operator.less_equal); }, greater => { return squid_support::some(squid_check_types::Operator.greater); },
-        greater_equal => { return squid_support::some(squid_check_types::Operator.greater_equal); }, bit_and => { return squid_support::some(squid_check_types::Operator.bit_and); },
-        bit_or => { return squid_support::some(squid_check_types::Operator.bit_or); }, bit_xor => { return squid_support::some(squid_check_types::Operator.bit_xor); },
-        shift_left => { return squid_support::some(squid_check_types::Operator.shift_left); }, shift_right => { return squid_support::some(squid_check_types::Operator.shift_right); },
-        _ => { return squid_support::none<squid_check_types::Operator>(); },
+        add => { return opt::some(types::Operator.add); }, sub => { return opt::some(types::Operator.sub); },
+        mul => { return opt::some(types::Operator.mul); }, div => { return opt::some(types::Operator.div); },
+        rem => { return opt::some(types::Operator.rem); }, equal => { return opt::some(types::Operator.equal); },
+        not_equal => { return opt::some(types::Operator.not_equal); }, less => { return opt::some(types::Operator.less); },
+        less_equal => { return opt::some(types::Operator.less_equal); }, greater => { return opt::some(types::Operator.greater); },
+        greater_equal => { return opt::some(types::Operator.greater_equal); }, bit_and => { return opt::some(types::Operator.bit_and); },
+        bit_or => { return opt::some(types::Operator.bit_or); }, bit_xor => { return opt::some(types::Operator.bit_xor); },
+        shift_left => { return opt::some(types::Operator.shift_left); }, shift_right => { return opt::some(types::Operator.shift_right); },
+        _ => { return opt::none<types::Operator>(); },
     }
 }
 fn capture(module: const Module&, declarations: Recipe[>..<]&, references: BindingRef[>..<]&, members: Member[>..<]&) -> Error {
@@ -175,13 +181,13 @@ fn capture(module: const Module&, declarations: Recipe[>..<]&, references: Bindi
     var work: Work[>..] = []; var locations: u32[>..] = []; var collected_refs: BindingRef[>..] = []; var collected_members: Member[>..] = []; var seen: u32[>..] = []; for _ in module.bindings.len {seen.push(0 as u32);} let seen_marks=seen[..];
     var scan = Capture { module: module, work: work, references: collected_refs, locations: locations, members: collected_members, schemes_seen: seen_marks , ..};
     for index in module.bodies.len { declarations.push(Recipe {..}); }
-    for body, offset in module.bodies[1..] { let recipe, error = scan.scan(body); if error != squid_error::Error.none { declarations.clear(); references.clear(); members.clear(); return error; } declarations[offset + 1] = recipe; }
+    for body, offset in module.bodies[1..] { let recipe, error = scan.scan(body); if error != Error.none { declarations.clear(); references.clear(); members.clear(); return error; } declarations[offset + 1] = recipe; }
     references.append(collected_refs[..]); members.append(collected_members[..]);
-    return squid_error::Error.none;
+    return Error.none;
 }
 fn spliceDependencies(previous: const Module&, result: const Module&, edited: const u32[:], declarations: Recipe[>..<]&, references: BindingRef[>..<]&, members: Member[>..<]&) -> bool, Error {
     if previous.declaration_dependencies.len != previous.bodies.len || result.bodies.len != previous.bodies.len {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     var is_edited: bool[>..] = [];
     is_edited.resize(result.bodies.len, false);
@@ -199,7 +205,7 @@ fn spliceDependencies(previous: const Module&, result: const Module&, edited: co
     for bi in 1..result.bodies.len {
         if is_edited[bi] {
             let recipe, error = scan.scan(result.bodies[bi]);
-            if error != squid_error::Error.none { declarations.clear(); references.clear(); members.clear(); return false, error; }
+            if error != Error.none { declarations.clear(); references.clear(); members.clear(); return false, error; }
             declarations[bi] = recipe;
         } else {
             let prev = previous.declaration_dependencies[bi];
@@ -213,21 +219,21 @@ fn spliceDependencies(previous: const Module&, result: const Module&, edited: co
             }
             if collected_refs.len > 0xffffffff || collected_members.len > 0xffffffff {
                 declarations.clear(); references.clear(); members.clear();
-                return false, squid_error::Error.core_limit;
+                return false, Error.core_limit;
             }
             declarations[bi] = Recipe {
-                references: squid_check_core::List { first_ref as u32, prev.references.len , ..},
-                members: squid_check_core::List { first_mem as u32, prev.members.len , ..},
+                references: core::List { first_ref as u32, prev.references.len , ..},
+                members: core::List { first_mem as u32, prev.members.len , ..},
                 runtime_metadata: prev.runtime_metadata , ..
             };
         }
     }
     references.append(collected_refs[..]);
     members.append(collected_members[..]);
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }
-struct Selection { body: squid_check_core::Body, output: Member[>..<]& }
-fn select(scan: Capture&, context: Selection) -> Error { let recipe, error = scan.scan(context.body); if error != squid_error::Error.none { return error; } context.output.append(scan.members[..]); return squid_error::Error.none; }
+struct Selection { body: core::Body, output: Member[>..<]& }
+fn select(scan: Capture&, context: Selection) -> Error { let recipe, error = scan.scan(context.body); if error != Error.none { return error; } context.output.append(scan.members[..]); return Error.none; }
 reusable[] var owned_references: BindingRef[>..] = [];
 reusable[] var owned_locations: u32[>..] = [];
 fn copyReferences(source: const BindingRef[:]) -> BindingRef[:] { if source.len == 0 { return default<BindingRef[:]>(); } let out = owned_references.alloc_slice(source.len); for value, index in source { out[index] = value; } return out; }
@@ -237,7 +243,7 @@ fn releaseLocations(source: const u32[:]) { if source.len != 0 { owned_locations
 struct Expression { references: BindingRef[:] = default<BindingRef[:]>(), locations: u32[:] = default<u32[:]>(), runtime_metadata: u32 = 0 }
 fn deinit(self_: Expression&) { releaseReferences(self_.references); releaseLocations(self_.locations); self_ = Expression {..}; }
 fn expression(module: const Module&, root: u32) -> Expression, Error { return withCapture(module, root, false, 0, captureExpression); }
-fn captureExpression(scan: Capture&, root: u32) -> Expression, Error { let recipe, error = scan.scan(squid_check_core::Body { root: root , ..}); if error != squid_error::Error.none { return Expression {..}, error; } return Expression { copyReferences(scan.references[..]), copyLocations(scan.locations[..]), recipe.runtime_metadata , ..}, squid_error::Error.none; }
+fn captureExpression(scan: Capture&, root: u32) -> Expression, Error { let recipe, error = scan.scan(core::Body { root: root , ..}); if error != Error.none { return Expression {..}, error; } return Expression { copyReferences(scan.references[..]), copyLocations(scan.locations[..]), recipe.runtime_metadata , ..}, Error.none; }
 
 // A successful check with frozen principals is insufficient when the old
 // or new body participates in recursion with another global. Cold checking
@@ -261,14 +267,14 @@ fn independentEditGraph(scan:Capture&,edited:const u32[:])->bool {
   let body_id=module.bindings[binding].body_id;
   if body_id==0 {continue;}
   let recipe,error=scan.scan(module.bodies[body_id]);
-  if error!=squid_error::Error.none || recipe.runtime_metadata!=0 {return false;}
+  if error!=Error.none || recipe.runtime_metadata!=0 {return false;}
   for target in scan.references[recipe.references.start..recipe.references.start+recipe.references.len] {
    if !addSpliceDependency(module,target,edited,pending) {return false;}
   }
   for member in scan.members[recipe.members.start..recipe.members.start+recipe.members.len] {
    for method in module.associated {
     if member.name!=0 && member.name==method.member ||
-       member.operator!=squid_check_types::Operator.none && member.operator==method.operator {
+       member.operator!=types::Operator.none && member.operator==method.operator {
      if !addSpliceDependency(module,method.target,edited,pending) {return false;}
     }
    }
@@ -279,7 +285,7 @@ fn independentEditGraph(scan:Capture&,edited:const u32[:])->bool {
 
 fn addSpliceDependency(module:const Module&,reference:BindingRef,edited:const u32[:],pending:u32[>..]&)->bool {
  var target=reference;
- if target.unit==0 && module.bindings[target.binding].kind==squid_reuse_principal_interface::Kind.external {
+ if target.unit==0 && module.bindings[target.binding].kind==iface::Kind.external {
   target=module.bindings[target.binding].target;
  }
  if target.unit!=0 && target.unit!=module.unit {return true;}

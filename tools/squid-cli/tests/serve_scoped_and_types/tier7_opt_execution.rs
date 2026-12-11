@@ -474,3 +474,63 @@ io check_matmul (packed: U32): U32 =>
         );
     }
 }
+
+#[test]
+fn vector_streams_preserve_view_offsets_prefixes_and_tails() {
+    // Use direct closures so the early-exit flag in std/iter cannot mask scalar fallback.
+    let built = build(
+        r#"
+io zipped (xs: #[U32]): U32 =>
+  let mul = func (p: (U32, U32)) =>
+    let (a, b) = p
+    return a * b
+  let sum = func (acc: U32) -> (x: U32) => acc + x
+  let step = func (acc: U32) -> (p: (U32, U32)) =>
+    let v = mul p
+    let next = sum acc v
+    return next
+  if xs.length == 0:
+    return 0
+  let ys = xs.view 1 xs.length
+  let total: U32 = 0
+  for i in 0..ys.length:
+    if i < xs.length:
+      let next = step total (xs[i], ys[i])
+      total := next
+  return total
+
+io scanned (xs: #[U32]): U32 =>
+  let add = func (a: U32) -> (b: U32) => a + b
+  let xor = func (a: U32) -> (b: U32) => a ^ b
+  let step = func (p: (U32, U32)) -> (x: U32) =>
+    let (state, acc) = p
+    let prefix = add state x
+    let next = xor acc prefix
+    return (prefix, next)
+  let pair: (U32, U32) = (7, 11)
+  for x in xs:
+    let next = step pair x
+    pair := next
+  let (_, result) = pair
+  return result
+"#,
+        &BuildOptions::default(),
+        CompilerMode::Session,
+    );
+    assert_opcode(built.wasm(), 0xfdb5); // i32x4.mul in the paired reduction
+    assert_opcode(built.wasm(), 0xfd0d); // i8x16.shuffle in the prefix scan
+    let mut guest = instantiate(&built);
+    for n in [0u32, 1, 15, 16, 17, 18, 32, 33, 66] {
+        let xs: Vec<_> = (0..n).map(|i| i.wrapping_mul(0x9e37_79b9)).collect();
+        let dot = xs.windows(2).fold(0u32, |acc, pair| {
+            acc.wrapping_add(pair[0].wrapping_mul(pair[1]))
+        });
+        let mut prefix = 7u32;
+        let scan = xs.iter().fold(11u32, |acc, &x| {
+            prefix = prefix.wrapping_add(x);
+            acc ^ prefix
+        });
+        check(&mut guest, "zipped", words(xs.iter().copied()), dot);
+        check(&mut guest, "scanned", words(xs), scan);
+    }
+}

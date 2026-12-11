@@ -46,7 +46,7 @@ custom_hash = set()
 for path in sorted(ROOT.rglob('*.goose')):
     if path == TARGET or path.name.startswith('_') or (path.parent == ROOT and 'probe' in path.stem):
         continue
-    source = path.read_text()
+    source = clean(path.read_text())
     namespace = re.search(r'\bnamespace\s+(\w+)\s*;', source)
     if namespace is None:
         continue

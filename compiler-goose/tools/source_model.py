@@ -1,23 +1,25 @@
-from pathlib import Path
-import re,json,hashlib
+import re
+
 # A schema authoring reader, not a Goose checker/compiler. It emits concrete
 # record, enum and typed-run codecs; the generated program is the implementation.
-def clean(s):
- out=[];i=0
- while i<len(s):
-  if s.startswith('//',i):
-   end=s.find('\n',i);i=len(s) if end<0 else end;continue
-  if s.startswith('/*',i):
-   end=s.find('*/',i+2);i=len(s) if end<0 else end+2;continue
-  if s[i] in '\"\'':
-   q=s[i];j=i+1
-   while j<len(s):
-    if s[j]=='\\':j+=2;continue
-    if s[j]==q:j+=1;break
-    j+=1
-   out.append(s[i:j]);i=j;continue
-  out.append(s[i]);i+=1
- return ''.join(out)
+# Keep literals opaque when dropping comments and resolving file-local names.
+_LITERAL = r"""\"\"\"[\s\S]*?\"\"\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+_TRIVIA = re.compile(_LITERAL + r'|//[^\n]*|/\*[\s\S]*?\*/')
+_ALIAS = re.compile(_LITERAL + r'|\bnamespace\s+(\w+)\s*=\s*(\w+)\s*;')
+_QUALIFIER = re.compile(_LITERAL + r'|\b(\w+)\s*::')
+
+
+def clean(source):
+    source = _TRIVIA.sub(lambda m: ' ' if m[0].startswith('/') else m[0], source)
+    aliases = {}
+    for match in _ALIAS.finditer(source):
+        if match[1]:
+            aliases[match[1]] = aliases.get(match[2], match[2])
+    if not aliases:
+        return source
+    return _QUALIFIER.sub(lambda m: aliases[m[1]] + '::' if m[1] in aliases else m[0], source)
+
+
 def balanced(s,start,op='{',cl='}'):
  depth=1;i=start+1
  while i<len(s):

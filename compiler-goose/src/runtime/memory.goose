@@ -1,6 +1,7 @@
 // Requested payload bytes are distinct from pool capacity and process RSS.
 // A runtime integration supplies successful allocate/change/free observations.
 namespace squid_runtime_memory;
+namespace opt = squid_support;
 import support.native;
 import support.error;
 import support.json;
@@ -21,7 +22,7 @@ fn counts(self_:Meter)->Counts {
 fn jsonStringify(receiver:Counts,writer:squid_json::Writer&)->Error {
     let coverage=squid_native::runtime_observation(0);
     writer.beginObject();if receiver.complete {writer.field("live_bytes",receiver.live_bytes);writer.field("peak_bytes",receiver.peak_bytes);writer.field("allocated_bytes",receiver.allocated_bytes);writer.field("allocations",receiver.allocations);}
-    else {writer.field("live_bytes",squid_support::none<u64>());writer.field("peak_bytes",squid_support::none<u64>());writer.field("allocated_bytes",squid_support::none<u64>());writer.field("allocations",squid_support::none<u64>());writer.field("coverage","unavailable");}
+    else {writer.field("live_bytes",opt::none<u64>());writer.field("peak_bytes",opt::none<u64>());writer.field("allocated_bytes",opt::none<u64>());writer.field("allocations",opt::none<u64>());writer.field("coverage","unavailable");}
     writer.key("runtime_observations");runtimeObservations(writer,coverage);writer.endObject();return writer.failure;
 }
 // Request-local operation totals and process-total virtual reservations are
@@ -56,10 +57,10 @@ fn runtimeObservations(writer:squid_json::Writer&,coverage:u64)->Error {
     writer.field("explicit_capacity_requests_observed",(coverage&4)!=0);
     writer.field("registry_allocation_observed",(coverage&8)!=0);
     writer.field("whole_runtime_fault_coverage",false);
-    writer.field("active_pool_payload_bytes",squid_support::none<u64>());
-    writer.field("retained_pool_capacity_bytes",squid_support::none<u64>());
-    writer.field("scratch_bytes",squid_support::none<u64>());
-    writer.field("rss_bytes",squid_support::none<u64>());
+    writer.field("active_pool_payload_bytes",opt::none<u64>());
+    writer.field("retained_pool_capacity_bytes",opt::none<u64>());
+    writer.field("scratch_bytes",opt::none<u64>());
+    writer.field("rss_bytes",opt::none<u64>());
     writer.endObject();return writer.failure;
 }
 enum Sharing {single,shared}

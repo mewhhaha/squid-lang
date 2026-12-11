@@ -1,5 +1,7 @@
 // Source argument patterns retain their syntactic kind after AST release.
 namespace squid_check_parameter_patterns;
+namespace err = squid_error;
+namespace buffers = squid_support_pooled_buffer;
 import check.types;
 import support.error;
 import support.native;
@@ -18,28 +20,28 @@ struct Store {lease:u32=0,generation:u64=0}
 
 inline fn node(self_: Store, id: Id) -> Node { return self_.nodes().items[id]; }
 inline fn list(self_: Store, span: List) -> const Id[:] { return self_.extra().items[span.start..span.start + span.len]; }
-fn saveList(self_: Store&, values: const Id[:]) -> List, squid_error::Error {
-    if values.len > 0xffffffff - self_.extra().len { return List {..}, squid_error::Error.type_limit; }
+fn saveList(self_: Store&, values: const Id[:]) -> List, err::Error {
+    if values.len > 0xffffffff - self_.extra().len { return List {..}, Error.type_limit; }
     let start = self_.extra().len as u32;
-    self_.extra().append(values);if self_.extra().failure!=squid_error::Error.none {return List{..},self_.extra().failure;}
-    return List { start, values.len as u32 , ..}, squid_error::Error.none;
+    self_.extra().append(values);if self_.extra().failure!=Error.none {return List{..},self_.extra().failure;}
+    return List { start, values.len as u32 , ..}, Error.none;
 }
-fn add(self_: Store&, value: Node) -> Id, squid_error::Error {
-    if self_.nodes().len == 0xffffffff { return 0, squid_error::Error.type_limit; }
+fn add(self_: Store&, value: Node) -> Id, err::Error {
+    if self_.nodes().len == 0xffffffff { return 0, Error.type_limit; }
     let id = self_.nodes().len as u32;
-    self_.nodes().push(value);if self_.nodes().failure!=squid_error::Error.none {return 0,self_.nodes().failure;}
-    return id, squid_error::Error.none;
+    self_.nodes().push(value);if self_.nodes().failure!=Error.none {return 0,self_.nodes().failure;}
+    return id, Error.none;
 }
-fn sequence(self_: Store&, kind: Kind, children: const Id[:]) -> Id, squid_error::Error {
+fn sequence(self_: Store&, kind: Kind, children: const Id[:]) -> Id, err::Error {
     assert(kind == Kind.tuple || kind == Kind.array);
     let span, error = saveList(self_, children);
-    if error != squid_error::Error.none { return 0, error; }
+    if error != Error.none { return 0, error; }
     return add(self_, Node { kind, span.start, span.len , ..});
 }
-fn record(self_: Store&, fields: const Field[:]) -> Id, squid_error::Error {
-    if fields.len > (0xffffffff - self_.extra().len) / 2 { return 0, squid_error::Error.type_limit; }
+fn record(self_: Store&, fields: const Field[:]) -> Id, err::Error {
+    if fields.len > (0xffffffff - self_.extra().len) / 2 { return 0, Error.type_limit; }
     let start = self_.extra().len as u32;
-    for item in fields {self_.extra().push(item.name);self_.extra().push(item.pattern);if self_.extra().failure!=squid_error::Error.none {return 0,self_.extra().failure;}}
+    for item in fields {self_.extra().push(item.name);self_.extra().push(item.pattern);if self_.extra().failure!=Error.none {return 0,self_.extra().failure;}}
     return add(self_, Node { Kind.record, start, fields.len as u32 , ..});
 }
 inline fn field(self_: Store, value: Node, index: i64) -> Field {
@@ -55,46 +57,46 @@ fn kindCode(value: Kind) -> u32 {
         record => { return 3; },
     }
 }
-fn kindFromCode(code: u32) -> Kind, squid_error::Error {
+fn kindFromCode(code: u32) -> Kind, err::Error {
     match code {
-        0 => { return Kind.binding, squid_error::Error.none; },
-        1 => { return Kind.tuple, squid_error::Error.none; },
-        2 => { return Kind.array, squid_error::Error.none; },
-        3 => { return Kind.record, squid_error::Error.none; },
-        _ => { return Kind.binding, squid_error::Error.invalid_artifact; },
+        0 => { return Kind.binding, Error.none; },
+        1 => { return Kind.tuple, Error.none; },
+        2 => { return Kind.array, Error.none; },
+        3 => { return Kind.record, Error.none; },
+        _ => { return Kind.binding, Error.invalid_artifact; },
     }
 }
 
 fn squid_structural::equal(left: squid_check_parameter_patterns::Kind, right: squid_check_parameter_patterns::Kind) -> bool { return left == right; }
 fn squid_check_parameter_patterns::squidStructuralHash<S>(value: squid_check_parameter_patterns::Kind,sink: S&) { squid_structural::hash(sink, squid_check_parameter_patterns::kindCode(value) as! u8); }
 
-type Error=squid_error::Error;
+type Error=err::Error;
 
-struct Nodes {storage:Node[:]=default<Node[:]>(),items:Node[:]=default<Node[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
+struct Nodes {storage:Node[:]=default<Node[:]>(),items:Node[:]=default<Node[:]>(),len:i64=0,failure:Error=Error.none}
 reusable[] var pool_Nodes:Node[>..];
-fn ensure(self_:Nodes&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Nodes); }
-fn push(self_:Nodes&,value:Node) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Nodes); }
-fn append(self_:Nodes&,values:const Node[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Nodes); }
-fn resize(self_:Nodes&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Nodes&,length:i64,value:Node) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
+fn ensure(self_:Nodes&,minimum:i64)->Error { return buffers::ensureChecked(self_, minimum, pool_Nodes); }
+fn push(self_:Nodes&,value:Node) { buffers::pushChecked(self_, value, pool_Nodes); }
+fn append(self_:Nodes&,values:const Node[:]) { buffers::appendChecked(self_, values, pool_Nodes); }
+fn resize(self_:Nodes&,length:i64) {buffers::resize(self_,length);self_.len=length;}
+fn resize(self_:Nodes&,length:i64,value:Node) { buffers::resizeFill(self_, length, value); }
 fn pop(self_:Nodes&)->Node {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Nodes&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
-fn clear(self_:Nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
-fn deinit(self_:Nodes&) {squid_support_pooled_buffer::deinit(self_,pool_Nodes);self_.len=0;self_.failure=squid_error::Error.none;}
+fn clear(self_:Nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
+fn deinit(self_:Nodes&) {buffers::deinit(self_,pool_Nodes);self_.len=0;self_.failure=Error.none;}
 fn index_of(self_:const Nodes&,value:const Node&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Nodes&,values:const Node[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
-struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=squid_error::Error.none}
+struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=Error.none}
 reusable[] var pool_Words:u32[>..];
-fn ensure(self_:Words&,minimum:i64)->Error { return squid_support_pooled_buffer::ensureChecked(self_, minimum, pool_Words); }
-fn push(self_:Words&,value:u32) { squid_support_pooled_buffer::pushChecked(self_, value, pool_Words); }
-fn append(self_:Words&,values:const u32[:]) { squid_support_pooled_buffer::appendChecked(self_, values, pool_Words); }
-fn resize(self_:Words&,length:i64) {squid_support_pooled_buffer::resize(self_,length);self_.len=length;}
-fn resize(self_:Words&,length:i64,value:u32) { squid_support_pooled_buffer::resizeFill(self_, length, value); }
+fn ensure(self_:Words&,minimum:i64)->Error { return buffers::ensureChecked(self_, minimum, pool_Words); }
+fn push(self_:Words&,value:u32) { buffers::pushChecked(self_, value, pool_Words); }
+fn append(self_:Words&,values:const u32[:]) { buffers::appendChecked(self_, values, pool_Words); }
+fn resize(self_:Words&,length:i64) {buffers::resize(self_,length);self_.len=length;}
+fn resize(self_:Words&,length:i64,value:u32) { buffers::resizeFill(self_, length, value); }
 fn pop(self_:Words&)->u32 {assert(self_.len!=0);let value=self_.items[self_.len-1];self_.resize(self_.len-1);return value;}
 fn pop_n(self_:Words&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
-fn clear(self_:Words&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=squid_error::Error.none;}
-fn deinit(self_:Words&) {squid_support_pooled_buffer::deinit(self_,pool_Words);self_.len=0;self_.failure=squid_error::Error.none;}
+fn clear(self_:Words&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
+fn deinit(self_:Words&) {buffers::deinit(self_,pool_Words);self_.len=0;self_.failure=Error.none;}
 fn index_of(self_:const Words&,value:const u32&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Words&,values:const u32[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
@@ -106,6 +108,6 @@ inline fn nodes(self_:Store)->Nodes& {assert(valid(self_));return owners[self_.l
 inline fn extra(self_:Store)->Words& {assert(valid(self_));return owners[self_.lease-1].extra;}
 inline fn canonical(lease:u32,generation:u64)->Store {assert(validLease(lease,generation));return Store{lease:lease,generation:generation};}
 fn checkedView(store:Store)->Store {return canonical(store.lease,store.generation);}
-fn initPooled()->Store,Error {if owners.len>=0xffffffff {return Store{..},squid_error::Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let index=owners.alloc_index(OwnerState{generation:generation,live:true, ..});return Store{lease:(index+1) as u32,generation:generation},squid_error::Error.none;}
+fn initPooled()->Store,Error {if owners.len>=0xffffffff {return Store{..},Error.out_of_memory;}let generation=squid_native::fresh_owner_id();let index=owners.alloc_index(OwnerState{generation:generation,live:true, ..});return Store{lease:(index+1) as u32,generation:generation},Error.none;}
 fn init()->Store,Error {return initPooled();}
 fn deinit(self_:Store&) {if self_.lease==0 {return;}assert(valid(self_));self_.nodes().deinit();self_.extra().deinit();let index=self_.lease-1;owners[index].live=false;owners.free(index);self_=Store{..};}

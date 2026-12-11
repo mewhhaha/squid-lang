@@ -1,6 +1,9 @@
 // Parse independent modules before the authoritative depth-first loader
 // publishes unit IDs, symbols and diagnostics in source order.
 namespace squid_reuse_project;
+namespace opt = squid_support;
+namespace buffers = squid_support_pooled_buffer;
+namespace maps = squid_support_pooled_map;
 import .project;
 import reuse.parse_packet;
 import dictionary;
@@ -11,10 +14,10 @@ reusable[] var parse_inputs:ParseInput[>..]=[];
 reusable[] var parse_paths:dictionary_slot<const u8[:],u32>[>..]=[];
 reusable[] var parse_raw_keys:const u8[:][>..]=[];
 struct ParseBatch {
-    paths:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},
-    raw_paths:squid_support_pooled_map::Map<const u8[:],u32> =squid_support_pooled_map::Map<const u8[:],u32>{},
-    raw_keys:squid_support_pooled_buffer::Buffer<const u8[:]> =squid_support_pooled_buffer::Buffer<const u8[:]>{},
-    inputs:squid_support_pooled_buffer::Buffer<ParseInput> =squid_support_pooled_buffer::Buffer<ParseInput>{},
+    paths:maps::Map<const u8[:],u32> =maps::Map<const u8[:],u32>{},
+    raw_paths:maps::Map<const u8[:],u32> =maps::Map<const u8[:],u32>{},
+    raw_keys:buffers::Buffer<const u8[:]> =buffers::Buffer<const u8[:]>{},
+    inputs:buffers::Buffer<ParseInput> =buffers::Buffer<ParseInput>{},
     scratch:u8[:]=default<u8[:]>(),
     total:i64=0,
     shared:u64=0,
@@ -36,41 +39,41 @@ fn deinit(batch:ParseBatch&) {
     batch.paths.deinit(parse_paths);
     batch.raw_paths.deinit(parse_paths);
     for key in batch.raw_keys.items {releaseSource(key);}
-    squid_support_pooled_buffer::deinit(batch.raw_keys,parse_raw_keys);
+    buffers::deinit(batch.raw_keys,parse_raw_keys);
     for item in batch.inputs.items {releaseSource(item.path);if !item.taken {releaseSource(item.source);}}
-    squid_support_pooled_buffer::deinit(batch.inputs,parse_inputs);
+    buffers::deinit(batch.inputs,parse_inputs);
     batch.shared=0;
 }
 fn canonicalSource(bytes:const u8[:])->const u8[:] {
     if bytes.len==0 {return default<const u8[:]>();}
     let result=owned_source.realloc_slice(bytes,bytes.len);
-    assert(squid_support::same_slice_identity(result,bytes));
+    assert(opt::same_slice_identity(result,bytes));
     return result;
 }
-fn probed(batch:const ParseBatch&,path:const u8[:])->squid_support::Option<ParseInput> {
-    if batch.shared==0 {return squid_support::none<ParseInput>();}
+fn probed(batch:const ParseBatch&,path:const u8[:])->opt::Option<ParseInput> {
+    if batch.shared==0 {return opt::none<ParseInput>();}
     let raw_idx .= batch.raw_paths.get(path);
     if raw_idx {
         let item=batch.inputs.items[raw_idx];
         var src=default<const u8[:]>();
         if !item.taken {src=canonicalSource(item.source);}
-        return squid_support::some(ParseInput{canonicalSource(item.path),src,item.taken});
+        return opt::some(ParseInput{canonicalSource(item.path),src,item.taken});
     }
     let idx .= batch.paths.get(path);
     if idx {
         let item=batch.inputs.items[idx];
         var src=default<const u8[:]>();
         if !item.taken {src=canonicalSource(item.source);}
-        return squid_support::some(ParseInput{canonicalSource(item.path),src,item.taken});
+        return opt::some(ParseInput{canonicalSource(item.path),src,item.taken});
     }
-    return squid_support::none<ParseInput>();
+    return opt::none<ParseInput>();
 }
 fn takeSource(batch:ParseBatch&,path:const u8[:],source:const u8[:])->const u8[:],bool {
     if batch.shared==0 {return default<const u8[:]>(),false;}
     let index .= batch.paths.get(path);
     if !index {return default<const u8[:]>(),false;}
     let item .= batch.inputs.items[index];
-    if item.taken || !squid_support::same_slice_identity(item.source,source) {return default<const u8[:]>(),false;}
+    if item.taken || !opt::same_slice_identity(item.source,source) {return default<const u8[:]>(),false;}
     item.taken=true;
     return canonicalSource(item.source),true;
 }
@@ -79,7 +82,7 @@ fn adopt(batch:ParseBatch&,path:const u8[:],source:const u8[:],symbols:squid_par
     let index .= batch.paths.get(path);
     if !index {return false;}
     let expected=batch.inputs.items[index].source;
-    if !squid_support::same_slice_identity(expected,source) && expected!=source {return false;}
+    if !opt::same_slice_identity(expected,source) && expected!=source {return false;}
     let id=index+1;
     let size=squid_native::persist_wait_core(batch.shared,id);
     if size<=1 {return false;}
@@ -100,7 +103,7 @@ fn addParseInput<P>(loader:Loader<P>&,path:const u8[:],dir_map:dictionary<const 
         if path!=name[..] {
             let existing_idx:u32=existing;
             let owned_raw=copySource(path);
-            if batch.raw_keys.push(owned_raw,parse_raw_keys)==squid_error::Error.none {
+            if batch.raw_keys.push(owned_raw,parse_raw_keys)==Error.none {
                 batch.raw_paths.insert(owned_raw,existing_idx,parse_paths);
             } else {releaseSource(owned_raw);}
         }
@@ -110,12 +113,12 @@ fn addParseInput<P>(loader:Loader<P>&,path:const u8[:],dir_map:dictionary<const 
     if present && loader.files.get(sym)!=null {releaseSource(owned_src);return;}
     let input=ParseInput{copySource(name[..]),owned_src,false};
     let error=batch.inputs.push(input,parse_inputs);
-    if error!=squid_error::Error.none {releaseSource(input.path);releaseSource(input.source);return;}
+    if error!=Error.none {releaseSource(input.path);releaseSource(input.source);return;}
     let idx=(batch.inputs.items.len-1) as u32;
     batch.paths.insert(input.path,idx,parse_paths);
     if path!=input.path {
         let owned_raw=copySource(path);
-        if batch.raw_keys.push(owned_raw,parse_raw_keys)==squid_error::Error.none {
+        if batch.raw_keys.push(owned_raw,parse_raw_keys)==Error.none {
             batch.raw_paths.insert(owned_raw,idx,parse_paths);
         } else {releaseSource(owned_raw);}
     }
@@ -142,7 +145,7 @@ fn discoverParseInputs<P>(loader:Loader<P>&,input:ParseInput,dir_map:dictionary<
         while end<line.len && line[end]!='"' {end++;}
         if end==line.len {break;}
         path.clear();
-        if resolveImportPath(input.path,line[quote+1..end],loader.options,path)==squid_error::Error.none {addParseInput(loader,path[..],dir_map,dir_owned,name);}
+        if resolveImportPath(input.path,line[quote+1..end],loader.options,path)==Error.none {addParseInput(loader,path[..],dir_map,dir_owned,name);}
     }
 }
 fn runParseLane<P>(loader:Loader<P>&)->bool {
@@ -151,10 +154,10 @@ fn runParseLane<P>(loader:Loader<P>&)->bool {
     var comments:squid_parse_token::Token[>..<]=[];
     var diagnostics:squid_parse_lexer::Diagnostic[>..<]=[];
     var local,pool_err=squid_parse_symbols::initPooled();
-    if pool_err!=squid_error::Error.none {return false;}
+    if pool_err!=Error.none {return false;}
     if !squid_reuse_parse_packet::seedLocalPool(local,loader.project.symbols) {local.deinit();return false;}
     var tree,tree_err=squid_parse_ast::initPooled();
-    if tree_err!=squid_error::Error.none {local.deinit();return false;}
+    if tree_err!=Error.none {local.deinit();return false;}
     var bytes:u8[>..<]=[];
     loop {
         let job=squid_native::persist_claim(batch.shared);
@@ -180,7 +183,7 @@ fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
             let root=loader.project.entry;
             for edge in loader.project.unitImports(root) {
                 path_buf.clear();
-                if resolveImportPath(loader.project.filename(root),loader.project.symbols.get(edge.path),loader.options,path_buf)==squid_error::Error.none {
+                if resolveImportPath(loader.project.filename(root),loader.project.symbols.get(edge.path),loader.options,path_buf)==Error.none {
                     addParseInput(loader,path_buf[..],dir_map,dir_owned,name_buf);
                 }
             }

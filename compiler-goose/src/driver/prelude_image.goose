@@ -2,6 +2,8 @@
 // it. Flat tables are embedded 8-byte aligned in .rodata and viewed directly
 // via the C host entry without copying or per-table pool allocation.
 namespace squid_prelude_image;
+namespace effects = squid_check_effects;
+namespace project = squid_reuse_project;
 import source_identity;
 import reuse.project;
 import reuse.project_check;
@@ -73,17 +75,17 @@ fn appendTable<T>(packet:u8[>..<]&,index:i64&,values:const T[:]) {
     putU64At(slice,entry+16,elem_size);
     index+=1;
 }
-fn appendRows(packet:u8[>..<]&,index:i64&,values:const squid_check_effects::Row[:]) {
-    var clean:squid_check_effects::Row[>..]=[];
-    clean.resize(values.len,squid_check_effects::Row{..});
+fn appendRows(packet:u8[>..<]&,index:i64&,values:const effects::Row[:]) {
+    var clean:effects::Row[>..]=[];
+    clean.resize(values.len,effects::Row{..});
     for row,idx in values {
         clean[idx].labels=row.labels;
         clean[idx].cursor=row.cursor;
         match row.tail {
-            closed=>{clean[idx].tail=squid_check_effects::Tail.closed;},
-            variable v=>{clean[idx].tail=squid_check_effects::Tail.variable{value:v.value};},
-            parameter p=>{clean[idx].tail=squid_check_effects::Tail.parameter{value:p.value};},
-            formal f=>{clean[idx].tail=squid_check_effects::Tail.formal{value:f.value};},
+            closed=>{clean[idx].tail=effects::Tail.closed;},
+            variable v=>{clean[idx].tail=effects::Tail.variable{value:v.value};},
+            parameter p=>{clean[idx].tail=effects::Tail.parameter{value:p.value};},
+            formal f=>{clean[idx].tail=effects::Tail.formal{value:f.value};},
         }
     }
     appendTable(packet,index,clean[..]);
@@ -97,14 +99,14 @@ fn checkTable<T>(raw:const u8[:],index:i64&,values:const T[:])->bool {
 }
 
 fn prepare(path:const u8[:],output:const u8[:])->bool,Error {
-    let options=squid_reuse_project::Options{prelude_path:squid_support::some(path),..};
-    var source,error=squid_reuse_project::load(path,options);
+    let options=project::Options{prelude_path:squid_support::some(path),..};
+    var source,error=project::load(path,options);
     if error!=ok {return false,error;}
     let accepted,failure=prepareLoaded(source,output);
     source.deinit();
     return accepted,failure;
 }
-fn prepareLoaded(source:squid_reuse_project::Project&,output:const u8[:])->bool,Error {
+fn prepareLoaded(source:project::Project&,output:const u8[:])->bool,Error {
     assert(fieldCount<squid_reuse_principal_interface::Interface>()==17);
     assert(fieldCount<squid_check_frozen_types::Graph>()==6);
     assert(fieldCount<squid_check_frozen_types::PatternGraph>()==2);
@@ -328,14 +330,14 @@ fn verifySeed(raw:const u8[:],lengths:const u32[:],text:const u8[:],m:const Modu
 
 // Modifications to the shipped source, custom preludes and projects with
 // imports take the ordinary loader. Only an exact source match admits a seed.
-fn loadEntry(entry:const u8[:],options:squid_reuse_project::Options,
+fn loadEntry(entry:const u8[:],options:project::Options,
              raw:const u8[:],lengths:const u32[:],text:u8[:],template_module:const Module?,
              seed_path:u8[>..]&,seed_symbols:Symbol[>..]&,seed_modules:Module[:],
-             resolution:i64&,associated:i64&,loaded:squid_reuse_project::Project&)->bool,Error {
+             resolution:i64&,associated:i64&,loaded:project::Project&)->bool,Error {
     let size=squid_native::prelude_image_size();
     let template .= template_module;
     if size==0 || raw.len!=size || !template || seed_modules.len!=1 {return false,ok;}
-    var inputs=squid_reuse_project::FileInputs{};
+    var inputs=project::FileInputs{};
     var canonical_buf:u8[>..<]=[];
     if inputs.canonical(options.prelude_path.value,canonical_buf)!=ok || canonical_buf.len==0 {return false,ok;}
     var source_bytes:u32=0;
@@ -369,7 +371,7 @@ fn loadEntry(entry:const u8[:],options:squid_reuse_project::Options,
     module.core.owner_id=squid_native::fresh_owner_id();
     module.core.types.owner_id=squid_native::fresh_owner_id();
     let seed_value=Frozen{symbols:seed_symbols[..],modules:seed_modules};
-    let project,failure=squid_reuse_project::loadCompiledReadOnly(entry,options,seed_value,inputs,true);
+    let project,failure=project::loadCompiledReadOnly(entry,options,seed_value,inputs,true);
     if failure!=ok {return false,ok;}
     resolution=res;
     associated=assoc;

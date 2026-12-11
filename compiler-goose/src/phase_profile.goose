@@ -1,6 +1,7 @@
 // Exclusive coordinator phases; inclusive region clocks remain separate.
 // Each worker process owns its own installation and merges copied counters.
 namespace squid_phase_profile;
+namespace opt = squid_support;
 import std;
 import support.native;
 import support.json;
@@ -34,15 +35,15 @@ fn sampleRss(self_:ProfileState&,phase:i64) {let peak=squid_native::peak_rss_kib
 fn account(self_:ProfileState&) {let now=squid_native::clock_ns();let phase=phaseIndex(self_.active);self_.nanos[phase]=add(self_.nanos[phase],difference(now,self_.previous));self_.previous=now;if self_.allocation_coverage {squid_native::runtime_observation(0);let bytes=squid_native::runtime_observation(8);let count=squid_native::runtime_observation(4);self_.requested_bytes[phase]=add(self_.requested_bytes[phase],difference(bytes,self_.seen_bytes));self_.allocations[phase]=add(self_.allocations[phase],difference(count,self_.seen_allocations));self_.seen_bytes=bytes;self_.seen_allocations=count;}if difference(now,self_.rss_sampled)>=2000000 {self_.sampleRss(phase);}}
 // Requested bytes and allocations are those of pooled owners; null when the
 // runtime does not observe its pools.
-struct PhaseRecord {us:u64=0,requested_bytes:squid_support::Option<u64> =squid_support::none<u64>(),allocations:squid_support::Option<u64> =squid_support::none<u64>(),rss_growth_kib:u64=0}
+struct PhaseRecord {us:u64=0,requested_bytes:opt::Option<u64> =opt::none<u64>(),allocations:opt::Option<u64> =opt::none<u64>(),rss_growth_kib:u64=0}
 fn jsonStringify(self_:PhaseRecord,writer:squid_json::Writer&)->Error {return squid_json::jsonStringify(self_,writer);}
 struct Record {profiled:bool=false,total_us:u64=0,peak_rss_kib:u64=0,phases:PhaseRecord[10]=[PhaseRecord{..};10],checking:squid_work_counters::Frontend=squid_work_counters::Frontend{..},allocation_coverage:bool=false}
 fn jsonStringify(self_:Record,writer:squid_json::Writer&)->Error {
-    let error=writer.beginObject();if error!=squid_error::Error.none {return error;}if self_.profiled {
+    let error=writer.beginObject();if error!=Error.none {return error;}if self_.profiled {
         writer.field("total_us",self_.total_us);writer.field("peak_rss_kib",self_.peak_rss_kib);writer.key("phases");writer.beginObject();for name,index in phase_names {writer.field(name,self_.phases[index]);}writer.endObject();writer.field("checking",self_.checking);
     }writer.endObject();return writer.failure;
 }
-fn record(self_:Profile&)->Record {let data .= self_.state();data.account();data.sampleRss(phaseIndex(data.active));var result=Record{profiled:true,total_us:difference(data.previous,data.started)/1000,peak_rss_kib:data.peak_rss_kib,checking:data.checking,allocation_coverage:data.allocation_coverage,..};for ns,index in data.nanos {result.phases[index].us=ns/1000;result.phases[index].rss_growth_kib=data.rss_growth_kib[index];if data.allocation_coverage {result.phases[index].requested_bytes=squid_support::some(squid_native::atomic_load(data.requested_bytes[index]));result.phases[index].allocations=squid_support::some(squid_native::atomic_load(data.allocations[index]));}}return result;}
+fn record(self_:Profile&)->Record {let data .= self_.state();data.account();data.sampleRss(phaseIndex(data.active));var result=Record{profiled:true,total_us:difference(data.previous,data.started)/1000,peak_rss_kib:data.peak_rss_kib,checking:data.checking,allocation_coverage:data.allocation_coverage,..};for ns,index in data.nanos {result.phases[index].us=ns/1000;result.phases[index].rss_growth_kib=data.rss_growth_kib[index];if data.allocation_coverage {result.phases[index].requested_bytes=opt::some(squid_native::atomic_load(data.requested_bytes[index]));result.phases[index].allocations=opt::some(squid_native::atomic_load(data.allocations[index]));}}return result;}
 struct Installation {previous:Key=Key{..}}
 fn install(profile:Profile&)->Installation {assert(validProfile(profile.key));let result=Installation{installed};installed=profile.key;return result;}
 fn restore(self_:Installation) {assert(self_.previous.slot==0 || validProfile(self_.previous));installed=self_.previous;}
@@ -69,17 +70,17 @@ fn restore(self_:TraceInstallation) {assert(self_.previous.slot==0 || validTrace
 struct SpaceScope {previous:Space=Space.source}
 fn enterSpace(space:Space)->SpaceScope {let previous=trace_space;trace_space=space;return SpaceScope{previous};}
 fn restore(self_:SpaceScope) {trace_space=self_.previous;}
-fn cpuNanos()->squid_support::Option<u64> {if !squid_native::thread_cpu_available() {return squid_support::none<u64>();}return squid_support::some(squid_native::thread_cpu_ns());}
-struct Region {owner:Key=Key{..},space:Space=Space.source,id:u64=0,stage:const u8[:]="",unit:u32=0,start:u32=0,end:u32=0,started:u64=0,cpu:squid_support::Option<u64> =squid_support::none<u64>()}
+fn cpuNanos()->opt::Option<u64> {if !squid_native::thread_cpu_available() {return opt::none<u64>();}return opt::some(squid_native::thread_cpu_ns());}
+struct Region {owner:Key=Key{..},space:Space=Space.source,id:u64=0,stage:const u8[:]="",unit:u32=0,start:u32=0,end:u32=0,started:u64=0,cpu:opt::Option<u64> =opt::none<u64>()}
 fn writeBegin(owner:Trace,space:Space,kind:const u8[:],writer:squid_json::Writer&)->Error {writer.beginObject();writer.field("build",owner.state().build);writer.field("space",spaceName(space));writer.field("kind",kind);return writer.failure;}
-fn writeEnd(writer:squid_json::Writer&) {writer.endObject();if writer.failure!=squid_error::Error.none {return;}writer.out.push('\n');if writer.out.len>4096 {return;}squid_native::debug_write(writer.out[..]);}
+fn writeEnd(writer:squid_json::Writer&) {writer.endObject();if writer.failure!=Error.none {return;}writer.out.push('\n');if writer.out.len>4096 {return;}squid_native::debug_write(writer.out[..]);}
 fn region(stage:const u8[:],unit:u32,start:u32,end:u32)->Region {
     let owner .= currentTrace();if !owner {return Region{..};}let data .= owner.state();let id=squid_native::atomic_add(data.next,1);let value=Region{owner:owner.key,space:trace_space,id:id,stage:stage,unit:unit,start:start,end:end,started:owner.elapsed(),cpu:cpuNanos(),..};
     var bytes:u8[>..]=[];bytes.append("SQUID_PROFILE ");var writer=squid_json::Writer{out:bytes,options:squid_json::Options{..},..};writeBegin(owner,trace_space,"begin",writer);writer.field("id",id);writer.field("thread",squid_native::thread_id());writer.field("stage",stage);writer.field("unit",unit);writer.field("start",start);writer.field("end",end);writer.field("at_us",value.started);writeEnd(writer);return value;
 }
 fn exit(self_:Region) {self_.exitWithItems(0,0);}
 fn exitWithItems(self_:Region,input_items:i64,output_items:i64) {
-    if self_.owner.slot==0 {return;}assert(validTrace(self_.owner));let owner=Trace{self_.owner};let now=owner.elapsed();let cpu=cpuNanos();var cpu_us=squid_support::none<u64>();if cpu.present && self_.cpu.present {cpu_us=squid_support::some(difference(cpu.value,self_.cpu.value)/1000);}
+    if self_.owner.slot==0 {return;}assert(validTrace(self_.owner));let owner=Trace{self_.owner};let now=owner.elapsed();let cpu=cpuNanos();var cpu_us=opt::none<u64>();if cpu.present && self_.cpu.present {cpu_us=opt::some(difference(cpu.value,self_.cpu.value)/1000);}
     var bytes:u8[>..]=[];bytes.append("SQUID_PROFILE ");var writer=squid_json::Writer{out:bytes,options:squid_json::Options{..},..};writeBegin(owner,self_.space,"end",writer);writer.field("id",self_.id);writer.field("thread",squid_native::thread_id());writer.field("stage",self_.stage);writer.field("unit",self_.unit);writer.field("start",self_.start);writer.field("end",self_.end);writer.field("at_us",now);writer.field("us",difference(now,self_.started));writer.field("input_items",input_items);writer.field("output_items",output_items);writer.field("cpu_us",cpu_us);writeEnd(writer);
 }
 fn traceModule(unit:u32,filename:const u8[:],bytes:i64) {let owner .= currentTrace();if !owner {return;}var output:u8[>..]=[];output.append("SQUID_PROFILE ");var writer=squid_json::Writer{out:output,options:squid_json::Options{..},..};writeBegin(owner,trace_space,"module",writer);writer.field("unit",unit);writer.field("filename",filename);writer.field("bytes",bytes);writeEnd(writer);}

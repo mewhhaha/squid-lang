@@ -11,6 +11,10 @@
 //      that do not implement `OP_BATCH`.
 //   3. Deterministic source-order sequential evaluation fallback.
 namespace squid_direct_function;
+namespace collections = squid_backend_collection_ops;
+namespace core = squid_check_core;
+namespace emit = squid_direct_emit;
+namespace wasmty = squid_direct_types;
 import .function;
 
 // Discovers whether any unit contains a `Tag.use_batch` and locates
@@ -29,7 +33,7 @@ fn discoverSysWire(g: Generator&) {
     for m in g.units {
         if !g.s.has_use_batch {
             for node in m.nodes {
-                if node.tag == squid_check_core::Tag.use_batch {
+                if node.tag == core::Tag.use_batch {
                     g.s.has_use_batch = true;
                     break;
                 }
@@ -60,8 +64,8 @@ fn discoverSysWire(g: Generator&) {
             else if dname == "unpack_batch_packets" { b_unpack_batch = body.binding; }
         }
         if b_call != 0 && b_pack_req != 0 && b_unpack_resp != 0 && b_pack_batch != 0 && b_unpack_batch != 0 {
-            let op_ty, err = g.types.intern(squid_direct_types::Tag.nominal, [m.unit, sys_decl]);
-            if err == squid_direct_types::Error.none {
+            let op_ty, err = g.types.intern(wasmty::Tag.nominal, [m.unit, sys_decl]);
+            if err == Error.none {
                 g.s.sys_wire_unit = m.unit;
                 g.s.sys_call_decl = sys_decl;
                 g.s.sys_call_op_id = g.operationId(op_ty);
@@ -147,7 +151,7 @@ recursive fn parBatchNodeAllocates(
                 parBatchNodeAllocates(g, unit_id, n.b, depth + 1, vis_u, vis_b, vis_len, blks, blks_len);
         },
         associated => {
-            if n.op == squid_check_core::Op.none { return true; }
+            if n.op == core::Op.none { return true; }
             return parBatchNodeAllocates(g, unit_id, n.a, depth + 1, vis_u, vis_b, vis_len, blks, blks_len) ||
                 parBatchNodeAllocates(g, unit_id, n.b, depth + 1, vis_u, vis_b, vis_len, blks, blks_len);
         },
@@ -225,16 +229,16 @@ recursive fn parBatchNodeAllocates(
         },
         array_op => {
             let aop = m.arrayOperation(id);
-            let read_only = aop == squid_backend_collection_ops::Op.length ||
-                aop == squid_backend_collection_ops::Op.get ||
-                aop == squid_backend_collection_ops::Op.identity ||
-                aop == squid_backend_collection_ops::Op.simd_load ||
-                aop == squid_backend_collection_ops::Op.simd_load_u8x16 ||
-                aop == squid_backend_collection_ops::Op.simd_load_f64x2 ||
-                aop == squid_backend_collection_ops::Op.simd_load_u16x8 ||
-                aop == squid_backend_collection_ops::Op.simd_load_u64x2 ||
-                aop == squid_backend_collection_ops::Op.load_u32_le ||
-                aop == squid_backend_collection_ops::Op.load_u64_le;
+            let read_only = aop == collections::Op.length ||
+                aop == collections::Op.get ||
+                aop == collections::Op.identity ||
+                aop == collections::Op.simd_load ||
+                aop == collections::Op.simd_load_u8x16 ||
+                aop == collections::Op.simd_load_f64x2 ||
+                aop == collections::Op.simd_load_u16x8 ||
+                aop == collections::Op.simd_load_u64x2 ||
+                aop == collections::Op.load_u32_le ||
+                aop == collections::Op.load_u64_le;
             if !read_only { return true; }
             for child in m.children(id) {
                 if parBatchNodeAllocates(g, unit_id, child, depth + 1, vis_u, vis_b, vis_len, blks, blks_len) { return true; }
@@ -262,8 +266,8 @@ recursive fn parBatchNodeAllocates(
             let body .= tm.body(target.binding);
             if !body {
                 let binfo = tm.binding(target.binding);
-                if binfo.initializer != 0 && tm.node(binfo.initializer).tag == squid_check_core::Tag.primitive_function {
-                    return tm.primitive(binfo.initializer).kind != squid_check_core::PrimitiveKind.scalar;
+                if binfo.initializer != 0 && tm.node(binfo.initializer).tag == core::Tag.primitive_function {
+                    return tm.primitive(binfo.initializer).kind != core::PrimitiveKind.scalar;
                 }
                 return true;
             }
@@ -277,7 +281,7 @@ recursive fn parBatchNodeAllocates(
             // Inside a called function body, `return_` targeting `0` or `body.root` returns from the callee.
             sub_blks[0] = 0;
             sub_blks_len = 1;
-            if body.root != 0 && tm.node(body.root).tag == squid_check_core::Tag.block_ {
+            if body.root != 0 && tm.node(body.root).tag == core::Tag.block_ {
                 sub_blks[1] = body.root;
                 sub_blks_len = 2;
             }
@@ -305,20 +309,20 @@ fn parBatchExprAllocates(g: const Generator&, unit_id: u32, id: u32) -> bool {
 fn unitMayParallelBatch(g: const Generator&, unit: const Module&) -> bool {
     for ni in 1..unit.nodes.len {
         let id = ni as u32;
-        if unit.node(id).tag != squid_check_core::Tag.use_batch { continue; }
+        if unit.node(id).tag != core::Tag.use_batch { continue; }
         let children = unit.children(id);
         if children.len < 2 || children.len > 32 { continue; }
         var all_ok = true;
         for ch in children {
             let cn = unit.node(ch);
-            let rhs = if cn.tag == squid_check_core::Tag.bind { cn.b } else { ch };
+            let rhs = if cn.tag == core::Tag.bind { cn.b } else { ch };
             if !parBatchExprAllocates(g, unit.unit, rhs) { continue; }
             let rn = unit.node(rhs);
-            if rn.tag == squid_check_core::Tag.apply && unit.node(rn.a).tag == squid_check_core::Tag.reference &&
+            if rn.tag == core::Tag.apply && unit.node(rn.a).tag == core::Tag.reference &&
                 !parBatchExprAllocates(g, unit.unit, rn.b) {
                 continue;
             }
-            if rn.tag == squid_check_core::Tag.call && unit.call(rhs).arguments.len == 1 &&
+            if rn.tag == core::Tag.call && unit.call(rhs).arguments.len == 1 &&
                 !parBatchExprAllocates(g, unit.unit, unit.call(rhs).arguments[0]) {
                 continue;
             }
@@ -339,11 +343,11 @@ recursive fn parBatchHasBoxedAlloc(g: Generator&, f: const Fn&, m: const Module&
     match n.tag {
         construct, record => {
             let ty, err = g.types.lower(m, m.typeOf(id), f.env);
-            if err != squid_direct_types::Error.none { g.dropFailure(); return true; }
+            if err != Error.none { g.dropFailure(); return true; }
             let boxed, berr = g.types.boxed(ty);
-            if berr != squid_direct_types::Error.none { g.dropFailure(); return true; }
+            if berr != Error.none { g.dropFailure(); return true; }
             if boxed { return true; }
-            if n.tag == squid_check_core::Tag.construct {
+            if n.tag == core::Tag.construct {
                 return parBatchHasBoxedAlloc(g, f, m, n.b, depth + 1);
             }
             for ch in m.children(id) {
@@ -604,21 +608,21 @@ recursive fn collectFreeLocals(
 
 fn isShareableParBatchCapture(g: Generator&, ty: Ty) -> bool {
     let tag = tagOf(g, ty);
-    if tag == squid_direct_types::Tag.function ||
-        tag == squid_direct_types::Tag.cell ||
-        tag == squid_direct_types::Tag.seq ||
-        tag == squid_direct_types::Tag.ref ||
-        tag == squid_direct_types::Tag.link ||
-        tag == squid_direct_types::Tag.provider ||
-        tag == squid_direct_types::Tag.state_provider ||
-        tag == squid_direct_types::Tag.never {
+    if tag == wasmty::Tag.function ||
+        tag == wasmty::Tag.cell ||
+        tag == wasmty::Tag.seq ||
+        tag == wasmty::Tag.ref ||
+        tag == wasmty::Tag.link ||
+        tag == wasmty::Tag.provider ||
+        tag == wasmty::Tag.state_provider ||
+        tag == wasmty::Tag.never {
         return false;
     }
-    if tag == squid_direct_types::Tag.view || tag == squid_direct_types::Tag.array || tag == squid_direct_types::Tag.packed {
+    if tag == wasmty::Tag.view || tag == wasmty::Tag.array || tag == wasmty::Tag.packed {
         return true;
     }
     let holds, herr = g.holdsMemory(ty);
-    if herr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    if herr != Error.none { g.dropFailure(); return false; }
     return !holds;
 }
 
@@ -643,7 +647,7 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
         let cap_b = g.s.par_cap_bindings[task.cap_bindings_start + ci];
         let cap_ty = g.s.tys[task.captures.start + ci];
         let cap_val, cerr = loadPlainWords(g, f, desc_ptr, off, cap_ty, task.node_id, 0);
-        if cerr != squid_direct_types::Error.none { return cerr; }
+        if cerr != Error.none { return cerr; }
         if ci < 32 {
             let bit: u32 = 1 << (ci as u32);
             if (task.host_ro_cap_mask & bit) != 0 {
@@ -652,12 +656,12 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
                 recordViewMem(f, w(g, cap_val, 0), 0);
             }
         }
-        if tagOf(g, cap_ty) == squid_direct_types::Tag.array && f.checked_arrays_len < 14 {
+        if tagOf(g, cap_ty) == wasmty::Tag.array && f.checked_arrays_len < 14 {
             let _cb, _cl = ensureCheckedArray(g, f, cap_val);
         }
         bindPut(g, f, cap_b, cap_val);
         let cbytes, cberr = tyPlainWordBytes(g, cap_ty);
-        if cberr != squid_direct_types::Error.none { return cberr; }
+        if cberr != Error.none { return cberr; }
         off += parAlignUp8(cbytes);
     }
 
@@ -672,15 +676,15 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
         let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
         let val, verr = expr(g, f, item_node);
         f.bindings = saved_bindings;
-        if verr != squid_direct_types::Error.none {
+        if verr != Error.none {
             popCheckedArraysAt(f, arm_if);
             close(g, f);
             close(g, f);
             return verr;
         }
-        if val.ty != squid_direct_types::never && val.len != 0 {
+        if val.ty != wasmty::never && val.len != 0 {
             let merr = materializeVal(g, f, val);
-            if merr != squid_direct_types::Error.none {
+            if merr != Error.none {
                 popCheckedArraysAt(f, arm_if);
                 close(g, f);
                 close(g, f);
@@ -697,16 +701,16 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
     i32Const(g, 0);
     op(g, OP_end);
     finish(g, task.function, f);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     if f.in_par_worker || g.s.par_dispatch_import == 0xffffffff || g.s.parallel_readonly {
-        return unitVal(), false, squid_direct_types::Error.none;
+        return unitVal(), false, Error.none;
     }
     let count = g.units[f.unit - 1].children(id).len;
     if count < 2 || count > 32 {
-        return unitVal(), false, squid_direct_types::Error.none;
+        return unitVal(), false, Error.none;
     }
 
     var bind_ids: u32[32] = [0; 32];
@@ -721,8 +725,8 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         let cn = g.units[f.unit - 1].node(ch);
         var b_id: u32 = 0;
         var rhs: u32 = ch;
-        if cn.tag == squid_check_core::Tag.bind {
-            if cn.c >= 2 { return unitVal(), false, squid_direct_types::Error.none; }
+        if cn.tag == core::Tag.bind {
+            if cn.c >= 2 { return unitVal(), false, Error.none; }
             b_id = cn.a;
             rhs = cn.b;
         }
@@ -732,40 +736,40 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         var apply_id: u32 = 0;
         if parBatchExprAllocates(g, f.unit, rhs) {
             let rn = g.units[f.unit - 1].node(rhs);
-            if rn.tag == squid_check_core::Tag.apply &&
-                g.units[f.unit - 1].node(rn.a).tag == squid_check_core::Tag.reference &&
+            if rn.tag == core::Tag.apply &&
+                g.units[f.unit - 1].node(rn.a).tag == core::Tag.reference &&
                 !parBatchExprAllocates(g, f.unit, rn.b) {
                 raw = rn.b;
                 adapt_fn = rn.a;
                 apply_id = rhs;
-            } else if rn.tag == squid_check_core::Tag.call &&
+            } else if rn.tag == core::Tag.call &&
                 g.units[f.unit - 1].call(rhs).arguments.len == 1 &&
                 !parBatchExprAllocates(g, f.unit, g.units[f.unit - 1].call(rhs).arguments[0]) {
                 raw = g.units[f.unit - 1].call(rhs).arguments[0];
                 adapt_call = rhs;
             } else {
-                return unitVal(), false, squid_direct_types::Error.none;
+                return unitVal(), false, Error.none;
             }
         }
         if parBatchHasBoxedAlloc(g, f, g.units[f.unit - 1], raw, 0) {
-            return unitVal(), false, squid_direct_types::Error.none;
+            return unitVal(), false, Error.none;
         }
         let rty, rerr = g.types.lower(g.units[f.unit - 1], g.units[f.unit - 1].typeOf(raw), f.env);
-        if rerr != squid_direct_types::Error.none {
+        if rerr != Error.none {
             g.dropFailure();
-            return unitVal(), false, squid_direct_types::Error.none;
+            return unitVal(), false, Error.none;
         }
-        if rty == squid_direct_types::never {
-            return unitVal(), false, squid_direct_types::Error.none;
+        if rty == wasmty::never {
+            return unitVal(), false, Error.none;
         }
         let holds, herr = g.contentsHoldMemory(rty);
-        if herr != squid_direct_types::Error.none { g.dropFailure(); return unitVal(), false, squid_direct_types::Error.none; }
-        if holds { return unitVal(), false, squid_direct_types::Error.none; }
+        if herr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
+        if holds { return unitVal(), false, Error.none; }
         let boxed, berr = g.types.boxed(rty);
-        if berr != squid_direct_types::Error.none { g.dropFailure(); return unitVal(), false, squid_direct_types::Error.none; }
-        if boxed { return unitVal(), false, squid_direct_types::Error.none; }
+        if berr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
+        if boxed { return unitVal(), false, Error.none; }
         let _, tberr = tyPlainWordBytes(g, rty);
-        if tberr != squid_direct_types::Error.none { g.dropFailure(); return unitVal(), false, squid_direct_types::Error.none; }
+        if tberr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
 
         bind_ids[i] = b_id;
         raw_nodes[i] = raw;
@@ -784,7 +788,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         var defs_len: i64 = 0;
         collectFreeLocals(g.units[f.unit - 1], raw_nodes[i], defs, defs_len, cap_bs, cap_len, overflow, 0);
         if overflow || cap_len > 32 {
-            return unitVal(), false, squid_direct_types::Error.none;
+            return unitVal(), false, Error.none;
         }
     }
 
@@ -797,18 +801,18 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         let cap_b = cap_bs[ci];
         let _, is_cell = withCellType(g, f, cap_b);
         if is_cell || findDirectArray(f, cap_b) >= 0 {
-            return unitVal(), false, squid_direct_types::Error.none;
+            return unitVal(), false, Error.none;
         }
         let cap_val, found = bindGet(g, f, cap_b);
         if !found || !isShareableParBatchCapture(g, cap_val.ty) {
-            return unitVal(), false, squid_direct_types::Error.none;
+            return unitVal(), false, Error.none;
         }
         let cbytes, cberr = tyPlainWordBytes(g, cap_val.ty);
-        if cberr != squid_direct_types::Error.none { g.dropFailure(); return unitVal(), false, squid_direct_types::Error.none; }
+        if cberr != Error.none { g.dropFailure(); return unitVal(), false, Error.none; }
         cap_vals[ci] = cap_val;
         let vm = viewMemKind(g, f, cap_val);
         if vm == 1 { host_ro_cap_mask |= (1 << (ci as u32)); }
-        else if vm == 0 && tagOf(g, cap_val.ty) == squid_direct_types::Tag.view { guest_view_cap_mask |= (1 << (ci as u32)); }
+        else if vm == 0 && tagOf(g, cap_val.ty) == wasmty::Tag.view { guest_view_cap_mask |= (1 << (ci as u32)); }
         desc_bytes += parAlignUp8(cbytes);
     }
 
@@ -816,7 +820,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     for i in 0..count {
         res_offs[i] = desc_bytes;
         let rbytes, rberr = tyPlainWordBytes(g, res_tys[i]);
-        if rberr != squid_direct_types::Error.none { return neverVal(), true, rberr; }
+        if rberr != Error.none { return neverVal(), true, rberr; }
         let slot_size = parAlignUp8(rbytes);
         desc_bytes += if slot_size < 8 { 8 } else { slot_size };
     }
@@ -843,7 +847,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     let worker_sig = g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]);
     let worker_fn = g.module.addFunction(worker_sig);
     let worker_slot = g.module.tableSlot(worker_fn);
-    g.s.par_batch_workers.push(squid_direct_emit::ParBatchTask {
+    g.s.par_batch_workers.push(emit::ParBatchTask {
         unit: f.unit,
         node_id: id,
         function: worker_fn,
@@ -874,7 +878,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     var pack_off: u32 = 16;
     for ci in 0..cap_len {
         let merr = materializeVal(g, f, cap_vals[ci]);
-        if merr != squid_direct_types::Error.none { return neverVal(), true, merr; }
+        if merr != Error.none { return neverVal(), true, merr; }
         storePlainWords(g, f, desc_ptr, pack_off, cap_vals[ci]);
         let cbytes, _ = tyPlainWordBytes(g, cap_vals[ci].ty);
         pack_off += parAlignUp8(cbytes);
@@ -889,7 +893,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     var raw_vals: Val[32] = [Val {}; 32];
     for i in 0..count {
         let lv, lerr = loadPlainWords(g, f, desc_ptr, res_offs[i], res_tys[i], raw_nodes[i], 0);
-        if lerr != squid_direct_types::Error.none { return neverVal(), true, lerr; }
+        if lerr != Error.none { return neverVal(), true, lerr; }
         raw_vals[i] = lv;
     }
     releaseTo(g, owner_mark, stack_mark);
@@ -900,23 +904,23 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         var final_val = raw_vals[i];
         if adapter_fns[i] != 0 {
             let callee_v, cerr = expr(g, f, adapter_fns[i]);
-            if cerr != squid_direct_types::Error.none { return callee_v, true, cerr; }
-            if callee_v.ty == squid_direct_types::never { return callee_v, true, squid_direct_types::Error.none; }
+            if cerr != Error.none { return callee_v, true, cerr; }
+            if callee_v.ty == wasmty::never { return callee_v, true, Error.none; }
             let applied, aerr = applyEvaluatedChain(g, f, callee_v, g.saveVals([raw_vals[i]]), apply_nodes[i], false);
-            if aerr != squid_direct_types::Error.none { return applied, true, aerr; }
-            if applied.ty == squid_direct_types::never { return applied, true, squid_direct_types::Error.none; }
+            if aerr != Error.none { return applied, true, aerr; }
+            if applied.ty == wasmty::never { return applied, true, Error.none; }
             final_val = applied;
         } else if adapter_calls[i] != 0 {
             let ac = adapter_calls[i];
             let target = g.resolve(g.units[f.unit - 1], g.units[f.unit - 1].call(ac).target);
             let args_v = g.saveVals([raw_vals[i]]);
             let callee_ty, cerr = calleeOf(g, f, target, args_v, ac);
-            if cerr != squid_direct_types::Error.none { return neverVal(), true, cerr; }
+            if cerr != Error.none { return neverVal(), true, cerr; }
             let rest_ty, rerr = restType(g, f, callee_ty, 1, ac);
-            if rerr != squid_direct_types::Error.none { return neverVal(), true, rerr; }
+            if rerr != Error.none { return neverVal(), true, rerr; }
             let applied, aerr = callTarget(g, f, target, args_v, callee_ty, rest_ty, ac);
-            if aerr != squid_direct_types::Error.none { return applied, true, aerr; }
-            if applied.ty == squid_direct_types::never { return applied, true, squid_direct_types::Error.none; }
+            if aerr != Error.none { return applied, true, aerr; }
+            if applied.ty == wasmty::never { return applied, true, Error.none; }
             final_val = applied;
         }
         if bind_ids[i] != 0 {
@@ -924,8 +928,8 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
         }
         last = final_val;
     }
-    if last.ty == squid_direct_types::never { return last, true, squid_direct_types::Error.none; }
-    return unitVal(), true, squid_direct_types::Error.none;
+    if last.ty == wasmty::never { return last, true, Error.none; }
+    return unitVal(), true, Error.none;
 }
 
 // ---------------------------------------------------------------------------
@@ -973,27 +977,27 @@ fn unwrapBodyStatementsBlock(m: const Module&, root: u32) -> u32, u32 {
     for _ in 0..4 {
         if cur == 0 { return 0, 0; }
         let n = m.node(cur);
-        if n.tag != squid_check_core::Tag.block_ && n.tag != squid_check_core::Tag.suite { return 0, 0; }
+        if n.tag != core::Tag.block_ && n.tag != core::Tag.suite { return 0, 0; }
         let ch = m.children(cur);
         if ch.len == 1 {
             let c0 = m.node(ch[0]);
-            if c0.tag == squid_check_core::Tag.return_ && c0.c == 0 && c0.a != 0 {
+            if c0.tag == core::Tag.return_ && c0.c == 0 && c0.a != 0 {
                 let itag = m.node(c0.a).tag;
-                if itag == squid_check_core::Tag.block_ || itag == squid_check_core::Tag.suite {
+                if itag == core::Tag.block_ || itag == core::Tag.suite {
                     cur = c0.a;
                     continue;
                 }
-            } else if c0.tag == squid_check_core::Tag.block_ || c0.tag == squid_check_core::Tag.suite {
+            } else if c0.tag == core::Tag.block_ || c0.tag == core::Tag.suite {
                 cur = ch[0];
                 continue;
             }
         } else if ch.len == 2 && lead_pat == 0 {
             let c0 = m.node(ch[0]);
             let c1 = m.node(ch[1]);
-            if (c0.tag == squid_check_core::Tag.pattern_bind || c0.tag == squid_check_core::Tag.bind) &&
-                c1.tag == squid_check_core::Tag.return_ && c1.c == 0 && c1.a != 0 {
+            if (c0.tag == core::Tag.pattern_bind || c0.tag == core::Tag.bind) &&
+                c1.tag == core::Tag.return_ && c1.c == 0 && c1.a != 0 {
                 let itag = m.node(c1.a).tag;
-                if itag == squid_check_core::Tag.block_ || itag == squid_check_core::Tag.suite {
+                if itag == core::Tag.block_ || itag == core::Tag.suite {
                     lead_pat = ch[0];
                     cur = c1.a;
                     continue;
@@ -1090,7 +1094,7 @@ recursive fn batchNodeHasEffects(
             if batchNodeHasEffects(g, unit_id, uinfo.root, depth + 1, vis_u, vis_b, vis_len) { return true; }
             if batchNodeHasEffects(g, unit_id, uinfo.value, depth + 1, vis_u, vis_b, vis_len) { return true; }
             for sel in m.updateSelectors(id) {
-                if sel.kind == squid_check_core::UpdateKind.index {
+                if sel.kind == core::UpdateKind.index {
                     if batchNodeHasEffects(g, unit_id, sel.index, depth + 1, vis_u, vis_b, vis_len) { return true; }
                 }
             }
@@ -1111,7 +1115,7 @@ recursive fn batchNodeHasEffects(
             let body .= tm.body(target.binding);
             if !body {
                 let binfo = tm.binding(target.binding);
-                if binfo.initializer != 0 && tm.node(binfo.initializer).tag == squid_check_core::Tag.primitive_function {
+                if binfo.initializer != 0 && tm.node(binfo.initializer).tag == core::Tag.primitive_function {
                     return false;
                 }
                 return true;
@@ -1280,7 +1284,7 @@ recursive fn collectStmtDefinedBindings(m: const Module&, id: u32, defs: u32[64]
 fn matchSysCallExpr(g: const Generator&, m: const Module&, id: u32) -> bool, bool, u32, u32 {
     if id == 0 || g.s.sys_wire_unit == 0 { return false, false, 0, 0; }
     let n = m.node(id);
-    if n.tag == squid_check_core::Tag.call {
+    if n.tag == core::Tag.call {
         let cinfo = m.call(id);
         let target = g.resolve(m, cinfo.target);
         if target.unit == g.s.sys_wire_unit &&
@@ -1290,7 +1294,7 @@ fn matchSysCallExpr(g: const Generator&, m: const Module&, id: u32) -> bool, boo
         }
         return false, false, 0, 0;
     }
-    if n.tag == squid_check_core::Tag.apply && m.node(n.a).tag == squid_check_core::Tag.operation_value {
+    if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.operation_value {
         let opv = m.operationValue(n.a);
         if opv.identity.unit == g.s.sys_wire_unit && opv.identity.decl == g.s.sys_call_decl {
             return true, false, 0, n.b;
@@ -1303,7 +1307,7 @@ fn matchSysCallExpr(g: const Generator&, m: const Module&, id: u32) -> bool, boo
 fn matchOpCallExpr(m: const Module&, id: u32) -> bool, u32, u32 {
     if id == 0 { return false, 0, 0; }
     let n = m.node(id);
-    if n.tag == squid_check_core::Tag.apply && m.node(n.a).tag == squid_check_core::Tag.operation_value {
+    if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.operation_value {
         return true, n.a, n.b;
     }
     return false, 0, 0;
@@ -1313,7 +1317,7 @@ fn matchOpCallExpr(m: const Module&, id: u32) -> bool, u32, u32 {
 fn callSysWireHelper(g: Generator&, f: Fn&, binding: u32, args: Vals, result_ty: Ty, id: u32) -> Val, Error {
     let sys_unit = g.s.sys_wire_unit;
     let callee_ty, err = g.types.lower(g.units[sys_unit - 1], g.units[sys_unit - 1].binding(binding).ty, Env {});
-    if err != squid_direct_types::Error.none { return neverVal(), err; }
+    if err != Error.none { return neverVal(), err; }
     return callTarget(g, f, BindingRef { sys_unit, binding }, args, callee_ty, result_ty, id);
 }
 
@@ -1322,16 +1326,16 @@ fn callSysWireHelper(g: Generator&, f: Fn&, binding: u32, args: Vals, result_ty:
 // If so, queues split `(enc_slot, dec_slot)` workers on table 0 and returns them.
 fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_ty: Ty) -> u32, u32, Error {
     if g.s.sys_wire_unit == 0 || g.s.sys_call_op_id == 0xffffffff || g.s.parallel_readonly {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
     if g.operationId(op_ty) == g.s.sys_call_op_id {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
 
     var c_unit: u32 = 0;
     var c_node: u32 = 0;
     var c_env = Env {};
-    if impl_node != 0 && g.units[f.unit - 1].node(impl_node).tag == squid_check_core::Tag.closure {
+    if impl_node != 0 && g.units[f.unit - 1].node(impl_node).tag == core::Tag.closure {
         c_unit = f.unit;
         c_node = impl_node;
         c_env = f.env;
@@ -1344,7 +1348,7 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
         }
     }
     if c_unit == 0 || c_node == 0 {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
 
     let cm .= g.units[c_unit - 1];
@@ -1353,22 +1357,22 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
     // Only split arms with zero captures (all stdlib `with_sys` handlers have 0 captures)
     // or plain non-polymorphic, non-cell captures.
     var cap_tys_buf: Ty[8] = [0; 8];
-    if capture_ids.len > 8 { return 0, 0, squid_direct_types::Error.none; }
+    if capture_ids.len > 8 { return 0, 0, Error.none; }
     for cb, ci in capture_ids {
-        if c_unit != f.unit { return 0, 0, squid_direct_types::Error.none; }
+        if c_unit != f.unit { return 0, 0, Error.none; }
         let cv, found = bindGet(g, f, cb);
-        if !found || tagOf(g, cv.ty) == squid_direct_types::Tag.cell {
-            return 0, 0, squid_direct_types::Error.none;
+        if !found || tagOf(g, cv.ty) == wasmty::Tag.cell {
+            return 0, 0, Error.none;
         }
         cap_tys_buf[ci] = cv.ty;
     }
 
     let block_node, lead_pat = unwrapBodyStatementsBlock(cm, info.body);
     if block_node == 0 {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
     let stmts = cm.children(block_node);
-    if stmts.len == 0 { return 0, 0, squid_direct_types::Error.none; }
+    if stmts.len == 0 { return 0, 0, Error.none; }
 
     var call_index: i64 = -1;
     var is_sys_wire = false;
@@ -1382,16 +1386,16 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
         var cand_rhs = stmts[si];
         var cand_bind: u32 = 0;
         var cand_tail = false;
-        if sn.tag == squid_check_core::Tag.bind && sn.c < 2 {
+        if sn.tag == core::Tag.bind && sn.c < 2 {
             cand_bind = sn.a;
             cand_rhs = sn.b;
-        } else if sn.tag == squid_check_core::Tag.return_ && sn.c == 0 && (sn.b == block_node || sn.b == info.body || sn.b == 0) {
+        } else if sn.tag == core::Tag.return_ && sn.c == 0 && (sn.b == block_node || sn.b == info.body || sn.b == 0) {
             cand_rhs = sn.a;
             cand_tail = true;
         }
         let matched, sw, oa, pa = matchSysCallExpr(g, cm, cand_rhs);
         if matched {
-            if call_index >= 0 { return 0, 0, squid_direct_types::Error.none; }
+            if call_index >= 0 { return 0, 0, Error.none; }
             call_index = si;
             is_sys_wire = sw;
             resp_binding = cand_bind;
@@ -1400,9 +1404,9 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
             is_tail_ret = cand_tail;
         }
     }
-    if call_index < 0 { return 0, 0, squid_direct_types::Error.none; }
+    if call_index < 0 { return 0, 0, Error.none; }
     if is_tail_ret && call_index + 1 != stmts.len {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
 
     // Verify prefix statements and call arguments are pure and have no early exits.
@@ -1414,55 +1418,55 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
     batchBindingPushUnique(info.parameter.binding, prefix_defs, prefix_defs_len, def_overflow);
     if lead_pat != 0 {
         if exprHasEffects(g, c_unit, lead_pat) || prefixHasEarlyExit(cm, lead_pat, pblks, pblks_len, 0) {
-            return 0, 0, squid_direct_types::Error.none;
+            return 0, 0, Error.none;
         }
         collectStmtDefinedBindings(cm, lead_pat, prefix_defs, prefix_defs_len, def_overflow, 0);
-        if def_overflow { return 0, 0, squid_direct_types::Error.none; }
+        if def_overflow { return 0, 0, Error.none; }
     }
     for si in 0..call_index {
         if exprHasEffects(g, c_unit, stmts[si]) || prefixHasEarlyExit(cm, stmts[si], pblks, pblks_len, 0) {
-            return 0, 0, squid_direct_types::Error.none;
+            return 0, 0, Error.none;
         }
         collectStmtDefinedBindings(cm, stmts[si], prefix_defs, prefix_defs_len, def_overflow, 0);
-        if def_overflow { return 0, 0, squid_direct_types::Error.none; }
+        if def_overflow { return 0, 0, Error.none; }
     }
     if (op_arg != 0 && (exprHasEffects(g, c_unit, op_arg) || prefixHasEarlyExit(cm, op_arg, pblks, pblks_len, 0))) ||
         exprHasEffects(g, c_unit, payload_arg) || prefixHasEarlyExit(cm, payload_arg, pblks, pblks_len, 0) {
-        return 0, 0, squid_direct_types::Error.none;
+        return 0, 0, Error.none;
     }
 
     // Verify suffix statements are pure, have no named returns, and read no prefix/param bindings.
     for si in (call_index + 1)..stmts.len {
         if exprHasEffects(g, c_unit, stmts[si]) || nodeHasNamedReturn(cm, stmts[si], 0) {
-            return 0, 0, squid_direct_types::Error.none;
+            return 0, 0, Error.none;
         }
         for di in 0..prefix_defs_len {
             if nodeReadsBinding(cm, stmts[si], prefix_defs[di], 0) {
-                return 0, 0, squid_direct_types::Error.none;
+                return 0, 0, Error.none;
             }
         }
     }
 
     // Lower closure function type `(param_ty -> result_ty)` and packet type `#[U32]`.
     let fn_ty, fterr = g.types.lower(cm, cm.typeOf(c_node), c_env);
-    if fterr != squid_direct_types::Error.none { g.dropFailure(); return 0, 0, squid_direct_types::Error.none; }
+    if fterr != Error.none { g.dropFailure(); return 0, 0, Error.none; }
     let arrow = g.types.node(fn_ty);
-    if arrow.tag != squid_direct_types::Tag.function { return 0, 0, squid_direct_types::Error.none; }
+    if arrow.tag != wasmty::Tag.function { return 0, 0, Error.none; }
     let param_ty = arrow.a;
     let result_ty = arrow.b;
-    let pkt_ty, pkerr = g.types.intern(squid_direct_types::Tag.array, [squid_direct_types::u32_]);
-    if pkerr != squid_direct_types::Error.none { return 0, 0, pkerr; }
+    let pkt_ty, pkerr = g.types.intern(wasmty::Tag.array, [wasmty::u32_]);
+    if pkerr != Error.none { return 0, 0, pkerr; }
 
     var resp_ty = pkt_ty;
     if is_sys_wire {
         let sys_m .= g.units[g.s.sys_wire_unit - 1];
         let unpack_fn_ty, uerr = g.types.lower(sys_m, sys_m.binding(g.s.sys_wire_unpack_response_pkt).ty, Env {});
-        if uerr != squid_direct_types::Error.none { g.dropFailure(); return 0, 0, squid_direct_types::Error.none; }
+        if uerr != Error.none { g.dropFailure(); return 0, 0, Error.none; }
         resp_ty = g.types.node(unpack_fn_ty).b;
     }
 
     // Cache lookup by (c_unit, c_node, param_ty, result_ty).
-    let cache_key = squid_direct_emit::key64((c_unit << 16) ^ c_node, (param_ty << 16) ^ result_ty);
+    let cache_key = emit::key64((c_unit << 16) ^ c_node, (param_ty << 16) ^ result_ty);
     let cached, hit = g.s.sys_split_cache.get(cache_key);
     if hit && cached > 0 && ((cached - 1) as i64) + 1 < g.s.sys_split_workers.len {
         let e_task = g.s.sys_split_workers[(cached - 1) as i64];
@@ -1470,14 +1474,14 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
         if e_task.unit == c_unit && e_task.closure_node == c_node &&
             e_task.param_ty == param_ty && d_task.result_ty == result_ty &&
             e_task.captures.len == (capture_ids.len as u32) {
-            return e_task.slot, d_task.slot, squid_direct_types::Error.none;
+            return e_task.slot, d_task.slot, Error.none;
         }
     }
 
     let enc_sig, eserr = g.closureSignature(param_ty, pkt_ty);
-    if eserr != squid_direct_types::Error.none { g.dropFailure(); return 0, 0, squid_direct_types::Error.none; }
+    if eserr != Error.none { g.dropFailure(); return 0, 0, Error.none; }
     let dec_sig, dserr = g.closureSignature(pkt_ty, result_ty);
-    if dserr != squid_direct_types::Error.none { g.dropFailure(); return 0, 0, squid_direct_types::Error.none; }
+    if dserr != Error.none { g.dropFailure(); return 0, 0, Error.none; }
 
     let cap_start = g.s.tys.len as u32;
     for ci in 0..capture_ids.len { g.s.tys.push(cap_tys_buf[ci]); }
@@ -1489,7 +1493,7 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
     let dec_slot = g.module.tableSlot(dec_fn);
 
     let base_idx = g.s.sys_split_workers.len as u32;
-    g.s.sys_split_workers.push(squid_direct_emit::SysSplitTask {
+    g.s.sys_split_workers.push(emit::SysSplitTask {
         unit: c_unit,
         closure_node: c_node,
         block_node: block_node,
@@ -1505,7 +1509,7 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
         resp_ty: resp_ty,
         captures: saved_caps,
     });
-    g.s.sys_split_workers.push(squid_direct_emit::SysSplitTask {
+    g.s.sys_split_workers.push(emit::SysSplitTask {
         unit: c_unit,
         closure_node: c_node,
         block_node: block_node,
@@ -1522,7 +1526,7 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
         captures: saved_caps,
     });
     g.s.sys_split_cache.put(cache_key, base_idx + 1);
-    return enc_slot, dec_slot, squid_direct_types::Error.none;
+    return enc_slot, dec_slot, Error.none;
 }
 
 fn emitSysSplitWorker(g: Generator&, task_index: i64) -> Error {
@@ -1534,12 +1538,12 @@ fn emitSysSplitWorker(g: Generator&, task_index: i64) -> Error {
     // Closure calling convention: param 0 is `env_ptr: i32`, followed by `task.param_ty` words.
     let _env_ptr = local(g, f, VT_i32);
     let in_val, in_err = fresh(g, f, task.param_ty, task.closure_node);
-    if in_err != squid_direct_types::Error.none { return in_err; }
+    if in_err != Error.none { return in_err; }
     f.parameter_words = localCount(g, f);
 
     if task.captures.len != 0 {
         let loaded, cerr = loadCaptures(g, f, task.captures, task.closure_node);
-        if cerr != squid_direct_types::Error.none { return cerr; }
+        if cerr != Error.none { return cerr; }
         let cap_ids = g.units[task.unit - 1].closureCaptures(task.closure_node);
         for cb, ci in cap_ids {
             bindPut(g, f, cb, g.s.vals[loaded.start + ci]);
@@ -1555,49 +1559,49 @@ fn emitSysSplitWorker(g: Generator&, task_index: i64) -> Error {
         bindPut(g, f, info.parameter.binding, in_val);
         if lead_pat != 0 {
             let _, lerr = stmt(g, f, lead_pat);
-            if lerr != squid_direct_types::Error.none { return lerr; }
+            if lerr != Error.none { return lerr; }
         }
         for si in 0..call_idx {
             let child = g.units[task.unit - 1].children(task.block_node)[si];
             let _, serr = stmt(g, f, child);
-            if serr != squid_direct_types::Error.none { return serr; }
+            if serr != Error.none { return serr; }
         }
         let call_stmt = g.units[task.unit - 1].children(task.block_node)[call_idx];
         let csn = g.units[task.unit - 1].node(call_stmt);
         var call_rhs = call_stmt;
-        if csn.tag == squid_check_core::Tag.bind { call_rhs = csn.b; }
-        else if csn.tag == squid_check_core::Tag.return_ { call_rhs = csn.a; }
+        if csn.tag == core::Tag.bind { call_rhs = csn.b; }
+        else if csn.tag == core::Tag.return_ { call_rhs = csn.a; }
 
         var pkt_val = neverVal();
         if task.is_sys_wire_call {
             let op_node = g.units[task.unit - 1].call(call_rhs).arguments[0];
             let pay_node = g.units[task.unit - 1].call(call_rhs).arguments[1];
             let op_val, oerr = expr(g, f, op_node);
-            if oerr != squid_direct_types::Error.none { return oerr; }
+            if oerr != Error.none { return oerr; }
             let pay_val, perr = expr(g, f, pay_node);
-            if perr != squid_direct_types::Error.none { return perr; }
+            if perr != Error.none { return perr; }
             let packed, pkerr = callSysWireHelper(g, f, g.s.sys_wire_pack_request, g.saveVals([op_val, pay_val]), task.result_ty, call_rhs);
-            if pkerr != squid_direct_types::Error.none { return pkerr; }
+            if pkerr != Error.none { return pkerr; }
             pkt_val = packed;
         } else {
             let req_node = g.units[task.unit - 1].node(call_rhs).b;
             let req_val, rerr = expr(g, f, req_node);
-            if rerr != squid_direct_types::Error.none { return rerr; }
+            if rerr != Error.none { return rerr; }
             pkt_val = req_val;
         }
         let merr = materializeVal(g, f, pkt_val);
-        if merr != squid_direct_types::Error.none { return merr; }
+        if merr != Error.none { return merr; }
         push(g, pkt_val);
         op(g, OP_end);
         finish(g, task.function, f);
-        return squid_direct_types::Error.none;
+        return Error.none;
     }
 
     // Decoder: receives `resp_pkt: #[U32]`, unpacks if `sys_wire.call`, runs suffix.
     var decoded = in_val;
     if task.is_sys_wire_call {
         let unp, uerr = callSysWireHelper(g, f, g.s.sys_wire_unpack_response_pkt, g.saveVals([in_val]), task.resp_ty, task.block_node);
-        if uerr != squid_direct_types::Error.none { return uerr; }
+        if uerr != Error.none { return uerr; }
         decoded = unp;
     }
     if task.resp_binding != 0 {
@@ -1605,51 +1609,51 @@ fn emitSysSplitWorker(g: Generator&, task_index: i64) -> Error {
     }
 
     let call_stmt = g.units[task.unit - 1].children(task.block_node)[call_idx];
-    if g.units[task.unit - 1].node(call_stmt).tag == squid_check_core::Tag.return_ {
+    if g.units[task.unit - 1].node(call_stmt).tag == core::Tag.return_ {
         let merr = materializeVal(g, f, decoded);
-        if merr != squid_direct_types::Error.none { return merr; }
+        if merr != Error.none { return merr; }
         push(g, decoded);
         op(g, OP_end);
         finish(g, task.function, f);
-        return squid_direct_types::Error.none;
+        return Error.none;
     }
 
     let slot = g.newSlot();
     let made, ferr = fresh(g, f, task.result_ty, task.block_node);
-    if ferr != squid_direct_types::Error.none { return ferr; }
-    g.s.slots[slot] = squid_direct_emit::Slot { true, made };
+    if ferr != Error.none { return ferr; }
+    g.s.slots[slot] = emit::Slot { true, made };
 
     let fn_exit = open(g, f, OP_block);
-    g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: fn_exit, result: slot, kind: squid_direct_emit::LabelKind.function });
+    g.s.labels.push(emit::Label { target: 0xffffffff, depth: fn_exit, result: slot, kind: emit::LabelKind.function });
     if info.body != 0 && info.body != task.block_node {
-        g.s.labels.push(squid_direct_emit::Label { target: info.body, depth: fn_exit, result: slot, kind: squid_direct_emit::LabelKind.block_ });
+        g.s.labels.push(emit::Label { target: info.body, depth: fn_exit, result: slot, kind: emit::LabelKind.block_ });
     }
     let blk_exit = open(g, f, OP_block);
-    g.s.labels.push(squid_direct_emit::Label { target: task.block_node, depth: blk_exit, result: slot, kind: squid_direct_emit::LabelKind.block_ });
+    g.s.labels.push(emit::Label { target: task.block_node, depth: blk_exit, result: slot, kind: emit::LabelKind.block_ });
 
     var last = unitVal();
     for si in (call_idx + 1)..stmt_count {
         let child = g.units[task.unit - 1].children(task.block_node)[si];
         let v, serr = stmt(g, f, child);
-        if serr != squid_direct_types::Error.none { return serr; }
+        if serr != Error.none { return serr; }
         last = v;
     }
-    if last.ty != squid_direct_types::never {
+    if last.ty != wasmty::never {
         let derr = deliver(g, f, last, slot, task.block_node);
-        if derr != squid_direct_types::Error.none { return derr; }
+        if derr != Error.none { return derr; }
     }
     close(g, f);
     close(g, f);
 
     let out_val = g.s.slots[slot].value;
-    if out_val.ty != squid_direct_types::never {
+    if out_val.ty != wasmty::never {
         let merr = materializeVal(g, f, out_val);
-        if merr != squid_direct_types::Error.none { return merr; }
+        if merr != Error.none { return merr; }
         push(g, out_val);
     }
     op(g, OP_end);
     finish(g, task.function, f);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 // Walks `effect_context` to find the newest frame matching `op_id` (or `0` if absent).
@@ -1681,7 +1685,7 @@ fn emitFindEffectFrame(g: Generator&, f: Fn&, op_id: u32) -> u32 {
 fn emitCallSysFrame(g: Generator&, f: Fn&, sys_frame: u32, sys_fn_ty: Ty, req_pkt: Val, id: u32) -> Val, Error {
     let effect_context = g.runtime_().effect_context;
     let noted = noteStore(g, f, req_pkt);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+    if noted != Error.none { return neverVal(), noted; }
     let saved_ctx = local32(g, f);
     opIndex(g, OP_global_get, effect_context);
     lset(g, saved_ctx);
@@ -1697,10 +1701,10 @@ fn emitCallSysFrame(g: Generator&, f: Fn&, sys_frame: u32, sys_fn_ty: Ty, req_pk
     memoryOp(g, OP_i32_load, 8);
     lset(g, env_ptr);
     let res, rerr = applyClosure(g, f, valOf2(g, sys_fn_ty, fn_slot, env_ptr), req_pkt, id);
-    if rerr != squid_direct_types::Error.none { return res, rerr; }
+    if rerr != Error.none { return res, rerr; }
     lget(g, saved_ctx);
     opIndex(g, OP_global_set, effect_context);
-    return res, squid_direct_types::Error.none;
+    return res, Error.none;
 }
 
 // Metadata for one item in a `Sys` `OP_BATCH`.
@@ -1735,8 +1739,8 @@ struct SysBatchItem {
 fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> bool, Error {
     let m .= g.units[f.unit - 1];
     let rty, rerr = g.types.lower(m, m.typeOf(raw), f.env);
-    if rerr != squid_direct_types::Error.none { g.dropFailure(); return false, squid_direct_types::Error.none; }
-    if rty == squid_direct_types::never { return false, squid_direct_types::Error.none; }
+    if rerr != Error.none { g.dropFailure(); return false, Error.none; }
+    if rty == wasmty::never { return false, Error.none; }
     out.raw_node = raw;
     out.res_ty = rty;
 
@@ -1745,58 +1749,58 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
     if is_sys {
         if is_sw {
             if exprHasEffects(g, f.unit, oa) || exprHasEffects(g, f.unit, pa) {
-                return false, squid_direct_types::Error.none;
+                return false, Error.none;
             }
             out.kind = 2;
             out.arg_a = oa;
             out.arg_b = pa;
-            return true, squid_direct_types::Error.none;
+            return true, Error.none;
         }
         if exprHasEffects(g, f.unit, pa) {
-            return false, squid_direct_types::Error.none;
+            return false, Error.none;
         }
         out.kind = 1;
         out.arg_a = pa;
-        return true, squid_direct_types::Error.none;
+        return true, Error.none;
     }
 
     // Kind 3 (direct Effect.op arg)
     let is_op, op_node, arg_node = matchOpCallExpr(m, raw);
     if is_op {
-        if exprHasEffects(g, f.unit, arg_node) { return false, squid_direct_types::Error.none; }
+        if exprHasEffects(g, f.unit, arg_node) { return false, Error.none; }
         let opinfo = m.operationValue(op_node);
         let op_ty, oerr = operationType(g, f, opinfo.identity, m.operationValueArguments(op_node), op_node);
-        if oerr != squid_direct_types::Error.none { g.dropFailure(); return false, squid_direct_types::Error.none; }
+        if oerr != Error.none { g.dropFailure(); return false, Error.none; }
         let sig_ty, serr = g.types.lower(m, opinfo.signature, f.env);
-        if serr != squid_direct_types::Error.none { g.dropFailure(); return false, squid_direct_types::Error.none; }
+        if serr != Error.none { g.dropFailure(); return false, Error.none; }
         let arrow = g.types.node(sig_ty);
-        if arrow.tag != squid_direct_types::Tag.function { return false, squid_direct_types::Error.none; }
+        if arrow.tag != wasmty::Tag.function { return false, Error.none; }
         out.kind = 3;
         out.op_id = g.operationId(op_ty);
         out.op_param_ty = arrow.a;
         out.op_res_ty = arrow.b;
         out.arg_a = arg_node;
-        return true, squid_direct_types::Error.none;
+        return true, Error.none;
     }
 
     // Kind 4 (monomorphic thin 1-effect wrapper function like `fs.read_string`, `net.http_get`, `time.now_utc`)
     let rn = m.node(raw);
-    if rn.tag == squid_check_core::Tag.call {
+    if rn.tag == core::Tag.call {
         let cinfo = m.call(raw);
         let target = g.resolve(m, cinfo.target);
-        if !g.hasUnit(target.unit) { return false, squid_direct_types::Error.none; }
+        if !g.hasUnit(target.unit) { return false, Error.none; }
         for arg in cinfo.arguments {
-            if exprHasEffects(g, f.unit, arg) { return false, squid_direct_types::Error.none; }
+            if exprHasEffects(g, f.unit, arg) { return false, Error.none; }
         }
         let tm .= g.units[target.unit - 1];
         let body .= tm.body(target.binding);
-        if !body || !body.is_function { return false, squid_direct_types::Error.none; }
-        if body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 { return false, squid_direct_types::Error.none; }
-        if tm.bodyParameters(body).len != cinfo.arguments.len || cinfo.arguments.len > 16 { return false, squid_direct_types::Error.none; }
+        if !body || !body.is_function { return false, Error.none; }
+        if body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 { return false, Error.none; }
+        if tm.bodyParameters(body).len != cinfo.arguments.len || cinfo.arguments.len > 16 { return false, Error.none; }
         let wblock, wlead = unwrapBodyStatementsBlock(tm, body.root);
-        if wblock == 0 { return false, squid_direct_types::Error.none; }
+        if wblock == 0 { return false, Error.none; }
         let stmts = tm.children(wblock);
-        if stmts.len == 0 || stmts.len > 16 { return false, squid_direct_types::Error.none; }
+        if stmts.len == 0 || stmts.len > 16 { return false, Error.none; }
 
         var w_idx: i64 = -1;
         var w_kind: u8 = 0;
@@ -1810,16 +1814,16 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
             var crhs = stmts[si];
             var cbind: u32 = 0;
             var ctail = false;
-            if sn.tag == squid_check_core::Tag.bind && sn.c < 2 {
+            if sn.tag == core::Tag.bind && sn.c < 2 {
                 cbind = sn.a;
                 crhs = sn.b;
-            } else if sn.tag == squid_check_core::Tag.return_ && sn.c == 0 && (sn.b == wblock || sn.b == body.root || sn.b == 0) {
+            } else if sn.tag == core::Tag.return_ && sn.c == 0 && (sn.b == wblock || sn.b == body.root || sn.b == 0) {
                 crhs = sn.a;
                 ctail = true;
             }
             let ms, msw, moa, mpa = matchSysCallExpr(g, tm, crhs);
             if ms {
-                if w_idx >= 0 { return false, squid_direct_types::Error.none; }
+                if w_idx >= 0 { return false, Error.none; }
                 w_idx = si;
                 w_kind = if msw { 2 } else { 1 };
                 w_bind = cbind;
@@ -1830,7 +1834,7 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
             }
             let mo, mop, marg = matchOpCallExpr(tm, crhs);
             if mo {
-                if w_idx >= 0 { return false, squid_direct_types::Error.none; }
+                if w_idx >= 0 { return false, Error.none; }
                 w_idx = si;
                 w_kind = 3;
                 w_bind = cbind;
@@ -1839,25 +1843,25 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
                 w_arg_a = marg;
             }
         }
-        if w_idx < 0 || (w_tail && w_idx + 1 != stmts.len) { return false, squid_direct_types::Error.none; }
+        if w_idx < 0 || (w_tail && w_idx + 1 != stmts.len) { return false, Error.none; }
 
         var pblks: u32[32] = [0; 32];
         var pblks_len: i64 = 0;
         if wlead != 0 && (exprHasEffects(g, target.unit, wlead) || prefixHasEarlyExit(tm, wlead, pblks, pblks_len, 0)) {
-            return false, squid_direct_types::Error.none;
+            return false, Error.none;
         }
         for si in 0..w_idx {
             if exprHasEffects(g, target.unit, stmts[si]) || prefixHasEarlyExit(tm, stmts[si], pblks, pblks_len, 0) {
-                return false, squid_direct_types::Error.none;
+                return false, Error.none;
             }
         }
         if (w_arg_a != 0 && (exprHasEffects(g, target.unit, w_arg_a) || prefixHasEarlyExit(tm, w_arg_a, pblks, pblks_len, 0))) ||
             (w_arg_b != 0 && (exprHasEffects(g, target.unit, w_arg_b) || prefixHasEarlyExit(tm, w_arg_b, pblks, pblks_len, 0))) {
-            return false, squid_direct_types::Error.none;
+            return false, Error.none;
         }
         for si in (w_idx + 1)..stmts.len {
             if exprHasEffects(g, target.unit, stmts[si]) || nodeHasNamedReturn(tm, stmts[si], 0) {
-                return false, squid_direct_types::Error.none;
+                return false, Error.none;
             }
         }
 
@@ -1874,12 +1878,12 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
             let sig_ty, serr = g.types.lower(tm, opinfo.signature, Env {});
             f.unit = saved_unit;
             f.env = saved_env;
-            if oerr != squid_direct_types::Error.none || serr != squid_direct_types::Error.none {
+            if oerr != Error.none || serr != Error.none {
                 g.dropFailure();
-                return false, squid_direct_types::Error.none;
+                return false, Error.none;
             }
             let arrow = g.types.node(sig_ty);
-            if arrow.tag != squid_direct_types::Tag.function { return false, squid_direct_types::Error.none; }
+            if arrow.tag != wasmty::Tag.function { return false, Error.none; }
             w_op_id = g.operationId(op_ty);
             w_op_param_ty = arrow.a;
             w_op_res_ty = arrow.b;
@@ -1900,19 +1904,19 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
         out.wrap_inner_kind = w_kind;
         out.wrap_resp_bind = w_bind;
         out.wrap_tail_ret = w_tail;
-        return true, squid_direct_types::Error.none;
+        return true, Error.none;
     }
 
-    return false, squid_direct_types::Error.none;
+    return false, Error.none;
 }
 
 recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     if f.in_par_worker || g.s.parallel_readonly || g.s.sys_wire_unit == 0 || g.s.sys_call_op_id == 0xffffffff {
-        return unitVal(), false, squid_direct_types::Error.none;
+        return unitVal(), false, Error.none;
     }
     let count = g.units[f.unit - 1].children(id).len;
     if count < 2 || count > 32 {
-        return unitVal(), false, squid_direct_types::Error.none;
+        return unitVal(), false, Error.none;
     }
 
     var items: SysBatchItem[32] = [SysBatchItem {}; 32];
@@ -1921,51 +1925,51 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         let cn = g.units[f.unit - 1].node(ch);
         var b_id: u32 = 0;
         var rhs = ch;
-        if cn.tag == squid_check_core::Tag.bind {
-            if cn.c >= 2 { return unitVal(), false, squid_direct_types::Error.none; }
+        if cn.tag == core::Tag.bind {
+            if cn.c >= 2 { return unitVal(), false, Error.none; }
             b_id = cn.a;
             rhs = cn.b;
         }
         var item = SysBatchItem { bind_id: b_id };
         let ok, err = classifySysBatchRaw(g, f, rhs, item);
-        if err != squid_direct_types::Error.none { return neverVal(), true, err; }
+        if err != Error.none { return neverVal(), true, err; }
         if !ok {
             let rn = g.units[f.unit - 1].node(rhs);
-            if rn.tag == squid_check_core::Tag.apply && g.units[f.unit - 1].node(rn.a).tag == squid_check_core::Tag.reference {
+            if rn.tag == core::Tag.apply && g.units[f.unit - 1].node(rn.a).tag == core::Tag.reference {
                 item.adapter_fn = rn.a;
                 item.apply_node = rhs;
                 let ok2, err2 = classifySysBatchRaw(g, f, rn.b, item);
-                if err2 != squid_direct_types::Error.none { return neverVal(), true, err2; }
-                if !ok2 { return unitVal(), false, squid_direct_types::Error.none; }
-            } else if rn.tag == squid_check_core::Tag.call && g.units[f.unit - 1].call(rhs).arguments.len == 1 {
+                if err2 != Error.none { return neverVal(), true, err2; }
+                if !ok2 { return unitVal(), false, Error.none; }
+            } else if rn.tag == core::Tag.call && g.units[f.unit - 1].call(rhs).arguments.len == 1 {
                 item.adapter_call = rhs;
                 let arg0 = g.units[f.unit - 1].call(rhs).arguments[0];
                 let ok2, err2 = classifySysBatchRaw(g, f, arg0, item);
-                if err2 != squid_direct_types::Error.none { return neverVal(), true, err2; }
-                if !ok2 { return unitVal(), false, squid_direct_types::Error.none; }
+                if err2 != Error.none { return neverVal(), true, err2; }
+                if !ok2 { return unitVal(), false, Error.none; }
             } else {
-                return unitVal(), false, squid_direct_types::Error.none;
+                return unitVal(), false, Error.none;
             }
         }
         items[i] = item;
     }
 
-    let pkt_ty, pkerr = g.types.intern(squid_direct_types::Tag.array, [squid_direct_types::u32_]);
-    if pkerr != squid_direct_types::Error.none { return neverVal(), true, pkerr; }
-    let arr_pkt_ty, apkerr = g.types.intern(squid_direct_types::Tag.array, [pkt_ty]);
-    if apkerr != squid_direct_types::Error.none { return neverVal(), true, apkerr; }
+    let pkt_ty, pkerr = g.types.intern(wasmty::Tag.array, [wasmty::u32_]);
+    if pkerr != Error.none { return neverVal(), true, pkerr; }
+    let arr_pkt_ty, apkerr = g.types.intern(wasmty::Tag.array, [pkt_ty]);
+    if apkerr != Error.none { return neverVal(), true, apkerr; }
     let sys_fn_ty, sferr = g.types.function(pkt_ty, pkt_ty);
-    if sferr != squid_direct_types::Error.none { return neverVal(), true, sferr; }
+    if sferr != Error.none { return neverVal(), true, sferr; }
     let sys_m .= g.units[g.s.sys_wire_unit - 1];
     let unpack_fn_ty, uferr = g.types.lower(sys_m, sys_m.binding(g.s.sys_wire_unpack_response_pkt).ty, Env {});
-    if uferr != squid_direct_types::Error.none { return neverVal(), true, uferr; }
+    if uferr != Error.none { return neverVal(), true, uferr; }
     let sys_wire_res_ty = g.types.node(unpack_fn_ty).b;
 
     // 1. Pre-allocate result locals (merged across batch vs sequential fallback).
     var res_vals: Val[32] = [Val {}; 32];
     for i in 0..count {
         let rv, rverr = fresh(g, f, items[i].res_ty, items[i].raw_node);
-        if rverr != squid_direct_types::Error.none { return neverVal(), true, rverr; }
+        if rverr != Error.none { return neverVal(), true, rverr; }
         res_vals[i] = rv;
     }
 
@@ -2018,29 +2022,29 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         var pkt = neverVal();
         if it.kind == 1 {
             let pv, perr = expr(g, f, it.arg_a);
-            if perr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, perr; }
+            if perr != Error.none { close(g, f); return neverVal(), true, perr; }
             pkt = pv;
         } else if it.kind == 2 {
             let ov, oerr = expr(g, f, it.arg_a);
-            if oerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, oerr; }
+            if oerr != Error.none { close(g, f); return neverVal(), true, oerr; }
             let payv, perr = expr(g, f, it.arg_b);
-            if perr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, perr; }
+            if perr != Error.none { close(g, f); return neverVal(), true, perr; }
             let pv, pkerr2 = callSysWireHelper(g, f, g.s.sys_wire_pack_request, g.saveVals([ov, payv]), pkt_ty, it.raw_node);
-            if pkerr2 != squid_direct_types::Error.none { close(g, f); return neverVal(), true, pkerr2; }
+            if pkerr2 != Error.none { close(g, f); return neverVal(), true, pkerr2; }
             pkt = pv;
         } else if it.kind == 3 {
             let av, aerr = expr(g, f, it.arg_a);
-            if aerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, aerr; }
+            if aerr != Error.none { close(g, f); return neverVal(), true, aerr; }
             let noted = noteStore(g, f, av);
-            if noted != squid_direct_types::Error.none { close(g, f); return neverVal(), true, noted; }
+            if noted != Error.none { close(g, f); return neverVal(), true, noted; }
             let enc_fn_ty, eferr = g.types.function(it.op_param_ty, pkt_ty);
-            if eferr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, eferr; }
+            if eferr != Error.none { close(g, f); return neverVal(), true, eferr; }
             let enc_slot = local32(g, f);
             let enc_env = local32(g, f);
             lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, enc_slot);
             lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, enc_env);
             let pv, cerr = applyClosure(g, f, valOf2(g, enc_fn_ty, enc_slot, enc_env), av, it.raw_node);
-            if cerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, cerr; }
+            if cerr != Error.none { close(g, f); return neverVal(), true, cerr; }
             pkt = pv;
         } else {
             // Kind 4: evaluate wrapper call arguments in caller scope, then run wrapper prefix in callee unit.
@@ -2049,7 +2053,7 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             let eval_args = g.reserveVals(arg_count);
             for ai in 0..arg_count {
                 let av, aerr = expr(g, f, g.units[f.unit - 1].call(it.raw_node).arguments[ai]);
-                if aerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, aerr; }
+                if aerr != Error.none { close(g, f); return neverVal(), true, aerr; }
                 g.s.vals[eval_args.start + ai] = av;
             }
             let saved_unit = f.unit;
@@ -2076,49 +2080,49 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             for pi in 0..wparam_len {
                 if pi < 16 { bindPut(g, f, wparam_bs[pi], g.s.vals[eval_args.start + pi]); }
             }
-            var enc_err = squid_direct_types::Error.none;
+            var enc_err = Error.none;
             if it.wrap_lead_pat != 0 {
                 let _, lerr = stmt(g, f, it.wrap_lead_pat);
-                if lerr != squid_direct_types::Error.none { enc_err = lerr; }
+                if lerr != Error.none { enc_err = lerr; }
             }
-            if enc_err == squid_direct_types::Error.none {
+            if enc_err == Error.none {
                 for si in 0..(it.wrap_call_idx as i64) {
                     let child = g.units[it.wrap_unit - 1].children(it.wrap_block)[si];
                     let _, serr = stmt(g, f, child);
-                    if serr != squid_direct_types::Error.none { enc_err = serr; break; }
+                    if serr != Error.none { enc_err = serr; break; }
                 }
             }
-            if enc_err == squid_direct_types::Error.none {
+            if enc_err == Error.none {
                 if it.wrap_inner_kind == 1 {
                     let pv, perr = expr(g, f, it.arg_a);
-                    if perr != squid_direct_types::Error.none { enc_err = perr; } else { pkt = pv; }
+                    if perr != Error.none { enc_err = perr; } else { pkt = pv; }
                 } else if it.wrap_inner_kind == 2 {
                     let ov, oerr = expr(g, f, it.arg_a);
-                    if oerr != squid_direct_types::Error.none { enc_err = oerr; }
+                    if oerr != Error.none { enc_err = oerr; }
                     else {
                         let payv, perr = expr(g, f, it.arg_b);
-                        if perr != squid_direct_types::Error.none { enc_err = perr; }
+                        if perr != Error.none { enc_err = perr; }
                         else {
                             let pv, pkerr2 = callSysWireHelper(g, f, g.s.sys_wire_pack_request, g.saveVals([ov, payv]), pkt_ty, it.wrap_block);
-                            if pkerr2 != squid_direct_types::Error.none { enc_err = pkerr2; } else { pkt = pv; }
+                            if pkerr2 != Error.none { enc_err = pkerr2; } else { pkt = pv; }
                         }
                     }
                 } else {
                     let av, aerr = expr(g, f, it.arg_a);
-                    if aerr != squid_direct_types::Error.none { enc_err = aerr; }
+                    if aerr != Error.none { enc_err = aerr; }
                     else {
                         let noted = noteStore(g, f, av);
-                        if noted != squid_direct_types::Error.none { enc_err = noted; }
+                        if noted != Error.none { enc_err = noted; }
                         else {
                             let enc_fn_ty, eferr = g.types.function(it.op_param_ty, pkt_ty);
-                            if eferr != squid_direct_types::Error.none { enc_err = eferr; }
+                            if eferr != Error.none { enc_err = eferr; }
                             else {
                                 let enc_slot = local32(g, f);
                                 let enc_env = local32(g, f);
                                 lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, enc_slot);
                                 lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, enc_env);
                                 let pv, cerr = applyClosure(g, f, valOf2(g, enc_fn_ty, enc_slot, enc_env), av, it.wrap_block);
-                                if cerr != squid_direct_types::Error.none { enc_err = cerr; } else { pkt = pv; }
+                                if cerr != Error.none { enc_err = cerr; } else { pkt = pv; }
                             }
                         }
                     }
@@ -2129,31 +2133,31 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             f.env = saved_env;
             f.bindings = saved_bindings;
             f.tco_inhibit = saved_tco;
-            if enc_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, enc_err; }
+            if enc_err != Error.none { close(g, f); return neverVal(), true, enc_err; }
         }
         g.s.vals[pkt_vals.start + i] = pkt;
     }
 
     // 3b. Pack all `N` packets into one `OP_BATCH` request, invoke `Sys.call` ONCE, and unpack.
     let pkts_arr, arr_err = arrayFromValues(g, f, arr_pkt_ty, pkt_vals, id);
-    if arr_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, arr_err; }
+    if arr_err != Error.none { close(g, f); return neverVal(), true, arr_err; }
     let batch_req, br_err = callSysWireHelper(g, f, g.s.sys_wire_pack_batch_packets, g.saveVals([pkts_arr]), pkt_ty, id);
-    if br_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, br_err; }
+    if br_err != Error.none { close(g, f); return neverVal(), true, br_err; }
     let batch_resp, bcall_err = emitCallSysFrame(g, f, sys_frame, sys_fn_ty, batch_req, id);
-    if bcall_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, bcall_err; }
+    if bcall_err != Error.none { close(g, f); return neverVal(), true, bcall_err; }
     let resp_pkts, unp_err = callSysWireHelper(g, f, g.s.sys_wire_unpack_batch_packets, g.saveVals([batch_resp]), arr_pkt_ty, id);
-    if unp_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, unp_err; }
+    if unp_err != Error.none { close(g, f); return neverVal(), true, unp_err; }
 
     var resp_pkt_vals: Val[32] = [Val {}; 32];
     for i in 0..count {
         let rpv, rpverr = fresh(g, f, pkt_ty, id);
-        if rpverr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, rpverr; }
+        if rpverr != Error.none { close(g, f); return neverVal(), true, rpverr; }
         resp_pkt_vals[i] = rpv;
     }
 
     // 3c. If `resp_pkts.length == count`, extract each packet; otherwise fall back to individual `Sys.call`.
     let resp_len, rlen_err = lengthOf(g, f, resp_pkts, id);
-    if rlen_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, rlen_err; }
+    if rlen_err != Error.none { close(g, f); return neverVal(), true, rlen_err; }
     lget(g, resp_len);
     i32Const(g, count as u32);
     op(g, OP_i32_eq);
@@ -2161,17 +2165,17 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
     for i in 0..count {
         let idx_loc = constLocal(g, f, i as u32);
         let elem_pkt, eerr = readElement(g, f, resp_pkts, idx_loc, id, 0, false, true);
-        if eerr != squid_direct_types::Error.none { close(g, f); close(g, f); return neverVal(), true, eerr; }
+        if eerr != Error.none { close(g, f); close(g, f); return neverVal(), true, eerr; }
         let cerr = copy(g, f, elem_pkt, resp_pkt_vals[i], id);
-        if cerr != squid_direct_types::Error.none { close(g, f); close(g, f); return neverVal(), true, cerr; }
+        if cerr != Error.none { close(g, f); close(g, f); return neverVal(), true, cerr; }
     }
     popCheckedArraysAt(f, ok_batch_if);
     op(g, OP_else_);
     for i in 0..count {
         let indiv_resp, ierr = emitCallSysFrame(g, f, sys_frame, sys_fn_ty, g.s.vals[pkt_vals.start + i], items[i].raw_node);
-        if ierr != squid_direct_types::Error.none { close(g, f); close(g, f); return neverVal(), true, ierr; }
+        if ierr != Error.none { close(g, f); close(g, f); return neverVal(), true, ierr; }
         let cerr = copy(g, f, indiv_resp, resp_pkt_vals[i], id);
-        if cerr != squid_direct_types::Error.none { close(g, f); close(g, f); return neverVal(), true, cerr; }
+        if cerr != Error.none { close(g, f); close(g, f); return neverVal(), true, cerr; }
     }
     popCheckedArraysAt(f, ok_batch_if);
     close(g, f);
@@ -2184,34 +2188,34 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             decoded_val = resp_pkt_vals[i];
         } else if it.kind == 2 {
             let uv, uerr = callSysWireHelper(g, f, g.s.sys_wire_unpack_response_pkt, g.saveVals([resp_pkt_vals[i]]), it.res_ty, it.raw_node);
-            if uerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, uerr; }
+            if uerr != Error.none { close(g, f); return neverVal(), true, uerr; }
             decoded_val = uv;
         } else if it.kind == 3 {
             let dec_fn_ty, dferr = g.types.function(pkt_ty, it.op_res_ty);
-            if dferr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, dferr; }
+            if dferr != Error.none { close(g, f); return neverVal(), true, dferr; }
             let dec_slot = local32(g, f);
             let dec_env = local32(g, f);
             lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 20); lset(g, dec_slot);
             lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, dec_env);
             let dv, derr = applyClosure(g, f, valOf2(g, dec_fn_ty, dec_slot, dec_env), resp_pkt_vals[i], it.raw_node);
-            if derr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, derr; }
+            if derr != Error.none { close(g, f); return neverVal(), true, derr; }
             decoded_val = dv;
         } else {
             // Kind 4: decode inner response, then run wrapper suffix in callee unit.
             var inner_res = resp_pkt_vals[i];
             if it.wrap_inner_kind == 2 {
                 let uv, uerr = callSysWireHelper(g, f, g.s.sys_wire_unpack_response_pkt, g.saveVals([resp_pkt_vals[i]]), sys_wire_res_ty, it.raw_node);
-                if uerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, uerr; }
+                if uerr != Error.none { close(g, f); return neverVal(), true, uerr; }
                 inner_res = uv;
             } else if it.wrap_inner_kind == 3 {
                 let dec_fn_ty, dferr = g.types.function(pkt_ty, it.op_res_ty);
-                if dferr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, dferr; }
+                if dferr != Error.none { close(g, f); return neverVal(), true, dferr; }
                 let dec_slot = local32(g, f);
                 let dec_env = local32(g, f);
                 lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 20); lset(g, dec_slot);
                 lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, dec_env);
                 let dv, derr = applyClosure(g, f, valOf2(g, dec_fn_ty, dec_slot, dec_env), resp_pkt_vals[i], it.raw_node);
-                if derr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, derr; }
+                if derr != Error.none { close(g, f); return neverVal(), true, derr; }
                 inner_res = dv;
             }
 
@@ -2229,16 +2233,16 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
 
                 let wslot = g.newSlot();
                 let wmade, wferr = fresh(g, f, it.res_ty, it.wrap_block);
-                if wferr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, wferr; }
-                g.s.slots[wslot] = squid_direct_emit::Slot { true, wmade };
+                if wferr != Error.none { close(g, f); return neverVal(), true, wferr; }
+                g.s.slots[wslot] = emit::Slot { true, wmade };
 
                 let wfn_exit = open(g, f, OP_block);
-                g.s.labels.push(squid_direct_emit::Label { target: 0xffffffff, depth: wfn_exit, result: wslot, kind: squid_direct_emit::LabelKind.function });
+                g.s.labels.push(emit::Label { target: 0xffffffff, depth: wfn_exit, result: wslot, kind: emit::LabelKind.function });
                 if it.wrap_root != 0 && it.wrap_root != it.wrap_block {
-                    g.s.labels.push(squid_direct_emit::Label { target: it.wrap_root, depth: wfn_exit, result: wslot, kind: squid_direct_emit::LabelKind.block_ });
+                    g.s.labels.push(emit::Label { target: it.wrap_root, depth: wfn_exit, result: wslot, kind: emit::LabelKind.block_ });
                 }
                 let wblk_exit = open(g, f, OP_block);
-                g.s.labels.push(squid_direct_emit::Label { target: it.wrap_block, depth: wblk_exit, result: wslot, kind: squid_direct_emit::LabelKind.block_ });
+                g.s.labels.push(emit::Label { target: it.wrap_block, depth: wblk_exit, result: wslot, kind: emit::LabelKind.block_ });
 
                 f.unit = it.wrap_unit;
                 f.env = Env {};
@@ -2252,16 +2256,16 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
                     bindPut(g, f, it.wrap_resp_bind, inner_res);
                 }
 
-                var dec_err = squid_direct_types::Error.none;
+                var dec_err = Error.none;
                 var wlast = unitVal();
                 let wlen = g.units[it.wrap_unit - 1].children(it.wrap_block).len;
                 for si in ((it.wrap_call_idx as i64) + 1)..wlen {
                     let child = g.units[it.wrap_unit - 1].children(it.wrap_block)[si];
                     let v, serr = stmt(g, f, child);
-                    if serr != squid_direct_types::Error.none { dec_err = serr; break; }
+                    if serr != Error.none { dec_err = serr; break; }
                     wlast = v;
                 }
-                if dec_err == squid_direct_types::Error.none && wlast.ty != squid_direct_types::never {
+                if dec_err == Error.none && wlast.ty != wasmty::never {
                     dec_err = deliver(g, f, wlast, wslot, it.wrap_block);
                 }
                 close(g, f);
@@ -2274,12 +2278,12 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
                 f.fn_return_block = saved_fn_ret;
                 f.direct_returns = saved_direct_ret;
                 f.tco_inhibit = saved_tco;
-                if dec_err != squid_direct_types::Error.none { close(g, f); return neverVal(), true, dec_err; }
+                if dec_err != Error.none { close(g, f); return neverVal(), true, dec_err; }
                 decoded_val = g.s.slots[wslot].value;
             }
         }
         let cerr = copy(g, f, decoded_val, res_vals[i], it.raw_node);
-        if cerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, cerr; }
+        if cerr != Error.none { close(g, f); return neverVal(), true, cerr; }
     }
 
     // 3e. Sequential fallback when `can_batch == 0` (e.g. `with_memory_fs` or custom non-sys handler).
@@ -2287,10 +2291,10 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
     op(g, OP_else_);
     for i in 0..count {
         let sv, serr = expr(g, f, items[i].raw_node);
-        if serr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, serr; }
-        if sv.ty != squid_direct_types::never {
+        if serr != Error.none { close(g, f); return neverVal(), true, serr; }
+        if sv.ty != wasmty::never {
             let cerr = copy(g, f, sv, res_vals[i], items[i].raw_node);
-            if cerr != squid_direct_types::Error.none { close(g, f); return neverVal(), true, cerr; }
+            if cerr != Error.none { close(g, f); return neverVal(), true, cerr; }
         }
     }
     popCheckedArraysAt(f, batch_if);
@@ -2302,23 +2306,23 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         var final_val = res_vals[i];
         if items[i].adapter_fn != 0 {
             let callee_v, cerr = expr(g, f, items[i].adapter_fn);
-            if cerr != squid_direct_types::Error.none { return callee_v, true, cerr; }
-            if callee_v.ty == squid_direct_types::never { return callee_v, true, squid_direct_types::Error.none; }
+            if cerr != Error.none { return callee_v, true, cerr; }
+            if callee_v.ty == wasmty::never { return callee_v, true, Error.none; }
             let applied, aerr = applyEvaluatedChain(g, f, callee_v, g.saveVals([res_vals[i]]), items[i].apply_node, false);
-            if aerr != squid_direct_types::Error.none { return applied, true, aerr; }
-            if applied.ty == squid_direct_types::never { return applied, true, squid_direct_types::Error.none; }
+            if aerr != Error.none { return applied, true, aerr; }
+            if applied.ty == wasmty::never { return applied, true, Error.none; }
             final_val = applied;
         } else if items[i].adapter_call != 0 {
             let ac = items[i].adapter_call;
             let target = g.resolve(g.units[f.unit - 1], g.units[f.unit - 1].call(ac).target);
             let args_v = g.saveVals([res_vals[i]]);
             let callee_ty, cerr = calleeOf(g, f, target, args_v, ac);
-            if cerr != squid_direct_types::Error.none { return neverVal(), true, cerr; }
+            if cerr != Error.none { return neverVal(), true, cerr; }
             let rest_ty, rerr = restType(g, f, callee_ty, 1, ac);
-            if rerr != squid_direct_types::Error.none { return neverVal(), true, rerr; }
+            if rerr != Error.none { return neverVal(), true, rerr; }
             let applied, aerr = callTarget(g, f, target, args_v, callee_ty, rest_ty, ac);
-            if aerr != squid_direct_types::Error.none { return applied, true, aerr; }
-            if applied.ty == squid_direct_types::never { return applied, true, squid_direct_types::Error.none; }
+            if aerr != Error.none { return applied, true, aerr; }
+            if applied.ty == wasmty::never { return applied, true, Error.none; }
             final_val = applied;
         }
         if items[i].bind_id != 0 {
@@ -2326,8 +2330,8 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         }
         last = final_val;
     }
-    if last.ty == squid_direct_types::never { return last, true, squid_direct_types::Error.none; }
-    return unitVal(), true, squid_direct_types::Error.none;
+    if last.ty == wasmty::never { return last, true, Error.none; }
+    return unitVal(), true, Error.none;
 }
 
 // ---------------------------------------------------------------------------
@@ -2338,12 +2342,12 @@ recursive fn useBatchNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let count = g.units[f.unit - 1].children(id).len;
     if count >= 2 {
         let pval, pdid, perr = tryEmitParallelUseBatch(g, f, id);
-        if perr != squid_direct_types::Error.none { return pval, perr; }
-        if pdid { return pval, squid_direct_types::Error.none; }
+        if perr != Error.none { return pval, perr; }
+        if pdid { return pval, Error.none; }
 
         let sval, sdid, serr = tryEmitSysUseBatch(g, f, id);
-        if serr != squid_direct_types::Error.none { return sval, serr; }
-        if sdid { return sval, squid_direct_types::Error.none; }
+        if serr != Error.none { return sval, serr; }
+        if sdid { return sval, Error.none; }
     }
 
     // Strategy 3: Deterministic source-order sequential evaluation fallback.
@@ -2351,9 +2355,9 @@ recursive fn useBatchNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     for i in 0..count {
         let child = g.units[f.unit - 1].children(id)[i];
         let val, err = stmt(g, f, child);
-        if err != squid_direct_types::Error.none { return val, err; }
+        if err != Error.none { return val, err; }
         last = val;
     }
-    if last.ty == squid_direct_types::never { return last, squid_direct_types::Error.none; }
-    return unitVal(), squid_direct_types::Error.none;
+    if last.ty == wasmty::never { return last, Error.none; }
+    return unitVal(), Error.none;
 }

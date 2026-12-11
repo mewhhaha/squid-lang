@@ -13,6 +13,9 @@
 //    canonical lambda slot, turning dynamic `call_indirect` into direct calls
 //    and inline arms.
 namespace squid_direct_function;
+namespace core = squid_check_core;
+namespace emit = squid_direct_emit;
+namespace wasmty = squid_direct_types;
 import direct.lambda_sets;
 
 let RES_INELIGIBLE: u8 = 0;
@@ -96,9 +99,9 @@ recursive fn lambdaPlainCapture(g: Generator&, ty: Ty, depth: i64) -> bool {
         },
         nominal => {
             let is_rec, rerr = g.types.isRecursive(ty);
-            if rerr != squid_direct_types::Error.none || is_rec { return false; }
+            if rerr != Error.none || is_rec { return false; }
             let cases, cerr = g.types.variants(ty);
-            if cerr != squid_direct_types::Error.none { return false; }
+            if cerr != Error.none { return false; }
             for payload in g.types.variantPayloads(cases) {
                 if !lambdaPlainCapture(g, payload, depth + 1) { return false; }
             }
@@ -113,12 +116,12 @@ recursive fn lambdaPlainCapture(g: Generator&, ty: Ty, depth: i64) -> bool {
 fn lambdaLoadCaptures(g: Generator&, f: Fn&, env_local: u32, tys: const Ty[4]&, count: i64, kc: KnownClosure&) -> bool {
     for ci in 0..count {
         let _, lerr = g.types.layout(tys[ci]);
-        if lerr != squid_direct_types::Error.none { return false; }
+        if lerr != Error.none { return false; }
     }
     var off: u32 = 0;
     for ci in 0..count {
         let cap_val, cerr = fresh(g, f, tys[ci], 0);
-        if cerr != squid_direct_types::Error.none { return false; }
+        if cerr != Error.none { return false; }
         for wi in 0..(cap_val.len as i64) {
             let word = g.s.words[cap_val.start + wi];
             opIndex(g, OP_local_get, env_local);
@@ -154,7 +157,7 @@ fn resolveNamedLambda(g: Generator&, lambda: u32, ty: Ty, full_out: Ty&, cap_tys
     var env = Env {};
     g.types.match_(tm, rest, ty, env);
     let rest_low, rerr = g.types.lower(tm, rest, env);
-    if rerr == squid_direct_types::Error.none {
+    if rerr == Error.none {
         if g.types.concrete(rest_low, 0) && !sameTyUpToDomains(g, rest_low, ty, 0) {
             return RES_TYPE_MISMATCH;
         }
@@ -165,15 +168,15 @@ fn resolveNamedLambda(g: Generator&, lambda: u32, ty: Ty, full_out: Ty&, cap_tys
     let body .= tm.body(target.binding);
     if !body || !body.is_function || (tm.bodyParameters(body).len as i64) <= k { return RES_INELIGIBLE; }
     let lowered, lerr = g.types.lower(tm, declared, env);
-    if lerr != squid_direct_types::Error.none { g.dropFailure(); return RES_INELIGIBLE; }
+    if lerr != Error.none { g.dropFailure(); return RES_INELIGIBLE; }
     if !g.types.concrete(lowered, 0) { return RES_INELIGIBLE; }
     var cursor = lowered;
     for step in 0..k {
         let arrow = g.types.node(cursor);
-        if arrow.tag != squid_direct_types::Tag.function { return RES_INELIGIBLE; }
+        if arrow.tag != wasmty::Tag.function { return RES_INELIGIBLE; }
         if !lambdaPlainCapture(g, arrow.a, 0) { return RES_INELIGIBLE; }
         let _, lay_err = g.types.layout(arrow.a);
-        if lay_err != squid_direct_types::Error.none { return RES_INELIGIBLE; }
+        if lay_err != Error.none { return RES_INELIGIBLE; }
         cap_tys[step] = arrow.a;
         cursor = arrow.b;
     }
@@ -195,7 +198,7 @@ fn resolveClosureLambda(g: Generator&, lambda: u32, ty: Ty, env_out: Env&, cap_t
     var env = Env {};
     g.types.match_(cm, cm.typeOf(node), ty, env);
     let lowered, lerr = g.types.lower(cm, cm.typeOf(node), env);
-    if lerr != squid_direct_types::Error.none { g.dropFailure(); return RES_INELIGIBLE; }
+    if lerr != Error.none { g.dropFailure(); return RES_INELIGIBLE; }
     if g.types.concrete(lowered, 0) && !sameTyUpToDomains(g, lowered, ty, 0) {
         return RES_TYPE_MISMATCH;
     }
@@ -210,10 +213,10 @@ fn resolveClosureLambda(g: Generator&, lambda: u32, ty: Ty, env_out: Env&, cap_t
     if captures.len > 4 { return RES_INELIGIBLE; }
     for binding, at in captures {
         let cty, cerr = g.types.lower(cm, cm.binding(binding).ty, env);
-        if cerr != squid_direct_types::Error.none { g.dropFailure(); return RES_INELIGIBLE; }
+        if cerr != Error.none { g.dropFailure(); return RES_INELIGIBLE; }
         if !lambdaPlainCapture(g, cty, 0) { return RES_INELIGIBLE; }
         let _, lay_err = g.types.layout(cty);
-        if lay_err != squid_direct_types::Error.none { return RES_INELIGIBLE; }
+        if lay_err != Error.none { return RES_INELIGIBLE; }
         cap_tys[at] = cty;
         cap_bindings[at] = binding;
     }
@@ -230,7 +233,7 @@ fn resolvePrimitiveLambda(g: Generator&, lambda: u32, ty: Ty, full_out: Ty&, cap
     if k != 0 || !g.hasUnit(unit) || !g.types.concrete(ty, 0) { return RES_INELIGIBLE; }
     let tm .= g.units[unit - 1];
     var declared: TId = 0;
-    var prim = squid_check_core::Primitive { kind: squid_check_core::PrimitiveKind.scalar, arity: 0 };
+    var prim = core::Primitive { kind: core::PrimitiveKind.scalar, arity: 0 };
     var has_prim = false;
     if (pid & primitive_node_bit) != 0 {
         let pnode = pid & 0x7fffffff;
@@ -246,13 +249,13 @@ fn resolvePrimitiveLambda(g: Generator&, lambda: u32, ty: Ty, full_out: Ty&, cap
         var env = Env {};
         g.types.match_(tm, declared, ty, env);
         let lowered, lerr = g.types.lower(tm, declared, env);
-        if lerr != squid_direct_types::Error.none { g.dropFailure(); return RES_INELIGIBLE; }
+        if lerr != Error.none { g.dropFailure(); return RES_INELIGIBLE; }
         if g.types.concrete(lowered, 0) && !sameTyUpToDomains(g, lowered, ty, 0) {
             return RES_TYPE_MISMATCH;
         }
         if lowered != ty { return RES_INELIGIBLE; }
     }
-    if !has_prim || prim.kind != squid_check_core::PrimitiveKind.scalar || prim.arity == 0 { return RES_INELIGIBLE; }
+    if !has_prim || prim.kind != core::PrimitiveKind.scalar || prim.arity == 0 { return RES_INELIGIBLE; }
     full_out = ty;
     cap_count_out = 0;
     return RES_OK;
@@ -269,7 +272,7 @@ fn resolveConstructorLambda(g: Generator&, lambda: u32, ty: Ty) -> u8 {
     var env = Env {};
     g.types.match_(cm, declared, ty, env);
     let lowered, lerr = g.types.lower(cm, declared, env);
-    if lerr != squid_direct_types::Error.none { g.dropFailure(); return RES_INELIGIBLE; }
+    if lerr != Error.none { g.dropFailure(); return RES_INELIGIBLE; }
     if g.types.concrete(lowered, 0) && !sameTyUpToDomains(g, lowered, ty, 0) {
         return RES_TYPE_MISMATCH;
     }
@@ -281,16 +284,16 @@ fn resolveConstructorLambda(g: Generator&, lambda: u32, ty: Ty) -> u8 {
 // concrete type and captures match the canonical closed form (`parent = 0xffffffff`).
 fn canonicalClosureCapturesMatch(g: Generator&, f: const Fn&, m: const Module&, id: u32, ty: Ty, capture_ids: const u32[:], captures: Vals) -> bool {
     let cty, cerr = g.types.lower(m, m.typeOf(id), Env {});
-    if cerr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    if cerr != Error.none { g.dropFailure(); return false; }
     if cty != ty { return false; }
     if capture_ids.len != (captures.len as i64) || capture_ids.len > 4 { return false; }
     for binding, at in capture_ids {
         let _, bound_here = bindGet(g, f, binding);
         if !bound_here { return false; }
         let actual = g.s.vals[captures.start + at].ty;
-        if tagOf(g, actual) == squid_direct_types::Tag.cell { return false; }
+        if tagOf(g, actual) == wasmty::Tag.cell { return false; }
         let expected, berr = g.types.lower(m, m.binding(binding).ty, Env {});
-        if berr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+        if berr != Error.none { g.dropFailure(); return false; }
         if expected != actual { return false; }
     }
     return true;
@@ -302,15 +305,15 @@ fn canonicalKnownClosureMatches(g: Generator&, kc: KnownClosure) -> bool {
     if !g.hasUnit(kc.unit) { return false; }
     let m .= g.units[kc.unit - 1];
     let cty, cerr = g.types.lower(m, m.typeOf(kc.id), Env {});
-    if cerr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+    if cerr != Error.none { g.dropFailure(); return false; }
     if cty != kc.closure_ty { return false; }
     let capture_ids = m.closureCaptures(kc.id);
     if capture_ids.len != (kc.cap_count as i64) || capture_ids.len > 4 { return false; }
     for binding, at in capture_ids {
         let actual = kc.caps[at].ty;
-        if tagOf(g, actual) == squid_direct_types::Tag.cell { return false; }
+        if tagOf(g, actual) == wasmty::Tag.cell { return false; }
         let expected, berr = g.types.lower(m, m.binding(binding).ty, Env {});
-        if berr != squid_direct_types::Error.none { g.dropFailure(); return false; }
+        if berr != Error.none { g.dropFailure(); return false; }
         if expected != actual { return false; }
     }
     return true;
@@ -319,29 +322,29 @@ fn canonicalKnownClosureMatches(g: Generator&, kc: KnownClosure) -> bool {
 // Looks up or creates the canonical `InstanceKind.lambda` (`parent = 0xffffffff`)
 // instance for a canonical closure literal.
 fn getOrCreateCanonicalLambda(g: Generator&, f: Fn&, unit: u32, node: u32, ty: Ty, cap_tys: const Ty[4]&, cap_count: i64, id: u32) -> u32, bool, Error {
-    let key = InstanceKey { squid_direct_emit::InstanceKind.lambda, unit, node, ty, 0xffffffff, 0 };
+    let key = InstanceKey { emit::InstanceKind.lambda, unit, node, ty, 0xffffffff, 0 };
     let existing, present = g.find(key);
-    if present { return existing, true, squid_direct_types::Error.none; }
+    if present { return existing, true, Error.none; }
     if g.s.parallel_readonly {
         g.s.parallel_aborted = true;
-        return 0, false, squid_direct_types::Error.unsupported;
+        return 0, false, Error.unsupported;
     }
     let cm .= g.units[unit - 1];
     let arrow = g.types.node(ty);
-    if arrow.tag != squid_direct_types::Tag.function { return 0, false, squid_direct_types::Error.none; }
+    if arrow.tag != wasmty::Tag.function { return 0, false, Error.none; }
     let capture_types = Tys { g.s.tys.len as u32, cap_count as u32 };
     for ci in 0..cap_count { g.s.tys.push(cap_tys[ci]); }
     let parameters = g.saveTys([arrow.a]);
     let made, err = g.addInstanceWith(key, Env {}, parameters, arrow.b, true, capture_types, cm, id);
-    if err != squid_direct_types::Error.none { return 0, false, err; }
-    return made, true, squid_direct_types::Error.none;
+    if err != Error.none { return 0, false, err; }
+    return made, true, Error.none;
 }
 
 // Attaches a lazy `KnownClosure` (zero Wasm emitted!) for a singleton `lambda`
 // at `(fn_local, env_local)` of concrete function type `ty`.
 fn recordSingletonLambda(g: Generator&, f: Fn&, lambda: u32, fn_local: u32, env_local: u32, ty: Ty, id: u32) {
     if f.known_closures_len >= 64 || g.s.replaying { return; }
-    if tagOf(g, ty) != squid_direct_types::Tag.function { return; }
+    if tagOf(g, ty) != wasmty::Tag.function { return; }
     if findKnownClosure(f, fn_local, env_local) >= 0 { return; }
     let kind = squid_direct_lambda_sets::lambdaKind(g, lambda);
     if kind == squid_direct_lambda_sets::KIND_NAMED {
@@ -461,7 +464,7 @@ fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn
 // records/tuples/single-ctor nominals like `Codec`). Emits ZERO Wasm.
 fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val) {
     if g.s.replaying || f.known_closures_len >= 64 || value.len < 2 { return; }
-    if value.len == 2 && tagOf(g, value.ty) == squid_direct_types::Tag.function {
+    if value.len == 2 && tagOf(g, value.ty) == wasmty::Tag.function {
         let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, id);
         if set_len > 0 {
             recordFilteredSingleton(g, f, set_off, set_len, w(g, value, 0), w(g, value, 1), value.ty, id);
@@ -473,24 +476,24 @@ fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val) {
     if f_count == 0 { return; }
     var cur_ty = value.ty;
     let is_box, berr = g.types.boxed(cur_ty);
-    if berr != squid_direct_types::Error.none || is_box { return; }
-    if tagOf(g, cur_ty) == squid_direct_types::Tag.nominal {
+    if berr != Error.none || is_box { return; }
+    if tagOf(g, cur_ty) == wasmty::Tag.nominal {
         let is_pk, perr = g.types.isPackedBitfield(cur_ty);
-        if perr != squid_direct_types::Error.none || is_pk { return; }
+        if perr != Error.none || is_pk { return; }
         let cases, cerr = g.types.variants(cur_ty);
-        if cerr != squid_direct_types::Error.none || cases.len != 1 { return; }
+        if cerr != Error.none || cases.len != 1 { return; }
         cur_ty = g.types.variantPayloads(cases)[0];
         let pbox, pberr = g.types.boxed(cur_ty);
-        if pberr != squid_direct_types::Error.none || pbox { return; }
+        if pberr != Error.none || pbox { return; }
     }
     let n = g.types.node(cur_ty);
-    if n.tag == squid_direct_types::Tag.record {
+    if n.tag == wasmty::Tag.record {
         var word_off: i64 = 0;
         for fi in 0..(n.b as i64) {
             let field = g.types.recordField(cur_ty, fi);
             let lay, lerr = g.types.layout(field.ty);
-            if lerr != squid_direct_types::Error.none { return; }
-            if tagOf(g, field.ty) == squid_direct_types::Tag.function && lay.len == 2 && word_off + 1 < (value.len as i64) {
+            if lerr != Error.none { return; }
+            if tagOf(g, field.ty) == wasmty::Tag.function && lay.len == 2 && word_off + 1 < (value.len as i64) {
                 let want_sel = squid_direct_lambda_sets::SEL_FIELD | field.name;
                 for ei in 0..f_count {
                     if squid_direct_lambda_sets::fieldEntrySel(g, f_off, ei) == want_sel &&
@@ -503,13 +506,13 @@ fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val) {
             }
             word_off += lay.len;
         }
-    } else if n.tag == squid_direct_types::Tag.tuple {
+    } else if n.tag == wasmty::Tag.tuple {
         let items = g.types.tupleItems(cur_ty);
         var word_off: i64 = 0;
         for item_ty, ii in items {
             let lay, lerr = g.types.layout(item_ty);
-            if lerr != squid_direct_types::Error.none { return; }
-            if tagOf(g, item_ty) == squid_direct_types::Tag.function && lay.len == 2 && word_off + 1 < (value.len as i64) {
+            if lerr != Error.none { return; }
+            if tagOf(g, item_ty) == wasmty::Tag.function && lay.len == 2 && word_off + 1 < (value.len as i64) {
                 let want_sel = squid_direct_lambda_sets::SEL_INDEX | (ii as u32);
                 for ei in 0..f_count {
                     if squid_direct_lambda_sets::fieldEntrySel(g, f_off, ei) == want_sel &&
@@ -530,25 +533,25 @@ fn noteLambdaSet(g: Generator&, f: Fn&, id: u32, value: Val) {
 fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u32, fn_ty: Ty, argument: Val, id: u32, is_tail: bool) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let arrow = g.types.node(fn_ty);
-    if arrow.tag != squid_direct_types::Tag.function { return neverVal(), g.fail(m, id, "application of a non-function value"); }
+    if arrow.tag != wasmty::Tag.function { return neverVal(), g.fail(m, id, "application of a non-function value"); }
     let maerr = materializeVal(g, f, argument);
-    if maerr != squid_direct_types::Error.none { return neverVal(), maerr; }
+    if maerr != Error.none { return neverVal(), maerr; }
     lget(g, env_local);
     push(g, argument);
     let fn_idx = g.s.instances[instance].function;
     if is_tail && f.assoc_tco_local == 0xffffffff && squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
         arrow.b == g.s.instances[f.instance_id].result &&
-        g.s.instances[f.instance_id].result != squid_direct_types::never {
+        g.s.instances[f.instance_id].result != wasmty::never {
         opIndex(g, OP_return_call, fn_idx);
         f.emitted_return_call = true;
         f.checked_elems_len = 0;
-        return neverVal(), squid_direct_types::Error.none;
+        return neverVal(), Error.none;
     }
     callf(g, fn_idx);
     f.checked_elems_len = 0;
     let arg_holds, arg_herr = g.holdsMemory(arrow.a);
-    if arg_herr == squid_direct_types::Error.none && arg_holds {
-        if tagOf(g, argument.ty) == squid_direct_types::Tag.array {
+    if arg_herr == Error.none && arg_holds {
+        if tagOf(g, argument.ty) == wasmty::Tag.array {
             invalidateCheckedOwner(g, f, argument);
         } else {
             invalidateCheckedContainers(f);
@@ -560,26 +563,26 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
 // Direct-call fallback for a canonical `KIND_CLOSURE` when `tryInlineKnownLambda`
 // declines (e.g. body > 256 nodes or inline depth exceeded).
 recursive fn tryDirectCallCanonicalClosure(g: Generator&, f: Fn&, head_val: Val, kc: KnownClosure, eval_args: Vals, id: u32, is_tail: bool) -> Val, bool, Error {
-    if kc.kind != 2 || g.s.replaying || eval_args.len == 0 { return neverVal(), false, squid_direct_types::Error.none; }
-    if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return neverVal(), false, squid_direct_types::Error.none; }
-    if !g.hasUnit(kc.unit) { return neverVal(), false, squid_direct_types::Error.none; }
+    if kc.kind != 2 || g.s.replaying || eval_args.len == 0 { return neverVal(), false, Error.none; }
+    if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return neverVal(), false, Error.none; }
+    if !g.hasUnit(kc.unit) { return neverVal(), false, Error.none; }
     let cm .= g.units[kc.unit - 1];
     let cty, cerr = g.types.lower(cm, cm.typeOf(kc.id), Env {});
-    if cerr != squid_direct_types::Error.none { g.dropFailure(); return neverVal(), false, squid_direct_types::Error.none; }
-    if cty != kc.closure_ty { return neverVal(), false, squid_direct_types::Error.none; }
+    if cerr != Error.none { g.dropFailure(); return neverVal(), false, Error.none; }
+    if cty != kc.closure_ty { return neverVal(), false, Error.none; }
     var cap_tys: Ty[4] = [0; 4];
     for ci in 0..(kc.cap_count as i64) {
         cap_tys[ci] = if kc.caps_from_env { kc.cap_tys[ci] } else { kc.caps[ci].ty };
     }
     let inst, ok, ierr = getOrCreateCanonicalLambda(g, f, kc.unit, kc.id, kc.closure_ty, cap_tys, kc.cap_count as i64, id);
-    if ierr != squid_direct_types::Error.none { return neverVal(), false, ierr; }
-    if !ok { return neverVal(), false, squid_direct_types::Error.none; }
+    if ierr != Error.none { return neverVal(), false, ierr; }
+    if !ok { return neverVal(), false, Error.none; }
     let mherr = materializeVal(g, f, head_val);
-    if mherr != squid_direct_types::Error.none { return neverVal(), true, mherr; }
+    if mherr != Error.none { return neverVal(), true, mherr; }
     let arg_n = eval_args.len as i64;
     let first_res, ferr = callClosureInstanceDirect(g, f, inst, kc.env_local, kc.closure_ty, g.s.vals[eval_args.start], id, is_tail && arg_n == 1);
-    if ferr != squid_direct_types::Error.none { return first_res, true, ferr; }
-    if arg_n == 1 { return first_res, true, squid_direct_types::Error.none; }
+    if ferr != Error.none { return first_res, true, ferr; }
+    if arg_n == 1 { return first_res, true, Error.none; }
     let rem_args = Vals { eval_args.start + 1, (arg_n - 1) as u32 };
     let rest_val, rerr = applyEvaluatedChain(g, f, first_res, rem_args, id, is_tail);
     return rest_val, true, rerr;
@@ -610,7 +613,7 @@ fn lambdaSetCanTakeAllArgs(g: const Generator&, set_off: u32, set_len: u32, arg_
             var cur = cid;
             var depth: i64 = 0;
             while depth < arg_count {
-                if lm.node(cur).tag != squid_check_core::Tag.closure { return false; }
+                if lm.node(cur).tag != core::Tag.closure { return false; }
                 depth += 1;
                 if depth < arg_count {
                     cur = forwardingRoot(lm, lm.closure(cur).body);
@@ -667,7 +670,7 @@ recursive fn emitDispatchArm(
         for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
         for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
         let rest, rerr = restType(g, f, arm_full_ty, all_args.len as i64, id);
-        if rerr == squid_direct_types::Error.none {
+        if rerr == Error.none {
             if is_tail { f.tail_call_node = id; }
             let res_v, res_err = callTarget(g, f, BindingRef { arm_unit, arm_id }, all_args, arm_full_ty, rest, id);
             f.tail_call_node = 0;
@@ -676,7 +679,7 @@ recursive fn emitDispatchArm(
         g.dropFailure();
     } else if arm_kind == squid_direct_lambda_sets::KIND_PRIMITIVE {
         let tm .= g.units[arm_unit - 1];
-        var primitive = squid_check_core::Primitive { kind: squid_check_core::PrimitiveKind.scalar, arity: 0 };
+        var primitive = core::Primitive { kind: core::PrimitiveKind.scalar, arity: 0 };
         var has_prim = false;
         if (arm_id & primitive_node_bit) != 0 {
             primitive = tm.primitive(arm_id & 0x7fffffff);
@@ -686,20 +689,20 @@ recursive fn emitDispatchArm(
             if ok { primitive = tm.primitive(alias); has_prim = true; }
         }
         let rest, rerr = restType(g, f, arm_full_ty, arg_n, id);
-        if has_prim && rerr == squid_direct_types::Error.none &&
-            primitive.kind == squid_check_core::PrimitiveKind.scalar && (arg_n as u32) <= primitive.arity {
+        if has_prim && rerr == Error.none &&
+            primitive.kind == core::PrimitiveKind.scalar && (arg_n as u32) <= primitive.arity {
             return applyPrimitive(g, f, primitive, eval_args, arm_full_ty, rest, BindingRef { arm_unit, arm_id }, id);
         }
-        if rerr != squid_direct_types::Error.none { g.dropFailure(); }
+        if rerr != Error.none { g.dropFailure(); }
     } else if arm_kind == squid_direct_lambda_sets::KIND_CONSTRUCTOR {
         var inst = arm_instance;
         if inst == 0 {
-            let made, aerr = adapter(g, f, squid_direct_emit::InstanceKind.constructor, BindingRef { arm_unit, arm_id }, arm_full_ty, 0, id);
-            if aerr != squid_direct_types::Error.none { return neverVal(), aerr; }
+            let made, aerr = adapter(g, f, emit::InstanceKind.constructor, BindingRef { arm_unit, arm_id }, arm_full_ty, 0, id);
+            if aerr != Error.none { return neverVal(), aerr; }
             inst = made;
         }
         let first_res, ferr = callClosureInstanceDirect(g, f, inst, env_local, head_val.ty, g.s.vals[eval_args.start], id, is_tail && arg_n == 1);
-        if ferr != squid_direct_types::Error.none || arg_n == 1 { return first_res, ferr; }
+        if ferr != Error.none || arg_n == 1 { return first_res, ferr; }
         let rem_args = Vals { eval_args.start + 1, (arg_n - 1) as u32 };
         return applyEvaluatedChain(g, f, first_res, rem_args, id, is_tail);
     } else if arm_kind == squid_direct_lambda_sets::KIND_CLOSURE {
@@ -724,18 +727,18 @@ recursive fn emitDispatchArm(
         };
         let empty_chain: u32[8] = [0; 8];
         let inlined, did_inline, ierr = tryInlineKnownLambda(g, f, kc, eval_args, empty_chain, 0, id, is_tail);
-        if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
-        if did_inline { return inlined, squid_direct_types::Error.none; }
+        if ierr != Error.none { return neverVal(), ierr; }
+        if did_inline { return inlined, Error.none; }
         if arm_has_canonical {
             var inst = arm_instance;
             if inst == 0 {
                 let made, ok, cerr = getOrCreateCanonicalLambda(g, f, arm_unit, arm_id, head_val.ty, arm_cap_tys, arm_cap_count as i64, id);
-                if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                if cerr != Error.none { return neverVal(), cerr; }
                 if ok { inst = made; }
             }
             if inst != 0 {
                 let first_res, ferr = callClosureInstanceDirect(g, f, inst, env_local, head_val.ty, g.s.vals[eval_args.start], id, is_tail && arg_n == 1);
-                if ferr != squid_direct_types::Error.none || arg_n == 1 { return first_res, ferr; }
+                if ferr != Error.none || arg_n == 1 { return first_res, ferr; }
                 let rem_args = Vals { eval_args.start + 1, (arg_n - 1) as u32 };
                 return applyEvaluatedChain(g, f, first_res, rem_args, id, is_tail);
             }
@@ -744,10 +747,10 @@ recursive fn emitDispatchArm(
     var cur = head_val;
     for step in 0..arg_n {
         let applied, aerr = applyClosure(g, f, cur, g.s.vals[eval_args.start + step], id, is_tail && step + 1 == arg_n);
-        if aerr != squid_direct_types::Error.none { return applied, aerr; }
+        if aerr != Error.none { return applied, aerr; }
         cur = applied;
     }
-    return cur, squid_direct_types::Error.none;
+    return cur, Error.none;
 }
 
 // Defunctionalizes a call to `head_val` with small lambda set `set_off[0..set_len]`
@@ -755,29 +758,29 @@ recursive fn emitDispatchArm(
 // members whose declared type is provably incompatible with `head_val.ty`).
 recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, set_off: u32, set_len: u32, id: u32, is_tail: bool) -> Val, bool, Error {
     if set_len < 2 || set_len > 8 || g.s.replaying || eval_args.len == 0 {
-        return neverVal(), false, squid_direct_types::Error.none;
+        return neverVal(), false, Error.none;
     }
     if g.s.instances[f.instance_id].inferring || f.inline_depth >= 12 {
-        return neverVal(), false, squid_direct_types::Error.none;
+        return neverVal(), false, Error.none;
     }
-    if head_val.len != 2 || tagOf(g, head_val.ty) != squid_direct_types::Tag.function {
-        return neverVal(), false, squid_direct_types::Error.none;
+    if head_val.len != 2 || tagOf(g, head_val.ty) != wasmty::Tag.function {
+        return neverVal(), false, Error.none;
     }
     let arg_n = eval_args.len as i64;
     var res_ty = head_val.ty;
     for step in 0..arg_n {
         let arrow = g.types.node(res_ty);
-        if arrow.tag != squid_direct_types::Tag.function { return neverVal(), false, squid_direct_types::Error.none; }
+        if arrow.tag != wasmty::Tag.function { return neverVal(), false, Error.none; }
         let pwords, perr = layoutLen(g, f, arrow.a, id);
-        if perr != squid_direct_types::Error.none { g.dropFailure(); return neverVal(), false, squid_direct_types::Error.none; }
-        if pwords != g.s.vals[eval_args.start + step].len { return neverVal(), false, squid_direct_types::Error.none; }
+        if perr != Error.none { g.dropFailure(); return neverVal(), false, Error.none; }
+        if pwords != g.s.vals[eval_args.start + step].len { return neverVal(), false, Error.none; }
         res_ty = arrow.b;
     }
-    if res_ty == squid_direct_types::never || !g.types.concrete(res_ty, 0) {
-        return neverVal(), false, squid_direct_types::Error.none;
+    if res_ty == wasmty::never || !g.types.concrete(res_ty, 0) {
+        return neverVal(), false, Error.none;
     }
     let _, rlay_err = g.types.layout(res_ty);
-    if rlay_err != squid_direct_types::Error.none { return neverVal(), false, squid_direct_types::Error.none; }
+    if rlay_err != Error.none { return neverVal(), false, Error.none; }
 
     var arm_kind: u8[8] = [0; 8];
     var arm_unit: u32[8] = [0; 8];
@@ -805,7 +808,7 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             var cc: u8 = 0;
             let st = resolveNamedLambda(g, lam, head_val.ty, full, ctys, cc);
             if st == RES_TYPE_MISMATCH { continue; }
-            if st != RES_OK { return neverVal(), false, squid_direct_types::Error.none; }
+            if st != RES_OK { return neverVal(), false, Error.none; }
             arm_kind[n] = kind; arm_unit[n] = lunit; arm_id[n] = lid;
             arm_full_ty[n] = full; arm_cap_count[n] = cc;
             for ci in 0..4 { arm_cap_tys[n * 4 + ci] = ctys[ci]; }
@@ -817,7 +820,7 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             var cc: u8 = 0;
             let st = resolvePrimitiveLambda(g, lam, head_val.ty, full, ctys, cc);
             if st == RES_TYPE_MISMATCH { continue; }
-            if st != RES_OK { return neverVal(), false, squid_direct_types::Error.none; }
+            if st != RES_OK { return neverVal(), false, Error.none; }
             arm_kind[n] = kind; arm_unit[n] = lunit; arm_id[n] = lid;
             arm_full_ty[n] = full; arm_cap_count[n] = 0;
             arm_has_slot[n] = true;
@@ -825,7 +828,7 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
         } else if kind == squid_direct_lambda_sets::KIND_CONSTRUCTOR {
             let st = resolveConstructorLambda(g, lam, head_val.ty);
             if st == RES_TYPE_MISMATCH { continue; }
-            if st != RES_OK { return neverVal(), false, squid_direct_types::Error.none; }
+            if st != RES_OK { return neverVal(), false, Error.none; }
             arm_kind[n] = kind; arm_unit[n] = lunit; arm_id[n] = lid;
             arm_full_ty[n] = head_val.ty; arm_cap_count[n] = 0;
             arm_has_slot[n] = true;
@@ -837,7 +840,7 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             var cc: u8 = 0;
             let st = resolveClosureLambda(g, lam, head_val.ty, env, ctys, cbs, cc);
             if st == RES_TYPE_MISMATCH { continue; }
-            if st != RES_OK { return neverVal(), false, squid_direct_types::Error.none; }
+            if st != RES_OK { return neverVal(), false, Error.none; }
             arm_kind[n] = kind; arm_unit[n] = lunit; arm_id[n] = lid;
             arm_full_ty[n] = head_val.ty; arm_cap_count[n] = cc;
             arm_env[n] = env;
@@ -849,28 +852,28 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             if squid_direct_lambda_sets::isCanonicalClosure(g, lunit, lid) {
                 let cm .= g.units[lunit - 1];
                 let cty, cerr = g.types.lower(cm, cm.typeOf(lid), Env {});
-                if cerr == squid_direct_types::Error.none && cty == head_val.ty {
+                if cerr == Error.none && cty == head_val.ty {
                     can_slot = true;
-                } else if cerr != squid_direct_types::Error.none {
+                } else if cerr != Error.none {
                     g.dropFailure();
                 }
             }
             arm_has_slot[n] = can_slot;
             if !can_slot {
-                if non_slot_idx >= 0 { return neverVal(), false, squid_direct_types::Error.none; }
+                if non_slot_idx >= 0 { return neverVal(), false, Error.none; }
                 non_slot_idx = n;
             }
             n += 1;
         } else {
-            return neverVal(), false, squid_direct_types::Error.none;
+            return neverVal(), false, Error.none;
         }
     }
 
-    if n == 0 { return neverVal(), false, squid_direct_types::Error.none; }
+    if n == 0 { return neverVal(), false, Error.none; }
     if n == 1 {
         // Type filtering narrowed this set to a single compatible member!
         let mherr = materializeVal(g, f, head_val);
-        if mherr != squid_direct_types::Error.none { return neverVal(), true, mherr; }
+        if mherr != Error.none { return neverVal(), true, mherr; }
         var ctys: Ty[4] = [0; 4];
         var cbs: u32[4] = [0; 4];
         for ci in 0..4 { ctys[ci] = arm_cap_tys[ci]; cbs[ci] = arm_cap_bindings[ci]; }
@@ -898,11 +901,11 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             arm_kind[si] == squid_direct_lambda_sets::KIND_PRIMITIVE ||
             arm_kind[si] == squid_direct_lambda_sets::KIND_CONSTRUCTOR {
             let ikind = if arm_kind[si] == squid_direct_lambda_sets::KIND_NAMED {
-                squid_direct_emit::InstanceKind.partial
+                emit::InstanceKind.partial
             } else if arm_kind[si] == squid_direct_lambda_sets::KIND_PRIMITIVE {
-                squid_direct_emit::InstanceKind.primitive
+                emit::InstanceKind.primitive
             } else {
-                squid_direct_emit::InstanceKind.constructor
+                emit::InstanceKind.constructor
             };
             let probe = InstanceKey { ikind, arm_unit[si], arm_id[si], arm_full_ty[si], arm_cap_count[si] as u32, 0 };
             let existing, present = g.find(probe);
@@ -911,28 +914,28 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             } else {
                 if g.s.parallel_readonly {
                     g.s.parallel_aborted = true;
-                    return neverVal(), false, squid_direct_types::Error.unsupported;
+                    return neverVal(), false, Error.unsupported;
                 }
                 let saved_ev = f.evidence_context;
                 f.evidence_context = 0;
                 let made, aerr = adapter(g, f, ikind, BindingRef { arm_unit[si], arm_id[si] }, arm_full_ty[si], arm_cap_count[si] as i64, id);
                 f.evidence_context = saved_ev;
-                if aerr != squid_direct_types::Error.none { return neverVal(), false, aerr; }
+                if aerr != Error.none { return neverVal(), false, aerr; }
                 inst = made;
             }
         } else {
             var ctys: Ty[4] = [0; 4];
             for ci in 0..4 { ctys[ci] = arm_cap_tys[si * 4 + ci]; }
             let made, ok, cerr = getOrCreateCanonicalLambda(g, f, arm_unit[si], arm_id[si], head_val.ty, ctys, arm_cap_count[si] as i64, id);
-            if cerr != squid_direct_types::Error.none { return neverVal(), false, cerr; }
-            if !ok { return neverVal(), false, squid_direct_types::Error.none; }
+            if cerr != Error.none { return neverVal(), false, cerr; }
+            if !ok { return neverVal(), false, Error.none; }
             inst = made;
         }
         arm_instance[si] = inst;
         let sl = g.s.instances[inst].slot;
-        if (sl & squid_direct_emit::PAR_PROV_BIT) != 0 {
+        if (sl & emit::PAR_PROV_BIT) != 0 {
             g.s.parallel_aborted = true;
-            return neverVal(), false, squid_direct_types::Error.unsupported;
+            return neverVal(), false, Error.unsupported;
         }
         arm_slot[si] = sl;
     }
@@ -941,23 +944,23 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
     for oi in 0..(n - 1) {
         for oj in (oi + 1)..(n - 1) {
             if arm_slot[order[oi]] == arm_slot[order[oj]] {
-                return neverVal(), false, squid_direct_types::Error.none;
+                return neverVal(), false, Error.none;
             }
         }
     }
 
     // Materialize callee and arguments BEFORE branching.
     let mherr = materializeVal(g, f, head_val);
-    if mherr != squid_direct_types::Error.none { return neverVal(), true, mherr; }
+    if mherr != Error.none { return neverVal(), true, mherr; }
     for step in 0..arg_n {
         let maerr = materializeVal(g, f, g.s.vals[eval_args.start + step]);
-        if maerr != squid_direct_types::Error.none { return neverVal(), true, maerr; }
+        if maerr != Error.none { return neverVal(), true, maerr; }
     }
 
     let res_slot = g.newSlot();
     let made_res, merr = fresh(g, f, res_ty, id);
-    if merr != squid_direct_types::Error.none { return neverVal(), true, merr; }
-    g.s.slots[res_slot] = squid_direct_emit::Slot { true, made_res, 0, Val {} };
+    if merr != Error.none { return neverVal(), true, merr; }
+    g.s.slots[res_slot] = emit::Slot { true, made_res, 0, Val {} };
 
     let fn_local = w(g, head_val, 0);
     let incoming_arrays = f.checked_arrays;
@@ -983,10 +986,10 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
             arm_kind[si], arm_unit[si], arm_id[si], arm_full_ty[si], arm_cap_count[si],
             ctys, cbs, arm_env[si], arm_instance[si], arm_has_slot[si], id, is_tail
         );
-        if aerr != squid_direct_types::Error.none { return neverVal(), true, aerr; }
-        if arm_val.ty != squid_direct_types::never {
+        if aerr != Error.none { return neverVal(), true, aerr; }
+        if arm_val.ty != wasmty::never {
             let derr = deliver(g, f, arm_val, res_slot, id);
-            if derr != squid_direct_types::Error.none { return neverVal(), true, derr; }
+            if derr != Error.none { return neverVal(), true, derr; }
         }
         popCheckedArraysAt(f, opened_depths[oi]);
         if f.checked_arrays_len < incoming_arrays_len { keep_incoming = false; }
@@ -1009,10 +1012,10 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
         arm_kind[last_si], arm_unit[last_si], arm_id[last_si], arm_full_ty[last_si], arm_cap_count[last_si],
         last_ctys, last_cbs, arm_env[last_si], arm_instance[last_si], arm_has_slot[last_si], id, is_tail
     );
-    if lerr != squid_direct_types::Error.none { return neverVal(), true, lerr; }
-    if last_val.ty != squid_direct_types::never {
+    if lerr != Error.none { return neverVal(), true, lerr; }
+    if last_val.ty != wasmty::never {
         let derr = deliver(g, f, last_val, res_slot, id);
-        if derr != squid_direct_types::Error.none { return neverVal(), true, derr; }
+        if derr != Error.none { return neverVal(), true, derr; }
     }
     if f.checked_arrays_len < incoming_arrays_len { keep_incoming = false; }
 
@@ -1031,8 +1034,8 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
     for step in 0..arg_n {
         let av = g.s.vals[eval_args.start + step];
         let ah, aherr = g.holdsMemory(av.ty);
-        if aherr == squid_direct_types::Error.none && ah {
-            if tagOf(g, av.ty) == squid_direct_types::Tag.array {
+        if aherr == Error.none && ah {
+            if tagOf(g, av.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, av);
             } else {
                 invalidateCheckedContainers(f);
@@ -1040,7 +1043,7 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
         }
     }
     if g.s.slots[res_slot].deliver_count == 0 {
-        return neverVal(), true, squid_direct_types::Error.none;
+        return neverVal(), true, Error.none;
     }
-    return g.s.slots[res_slot].value, true, squid_direct_types::Error.none;
+    return g.s.slots[res_slot].value, true, Error.none;
 }

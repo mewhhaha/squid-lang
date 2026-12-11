@@ -2,6 +2,9 @@
 // type equality is handle equality and each layout is computed once.
 // Direct backend value and layout types.
 namespace squid_direct_types;
+namespace storage = squid_check_storage_types;
+namespace types = squid_check_types;
+namespace wasm = squid_direct_writer;
 import std;
 import check.core;
 import check.types;
@@ -26,11 +29,11 @@ let u16_: Ty = 10;
 let i16_: Ty = 11;
 let never: Ty = 12;
 // The concrete IDs follow the checked primitive IDs without the absent slot.
-fn lowerBuiltin(ty: u32) -> Ty { return ty - squid_check_types::unit; }
+fn lowerBuiltin(ty: u32) -> Ty { return ty - types::unit; }
 type Module = squid_check_core::Module;
-type ValType = squid_direct_writer::ValType;
-type TId = squid_check_types::Id;
-type TTag = squid_check_types::Tag;
+type ValType = wasm::ValType;
+type TId = types::Id;
+type TTag = types::Tag;
 type Text = const u8[:];
 type U64Map = squid_direct_map::U64Map;
 
@@ -340,15 +343,15 @@ fn init(self_: Types&) {
     // [0..1] = [VT_i32] (boxed ptr, boolean, u32_, cell)
     // [1..2] = [VT_f32] (f32_)
     // [2..6] = [VT_i32 x 4] ([2..4] fn/provider/array, [2..5] ref/link, [2..6] view)
-    self_.layout_words.push(squid_direct_writer::VT_i32);
-    self_.layout_words.push(squid_direct_writer::VT_f32);
-    self_.layout_words.push(squid_direct_writer::VT_i32);
-    self_.layout_words.push(squid_direct_writer::VT_i32);
-    self_.layout_words.push(squid_direct_writer::VT_i32);
-    self_.layout_words.push(squid_direct_writer::VT_i32);
+    self_.layout_words.push(wasm::VT_i32);
+    self_.layout_words.push(wasm::VT_f32);
+    self_.layout_words.push(wasm::VT_i32);
+    self_.layout_words.push(wasm::VT_i32);
+    self_.layout_words.push(wasm::VT_i32);
+    self_.layout_words.push(wasm::VT_i32);
     // [6..7] = [VT_i64], [7..8] = [VT_f64]
-    self_.layout_words.push(squid_direct_writer::VT_i64);
-    self_.layout_words.push(squid_direct_writer::VT_f64);
+    self_.layout_words.push(wasm::VT_i64);
+    self_.layout_words.push(wasm::VT_f64);
     // Environment node 0 ends every list.
     self_.env_nodes.push(EnvNode { 0, 0, 0, 0 });
     initUnitTables(self_);
@@ -380,11 +383,11 @@ fn recordField(self_: const Types&, ty: Ty, index: i64) -> Field {
     let pair = self_.list(n.a + (index * 2) as u32, 2);
     return Field { pair[0], pair[1] };
 }
-fn nominalIdentity(self_: const Types&, ty: Ty) -> squid_check_types::NominalIdentity {
+fn nominalIdentity(self_: const Types&, ty: Ty) -> types::NominalIdentity {
     let n = self_.node(ty);
     assert(n.tag == Tag.nominal);
     let pair = self_.list(n.a, 2);
-    return squid_check_types::NominalIdentity { pair[0], pair[1] };
+    return types::NominalIdentity { pair[0], pair[1] };
 }
 fn nominalArguments(self_: const Types&, ty: Ty) -> const Ty[:] {
     let n = self_.node(ty);
@@ -759,8 +762,8 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     if carrier_ty != u8_ && carrier_ty != i8_ && carrier_ty != u16_ && carrier_ty != i16_ && carrier_ty != u32_ && carrier_ty != i32_ && carrier_ty != u64_ && carrier_ty != i64_ {
         return carrier_ty, Error.none;
     }
-    var segs: squid_check_storage_types::IntSeg[16] = [squid_check_storage_types::IntSeg { 0, 0 }; 16];
-    let ok, _, seg_n, signed = squid_check_storage_types::readIntDomain(m.types, ty, segs[..]);
+    var segs: storage::IntSeg[16] = [storage::IntSeg { 0, 0 }; 16];
+    let ok, _, seg_n, signed = storage::readIntDomain(m.types, ty, segs[..]);
     if !ok || seg_n == 0 { return carrier_ty, Error.none; }
     let lo = segs[0].lo;
     let hi = segs[seg_n - 1].hi;
@@ -768,7 +771,7 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     let lo_s = lo as! i64;
     let hi_s = hi as! i64;
     let nonneg = signed && lo_s >= 0;
-    let nonzero = !squid_check_storage_types::intDomainContains(m.types, ty, 0, false);
+    let nonzero = !storage::intDomainContains(m.types, ty, 0, false);
     let no_min = signed && ((carrier_ty == i8_ && lo_s > -128) || (carrier_ty == i16_ && lo_s > -32768) || (carrier_ty == i32_ && lo_s > -2147483648) || (carrier_ty == i64_ && lo != 0x8000000000000000));
     var mem_bytes: u32 = if carrier_ty == u64_ || carrier_ty == i64_ { 8 } else if carrier_ty == u8_ || carrier_ty == i8_ { 1 } else if carrier_ty == u16_ || carrier_ty == i16_ { 2 } else { 4 };
     var mem_signed = false;
@@ -795,14 +798,14 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     if carrier_ty == u8_ || carrier_ty == i8_ || carrier_ty == u16_ || carrier_ty == i16_ || carrier_ty == u32_ || carrier_ty == i32_ {
         if !signed || nonneg {
             if hi <= 255 {
-                if !squid_check_storage_types::intDomainContains(m.types, ty, 255, false) {
+                if !storage::intDomainContains(m.types, ty, 255, false) {
                     has_niche = true; sentinel = 255; nenc = 1; nsigned = false;
-                } else if !squid_check_storage_types::intDomainContains(m.types, ty, 0, false) {
+                } else if !storage::intDomainContains(m.types, ty, 0, false) {
                     has_niche = true; sentinel = 0; nenc = 1; nsigned = false;
                 } else {
                     var cand: u64 = 254;
                     while cand >= 1 {
-                        if !squid_check_storage_types::intDomainContains(m.types, ty, cand, false) {
+                        if !storage::intDomainContains(m.types, ty, cand, false) {
                             has_niche = true; sentinel = cand as! u32; nenc = 1; nsigned = false;
                             break;
                         }
@@ -865,7 +868,7 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     return intern(self_, Tag.domain, [carrier_ty, flags, sentinel, clo, chi, lo32, hi32]);
 }
 fn lowerStrDomain(self_: Types&, m: const Module&, ty: TId) -> Ty, Error {
-    let rec_id = squid_check_storage_types::strDomainRecord(m.types, ty);
+    let rec_id = storage::strDomainRecord(m.types, ty);
     if rec_id == 0 { return u32_, Error.none; }
     let count = m.types.node(rec_id).b;
     let is_const = count == 1;
@@ -1023,14 +1026,14 @@ fn lowerFilled(self_: Types&, m: const Module&, ty: TId, env: Env, fill: Ty) -> 
     self_.hole_fill = never;
     return result, error;
 }
-recursive fn lowerTupleFields(self_: Types&, m: const Module&, ty: TId, n: squid_check_types::Node, env: Env, open: bool&, depth: i64) -> Ty, Error {
+recursive fn lowerTupleFields(self_: Types&, m: const Module&, ty: TId, n: types::Node, env: Env, open: bool&, depth: i64) -> Ty, Error {
     let arguments = m.types.nominalArguments(n);
     if arguments.len != 3 { return 0, fail(self_, m, ty, "tuple fields projection arity"); }
     let source, error = lowerInner(self_, m, arguments[0], env, open, depth);
     if error != Error.none || source == unit { return source, error; }
     if self_.node(source).tag != Tag.tuple { return 0, fail(self_, m, ty, "tuple fields projection expects a tuple"); }
     let mapper = m.types.node(arguments[1]);
-    if mapper.tag != squid_check_types::Tag.function { return 0, fail(self_, m, ty, "tuple fields projection mapper"); }
+    if mapper.tag != types::Tag.function { return 0, fail(self_, m, ty, "tuple fields projection mapper"); }
     let mark = self_.scratch_len;
     for field in self_.tupleItems(source) {
         var field_env = env;
@@ -1047,7 +1050,7 @@ recursive fn lowerTupleFields(self_: Types&, m: const Module&, ty: TId, n: squid
     return result, error;
 }
 recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open: bool&, depth: i64) -> Ty, Error {
-    if ty >= squid_check_types::unit && ty <= squid_check_types::never { return lowerBuiltin(ty), Error.none; }
+    if ty >= types::unit && ty <= types::never { return lowerBuiltin(ty), Error.none; }
     if depth > 256 { return 0, fail(self_, m, ty, "type nesting exceeds 256"); }
     let closed_idx = (self_.closed_base[m.unit - 1] as i64) + (ty as i64);
     let hit = self_.closed_vals[closed_idx];
@@ -1078,7 +1081,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             result = made;
         },
         product => {
-            let children = m.types.list(squid_check_types::List { n.a, n.b });
+            let children = m.types.list(types::List { n.a, n.b });
             let mark = self_.scratch_len;
             for child in children {
                 let item, error = lowerInner(self_, m, child, env, child_open, depth + 1);
@@ -1107,50 +1110,50 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
         },
         nominal => {
             let arguments = m.types.nominalArguments(n);
-            if squid_check_storage_types::isLengthLiteral(n.a, n.b) ||
-               squid_check_storage_types::isLenOp(n.a, n.b) ||
-               squid_check_storage_types::isDomainWord(n.a, n.b) ||
-               (n.a == 0xffffffff && n.b == squid_check_storage_types::domain_seg) {
+            if storage::isLengthLiteral(n.a, n.b) ||
+               storage::isLenOp(n.a, n.b) ||
+               storage::isDomainWord(n.a, n.b) ||
+               (n.a == 0xffffffff && n.b == storage::domain_seg) {
                 result = unit;
-            } else if n.a == 0xffffffff && n.b == squid_check_storage_types::int_domain {
+            } else if n.a == 0xffffffff && n.b == storage::int_domain {
                 if arguments.len < 2 { return 0, fail(self_, m, ty, "int domain arity"); }
                 let cty, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                 if error != Error.none { return 0, error; }
                 let dom_ty, derr = lowerIntDomain(self_, m, ty, cty);
                 if derr != Error.none { return 0, derr; }
                 result = dom_ty;
-            } else if n.a == 0xffffffff && n.b == squid_check_storage_types::str_domain {
+            } else if n.a == 0xffffffff && n.b == storage::str_domain {
                 let dom_ty, derr = lowerStrDomain(self_, m, ty);
                 if derr != Error.none { return 0, derr; }
                 result = dom_ty;
             } else {
-            let kind = squid_check_storage_types::identity(n.a, n.b);
+            let kind = storage::identity(n.a, n.b);
             if kind.present {
-                if kind.value == squid_check_storage_types::shared {
+                if kind.value == storage::shared {
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let inner, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     result = inner;
-                } else if kind.value == squid_check_storage_types::zipped {
+                } else if kind.value == storage::zipped {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "zipped type arity"); }
                     let sources, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     let items, ierr = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if ierr != Error.none { return 0, ierr; }
-                    let made, err = intern(self_, Tag.nominal, [0xffffffff, squid_check_storage_types::zipped, sources, items]);
+                    let made, err = intern(self_, Tag.nominal, [0xffffffff, storage::zipped, sources, items]);
                     if err != Error.none { return 0, err; }
                     result = made;
-                } else if kind.value == squid_check_storage_types::bounded_index {
+                } else if kind.value == storage::bounded_index {
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "index type arity"); }
                     result = u32_;
-                } else if kind.value == squid_check_storage_types::sized_view {
+                } else if kind.value == storage::sized_view {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     let made, error = intern(self_, Tag.view, [element]);
                     if error != Error.none { return 0, error; }
                     result = made;
-                } else if squid_check_storage_types::isFixedOrShaped(kind.value) || squid_check_storage_types::isMinArray(kind.value) {
+                } else if storage::isFixedOrShaped(kind.value) || storage::isMinArray(kind.value) {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
@@ -1162,10 +1165,10 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     let element, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
                     var tag = Tag.link;
-                    if kind.value == squid_check_storage_types::ref { tag = Tag.ref; }
-                    else if kind.value == squid_check_storage_types::view { tag = Tag.view; }
-                    else if kind.value == squid_check_storage_types::packed { tag = Tag.packed; }
-                    else if kind.value == squid_check_storage_types::seq { tag = Tag.seq; }
+                    if kind.value == storage::ref { tag = Tag.ref; }
+                    else if kind.value == storage::view { tag = Tag.view; }
+                    else if kind.value == storage::packed { tag = Tag.packed; }
+                    else if kind.value == storage::seq { tag = Tag.seq; }
                     let made, error = intern(self_, tag, [element]);
                     if error != Error.none { return 0, error; }
                     result = made;
@@ -1213,13 +1216,13 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             result = made;
         },
         projection => {
-            if squid_check_types::isTupleFields(n.a, n.b) {
+            if types::isTupleFields(n.a, n.b) {
                 let value, error = lowerTupleFields(self_, m, ty, n, env, child_open, depth + 1);
                 if error != Error.none { return 0, error; }
                 open = open || child_open;
                 return value, Error.none;
             }
-            let contract_id = squid_check_types::NominalIdentity { n.a, n.b };
+            let contract_id = types::NominalIdentity { n.a, n.b };
             let proj_member = m.types.projectionMember(n);
             let raw_args = m.types.nominalArguments(n);
             if raw_args.len > 16 { return 0, fail(self_, m, ty, "projection"); }
@@ -1302,7 +1305,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
 // operations (the builtin State family) lower like declared ones.
 recursive fn operation(self_: Types&, m: const Module&, ty: TId, env: Env, open: bool&, depth: i64) -> Ty, Error {
     let n = m.types.node(ty);
-    if n.tag != squid_check_types::Tag.nominal { return lowerInner(self_, m, ty, env, open, depth); }
+    if n.tag != types::Tag.nominal { return lowerInner(self_, m, ty, env, open, depth); }
     let arguments = m.types.nominalArguments(n);
     let mark = self_.scratch_len;
     self_.pushScratch(n.a);
@@ -1323,7 +1326,7 @@ fn match_(self_: Types&, m: const Module&, pattern: TId, actual: Ty, env: Env&) 
     matchInner(self_, m, pattern, actual, env, open, 0);
 }
 recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: Ty, env: Env&, open: bool&, depth: i64) {
-    if pattern <= squid_check_types::never { return; }
+    if pattern <= types::never { return; }
     if depth > 256 { open = true; return; }
     let cidx = (self_.closed_base[m.unit - 1] as i64) + (pattern as i64);
     if self_.closed_vals[cidx] != 0xffffffff || self_.no_vars_vals[cidx] == 2 { return; }
@@ -1344,7 +1347,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
         },
         product => {
             if have.tag == Tag.tuple && have.b == n.b {
-                let children = m.types.list(squid_check_types::List { n.a, n.b });
+                let children = m.types.list(types::List { n.a, n.b });
                 for child, at in children { matchInner(self_, m, child, self_.words[have.a + at], env, sub_open, depth + 1); }
             } else { sub_open = true; }
         },
@@ -1362,15 +1365,15 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
         },
         nominal => {
             let arguments = m.types.nominalArguments(n);
-            let skind = squid_check_storage_types::identity(n.a, n.b);
-            if skind.present && skind.value != squid_check_storage_types::zipped {
-                if skind.value == squid_check_storage_types::shared && arguments.len == 1 {
+            let skind = storage::identity(n.a, n.b);
+            if skind.present && skind.value != storage::zipped {
+                if skind.value == storage::shared && arguments.len == 1 {
                     matchInner(self_, m, arguments[0], actual, env, sub_open, depth + 1);
-                } else if squid_check_storage_types::arity(skind.value) == 2 && arguments.len == 2 {
+                } else if storage::arity(skind.value) == 2 && arguments.len == 2 {
                     if isContainer(have.tag) {
                         // Length arg[0] might be a variable or literal; mark conservative if not length literal.
                         let len_node = m.types.node(arguments[0]);
-                        if len_node.tag != squid_check_types::Tag.nominal || !squid_check_storage_types::isLengthLiteral(len_node.a, len_node.b) { sub_open = true; }
+                        if len_node.tag != types::Tag.nominal || !storage::isLengthLiteral(len_node.a, len_node.b) { sub_open = true; }
                         matchInner(self_, m, arguments[1], have.a, env, sub_open, depth + 1);
                     } else { sub_open = true; }
                 } else if arguments.len == 1 && isContainer(have.tag) {
@@ -1408,7 +1411,7 @@ fn concrete(self_: const Types&, ty: Ty, depth: i64) -> bool {
 fn isZipped(self_: const Types&, ty: Ty) -> bool {
     if self_.node(ty).tag != Tag.nominal { return false; }
     let identity = self_.nominalIdentity(ty);
-    return identity.unit == 0xffffffff && identity.decl == squid_check_storage_types::zipped;
+    return identity.unit == 0xffffffff && identity.decl == storage::zipped;
 }
 fn variantTags(self_: const Types&, value: Variants) -> const u32[:] { return self_.variant_tags[value.tags..value.tags + value.len]; }
 fn variantPayloads(self_: const Types&, value: Variants) -> const Ty[:] { return self_.variant_payloads[value.payloads..value.payloads + value.len]; }
@@ -1443,7 +1446,7 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
         let constructor = owner.constructor(constructor_id);
         let signature = owner.types.node(constructor.scheme.root);
         var result = constructor.scheme.root;
-        if signature.tag == squid_check_types::Tag.function { result = signature.b; }
+        if signature.tag == types::Tag.function { result = signature.b; }
         var env = Env {};
         match_(self_, owner, result, ty, env);
         var payload = unit;
@@ -1597,7 +1600,7 @@ recursive fn computePackedBitfieldDepth(self_: Types&, ty: Ty, depth: i64) -> bo
         let core_p = owner.constructor(ctors[0]).payload;
         let core_pn = owner.types.node(core_p);
         var used_decl_order = false;
-        if core_p != 0 && core_pn.tag == squid_check_types::Tag.record && (core_pn.b as i64) == count {
+        if core_p != 0 && core_pn.tag == types::Tag.record && (core_pn.b as i64) == count {
             used_decl_order = true;
             for di in 0..count {
                 let sym = owner.types.recordField(core_pn, di as u32).name;
@@ -1696,7 +1699,7 @@ fn packedBitfieldCarrier(self_: Types&, ty: Ty) -> bool, u32, Error {
     if err != Error.none || !ok { return false, 0, err; }
     return true, self_.packed_carrier_bytes[ty] as u32, Error.none;
 }
-fn nominalOrdinal(self_: Types&, owner: const Module&, identity: squid_check_types::NominalIdentity) -> u32, Error {
+fn nominalOrdinal(self_: Types&, owner: const Module&, identity: types::NominalIdentity) -> u32, Error {
     let key = key64(identity.unit, identity.decl);
     let hit, cached = self_.nominal_positions.get(key);
     if cached { return hit, Error.none; }
@@ -1754,7 +1757,7 @@ fn blockFlat(self_: Types&, ty: Ty) -> const ValType[:], Error {
 }
 fn wordBytes(words: const ValType[:]) -> u32 {
     var bytes: u32 = 0;
-    for kind in words { bytes += squid_direct_writer::wordBytes(kind); }
+    for kind in words { bytes += wasm::wordBytes(kind); }
     return bytes;
 }
 fn alignUp(v: u32, a: u32) -> u32 {
@@ -2409,17 +2412,17 @@ recursive fn flatSlot(self_: Types&, ty: Ty) -> Slot, Error {
 }
 // Pushes the flat words of `ty` on scratch_layout.
 recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
-    let i32w = squid_direct_writer::VT_i32;
+    let i32w = wasm::VT_i32;
     let n = self_.node(ty);
     match n.tag {
         unit, never => {},
         boolean, u32_, u8_, i32_, i8_, u16_, i16_ => { self_.pushScratchLayout(i32w); },
-        u64_, i64_ => { self_.pushScratchLayout(squid_direct_writer::VT_i64); },
-        f64_ => { self_.pushScratchLayout(squid_direct_writer::VT_f64); },
-        f32_ => { self_.pushScratchLayout(squid_direct_writer::VT_f32); },
+        u64_, i64_ => { self_.pushScratchLayout(wasm::VT_i64); },
+        f64_ => { self_.pushScratchLayout(wasm::VT_f64); },
+        f32_ => { self_.pushScratchLayout(wasm::VT_f32); },
         domain => {
             let c = carrier(self_, ty);
-            if c == u64_ || c == i64_ { self_.pushScratchLayout(squid_direct_writer::VT_i64); }
+            if c == u64_ || c == i64_ { self_.pushScratchLayout(wasm::VT_i64); }
             else { self_.pushScratchLayout(i32w); }
         },
         tuple => {
@@ -2448,7 +2451,7 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
             let is_pk, pkerr = computePackedBitfield(self_, ty);
             if pkerr != Error.none { return pkerr; }
             if is_pk {
-                if self_.packed_carrier_bytes[ty] == 8 { self_.pushScratchLayout(squid_direct_writer::VT_i64); }
+                if self_.packed_carrier_bytes[ty] == 8 { self_.pushScratchLayout(wasm::VT_i64); }
                 else { self_.pushScratchLayout(i32w); }
                 return Error.none;
             }
@@ -2506,10 +2509,10 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
                         if position < len {
                             any_present = true;
                             let kind = self_.layout_words[start + position];
-                            if kind != squid_direct_writer::VT_f32 { all_f32 = false; }
-                            if kind != squid_direct_writer::VT_f64 { all_f64 = false; }
-                            if kind == squid_direct_writer::VT_i64 || kind == squid_direct_writer::VT_f64 { any_wide = true; }
-                            if kind == squid_direct_writer::VT_v128 { any_v128 = true; }
+                            if kind != wasm::VT_f32 { all_f32 = false; }
+                            if kind != wasm::VT_f64 { all_f64 = false; }
+                            if kind == wasm::VT_i64 || kind == wasm::VT_f64 { any_wide = true; }
+                            if kind == wasm::VT_v128 { any_v128 = true; }
                         }
                     }
                     if any_v128 {
@@ -2517,9 +2520,9 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
                         self_.failure_reason = "SIMD payload in a sum type";
                         return Error.unsupported;
                     }
-                    if any_present && all_f64 { self_.pushScratchLayout(squid_direct_writer::VT_f64); }
-                    else if any_wide { self_.pushScratchLayout(squid_direct_writer::VT_i64); }
-                    else if any_present && all_f32 { self_.pushScratchLayout(squid_direct_writer::VT_f32); }
+                    if any_present && all_f64 { self_.pushScratchLayout(wasm::VT_f64); }
+                    else if any_wide { self_.pushScratchLayout(wasm::VT_i64); }
+                    else if any_present && all_f32 { self_.pushScratchLayout(wasm::VT_f32); }
                     else { self_.pushScratchLayout(i32w); }
                 }
                 self_.scratch_len = mark;

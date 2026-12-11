@@ -32,8 +32,8 @@ fn validateWithBudget(self_: const Batch&, module: const Module&, source_length:
 }
 struct OwnerBounds { binding_count: i64 }
 fn ownerBounds(module: const Module&) -> OwnerBounds { return OwnerBounds { module.bindings.len , ..}; }
-fn require(condition: bool) -> Error { if !condition { return squid_error::Error.invalid_artifact; } return squid_error::Error.none; }
+fn require(condition: bool) -> Error { if !condition { return Error.invalid_artifact; } return Error.none; }
 fn range(total: i64, start: u32, len: u32) -> Error { return require(start <= total && len <= total - start); }
 fn index(total: i64, value: u32) -> Error { return require(value < total); }
 fn requiredIndex(total: i64, value: u32) -> Error { return require(value != 0 && value < total); }
-fn sum(a: i64, b: i64) -> i64, Error { if a < 0 || b < 0 || b > 0x7fffffffffffffff - a { return 0, squid_error::Error.invalid_artifact; } return a + b, squid_error::Error.none; }
+fn sum(a: i64, b: i64) -> i64, Error { if a < 0 || b < 0 || b > 0x7fffffffffffffff - a { return 0, Error.invalid_artifact; } return a + b, Error.none; }

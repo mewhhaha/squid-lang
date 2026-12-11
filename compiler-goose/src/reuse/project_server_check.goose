@@ -1,6 +1,10 @@
 // Incremental diagnostic check for editor LSP sessions, reusing the session's
 // cached non-entry dependencies (`opened.editor_cache`). Never commits a revision.
 namespace squid_reuse_project_server;
+namespace core = squid_check_core;
+namespace err = squid_error;
+namespace project = squid_reuse_project;
+namespace project_check = squid_reuse_project_check;
 import .project_server;
 import config_state;
 import direct.proven;
@@ -152,33 +156,33 @@ fn appendJsonObject(buf: CheckDiagBuffer&, obj: const u8[:]) {
 
 fn pushBasic(buf: CheckDiagBuffer&, filename: const u8[:], stage: const u8[:], code: const u8[:], start: u32, end: u32, message: const u8[:]) -> Error {
     if buf.count >= max_check_diagnostics {
-        return squid_error::Error.none;
+        return Error.none;
     }
     var tmp: u8[>..] = [];
     let err = squid_json::toBytes(CheckBasicDiagnostic{filename: filename, stage: stage, code: code, start: start, end: end, message: message, ..}, tmp);
-    if err != squid_error::Error.none {
+    if err != Error.none {
         return err;
     }
     appendJsonObject(buf, tmp[..]);
-    return squid_error::Error.none;
+    return Error.none;
 }
 
 fn pushPublished<T>(buf: CheckDiagBuffer&, filename: const u8[:], stage: const u8[:], source: const u8[:], publication: squid_parse_syntax_diagnostics::Publication, details: T) -> Error {
     if buf.count >= max_check_diagnostics {
-        return squid_error::Error.none;
+        return Error.none;
     }
     var issue, err = squid_reuse_dependency_consumer::publishedDiagnostic(0, stage, source, publication, details);
-    if err != squid_error::Error.none {
+    if err != Error.none {
         return err;
     }
     var tmp: u8[>..] = [];
     let werr = issue.write(tmp, filename);
     issue.deinit();
-    if werr != squid_error::Error.none {
+    if werr != Error.none {
         return werr;
     }
     appendJsonObject(buf, tmp[..]);
-    return squid_error::Error.none;
+    return Error.none;
 }
 
 fn pushPublishedOne<T>(buf: CheckDiagBuffer&, filename: const u8[:], stage: const u8[:], source: const u8[:], publication: squid_parse_syntax_diagnostics::Publication, detail: T) -> Error {
@@ -186,38 +190,38 @@ fn pushPublishedOne<T>(buf: CheckDiagBuffer&, filename: const u8[:], stage: cons
     return pushPublished(buf, filename, stage, source, publication, details[..]);
 }
 
-fn checkPurityModuleName(source: const squid_reuse_project::Project&, witness: squid_check_check::PurityWitness, output: u8[>..<]&) -> Error {
+fn checkPurityModuleName(source: const project::Project&, witness: squid_check_check::PurityWitness, output: u8[>..<]&) -> Error {
     if witness.operation_name.present {
-        return squid_error::Error.none;
+        return Error.none;
     }
     if witness.foreign {
         output.append("squid:compiler");
-        return squid_error::Error.none;
+        return Error.none;
     }
     if witness.identity.unit == source.prelude_unit {
         output.append("std/prelude");
-        return squid_error::Error.none;
+        return Error.none;
     }
-    if source.input_mode == squid_reuse_project::InputMode.source && witness.identity.unit == source.entry {
+    if source.input_mode == project::InputMode.source && witness.identity.unit == source.entry {
         output.append("main");
-        return squid_error::Error.none;
+        return Error.none;
     }
     if witness.identity.unit == 0 || witness.identity.unit > source.units.len {
-        return squid_error::Error.operation_purity_origin_required;
+        return Error.operation_purity_origin_required;
     }
     let directory = squid_support_path::dirnameEnd(source.filename(source.entry));
     if !directory.present {
-        return squid_error::Error.operation_purity_origin_required;
+        return Error.operation_purity_origin_required;
     }
     var err = squid_support_path::relative(source.filename(source.entry)[..directory.value], source.filename(witness.identity.unit), output);
-    if err == squid_error::Error.invalid_path {
+    if err == Error.invalid_path {
         output.clear();
         err = squid_support_path::normalize(source.filename(witness.identity.unit), output);
     }
     return err;
 }
 
-fn appendProjectCheckDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded: squid_reuse_project::Project&, checked: const squid_reuse_project_check::CheckedProject&) -> Error {
+fn appendProjectCheckDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded: project::Project&, checked: const project_check::CheckedProject&) -> Error {
     for item in checked.diagnostics {
         let path = if item.unit != 0 { loaded.filename(item.unit) } else { entry_path };
         let contexts = item.contexts[..item.context_len];
@@ -228,7 +232,7 @@ fn appendProjectCheckDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:],
             message: item.message(),
             ..
         };
-        var err = squid_error::Error.none;
+        var err = Error.none;
         if item.semantic.present && item.semantic.value == squid_check_check::Code.module_loader_required {
             let unit .= loaded.unit(item.unit);
             let detail = squid_check_check::sourceImportDiagnostic(unit.tree);
@@ -250,10 +254,10 @@ fn appendProjectCheckDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:],
         } else if item.purity.present {
             var module_name: u8[>..<] = [];
             err = checkPurityModuleName(loaded, item.purity.value, module_name);
-            if err == squid_error::Error.none {
+            if err == Error.none {
                 var formatted: u8[>..] = [];
                 err = squid_reuse_purity_diagnostics::format(loaded.symbols, module_name[..], item.purity.value, formatted);
-                if err == squid_error::Error.none {
+                if err == Error.none {
                     var actual = publication;
                     actual.message = formatted[..];
                     err = pushPublishedOne(buf, path, "check-project", loaded.unit(item.unit).source, actual, item.purity.value);
@@ -279,16 +283,16 @@ fn appendProjectCheckDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:],
                 err = pushBasic(buf, path, "check-project", code, item.span.start, item.span.end, full[..]);
             }
         }
-        if err != squid_error::Error.none {
+        if err != Error.none {
             return err;
         }
     }
-    return squid_error::Error.none;
+    return Error.none;
 }
 
-fn appendLowerDiagnostics(buf: CheckDiagBuffer&, filename: const u8[:], module: const squid_check_core::Module&) -> Error {
+fn appendLowerDiagnostics(buf: CheckDiagBuffer&, filename: const u8[:], module: const core::Module&) -> Error {
     if module.diagnostics.len == 0 {
-        return squid_error::Error.none;
+        return Error.none;
     }
     var origins: squid_check_uniqueness::OriginInfo[>..<] = [];
     squid_check_uniqueness::explain(module, origins);
@@ -304,7 +308,7 @@ fn appendLowerDiagnostics(buf: CheckDiagBuffer&, filename: const u8[:], module: 
             }
         }
         let code = squid_reuse_partial_dependency::coreCodeName(item.code);
-        var err = squid_error::Error.none;
+        var err = Error.none;
         if matched {
             var tmp: u8[>..] = [];
             err = squid_json::toBytes(CheckLowerDiagnostic{
@@ -322,23 +326,23 @@ fn appendLowerDiagnostics(buf: CheckDiagBuffer&, filename: const u8[:], module: 
                 holder_end: origin.holder_end,
                 ..
             }, tmp);
-            if err == squid_error::Error.none {
+            if err == Error.none {
                 appendJsonObject(buf, tmp[..]);
             }
         } else {
             err = pushBasic(buf, filename, "lower", code, item.span.start, item.span.end, item.message());
         }
-        if err != squid_error::Error.none {
+        if err != Error.none {
             return err;
         }
     }
-    return squid_error::Error.none;
+    return Error.none;
 }
 
-fn appendLoadDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded: const squid_reuse_project::Project&) -> Error {
+fn appendLoadDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded: const project::Project&) -> Error {
     for item in loaded.diagnostics.items {
         let path = if item.unit != 0 { loaded.filename(item.unit) } else { entry_path };
-        var err = squid_error::Error.none;
+        var err = Error.none;
         if item.publication.present {
             let unit .= loaded.unit(item.unit);
             if item.parse_code.present {
@@ -349,14 +353,14 @@ fn appendLoadDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded:
         } else {
             err = pushBasic(buf, path, "parse-project", item.codeName(), item.span.start, item.span.end, item.message());
         }
-        if err != squid_error::Error.none {
+        if err != Error.none {
             return err;
         }
     }
-    return squid_error::Error.none;
+    return Error.none;
 }
 
-fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], unit: const squid_check_core::Module&, failure: squid_index_proofs::Failure) -> Error {
+fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], unit: const core::Module&, failure: squid_index_proofs::Failure) -> Error {
     let source = unit.span(failure.node);
     let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
     let message = if failure.impossible {
@@ -381,7 +385,7 @@ fn checkFromCache(
     let saved_symbols = cache.source.symbols;
     let saved_tree = cache.source.units.items[entry_id - 1].tree;
     let saved_src = cache.source.units.items[entry_id - 1].source;
-    var saved_imports: squid_reuse_project::Import[>..<] = [];
+    var saved_imports: project::Import[>..<] = [];
     for edge in cache.source.imports.items[range.start..range.start + range.len] {
         saved_imports.push(edge);
     }
@@ -394,26 +398,26 @@ fn checkFromCache(
     }
 
     var handled = false;
-    var failure = squid_error::Error.none;
-    var entry_core_owned = default<squid_reuse_dependency_payload::Owned<squid_check_core::Module>>();
+    var failure = Error.none;
+    var entry_core_owned = default<squid_reuse_dependency_payload::Owned<core::Module>>();
     var has_entry_core = false;
 
-    var engine, eerr = squid_reuse_project_check::initEngine(cache.source, squid_reuse_project_check::Editor.none);
-    if eerr != squid_error::Error.none {
+    var engine, eerr = project_check::initEngine(cache.source, project_check::Editor.none);
+    if eerr != Error.none {
         failure = eerr;
     } else {
         let checked_ok, cerr = cache.checkEntryOnly(engine);
-        if cerr != squid_error::Error.none {
+        if cerr != Error.none {
             engine.deinit();
             failure = cerr;
         } else if !checked_ok {
             engine.deinit();
         } else {
-            var checked = squid_reuse_project_check::finishProject(engine);
+            var checked = project_check::finishProject(engine);
             engine.deinit();
             if checked.diagnostics.len != 0 {
                 failure = appendProjectCheckDiagnostics(buf, entry_path, cache.source, checked);
-                if failure == squid_error::Error.none {
+                if failure == Error.none {
                     handled = true;
                 }
             } else if entry_id <= checked.modules.len && checked.modules[entry_id - 1].present {
@@ -421,10 +425,10 @@ fn checkFromCache(
                     cache.source.unit(entry_id).tree,
                     cache.source.symbols,
                     checked.module(entry_id).checked,
-                    squid_reuse_project_check::moduleOrigins(cache.source),
+                    project_check::moduleOrigins(cache.source),
                     true
                 );
-                if lerr != squid_error::Error.none {
+                if lerr != Error.none {
                     failure = lerr;
                 } else {
                     entry_core_owned = lowered;
@@ -432,7 +436,7 @@ fn checkFromCache(
                     has_entry_core = true;
                     if entry_core_owned.value.diagnostics.len != 0 {
                         failure = appendLowerDiagnostics(buf, entry_path, entry_core_owned.value);
-                        if failure == squid_error::Error.none {
+                        if failure == Error.none {
                             handled = true;
                         }
                     } else {
@@ -454,28 +458,28 @@ fn checkFromCache(
         cache.source.imports.items[range.start + i] = saved_imports[i];
     }
 
-    if handled && failure == squid_error::Error.none && has_entry_core && buf.count == 0 && !squid_config_state::runtime_index_checks {
+    if handled && failure == Error.none && has_entry_core && buf.count == 0 && !squid_config_state::runtime_index_checks {
         let cores_ok, cerr = cache.ensureDepCores();
-        if cerr != squid_error::Error.none {
+        if cerr != Error.none {
             failure = cerr;
             handled = false;
         } else if !cores_ok {
             // A dependency had a lowering error; fall back to full check to surface it.
             handled = false;
         } else {
-            var units: squid_check_core::Module[>..] = [];
+            var units: core::Module[>..] = [];
             for c in cache.dep_cores {
                 units.push(c);
             }
             units[entry_id - 1] = squid_reuse_dependency_owned_headers::canonical(entry_core_owned.owner, entry_core_owned.value);
             squid_direct_proven::reset();
             let proof_fail, perr = squid_index_proofs::check(units[..], units[entry_id - 1]);
-            if perr != squid_error::Error.none {
+            if perr != Error.none {
                 failure = perr;
                 handled = false;
             } else if proof_fail.node != 0 {
                 failure = appendIndexFailure(buf, entry_path, units[entry_id - 1], proof_fail);
-                if failure != squid_error::Error.none {
+                if failure != Error.none {
                     handled = false;
                 }
             }
@@ -495,40 +499,40 @@ fn appendEntrySyntaxError(buf: CheckDiagBuffer&, entry_path: const u8[:], entry_
     var lexical: squid_parse_lexer::Diagnostic[>..<] = [];
     var lexed = squid_parse_lexer::init(tokens, comments, lexical);
     let lerr = squid_parse_lexer::lex(entry_source, lexed);
-    if lerr != squid_error::Error.none {
+    if lerr != Error.none {
         return false, lerr;
     }
     if lexical.len != 0 {
         let first = lexical[0];
         let pub_ = squid_parse_syntax_diagnostics::lexical(tokens[..], first);
         let err = pushPublished(buf, entry_path, "parse-project", entry_source, pub_, lexical[..]);
-        return err == squid_error::Error.none, err;
+        return err == Error.none, err;
     }
     var pool, perr = squid_parse_symbols::initPooled();
-    if perr != squid_error::Error.none {
+    if perr != Error.none {
         return false, perr;
     }
     var tree, terr = squid_parse_ast::initPooled();
-    if terr != squid_error::Error.none {
+    if terr != Error.none {
         pool.deinit();
         return false, terr;
     }
     let parse_err = squid_parse_parser::parse(entry_source, tokens[..], pool, tree);
-    if parse_err != squid_error::Error.none {
+    if parse_err != Error.none {
         tree.deinit();
         pool.deinit();
         return false, parse_err;
     }
     var emitted = false;
-    var err = squid_error::Error.none;
+    var err = Error.none;
     if tree.diagnostics.len != 0 {
         let first = tree.diagnostics.items[0];
         let pub_, perr2 = squid_parse_syntax_diagnostics::parse(tokens[..], first);
-        if perr2 != squid_error::Error.none {
+        if perr2 != Error.none {
             err = perr2;
         } else {
             err = pushPublished(buf, entry_path, "parse-project", entry_source, pub_, tree.diagnostics.items);
-            emitted = err == squid_error::Error.none;
+            emitted = err == Error.none;
         }
     }
     tree.deinit();
@@ -536,10 +540,10 @@ fn appendEntrySyntaxError(buf: CheckDiagBuffer&, entry_path: const u8[:], entry_
     return emitted, err;
 }
 
-fn checkUncached(opened: OpenProject&, loaded: squid_reuse_project::Project&, buf: CheckDiagBuffer&) -> Error {
-    var executor = squid_reuse_project_check::Workers{..};
-    var checked, cerr = squid_reuse_project_check::checkProject(executor, loaded);
-    if cerr != squid_error::Error.none {
+fn checkUncached(opened: OpenProject&, loaded: project::Project&, buf: CheckDiagBuffer&) -> Error {
+    var executor = project_check::Workers{..};
+    var checked, cerr = project_check::checkProject(executor, loaded);
+    if cerr != Error.none {
         return cerr;
     }
     if checked.diagnostics.len != 0 {
@@ -548,9 +552,9 @@ fn checkUncached(opened: OpenProject&, loaded: squid_reuse_project::Project&, bu
         return err;
     }
     let count = loaded.units.len;
-    var units: squid_check_core::Module[>..] = [];
+    var units: core::Module[>..] = [];
     var owners: Owner[>..<] = [];
-    var err = squid_error::Error.none;
+    var err = Error.none;
     var lowered_ok = true;
     for index in 0..count {
         let id = (index + 1) as u32;
@@ -559,10 +563,10 @@ fn checkUncached(opened: OpenProject&, loaded: squid_reuse_project::Project&, bu
             unit.tree,
             loaded.symbols,
             checked.module(id).checked,
-            squid_reuse_project_check::moduleOrigins(loaded),
+            project_check::moduleOrigins(loaded),
             true
         );
-        if lerr != squid_error::Error.none {
+        if lerr != Error.none {
             err = lerr;
             lowered_ok = false;
             break;
@@ -578,7 +582,7 @@ fn checkUncached(opened: OpenProject&, loaded: squid_reuse_project::Project&, bu
         }
     }
     checked.deinit();
-    if err == squid_error::Error.none && lowered_ok && !squid_config_state::runtime_index_checks {
+    if err == Error.none && lowered_ok && !squid_config_state::runtime_index_checks {
         squid_direct_proven::reset();
         for index in 0..count {
             let id = (index + 1) as u32;
@@ -587,7 +591,7 @@ fn checkUncached(opened: OpenProject&, loaded: squid_reuse_project::Project&, bu
                 continue;
             }
             let proof_fail, perr = squid_index_proofs::check(units[..], units[index]);
-            if perr != squid_error::Error.none {
+            if perr != Error.none {
                 err = perr;
                 break;
             }
@@ -607,12 +611,12 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
     var assets: squid_backend_native_assets::Candidate? = null;
     if opened.assets.present {
         let candidate, err = opened.assets.value.prepare(opened.entry, sources, []);
-        if err != squid_error::Error.none {
+        if err != Error.none {
             if assets { assets.deinit(); }
-            if err == squid_error::Error.out_of_memory { return err; }
+            if err == Error.out_of_memory { return err; }
             var buf = CheckDiagBuffer{};
             initBuffer(buf);
-            let _ = pushBasic(buf, opened.entry, "check-project", squid_error::error_name(err), 0, 0, "Unable to prepare native asset inputs");
+            let _ = pushBasic(buf, opened.entry, "check-project", err::error_name(err), 0, 0, "Unable to prepare native asset inputs");
             finishBuffer(buf);
             return reply(writer, CheckReply{id: request.id, revision: opened.revisions, success: false, diagnostics: squid_reuse_dependency_consumer::Details{buf.bytes[..]}, ..}, []);
         }
@@ -631,12 +635,12 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
     var merged: Source[>..] = [];
     let complete_sources = composeSources(sources, assets, merged);
     var snapshot, serr = squid_reuse_revision_inputs::initWithSources(opened.options_owner.options(), complete_sources);
-    if serr != squid_error::Error.none {
+    if serr != Error.none {
         if assets { assets.deinit(); }
-        if serr == squid_error::Error.out_of_memory { return serr; }
+        if serr == Error.out_of_memory { return serr; }
         var buf = CheckDiagBuffer{};
         initBuffer(buf);
-        let _ = pushBasic(buf, opened.entry, "check-project", squid_error::error_name(serr), 0, 0, "Compiler operation failed");
+        let _ = pushBasic(buf, opened.entry, "check-project", err::error_name(serr), 0, 0, "Compiler operation failed");
         finishBuffer(buf);
         return reply(writer, CheckReply{id: request.id, revision: opened.revisions, success: false, diagnostics: squid_reuse_dependency_consumer::Details{buf.bytes[..]}, ..}, []);
     }
@@ -644,25 +648,25 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
     var buf = CheckDiagBuffer{};
     initBuffer(buf);
     var done = false;
-    var err = squid_error::Error.none;
+    var err = Error.none;
 
     // 1. Fast cache-hit path: verify deps unchanged, parse ONLY entry, check ONLY entry.
     if opened.editor_cache.active() {
         let entry_canon, ec_err = snapshot.canonical(opened.entry);
-        if ec_err == squid_error::Error.out_of_memory {
+        if ec_err == Error.out_of_memory {
             err = ec_err;
-        } else if ec_err == squid_error::Error.none && entry_canon == opened.editor_cache.source.filename(opened.editor_cache.source.entry) {
+        } else if ec_err == Error.none && entry_canon == opened.editor_cache.source.filename(opened.editor_cache.source.entry) {
             let unchanged, uerr = opened.editor_cache.dependenciesUnchanged(snapshot);
-            if uerr != squid_error::Error.none {
+            if uerr != Error.none {
                 err = uerr;
             } else if unchanged {
                 let entry_bytes, rerr = snapshot.read(entry_canon);
-                if rerr == squid_error::Error.out_of_memory {
+                if rerr == Error.out_of_memory {
                     err = rerr;
-                } else if rerr == squid_error::Error.none {
+                } else if rerr == Error.none {
                     var prepared = squid_reuse_editor_cache::PreparedEntry{};
                     let ready, perr = opened.editor_cache.prepareEntry(snapshot, entry_canon, entry_bytes, prepared);
-                    if perr != squid_error::Error.none {
+                    if perr != Error.none {
                         prepared.deinit();
                         err = perr;
                     } else if ready {
@@ -684,34 +688,34 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
     }
 
     // 2. Cold miss / import graph change / dependency edit: load once, populate cache, check entry.
-    if !done && err == squid_error::Error.none {
+    if !done && err == Error.none {
         var provider = snapshot.provider();
-        var previous: const squid_reuse_project::Project? = null;
+        var previous: const project::Project? = null;
         if opened.editor_cache.active() {
             previous .= opened.editor_cache.source;
         }
-        let loaded_res, lerr = squid_reuse_project::loadWithInputsAndPrevious(opened.entry, snapshot.options(), provider, previous);
-        if lerr != squid_error::Error.none {
+        let loaded_res, lerr = project::loadWithInputsAndPrevious(opened.entry, snapshot.options(), provider, previous);
+        if lerr != Error.none {
             err = lerr;
         } else {
             var loaded = loaded_res;
             if loaded.diagnostics.len != 0 {
                 err = appendLoadDiagnostics(buf, opened.entry, loaded);
                 loaded.deinit();
-                done = err == squid_error::Error.none;
+                done = err == Error.none;
             } else {
                 let entry_path = opened.entry;
                 let populated, pop_err = opened.editor_cache.populate(loaded);
-                if pop_err != squid_error::Error.none {
+                if pop_err != Error.none {
                     loaded.deinit();
                     err = pop_err;
                 } else if populated {
                     let cached_entry = opened.editor_cache.source.filename(opened.editor_cache.source.entry);
                     let entry_bytes, rerr = snapshot.read(cached_entry);
-                    if rerr == squid_error::Error.none {
+                    if rerr == Error.none {
                         var prepared = squid_reuse_editor_cache::PreparedEntry{};
                         let ready, perr = opened.editor_cache.prepareEntry(snapshot, cached_entry, entry_bytes, prepared);
-                        if perr != squid_error::Error.none {
+                        if perr != Error.none {
                             prepared.deinit();
                             err = perr;
                         } else if ready {
@@ -722,25 +726,25 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
                         } else {
                             prepared.deinit();
                         }
-                    } else if rerr == squid_error::Error.out_of_memory {
+                    } else if rerr == Error.out_of_memory {
                         err = rerr;
                     }
-                    if !done && err == squid_error::Error.none {
+                    if !done && err == Error.none {
                         var provider2 = snapshot.provider();
-                        let reloaded, rerr2 = squid_reuse_project::loadWithInputsAndPrevious(entry_path, snapshot.options(), provider2, opened.editor_cache.source);
-                        if rerr2 != squid_error::Error.none {
+                        let reloaded, rerr2 = project::loadWithInputsAndPrevious(entry_path, snapshot.options(), provider2, opened.editor_cache.source);
+                        if rerr2 != Error.none {
                             err = rerr2;
                         } else {
                             var loaded2 = reloaded;
                             err = checkUncached(opened, loaded2, buf);
                             loaded2.deinit();
-                            done = err == squid_error::Error.none;
+                            done = err == Error.none;
                         }
                     }
                 } else {
                     err = checkUncached(opened, loaded, buf);
                     loaded.deinit();
-                    done = err == squid_error::Error.none;
+                    done = err == Error.none;
                 }
             }
         }
@@ -751,12 +755,12 @@ fn checkProjectRequest(writer: squid_io::Writer, opened: OpenProject&, request: 
         assets.deinit();
     }
 
-    if err != squid_error::Error.none {
-        if err == squid_error::Error.out_of_memory {
+    if err != Error.none {
+        if err == Error.out_of_memory {
             return err;
         }
         initBuffer(buf);
-        let _ = pushBasic(buf, opened.entry, "check-project", squid_error::error_name(err), 0, 0, "Compiler operation failed");
+        let _ = pushBasic(buf, opened.entry, "check-project", err::error_name(err), 0, 0, "Compiler operation failed");
     }
     finishBuffer(buf);
     return reply(writer, CheckReply{

@@ -1,19 +1,21 @@
 // One live checker context supplies typed producer services during inference.
 namespace squid_reuse_project_check;
+namespace check = squid_check_check;
+namespace opt = squid_support;
 import .project_check;
 import inference_limits;
 import phase_profile;
-struct SourceModule {validation:squid_check_check::SourceValidation,exports:Export[:],valid:bool}
-struct CompiledCatalog {exports:Export[:]=default<Export[:]>(),declarations:squid_check_check::SourceDeclaration[:]=default<squid_check_check::SourceDeclaration[:]>()}
-enum CatalogOwner {inactive,typed{value:const Checked&},source{value:const squid_check_check::SourceValidation&},frozen{value:const squid_reuse_principal_interface::Interface&}}
-struct CatalogModule {owner:CatalogOwner=CatalogOwner.inactive,exports:const Export[:]=default<const Export[:]>(),valid:bool=false,summaries:const squid_check_check::SchemeSummary[:]=default<const squid_check_check::SchemeSummary[:]>()}
-fn catalog(self_:CatalogModule)->squid_check_check::DeclarationCatalog {match self_.owner {
- typed payload=>{return squid_check_check::declarationCatalog(payload.value);},source payload=>{return squid_check_check::declarationCatalog(payload.value);},
- frozen payload=>{return squid_check_check::ImportedCatalog{frozen:squid_support::Option<squid_check_check::FrozenProducer>{true,squid_check_check::frozenProducer(payload.value,self_.summaries)},kind:squid_check_check::ImportedCatalog_kind.catalog,index:0,origin:0, ..}.catalog();},inactive=>{abort("inactive project declaration catalog");},
+struct SourceModule {validation:check::SourceValidation,exports:Export[:],valid:bool}
+struct CompiledCatalog {exports:Export[:]=default<Export[:]>(),declarations:check::SourceDeclaration[:]=default<check::SourceDeclaration[:]>()}
+enum CatalogOwner {inactive,typed{value:const Checked&},source{value:const check::SourceValidation&},frozen{value:const squid_reuse_principal_interface::Interface&}}
+struct CatalogModule {owner:CatalogOwner=CatalogOwner.inactive,exports:const Export[:]=default<const Export[:]>(),valid:bool=false,summaries:const check::SchemeSummary[:]=default<const check::SchemeSummary[:]>()}
+fn catalog(self_:CatalogModule)->check::DeclarationCatalog {match self_.owner {
+ typed payload=>{return check::declarationCatalog(payload.value);},source payload=>{return check::declarationCatalog(payload.value);},
+ frozen payload=>{return check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(payload.value,self_.summaries)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:0, ..}.catalog();},inactive=>{abort("inactive project declaration catalog");},
 }}
-fn declaration(self_:CatalogModule,binding:u32)->squid_check_check::SourceDeclaration {match self_.owner {
- typed payload=>{return squid_check_check::sourceDeclaration(payload.value.bindings[binding]);},source payload=>{return payload.value.declarations[binding];},
- frozen payload=>{return squid_check_check::ImportedCatalog{frozen:squid_support::Option<squid_check_check::FrozenProducer>{true,squid_check_check::frozenProducer(payload.value,self_.summaries)},kind:squid_check_check::ImportedCatalog_kind.catalog,index:0,origin:0, ..}.declaration(binding);},inactive=>{abort("inactive project declaration catalog");},
+fn declaration(self_:CatalogModule,binding:u32)->check::SourceDeclaration {match self_.owner {
+ typed payload=>{return check::sourceDeclaration(payload.value.bindings[binding]);},source payload=>{return payload.value.declarations[binding];},
+ frozen payload=>{return check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(payload.value,self_.summaries)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:0, ..}.declaration(binding);},inactive=>{abort("inactive project declaration catalog");},
 }}
 fn resolved(self_:CatalogModule,node:u32)->u32 {match self_.owner {typed payload=>{return payload.value.resolved[node];},source payload=>{return payload.value.resolved[node];},_=>{abort("source resolution requires a live source catalog");}}}
 enum Editor {none,query{value:EditorQuery}}
@@ -28,23 +30,23 @@ struct Engine {
  persistent_candidate:const u8[:][:]=default<const u8[:][:]>(),
  persistent_changed:const bool[:]=default<const bool[:]>(),
  source_validation:bool=false,prepare_names:bool=false,resolution_remaining:i64=1000000,associated_remaining:i64=1000000,editor:Editor=Editor.none,
- source_modules:squid_support::Option<SourceModule>[:]=default<squid_support::Option<SourceModule>[:]>(),compiled_catalogs:CompiledCatalog[:]=default<CompiledCatalog[:]>(),
+ source_modules:opt::Option<SourceModule>[:]=default<opt::Option<SourceModule>[:]>(),compiled_catalogs:CompiledCatalog[:]=default<CompiledCatalog[:]>(),
 }
-reusable[] var source_module_runs:squid_support::Option<SourceModule>[>..]=[];
+reusable[] var source_module_runs:opt::Option<SourceModule>[>..]=[];
 reusable[] var compiled_catalog_runs:CompiledCatalog[>..]=[];
-reusable[] var source_declaration_runs:squid_check_check::SourceDeclaration[>..]=[];
-fn push(self_:DiagnosticBuffer&,value:Diagnostic)->Error {let length=self_.items.len;let error=squid_support_pooled_buffer::ensure(self_,length+1,owned_Diagnostic);if error!=squid_error::Error.none {return error;}let storage=owned_Diagnostic.realloc_slice(self_.storage,self_.storage.len);assert(squid_support::same_slice_identity(storage,self_.storage));storage[length]=canonicalOwnedDiagnostic(value);self_.items=storage[..length+1];return squid_error::Error.none;}
+reusable[] var source_declaration_runs:check::SourceDeclaration[>..]=[];
+fn push(self_:DiagnosticBuffer&,value:Diagnostic)->Error {let length=self_.items.len;let error=squid_support_pooled_buffer::ensure(self_,length+1,owned_Diagnostic);if error!=Error.none {return error;}let storage=owned_Diagnostic.realloc_slice(self_.storage,self_.storage.len);assert(opt::same_slice_identity(storage,self_.storage));storage[length]=canonicalOwnedDiagnostic(value);self_.items=storage[..length+1];return Error.none;}
 fn appendSourceDiagnostics(self_:Engine&)->Error {
- let count=self_.source.diagnostics.len;for index in 0..count {let diagnostic=squid_reuse_project::diagnosticAt(self_.source,index);let error=self_.diagnostics.push(Diagnostic{unit:diagnostic.unit,span:diagnostic.span,code:Code.source_validation,source:squid_support::Option<squid_reuse_project::Diagnostic>{true,diagnostic},..});if error!=squid_error::Error.none {return error;}}
- return squid_error::Error.none;
+ let count=self_.source.diagnostics.len;for index in 0..count {let diagnostic=squid_reuse_project::diagnosticAt(self_.source,index);let error=self_.diagnostics.push(Diagnostic{unit:diagnostic.unit,span:diagnostic.span,code:Code.source_validation,source:opt::Option<squid_reuse_project::Diagnostic>{true,diagnostic},..});if error!=Error.none {return error;}}
+ return Error.none;
 }
 fn initEngine(source:Project,editor:Editor)->Engine,Error {
- let result,error=initResult();if error!=squid_error::Error.none {return Engine{..},error;}
- return Engine{source:source,result:result,associated_remaining:min(squid_inference_limits::configured(),9223372036854775807 as u64) as i64,editor:editor,..},squid_error::Error.none;
+ let result,error=initResult();if error!=Error.none {return Engine{..},error;}
+ return Engine{source:source,result:result,associated_remaining:min(squid_inference_limits::configured(),9223372036854775807 as u64) as i64,editor:editor,..},Error.none;
 }
 fn deinitSourceModules(self_:Engine&) {
  for &item in self_.source_modules {if item.present {item.value.validation.deinit();releaseOwned(item.value.exports);}}
- if self_.source_modules.len!=0 {source_module_runs.free_slice(self_.source_modules);}self_.source_modules=default<squid_support::Option<SourceModule>[:]>();
+ if self_.source_modules.len!=0 {source_module_runs.free_slice(self_.source_modules);}self_.source_modules=default<opt::Option<SourceModule>[:]>();
  for catalog in self_.compiled_catalogs {releaseOwned(catalog.exports);if catalog.declarations.len!=0 {source_declaration_runs.free_slice(catalog.declarations);}}
  if self_.compiled_catalogs.len!=0 {compiled_catalog_runs.free_slice(self_.compiled_catalogs);}self_.compiled_catalogs=default<CompiledCatalog[:]>();
 }
@@ -56,41 +58,41 @@ fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
  if retained && unit!=0 && unit<=retained.modules.len && retained.modules[unit-1].present {return retained.modules[unit-1].value;}
  return null;
 }
-fn catalogModule(self_:const Engine&,unit:u32)->squid_support::Option<CatalogModule> {
- if unit==0 || unit>self_.source.units.len {return squid_support::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return squid_support::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true, ..});}
+fn catalogModule(self_:const Engine&,unit:u32)->opt::Option<CatalogModule> {
+ if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true, ..});}
  let producer .= self_.persistentProducer(unit);
- if producer {return squid_support::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries, ..});}
- if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return squid_support::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}
- else {let module .= self_.checkedModule(unit);if module {return squid_support::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}
- return squid_support::none<CatalogModule>();
+ if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries, ..});}
+ if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return opt::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}
+ else {let module .= self_.checkedModule(unit);if module {return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}
+ return opt::none<CatalogModule>();
 }
-fn valueImport(self_:const Engine&,target:ExternalTarget,origin:u32)->squid_check_check::ImportedBinding,Error {
- assert(!self_.source_validation);let compiled .= self_.source.compiledModule(target.unit);var interface=default<squid_check_check::SchemeInterface>();
- if compiled {interface=squid_check_check::ImportedCatalog{frozen:squid_support::Option<squid_check_check::FrozenProducer>{true,squid_check_check::frozenProducer(compiled.interface)},kind:squid_check_check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}else {
+fn valueImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::ImportedBinding,Error {
+ assert(!self_.source_validation);let compiled .= self_.source.compiledModule(target.unit);var interface=default<check::SchemeInterface>();
+ if compiled {interface=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(compiled.interface)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}else {
   let producer .= self_.persistentProducer(target.unit);
-  if producer {interface=squid_check_check::ImportedCatalog{frozen:squid_support::Option<squid_check_check::FrozenProducer>{true,squid_check_check::frozenProducer(producer.interface,producer.summaries)},kind:squid_check_check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}
+  if producer {interface=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(producer.interface,producer.summaries)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:origin, ..}.interface(target.binding);}
   else {
    if self_.persistent_cache!=0 {
     let failure=self_.persistentCache().error;
-    if failure!=squid_error::Error.none {return default<squid_check_check::ImportedBinding>(),failure;}
-    return default<squid_check_check::ImportedBinding>(),squid_error::Error.invalid_artifact;
+    if failure!=Error.none {return default<check::ImportedBinding>(),failure;}
+    return default<check::ImportedBinding>(),Error.invalid_artifact;
    }
    let module .= self_.checkedModule(target.unit);assert(module);interface=checkedInterface(module.checked,target);
   }
- }return squid_check_check::ImportedBinding{ target:target, interface:interface, origin:origin, .. },squid_error::Error.none;
+ }return check::ImportedBinding{ target:target, interface:interface, origin:origin, .. },Error.none;
 }
-fn headerImport(self_:const Engine&,target:ExternalTarget,origin:u32)->squid_check_check::SourceHeader {
- assert(self_.source_validation);let module=self_.catalogModule(target.unit);assert(module.present);let declaration=module.value.declaration(target.binding);return squid_check_check::SourceHeader{ capability_parameters:declaration.capability_parameters, target:target, named_function:declaration.named_function, origin:origin, .. };
+fn headerImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::SourceHeader {
+ assert(self_.source_validation);let module=self_.catalogModule(target.unit);assert(module.present);let declaration=module.value.declaration(target.binding);return check::SourceHeader{ capability_parameters:declaration.capability_parameters, target:target, named_function:declaration.named_function, origin:origin, .. };
 }
 fn initCompiledCatalogs(self_:Engine&)->Error {
  self_.compiled_catalogs=compiled_catalog_runs.alloc_slice(self_.source.compiled_modules.len);for &value in self_.compiled_catalogs {value=CompiledCatalog{..};}
  for module,index in self_.source.compiled_modules {if self_.source.compiledModule(index+1)==null {continue;}let exports=owned_Export.alloc_slice(module.exports.len);for old,at in module.exports {exports[at]=Export{old.name,old.target,old.kind,old.catalog, ..};}self_.compiled_catalogs[index].exports=exports;
- if self_.source_validation {let declarations=source_declaration_runs.alloc_slice(module.interface.bindings.len);self_.compiled_catalogs[index].declarations=declarations;let view=squid_check_check::ImportedCatalog{frozen:squid_support::Option<squid_check_check::FrozenProducer>{true,squid_check_check::frozenProducer(module.interface)},kind:squid_check_check::ImportedCatalog_kind.catalog,index:0,origin:0, ..};for at in declarations.len {declarations[at]=view.declaration(at as u32);}}}return squid_error::Error.none;
+ if self_.source_validation {let declarations=source_declaration_runs.alloc_slice(module.interface.bindings.len);self_.compiled_catalogs[index].declarations=declarations;let view=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(module.interface)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:0, ..};for at in declarations.len {declarations[at]=view.declaration(at as u32);}}}return Error.none;
 }
 fn diagnostic(self_:Engine&,unit:u32,span:Span,code:Code)->Error {return self_.diagnostics.push(Diagnostic{unit:unit,span:span,code:code, ..});}
 fn checkOrdered(self_:Engine&,unit:u32)->bool,Error {
- if self_.source.input_mode==squid_reuse_project::InputMode.source && unit==self_.source.entry {let issue=squid_check_check::sourceImportDiagnostic(self_.source.unit(unit).tree);if issue.present {if self_.diagnostics.items.len==0 {let error=self_.diagnostics.push(Diagnostic{unit:unit,span:issue.value.span,code:Code.semantic,semantic:squid_support::some(issue.value.code), ..});if error!=squid_error::Error.none {return false,error;}}return false,squid_error::Error.none;}}
- let error=self_.checkModule(unit);return error==squid_error::Error.none,error;
+ if self_.source.input_mode==squid_reuse_project::InputMode.source && unit==self_.source.entry {let issue=check::sourceImportDiagnostic(self_.source.unit(unit).tree);if issue.present {if self_.diagnostics.items.len==0 {let error=self_.diagnostics.push(Diagnostic{unit:unit,span:issue.value.span,code:Code.semantic,semantic:opt::some(issue.value.code), ..});if error!=Error.none {return false,error;}}return false,Error.none;}}
+ let error=self_.checkModule(unit);return error==Error.none,error;
 }
 
 struct ModuleDebit {resolution:i64=0,associated:i64=0,symbols_after:i64=0}
@@ -103,7 +105,7 @@ fn allocateModuleDebits(count:i64)->ModuleDebit[:] {
 fn canonicalModuleDebits(debits:const ModuleDebit[:])->ModuleDebit[:] {
  if debits.len==0 {return default<ModuleDebit[:]>();}
  let run=module_debit_runs.realloc_slice(debits,debits.len);
- assert(squid_support::same_slice_identity(run,debits));
+ assert(opt::same_slice_identity(run,debits));
  return run;
 }
 fn releaseModuleDebits(debits:const ModuleDebit[:]) {if debits.len!=0 {module_debit_runs.free_slice(debits);}}
@@ -114,44 +116,44 @@ fn releaseModuleDebits(debits:const ModuleDebit[:]) {if debits.len!=0 {module_de
 fn checkRetainedModules(source:Project,retained:const CheckedProject&,changed:const bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var engine,error=initEngine(source,Editor.none);
- if error!=squid_error::Error.none {timing.exit();return CheckedProject{..},error;}
+ if error!=Error.none {timing.exit();return CheckedProject{..},error;}
  engine.retained .= retained;
  let error=checkChangedModules(engine,changed,debits,candidate_debits,symbols);
- if error!=squid_error::Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}
+ if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}
  let result=finishProject(engine);
  engine.deinit();timing.exit();
- return result,squid_error::Error.none;
+ return result,Error.none;
 }
 
 fn checkChangedModules(self_:Engine&,changed:const bool[:],debits:const ModuleDebit[:],candidate_debits:ModuleDebit[:],symbols:const squid_parse_symbols::Pool&)->Error {
  let error=self_.result.allocateModules(changed.len);
- if error!=squid_error::Error.none {return error;}
+ if error!=Error.none {return error;}
  for unit in self_.source.order.items {
   let before=self_.source.symbols.entries.len;
   let debit=debits[unit-1];
-  if debit.symbols_after<before {return squid_error::Error.invalid_artifact;}
+  if debit.symbols_after<before {return Error.invalid_artifact;}
   if changed[unit-1] {
    let resolution=self_.resolution_remaining;
    let associated=self_.associated_remaining;
    let continued,error=self_.checkOrdered(unit);
-   if error!=squid_error::Error.none {return error;}
-   if !continued || self_.diagnostics.items.len!=0 {return squid_error::Error.invalid_artifact;}
-   if self_.source.symbols.entries.len!=debit.symbols_after {return squid_error::Error.invalid_artifact;}
+   if error!=Error.none {return error;}
+   if !continued || self_.diagnostics.items.len!=0 {return Error.invalid_artifact;}
+   if self_.source.symbols.entries.len!=debit.symbols_after {return Error.invalid_artifact;}
    for index in before..debit.symbols_after {
     let symbol=(index+1) as u32;
-    if self_.source.symbols.get(symbol)!=symbols.get(symbol) {return squid_error::Error.invalid_artifact;}
+    if self_.source.symbols.get(symbol)!=symbols.get(symbol) {return Error.invalid_artifact;}
    }
    candidate_debits[unit-1]=ModuleDebit{resolution-self_.resolution_remaining,associated-self_.associated_remaining,debit.symbols_after};
   } else {
-   if debit.resolution>self_.resolution_remaining || debit.associated>self_.associated_remaining {return squid_error::Error.invalid_artifact;}
+   if debit.resolution>self_.resolution_remaining || debit.associated>self_.associated_remaining {return Error.invalid_artifact;}
    self_.resolution_remaining-=debit.resolution;
    self_.associated_remaining-=debit.associated;
    let error=replaySymbols(self_.source.symbols,symbols,debit.symbols_after);
-   if error!=squid_error::Error.none {return error;}
+   if error!=Error.none {return error;}
    candidate_debits[unit-1]=debit;
   }
  }
- return squid_error::Error.none;
+ return Error.none;
 }
 
 fn replaySymbols(pool:squid_parse_symbols::Pool&,original:const squid_parse_symbols::Pool&,end:i64)->Error {
@@ -161,10 +163,10 @@ fn replaySymbols(pool:squid_parse_symbols::Pool&,original:const squid_parse_symb
  for index in pool.entries.len..end {
   let symbol=(index+1) as u32;
   let actual,error=pool.intern_hashed(original.get(symbol),original.entries.items[index].hash);
-  if error!=squid_error::Error.none {return error;}
-  if actual!=symbol {return squid_error::Error.invalid_artifact;}
+  if error!=Error.none {return error;}
+  if actual!=symbol {return Error.invalid_artifact;}
  }
- return squid_error::Error.none;
+ return Error.none;
 }
 
 

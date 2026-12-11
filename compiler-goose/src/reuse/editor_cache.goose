@@ -2,6 +2,10 @@
 // Retains parsed syntax and checked non-entry modules so entry-only edits
 // re-check and re-lower only the entry file.
 namespace squid_reuse_editor_cache;
+namespace err = squid_error;
+namespace ast = squid_parse_ast;
+namespace project = squid_reuse_project;
+namespace project_check = squid_reuse_project_check;
 import inference_limits;
 import parse.ast;
 import parse.lexer;
@@ -23,13 +27,13 @@ import reuse.revision_inputs;
 import support.error;
 import support.option;
 
-type Error = squid_error::Error;
-type Project = squid_reuse_project::Project;
-type CheckedProject = squid_reuse_project_check::CheckedProject;
-type ModuleDebit = squid_reuse_project_check::ModuleDebit;
+type Error = err::Error;
+type Project = project::Project;
+type CheckedProject = project_check::CheckedProject;
+type ModuleDebit = project_check::ModuleDebit;
 type Core = squid_check_core::Module;
 type Owner = squid_reuse_dependency_payload::Owner;
-type Import = squid_reuse_project::Import;
+type Import = project::Import;
 
 reusable[] var cached_cores: Core[>..] = [];
 reusable[] var cached_core_owners: Owner[>..] = [];
@@ -67,7 +71,7 @@ fn deinit(self_: Cache&) {
     self_.checked.deinit();
     self_.dep_symbols.deinit();
     self_.source.deinit();
-    squid_reuse_project_check::releaseModuleDebits(self_.debits);
+    project_check::releaseModuleDebits(self_.debits);
     self_ = Cache{};
 }
 
@@ -79,30 +83,30 @@ fn active(self_: const Cache&) -> bool {
 // path, resolved import targets, and source bytes in `snapshot`.
 fn dependenciesUnchanged(self_: const Cache&, snapshot: squid_reuse_revision_inputs::Snapshot&) -> bool, Error {
     if !self_.active() {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     if self_.inference_limit != squid_inference_limits::configured() {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     let opts = snapshot.options();
-    if opts.input_mode != squid_reuse_project::InputMode.project {
-        return false, squid_error::Error.none;
+    if opts.input_mode != project::InputMode.project {
+        return false, Error.none;
     }
     let entry = self_.source.entry;
     let prelude = self_.source.prelude_unit;
     if opts.prelude_path.present {
         if prelude == 0 {
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
         let canon, err = snapshot.canonical(opts.prelude_path.value);
-        if err == squid_error::Error.out_of_memory {
+        if err == Error.out_of_memory {
             return false, err;
         }
-        if err != squid_error::Error.none || canon != self_.source.filename(prelude) {
-            return false, squid_error::Error.none;
+        if err != Error.none || canon != self_.source.filename(prelude) {
+            return false, Error.none;
         }
     } else if prelude != 0 {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     for index in 0..self_.source.units.len {
         let id = (index + 1) as u32;
@@ -111,42 +115,42 @@ fn dependenciesUnchanged(self_: const Cache&, snapshot: squid_reuse_revision_inp
         }
         let path = self_.source.filename(id);
         let canon, cerr = snapshot.canonical(path);
-        if cerr == squid_error::Error.out_of_memory {
+        if cerr == Error.out_of_memory {
             return false, cerr;
         }
-        if cerr != squid_error::Error.none || canon != path {
-            return false, squid_error::Error.none;
+        if cerr != Error.none || canon != path {
+            return false, Error.none;
         }
         let bytes, rerr = snapshot.read(path);
-        if rerr == squid_error::Error.out_of_memory {
+        if rerr == Error.out_of_memory {
             return false, rerr;
         }
-        if rerr != squid_error::Error.none || bytes != self_.source.unit(id).source {
-            return false, squid_error::Error.none;
+        if rerr != Error.none || bytes != self_.source.unit(id).source {
+            return false, Error.none;
         }
         for edge in self_.source.unitImports(id) {
             let resolved, ierr = snapshot.resolve(path, self_.source.symbols.get(edge.path));
-            if ierr == squid_error::Error.out_of_memory {
+            if ierr == Error.out_of_memory {
                 return false, ierr;
             }
-            if ierr != squid_error::Error.none {
-                return false, squid_error::Error.none;
+            if ierr != Error.none {
+                return false, Error.none;
             }
             let target_canon, terr = snapshot.canonical(resolved);
-            if terr == squid_error::Error.out_of_memory {
+            if terr == Error.out_of_memory {
                 return false, terr;
             }
-            if terr != squid_error::Error.none || target_canon != self_.source.filename(edge.target) {
-                return false, squid_error::Error.none;
+            if terr != Error.none || target_canon != self_.source.filename(edge.target) {
+                return false, Error.none;
             }
         }
     }
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }
 
 struct PreparedEntry {
     symbols: squid_parse_symbols::Pool = squid_parse_symbols::Pool{..},
-    tree: squid_parse_ast::Tree = squid_parse_ast::Tree{..},
+    tree: ast::Tree = ast::Tree{..},
     has_lex_or_parse_error: bool = false,
     imports: Import[>..] = [],
 }
@@ -169,27 +173,27 @@ fn prepareEntry(
     let opts = snapshot.options();
     let entry_id = self_.source.entry;
     if entry_path != self_.source.filename(entry_id) {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     if entry_source.len > opts.max_source_bytes {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     let non_entry_bytes = self_.source.source_bytes - self_.source.unit(entry_id).source.len;
     if entry_source.len > opts.max_total_source_bytes - non_entry_bytes {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
 
     var pool, perr = squid_parse_symbols::initPooled();
-    if perr != squid_error::Error.none {
+    if perr != Error.none {
         return false, perr;
     }
     let cerr = pool.appendUniqueSlice(self_.dep_symbols, 0, self_.dep_symbols.entries.len);
-    if cerr != squid_error::Error.none {
+    if cerr != Error.none {
         pool.deinit();
         return false, cerr;
     }
-    var tree, terr = squid_parse_ast::initPooled();
-    if terr != squid_error::Error.none {
+    var tree, terr = ast::initPooled();
+    if terr != Error.none {
         pool.deinit();
         return false, terr;
     }
@@ -199,39 +203,39 @@ fn prepareEntry(
     var lexical: squid_parse_lexer::Diagnostic[>..<] = [];
     var lexed = squid_parse_lexer::init(tokens, comments, lexical);
     let lerr = squid_parse_lexer::lex(entry_source, lexed);
-    if lerr != squid_error::Error.none {
+    if lerr != Error.none {
         tree.deinit();
         pool.deinit();
-        if lerr == squid_error::Error.out_of_memory {
+        if lerr == Error.out_of_memory {
             return false, lerr;
         }
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     if lexical.len != 0 {
         tree.deinit();
         pool.deinit();
         out.has_lex_or_parse_error = true;
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     let parse_err = squid_parse_parser::parse(entry_source, tokens, pool, tree);
-    if parse_err != squid_error::Error.none {
+    if parse_err != Error.none {
         tree.deinit();
         pool.deinit();
-        if parse_err == squid_error::Error.out_of_memory {
+        if parse_err == Error.out_of_memory {
             return false, parse_err;
         }
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     if tree.diagnostics.len != 0 {
         tree.deinit();
         pool.deinit();
         out.has_lex_or_parse_error = true;
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     if squid_check_check::hasNumericFailure(tree) {
         tree.deinit();
         pool.deinit();
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
 
     let old_imports = self_.source.unitImports(entry_id);
@@ -239,46 +243,46 @@ fn prepareEntry(
     var matched_count: i64 = 0;
     for root in tree.roots.items {
         let tag = tree.node(root).tag;
-        if tag != squid_parse_ast::tag_import_decl && tag != squid_parse_ast::tag_export_decl {
+        if tag != ast::tag_import_decl && tag != ast::tag_export_decl {
             continue;
         }
         if matched_count >= old_imports.len {
             out.imports.clear();
             tree.deinit();
             pool.deinit();
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
         let info = tree.import_decl(root);
         let raw_path = pool.get(info.path);
         let resolved, rerr = snapshot.resolve(entry_path, raw_path);
-        if rerr == squid_error::Error.out_of_memory {
+        if rerr == Error.out_of_memory {
             out.imports.clear();
             tree.deinit();
             pool.deinit();
             return false, rerr;
         }
-        if rerr != squid_error::Error.none {
+        if rerr != Error.none {
             out.imports.clear();
             tree.deinit();
             pool.deinit();
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
         let canon, can_err = snapshot.canonical(resolved);
-        if can_err == squid_error::Error.out_of_memory {
+        if can_err == Error.out_of_memory {
             out.imports.clear();
             tree.deinit();
             pool.deinit();
             return false, can_err;
         }
         let old_edge = old_imports[matched_count];
-        if can_err != squid_error::Error.none || canon != self_.source.filename(old_edge.target) {
+        if can_err != Error.none || canon != self_.source.filename(old_edge.target) {
             out.imports.clear();
             tree.deinit();
             pool.deinit();
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
         out.imports.push(Import{
-            declaration: squid_reuse_project::DeclarationId{unit: entry_id, node: root, ..},
+            declaration: project::DeclarationId{unit: entry_id, node: root, ..},
             target: old_edge.target,
             path: info.path,
             namespace_: info.namespace_,
@@ -291,34 +295,34 @@ fn prepareEntry(
         out.imports.clear();
         tree.deinit();
         pool.deinit();
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
 
     out.symbols = squid_parse_symbols::canonical(pool);
-    out.tree = squid_parse_ast::canonical(tree);
+    out.tree = ast::canonical(tree);
     out.has_lex_or_parse_error = false;
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }
 
 // Populate `self_` by checking all non-entry units of `loaded`.
 // Takes ownership of `loaded` (zeroing caller's `loaded`) ONLY when it returns `true`.
 fn populate(self_: Cache&, loaded: Project&) -> bool, Error {
     if loaded.lease == 0 || loaded.diagnostics.len != 0 || loaded.compiled_modules.len != 0 {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
-    if loaded.input_mode != squid_reuse_project::InputMode.project {
-        return false, squid_error::Error.none;
+    if loaded.input_mode != project::InputMode.project {
+        return false, Error.none;
     }
     let entry = loaded.entry;
     if entry == 0 || loaded.units.len < 2 || entry == loaded.prelude_unit {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
-    if squid_reuse_project::entryPacket(loaded).len == 0 {
-        return false, squid_error::Error.none;
+    if project::entryPacket(loaded).len == 0 {
+        return false, Error.none;
     }
     let dep_parsed_end = loaded.unit(entry).parse_start;
     if dep_parsed_end <= 0 || dep_parsed_end > loaded.symbols.entries.len {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     for index in 0..loaded.units.len {
         let id = (index + 1) as u32;
@@ -326,36 +330,36 @@ fn populate(self_: Cache&, loaded: Project&) -> bool, Error {
             continue;
         }
         if squid_check_check::hasNumericFailure(loaded.unit(id).tree) {
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
     }
 
     var dep_pool, perr = squid_parse_symbols::initPooled();
-    if perr != squid_error::Error.none {
+    if perr != Error.none {
         return false, perr;
     }
-    let rerr = squid_reuse_project_check::replaySymbols(dep_pool, loaded.symbols, dep_parsed_end);
-    if rerr != squid_error::Error.none {
+    let rerr = project_check::replaySymbols(dep_pool, loaded.symbols, dep_parsed_end);
+    if rerr != Error.none {
         dep_pool.deinit();
         return false, rerr;
     }
 
-    var dep_view = squid_reuse_project::canonicalLoaded(loaded, loaded.compiled_modules, loaded.compiled_reuse);
+    var dep_view = project::canonicalLoaded(loaded, loaded.compiled_modules, loaded.compiled_reuse);
     dep_view.symbols = squid_parse_symbols::canonical(dep_pool);
 
-    var engine, eerr = squid_reuse_project_check::initEngine(dep_view, squid_reuse_project_check::Editor.none);
-    if eerr != squid_error::Error.none {
+    var engine, eerr = project_check::initEngine(dep_view, project_check::Editor.none);
+    if eerr != Error.none {
         dep_pool.deinit();
         return false, eerr;
     }
     let aerr = engine.result.allocateModules(loaded.units.len);
-    if aerr != squid_error::Error.none {
+    if aerr != Error.none {
         engine.deinit();
         dep_pool.deinit();
         return false, aerr;
     }
 
-    let debits = squid_reuse_project_check::allocateModuleDebits(loaded.units.len);
+    let debits = project_check::allocateModuleDebits(loaded.units.len);
     var dep_steps: i64 = 0;
     var ok = true;
     for unit in loaded.order.items {
@@ -365,8 +369,8 @@ fn populate(self_: Cache&, loaded: Project&) -> bool, Error {
         let res_before = engine.resolution_remaining;
         let assoc_before = engine.associated_remaining;
         let continued, cerr = engine.checkOrdered(unit);
-        if cerr != squid_error::Error.none {
-            squid_reuse_project_check::releaseModuleDebits(debits);
+        if cerr != Error.none {
+            project_check::releaseModuleDebits(debits);
             engine.deinit();
             dep_pool.deinit();
             return false, cerr;
@@ -385,35 +389,35 @@ fn populate(self_: Cache&, loaded: Project&) -> bool, Error {
     }
 
     if !ok {
-        squid_reuse_project_check::releaseModuleDebits(debits);
+        project_check::releaseModuleDebits(debits);
         engine.deinit();
         dep_pool.deinit();
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
 
-    let checked_deps = squid_reuse_project_check::finishProject(engine);
+    let checked_deps = project_check::finishProject(engine);
     engine.deinit();
 
     self_.deinit();
-    self_.source = squid_reuse_project::canonicalLoaded(loaded, default<const squid_reuse_frozen_dependency::Module[:]>(), default<const bool[:]>());
+    self_.source = project::canonicalLoaded(loaded, default<const squid_reuse_frozen_dependency::Module[:]>(), default<const bool[:]>());
     loaded = Project{..};
     self_.dep_symbols = squid_parse_symbols::canonical(dep_pool);
     self_.dep_parsed_end = dep_parsed_end;
-    self_.checked = squid_reuse_project_check::canonicalOwnedResult(checked_deps);
-    self_.debits = squid_reuse_project_check::canonicalModuleDebits(debits);
+    self_.checked = project_check::canonicalOwnedResult(checked_deps);
+    self_.debits = project_check::canonicalModuleDebits(debits);
     self_.dep_steps = dep_steps;
     self_.inference_limit = squid_inference_limits::configured();
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }
 
 // Lazily lower and cache Core for every non-entry dependency unit so
 // index-proof checking on the entry module avoids re-lowering stdlib.
 fn ensureDepCores(self_: Cache&) -> bool, Error {
     if self_.has_dep_cores {
-        return true, squid_error::Error.none;
+        return true, Error.none;
     }
     if !self_.active() {
-        return false, squid_error::Error.none;
+        return false, Error.none;
     }
     let count = self_.source.units.len;
     let entry = self_.source.entry;
@@ -430,7 +434,7 @@ fn ensureDepCores(self_: Cache&) -> bool, Error {
     self_.source.symbols = squid_parse_symbols::canonical(self_.dep_symbols);
 
     var ok = true;
-    var failure = squid_error::Error.none;
+    var failure = Error.none;
     for index in 0..count {
         let id = (index + 1) as u32;
         if id == entry {
@@ -441,10 +445,10 @@ fn ensureDepCores(self_: Cache&) -> bool, Error {
             unit.tree,
             self_.source.symbols,
             self_.checked.module(id).checked,
-            squid_reuse_project_check::moduleOrigins(self_.source),
+            project_check::moduleOrigins(self_.source),
             true
         );
-        if lerr != squid_error::Error.none {
+        if lerr != Error.none {
             failure = lerr;
             ok = false;
             break;
@@ -474,18 +478,18 @@ fn ensureDepCores(self_: Cache&) -> bool, Error {
     self_.dep_cores = cores;
     self_.dep_core_owners = owners;
     self_.has_dep_cores = true;
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }
 
 // Debit the cached dependency resolution/associated counts onto `engine` and
 // check ONLY `self_.source.entry`.
 fn checkEntryOnly(
     self_: const Cache&,
-    engine: squid_reuse_project_check::Engine&
+    engine: project_check::Engine&
 ) -> bool, Error {
     let entry = self_.source.entry;
     let aerr = engine.result.allocateModules(self_.source.units.len);
-    if aerr != squid_error::Error.none {
+    if aerr != Error.none {
         return false, aerr;
     }
     engine.retained .= self_.checked;
@@ -495,14 +499,14 @@ fn checkEntryOnly(
         }
         let debit = self_.debits[unit - 1];
         if debit.resolution > engine.resolution_remaining || debit.associated > engine.associated_remaining {
-            return false, squid_error::Error.none;
+            return false, Error.none;
         }
         engine.resolution_remaining -= debit.resolution;
         engine.associated_remaining -= debit.associated;
     }
     let _, cerr = engine.checkOrdered(entry);
-    if cerr != squid_error::Error.none {
+    if cerr != Error.none {
         return false, cerr;
     }
-    return true, squid_error::Error.none;
+    return true, Error.none;
 }

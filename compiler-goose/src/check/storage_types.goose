@@ -1,5 +1,8 @@
 // Storage identities belong to the compiler and never coerce ordinary arrays.
 namespace squid_check_storage_types;
+namespace types = squid_check_types;
+namespace err = squid_error;
+namespace opt = squid_support;
 import check.types;
 import parse.symbols;
 import support.error;
@@ -31,38 +34,38 @@ let shape_binder_prefix: const u8[:] = "@storage.Shape.";
 let length_literal_base: u32 = 0x10000000;
 let length_literal_limit: u32 = 0x80000000;
 
-struct Info { kind: Kind, element: squid_check_types::Id }
+struct Info { kind: Kind, element: types::Id }
 
 fn isLengthLiteral(unit: u32, declaration: u32) -> bool {
     return unit == 0xffffffff && declaration >= length_literal_base && declaration < length_literal_limit;
 }
 fn lengthLiteralValue(declaration: u32) -> u32 { return declaration - length_literal_base; }
-fn parseLengthLiteral(spelling: const u8[:]) -> squid_support::Option<u32> {
-    if !starts_with(spelling, "@storage.Len.") { return squid_support::Option<u32> { false, 0, .. }; }
+fn parseLengthLiteral(spelling: const u8[:]) -> opt::Option<u32> {
+    if !starts_with(spelling, "@storage.Len.") { return opt::Option<u32> { false, 0, .. }; }
     let digits = spelling[13..];
-    if digits.len == 0 { return squid_support::Option<u32> { false, 0, .. }; }
+    if digits.len == 0 { return opt::Option<u32> { false, 0, .. }; }
     var value: u32 = 0;
     for ch in digits {
-        if ch < '0' as u8 || ch > '9' as u8 { return squid_support::Option<u32> { false, 0, .. }; }
+        if ch < '0' as u8 || ch > '9' as u8 { return opt::Option<u32> { false, 0, .. }; }
         let d = (ch - '0' as u8) as u32;
-        if value > (0x6fffffff - d) / 10 { return squid_support::Option<u32> { false, 0, .. }; }
+        if value > (0x6fffffff - d) / 10 { return opt::Option<u32> { false, 0, .. }; }
         value = value * 10 + d;
     }
-    return squid_support::Option<u32> { true, value, .. };
+    return opt::Option<u32> { true, value, .. };
 }
-fn makeLengthLiteral(store: squid_check_types::Store&, value: u32) -> squid_check_types::Id, squid_error::Error {
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, length_literal_base + value, .. }, []);
+fn makeLengthLiteral(store: types::Store&, value: u32) -> types::Id, err::Error {
+    return store.nominal(types::NominalIdentity { 0xffffffff, length_literal_base + value, .. }, []);
 }
 // The namespace is distinct from nominal declarations and opaque-name IDs.
 let scoped_length_base: u32 = 0x40000000;
 fn isScopedLength(unit: u32, declaration: u32) -> bool {
     return unit != 0 && unit != 0xffffffff && (declaration & 0xc0000000) == scoped_length_base;
 }
-fn makeScopedLength(store: squid_check_types::Store&, unit: u32, scope: u32) -> squid_check_types::Id, squid_error::Error {
-    if scope == 0 || scope >= scoped_length_base { return 0, squid_error::Error.type_limit; }
-    return store.nominal(squid_check_types::NominalIdentity {unit, scoped_length_base | scope, ..}, []);
+fn makeScopedLength(store: types::Store&, unit: u32, scope: u32) -> types::Id, err::Error {
+    if scope == 0 || scope >= scoped_length_base { return 0, err::Error.type_limit; }
+    return store.nominal(types::NominalIdentity {unit, scoped_length_base | scope, ..}, []);
 }
-fn scopedLengthOccurs(store, id: squid_check_types::Id, unit: u32, scope: u32) -> bool {
+fn scopedLengthOccurs(store, id: types::Id, unit: u32, scope: u32) -> bool {
     if id == 0 { return false; }
     var stack: u32[256] = [0; 256];
     var sp: i64 = 1;
@@ -86,7 +89,7 @@ fn scopedLengthOccurs(store, id: squid_check_types::Id, unit: u32, scope: u32) -
                 stack[sp] = node.b; sp++;
             },
             product => {
-                for field in store.list(squid_check_types::List {node.a, node.b, ..}) {
+                for field in store.list(types::List {node.a, node.b, ..}) {
                     if sp >= 256 { return true; }
                     stack[sp] = field; sp++;
                 }
@@ -120,22 +123,22 @@ fn isFixedOrShaped(kind: Kind) -> bool { return kind == sized_array || kind == s
 fn hasLength(kind: Kind) -> bool { return isSized(kind) || kind == sized_view; }
 fn isView(kind: Kind) -> bool { return kind == view || kind == sized_view; }
 
-fn named(spelling: const u8[:]) -> squid_support::Option<Kind> {
+fn named(spelling: const u8[:]) -> opt::Option<Kind> {
     var text = spelling;
     if starts_with(text, "@storage.") { text = text[9..]; }
-    if text == "Ref" { return squid_support::Option<Kind> { true, ref , ..}; }
-    if text == "View" { return squid_support::Option<Kind> { true, view , ..}; }
-    if text == "Link" { return squid_support::Option<Kind> { true, link , ..}; }
-    if text == "Shared" { return squid_support::Option<Kind> { true, shared , ..}; }
-    if text == "SizedView" { return squid_support::some(sized_view); }
-    if spelling == "@storage.ShapedArray" { return squid_support::some(shaped_array); }
-    if text == "SizedArray" { return squid_support::Option<Kind> { true, sized_array , ..}; }
-    if text == "MinArray" { return squid_support::some(min_length_array); }
-    if text == "Packed" { return squid_support::Option<Kind> { true, packed , ..}; }
-    if text == "Zipped" { return squid_support::some(zipped); }
-    if text == "Index" { return squid_support::some(bounded_index); }
-    if text == "Seq" { return squid_support::Option<Kind> { true, seq , ..}; }
-    return squid_support::Option<Kind> { false, 0 , ..};
+    if text == "Ref" { return opt::Option<Kind> { true, ref , ..}; }
+    if text == "View" { return opt::Option<Kind> { true, view , ..}; }
+    if text == "Link" { return opt::Option<Kind> { true, link , ..}; }
+    if text == "Shared" { return opt::Option<Kind> { true, shared , ..}; }
+    if text == "SizedView" { return opt::some(sized_view); }
+    if spelling == "@storage.ShapedArray" { return opt::some(shaped_array); }
+    if text == "SizedArray" { return opt::Option<Kind> { true, sized_array , ..}; }
+    if text == "MinArray" { return opt::some(min_length_array); }
+    if text == "Packed" { return opt::Option<Kind> { true, packed , ..}; }
+    if text == "Zipped" { return opt::some(zipped); }
+    if text == "Index" { return opt::some(bounded_index); }
+    if text == "Seq" { return opt::Option<Kind> { true, seq , ..}; }
+    return opt::Option<Kind> { false, 0 , ..};
 }
 fn name(kind: Kind) -> const u8[:] {
     match kind {
@@ -158,52 +161,52 @@ fn name(kind: Kind) -> const u8[:] {
         _ => { assert(false); return ""; },
     }
 }
-fn identity(unit: u32, declaration: u32) -> squid_support::Option<Kind> {
+fn identity(unit: u32, declaration: u32) -> opt::Option<Kind> {
     if unit == 0xffffffff && ((declaration >= ref && declaration <= shaped_array) || declaration == min_length_array || declaration == zipped) {
-        return squid_support::Option<Kind> { true, declaration , ..};
+        return opt::Option<Kind> { true, declaration , ..};
     }
-    return squid_support::Option<Kind> { false, 0 , ..};
+    return opt::Option<Kind> { false, 0 , ..};
 }
-fn productMembers(store, id: squid_check_types::Id) -> squid_check_types::List {
+fn productMembers(store, id: types::Id) -> types::List {
     let node = store.node(id);
-    if node.tag != squid_check_types::Tag.product { return squid_check_types::List {}; }
-    return squid_check_types::List { start: node.a, len: node.b, .. };
+    if node.tag != types::Tag.product { return types::List {}; }
+    return types::List { start: node.a, len: node.b, .. };
 }
-fn make(store: squid_check_types::Store&, kind: Kind, element: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, kind , ..}, [element]);
+fn make(store: types::Store&, kind: Kind, element: types::Id) -> types::Id, err::Error {
+    return store.nominal(types::NominalIdentity { 0xffffffff, kind , ..}, [element]);
 }
-fn makeSized(store: squid_check_types::Store&, kind: Kind, length: squid_check_types::Id, element: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, kind , ..}, [length, element]);
+fn makeSized(store: types::Store&, kind: Kind, length: types::Id, element: types::Id) -> types::Id, err::Error {
+    return store.nominal(types::NominalIdentity { 0xffffffff, kind , ..}, [length, element]);
 }
-fn info(store, id: squid_check_types::Id) -> squid_support::Option<Info> {
+fn info(store, id: types::Id) -> opt::Option<Info> {
     let node = store.node(id);
-    if node.tag != squid_check_types::Tag.nominal { return squid_support::Option<Info> { false, default<Info>() , ..}; }
+    if node.tag != types::Tag.nominal { return opt::Option<Info> { false, default<Info>() , ..}; }
     let kind = identity(node.a, node.b);
-    if !kind.present { return squid_support::Option<Info> { false, default<Info>() , ..}; }
+    if !kind.present { return opt::Option<Info> { false, default<Info>() , ..}; }
     let arguments = store.nominalArguments(node);
     if arity(kind.value) == 2 {
-        if arguments.len != 2 { return squid_support::Option<Info> { false, default<Info>() , ..}; }
-        return squid_support::Option<Info> { true, Info { kind.value, arguments[1] , ..} , ..};
+        if arguments.len != 2 { return opt::Option<Info> { false, default<Info>() , ..}; }
+        return opt::Option<Info> { true, Info { kind.value, arguments[1] , ..} , ..};
     }
-    if arguments.len != 1 { return squid_support::Option<Info> { false, default<Info>() , ..}; }
-    return squid_support::Option<Info> { true, Info { kind.value, arguments[0] , ..} , ..};
+    if arguments.len != 1 { return opt::Option<Info> { false, default<Info>() , ..}; }
+    return opt::Option<Info> { true, Info { kind.value, arguments[0] , ..} , ..};
 }
-fn lengthOf(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn lengthOf(store, id: types::Id) -> opt::Option<types::Id> {
     let node = store.node(id);
-    if node.tag != squid_check_types::Tag.nominal { return squid_support::Option<squid_check_types::Id> { false, 0 , ..}; }
+    if node.tag != types::Tag.nominal { return opt::Option<types::Id> { false, 0 , ..}; }
     let kind = identity(node.a, node.b);
-    if !kind.present || !hasLength(kind.value) { return squid_support::Option<squid_check_types::Id> { false, 0 , ..}; }
+    if !kind.present || !hasLength(kind.value) { return opt::Option<types::Id> { false, 0 , ..}; }
     let arguments = store.nominalArguments(node);
-    if arguments.len != 2 { return squid_support::Option<squid_check_types::Id> { false, 0 , ..}; }
-    return squid_support::Option<squid_check_types::Id> { true, arguments[0] , ..};
+    if arguments.len != 2 { return opt::Option<types::Id> { false, 0 , ..}; }
+    return opt::Option<types::Id> { true, arguments[0] , ..};
 }
-fn indexLength(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn indexLength(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
-    if value.present && value.value.kind == bounded_index { return squid_support::some(value.value.element); }
-    return squid_support::none<squid_check_types::Id>();
+    if value.present && value.value.kind == bounded_index { return opt::some(value.value.element); }
+    return opt::none<types::Id>();
 }
 // Host inputs contain raw words and cannot mint a validated index.
-fn hasIndexProof(store, id: squid_check_types::Id) -> bool {
+fn hasIndexProof(store, id: types::Id) -> bool {
     if id == 0 { return false; }
     var stack: u32[256] = [0; 256];
     var sp: i64 = 1;
@@ -238,52 +241,52 @@ fn hasIndexProof(store, id: squid_check_types::Id) -> bool {
     }
     return false;
 }
-fn sharedInner(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn sharedInner(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == shared {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn isShared(store, id: squid_check_types::Id) -> bool { return sharedInner(store, id).present; }
-fn unwrapShared(store, id: squid_check_types::Id) -> squid_check_types::Id {
+fn isShared(store, id: types::Id) -> bool { return sharedInner(store, id).present; }
+fn unwrapShared(store, id: types::Id) -> types::Id {
     let inner = sharedInner(store, id);
     if inner.present { return inner.value; }
     return id;
 }
-fn minLengthOf(store, raw_id: squid_check_types::Id) -> squid_support::Option<u32> {
-    if raw_id == 0 { return squid_support::none<u32>(); }
+fn minLengthOf(store, raw_id: types::Id) -> opt::Option<u32> {
+    if raw_id == 0 { return opt::none<u32>(); }
     var id = raw_id;
     let rn = store.node(id);
-    if rn.tag == squid_check_types::Tag.usage { id = rn.a; }
+    if rn.tag == types::Tag.usage { id = rn.a; }
     id = unwrapShared(store, id);
     let node = store.node(id);
-    if node.tag != squid_check_types::Tag.nominal || node.a != 0xffffffff { return squid_support::none<u32>(); }
+    if node.tag != types::Tag.nominal || node.a != 0xffffffff { return opt::none<u32>(); }
     let args = store.nominalArguments(node);
-    if args.len != 2 { return squid_support::none<u32>(); }
+    if args.len != 2 { return opt::none<u32>(); }
     if node.b == min_length_array {
         let ln = store.node(args[0]);
-        if ln.tag == squid_check_types::Tag.nominal && isLengthLiteral(ln.a, ln.b) {
-            return squid_support::some(lengthLiteralValue(ln.b));
+        if ln.tag == types::Tag.nominal && isLengthLiteral(ln.a, ln.b) {
+            return opt::some(lengthLiteralValue(ln.b));
         }
-        return squid_support::none<u32>();
+        return opt::none<u32>();
     }
     if node.b == sized_array || node.b == sized_view {
         return lengthExprMinValue(store, args[0], 0);
     }
-    return squid_support::none<u32>();
+    return opt::none<u32>();
 }
-recursive fn lengthExprMinValue(store, id: squid_check_types::Id, depth: i64) -> squid_support::Option<u32> {
-    if id == 0 || depth >= 16 { return squid_support::none<u32>(); }
+recursive fn lengthExprMinValue(store, id: types::Id, depth: i64) -> opt::Option<u32> {
+    if id == 0 || depth >= 16 { return opt::none<u32>(); }
     let n = store.node(id);
-    if n.tag != squid_check_types::Tag.nominal || n.a != 0xffffffff { return squid_support::none<u32>(); }
-    if isLengthLiteral(n.a, n.b) { return squid_support::some(lengthLiteralValue(n.b)); }
+    if n.tag != types::Tag.nominal || n.a != 0xffffffff { return opt::none<u32>(); }
+    if isLengthLiteral(n.a, n.b) { return opt::some(lengthLiteralValue(n.b)); }
     if n.b == int_domain {
         let s = intDomainSingleton(store, id);
         if s.present && s.value < ((length_literal_limit - length_literal_base) as u64) {
-            return squid_support::some(s.value as u32);
+            return opt::some(s.value as u32);
         }
-        return squid_support::none<u32>();
+        return opt::none<u32>();
     }
     if n.b == len_add {
         let args = store.nominalArguments(n);
@@ -293,115 +296,115 @@ recursive fn lengthExprMinValue(store, id: squid_check_types::Id, depth: i64) ->
             let va: u64 = if la.present { la.value as u64 } else { 0 };
             let vb: u64 = if lb.present { lb.value as u64 } else { 0 };
             let total = va + vb;
-            if total > 0 && total <= 0x6fffffff { return squid_support::some(total as u32); }
+            if total > 0 && total <= 0x6fffffff { return opt::some(total as u32); }
         }
     }
-    return squid_support::none<u32>();
+    return opt::none<u32>();
 }
-fn normalizeLengthArg(store: squid_check_types::Store&, id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
-    if id == 0 { return 0, squid_error::Error.none; }
+fn normalizeLengthArg(store: types::Store&, id: types::Id) -> types::Id, err::Error {
+    if id == 0 { return 0, err::Error.none; }
     let s = intDomainSingleton(store, id);
     if s.present && s.value < ((length_literal_limit - length_literal_base) as u64) {
         return makeLengthLiteral(store, s.value as u32);
     }
-    return id, squid_error::Error.none;
+    return id, err::Error.none;
 }
-fn makeLengthOp(store: squid_check_types::Store&, op_kind: Kind, raw_lhs: squid_check_types::Id, raw_rhs: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+fn makeLengthOp(store: types::Store&, op_kind: Kind, raw_lhs: types::Id, raw_rhs: types::Id) -> types::Id, err::Error {
     let lhs, e1 = normalizeLengthArg(store, raw_lhs);
-    if e1 != squid_error::Error.none { return 0, e1; }
+    if e1 != err::Error.none { return 0, e1; }
     let rhs, e2 = normalizeLengthArg(store, raw_rhs);
-    if e2 != squid_error::Error.none { return 0, e2; }
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, op_kind, .. }, [lhs, rhs]);
+    if e2 != err::Error.none { return 0, e2; }
+    return store.nominal(types::NominalIdentity { 0xffffffff, op_kind, .. }, [lhs, rhs]);
 }
-fn arrayElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn arrayElement(store, id: types::Id) -> opt::Option<types::Id> {
     let node = store.node(id);
-    if node.tag == squid_check_types::Tag.array { return squid_support::Option<squid_check_types::Id> { true, node.a , ..}; }
+    if node.tag == types::Tag.array { return opt::Option<types::Id> { true, node.a , ..}; }
     let value = info(store, id);
     if value.present && (isFixedOrShaped(value.value.kind) || value.value.kind == min_length_array) {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn isArray(store, id: squid_check_types::Id) -> bool { return arrayElement(store, id).present; }
-fn readableElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn isArray(store, id: types::Id) -> bool { return arrayElement(store, id).present; }
+fn readableElement(store, id: types::Id) -> opt::Option<types::Id> {
     let element = arrayElement(store, id);
     if element.present { return element; }
     let value = info(store, id);
-    if value.present && isView(value.value.kind) { return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..}; }
+    if value.present && isView(value.value.kind) { return opt::Option<types::Id> { true, value.value.element , ..}; }
     if value.present && value.value.kind == shared {
         let inner = arrayElement(store, value.value.element);
         if inner.present { return inner; }
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
 
 
-fn packedElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn packedElement(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == packed {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
     if value.present && value.value.kind == shared {
         let inner = info(store, value.value.element);
         if inner.present && inner.value.kind == packed {
-            return squid_support::Option<squid_check_types::Id> { true, inner.value.element , ..};
+            return opt::Option<types::Id> { true, inner.value.element , ..};
         }
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn isPacked(store, id: squid_check_types::Id) -> bool { return packedElement(store, id).present; }
-fn isOwnedPacked(store, id: squid_check_types::Id) -> bool {
+fn isPacked(store, id: types::Id) -> bool { return packedElement(store, id).present; }
+fn isOwnedPacked(store, id: types::Id) -> bool {
     let value = info(store, id);
     return value.present && value.value.kind == packed;
 }
-fn ownedPackedElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn ownedPackedElement(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == packed {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn seqElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn seqElement(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == seq {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
     if value.present && value.value.kind == shared {
         let inner = info(store, value.value.element);
         if inner.present && inner.value.kind == seq {
-            return squid_support::Option<squid_check_types::Id> { true, inner.value.element , ..};
+            return opt::Option<types::Id> { true, inner.value.element , ..};
         }
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn isSeq(store, id: squid_check_types::Id) -> bool { return seqElement(store, id).present; }
-fn isOwnedSeq(store, id: squid_check_types::Id) -> bool {
+fn isSeq(store, id: types::Id) -> bool { return seqElement(store, id).present; }
+fn isOwnedSeq(store, id: types::Id) -> bool {
     let value = info(store, id);
     return value.present && value.value.kind == seq;
 }
-fn ownedSeqElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn ownedSeqElement(store, id: types::Id) -> opt::Option<types::Id> {
     let value = info(store, id);
     if value.present && value.value.kind == seq {
-        return squid_support::Option<squid_check_types::Id> { true, value.value.element , ..};
+        return opt::Option<types::Id> { true, value.value.element , ..};
     }
-    return squid_support::Option<squid_check_types::Id> { false, 0 , ..};
+    return opt::Option<types::Id> { false, 0 , ..};
 }
-fn indexReadableElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn indexReadableElement(store, id: types::Id) -> opt::Option<types::Id> {
     let element = readableElement(store, id);
     if element.present { return element; }
     return seqElement(store, id);
 }
-fn indexWritableElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn indexWritableElement(store, id: types::Id) -> opt::Option<types::Id> {
     let element = arrayElement(store, id);
     if element.present { return element; }
     return ownedSeqElement(store, id);
 }
-fn inPlaceLoopElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn inPlaceLoopElement(store, id: types::Id) -> opt::Option<types::Id> {
     let element = indexWritableElement(store, id);
     if element.present { return element; }
     return ownedPackedElement(store, id);
 }
-fn iterableElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn iterableElement(store, id: types::Id) -> opt::Option<types::Id> {
     let element = readableElement(store, id);
     if element.present { return element; }
     let packed_elem = packedElement(store, id);
@@ -409,9 +412,9 @@ fn iterableElement(store, id: squid_check_types::Id) -> squid_support::Option<sq
     return seqElement(store, id);
 }
 
-fn loopElement(store, id: squid_check_types::Id) -> squid_support::Option<squid_check_types::Id> {
+fn loopElement(store, id: types::Id) -> opt::Option<types::Id> {
     let shape = info(store, id);
-    if shape.present && shape.value.kind == zipped { return squid_support::some(shape.value.element); }
+    if shape.present && shape.value.kind == zipped { return opt::some(shape.value.element); }
     return iterableElement(store, id);
 }
 
@@ -422,7 +425,7 @@ let iteration: u32 = 0;       // Absent signature.
 let indexed_read: u32 = 1;    // Built-in Unit type ID.
 let indexed_write: u32 = 2;   // Built-in Bool type ID.
 
-fn collectionElement(store, id: squid_check_types::Id, mode: u32) -> squid_support::Option<squid_check_types::Id> {
+fn collectionElement(store, id: types::Id, mode: u32) -> opt::Option<types::Id> {
     if mode == indexed_write { return indexWritableElement(store, id); }
     if mode == indexed_read { return indexReadableElement(store, id); }
     return iterableElement(store, id);
@@ -437,34 +440,34 @@ struct IntSeg { lo: u64, hi: u64 }
 fn isDomainWord(unit: u32, declaration: u32) -> bool {
     return unit == 0xffffffff && declaration >= domain_word_base;
 }
-fn isIntDomain(store, id: squid_check_types::Id) -> bool {
+fn isIntDomain(store, id: types::Id) -> bool {
     if id == 0 { return false; }
     let node = store.node(id);
-    return node.tag == squid_check_types::Tag.nominal && node.a == 0xffffffff && node.b == int_domain;
+    return node.tag == types::Tag.nominal && node.a == 0xffffffff && node.b == int_domain;
 }
-fn isStrDomain(store, id: squid_check_types::Id) -> bool {
+fn isStrDomain(store, id: types::Id) -> bool {
     if id == 0 { return false; }
     let node = store.node(id);
-    return node.tag == squid_check_types::Tag.nominal && node.a == 0xffffffff && node.b == str_domain;
+    return node.tag == types::Tag.nominal && node.a == 0xffffffff && node.b == str_domain;
 }
-fn isDomain(store, id: squid_check_types::Id) -> bool {
+fn isDomain(store, id: types::Id) -> bool {
     return isIntDomain(store, id) || isStrDomain(store, id);
 }
-fn isSignedScalar(ty: squid_check_types::Id) -> bool {
-    return ty == squid_check_types::i8_type || ty == squid_check_types::i16_type || ty == squid_check_types::i32_type || ty == squid_check_types::i64_type;
+fn isSignedScalar(ty: types::Id) -> bool {
+    return ty == types::i8_type || ty == types::i16_type || ty == types::i32_type || ty == types::i64_type;
 }
-fn intDomainCarrier(store, id: squid_check_types::Id) -> squid_check_types::Id {
+fn intDomainCarrier(store, id: types::Id) -> types::Id {
     if !isIntDomain(store, id) { return 0; }
     let args = store.nominalArguments(store.node(id));
     if args.len < 2 { return 0; }
     return args[0];
 }
-fn unwrapDomainCarrier(store, id: squid_check_types::Id) -> squid_check_types::Id {
+fn unwrapDomainCarrier(store, id: types::Id) -> types::Id {
     let c = intDomainCarrier(store, id);
     if c != 0 { return c; }
     return id;
 }
-fn strDomainRecord(store, id: squid_check_types::Id) -> squid_check_types::Id {
+fn strDomainRecord(store, id: types::Id) -> types::Id {
     if !isStrDomain(store, id) { return 0; }
     let args = store.nominalArguments(store.node(id));
     if args.len != 1 { return 0; }
@@ -494,33 +497,33 @@ fn segAdjacent(a_hi: u64, b_lo: u64, signed: bool) -> bool {
     return a_hi < 0xffffffffffffffff && a_hi + 1 >= b_lo;
 }
 
-fn makeDomainWord(store: squid_check_types::Store&, word: u32) -> squid_check_types::Id, squid_error::Error {
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, domain_word_base | (word & 0x7fffffff), .. }, []);
+fn makeDomainWord(store: types::Store&, word: u32) -> types::Id, err::Error {
+    return store.nominal(types::NominalIdentity { 0xffffffff, domain_word_base | (word & 0x7fffffff), .. }, []);
 }
-fn readDomainWord(store, id: squid_check_types::Id) -> u32 {
+fn readDomainWord(store, id: types::Id) -> u32 {
     let n = store.node(id);
-    if n.tag == squid_check_types::Tag.nominal && n.a == 0xffffffff && n.b >= domain_word_base {
+    if n.tag == types::Tag.nominal && n.a == 0xffffffff && n.b >= domain_word_base {
         return n.b & 0x7fffffff;
     }
     return 0;
 }
-fn encodeSeg(store: squid_check_types::Store&, seg: IntSeg) -> squid_check_types::Id, squid_error::Error {
+fn encodeSeg(store: types::Store&, seg: IntSeg) -> types::Id, err::Error {
     if seg.lo <= 0x3fffffff && seg.hi <= 0x3fffffff {
-        let a0, e0 = makeDomainWord(store, seg.lo as u32); if e0 != squid_error::Error.none { return 0, e0; }
-        let a1, e1 = makeDomainWord(store, seg.hi as u32); if e1 != squid_error::Error.none { return 0, e1; }
-        return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, domain_seg, .. }, [a0, a1]);
+        let a0, e0 = makeDomainWord(store, seg.lo as u32); if e0 != err::Error.none { return 0, e0; }
+        let a1, e1 = makeDomainWord(store, seg.hi as u32); if e1 != err::Error.none { return 0, e1; }
+        return store.nominal(types::NominalIdentity { 0xffffffff, domain_seg, .. }, [a0, a1]);
     }
-    let l0, e0 = makeDomainWord(store, (seg.lo & 0x3fffffff) as u32); if e0 != squid_error::Error.none { return 0, e0; }
-    let l1, e1 = makeDomainWord(store, ((seg.lo >> 30) & 0x3fffffff) as u32); if e1 != squid_error::Error.none { return 0, e1; }
-    let l2, e2 = makeDomainWord(store, ((seg.lo >> 60) & 0xf) as u32); if e2 != squid_error::Error.none { return 0, e2; }
-    let h0, e3 = makeDomainWord(store, (seg.hi & 0x3fffffff) as u32); if e3 != squid_error::Error.none { return 0, e3; }
-    let h1, e4 = makeDomainWord(store, ((seg.hi >> 30) & 0x3fffffff) as u32); if e4 != squid_error::Error.none { return 0, e4; }
-    let h2, e5 = makeDomainWord(store, ((seg.hi >> 60) & 0xf) as u32); if e5 != squid_error::Error.none { return 0, e5; }
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, domain_seg, .. }, [l0, l1, l2, h0, h1, h2]);
+    let l0, e0 = makeDomainWord(store, (seg.lo & 0x3fffffff) as u32); if e0 != err::Error.none { return 0, e0; }
+    let l1, e1 = makeDomainWord(store, ((seg.lo >> 30) & 0x3fffffff) as u32); if e1 != err::Error.none { return 0, e1; }
+    let l2, e2 = makeDomainWord(store, ((seg.lo >> 60) & 0xf) as u32); if e2 != err::Error.none { return 0, e2; }
+    let h0, e3 = makeDomainWord(store, (seg.hi & 0x3fffffff) as u32); if e3 != err::Error.none { return 0, e3; }
+    let h1, e4 = makeDomainWord(store, ((seg.hi >> 30) & 0x3fffffff) as u32); if e4 != err::Error.none { return 0, e4; }
+    let h2, e5 = makeDomainWord(store, ((seg.hi >> 60) & 0xf) as u32); if e5 != err::Error.none { return 0, e5; }
+    return store.nominal(types::NominalIdentity { 0xffffffff, domain_seg, .. }, [l0, l1, l2, h0, h1, h2]);
 }
-fn decodeSeg(store, id: squid_check_types::Id) -> IntSeg, bool {
+fn decodeSeg(store, id: types::Id) -> IntSeg, bool {
     let n = store.node(id);
-    if n.tag != squid_check_types::Tag.nominal || n.a != 0xffffffff || n.b != domain_seg {
+    if n.tag != types::Tag.nominal || n.a != 0xffffffff || n.b != domain_seg {
         return IntSeg { 0, 0 }, false;
     }
     let args = store.nominalArguments(n);
@@ -538,19 +541,19 @@ fn decodeSeg(store, id: squid_check_types::Id) -> IntSeg, bool {
     }
     return IntSeg { 0, 0 }, false;
 }
-fn intDomainSingleton(store, id: squid_check_types::Id) -> squid_support::Option<u64> {
-    if !isIntDomain(store, id) { return squid_support::none<u64>(); }
+fn intDomainSingleton(store, id: types::Id) -> opt::Option<u64> {
+    if !isIntDomain(store, id) { return opt::none<u64>(); }
     let args = store.nominalArguments(store.node(id));
-    if args.len != 2 { return squid_support::none<u64>(); }
+    if args.len != 2 { return opt::none<u64>(); }
     let carrier = args[0];
     let seg, ok = decodeSeg(store, args[1]);
-    if !ok || seg.lo != seg.hi { return squid_support::none<u64>(); }
-    if isSignedScalar(carrier) && (seg.lo as i64) < 0 { return squid_support::none<u64>(); }
-    return squid_support::some(seg.lo);
+    if !ok || seg.lo != seg.hi { return opt::none<u64>(); }
+    if isSignedScalar(carrier) && (seg.lo as i64) < 0 { return opt::none<u64>(); }
+    return opt::some(seg.lo);
 }
 
-fn makeIntDomain(store: squid_check_types::Store&, carrier: squid_check_types::Id, raw_segs: const IntSeg[:]) -> squid_check_types::Id, squid_error::Error {
-    if raw_segs.len == 0 { return carrier, squid_error::Error.none; }
+fn makeIntDomain(store: types::Store&, carrier: types::Id, raw_segs: const IntSeg[:]) -> types::Id, err::Error {
+    if raw_segs.len == 0 { return carrier, err::Error.none; }
     let signed = isSignedScalar(carrier);
     var work: IntSeg[32] = [IntSeg { 0, 0 }; 32];
     var n: i64 = 0;
@@ -590,17 +593,17 @@ fn makeIntDomain(store: squid_check_types::Store&, carrier: squid_check_types::I
         merged[0] = IntSeg { merged[0].lo, merged[m - 1].hi };
         m = 1;
     }
-    var args: squid_check_types::Id[17] = [0; 17];
+    var args: types::Id[17] = [0; 17];
     args[0] = carrier;
     for i in 0..m {
         let sid, serr = encodeSeg(store, merged[i]);
-        if serr != squid_error::Error.none { return 0, serr; }
+        if serr != err::Error.none { return 0, serr; }
         args[i + 1] = sid;
     }
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, int_domain, .. }, args[..m + 1]);
+    return store.nominal(types::NominalIdentity { 0xffffffff, int_domain, .. }, args[..m + 1]);
 }
 
-fn readIntDomain(store, id: squid_check_types::Id, out: IntSeg[:]) -> bool, squid_check_types::Id, i64, bool {
+fn readIntDomain(store, id: types::Id, out: IntSeg[:]) -> bool, types::Id, i64, bool {
     if !isIntDomain(store, id) { return false, 0, 0, false; }
     let args = store.nominalArguments(store.node(id));
     if args.len < 2 { return false, 0, 0, false; }
@@ -615,14 +618,14 @@ fn readIntDomain(store, id: squid_check_types::Id, out: IntSeg[:]) -> bool, squi
     return count > 0, carrier, count, signed;
 }
 
-fn intDomainBounds(store, id: squid_check_types::Id) -> bool, squid_check_types::Id, u64, u64, bool {
+fn intDomainBounds(store, id: types::Id) -> bool, types::Id, u64, u64, bool {
     var segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     let ok, carrier, n, signed = readIntDomain(store, id, segs[..]);
     if !ok || n == 0 { return false, 0, 0, 0, false; }
     return true, carrier, segs[0].lo, segs[n - 1].hi, signed;
 }
 
-fn intDomainContains(store, id: squid_check_types::Id, magnitude: u64, negative: bool) -> bool {
+fn intDomainContains(store, id: types::Id, magnitude: u64, negative: bool) -> bool {
     var segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     let ok, _, n, signed = readIntDomain(store, id, segs[..]);
     if !ok { return false; }
@@ -638,21 +641,21 @@ fn intDomainContains(store, id: squid_check_types::Id, magnitude: u64, negative:
     return false;
 }
 
-fn scalarRange(ty: squid_check_types::Id) -> bool, u64, u64, bool {
+fn scalarRange(ty: types::Id) -> bool, u64, u64, bool {
     match ty {
-        squid_check_types::u8_type => { return true, 0, 255, false; },
-        squid_check_types::i8_type => { return true, ((-128 as i64) as! u64), 127, true; },
-        squid_check_types::u16_type => { return true, 0, 65535, false; },
-        squid_check_types::i16_type => { return true, ((-32768 as i64) as! u64), 32767, true; },
-        squid_check_types::u32_type => { return true, 0, 0xffffffff, false; },
-        squid_check_types::i32_type => { return true, ((-2147483648 as i64) as! u64), 0x7fffffff, true; },
-        squid_check_types::u64_type => { return true, 0, 0xffffffffffffffff, false; },
-        squid_check_types::i64_type => { return true, 0x8000000000000000, 0x7fffffffffffffff, true; },
+        types::u8_type => { return true, 0, 255, false; },
+        types::i8_type => { return true, ((-128 as i64) as! u64), 127, true; },
+        types::u16_type => { return true, 0, 65535, false; },
+        types::i16_type => { return true, ((-32768 as i64) as! u64), 32767, true; },
+        types::u32_type => { return true, 0, 0xffffffff, false; },
+        types::i32_type => { return true, ((-2147483648 as i64) as! u64), 0x7fffffff, true; },
+        types::u64_type => { return true, 0, 0xffffffffffffffff, false; },
+        types::i64_type => { return true, 0x8000000000000000, 0x7fffffffffffffff, true; },
         _ => { return false, 0, 0, false; },
     }
 }
 
-fn intDomainFitsScalar(store, dom_id: squid_check_types::Id, target_ty: squid_check_types::Id) -> bool {
+fn intDomainFitsScalar(store, dom_id: types::Id, target_ty: types::Id) -> bool {
     let ok_t, t_lo, t_hi, t_signed = scalarRange(target_ty);
     if !ok_t { return false; }
     let ok_d, _, d_lo, d_hi, d_signed = intDomainBounds(store, dom_id);
@@ -660,7 +663,7 @@ fn intDomainFitsScalar(store, dom_id: squid_check_types::Id, target_ty: squid_ch
     return valLeMixed(t_lo, t_signed, d_lo, d_signed) && valLeMixed(d_hi, d_signed, t_hi, t_signed);
 }
 
-fn intDomainSubset(store, sub_id: squid_check_types::Id, sup_id: squid_check_types::Id) -> bool {
+fn intDomainSubset(store, sub_id: types::Id, sup_id: types::Id) -> bool {
     var sub_segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     var sup_segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     let ok_a, _, na, sa = readIntDomain(store, sub_id, sub_segs[..]);
@@ -678,29 +681,29 @@ fn intDomainSubset(store, sub_id: squid_check_types::Id, sup_id: squid_check_typ
     return true;
 }
 
-fn unionIntDomains(store: squid_check_types::Store&, a_id: squid_check_types::Id, b_id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+fn unionIntDomains(store: types::Store&, a_id: types::Id, b_id: types::Id) -> types::Id, err::Error {
     var sa_segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     var sb_segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     let oka, ca, na, sgn_a = readIntDomain(store, a_id, sa_segs[..]);
     let okb, cb, nb, sgn_b = readIntDomain(store, b_id, sb_segs[..]);
-    if !oka || !okb { return 0, squid_error::Error.type_mismatch; }
+    if !oka || !okb { return 0, err::Error.type_mismatch; }
     // Pick widest common carrier
     var carrier = ca;
     if ca != cb {
         if sgn_a || sgn_b {
-            carrier = if ca == squid_check_types::i64_type || cb == squid_check_types::i64_type ||
-                         ca == squid_check_types::u32_type || cb == squid_check_types::u32_type ||
-                         ca == squid_check_types::u64_type || cb == squid_check_types::u64_type {
-                squid_check_types::i64_type
-            } else { squid_check_types::i32_type };
-            if intDomainFitsScalar(store, a_id, squid_check_types::i32_type) && intDomainFitsScalar(store, b_id, squid_check_types::i32_type) {
-                carrier = squid_check_types::i32_type;
+            carrier = if ca == types::i64_type || cb == types::i64_type ||
+                         ca == types::u32_type || cb == types::u32_type ||
+                         ca == types::u64_type || cb == types::u64_type {
+                types::i64_type
+            } else { types::i32_type };
+            if intDomainFitsScalar(store, a_id, types::i32_type) && intDomainFitsScalar(store, b_id, types::i32_type) {
+                carrier = types::i32_type;
             }
         } else {
-            if ca == squid_check_types::u64_type || cb == squid_check_types::u64_type { carrier = squid_check_types::u64_type; }
-            else if ca == squid_check_types::u32_type || cb == squid_check_types::u32_type { carrier = squid_check_types::u32_type; }
-            else if ca == squid_check_types::u16_type || cb == squid_check_types::u16_type { carrier = squid_check_types::u16_type; }
-            else { carrier = squid_check_types::u8_type; }
+            if ca == types::u64_type || cb == types::u64_type { carrier = types::u64_type; }
+            else if ca == types::u32_type || cb == types::u32_type { carrier = types::u32_type; }
+            else if ca == types::u16_type || cb == types::u16_type { carrier = types::u16_type; }
+            else { carrier = types::u8_type; }
         }
     }
     var both: IntSeg[32] = [IntSeg { 0, 0 }; 32];
@@ -710,22 +713,22 @@ fn unionIntDomains(store: squid_check_types::Store&, a_id: squid_check_types::Id
     return makeIntDomain(store, carrier, both[..k]);
 }
 
-fn strDomainIndex(store, id: squid_check_types::Id, sym: u32) -> i64 {
+fn strDomainIndex(store, id: types::Id, sym: u32) -> i64 {
     let rec_id = strDomainRecord(store, id);
     if rec_id == 0 { return -1; }
     let rec = store.node(rec_id);
-    if rec.tag != squid_check_types::Tag.record { return -1; }
+    if rec.tag != types::Tag.record { return -1; }
     for i in 0..rec.b {
         if store.recordField(rec, i).name == sym { return i as i64; }
     }
     return -1;
 }
 
-fn strDomainSubset(store, sub_id: squid_check_types::Id, sup_id: squid_check_types::Id) -> bool {
+fn strDomainSubset(store, sub_id: types::Id, sup_id: types::Id) -> bool {
     let sub_rec_id = strDomainRecord(store, sub_id);
     if sub_rec_id == 0 || !isStrDomain(store, sup_id) { return false; }
     let sub_rec = store.node(sub_rec_id);
-    if sub_rec.tag != squid_check_types::Tag.record { return false; }
+    if sub_rec.tag != types::Tag.record { return false; }
     for i in 0..sub_rec.b {
         if strDomainIndex(store, sup_id, store.recordField(sub_rec, i).name) < 0 { return false; }
     }
@@ -740,8 +743,8 @@ fn strLt(a: const u8[:], b: const u8[:]) -> bool {
     return a.len < b.len;
 }
 
-fn makeStrDomain(store: squid_check_types::Store&, pool: const squid_parse_symbols::Pool&, raw_syms: const u32[:]) -> squid_check_types::Id, squid_error::Error {
-    if raw_syms.len == 0 { return 0, squid_error::Error.type_mismatch; }
+fn makeStrDomain(store: types::Store&, pool: const squid_parse_symbols::Pool&, raw_syms: const u32[:]) -> types::Id, err::Error {
+    if raw_syms.len == 0 { return 0, err::Error.type_mismatch; }
     var syms: u32[>..] = [];
     for s in raw_syms {
         var dup = false;
@@ -759,22 +762,22 @@ fn makeStrDomain(store: squid_check_types::Store&, pool: const squid_parse_symbo
         }
         syms[j] = key;
     }
-    var fields: squid_check_types::Field[>..] = [];
+    var fields: types::Field[>..] = [];
     for s in syms {
-        fields.push(squid_check_types::Field { name: s, ty: squid_check_types::unit, .. });
+        fields.push(types::Field { name: s, ty: types::unit, .. });
     }
     let rec, rerr = store.record(fields);
-    if rerr != squid_error::Error.none { return 0, rerr; }
-    return store.nominal(squid_check_types::NominalIdentity { 0xffffffff, str_domain, .. }, [rec]);
+    if rerr != err::Error.none { return 0, rerr; }
+    return store.nominal(types::NominalIdentity { 0xffffffff, str_domain, .. }, [rec]);
 }
 
-fn unionStrDomains(store: squid_check_types::Store&, pool: const squid_parse_symbols::Pool&, a_id: squid_check_types::Id, b_id: squid_check_types::Id) -> squid_check_types::Id, squid_error::Error {
+fn unionStrDomains(store: types::Store&, pool: const squid_parse_symbols::Pool&, a_id: types::Id, b_id: types::Id) -> types::Id, err::Error {
     let ra = strDomainRecord(store, a_id);
     let rb = strDomainRecord(store, b_id);
-    if ra == 0 || rb == 0 { return 0, squid_error::Error.type_mismatch; }
+    if ra == 0 || rb == 0 { return 0, err::Error.type_mismatch; }
     let na = store.node(ra);
     let nb = store.node(rb);
-    if na.tag != squid_check_types::Tag.record || nb.tag != squid_check_types::Tag.record { return 0, squid_error::Error.type_mismatch; }
+    if na.tag != types::Tag.record || nb.tag != types::Tag.record { return 0, err::Error.type_mismatch; }
     var syms: u32[>..] = [];
     for i in 0..na.b { syms.push(store.recordField(na, i).name); }
     for i in 0..nb.b { syms.push(store.recordField(nb, i).name); }
@@ -806,7 +809,7 @@ fn subtractIntSegs(segs: IntSeg[:], n: i64, cut_lo: u64, cut_hi: u64, signed: bo
     return lim;
 }
 
-fn isTextType(store, id: squid_check_types::Id) -> bool {
+fn isTextType(store, id: types::Id) -> bool {
     let n = store.node(id);
-    return n.tag == squid_check_types::Tag.array && n.a == squid_check_types::u32_type;
+    return n.tag == types::Tag.array && n.a == types::u32_type;
 }

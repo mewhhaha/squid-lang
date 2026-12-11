@@ -1,14 +1,15 @@
 // Body-free catalog payload. Every list names this interface's frozen tables.
 namespace squid_reuse_principal_interface;
+namespace types = squid_check_types;
 import check.types;
 import check.frozen_types;
 import check.capability_flow;
 import parse.ast;
 import backend.opaque_storage;
 import support.option;
-type Identity = squid_check_types::NominalIdentity;
-type List = squid_check_types::List;
-type Id = squid_check_types::Id;
+type Identity = types::NominalIdentity;
+type List = types::List;
+type Id = types::Id;
 enum Kind { global, local, parameter, external }
 struct ExternalTarget { unit: u32, binding: u32 }
 fn hash(value:ExternalTarget)->u64 {return ::hash_combine(::hash(value.unit),::hash(value.binding));}
@@ -25,13 +26,13 @@ struct Nominal {
 let forwarded_constructor:u32=0xffffffff;
 struct Constructor {
     private: bool = false, identity: Identity, nominal: u32, tag: u32, name: u32,
-    scheme: squid_check_types::Scheme = squid_check_types::Scheme {..}, payload: Id = 0,
+    scheme: types::Scheme = types::Scheme {..}, payload: Id = 0,
     declared_record: bool = false,
     // In a worker's checked module, scheme.root can hold the call parameter.
     // The result of this pure monomorphic constructor is its family.
     deferred_result: bool = false,
 }
-struct Associated { identity: Identity, member: u32, operator: squid_check_types::Operator, binding: u32, target: ExternalTarget = ExternalTarget { 0, 0 , ..} }
+struct Associated { identity: Identity, member: u32, operator: types::Operator, binding: u32, target: ExternalTarget = ExternalTarget { 0, 0 , ..} }
 struct EffectFamily {
     private: bool = false, identity: Identity, name: u32, callable: bool = false,
     parameters: List = List {..}, variables: List = List {..}, patterns: List = List {..},
@@ -41,7 +42,7 @@ struct EffectTemplate { identity: Identity, family: u32, name: u32, parameter: I
 struct Binding {
     capability_parameters: squid_check_capability_flow::Parameters = squid_check_capability_flow::Parameters {..},
     private: bool = false, name: u32, kind: Kind, named_function: bool,
-    ty: Id, scheme: squid_check_types::Scheme, external: squid_support::Option<ExternalTarget>,
+    ty: Id, scheme: types::Scheme, external: squid_support::Option<ExternalTarget>,
 }
 enum ContractMemberKind { defined_type, abstract_type, value }
 struct ContractMember { contract: Identity, name: u32, kind: ContractMemberKind, root: Id = 0 }
@@ -67,12 +68,12 @@ struct ImplementationMember {
 struct MemberTemplate { binding: u32, contract: Identity, name: u32, arguments: List }
 struct Interface {
     unit: u32, graph: squid_check_frozen_types::Graph, patterns: squid_check_frozen_types::PatternGraph,
-    bindings: const Binding[:], obligations: const squid_check_types::Obligation[:],
+    bindings: const Binding[:], obligations: const types::Obligation[:],
     nominals: const Nominal[:],
     constructors: const Constructor[:], effect_families: const EffectFamily[:],
     effect_templates: const EffectTemplate[:], associated: const Associated[:],
-    contracts: const Contract[:], contract_predicates: const squid_check_types::Obligation[:],
+    contracts: const Contract[:], contract_predicates: const types::Obligation[:],
     contract_members: const ContractMember[:], implementations: const Implementation[:],
-    implementation_predicates: const squid_check_types::Obligation[:],
+    implementation_predicates: const types::Obligation[:],
     implementation_members: const ImplementationMember[:], member_templates: const MemberTemplate[:],
 }

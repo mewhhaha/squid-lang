@@ -18,11 +18,16 @@
 //     zero Wasm overhead for programs that do not use `~[T]`).
 //   - O(1) persistent `fork` rollback via monotonic `seq_min_mutable_epoch` bumped on fork entry.
 namespace squid_direct_function;
+namespace core = squid_check_core;
+namespace emit = squid_direct_emit;
+namespace rt = squid_direct_runtime;
+namespace wasmty = squid_direct_types;
+namespace wasm = squid_direct_writer;
 import .function;
 
-let OP_i32_ctz = squid_direct_writer::OP_i32_ctz;
-let OP_i32_popcnt = squid_direct_writer::OP_i32_popcnt;
-let OP_i64_popcnt = squid_direct_writer::OP_i64_popcnt;
+let OP_i32_ctz = wasm::OP_i32_ctz;
+let OP_i32_popcnt = wasm::OP_i32_popcnt;
+let OP_i64_popcnt = wasm::OP_i64_popcnt;
 
 let SEQ_KIND_INTERNAL: u32 = 0;
 let SEQ_KIND_FLAT: u32 = 1;
@@ -101,9 +106,9 @@ fn align4(v: u32) -> u32 { return (v + 3) & 0xfffffffc; }
 
 fn computeSeqPlan(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> SeqPlan, Error {
     let eb, eberr = flatBytes(g, f, elem_ty, id);
-    if eberr != squid_direct_types::Error.none { return SeqPlan {}, eberr; }
+    if eberr != Error.none { return SeqPlan {}, eberr; }
     let packed, perr = computePackedPlan(g, f, elem_ty, id);
-    if perr != squid_direct_types::Error.none { return SeqPlan {}, perr; }
+    if perr != Error.none { return SeqPlan {}, perr; }
     var sp = SeqPlan {
         elem_ty: elem_ty,
         elem_bytes: eb,
@@ -133,7 +138,7 @@ fn computeSeqPlan(g: Generator&, f: const Fn&, elem_ty: Ty, id: u32) -> SeqPlan,
     }
     sp.flat_leaf_bytes = align16(16 + sp.leaf_cap * eb);
     sp.focus_bytes = align16(16 + sp.leaf_cap * eb);
-    return sp, squid_direct_types::Error.none;
+    return sp, Error.none;
 }
 
 // Helper emission convenience for pushing/popping arbitrary Val words.
@@ -142,10 +147,10 @@ fn seqPushVal(g: Generator&, val: Val) {
 }
 fn seqValFromParams(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     let lay, lerr = g.types.layout(ty);
-    if lerr != squid_direct_types::Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
+    if lerr != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
     let start = g.s.words.len as u32;
     for wt in lay { g.s.words.push(local(g, f, wt)); }
-    return Val { ty, start, lay.len as u32 }, squid_direct_types::Error.none;
+    return Val { ty, start, lay.len as u32 }, Error.none;
 }
 
 // ---- Lazy Seq runtime: globals, 16-byte-aligned bump slab, release, SIMD routing ----
@@ -156,7 +161,7 @@ struct SeqScratchMark {
     labels: i64, handles: i64, handle_cells: i64
 }
 
-fn markSeqScratch(s: const squid_direct_emit::State&) -> SeqScratchMark {
+fn markSeqScratch(s: const emit::State&) -> SeqScratchMark {
     return SeqScratchMark {
         code: s.code.len, relocations: squid_direct_relocations::mark(),
         locals: s.locals.len, labels: s.labels.len,
@@ -164,7 +169,7 @@ fn markSeqScratch(s: const squid_direct_emit::State&) -> SeqScratchMark {
     };
 }
 
-fn rewindSeqScratch(s: squid_direct_emit::State&, mark: SeqScratchMark) {
+fn rewindSeqScratch(s: emit::State&, mark: SeqScratchMark) {
     squid_direct_relocations::rewind(mark.relocations);
     s.code.resize(mark.code);
     s.locals.resize(mark.locals);
@@ -174,8 +179,8 @@ fn rewindSeqScratch(s: squid_direct_emit::State&, mark: SeqScratchMark) {
 }
 
 fn ensureSeqRuntime(g: Generator&) -> Error {
-    if g.s.seq_rt_ready { return squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return squid_direct_types::Error.unsupported; }
+    if g.s.seq_rt_ready { return Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return Error.unsupported; }
     let rt = g.runtime_();
     g.s.seq_slab_head = g.module.addGlobal(VT_i32, true, 0);
     g.s.seq_bump_ptr = g.module.addGlobal(VT_i32, true, 0);
@@ -368,7 +373,7 @@ fn ensureSeqRuntime(g: Generator&) -> Error {
         finishWith(g, simd_fn, nf, false, 0, 0, 0);
         rewindSeqScratch(s, scratch);
     }
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 fn emitSeqSimdFindInline(g: Generator&, nf: const Fn&, node_ptr: u32, p: u32, vp: u32, mask: u32) {
@@ -410,16 +415,16 @@ fn emitSeqSimdFindInline(g: Generator&, nf: const Fn&, node_ptr: u32, p: u32, vp
 }
 
 fn emitSeqForkBump(g: Generator&) -> Error {
-    if !g.types.has_seq_type { return squid_direct_types::Error.none; }
+    if !g.types.has_seq_type { return Error.none; }
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return err; }
+    if err != Error.none { return err; }
     gget(g, g.s.seq_epoch);
     i32Const(g, 1);
     op(g, OP_i32_add);
     gset(g, g.s.seq_epoch);
     gget(g, g.s.seq_epoch);
     gset(g, g.s.seq_min_mutable_epoch);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 fn emitSeqReleaseCall(g: Generator&) {
@@ -496,22 +501,22 @@ fn patchSeqReleaseEntries(g: Generator&, inits: const u32[:]) {
     if !g.s.seq_rt_ready { return; }
     let rt = g.runtime_();
     var pre: u8[>..<] = [];
-    pre.push(squid_direct_writer::OP_i32_const);
-    squid_direct_writer::sleb(pre, 1);
-    pre.push(squid_direct_writer::OP_call);
-    squid_direct_writer::uleb(pre, rt.release);
+    pre.push(wasm::OP_i32_const);
+    wasm::sleb(pre, 1);
+    pre.push(wasm::OP_call);
+    wasm::uleb(pre, rt.release);
     var post: u8[>..<] = [];
-    post.push(squid_direct_writer::OP_i32_const);
-    squid_direct_writer::sleb(post, 0);
-    post.push(squid_direct_writer::OP_call);
-    squid_direct_writer::uleb(post, rt.rewind_stack);
+    post.push(wasm::OP_i32_const);
+    wasm::sleb(post, 0);
+    post.push(wasm::OP_call);
+    wasm::uleb(post, rt.rewind_stack);
     var ins: u8[>..<] = [];
-    ins.push(squid_direct_writer::OP_call);
-    squid_direct_writer::uleb(ins, g.s.seq_release_fn);
+    ins.push(wasm::OP_call);
+    wasm::uleb(ins, g.s.seq_release_fn);
 
     var fns: u32[>..<] = [];
     for exp in g.module.exports {
-        if exp.kind == squid_direct_writer::EXPORT_function { fns.push(exp.index); }
+        if exp.kind == wasm::EXPORT_function { fns.push(exp.index); }
     }
     for init_fn in inits { fns.push(init_fn); }
     for fn_id in fns {
@@ -523,11 +528,11 @@ fn patchSeqReleaseEntries(g: Generator&, inits: const u32[:]) {
 
 fn ensureSeqNextEpoch(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(0xffffffff, 108);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(0xffffffff, 108);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -543,16 +548,16 @@ fn ensureSeqNextEpoch(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(0xffffffff, 100);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(0xffffffff, 100);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -630,16 +635,16 @@ fn ensureSeqRebuildPrefixes(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 fn ensureSeqNodeNew2(g: Generator&) -> u32, Error {
     let rebuild_fn, rerr = ensureSeqRebuildPrefixes(g);
-    if rerr != squid_direct_types::Error.none { return 0, rerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 101);
+    if rerr != Error.none { return 0, rerr; }
+    let key = emit::key64(0xffffffff, 101);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -666,16 +671,16 @@ fn ensureSeqNodeNew2(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 fn ensureSeqNodeClone(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(0xffffffff, 102);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(0xffffffff, 102);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -696,16 +701,16 @@ fn ensureSeqNodeClone(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     let rebuild_fn, rerr = ensureSeqRebuildPrefixes(g);
-    if rerr != squid_direct_types::Error.none { return 0, rerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 103);
+    if rerr != Error.none { return 0, rerr; }
+    let key = emit::key64(0xffffffff, 103);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -749,18 +754,18 @@ fn ensureSeqNodeUnrev(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Slices an un-reversed internal node's children[start..end]. Returns 0 if empty,
 // the single child edge if count == 1 (automatic height collapse!), or a fresh node.
 fn ensureSeqNodeSlice(g: Generator&) -> u32, Error {
     let rebuild_fn, rerr = ensureSeqRebuildPrefixes(g);
-    if rerr != squid_direct_types::Error.none { return 0, rerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 104);
+    if rerr != Error.none { return 0, rerr; }
+    let key = emit::key64(0xffffffff, 104);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -802,16 +807,16 @@ fn ensureSeqNodeSlice(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 fn ensureSeqHdrOpen(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(0xffffffff, 105);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(0xffffffff, 105);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
@@ -837,18 +842,18 @@ fn ensureSeqHdrOpen(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // O(1) persistent copy / reverse: marks source shared (unlogged so fork rollback never restores stale owner_epoch!),
 // clones 48-byte SeqHeader with fresh epoch and root_rev ^= flip_rev.
 fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
     let ep_fn, eerr = ensureSeqNextEpoch(g);
-    if eerr != squid_direct_types::Error.none { return 0, eerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 106);
+    if eerr != Error.none { return 0, eerr; }
+    let key = emit::key64(0xffffffff, 106);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
@@ -863,7 +868,7 @@ fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
     let dst_hdr = local32(g, nf);
     let len = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base);
+    loadI32(g, rt::entry_base);
     lset(g, src_hdr);
     // Mark source shared (unlogged write to owner_epoch/fast_epochs = 0 -> safe even across fork!).
     lget(g, src_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
@@ -882,7 +887,7 @@ fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // seq_ensure_writable(slot, gen) -> (entry, hdr, epoch):
@@ -890,11 +895,11 @@ fn ensureSeqHdrCloneShared(g: Generator&) -> u32, Error {
 // under active fork and assigns a fresh writable epoch.
 fn ensureSeqWritable(g: Generator&) -> u32, Error {
     let ep_fn, eerr = ensureSeqNextEpoch(g);
-    if eerr != squid_direct_types::Error.none { return 0, eerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 109);
+    if eerr != Error.none { return 0, eerr; }
+    let key = emit::key64(0xffffffff, 109);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
@@ -908,17 +913,17 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     let hdr = local32(g, nf);
     let ep = local32(g, nf);
     lget(g, slot); lget(g, gen); callf(g, rt.check); ltee(g, entry);
-    loadI32(g, squid_direct_runtime::entry_capacity);
-    i32Const(g, squid_direct_runtime::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz);
+    loadI32(g, rt::entry_capacity);
+    i32Const(g, rt::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz);
     trap(g, nf);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, hdr);
     lget(g, hdr); loadI32(g, SEQ_HDR_EPOCH); ltee(g, ep);
     gget(g, g.s.seq_min_mutable_epoch);
     op(g, OP_i32_lt_u);
     let need_ep = open(g, nf, OP_if_);
     if rt.has_fork {
         recordBeforeWrite(g, nf, slot, hdr, 0, SEQ_HDR_BYTES);
-        recordBeforeWrite(g, nf, slot, entry, squid_direct_runtime::entry_length, 4);
+        recordBeforeWrite(g, nf, slot, entry, rt::entry_length, 4);
     }
     callf(g, ep_fn); lset(g, ep);
     lget(g, hdr); lget(g, ep); storeI32(g, SEQ_HDR_EPOCH);
@@ -927,18 +932,18 @@ fn ensureSeqWritable(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // seq_iter_next_leaf(stack_mem, sp) -> (new_sp, leaf_edge):
 // Advances an explicit 8-level traversal stack to the next leaf edge (with propagated rev bit).
 fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(0xffffffff, 107);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(0xffffffff, 107);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1005,7 +1010,7 @@ fn ensureSeqIterNextLeaf(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // ---- Per-element-type leaf helpers (Flat, Packed-Sum with SIMD rank, Packed-SoA, Span, Repeat, Ramp) ----
@@ -1050,19 +1055,19 @@ fn emitSeqSumRank(g: Generator&, f: Fn&, leaf_ptr: u32, ci_loc: u32, p_loc: u32)
     lget(g, mhi); op(g, OP_i32_or);
     lset(g, mhi);
     // Combine into 64-bit mask, keep bits < p_loc, i64.popcnt!
-    lget(g, mlo); op(g, squid_direct_writer::OP_i64_extend_i32_u);
-    lget(g, mhi); op(g, squid_direct_writer::OP_i64_extend_i32_u);
+    lget(g, mlo); op(g, wasm::OP_i64_extend_i32_u);
+    lget(g, mhi); op(g, wasm::OP_i64_extend_i32_u);
     i64Const(g, 32);
-    op(g, squid_direct_writer::OP_i64_shl);
-    op(g, squid_direct_writer::OP_i64_or);
+    op(g, wasm::OP_i64_shl);
+    op(g, wasm::OP_i64_or);
     i64Const(g, 1);
-    lget(g, p_loc); op(g, squid_direct_writer::OP_i64_extend_i32_u);
-    op(g, squid_direct_writer::OP_i64_shl);
+    lget(g, p_loc); op(g, wasm::OP_i64_extend_i32_u);
+    op(g, wasm::OP_i64_shl);
     i64Const(g, 1);
-    op(g, squid_direct_writer::OP_i64_sub);
-    op(g, squid_direct_writer::OP_i64_and);
+    op(g, wasm::OP_i64_sub);
+    op(g, wasm::OP_i64_and);
     op(g, OP_i64_popcnt);
-    op(g, squid_direct_writer::OP_i32_wrap_i64);
+    op(g, wasm::OP_i32_wrap_i64);
     lset(g, rank);
     return rank;
 }
@@ -1107,11 +1112,11 @@ fn emitSeqSumEnsureCap(g: Generator&, f: Fn&, leaf_ptr: u32, sp: const SeqPlan&,
 // Kind 1: seq_leaf_create(epoch) -> leaf_ptr
 fn ensureSeqLeafCreate(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 1);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(sp.elem_ty, 1);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1136,17 +1141,17 @@ fn ensureSeqLeafCreate(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 2: seq_leaf_clone(leaf_ptr, epoch) -> new_leaf_ptr (canonical leaves only)
 fn ensureSeqLeafClone(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 2);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(sp.elem_ty, 2);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1183,19 +1188,19 @@ fn ensureSeqLeafClone(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 3: seq_leaf_get(leaf_edge, p) -> val... (ALL 6 leaf flavors + reversal bit!)
 fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 3);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(sp.elem_ty, 3);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1229,7 +1234,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, base);
             let addr = emitOffsetAddress(g, nf, base, p, sp.elem_bytes);
             let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
-            if err2 != squid_direct_types::Error.none {
+            if err2 != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, err2;
             }
@@ -1248,7 +1253,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 lget(g, ptr); i32Const(g, sp.soa_col_off[st]); op(g, OP_i32_add); lset(g, col_base);
                 let addr = emitOffsetAddress(g, nf, col_base, p, sp.packed.stream_stride[st]);
                 let loaded, err2 = loadElement(g, nf, addr, 0, fty, 0);
-                if err2 != squid_direct_types::Error.none {
+                if err2 != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, err2;
                 }
@@ -1256,7 +1261,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             }
         }
         let assembled, aerr = assembleSoaVal(g, nf, sp.packed, fvals, 0);
-        if aerr != squid_direct_types::Error.none {
+        if aerr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, aerr;
         }
@@ -1265,7 +1270,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     } else {
         // SEQ_KIND_PACKED_SUM: load ci = tags[p], compute SIMD rank, decode variant!
         let cases, cerr = g.types.variants(sp.elem_ty);
-        if cerr != squid_direct_types::Error.none {
+        if cerr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
@@ -1287,14 +1292,14 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 lset(g, sub_base);
                 let addr = emitOffsetAddress(g, nf, sub_base, rank, sp.packed.stream_stride[st]);
                 let loaded, err2 = loadElement(g, nf, addr, 0, pty, 0);
-                if err2 != squid_direct_types::Error.none {
+                if err2 != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, err2;
                 }
                 payload = loaded;
             }
             let wrapped, werr = wrapVariant(g, nf, sp.elem_ty, vtag, payload, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1316,7 +1321,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, sbase);
         let addr = emitOffsetAddress(g, nf, sbase, p, sp.elem_bytes);
         let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
-        if err2 != squid_direct_types::Error.none {
+        if err2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, err2;
         }
@@ -1334,7 +1339,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let rbase = local32(g, nf);
         lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, rbase);
         let loaded, err2 = loadElement(g, nf, rbase, 0, sp.elem_ty, 0);
-        if err2 != squid_direct_types::Error.none {
+        if err2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, err2;
         }
@@ -1344,7 +1349,7 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
 
     // LEAF_RAMP (kind == 6, U32 only)
-    if sp.elem_ty == squid_direct_types::u32_ {
+    if sp.elem_ty == wasmty::u32_ {
         lget(g, ptr); loadI32(g, SEQ_RAMP_START);
         lget(g, p);
         lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
@@ -1356,19 +1361,19 @@ fn ensureSeqLeafGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 4: seq_leaf_append_one(leaf_ptr, val...) -> void (mutable non-full canonical leaf)
 fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let err = ensureSeqRuntime(g);
-    if err != squid_direct_types::Error.none { return 0, err; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 4);
+    if err != Error.none { return 0, err; }
+    let key = emit::key64(sp.elem_ty, 4);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32];
     for wt in lay { ptypes.push(wt); }
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
@@ -1378,7 +1383,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     var nf = newFn(g, 1, 0);
     let leaf = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -1392,7 +1397,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, leaf); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, base);
             let addr = emitOffsetAddress(g, nf, base, idx, sp.elem_bytes);
             let werr = writeElement(g, nf, addr, 0, val, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1401,7 +1406,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         var inner_val = val;
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, val, sp.packed.soa_nominal_tag, 0);
-            if uerr != squid_direct_types::Error.none {
+            if uerr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
@@ -1413,14 +1418,14 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             var fv = neverVal();
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
@@ -1430,7 +1435,7 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, leaf); i32Const(g, sp.soa_col_off[st]); op(g, OP_i32_add); lset(g, cbase);
             let addr = emitOffsetAddress(g, nf, cbase, idx, sp.packed.stream_stride[st]);
             let werr = writeElement(g, nf, addr, 0, fv, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1438,13 +1443,13 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     } else {
         // SEQ_KIND_PACKED_SUM
         let cases, cerr = g.types.variants(sp.elem_ty);
-        if cerr != squid_direct_types::Error.none {
+        if cerr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
         let vtag_loc = local32(g, nf);
         let terr = emitValueTag(g, nf, val, 0);
-        if terr != squid_direct_types::Error.none {
+        if terr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, terr;
         }
@@ -1463,12 +1468,12 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 let sub_ptr, sub_len = emitSeqSumEnsureCap(g, nf, leaf, sp, st);
                 let addr = emitOffsetAddress(g, nf, sub_ptr, sub_len, sp.packed.stream_stride[st]);
                 let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
-                if uerr != squid_direct_types::Error.none {
+                if uerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, uerr;
                 }
                 let werr = writeElement(g, nf, addr, 0, uw, 0);
-                if werr != squid_direct_types::Error.none {
+                if werr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, werr;
                 }
@@ -1485,19 +1490,19 @@ fn ensureSeqLeafAppendOne(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 5: seq_leaf_set_canon(leaf_edge, p, val..., epoch) -> new_edge (canonical leaves kind <= 3 only)
 fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let clone_fn, cerr = ensureSeqLeafClone(g, sp);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 5);
+    if cerr != Error.none { return 0, cerr; }
+    let key = emit::key64(sp.elem_ty, 5);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32, VT_i32];
     for wt in lay { ptypes.push(wt); }
     ptypes.push(VT_i32);
@@ -1509,7 +1514,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let edge = local(g, nf, VT_i32);
     let p_in = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -1537,7 +1542,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, base);
             let addr = emitOffsetAddress(g, nf, base, p, sp.elem_bytes);
             let werr = writeElement(g, nf, addr, 0, val, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1546,7 +1551,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         var inner_val = val;
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, val, sp.packed.soa_nominal_tag, 0);
-            if uerr != squid_direct_types::Error.none {
+            if uerr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
@@ -1558,14 +1563,14 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             var fv = neverVal();
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
@@ -1575,7 +1580,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, ptr); i32Const(g, sp.soa_col_off[st]); op(g, OP_i32_add); lset(g, cbase);
             let addr = emitOffsetAddress(g, nf, cbase, p, sp.packed.stream_stride[st]);
             let werr = writeElement(g, nf, addr, 0, fv, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1583,7 +1588,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     } else {
         // SEQ_KIND_PACKED_SUM: update old/new variant payload using SIMD rank!
         let cases, cerr2 = g.types.variants(sp.elem_ty);
-        if cerr2 != squid_direct_types::Error.none {
+        if cerr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, cerr2;
         }
@@ -1593,7 +1598,7 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, ptr); lget(g, p); op(g, OP_i32_add);
         memOp(g, OP_i32_load8_u, 0, SEQ_SUM_TAGS); lset(g, old_ci);
         let terr = emitValueTag(g, nf, val, 0);
-        if terr != squid_direct_types::Error.none {
+        if terr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, terr;
         }
@@ -1620,12 +1625,12 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, ptr); loadI32(g, SEQ_SUM_SUB_PTRS + ((st - 1) as u32) * 4); lset(g, sub_base);
             let addr = emitOffsetAddress(g, nf, sub_base, rank, sp.packed.stream_stride[st]);
             let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
-            if uerr != squid_direct_types::Error.none {
+            if uerr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             let werr = writeElement(g, nf, addr, 0, uw, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1678,12 +1683,12 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             lget(g, dst_a); lget(g, src_a); lget(g, mbytes); memoryCopyOp(g);
             close(g, nf);
             let uw, uerr = unwrapVariant(g, nf, val, vtag, 0);
-            if uerr != squid_direct_types::Error.none {
+            if uerr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
             let werr = writeElement(g, nf, src_a, 0, uw, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -1699,21 +1704,21 @@ fn ensureSeqLeafSetCanon(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 6: seq_leaf_merge(a_edge, b_edge, epoch) -> merged_leaf_ptr (two canonical leaves, len_a + len_b <= C)
 fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let create_fn, crerr = ensureSeqLeafCreate(g, sp);
-    if crerr != squid_direct_types::Error.none { return 0, crerr; }
+    if crerr != Error.none { return 0, crerr; }
     let get_fn, gerr = ensureSeqLeafGet(g, sp);
-    if gerr != squid_direct_types::Error.none { return 0, gerr; }
+    if gerr != Error.none { return 0, gerr; }
     let app_fn, aerr = ensureSeqLeafAppendOne(g, sp);
-    if aerr != squid_direct_types::Error.none { return 0, aerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 6);
+    if aerr != Error.none { return 0, aerr; }
+    let key = emit::key64(sp.elem_ty, 6);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1767,22 +1772,22 @@ fn ensureSeqLeafMerge(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 7: seq_leaf_split(leaf_edge, k, epoch) -> (left_edge, right_edge)
 // O(1) on LEAF_SPAN, LEAF_REPEAT, LEAF_RAMP! Exact split on canonical leaves!
 fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let create_fn, crerr = ensureSeqLeafCreate(g, sp);
-    if crerr != squid_direct_types::Error.none { return 0, crerr; }
+    if crerr != Error.none { return 0, crerr; }
     let get_fn, gerr = ensureSeqLeafGet(g, sp);
-    if gerr != squid_direct_types::Error.none { return 0, gerr; }
+    if gerr != Error.none { return 0, gerr; }
     let app_fn, aerr = ensureSeqLeafAppendOne(g, sp);
-    if aerr != squid_direct_types::Error.none { return 0, aerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 7);
+    if aerr != Error.none { return 0, aerr; }
+    let key = emit::key64(sp.elem_ty, 7);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1862,7 +1867,7 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
 
     // LEAF_RAMP: O(1) two 32-byte ramp descriptors!
-    if sp.elem_ty == squid_direct_types::u32_ {
+    if sp.elem_ty == wasmty::u32_ {
         lget(g, kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
         let ramp_if = open(g, nf, OP_if_);
         let rstart = local32(g, nf);
@@ -1922,21 +1927,21 @@ fn ensureSeqLeafSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 21: seq_leaf_unrev_sum(leaf_ptr, epoch) -> forward LEAF_PACKED_SUM (used by reversed fused loops)
 fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let create_fn, crerr = ensureSeqLeafCreate(g, sp);
-    if crerr != squid_direct_types::Error.none { return 0, crerr; }
+    if crerr != Error.none { return 0, crerr; }
     let get_fn, gerr = ensureSeqLeafGet(g, sp);
-    if gerr != squid_direct_types::Error.none { return 0, gerr; }
+    if gerr != Error.none { return 0, gerr; }
     let app_fn, aerr = ensureSeqLeafAppendOne(g, sp);
-    if aerr != squid_direct_types::Error.none { return 0, aerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 21);
+    if aerr != Error.none { return 0, aerr; }
+    let key = emit::key64(sp.elem_ty, 21);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -1961,7 +1966,7 @@ fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // ---- Tree operations (SIMD-routed get, balanced RRB concat, split, CoW set) ----
@@ -1969,13 +1974,13 @@ fn ensureSeqLeafUnrevSum(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 // Kind 8: seq_tree_get(edge, i) -> val...
 fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
-    if lgerr != squid_direct_types::Error.none { return 0, lgerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 8);
+    if lgerr != Error.none { return 0, lgerr; }
+    let key = emit::key64(sp.elem_ty, 8);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -2041,7 +2046,7 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 9: seq_tree_concat_inner(a_edge, b_edge, epoch) -> (r1, r2)
@@ -2049,17 +2054,17 @@ fn ensureSeqTreeGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 // and compacting adjacent internal nodes cleanly.
 fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let rebuild_fn, rerr = ensureSeqRebuildPrefixes(g);
-    if rerr != squid_direct_types::Error.none { return 0, rerr; }
+    if rerr != Error.none { return 0, rerr; }
     let clone_node_fn, cnerr = ensureSeqNodeClone(g);
-    if cnerr != squid_direct_types::Error.none { return 0, cnerr; }
+    if cnerr != Error.none { return 0, cnerr; }
     let unrev_fn, uerr = ensureSeqNodeUnrev(g);
-    if uerr != squid_direct_types::Error.none { return 0, uerr; }
+    if uerr != Error.none { return 0, uerr; }
     let merge_leaf_fn, mlerr = ensureSeqLeafMerge(g, sp);
-    if mlerr != squid_direct_types::Error.none { return 0, mlerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 9);
+    if mlerr != Error.none { return 0, mlerr; }
+    let key = emit::key64(sp.elem_ty, 9);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let rt = g.runtime_();
@@ -2270,19 +2275,19 @@ fn ensureSeqTreeConcatInner(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 10: seq_tree_concat(a_edge, b_edge, epoch) -> merged_edge
 fn ensureSeqTreeConcat(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let inner_fn, ierr = ensureSeqTreeConcatInner(g, sp);
-    if ierr != squid_direct_types::Error.none { return 0, ierr; }
+    if ierr != Error.none { return 0, ierr; }
     let new2_fn, nerr = ensureSeqNodeNew2(g);
-    if nerr != squid_direct_types::Error.none { return 0, nerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 10);
+    if nerr != Error.none { return 0, nerr; }
+    let key = emit::key64(sp.elem_ty, 10);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -2311,21 +2316,21 @@ fn ensureSeqTreeConcat(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 11: seq_tree_split(edge, k, epoch) -> (left_edge, right_edge)
 fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let leaf_split_fn, lserr = ensureSeqLeafSplit(g, sp);
-    if lserr != squid_direct_types::Error.none { return 0, lserr; }
+    if lserr != Error.none { return 0, lserr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
+    if cerr != Error.none { return 0, cerr; }
     let slice_fn, slerr = ensureSeqNodeSlice(g);
-    if slerr != squid_direct_types::Error.none { return 0, slerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 11);
+    if slerr != Error.none { return 0, slerr; }
+    let key = emit::key64(sp.elem_ty, 11);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -2401,21 +2406,21 @@ fn ensureSeqTreeSplit(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 12: seq_tree_set_fast(edge, i, val..., epoch) -> new_edge (0 if landed on generative/span leaf)
 fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let clone_node_fn, cnerr = ensureSeqNodeClone(g);
-    if cnerr != squid_direct_types::Error.none { return 0, cnerr; }
+    if cnerr != Error.none { return 0, cnerr; }
     let leaf_set_fn, lserr = ensureSeqLeafSetCanon(g, sp);
-    if lserr != squid_direct_types::Error.none { return 0, lserr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 12);
+    if lserr != Error.none { return 0, lserr; }
+    let key = emit::key64(sp.elem_ty, 12);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32, VT_i32];
     for wt in lay { ptypes.push(wt); }
     ptypes.push(VT_i32);
@@ -2427,7 +2432,7 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let edge = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -2496,27 +2501,27 @@ fn ensureSeqTreeSetFast(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 13: seq_tree_set(edge, i, val..., epoch) -> new_edge
 fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let fast_fn, ferr = ensureSeqTreeSetFast(g, sp);
-    if ferr != squid_direct_types::Error.none { return 0, ferr; }
+    if ferr != Error.none { return 0, ferr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != squid_direct_types::Error.none { return 0, serr; }
+    if serr != Error.none { return 0, serr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
+    if cerr != Error.none { return 0, cerr; }
     let create_fn, crerr = ensureSeqLeafCreate(g, sp);
-    if crerr != squid_direct_types::Error.none { return 0, crerr; }
+    if crerr != Error.none { return 0, crerr; }
     let app_fn, aerr = ensureSeqLeafAppendOne(g, sp);
-    if aerr != squid_direct_types::Error.none { return 0, aerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 13);
+    if aerr != Error.none { return 0, aerr; }
+    let key = emit::key64(sp.elem_ty, 13);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32, VT_i32];
     for wt in lay { ptypes.push(wt); }
     ptypes.push(VT_i32);
@@ -2528,7 +2533,7 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let edge = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -2554,7 +2559,7 @@ fn ensureSeqTreeSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // ---- Readable FocusGap helpers ----
@@ -2606,11 +2611,11 @@ fn emitSeqFocusMoveGap(g: Generator&, f: Fn&, sp: const SeqPlan&, focus: u32, ta
 // Kind 14: seq_focus_to_leaf(focus_ptr, epoch) -> leaf_ptr (0 if live_len == 0)
 fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let create_fn, crerr = ensureSeqLeafCreate(g, sp);
-    if crerr != squid_direct_types::Error.none { return 0, crerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 14);
+    if crerr != Error.none { return 0, crerr; }
+    let key = emit::key64(sp.elem_ty, 14);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -2672,14 +2677,14 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         op(g, OP_select); lset(g, phys);
         let a1 = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let v1, err1 = readFlat(g, nf, a1, 0, sp.elem_ty, 0);
-        if err1 != squid_direct_types::Error.none {
+        if err1 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, err1;
         }
         var inner_val = v1;
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, nf, v1, sp.packed.soa_nominal_tag, 0);
-            if uerr != squid_direct_types::Error.none {
+            if uerr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, uerr;
             }
@@ -2691,21 +2696,21 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
             var fv = neverVal();
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, nf, inner_val, fi, 0);
-                if gerr != squid_direct_types::Error.none {
+                if gerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, gerr;
                 }
                 fv = got;
             }
             let werr = writeElement(g, nf, col_ptrs[st], 0, fv, 0);
-            if werr != squid_direct_types::Error.none {
+            if werr != Error.none {
                 rewindSeqScratch(s, scratch);
                 return 0, werr;
             }
@@ -2718,7 +2723,7 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     } else {
         // Inline SEQ_KIND_PACKED_SUM packing with in-register sub-stream pointers/lens/caps (zero app_fn calls!).
         let cases, cerr = g.types.variants(sp.elem_ty);
-        if cerr != squid_direct_types::Error.none {
+        if cerr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, cerr;
         }
@@ -2746,12 +2751,12 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         op(g, OP_select); lset(g, phys);
         let a1 = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let v1, err1 = readFlat(g, nf, a1, 0, sp.elem_ty, 0);
-        if err1 != squid_direct_types::Error.none {
+        if err1 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, err1;
         }
         let terr = emitValueTag(g, nf, v1, 0);
-        if terr != squid_direct_types::Error.none {
+        if terr != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, terr;
         }
@@ -2791,12 +2796,12 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
                 close(g, nf);
                 let paddr = emitOffsetAddress(g, nf, sub_ptrs[si], sub_lens[si], step);
                 let uw, uerr = unwrapVariant(g, nf, v1, vtag, 0);
-                if uerr != squid_direct_types::Error.none {
+                if uerr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, uerr;
                 }
                 let werr = writeElement(g, nf, paddr, 0, uw, 0);
-                if werr != squid_direct_types::Error.none {
+                if werr != Error.none {
                     rewindSeqScratch(s, scratch);
                     return 0, werr;
                 }
@@ -2822,21 +2827,21 @@ fn ensureSeqFocusToLeaf(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 15: seq_normalized_root(hdr_ptr, epoch) -> root_edge (with root_rev applied & focus merged; non-destructive!)
 fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let f2l_fn, ferr = ensureSeqFocusToLeaf(g, sp);
-    if ferr != squid_direct_types::Error.none { return 0, ferr; }
+    if ferr != Error.none { return 0, ferr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != squid_direct_types::Error.none { return 0, serr; }
+    if serr != Error.none { return 0, serr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 15);
+    if cerr != Error.none { return 0, cerr; }
+    let key = emit::key64(sp.elem_ty, 15);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -2888,7 +2893,7 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Type-independent O(1)-amortized in-place right-spine leaf append:
@@ -2897,11 +2902,11 @@ fn ensureSeqNormalizedRoot(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 // zero memory.copy, and exact radix_shift preservation!
 fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     let new2_fn, n2err = ensureSeqNodeNew2(g);
-    if n2err != squid_direct_types::Error.none { return 0, n2err; }
-    let key = squid_direct_emit::key64(0xffffffff, 110);
+    if n2err != Error.none { return 0, n2err; }
+    let key = emit::key64(0xffffffff, 110);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -3128,23 +3133,23 @@ fn ensureSeqTreePushLeaf(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 16: seq_flush_focus(hdr_ptr, epoch) -> void (mutates hdr in base frame, keeping hdr.root_rev!)
 fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let f2l_fn, ferr = ensureSeqFocusToLeaf(g, sp);
-    if ferr != squid_direct_types::Error.none { return 0, ferr; }
+    if ferr != Error.none { return 0, ferr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != squid_direct_types::Error.none { return 0, serr; }
+    if serr != Error.none { return 0, serr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
+    if cerr != Error.none { return 0, cerr; }
     let push_leaf_fn, plerr = ensureSeqTreePushLeaf(g);
-    if plerr != squid_direct_types::Error.none { return 0, plerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 16);
+    if plerr != Error.none { return 0, plerr; }
+    let key = emit::key64(sp.elem_ty, 16);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], []));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -3250,7 +3255,7 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // ---- Header-level entry helpers: get, set, insert (push/push_front/insert), remove (pop/pop_front/remove) ----
@@ -3260,13 +3265,13 @@ fn ensureSeqFlushFocus(g: Generator&, sp: const SeqPlan&) -> u32, Error {
 // and tree descent + v128 SIMD routing + FLAT/SPAN/RAMP leaf reads run inline with zero inner calls!
 fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
-    if lgerr != squid_direct_types::Error.none { return 0, lgerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 17);
+    if lgerr != Error.none { return 0, lgerr; }
+    let key = emit::key64(sp.elem_ty, 17);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -3328,7 +3333,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let loaded, err2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
-        if err2 != squid_direct_types::Error.none {
+        if err2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, err2;
         }
@@ -3378,7 +3383,7 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, lbase);
         let laddr = emitOffsetAddress(g, nf, lbase, lpos, sp.elem_bytes);
         let loaded_f, ferr2 = loadElement(g, nf, laddr, 0, sp.elem_ty, 0);
-        if ferr2 != squid_direct_types::Error.none {
+        if ferr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, ferr2;
         }
@@ -3397,14 +3402,14 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, ptr); loadI32(g, SEQ_SPAN_PTR); lset(g, sbase);
         let saddr = emitOffsetAddress(g, nf, sbase, spos, sp.elem_bytes);
         let loaded_s, serr2 = loadElement(g, nf, saddr, 0, sp.elem_ty, 0);
-        if serr2 != squid_direct_types::Error.none {
+        if serr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, serr2;
         }
         seqPushVal(g, loaded_s);
         op(g, OP_return_);
         close(g, nf);
-        if sp.elem_ty == squid_direct_types::u32_ {
+        if sp.elem_ty == wasmty::u32_ {
             lget(g, kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
             let is_ramp = open(g, nf, OP_if_);
             let rpos = local32(g, nf);
@@ -3454,21 +3459,21 @@ fn ensureSeqHdrGet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 18: seq_hdr_set(slot, gen, idx, val...) -> void
 fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let wr_fn, werr = ensureSeqWritable(g);
-    if werr != squid_direct_types::Error.none { return 0, werr; }
+    if werr != Error.none { return 0, werr; }
     let tset_fn, tserr = ensureSeqTreeSet(g, sp);
-    if tserr != squid_direct_types::Error.none { return 0, tserr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 18);
+    if tserr != Error.none { return 0, tserr; }
+    let key = emit::key64(sp.elem_ty, 18);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32, VT_i32, VT_i32];
     for wt in lay { ptypes.push(wt); }
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
@@ -3480,7 +3485,7 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let gen = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -3539,7 +3544,7 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, phys, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
-        if werr2 != squid_direct_types::Error.none {
+        if werr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
@@ -3557,21 +3562,21 @@ fn ensureSeqHdrSet(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Kind 19: seq_hdr_insert(slot, gen, idx, val...) -> void (unified O(1)-focus push / push_front / insert!)
 fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let wr_fn, werr = ensureSeqWritable(g);
-    if werr != squid_direct_types::Error.none { return 0, werr; }
+    if werr != Error.none { return 0, werr; }
     let flush_fn, ferr = ensureSeqFlushFocus(g, sp);
-    if ferr != squid_direct_types::Error.none { return 0, ferr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 19);
+    if ferr != Error.none { return 0, ferr; }
+    let key = emit::key64(sp.elem_ty, 19);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     var ptypes: ValType[>..] = [VT_i32, VT_i32, VT_i32];
     for wt in lay { ptypes.push(wt); }
     let fn_id = g.module.addFunction(g.module.signature(ptypes[..], []));
@@ -3583,7 +3588,7 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let gen = local(g, nf, VT_i32);
     let idx = local(g, nf, VT_i32);
     let val, verr = seqValFromParams(g, nf, sp.elem_ty, 0);
-    if verr != squid_direct_types::Error.none {
+    if verr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, verr;
     }
@@ -3689,7 +3694,7 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, ge, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
-        if werr2 != squid_direct_types::Error.none {
+        if werr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
@@ -3701,7 +3706,7 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, gs, sp.elem_bytes);
         let werr2 = writeElement(g, nf, addr, 0, val, 0);
-        if werr2 != squid_direct_types::Error.none {
+        if werr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, werr2;
         }
@@ -3711,7 +3716,7 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     close(g, nf);
     lget(g, total); i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     // Arm fast-append / fast-prepend cached epochs in SeqHeader for O(1) inline push/push_front/pop_front!
     let cur_fstart = local32(g, nf);
     let cur_fold = local32(g, nf);
@@ -3735,7 +3740,7 @@ fn ensureSeqHdrInsert(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // Write the next count U32s following the removed first element of a ramp.
@@ -3778,17 +3783,17 @@ fn emitSeqRampRefill(g: Generator&, f: Fn&, dst: u32, count: u32, first: u32, le
 // Kind 20: seq_hdr_remove(slot, gen, idx) -> val... (unified O(1)-focus/shadow pop / pop_front / remove!)
 fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let wr_fn, werr = ensureSeqWritable(g);
-    if werr != squid_direct_types::Error.none { return 0, werr; }
+    if werr != Error.none { return 0, werr; }
     let flush_fn, ferr = ensureSeqFlushFocus(g, sp);
-    if ferr != squid_direct_types::Error.none { return 0, ferr; }
+    if ferr != Error.none { return 0, ferr; }
     let tget_fn, tgerr = ensureSeqTreeGet(g, sp);
-    if tgerr != squid_direct_types::Error.none { return 0, tgerr; }
-    let key = squid_direct_emit::key64(sp.elem_ty, 20);
+    if tgerr != Error.none { return 0, tgerr; }
+    let key = emit::key64(sp.elem_ty, 20);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let lay, lerr = g.types.layout(sp.elem_ty);
-    if lerr != squid_direct_types::Error.none { return 0, lerr; }
+    if lerr != Error.none { return 0, lerr; }
     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], lay));
     g.s.seq_helpers.put(key, fn_id);
     let s .= g.s;
@@ -3815,7 +3820,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     let root = local32(g, nf);
     let tlen = local32(g, nf);
     let res_val, rverr = fresh(g, nf, sp.elem_ty, 0);
-    if rverr != squid_direct_types::Error.none {
+    if rverr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, rverr;
     }
@@ -3861,7 +3866,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, nf, dbase, ge, sp.elem_bytes);
         let loaded, lerr2 = loadElement(g, nf, addr, 0, sp.elem_ty, 0);
-        if lerr2 != squid_direct_types::Error.none {
+        if lerr2 != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, lerr2;
         }
@@ -3869,7 +3874,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     }
     lget(g, foc); lget(g, ge); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_FOC_GEND);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     // Re-arm fast prepend/pop_front when removing from front of focus!
     lget(g, hdr);
     lget(g, epoch); i32Const(g, 0);
@@ -3895,14 +3900,14 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, fstart); lget(g, fold); op(g, OP_i32_add); callf(g, tget_fn);
     let loaded_f, lferr = pop(g, nf, sp.elem_ty, 0);
-    if lferr != squid_direct_types::Error.none {
+    if lferr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, lferr;
     }
     let _ = copy(g, nf, loaded_f, res_val, 0);
     lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_HDR_FOLDLEN);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     seqPushVal(g, res_val); op(g, OP_return_);
     close(g, nf);
 
@@ -3913,7 +3918,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, p); callf(g, tget_fn);
     let loaded_b, lberr = pop(g, nf, sp.elem_ty, 0);
-    if lberr != squid_direct_types::Error.none {
+    if lberr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, lberr;
     }
@@ -3921,7 +3926,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); lget(g, p); storeI32(g, SEQ_HDR_FSTART);
     lget(g, hdr); lget(g, fold); i32Const(g, 1); op(g, OP_i32_add); storeI32(g, SEQ_HDR_FOLDLEN);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     seqPushVal(g, res_val); op(g, OP_return_);
     close(g, nf);
 
@@ -3954,12 +3959,12 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let is_lf = open(g, nf, OP_if_);
         lget(g, lmeta); i32Const(g, 15); op(g, OP_i32_and); lset(g, lmeta);
         lget(g, lmeta); i32Const(g, SEQ_KIND_FLAT); op(g, OP_i32_eq);
-        if sp.elem_ty == squid_direct_types::u32_ {
+        if sp.elem_ty == wasmty::u32_ {
             lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq); op(g, OP_i32_or);
         }
         let refillable = open(g, nf, OP_if_);
         lget(g, lcur); loadI32(g, SEQ_LEAF_LEN); lset(g, llen);
-        if sp.elem_ty == squid_direct_types::u32_ {
+        if sp.elem_ty == wasmty::u32_ {
             // A ramp can span arbitrarily many words. Shadow only one focus-sized prefix.
             lget(g, llen); i32Const(g, sp.leaf_cap); op(g, OP_i32_gt_u);
             lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq); op(g, OP_i32_and);
@@ -3972,7 +3977,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let good_lf = open(g, nf, OP_if_);
         // Both FLAT and RAMP store their first U32 at SEQ_LEAF_DATA.
         let loaded_0, l0err = loadElement(g, nf, lcur, SEQ_LEAF_DATA, sp.elem_ty, 0);
-        if l0err != squid_direct_types::Error.none {
+        if l0err != Error.none {
             rewindSeqScratch(s, scratch);
             return 0, l0err;
         }
@@ -4001,7 +4006,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         let fbase = local32(g, nf);
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, fbase);
         let dst_a = emitOffsetAddress(g, nf, fbase, new_ge, sp.elem_bytes);
-        if sp.elem_ty == squid_direct_types::u32_ {
+        if sp.elem_ty == wasmty::u32_ {
             lget(g, lmeta); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
             let ramp = open(g, nf, OP_if_);
             emitSeqRampRefill(g, nf, dst_a, rem_cnt, w(g, res_val, 0), lcur);
@@ -4012,7 +4017,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, lcur); i32Const(g, SEQ_LEAF_DATA + sp.elem_bytes); op(g, OP_i32_add);
         lget(g, cbytes);
         memoryCopyOp(g);
-        if sp.elem_ty == squid_direct_types::u32_ { close(g, nf); }
+        if sp.elem_ty == wasmty::u32_ { close(g, nf); }
         lget(g, foc); lget(g, epoch); storeI32(g, SEQ_FOC_EPOCH);
         lget(g, foc); i32Const(g, 0); storeI32(g, SEQ_FOC_GSTART);
         lget(g, foc); lget(g, new_ge); storeI32(g, SEQ_FOC_GEND);
@@ -4021,7 +4026,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
         lget(g, hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FSTART);
         lget(g, hdr); lget(g, llen); storeI32(g, SEQ_HDR_FOLDLEN);
         lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-        lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+        lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
         lget(g, hdr); lget(g, epoch); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
         seqPushVal(g, res_val); op(g, OP_return_);
         close(g, nf);
@@ -4039,7 +4044,7 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); loadI32(g, SEQ_HDR_ROOT); lset(g, root);
     lget(g, root); lget(g, p); callf(g, tget_fn);
     let loaded_t, lterr = pop(g, nf, sp.elem_ty, 0);
-    if lterr != squid_direct_types::Error.none {
+    if lterr != Error.none {
         rewindSeqScratch(s, scratch);
         return 0, lterr;
     }
@@ -4062,21 +4067,21 @@ fn ensureSeqHdrRemove(g: Generator&, sp: const SeqPlan&) -> u32, Error {
     lget(g, hdr); i32Const(g, 1); storeI32(g, SEQ_HDR_FOLDLEN);
     close(g, nf);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     seqPushVal(g, res_val);
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 // ---- Public emitters called by storageOp / data / calls / control ----
 
 fn emitSeqEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     let ep_fn, eerr = ensureSeqNextEpoch(g);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     i32Const(g, 0);
     i32Const(g, 0);
@@ -4084,25 +4089,25 @@ fn emitSeqEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     callf(g, ep_fn);
     callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 fn emitSeqFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Val, Error {
     let handle, herr = emitSeqEmpty(g, f, ty, id);
-    if herr != squid_direct_types::Error.none { return handle, herr; }
-    if values.len == 0 { return handle, squid_direct_types::Error.none; }
+    if herr != Error.none { return handle, herr; }
+    if values.len == 0 { return handle, Error.none; }
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ins_fn, ierr = ensureSeqHdrInsert(g, sp);
-    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+    if ierr != Error.none { return neverVal(), ierr; }
     for idx in 0..(values.len as i64) {
         let v = g.s.vals[values.start + idx];
         let noted = noteStoreToSlot(g, f, w(g, handle, 0), v);
-        if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+        if noted != Error.none { return neverVal(), noted; }
         lget(g, w(g, handle, 0));
         lget(g, w(g, handle, 1));
         i32Const(g, idx as u32);
@@ -4110,18 +4115,18 @@ fn emitSeqFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) -> Va
         callf(g, ins_fn);
     }
     invalidateCheckedOwner(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 fn emitSeqReadVal(g: Generator&, f: Fn&, container: Val, index: u32, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let get_fn, gerr = ensureSeqHdrGet(g, sp);
-    if gerr != squid_direct_types::Error.none { return neverVal(), gerr; }
+    if gerr != Error.none { return neverVal(), gerr; }
     let hdr_base, length = ensureCheckedArray(g, f, container);
-    if elem_ty == squid_direct_types::u32_ && hdr_base == f.read_ramp_base {
+    if elem_ty == wasmty::u32_ && hdr_base == f.read_ramp_base {
         lget(g, index); lget(g, length); op(g, OP_i32_ge_u); trap(g, f);
         lget(g, index); lget(g, f.read_ramp_step); op(g, OP_i32_mul);
         lget(g, f.read_ramp_start); op(g, OP_i32_add);
@@ -4135,20 +4140,20 @@ fn emitSeqReadVal(g: Generator&, f: Fn&, container: Val, index: u32, id: u32) ->
 
 fn emitSeqSetVal(g: Generator&, f: Fn&, container: Val, index: u32, value: Val, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let set_fn, serr = ensureSeqHdrSet(g, sp);
-    if serr != squid_direct_types::Error.none { return neverVal(), serr; }
+    if serr != Error.none { return neverVal(), serr; }
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+    if noted != Error.none { return neverVal(), noted; }
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     lget(g, index);
     seqPushVal(g, value);
     callf(g, set_fn);
     invalidateCheckedContainers(f);
-    return container, squid_direct_types::Error.none;
+    return container, Error.none;
 }
 
 recursive fn emitSeqIndexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i64) -> Val, Error {
@@ -4156,33 +4161,33 @@ recursive fn emitSeqIndexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val
     let info = m.updateInfo(id);
     let selectors = m.updateSelectors(id);
     let pos_val, perr = expr(g, f, selectors[at].index);
-    if perr != squid_direct_types::Error.none { return pos_val, perr; }
+    if perr != Error.none { return pos_val, perr; }
     let index, ierr = scalarLocal(g, f, pos_val, id);
-    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
-    if at + 1 < selectors.len && selectors[at + 1].kind == squid_check_core::UpdateKind.index {
+    if ierr != Error.none { return neverVal(), ierr; }
+    if at + 1 < selectors.len && selectors[at + 1].kind == core::UpdateKind.index {
         let inner, rerr = emitSeqReadVal(g, f, container, index, id);
-        if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+        if rerr != Error.none { return neverVal(), rerr; }
         let _, uerr = indexedUpdate(g, f, id, inner, at + 1);
-        if uerr != squid_direct_types::Error.none { return neverVal(), uerr; }
-        return container, squid_direct_types::Error.none;
+        if uerr != Error.none { return neverVal(), uerr; }
+        return container, Error.none;
     }
     var replacement = neverVal();
     if at + 1 == selectors.len {
         if info.self_binding != 0 && uses(g, f, info.self_binding) != 0 {
             let old, rerr = emitSeqReadVal(g, f, container, index, id);
-            if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+            if rerr != Error.none { return neverVal(), rerr; }
             bindPut(g, f, info.self_binding, old);
         }
         let val, verr = stmt(g, f, info.value);
-        if verr != squid_direct_types::Error.none { return val, verr; }
-        if val.ty == squid_direct_types::never { return val, squid_direct_types::Error.none; }
+        if verr != Error.none { return val, verr; }
+        if val.ty == wasmty::never { return val, Error.none; }
         replacement = val;
     } else {
         let old, rerr = emitSeqReadVal(g, f, container, index, id);
-        if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+        if rerr != Error.none { return neverVal(), rerr; }
         let updated, uerr = updateAt(g, f, id, old, at + 1);
-        if uerr != squid_direct_types::Error.none { return updated, uerr; }
-        if updated.ty == squid_direct_types::never { return updated, squid_direct_types::Error.none; }
+        if uerr != Error.none { return updated, uerr; }
+        if updated.ty == wasmty::never { return updated, Error.none; }
         replacement = updated;
     }
     return emitSeqSetVal(g, f, container, index, replacement, id);
@@ -4190,19 +4195,19 @@ recursive fn emitSeqIndexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val
 
 fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ins_fn, ierr = ensureSeqHdrInsert(g, sp);
-    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+    if ierr != Error.none { return neverVal(), ierr; }
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+    if noted != Error.none { return neverVal(), noted; }
     let entry = ensureCheckedGrow(g, f, container);
     let hdr = local32(g, f);
     let total = local32(g, f);
     let foc = local32(g, f);
     let gs = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, hdr);
     let push_done = open(g, f, OP_block);
     lget(g, hdr); loadI32(g, SEQ_HDR_FAST_APPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
@@ -4216,15 +4221,15 @@ fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, se
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, f, dbase, gs, sp.elem_bytes);
         let werr = writeElement(g, f, addr, 0, value, id);
-        if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        if werr != Error.none { return neverVal(), werr; }
     }
     lget(g, foc); lget(g, gs); i32Const(g, 1); op(g, OP_i32_add);
     storeI32(g, SEQ_FOC_GSTART);
     let ntotal = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, rt::entry_length);
     i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     br(g, f, OP_br, push_done);
     close(g, f);
     close(g, f);
@@ -4236,23 +4241,23 @@ fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, se
     callf(g, ins_fn);
     close(g, f);
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
-    return container, squid_direct_types::Error.none;
+    return container, Error.none;
 }
 
 fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ins_fn, ierr = ensureSeqHdrInsert(g, sp);
-    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+    if ierr != Error.none { return neverVal(), ierr; }
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+    if noted != Error.none { return neverVal(), noted; }
     let entry = ensureCheckedGrow(g, f, container);
     let hdr = local32(g, f);
     let foc = local32(g, f);
     let ge = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, hdr);
     let push_done = open(g, f, OP_block);
     lget(g, hdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
@@ -4267,14 +4272,14 @@ fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u3
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, f, dbase, ge, sp.elem_bytes);
         let werr = writeElement(g, f, addr, 0, value, id);
-        if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        if werr != Error.none { return neverVal(), werr; }
     }
     lget(g, foc); lget(g, ge); storeI32(g, SEQ_FOC_GEND);
     let ntotal = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, rt::entry_length);
     i32Const(g, 1); op(g, OP_i32_add); lset(g, ntotal);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     br(g, f, OP_br, push_done);
     close(g, f);
     close(g, f);
@@ -4285,30 +4290,30 @@ fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u3
     callf(g, ins_fn);
     close(g, f);
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
-    return container, squid_direct_types::Error.none;
+    return container, Error.none;
 }
 
 fn emitSeqInsertVal(g: Generator&, f: Fn&, container: Val, index: u32, value: Val, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ins_fn, ierr = ensureSeqHdrInsert(g, sp);
-    if ierr != squid_direct_types::Error.none { return neverVal(), ierr; }
+    if ierr != Error.none { return neverVal(), ierr; }
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
+    if noted != Error.none { return neverVal(), noted; }
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     lget(g, index);
     seqPushVal(g, value);
     callf(g, ins_fn);
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
-    return container, squid_direct_types::Error.none;
+    return container, Error.none;
 }
 
 fn emitSeqPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, selective: bool = false) -> Val, Error {
     let len, lerr = lengthOf(g, f, container, id);
-    if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+    if lerr != Error.none { return neverVal(), lerr; }
     lget(g, len); op(g, OP_i32_eqz); trap(g, f);
     let last = local32(g, f);
     lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); lset(g, last);
@@ -4317,18 +4322,18 @@ fn emitSeqPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, selecti
 
 fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let rem_fn, rerr = ensureSeqHdrRemove(g, sp);
-    if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+    if rerr != Error.none { return neverVal(), rerr; }
     let out, oerr = fresh(g, f, ty, id);
-    if oerr != squid_direct_types::Error.none { return out, oerr; }
+    if oerr != Error.none { return out, oerr; }
     let entry = ensureCheckedGrow(g, f, container);
     let hdr = local32(g, f);
     let foc = local32(g, f);
     let ge = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_base); lset(g, hdr);
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, hdr);
     let pop_done = open(g, f, OP_block);
     lget(g, hdr); loadI32(g, SEQ_HDR_FAST_PREPEND_EP);
     gget(g, g.s.seq_min_mutable_epoch); op(g, OP_i32_ge_u);
@@ -4342,16 +4347,16 @@ fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, se
         lget(g, foc); i32Const(g, SEQ_FOC_DATA); op(g, OP_i32_add); lset(g, dbase);
         let addr = emitOffsetAddress(g, f, dbase, ge, sp.elem_bytes);
         let loaded, lerr = loadElement(g, f, addr, 0, ty, id);
-        if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+        if lerr != Error.none { return neverVal(), lerr; }
         let _ = copy(g, f, loaded, out, id);
     }
     lget(g, foc); lget(g, ge); i32Const(g, 1); op(g, OP_i32_add);
     storeI32(g, SEQ_FOC_GEND);
     let ntotal = local32(g, f);
-    lget(g, entry); loadI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); loadI32(g, rt::entry_length);
     i32Const(g, 1); op(g, OP_i32_sub); lset(g, ntotal);
     lget(g, hdr); lget(g, ntotal); storeI32(g, SEQ_HDR_LEN);
-    lget(g, entry); lget(g, ntotal); storeI32(g, squid_direct_runtime::entry_length);
+    lget(g, entry); lget(g, ntotal); storeI32(g, rt::entry_length);
     br(g, f, OP_br, pop_done);
     close(g, f);
     close(g, f);
@@ -4360,74 +4365,74 @@ fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, se
     i32Const(g, 0);
     callf(g, rem_fn);
     let val, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return val, perr; }
+    if perr != Error.none { return val, perr; }
     let _ = copy(g, f, val, out, id);
     close(g, f);
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
-    return out, squid_direct_types::Error.none;
+    return out, Error.none;
 }
 
 fn emitSeqRemoveVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id: u32, selective: bool = false) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let rem_fn, rerr = ensureSeqHdrRemove(g, sp);
-    if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+    if rerr != Error.none { return neverVal(), rerr; }
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     lget(g, index);
     callf(g, rem_fn);
     let val, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return val, perr; }
+    if perr != Error.none { return val, perr; }
     if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
-    return val, squid_direct_types::Error.none;
+    return val, Error.none;
 }
 
 // O(1) persistent copy (48 bytes, zero focus flush!)
 fn emitSeqCopyVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> Val, Error {
     let clone_fn, cerr = ensureSeqHdrCloneShared(g);
-    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+    if cerr != Error.none { return neverVal(), cerr; }
     noteAllocation(f);
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     i32Const(g, 0);
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 // O(1) persistent reverse (48 bytes, zero focus flush, flips root_rev ^= 1!)
 fn emitSeqReverseVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> Val, Error {
     let clone_fn, cerr = ensureSeqHdrCloneShared(g);
-    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+    if cerr != Error.none { return neverVal(), cerr; }
     noteAllocation(f);
     lget(g, w(g, container, 0));
     lget(g, w(g, container, 1));
     i32Const(g, 1);
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 // O(log_16 m) split (O(1) on LEAF_SPAN / LEAF_REPEAT / LEAF_RAMP!) -> (~[T], ~[T])
 fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, container.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-    if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
+    if nerr != Error.none { return neverVal(), nerr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != squid_direct_types::Error.none { return neverVal(), serr; }
+    if serr != Error.none { return neverVal(), serr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let rt = g.runtime_();
     let src_hdr = local32(g, f);
@@ -4439,7 +4444,7 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     let l_len = local32(g, f);
     let r_len = local32(g, f);
     lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    loadI32(g, rt::entry_base); lset(g, src_hdr);
     lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, index); lget(g, total); op(g, OP_i32_gt_u); trap(g, f);
     // Mark source shared (unlogged)
@@ -4455,33 +4460,33 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     let seq_ty = g.types.words[g.types.node(ty).a];
     lget(g, l_edge); lget(g, l_len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let left_val, lv_err = pop(g, f, seq_ty, id);
-    if lv_err != squid_direct_types::Error.none { return neverVal(), lv_err; }
+    if lv_err != Error.none { return neverVal(), lv_err; }
     lget(g, r_edge); lget(g, r_len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let right_val, rv_err = pop(g, f, seq_ty, id);
-    if rv_err != squid_direct_types::Error.none { return neverVal(), rv_err; }
+    if rv_err != Error.none { return neverVal(), rv_err; }
     let s .= g.s;
     let start = s.words.len as u32;
     s.words.push(w(g, left_val, 0));
     s.words.push(w(g, left_val, 1));
     s.words.push(w(g, right_val, 0));
     s.words.push(w(g, right_val, 1));
-    return Val { ty, start, 4 }, squid_direct_types::Error.none;
+    return Val { ty, start, 4 }, Error.none;
 }
 
 // O(log_16 m) non-destructive persistent concat!
 fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-    if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
+    if nerr != Error.none { return neverVal(), nerr; }
     let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-    if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+    if cerr != Error.none { return neverVal(), cerr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let rt = g.runtime_();
     let ha = local32(g, f); let hb = local32(g, f);
@@ -4491,9 +4496,9 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     let ra = local32(g, f); let rb = local32(g, f);
     let merged = local32(g, f);
     lget(g, w(g, left, 0)); lget(g, w(g, left, 1)); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base); lset(g, ha);
+    loadI32(g, rt::entry_base); lset(g, ha);
     lget(g, w(g, right, 0)); lget(g, w(g, right, 1)); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base); lset(g, hb);
+    loadI32(g, rt::entry_base); lset(g, hb);
     lget(g, ha); loadI32(g, SEQ_HDR_LEN); lset(g, la);
     lget(g, hb); loadI32(g, SEQ_HDR_LEN); lset(g, lb);
     lget(g, la); lget(g, lb); op(g, OP_i32_add); ltee(g, tot);
@@ -4510,25 +4515,25 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     lget(g, ra); lget(g, rb); lget(g, ep); callf(g, concat_fn); lset(g, merged);
     lget(g, merged); lget(g, tot); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 // O(log_16 m) non-destructive persistent slice (O(1) on SPAN / REPEAT / RAMP!)
 fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_idx: u32, ty: Ty, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-    if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
+    if nerr != Error.none { return neverVal(), nerr; }
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
-    if serr != squid_direct_types::Error.none { return neverVal(), serr; }
+    if serr != Error.none { return neverVal(), serr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let rt = g.runtime_();
     let src_hdr = local32(g, f);
@@ -4539,7 +4544,7 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     let mid = local32(g, f);
     let slen = local32(g, f);
     lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    loadI32(g, rt::entry_base); lset(g, src_hdr);
     lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, start_idx); lget(g, end_idx); op(g, OP_i32_gt_u);
     lget(g, end_idx); lget(g, total); op(g, OP_i32_gt_u);
@@ -4557,21 +4562,21 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     op(g, OP_drop); lset(g, mid);
     lget(g, mid); lget(g, slen); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 // O(1) generative repeat: 16 + elem_bytes for ANY count!
 fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32) -> Val, Error {
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+    if sperr != Error.none { return neverVal(), sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let leaf = local32(g, f);
     i32Const(g, 0); lset(g, leaf);
@@ -4584,16 +4589,16 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
     lget(g, leaf); lget(g, count); storeI32(g, SEQ_LEAF_LEN);
     if sp.elem_bytes != 0 {
         let werr = writeElement(g, f, leaf, SEQ_LEAF_DATA, val, id);
-        if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        if werr != Error.none { return neverVal(), werr; }
     }
     close(g, f);
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), val);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
-    return handle, squid_direct_types::Error.none;
+    if noted != Error.none { return neverVal(), noted; }
+    return handle, Error.none;
 }
 
 fn emitSeqRampLeaf(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32) -> u32 {
@@ -4610,9 +4615,9 @@ fn emitSeqRampLeaf(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32)
 // O(1) generative ramp: 32 bytes for 1,000,000 U32s!
 fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, ty: Ty, id: u32) -> Val, Error {
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let leaf = local32(g, f);
     i32Const(g, 0); lset(g, leaf);
@@ -4623,17 +4628,17 @@ fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, 
     close(g, f);
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
-    return handle, squid_direct_types::Error.none;
+    return handle, Error.none;
 }
 
 // O(1) zero-copy span wrapping an immutable frozen `*#[T]` backing array!
 fn emitSeqFromFrozenVal(g: Generator&, f: Fn&, arr: Val, ty: Ty, id: u32) -> Val, Error {
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return neverVal(), eperr; }
+    if eperr != Error.none { return neverVal(), eperr; }
     let open_fn, oerr = ensureSeqHdrOpen(g);
-    if oerr != squid_direct_types::Error.none { return neverVal(), oerr; }
+    if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
     let base, len = ensureCheckedArray(g, f, arr);
     let leaf = local32(g, f);
@@ -4650,31 +4655,31 @@ fn emitSeqFromFrozenVal(g: Generator&, f: Fn&, arr: Val, ty: Ty, id: u32) -> Val
     close(g, f);
     lget(g, leaf); lget(g, len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
-    if perr != squid_direct_types::Error.none { return handle, perr; }
+    if perr != Error.none { return handle, perr; }
     recordMutable(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), arr);
-    if noted != squid_direct_types::Error.none { return neverVal(), noted; }
-    return handle, squid_direct_types::Error.none;
+    if noted != Error.none { return neverVal(), noted; }
+    return handle, Error.none;
 }
 
 // Handles `extend` whenever `dst` OR `src` is `Tag.seq`.
 fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id: u32, selective: bool = false) -> Val, Error {
-    let dst_is_seq = tagOf(g, dst.ty) == squid_direct_types::Tag.seq;
-    let src_is_seq = tagOf(g, src.ty) == squid_direct_types::Tag.seq;
+    let dst_is_seq = tagOf(g, dst.ty) == wasmty::Tag.seq;
+    let src_is_seq = tagOf(g, src.ty) == wasmty::Tag.seq;
     let elem_ty, eerr = elementOf(g, f, dst.ty, id);
-    if eerr != squid_direct_types::Error.none { return neverVal(), eerr; }
+    if eerr != Error.none { return neverVal(), eerr; }
     let holds = holdsContainer(g, elem_ty, 0);
 
     // Fast O(log_16 m) in-place tree concat when BOTH dst and src are `~[T]` and !holds!
     if dst_is_seq && src_is_seq && !holds {
         let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-        if sperr != squid_direct_types::Error.none { return neverVal(), sperr; }
+        if sperr != Error.none { return neverVal(), sperr; }
         let wr_fn, werr = ensureSeqWritable(g);
-        if werr != squid_direct_types::Error.none { return neverVal(), werr; }
+        if werr != Error.none { return neverVal(), werr; }
         let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-        if nerr != squid_direct_types::Error.none { return neverVal(), nerr; }
+        if nerr != Error.none { return neverVal(), nerr; }
         let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
-        if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+        if cerr != Error.none { return neverVal(), cerr; }
         let rt = g.runtime_();
         let entry = local32(g, f);
         let dhdr = local32(g, f);
@@ -4688,7 +4693,7 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); callf(g, wr_fn);
         lset(g, epoch); lset(g, dhdr); lset(g, entry);
         lget(g, w(g, src, 0)); lget(g, w(g, src, 1)); callf(g, rt.check);
-        loadI32(g, squid_direct_runtime::entry_base); lset(g, shdr);
+        loadI32(g, rt::entry_base); lset(g, shdr);
         lget(g, shdr); loadI32(g, SEQ_HDR_LEN); ltee(g, slen);
         let nz = open(g, f, OP_if_);
         lget(g, dhdr); loadI32(g, SEQ_HDR_LEN); lset(g, dlen);
@@ -4708,56 +4713,56 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_APPEND_EP);
         lget(g, dhdr); i32Const(g, 0); storeI32(g, SEQ_HDR_FAST_PREPEND_EP);
         lget(g, dhdr); lget(g, nlen); storeI32(g, SEQ_HDR_LEN);
-        lget(g, entry); lget(g, nlen); storeI32(g, squid_direct_runtime::entry_length);
+        lget(g, entry); lget(g, nlen); storeI32(g, rt::entry_length);
         close(g, f);
         if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
-        return dst, squid_direct_types::Error.none;
+        return dst, Error.none;
     }
 
     // General loop: src is packed (use packed cursors) or array/view/seq -> push into dst!
     let src_len, slerr = lengthOf(g, f, src, id);
-    if slerr != squid_direct_types::Error.none { return neverVal(), slerr; }
+    if slerr != Error.none { return neverVal(), slerr; }
     // Pre-reserve if dst is array or packed
-    if !dst_is_seq && tagOf(g, dst.ty) == squid_direct_types::Tag.array {
+    if !dst_is_seq && tagOf(g, dst.ty) == wasmty::Tag.array {
         let step, sterr = stride(g, f, elem_ty, id);
-        if sterr != squid_direct_types::Error.none { return neverVal(), sterr; }
+        if sterr != Error.none { return neverVal(), sterr; }
         let dlen, dlerr = lengthOf(g, f, dst, id);
-        if dlerr != squid_direct_types::Error.none { return neverVal(), dlerr; }
+        if dlerr != Error.none { return neverVal(), dlerr; }
         let need = local32(g, f);
         lget(g, dlen); lget(g, src_len); op(g, OP_i32_add); ltee(g, need);
         lget(g, dlen); op(g, OP_i32_lt_u); trap(g, f);
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); lget(g, need); i32Const(g, step);
         callf(g, g.runtime_().reserve);
         invalidateCheckedOwner(g, f, dst);
-    } else if tagOf(g, dst.ty) == squid_direct_types::Tag.packed {
+    } else if tagOf(g, dst.ty) == wasmty::Tag.packed {
         let _, rerr = emitPackedReserve(g, f, dst, src_len, id, selective);
-        if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+        if rerr != Error.none { return neverVal(), rerr; }
     }
 
-    if tagOf(g, src.ty) == squid_direct_types::Tag.packed {
+    if tagOf(g, src.ty) == wasmty::Tag.packed {
         let plan, perr = computePackedPlan(g, f, elem_ty, id);
-        if perr != squid_direct_types::Error.none { return neverVal(), perr; }
+        if perr != Error.none { return neverVal(), perr; }
         if plan.mode == PACKED_FLAT {
             let step, sterr = stride(g, f, elem_ty, id);
-            if sterr != squid_direct_types::Error.none { return neverVal(), sterr; }
+            if sterr != Error.none { return neverVal(), sterr; }
             let src_base, _ = ensureCheckedArray(g, f, src);
             let idx = constLocal(g, f, 0);
             let exit = open(g, f, OP_block); let top = open(g, f, OP_loop);
             lget(g, idx); lget(g, src_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit);
             let saddr = emitOffsetAddress(g, f, src_base, idx, step);
             var elem_val, lerr = loadElement(g, f, saddr, 0, elem_ty, id);
-            if lerr != squid_direct_types::Error.none { return neverVal(), lerr; }
+            if lerr != Error.none { return neverVal(), lerr; }
             if holds {
                 let cp, cerr = deepCopyValue(g, f, elem_val, elem_ty, id, 0);
-                if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+                if cerr != Error.none { return neverVal(), cerr; }
                 elem_val = cp;
             }
             let _, perr2 = emitStoragePushVal(g, f, dst, elem_val, id, selective);
-            if perr2 != squid_direct_types::Error.none { return neverVal(), perr2; }
+            if perr2 != Error.none { return neverVal(), perr2; }
             lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
             br(g, f, OP_br, top);
             close(g, f); close(g, f);
-            return dst, squid_direct_types::Error.none;
+            return dst, Error.none;
         }
         // Multi-stream packed src -> decode step into dst
         let sbase, _ = ensureCheckedArray(g, f, src);
@@ -4773,18 +4778,18 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         let exit = open(g, f, OP_block); let top = open(g, f, OP_loop);
         lget(g, idx); lget(g, src_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit);
         var elem_val, derr = emitPackedDecodeStep(g, f, plan, cur_ptrs[..], tags_base, idx, id);
-        if derr != squid_direct_types::Error.none { return neverVal(), derr; }
+        if derr != Error.none { return neverVal(), derr; }
         if holds {
             let cp, cerr = deepCopyValue(g, f, elem_val, elem_ty, id, 0);
-            if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+            if cerr != Error.none { return neverVal(), cerr; }
             elem_val = cp;
         }
         let _, perr2 = emitStoragePushVal(g, f, dst, elem_val, id, selective);
-        if perr2 != squid_direct_types::Error.none { return neverVal(), perr2; }
+        if perr2 != Error.none { return neverVal(), perr2; }
         lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
         br(g, f, OP_br, top);
         close(g, f); close(g, f);
-        return dst, squid_direct_types::Error.none;
+        return dst, Error.none;
     }
 
     // src is array / view / seq -> push each element into dst
@@ -4792,34 +4797,34 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
     let exit = open(g, f, OP_block); let top = open(g, f, OP_loop);
     lget(g, idx); lget(g, src_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit);
     var elem_val, rerr = readElement(g, f, src, idx, id, src_core_ty, false);
-    if rerr != squid_direct_types::Error.none { return neverVal(), rerr; }
+    if rerr != Error.none { return neverVal(), rerr; }
     if holds {
         let cp, cerr = deepCopyValue(g, f, elem_val, elem_ty, id, 0);
-        if cerr != squid_direct_types::Error.none { return neverVal(), cerr; }
+        if cerr != Error.none { return neverVal(), cerr; }
         elem_val = cp;
     }
     let _, perr2 = emitStoragePushVal(g, f, dst, elem_val, id, selective);
-    if perr2 != squid_direct_types::Error.none { return neverVal(), perr2; }
+    if perr2 != Error.none { return neverVal(), perr2; }
     lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
     br(g, f, OP_br, top);
     close(g, f); close(g, f);
-    if selective && !dst_is_seq && tagOf(g, dst.ty) == squid_direct_types::Tag.array {
+    if selective && !dst_is_seq && tagOf(g, dst.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, dst);
     } else {
         invalidateCheckedContainers(f);
     }
-    return dst, squid_direct_types::Error.none;
+    return dst, Error.none;
 }
 
 // ---- Module `const ~[T]` persistence (allocates into rt.alloc_persistent + rt.open_persistent) ----
 
 fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id: u32, depth: i64) -> u32, u32, Error {
     let elem_ty, eerr = elementOf(g, f, ty, id);
-    if eerr != squid_direct_types::Error.none { return 0, 0, eerr; }
+    if eerr != Error.none { return 0, 0, eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return 0, 0, sperr; }
+    if sperr != Error.none { return 0, 0, sperr; }
     let get_fn, gerr = ensureSeqHdrGet(g, sp);
-    if gerr != squid_direct_types::Error.none { return 0, 0, gerr; }
+    if gerr != Error.none { return 0, 0, gerr; }
     let rt = g.runtime_();
     let src_hdr = local32(g, f);
     let len = local32(g, f);
@@ -4828,7 +4833,7 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     let p_gen = local32(g, f);
     let p_leaf = local32(g, f);
     lget(g, src_slot); lget(g, src_gen); callf(g, rt.check);
-    loadI32(g, squid_direct_runtime::entry_base); lset(g, src_hdr);
+    loadI32(g, rt::entry_base); lset(g, src_hdr);
     lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, len);
     // Materialize a clean persistent LEAF_SPAN backed by persistent flat array of elements!
     // (100% persistent, zero slab pointers, O(1) slice/reverse/index, supports nested elem persistence!)
@@ -4838,7 +4843,7 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     lget(g, len);
     let nz = open(g, f, OP_if_);
     let elem_step, sterr = stride(g, f, elem_ty, id);
-    if sterr != squid_direct_types::Error.none { return 0, 0, sterr; }
+    if sterr != Error.none { return 0, 0, sterr; }
     let dbytes = emitScaledBytes(g, f, len, elem_step);
     let p_data = local32(g, f);
     lget(g, dbytes); callf(g, rt.alloc_persistent); lset(g, p_data);
@@ -4847,15 +4852,15 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     lget(g, idx); lget(g, len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, exit);
     lget(g, src_hdr); lget(g, idx); callf(g, get_fn);
     let ev, perr = pop(g, f, elem_ty, id);
-    if perr != squid_direct_types::Error.none { return 0, 0, perr; }
+    if perr != Error.none { return 0, 0, perr; }
     let dst_addr = emitOffsetAddress(g, f, p_data, idx, elem_step);
     let werr = writeElement(g, f, dst_addr, 0, ev, id);
-    if werr != squid_direct_types::Error.none { return 0, 0, werr; }
+    if werr != Error.none { return 0, 0, werr; }
     let elem_holds, eherr = g.contentsHoldMemory(elem_ty);
-    if eherr != squid_direct_types::Error.none { return 0, 0, eherr; }
+    if eherr != Error.none { return 0, 0, eherr; }
     if elem_holds {
         let pf_err = persistFlatAt(g, f, dst_addr, 0, elem_ty, id, depth + 1);
-        if pf_err != squid_direct_types::Error.none { return 0, 0, pf_err; }
+        if pf_err != Error.none { return 0, 0, pf_err; }
     }
     lget(g, idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, idx);
     br(g, f, OP_br, top);
@@ -4872,15 +4877,15 @@ fn emitSeqPersist(g: Generator&, f: Fn&, src_slot: u32, src_gen: u32, ty: Ty, id
     lget(g, p_hdr); lget(g, len); storeI32(g, SEQ_HDR_LEN);
     lget(g, p_hdr); i32Const(g, 0); storeI32(g, SEQ_HDR_EPOCH);
     // Open persistent owner with state_static
-    lget(g, p_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
+    lget(g, p_hdr); lget(g, len); i32Const(g, SEQ_HDR_BYTES | rt::state_static);
     callf(g, rt.open_persistent);
     lset(g, p_gen); lset(g, p_slot);
     // Mark state_static explicitly on the opened entry
     let p_entry = local32(g, f);
     lget(g, p_slot); lget(g, p_gen); callf(g, rt.check); ltee(g, p_entry);
-    i32Const(g, SEQ_HDR_BYTES | squid_direct_runtime::state_static);
-    storeI32(g, squid_direct_runtime::entry_capacity);
-    return p_slot, p_gen, squid_direct_types::Error.none;
+    i32Const(g, SEQ_HDR_BYTES | rt::state_static);
+    storeI32(g, rt::entry_capacity);
+    return p_slot, p_gen, Error.none;
 }
 
 // ---- Fast 2-Level Leaf-Streaming `for x in seq:` emitter (Flat / Span / Repeat / Ramp / SoA / Fused Split-Sum!) ----
@@ -4892,7 +4897,7 @@ recursive fn emitSeqLoopBodyTail(
     g: Generator&,
     f: Fn&,
     id: u32,
-    info: squid_check_core::LoopInfo,
+    info: core::LoopInfo,
     iteration: Vals,
     outgoing: Vals,
     slots: Words,
@@ -4915,11 +4920,11 @@ recursive fn emitSeqLoopBodyTail(
     let unused = g.newSlot();
     let s_lbl .= g.s;
     let labels_mark = s_lbl.labels.len;
-    s_lbl.labels.push(squid_direct_emit::Label {
+    s_lbl.labels.push(emit::Label {
         target: id,
         depth: exit,
         result: unused,
-        kind: squid_direct_emit::LabelKind.loop_,
+        kind: emit::LabelKind.loop_,
         top: elem_top,
         iteration: iteration,
         outgoing: outgoing,
@@ -4936,22 +4941,22 @@ recursive fn emitSeqLoopBodyTail(
     let body, error = stmt(g, f, info.body);
     if pushed_soa_frame { soa_loop_depth -= 1; }
     if pushed_split_frame { split_sum_depth -= 1; }
-    if error != squid_direct_types::Error.none {
+    if error != Error.none {
         f.loop_depth -= 1;
         s_lbl.labels.resize(labels_mark);
         return error;
     }
 
-    if body.ty != squid_direct_types::never {
+    if body.ty != wasmty::never {
         let backedge = g.reserveVals(carries.len);
         for carry, at in carries {
             let value, present, rerr = readBindingVal(g, f, carry.backedge, id);
-            if rerr != squid_direct_types::Error.none { f.loop_depth -= 1; s_lbl.labels.resize(labels_mark); return rerr; }
+            if rerr != Error.none { f.loop_depth -= 1; s_lbl.labels.resize(labels_mark); return rerr; }
             if !present { f.loop_depth -= 1; s_lbl.labels.resize(labels_mark); return g.fail(m, id, "loop carry without a backedge value"); }
             g.s.vals[backedge.start + at] = value;
         }
         let assigned_c = assignCarries(g, f, backedge, iteration, slots, unchanged, release_owner, release_stack, id);
-        if assigned_c != squid_direct_types::Error.none { f.loop_depth -= 1; s_lbl.labels.resize(labels_mark); return assigned_c; }
+        if assigned_c != Error.none { f.loop_depth -= 1; s_lbl.labels.resize(labels_mark); return assigned_c; }
         let label = s_lbl.labels[labels_mark];
         if label.has_release {
             let iter_esc = local32(g, f);
@@ -4966,14 +4971,14 @@ recursive fn emitSeqLoopBodyTail(
     }
     f.loop_depth -= 1;
     s_lbl.labels.resize(labels_mark);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 recursive fn emitSeqLoopCore(
     g: Generator&,
     f: Fn&,
     id: u32,
-    info: squid_check_core::LoopInfo,
+    info: core::LoopInfo,
     iteration: Vals,
     outgoing: Vals,
     slots: Words,
@@ -4984,19 +4989,19 @@ recursive fn emitSeqLoopCore(
     let m .= g.units[f.unit - 1];
     let carries = m.loopCarries(id);
     let elem_ty, eerr = elementOf(g, f, source.ty, id);
-    if eerr != squid_direct_types::Error.none { return eerr; }
+    if eerr != Error.none { return eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return sperr; }
+    if sperr != Error.none { return sperr; }
     let ep_fn, eperr = ensureSeqNextEpoch(g);
-    if eperr != squid_direct_types::Error.none { return eperr; }
+    if eperr != Error.none { return eperr; }
     let flush_fn, flerr = ensureSeqFlushFocus(g, sp);
-    if flerr != squid_direct_types::Error.none { return flerr; }
+    if flerr != Error.none { return flerr; }
     let norm_fn, nerr = ensureSeqNormalizedRoot(g, sp);
-    if nerr != squid_direct_types::Error.none { return nerr; }
+    if nerr != Error.none { return nerr; }
     let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
-    if nlerr != squid_direct_types::Error.none { return nlerr; }
+    if nlerr != Error.none { return nlerr; }
     let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
-    if lgerr != squid_direct_types::Error.none { return lgerr; }
+    if lgerr != Error.none { return lgerr; }
 
     // Detect touched-column SoA / fused split-sum opportunities (reusing packed analyzers!).
     var soa_virtual = false;
@@ -5012,7 +5017,7 @@ recursive fn emitSeqLoopCore(
 
     if sp.leaf_kind == SEQ_KIND_PACKED_SOA && info.pattern != 0 {
         let pnode = m.pattern(info.pattern);
-        if pnode.tag == squid_check_core::PatternTag.bind && sp.packed.soa_is_record && soa_loop_depth < 8 {
+        if pnode.tag == core::PatternTag.bind && sp.packed.soa_is_record && soa_loop_depth < 8 {
             var budget: i64 = 1024;
             var uf: u32 = 0;
             if analyzeSoaBodyUses(g, m, info.body, pnode.a, sp.packed, uf, budget) {
@@ -5023,12 +5028,12 @@ recursive fn emitSeqLoopCore(
         } else if matchSoaDestructurePattern(g, m, info.pattern, sp.packed, soa_field_pats, soa_used_fields) {
             soa_destruct = true;
         }
-    } else if sp.leaf_kind == SEQ_KIND_PACKED_SUM && info.pattern != 0 && m.pattern(info.pattern).tag == squid_check_core::PatternTag.bind && split_sum_depth < 4 && sp.packed.variant_count <= 64 {
+    } else if sp.leaf_kind == SEQ_KIND_PACKED_SUM && info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind && split_sum_depth < 4 && sp.packed.variant_count <= 64 {
         let ev_b = m.pattern(info.pattern).a;
         let match_root = unwrapSingleMatchNode(m, info.body);
         if match_root != 0 {
             let cases, cerr = g.types.variants(elem_ty);
-            if cerr == squid_direct_types::Error.none {
+            if cerr == Error.none {
                 var nmask: u64 = 0;
                 var smask: u64 = 0;
                 if analyzeSplitSumMatchChain(g, m, match_root, ev_b, elem_ty, cases, nmask, smask, 0) {
@@ -5043,7 +5048,7 @@ recursive fn emitSeqLoopCore(
     var unrev_sum_fn: u32 = 0;
     if sp.leaf_kind == SEQ_KIND_PACKED_SUM {
         let uf, uferr = ensureSeqLeafUnrevSum(g, sp);
-        if uferr != squid_direct_types::Error.none { return uferr; }
+        if uferr != Error.none { return uferr; }
         unrev_sum_fn = uf;
     }
 
@@ -5059,7 +5064,7 @@ recursive fn emitSeqLoopCore(
             if g.s.words[slots.start + at] != 0 { boxed_carries = true; continue; }
             let value = g.s.vals[iteration.start + at];
             let safe, oerr = ownerSlots(g, value.ty, value.start);
-            if oerr != squid_direct_types::Error.none { s_state.scratch.resize(scratch_mark); return oerr; }
+            if oerr != Error.none { s_state.scratch.resize(scratch_mark); return oerr; }
             if !safe { release = false; }
         }
         var no_alloc_budget: i64 = 512;
@@ -5208,7 +5213,7 @@ recursive fn emitSeqLoopCore(
     lget(g, next_edge); op(g, OP_i32_eqz);
     let done_if = open(g, f, OP_if_);
     let assigned = assign(g, f, iteration, outgoing, id);
-    if assigned != squid_direct_types::Error.none { return assigned; }
+    if assigned != Error.none { return assigned; }
     br(g, f, OP_br, exit);
     close(g, f);
     let n_ptr = local32(g, f);
@@ -5242,7 +5247,7 @@ recursive fn emitSeqLoopCore(
     lget(g, leaf_ptr); loadI32(g, SEQ_LEAF_LEN); ltee(g, leaf_len);
     op(g, OP_i32_eqz); br(g, f, OP_br_if, leaf_top);
 
-    if elem_ty == squid_direct_types::u32_ && seq_red.matched && !seq_red.is_record && !seq_red.is_xor {
+    if elem_ty == wasmty::u32_ && seq_red.matched && !seq_red.is_record && !seq_red.is_xor {
         // Wrapping addition is independent of traversal order. Compute the
         // triangular factor in 64 bits before narrowing, including for n > 65536.
         lget(g, leaf_kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
@@ -5346,7 +5351,7 @@ recursive fn emitSeqLoopCore(
                         var fv = Val { fty, 0, 0 };
                         if st >= 0 {
                             let loaded, lerr = loadElement(g, f, cur_ptrs[st], 0, fty, id);
-                            if lerr != squid_direct_types::Error.none { return lerr; }
+                            if lerr != Error.none { return lerr; }
                             lget(g, cur_ptrs[st]); i32Const(g, sp.packed.stream_stride[st]); op(g, OP_i32_add); lset(g, cur_ptrs[st]);
                             fv = loaded;
                         }
@@ -5366,16 +5371,16 @@ recursive fn emitSeqLoopCore(
                         var fv = Val { fty, 0, 0 };
                         if st >= 0 {
                             let loaded, lerr = loadElement(g, f, cur_ptrs[st], 0, fty, id);
-                            if lerr != squid_direct_types::Error.none { return lerr; }
+                            if lerr != Error.none { return lerr; }
                             lget(g, cur_ptrs[st]); i32Const(g, sp.packed.stream_stride[st]); op(g, OP_i32_add); lset(g, cur_ptrs[st]);
                             fv = loaded;
                         }
                         let terr = test_(g, f, soa_field_pats[fi], fv, false, 0, id);
-                        if terr != squid_direct_types::Error.none { return terr; }
+                        if terr != Error.none { return terr; }
                     }
                 }
                 let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, false, 0, 0, 0, 0xffffffff, guards, pushed_soa_fast, false);
-                if berr != squid_direct_types::Error.none { return berr; }
+                if berr != Error.none { return berr; }
                 close(g, f);
                 close(g, f);
             }
@@ -5439,7 +5444,7 @@ recursive fn emitSeqLoopCore(
         for fi in 0..sp.packed.soa_field_count {
             if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
             let fv, fverr = fresh(g, f, sp.packed.soa_field_ty[fi], id);
-            if fverr != squid_direct_types::Error.none { return fverr; }
+            if fverr != Error.none { return fverr; }
             field_locs[fi] = fv;
         }
         lget(g, leaf_kind); i32Const(g, SEQ_KIND_PACKED_SOA); op(g, OP_i32_eq);
@@ -5449,7 +5454,7 @@ recursive fn emitSeqLoopCore(
             let st = sp.packed.soa_field_stream[fi];
             if st >= 0 {
                 let loaded, lerr = loadElement(g, f, cur_ptrs[st], 0, sp.packed.soa_field_ty[fi], id);
-                if lerr != squid_direct_types::Error.none { return lerr; }
+                if lerr != Error.none { return lerr; }
                 let _ = copy(g, f, loaded, field_locs[fi], id);
                 lget(g, cur_ptrs[st]); lget(g, cur_deltas[st]); op(g, OP_i32_add); lset(g, cur_ptrs[st]);
             }
@@ -5457,11 +5462,11 @@ recursive fn emitSeqLoopCore(
         op(g, OP_else_);
         lget(g, leaf_edge); lget(g, cur_li); callf(g, leaf_get_fn);
         let full_v, fperr = pop(g, f, elem_ty, id);
-        if fperr != squid_direct_types::Error.none { return fperr; }
+        if fperr != Error.none { return fperr; }
         var inner_v = full_v;
         if sp.packed.soa_is_nominal {
             let uw, uerr = unwrapVariant(g, f, full_v, sp.packed.soa_nominal_tag, id);
-            if uerr != squid_direct_types::Error.none { return uerr; }
+            if uerr != Error.none { return uerr; }
             inner_v = uw;
         }
         for fi in 0..sp.packed.soa_field_count {
@@ -5469,11 +5474,11 @@ recursive fn emitSeqLoopCore(
             var fv = neverVal();
             if sp.packed.soa_is_record {
                 let got, gerr = recordField(g, f, inner_v, fi, id);
-                if gerr != squid_direct_types::Error.none { return gerr; }
+                if gerr != Error.none { return gerr; }
                 fv = got;
             } else {
                 let got, gerr = tupleItem(g, f, inner_v, fi, id);
-                if gerr != squid_direct_types::Error.none { return gerr; }
+                if gerr != Error.none { return gerr; }
                 fv = got;
             }
             let _ = copy(g, f, fv, field_locs[fi], id);
@@ -5500,11 +5505,11 @@ recursive fn emitSeqLoopCore(
             for fi in 0..sp.packed.soa_field_count {
                 if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
                 let terr = test_(g, f, soa_field_pats[fi], field_locs[fi], false, 0, id);
-                if terr != squid_direct_types::Error.none { return terr; }
+                if terr != Error.none { return terr; }
             }
         }
         let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, release, release_owner, release_stack, saved_escape, unchanged, guards, pushed_soa_fb, false);
-        if berr != squid_direct_types::Error.none { return berr; }
+        if berr != Error.none { return berr; }
         close(g, f);
         close(g, f);
 
@@ -5567,7 +5572,7 @@ recursive fn emitSeqLoopCore(
             }
             split_sum_depth += 1;
             let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, false, 0, 0, 0, 0xffffffff, guards, false, true);
-            if berr != squid_direct_types::Error.none { return berr; }
+            if berr != Error.none { return berr; }
             close(g, f);
             close(g, f);
 
@@ -5621,12 +5626,12 @@ recursive fn emitSeqLoopCore(
         // Non-packed leaf (SPAN / REPEAT): decode into reusable 1-elem stack slot per needed stream
         lget(g, leaf_edge); lget(g, cur_li); callf(g, leaf_get_fn);
         let ev_fb, efberr = pop(g, f, elem_ty, id);
-        if efberr != squid_direct_types::Error.none { return efberr; }
+        if efberr != Error.none { return efberr; }
         let cases, cerr = g.types.variants(elem_ty);
-        if cerr != squid_direct_types::Error.none { return cerr; }
+        if cerr != Error.none { return cerr; }
         let vtag_fb = local32(g, f);
         let terr = emitValueTag(g, f, ev_fb, id);
-        if terr != squid_direct_types::Error.none { return terr; }
+        if terr != Error.none { return terr; }
         lset(g, vtag_fb);
         for ci in 0..(cases.len as i64) {
             let vtag = g.types.variant_tags[cases.tags + ci];
@@ -5636,9 +5641,9 @@ recursive fn emitSeqLoopCore(
             i32Const(g, ci as u32); lset(g, ci_loc);
             if st >= 1 && ((split_needed_mask >> (ci as u64)) & 1) != 0 {
                 let uw, uerr = unwrapVariant(g, f, ev_fb, vtag, id);
-                if uerr != squid_direct_types::Error.none { return uerr; }
+                if uerr != Error.none { return uerr; }
                 let werr = writeElement(g, f, fb_slots[st], 0, uw, id);
-                if werr != squid_direct_types::Error.none { return werr; }
+                if werr != Error.none { return werr; }
                 lget(g, fb_slots[st]); lset(g, cur_ptrs[st]);
             }
             close(g, f);
@@ -5658,7 +5663,7 @@ recursive fn emitSeqLoopCore(
         }
         split_sum_depth += 1;
         let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, release, release_owner, release_stack, saved_escape, unchanged, guards, false, true);
-        if berr != squid_direct_types::Error.none { return berr; }
+        if berr != Error.none { return berr; }
         close(g, f);
         close(g, f);
 
@@ -5706,14 +5711,14 @@ recursive fn emitSeqLoopCore(
                 f.checked_elems_len = 0;
                 lget(g, f_cur); lget(g, f_end); op(g, OP_i32_ge_u); br(g, f, OP_br_if, elem_exit);
                 let loaded, lerr = loadElement(g, f, f_cur, 0, elem_ty, id);
-                if lerr != squid_direct_types::Error.none { return lerr; }
+                if lerr != Error.none { return lerr; }
                 lget(g, f_cur); i32Const(g, sp.elem_bytes); op(g, OP_i32_add); lset(g, f_cur);
                 if info.pattern != 0 {
                     let terr = test_(g, f, info.pattern, loaded, false, 0, id);
-                    if terr != squid_direct_types::Error.none { return terr; }
+                    if terr != Error.none { return terr; }
                 }
                 let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, false, 0, 0, 0, 0xffffffff, guards, false, false);
-                if berr != squid_direct_types::Error.none { return berr; }
+                if berr != Error.none { return berr; }
                 close(g, f);
                 close(g, f);
             }
@@ -5735,14 +5740,14 @@ recursive fn emitSeqLoopCore(
         let cur_delta = local32(g, f);
         var ramp_val: u32 = 0;
         var ramp_delta: u32 = 0;
-        if elem_ty == squid_direct_types::u32_ {
+        if elem_ty == wasmty::u32_ {
             ramp_val = local32(g, f);
             ramp_delta = local32(g, f);
         }
         var rep_val = neverVal();
         if sp.elem_bytes != 0 {
             let rv, rverr = fresh(g, f, elem_ty, id);
-            if rverr != squid_direct_types::Error.none { return rverr; }
+            if rverr != Error.none { return rverr; }
             rep_val = rv;
         }
         // Hoist per-leaf state ONCE before inner loop
@@ -5777,11 +5782,11 @@ recursive fn emitSeqLoopCore(
             let rbase = local32(g, f);
             lget(g, leaf_ptr); i32Const(g, SEQ_LEAF_DATA); op(g, OP_i32_add); lset(g, rbase);
             let loaded_r, lrerr = loadElement(g, f, rbase, 0, elem_ty, id);
-            if lrerr != squid_direct_types::Error.none { return lrerr; }
+            if lrerr != Error.none { return lrerr; }
             let _ = copy(g, f, loaded_r, rep_val, id);
         }
         close(g, f);
-        if elem_ty == squid_direct_types::u32_ {
+        if elem_ty == wasmty::u32_ {
             lget(g, leaf_kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
             let init_ramp = open(g, f, OP_if_);
             let rs = local32(g, f);
@@ -5837,17 +5842,17 @@ recursive fn emitSeqLoopCore(
         lget(g, leaf_i); lset(g, cur_li);
         lget(g, leaf_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, leaf_i);
         let item, iferr = fresh(g, f, elem_ty, id);
-        if iferr != squid_direct_types::Error.none { return iferr; }
+        if iferr != Error.none { return iferr; }
         if sp.elem_bytes != 0 {
             lget(g, is_fast_flat);
             let f_if = open(g, f, OP_if_);
             let loaded, lerr = loadElement(g, f, cur_ptr, 0, elem_ty, id);
-            if lerr != squid_direct_types::Error.none { return lerr; }
+            if lerr != Error.none { return lerr; }
             let _ = copy(g, f, loaded, item, id);
             lget(g, cur_ptr); lget(g, cur_delta); op(g, OP_i32_add); lset(g, cur_ptr);
             op(g, OP_else_);
             let item_done = open(g, f, OP_block);
-            if elem_ty == squid_direct_types::u32_ {
+            if elem_ty == wasmty::u32_ {
                 lget(g, leaf_kind); i32Const(g, SEQ_KIND_RAMP); op(g, OP_i32_eq);
                 let r_if = open(g, f, OP_if_);
                 lget(g, ramp_val); lset(g, w(g, item, 0));
@@ -5862,13 +5867,13 @@ recursive fn emitSeqLoopCore(
             close(g, f);
             if sp.leaf_kind == SEQ_KIND_PACKED_SUM {
                 let decoded, derr = emitPackedDecodeStep(g, f, sp.packed, cur_ptrs[..], sum_tags_ptr, cur_li, id);
-                if derr != squid_direct_types::Error.none { return derr; }
+                if derr != Error.none { return derr; }
                 let _ = copy(g, f, decoded, item, id);
                 br(g, f, OP_br, item_done);
             } else {
                 lget(g, leaf_edge); lget(g, cur_li); callf(g, leaf_get_fn);
                 let got, gerr = pop(g, f, elem_ty, id);
-                if gerr != squid_direct_types::Error.none { return gerr; }
+                if gerr != Error.none { return gerr; }
                 let _ = copy(g, f, got, item, id);
             }
             close(g, f);
@@ -5876,10 +5881,10 @@ recursive fn emitSeqLoopCore(
         }
         if info.pattern != 0 {
             let terr = test_(g, f, info.pattern, item, false, 0, id);
-            if terr != squid_direct_types::Error.none { return terr; }
+            if terr != Error.none { return terr; }
         }
         let berr = emitSeqLoopBodyTail(g, f, id, info, iteration, outgoing, slots, exit, elem_top, release, release_owner, release_stack, saved_escape, unchanged, guards, false, false);
-        if berr != squid_direct_types::Error.none { return berr; }
+        if berr != Error.none { return berr; }
         close(g, f);
         close(g, f);
 
@@ -5899,7 +5904,7 @@ recursive fn emitSeqLoopCore(
     br(g, f, OP_br, leaf_top);
     close(g, f);
     close(g, f);
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
 
 // ---- `for pat := in seq:` O(1) leaf-streaming CoW update loop ----
@@ -5909,11 +5914,11 @@ recursive fn emitSeqLoopCore(
 // to `hdr.root`, CoW-cloning only shared ancestors (`epoch != ep`) and updating stack frames in place.
 fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     let clone_node_fn, cerr = ensureSeqNodeClone(g);
-    if cerr != squid_direct_types::Error.none { return 0, cerr; }
-    let key = squid_direct_emit::key64(0xffffffff, 111);
+    if cerr != Error.none { return 0, cerr; }
+    let key = emit::key64(0xffffffff, 111);
     let existing, found = g.s.seq_helpers.get(key);
-    if found { return existing, squid_direct_types::Error.none; }
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, squid_direct_types::Error.unsupported; }
+    if found { return existing, Error.none; }
+    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
     let fn_id = g.module.addFunction(g.module.signature(
         [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32],
         [VT_i32],
@@ -6024,40 +6029,40 @@ fn ensureSeqPatchPath(g: Generator&) -> u32, Error {
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     rewindSeqScratch(s, scratch);
-    return fn_id, squid_direct_types::Error.none;
+    return fn_id, Error.none;
 }
 
 recursive fn emitSeqUpdateLoop(
     g: Generator&,
     f: Fn&,
     id: u32,
-    info: squid_check_core::LoopInfo,
+    info: core::LoopInfo,
     iteration: Vals,
     outgoing: Vals,
     slots: Words,
     source: Val,
 ) -> Error {
     let elem_ty, eerr = elementOf(g, f, source.ty, id);
-    if eerr != squid_direct_types::Error.none { return eerr; }
+    if eerr != Error.none { return eerr; }
     let sp, sperr = computeSeqPlan(g, f, elem_ty, id);
-    if sperr != squid_direct_types::Error.none { return sperr; }
+    if sperr != Error.none { return sperr; }
     let wr_fn, werr = ensureSeqWritable(g);
-    if werr != squid_direct_types::Error.none { return werr; }
+    if werr != Error.none { return werr; }
     let flush_fn, flerr = ensureSeqFlushFocus(g, sp);
-    if flerr != squid_direct_types::Error.none { return flerr; }
+    if flerr != Error.none { return flerr; }
     let next_leaf_fn, nlerr = ensureSeqIterNextLeaf(g);
-    if nlerr != squid_direct_types::Error.none { return nlerr; }
+    if nlerr != Error.none { return nlerr; }
     let leaf_get_fn, lgerr = ensureSeqLeafGet(g, sp);
-    if lgerr != squid_direct_types::Error.none { return lgerr; }
+    if lgerr != Error.none { return lgerr; }
     let leaf_set_fn, lserr = ensureSeqLeafSetCanon(g, sp);
-    if lserr != squid_direct_types::Error.none { return lserr; }
+    if lserr != Error.none { return lserr; }
     let hdr_set_fn, hserr = ensureSeqHdrSet(g, sp);
-    if hserr != squid_direct_types::Error.none { return hserr; }
+    if hserr != Error.none { return hserr; }
     let patch_fn, pferr = ensureSeqPatchPath(g);
-    if pferr != squid_direct_types::Error.none { return pferr; }
+    if pferr != Error.none { return pferr; }
 
     var wb_frame, any_used, wberr = prepareUpdateWbFrame(g, f, info, id, false);
-    if wberr != squid_direct_types::Error.none { return wberr; }
+    if wberr != Error.none { return wberr; }
     let did_break = local32(g, f);
 
     // Ensure writable header + epoch and flush any FocusGap once before walking leaves!
@@ -6170,20 +6175,20 @@ recursive fn emitSeqUpdateLoop(
     // Load element at (leaf_edge, cur_li)
     lget(g, leaf_edge); lget(g, cur_li); callf(g, leaf_get_fn);
     let item, gerr = pop(g, f, elem_ty, id);
-    if gerr != squid_direct_types::Error.none { return gerr; }
+    if gerr != Error.none { return gerr; }
 
     if info.pattern != 0 {
         let terr = test_(g, f, info.pattern, item, true, elem_top, id);
-        if terr != squid_direct_types::Error.none { return terr; }
+        if terr != Error.none { return terr; }
     }
     let berr = emitUpdateLoopBody(g, f, id, info, iteration, outgoing, slots, exit, elem_top, wb_frame, did_break);
-    if berr != squid_direct_types::Error.none { return berr; }
+    if berr != Error.none { return berr; }
 
     if any_used {
         lget(g, wb_frame.dirty_loc);
         let do_wb = open(g, f, OP_if_);
         let updated, rerr = rebuildPatternVal(g, f, info.pattern, item, wb_frame, id);
-        if rerr != squid_direct_types::Error.none { return rerr; }
+        if rerr != Error.none { return rerr; }
         // Fast path: canonical leaf (kind <= 3) and tree not detached!
         lget(g, leaf_kind); i32Const(g, 3); op(g, OP_i32_le_u);
         lget(g, tree_detached); op(g, OP_i32_eqz);
@@ -6228,7 +6233,7 @@ recursive fn emitSeqUpdateLoop(
     lget(g, did_break);
     let do_brk = open(g, f, OP_if_);
     let cb0 = copy(g, f, source, g.s.vals[outgoing.start], id);
-    if cb0 != squid_direct_types::Error.none { return cb0; }
+    if cb0 != Error.none { return cb0; }
     br(g, f, OP_br, exit);
     close(g, f);
 
@@ -6239,11 +6244,11 @@ recursive fn emitSeqUpdateLoop(
     close(g, f); // leaf_top
     close(g, f); // normal_done
     let c0n = copy(g, f, source, g.s.vals[outgoing.start], id);
-    if c0n != squid_direct_types::Error.none { return c0n; }
+    if c0n != Error.none { return c0n; }
     for ci_k in 1..(iteration.len as i64) {
         let cerr = copy(g, f, g.s.vals[iteration.start + ci_k], g.s.vals[outgoing.start + ci_k], id);
-        if cerr != squid_direct_types::Error.none { return cerr; }
+        if cerr != Error.none { return cerr; }
     }
     close(g, f); // exit
-    return squid_direct_types::Error.none;
+    return Error.none;
 }
