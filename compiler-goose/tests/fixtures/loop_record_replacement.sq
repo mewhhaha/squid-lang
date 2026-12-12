@@ -1,0 +1,14 @@
+type Pool is data = $Pool { state: #[1; U32] }
+type Initial = { salt: Bool, ticks: U32 }
+func head access: U32 => access.salt.state[0]
+func advance (own access) -> (count: U32) =>
+  access.salt := $Pool { state: #[10u32] }
+  for i in 0 .. count:
+    if i == 2:
+      access.salt := $Pool { state: #[20u32] }
+    access.salt.state[0] := head access + 1
+    let tick: U32 = access.ticks
+    access.ticks := tick + head access
+  return access.ticks
+func start (access: own Initial) -> (count: U32): U32 => advance access count
+io run (n: U32): U32 => start { salt: false, ticks: 0 } n

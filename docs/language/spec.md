@@ -460,7 +460,10 @@ unique ownership (`own`) rather than separate grow/resize types:
   requires a proof for the replacement. A fixed or minimum field length
   guaranteed by the instantiated record type applies to every value of
   that type. A guard on the old value cannot establish that guarantee.
-  Updating another field preserves the required field's type.
+  Updating another field preserves the required field's type. Updating
+  the required field can establish a new bound from the assigned type.
+  This bound holds across loop iterations if the loop carries the
+  resulting field type.
 
   The checker verifies every direct call, including recursive calls, and
   every explicit reference to the function. A callback's instantiated

@@ -992,6 +992,27 @@ Passing `{ pool: { values: #[] } }` makes the diagnostic name
 Replacing `pool` or `pool.values` requires a fresh proof. A length guard
 on the old value cannot prove anything about the replacement.
 
+The replacement's type can supply the proof. In this example, `sum`
+wraps a number in a `Pool` before the loop. Each iteration has a
+one-element array, even when the loop replaces the entire pool.
+
+```squid
+type Pool is data = $Pool { values: #[1; U32] }
+func first world: U32 => world.pool.values[0]
+func sum (own world) -> (n: U32): U32 =>
+  world.pool := $Pool { values: #[self] }
+  let total = 0u32
+  for i in 0 .. n:
+    if i == 2:
+      world.pool := $Pool { values: #[5u32] }
+    total := self + first world
+  return total
+io sample (n: U32): U32 => sum { pool: 2u32 } n
+```
+
+`sample 4` returns 14. The first two iterations add 2 each and the next
+two add 5 each. A helper can also install the pool before the loop.
+
 A callback can supply that proof through its signature. Here every
 `World` has a nonempty array, so `read` can safely call `head` with
 any `World` it receives.

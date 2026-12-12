@@ -1300,6 +1300,56 @@ io run (i: U32): U32 => first #[i] i
 }
 
 #[test]
+fn loop_carried_records_use_the_replacement_fields_declared_bound() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/loop_record_replacement.sq");
+    let minimum = source.replace("#[1; U32]", "#[1..; U32]");
+    for program in [source, &minimum] {
+        let result = strict_compile(program, false);
+        assert_no_bounds(&result, |_| true);
+        let mut instance = guest(&result);
+        for (n, expected) in [(0, 0), (2, 23), (3, 44), (4, 66)] {
+            assert_eq!(word(&mut instance, "run", n), expected);
+        }
+    }
+
+    // The first iteration has an element, but the third may replace it with an empty pool.
+    let dynamic = source
+        .replace("#[1; U32]", "#[U32]")
+        .replace("#[20u32]", "#[]");
+    reject_index_proof(&dynamic, "index_proof_required");
+    reject_index_proof(
+        &minimum.replace("state[0]", "state[1]"),
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn a_helper_can_install_a_new_field_type_before_a_loop() {
+    let source = r####"type Pool is data = $Pool { state: #[1; U32] }
+func prepare (own world) =>
+  world.salt := $Pool { state: #[10u32] }
+  return world
+func head access: U32 => access.salt.state[0]
+func advance (own access) -> (count: U32): U32 =>
+  access := prepare access
+  let total = 0u32
+  for i in 0 .. count:
+    total := self + head access
+    access.salt.state[0] := i
+  return total
+io run (n: U32): U32 => advance { salt: false } n
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    assert_eq!(word(&mut guest(&result), "run", 4), 13);
+    let empty = source
+        .replace("#[1; U32]", "#[U32]")
+        .replace("#[10u32]", "#[]");
+    reject_index_proof(&empty, "index_proof_required");
+}
+
+#[test]
 fn replaced_records_need_a_guarantee_on_the_instantiated_type() {
     let source =
         include_str!("../../../../compiler-goose/tests/fixtures/replaced_record_minimum.sq");

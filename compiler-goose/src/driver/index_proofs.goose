@@ -5245,18 +5245,29 @@ fn withoutUsage(m: const Module&, ty: u32) -> u32 {
     return if n.tag == types::Tag.usage { n.a } else { ty };
 }
 
-// Follow the type equation created by an update to a different field.
-// A callee_use stores the substitution for a helper's public variables.
-// Trace the equation inside the helper and map its input back to this use.
-recursive fn previousRecordType(m: const Module&, span: types::List, root: u32, name: const u8[:], depth: u32, budget: i64&) -> u32 {
-    if depth >= 16 || budget <= 0 { return 0; }
+// Return a record type with the same field, or a proof established
+// by the replacement type itself. Both are type equations, so this also
+// covers loop carries where the same type can hold a fresh value each trip.
+recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name: const u8[:], inner: const u8[:], count: u32, depth: u32, budget: i64&) -> u32, bool {
+    if depth >= 16 || budget <= 0 { return 0, false; }
     budget--;
     let goals = m.obligations[span.start..span.start + span.len];
+    var previous: u32 = 0;
     for goal in goals {
-        if goal.kind != types::ObligationKind.update || goal.result != root || goal.ty == root { continue; }
+        if goal.kind != types::ObligationKind.update || goal.result != root { continue; }
         let changed = m.fieldSpelling(goal.name);
-        if changed.present && changed.value != name { return withoutUsage(m, goal.ty); }
+        if !changed.present { continue; }
+        if changed.value == name {
+            let bound = declaredMemberRange(m, goal.other, inner, "");
+            if bound.lo >= count { return 0, true; }
+        } else if previous == 0 && goal.ty != root {
+            previous = withoutUsage(m, goal.ty);
+        }
     }
+    if previous != 0 { return previous, false; }
+    // A callee_use maps the helper's public variables to this call.
+    // Concrete bounds need no substitution. Map a predecessor back
+    // through the same instantiation before continuing in the caller.
     for goal in goals {
         if goal.kind != types::ObligationKind.callee_use { continue; }
         let product = m.types.node(goal.ty);
@@ -5270,16 +5281,18 @@ recursive fn previousRecordType(m: const Module&, span: types::List, root: u32, 
             if arg != root || i >= vars.len { continue; }
             var current = vars[i];
             while current != 0 && budget > 0 {
-                current = previousRecordType(m, binding.scheme.obligations, current, name, depth + 1, budget);
+                let prior, proven = traceFieldType(m, binding.scheme.obligations, current, name, inner, count, depth + 1, budget);
+                if proven { return 0, true; }
+                current = prior;
                 let param = findParamIndex(vars, current);
                 if param >= 0 && param < args.len {
-                    if args[param] != root { return args[param]; }
+                    if args[param] != root { return args[param], false; }
                     break;
                 }
             }
         }
     }
-    return 0;
+    return 0, false;
 }
 
 // A callback may replace any field. Only a guarantee on every value of
@@ -5289,6 +5302,7 @@ fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Min
     let body .= m.body(pass.caller);
     if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
     let name = fieldName(pass.units, need.field);
+    let inner = fieldName(pass.units, need.nested);
     var root = withoutUsage(m, ty);
     var budget: i64 = 128;
     while budget > 0 {
@@ -5299,7 +5313,9 @@ fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Min
             next.declared_only = true;
             return recordMinimum(pass, m, pi, next);
         }
-        root = previousRecordType(m, body.scheme.obligations, root, name, 0, budget);
+        let prior, proven = traceFieldType(m, body.scheme.obligations, root, name, inner, need.count, 0, budget);
+        if proven { return true; }
+        root = prior;
     }
     return false;
 }

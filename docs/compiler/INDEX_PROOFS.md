@@ -522,11 +522,74 @@ the length. With the edits in isolated source copies, Gdev passed 1,461
 guest and 16 native checks. Ink at `6aeeb006` passed 564 guest and 268
 native checks. The first Gdev frame and trace still matched.
 
-## Remaining work
+### Replacement types in loops
 
-Nine of the original 40 nested Gdev sites remain after both overlays.
-Seven lack a complete set of observed uses in the survey. Two reads in
-`salt_simulation.sq` fail at calls to `append_brick` and
-`redirect_overflow` inside the loop over arrived bricks. The next
-experiment is to track which nested field types survive each trip
-around that loop, including branches that reassign `access.salt`.
+In Gdev's `salt_simulation.update`, `prepare_piles` installs a new
+`salt` field before the loop over arrived bricks. Some branches install
+another pool inside the loop. The reads in `append_brick` and
+`redirect_overflow` both require `access.salt.state[0]`.
+
+The checker at `b59acafe` could follow an update to a sibling field
+but stopped at an update to `salt`. The update constraint already
+records the result type, field name and assigned type. When the result
+matches the record being checked and the field matches the requested
+path, `traceFieldType` now checks the rest of the path against the
+assigned type. A fixed or minimum length on that type can prove the
+access. It works even when the update preserves the record type, as
+it can on a loop backedge. A dynamic replacement provides no proof.
+
+The first experiment handled both Gdev reads, but failed when a
+generic helper installed the pool before the loop. The checker now
+follows the same type equations inside a helper through `callee_use`.
+The [loop fixture](../../compiler-goose/tests/fixtures/loop_record_replacement.sq)
+replaces the pool on the third iteration. The Wasm tests check both
+sides of that branch and reject a possible empty replacement.
+
+In a separate strict program using Gdev's `append_brick` body and
+reduced storage types, the previous compiler rejected the call inside
+the loop. The new Wasm counted 0, 1, 2, 1,000 and 65,535 bricks for the
+corresponding inputs. The first brick overwrites a reserved slot and
+later bricks grow the array.
+
+Both original failures are resolved with the 29-line Gdev overlay,
+bringing the cumulative count to 213, or 216 with Ink's focus change.
+The survey also found eight more proved accesses outside the original
+first failures. No previously proved sites were lost. Unedited Gdev,
+Wchair and Ink gained no proofs in this step.
+
+With runtime checks and one worker, the unedited snapshots emitted
+byte-identical Wasm to `b59acafe`. The live eight-worker Gdev builds
+also matched. The first hardware frame PNG and trace matched with
+and without the Gdev overlay. In isolated copies with both overlays,
+73 checks passed across the salt flight, hand salt, composition,
+live transfers, cannon and construction hand test modules.
+
+Ten alternating pairs of cold builds of the unedited Gdev snapshot
+used runtime checks, eight workers and 340 fresh modules. Median wall
+time was 813.5 ms at `b59acafe` and 784.5 ms with this change. The
+ranges overlapped at 762–1,192 ms and 681–934 ms. Median CPU time was
+3,593 ms and 3,587.5 ms. Runtime mode skips the strict proof pass,
+so these measurements do not establish a speedup from this change.
+
+### Which callers are present?
+
+Seven of the original 40 nested Gdev sites remain after both overlays.
+All seven trace to five functions with zero uses in the main build.
+The checker cannot infer a minimum from an empty set of callers.
+Running the diagnostic survey with both overlays and other entry points
+established each of these seven bounds in at least one build.
+
+| Function with no uses in the main build | Entry point that establishes the bound | Original sites |
+| --- | --- | ---: |
+| `buildings.remove_site_into` | `tests/composition.sq` | 1 |
+| `salt.put_down_into` | `tests/hand_salt.sq` | 1 |
+| `pile_batch.nearest_into` | `tests/live_transfers.sq` | 1 |
+| `construction.catch_falling_into` | `tests/construction_hand.sq` | 1 |
+| `scenarios.maximum` | `performance/maxed_day.sq` | 3 |
+
+For example, `catch_falling_using` has two callers. The game uses
+`catch` and the cannon test uses `catch_falling_into`. Each build
+lacks a use of the other caller. The construction hand test includes
+both paths and proves the access. Proofs stay specific to each entry
+point. These results do not imply that any complete game or test
+module passes strict checking.
