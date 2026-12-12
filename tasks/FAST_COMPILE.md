@@ -67,21 +67,35 @@ This keeps inference for each producer on one worker. The new concurrency
 comes from enabling consumers earlier. A worker can still stall if it
 reaches an unpublished binding, and producers pay for two extra projections.
 
-### Where to go next
+### Splitting inference within a producer
 
-The smallest follow-up is to measure wait duration by binding, then
-prioritize consumers whose requested schemes are already published.
-That could save a few milliseconds if the waits fall on the longest
-chains. It needs a small scheduler experiment. Guessing from import
-names alone can delay useful work on namespace imports.
+[The follow-up experiment](../benchmarks/evidence/measurements/2026-12-12-gdev-groups/README.md)
+found real overlap and no reliable cold speedup. Splitting at the source
+midpoint after header preparation duplicated 824 of 3,477 elaborations
+across 26 producers. The two sides recursively checked many of the same
+prerequisites.
 
-The larger change is to schedule recursive groups independently within
-a module. It could also overlap work inside a single long producer.
-It needs stable group identities, separate inference stores and ordered
-merging of diagnostics and budgets. The earlier simulation put the
-potential from free cross-module publication at about a third of check
-time. That estimate includes the overlap already realized here and does
-not measure the potential of splitting a producer internally.
+A second prototype assigned shared prerequisites once, then scheduled
+independent groups from `salt.sq`, `robots.sq` and `world_storage.sq`
+as separate temporary modules. Branches overlapped on different workers
+in 17 of 18 traced cases. Both layouts preserved the project total of
+10,565 elaborated bodies but imported 1,007 extra schemes. Median setup
+CPU for the three modules rose from 25 ms to 60–65 ms. Both layouts won
+15 of 24 cold pairs under heavy contention. The timing intervals allowed
+a slowdown, so the production scheduler remains unchanged.
+
+The lowest-cost follow-up is to time misses on the existing declaration
+packets and prioritize consumers that can run without waiting. The frozen
+profiles above saw 35 waits per build. A queue policy could save a few
+milliseconds if those waits block the longest chains. Estimating demand
+from imports alone risks delaying useful work.
+
+For a larger change, share a read-only import catalog and a single set of
+checked prerequisite schemes across groups in the same module. The trace
+suggests up to 35–40 ms of extra worker CPU to eliminate on these three
+modules. That estimate bounds setup CPU savings in this experiment.
+The wall-time effect remains unknown. This requires stable type and binding identities,
+local inference stores and ordered merging of budgets and diagnostics.
 
 [Paired measurements, release-point sweep and verification](../benchmarks/evidence/measurements/2026-12-12-gdev-declarations/README.md)
 
