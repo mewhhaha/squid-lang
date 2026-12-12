@@ -397,18 +397,21 @@ jobs:
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
-          - `bin/squid` — native Squid CLI with embedded `wtime __WTIME__` ABI 8 runtime (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squid` — native Squid CLI with embedded `wtime-runtime v0.1.17` for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.9.0
-          - **Language ergonomics:** added bare `[expr | x <- xs]` lazy stream comprehensions (`std/iter.Stream`), simultaneous tuple destructuring rebinding `(a, b) := (x, y)` (alongside pure shadowing `:=` with `self`), `use` pattern destructuring, shared `*T` pattern unwrapping, narrow/signed integer bit-ops (`U8`/`I8`/`U16`/`I16`/`I32`/`I64` `.trailing_zeros`/`.leading_zeros`/`.count_ones`), and mixed-width shifts (`int << U32` / `int >> U32`).
-          - **SIMD, bytes & method ergonomics:** expanded `std/simd` with signed `i8` comparisons/predicates (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`), multi-byte slides (`u8_slide_right_{2,4,8}`, `u8_slide_left_{1,2,4,8}`), `(u8_shr k x) & const_mask` -> `i16x8.shr_u` fusion, and unaligned `store_u32_le`/`store_u64_le` (`bytes.write_u32_le`/`write_u64_le`); added method-style `.{load,store}_{u8x16,u32_le,u64_le}` on `Array`, `View`, and `SizedArray`.
-          - **Static `.bss`, `.rodata` views, bounds prover & cold outlining:** unified `.rodata`/`.bss` multi-segment layout with zero-copy `&CONST_ARRAY[..]` views (order-independent), local `&work[..]` views, streaming `read_at` static `.bss` scratch, lean scalar RMW, `--report-alloc` diagnostics, `@[noinline]` + `@[cold]` preservation through both `squidc` and Binaryen `wasm-opt`, checker/domain interval refinement, bilinear grid bounds, `while pos + K <= bound:` (constant/owner-length) and runtime `if p <= CONST:` SIMD bounds proofs, and method-chain SIMD length preservation.
-          - **Uniqueness, compiler throughput & soundness:** hardened container inner-element ownership checking (`Array.push`, `Map.upsert`, deep-copy `extend*`), preserved nominal diagnostic metadata in retained units (`serve-project`) and across Windows cross-drive module roots, shipped Round 1–3 checker/lowering/direct-backend/parallel-worker throughput optimizations and dead-code removal, and upgraded CLI `--wasm-opt[=O2|O3|O4|Os|Oz|none]` support across both guest and `--wasi` builds.
-          - **Benchmarks & docs:** refreshed README benchmark overview and multi-core `par_spark` / idiomatic Wasm charts, plus updated `CHEATSHEET.md`, `IDIOMS.md`, `docs/language/guide.md`, `docs/language/spec.md`, `std/README.md`, and `squid lsp` hover docs.
+          ### Changes since 0.10.1
+          - Match and unpack values in a `while let` loop. Tuple rebinding now supports mixing existing names and new bindings while preserving outer ownership.
+          - Pass flat borrowed views inside inline records, tuples and single-constructor wrappers to pure parallel batches.
+          - The compiler prepares the standard prelude once, resolves imported types and methods on demand, and can begin checking dependent modules as verified declarations become available.
+          - Parallel code generation can finish more callers that read staged values and constant arrays. The coordinator checks table addresses before accepting each result.
+          - The language server reuses dependency checks during edits. Project builds can reuse verified Wasm across compiler launches.
+
+          The guest ABI remains at 8 and the project session protocol remains at 2.
+          [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.10.1...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
