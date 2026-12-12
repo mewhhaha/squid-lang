@@ -3,6 +3,40 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Checking and backend overlap, 12 December 2026
+
+**Neither [overlap experiment](../benchmarks/evidence/measurements/2026-12-12-gdev-overlap/README.md)
+improved cold compilation reliably.** The production compiler remains
+unchanged. The earlier estimate of 114 ms assumed that a quarter of
+the backend could start during checking. The entry unit arrived last
+in six traces, a median of 12 ms before checking finished.
+
+Starting three extra emission workers early reused only 122 of 1,222
+predicted bodies and added 369 ms of aggregate CPU. Preparing the call
+graph as Core arrived cut closure analysis by 5.4 ms on the live copy
+and 3.8 ms on the earlier catalog. Checking took 5.8 and 7.3 ms longer
+at the paired medians. On the live copy the plain medians were 700 and
+695 ms. Within pairs, the candidate lost 9.5 ms (95% interval from a
+24 ms loss to a 9 ms gain). The earlier catalog also lost 9 ms at the
+paired median. Both implementations remain reproducible patches.
+The 64 ms target remains open.
+
+The smaller follow-up is to collect the local call information during
+existing Core lowering. A separate preparatory walk used about 13 ms
+of coordinator CPU. Fusing the walks could save a few milliseconds
+at modest implementation cost. Maintaining traversal order and work
+for unreachable functions could erase the gain.
+
+The larger change is to publish concrete call requests, closure facts
+and ownership dependencies with the checked declarations. This would
+let the backend start from known callers before entry selection and
+validate relocations and trap metadata during final linking. It changes
+both the checker protocol inside the compiler and the emitter. At the
+measured 188 ms release emission time, hiding 10% would save about
+19 ms before overhead. First measure how many requests are complete
+before the last quarter of checking. Availability of the caller and
+callee alone greatly overestimated reuse.
+
 ## Deferred literals, 12 December 2026
 
 **The new checker consistently saves worker CPU on Gdev. Cold wall
@@ -35,15 +69,6 @@ counted 58,550 such nodes among 228,850 allocated for named types.
 If cost scales with node count, even eliminating their share would
 save only about 26 ms of aggregate CPU. A local lookup table is cheap
 to try but its overhead could erase the gain.
-
-For a larger change, measure how early the backend could specialize
-functions from completed Core while workers finish checking other
-modules. The newer profile spent 457 ms in the backend. Overlapping
-one quarter would save about 114 ms if contention were negligible.
-This estimate depends on how early functions become available. It requires
-stable identities for instances, a way to delay ownership-dependent
-decisions and deterministic final linking. Trace when required bodies
-and ownership facts become available before committing to that design.
 
 ## Joining Core after parallel inference, 12 December 2026
 

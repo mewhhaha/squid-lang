@@ -1,0 +1,408 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -3161,6 +3161,166 @@
+     exported_storage: bool = false,
+ }
+
++// Experimental single-build wave. Specialize only closed named functions
++// whose transitive imports arrived. No early ID is visible to final linking.
++var early_pool = EmitPool {};
++var early_index = U64Map {};
++var early_sig: u8[>..] = [];
++var early_start: i64[>..] = [];
++var early_wave: u32[>..] = [];
++var early_active = false;
++var early_checks: u64[>..] = [];
++var early_conflicts: i64 = 0;
++var early_failed: i64 = 0;
++var early_len: i64[>..] = [];
++fn checkEmpty(which: u64, k: u64) {
++    if early_pilot { early_checks.push((which << 60) | k); }
++}
++fn validateEmpty(g: const Generator&, packet: const u8[:]) -> i64 {
++    if packet.len < 49 || packet[0] != 1 { return 0; }
++    // Reject provisional dependencies on other instances. Their final
++    // environments, worker wrappers and closure slots are not known here.
++    if squid_bytes::get_u32(packet, 21) != 0 || squid_bytes::get_u32(packet, 33) != 0 { return -1; }
++    let count = squid_bytes::get_u32(packet, packet.len - 4) as i64;
++    let first = packet.len - 4 - 8 * count;
++    if first < 45 { return 0; }
++    for i in 0..count {
++        let v = squid_bytes::get_u64(packet, first + i * 8);
++        let k = v & 0x0fffffffffffffff;
++        let which = v >> 60;
++        if (which == 0 && g.s.ls_nodes.contains(k)) ||
++           (which == 1 && g.s.ls_globals.contains(k)) ||
++           (which == 2 && g.s.ls_global_results.contains(k)) ||
++           (which == 3 && g.s.ls_node_fields.contains(k)) ||
++           (which == 4 && g.s.ls_canonical_closures.contains(k)) { return -1; }
++    }
++    return first;
++}
++var early_pilot = false;
++var early_hits: i64 = 0;
++var early_bytes: i64 = 0;
++var early_seen: i64 = 0;
++
++fn speculate() -> bool {
++    let name = "SQUID_OVERLAP\0";
++    return squid_native::environment_size(name[0]) >= 0;
++}
++fn startEarly(units: const Module[:], safe: const bool[:]) {
++    let stamp = squid_native::clock_ns();
++    var types_ = wasmty::Types { units: units, .. };
++    wasmty::init(types_);
++    var module = wasm::Module { .. };
++    var state = State { .. };
++    var g = Generator { types: types_, module: module, s: state, units: units };
++    state.track_deps = true;
++    state.rt_flags_known = true;
++    state.rt_has_persistent = true;
++    state.float_bits_observable = true;
++    // Predict the layout of a host callback, the root and its ABI wrapper.
++    // The final generator must verify runtime offsets before using results.
++    let sig = module.signature([], []);
++    for _ in 0..3 { module.addFunction(sig); }
++    let rt0 .= g.runtime_();
++    g.ensureAssociatedIndex();
++    if early_start.len != 0 { return; }
++    early_hits = 0; early_bytes = 0; early_seen = 0;
++    par_base_types = 0;
++    par_base_spellings = 0;
++    for m, i in units {
++        if !safe[i] { continue; }
++        for body in m.bodies {
++            if !body.is_function || body.root == 0 || body.binding == 0 ||
++               body.span.end < body.span.start + 320 ||
++               body.scheme.variables.len != 0 || body.scheme.row_variables.len != 0 ||
++               body.scheme.obligations.len != 0 { continue; }
++            let ty, terr = types_.lower(m, m.binding(body.binding).ty, Env {});
++            if terr != Error.none || !types_.concrete(ty, 0) { state.has_failure = false; continue; }
++            let id, err = g.named(BindingRef { m.unit, body.binding }, ty, m, body.root);
++            if err != Error.none { state.has_failure = false; continue; }
++        }
++    }
++    for id, i in state.queue {
++        let inst = state.instances[id];
++        let k = inst.key;
++        early_start.push(early_sig.len);
++        if k.kind != InstanceKind.named || k.parent != 0 || k.evidence_context != 0 || inst.emitted { continue; }
++        early_index.put(((k.unit as u64) << 32) | (k.id as u64), i as u32);
++        packTyGrow(types_, k.ty, early_sig);
++    }
++    early_start.push(early_sig.len);
++    // Everything the worker calls, including other seeds, must be relocated.
++    state.instance_index.clear();
++    state.index_nodes.clear();
++    let count = state.queue.len;
++    if count == 0 || count > 16384 { return; }
++    early_pool = EmitPool {};
++    early_pilot = true;
++    let ok = openEmitPool(g, early_pool, 3);
++    early_pilot = false;
++    par_track_aux = false;
++    if !ok { return; }
++    var buf: u8[>..<] = [];
++    packSyncDelta(g, early_pool, 0, count, buf);
++    if !squid_native::emit_pool_begin_wave(early_pool.handle, count as u32, buf[0], buf.len as u64) {
++        closeEmitPool(early_pool); return;
++    }
++    squid_native::debug_write(str("launch ",count," ",stamp," ",squid_native::clock_ns()," ",rt0.check," ",rt0.owner_top,"\n"));
++}
++
++fn endEarly() {
++    if early_pool.handle == 0 { return; }
++    early_active = false;
++    closeEmitPool(early_pool);
++    squid_native::debug_write(str("consumed ",early_seen," ",early_hits," ",early_bytes," ",early_conflicts," ",early_failed,"\n"));
++}
++
++fn acceptEarly(g: Generator&) {
++    if early_pool.handle == 0 { return; }
++    squid_native::debug_write(str("accept ",squid_native::clock_ns()," ",g.s.rt.check," ",g.s.rt.owner_top," ",g.s.rt.has_fork as u32," ",g.s.rt.has_persistent_state as u32," ",g.s.float_bits_observable as u32," ",g.s.float_bits_canon_at_bits as u32,"\n"));
++    if !g.s.has_rt || g.s.rt.check != 10 || g.s.rt.owner_top != 0 ||
++       g.s.rt.has_fork || !g.s.rt.has_persistent_state || !g.s.track_deps ||
++       !g.s.ls_ready || !g.s.float_bits_observable || g.s.float_bits_canon_at_bits ||
++       !reloc::isRecording() { endEarly(); return; }
++    if !squid_native::emit_pool_wait_wave(early_pool.handle, early_pool.pids[0], early_pool.width as u32) {
++        endEarly(); return;
++    }
++    for _ in 1..early_start.len { early_len.push(0); }
++    early_active = true;
++}
++
++fn selectEarly(g: Generator&, first: i64, last: i64) {
++    if !early_active { return; }
++    while early_wave.len < last - first { early_wave.push(0); }
++    for i in 0..(last - first) { early_wave[i] = 0; }
++    var buf: u8[>..] = [];
++    var test: u8[>..<] = [];
++    let bt = par_base_types;
++    let bs = par_base_spellings;
++    par_base_types = 0;
++    par_base_spellings = 0;
++    for i in first..last {
++        let inst = g.s.instances[g.s.queue[i]];
++        let k = inst.key;
++        if inst.emitted || k.kind != InstanceKind.named || k.parent != 0 || k.evidence_context != 0 { continue; }
++        let job, ok = early_index.get(((k.unit as u64) << 32) | (k.id as u64));
++        if !ok { continue; }
++        early_seen += 1;
++        buf.clear();
++        packTyGrow(g.types, k.ty, buf);
++        if buf[..] != early_sig[early_start[job]..early_start[job + 1]] { continue; }
++        let n = squid_native::emit_pool_wait_job(early_pool.handle, job, early_pool.pids[0], early_pool.width as u32);
++        if n < 49 { early_failed += 1; continue; }
++        if n > test.len { test.resize(n, 0); }
++        if !squid_native::emit_pool_read_job(early_pool.handle, job, test[0], n as u64) { continue; }
++        let len = validateEmpty(g, test[..n]);
++        if len <= 0 { early_conflicts += 1; continue; }
++        early_len[job] = len;
++        early_wave[i - first] = job + 1;
++    }
++    par_base_types = bt;
++    par_base_spellings = bs;
++}
++
+ fn closeEmitPool(pool: EmitPool&) {
+     if pool.handle == 0 { return; }
+     squid_native::emit_pool_stop(pool.handle);
+@@ -3350,13 +3510,13 @@
+     for hi in 0..heavy_n {
+         let q_off = heavy_q[hi];
+         packU32(out, q_off);
+-        packU32(out, g.s.queue[wave_start + (q_off as i64)]);
++        packU32(out, if early_active && early_wave[q_off] != 0 { 0xffffffff } else { g.s.queue[wave_start + (q_off as i64)] });
+     }
+     for wi in 0..wcount {
+         if heavy_n > 0 && is_heavy[wi] { continue; }
+         let q_off = wi as u32;
+         packU32(out, q_off);
+-        packU32(out, g.s.queue[wave_start + wi]);
++        packU32(out, if early_active && early_wave[wi] != 0 { 0xffffffff } else { g.s.queue[wave_start + wi] });
+     }
+ }
+
+@@ -3617,6 +3777,12 @@
+     par_base_types = g.types.nodes.len;
+     par_base_spellings = g.types.spellings.len;
+     par_base_insts = g.s.instances.len;
++    if early_pilot {
++        par_base_types = 0;
++        par_base_spellings = 0;
++        g.s.ls_ready = true;
++        reloc::begin();
++    }
+     par_job_epoch = 0;
+     let recording = reloc::isRecording();
+     let do_trace = emitTracing();
+@@ -3655,6 +3821,7 @@
+             if idx < 0 { break; }
+             let q_idx = wave_qidx[idx];
+             let p_id = wave_ids[idx];
++            if p_id == 0xffffffff { continue; }
+             let w_id = parentToWorkerInst(p_id);
+             let empty:u8[1]=[0];
+             if g.s.instances[w_id].emitted || poisoned {
+@@ -3667,6 +3834,7 @@
+                 }
+                 continue;
+             }
++            let early_mark = early_checks.len;
+             par_job_epoch += 1;
+             par_job_ev_count = 0;
+             par_body_start = par_body_buf.len;
+@@ -3762,6 +3930,10 @@
+                         packU32(pkt, p.ev_idx);
+                     }
+                 }
++                if early_pilot {
++                    for k in early_checks[early_mark..] { packU64(pkt, k); }
++                    packU32(pkt, (early_checks.len - early_mark) as u32);
++                }
+                 squid_native::emit_pool_publish_job(handle, lane, q_idx, pkt[0], pkt.len as u64);
+             } else {
+                 if do_trace {
+@@ -3797,6 +3969,7 @@
+             }
+             if !sameSnapshot(base_snap, takeSnapshot(g)) { poisoned = true; }
+         }
++        if early_pilot { squid_native::debug_write(str("finished ",lane," ",squid_native::clock_ns()," ",squid_native::thread_cpu_ns(),"\n")); }
+         squid_native::emit_pool_worker_done(handle, !poisoned);
+         if poisoned { return; }
+     }
+@@ -4158,6 +4331,7 @@
+     let count = wave_end - wave_start;
+     // Give the longest bodies to workers first. Replies retain their
+     // original queue offsets so the parent still commits in queue order.
++    selectEarly(g, wave_start, wave_end);
+     packSyncDelta(g, pool, wave_start, wave_end, sync_buf);
+     if !squid_native::emit_pool_begin_wave(pool.handle, count as u32, sync_buf[0], sync_buf.len as u64) {
+         closeEmitPool(pool);
+@@ -4171,19 +4345,29 @@
+         if g.s.instances[id].emitted { continue; }
+         // A completed reply is immutable. The parent can install it in
+         // queue order while the remaining workers are still generating.
+-        let job = idx as u32;
+-        let size = squid_native::emit_pool_wait_job(pool.handle, job, pool.pids[0], pool.width as u32);
++        var job = idx as u32;
++        var source = pool.handle;
++        var size: i64 = 0;
++        let early = early_active && early_wave[idx] != 0;
++        if early {
++            job = early_wave[idx] - 1;
++            source = early_pool.handle;
++            size = max(0, squid_native::emit_pool_wait_job(source, job, early_pool.pids[0], early_pool.width as u32));
++        } else {
++            size = squid_native::emit_pool_wait_job(source, job, pool.pids[0], pool.width as u32);
++        }
+         if size < 0 {
+             closeEmitPool(pool);
+             return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
+         }
+         if size > 0 {
+             if size > packet.len { packet.resize(max(size, packet.len * 2), 0); }
+-            if !squid_native::emit_pool_read_job(pool.handle, job, packet[0], size as u64) {
++            if !squid_native::emit_pool_read_job(source, job, packet[0], size as u64) {
+                 closeEmitPool(pool);
+                 return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
+             }
+         }
++        if early { size = early_len[job]; }
+         var applied = false;
+         // An earlier serial body can register a specialization after the
+         // workers took their snapshot. Emit its wrapper on the parent.
+@@ -4216,6 +4400,7 @@
+                     ev_insts.clear();
+                 }
+                 if ev_ok {
++                    if early { early_hits += 1; early_bytes += body_len; }
+                     g.s.sparks_vectorized += sv;
+                     g.s.sparks_scalar_fallback += sf;
+                     let body_start = g.module.text.len;
+@@ -4323,6 +4508,7 @@
+ }
+
+ fn emitAll(g: Generator&) -> Error {
++    acceptEarly(g);
+     var next: i64 = 0;
+     let workers = wasm::emitWorkers();
+     var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying && g.s.par_dispatch_import == 0xffffffff;
+@@ -4440,6 +4626,7 @@
+         if error != Error.none { result_err = error; break; }
+     }
+     closeEmitPool(pool);
++    endEarly();
+     if do_trace {
+         var line: u8[>..] = [];
+         line.append("emit_trace: total_q="); putInt(line, g.s.queue.len as u64);
+--- a/compiler-goose/src/direct/lambda_sets.goose
++++ b/compiler-goose/src/direct/lambda_sets.goose
+@@ -216,12 +216,15 @@
+     return (at + 1) as u32, g.s.ls_sets[at];
+ }
+ inline fn setOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
++    emit::checkEmpty(0, key(unit, node));
+     return setOfMap(g, g.s.ls_nodes, key(unit, node));
+ }
+ inline fn setOfGlobal(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
++    emit::checkEmpty(1, key(unit, binding));
+     return setOfMap(g, g.s.ls_globals, key(unit, binding));
+ }
+ inline fn setOfGlobalResult(g: const Generator&, unit: u32, binding: u32) -> u32, u32 {
++    emit::checkEmpty(2, key(unit, binding));
+     return setOfMap(g, g.s.ls_global_results, key(unit, binding));
+ }
+ inline fn setMember(g: const Generator&, offset: u32, index: u32) -> u32 {
+@@ -229,6 +232,7 @@
+ }
+ inline fn nodeFieldsOf(g: const Generator&, unit: u32, node: u32) -> u32, u32 {
+     if !g.s.ls_ready { return 0, 0; }
++    emit::checkEmpty(3, key(unit, node));
+     let code, found = squid_direct_map::get(g.s.ls_node_fields, key(unit, node));
+     if !found || code == 0 { return 0, 0; }
+     let at = (code - 1) as i64;
+@@ -245,6 +249,7 @@
+ }
+ inline fn isCanonicalClosure(g: const Generator&, unit: u32, node: u32) -> bool {
+     if !g.s.ls_ready { return false; }
++    emit::checkEmpty(4, key(unit, node));
+     let code, found = squid_direct_map::get(g.s.ls_canonical_closures, key(unit, node));
+     return found && code != 0;
+ }
+--- a/compiler-goose/src/reuse/project_server_build.goose
++++ b/compiler-goose/src/reuse/project_server_build.goose
+@@ -3,6 +3,7 @@
+ namespace reloc = squid_direct_relocations;
+ namespace err = squid_error;
+ import .project_server;
++import direct.emit;
+ import config_state;
+ import direct.writer;
+ import direct.proven;
+@@ -73,6 +74,7 @@
+         if error!=Error.none {candidate.deinit();if error==Error.out_of_memory {return false,error;}return false,operationFailure(writer,opened,id,err::error_name(error),"Compiler operation failed");}
+         var retry=false;
+         let committed,failure=buildPrepared(writer,opened,replay,id,assets,profile,preparation,reused,candidate.source.lease!=0,load,retry,record);
++        squid_direct_emit::endEarly();
+         if committed && candidate.source.lease!=0 {
+             if reused {candidate.completeFrom(opened.checked);}
+             match preparation {ready payload=>{
+--- a/compiler-goose/src/reuse/persistent_project.goose
++++ b/compiler-goose/src/reuse/persistent_project.goose
+@@ -10,6 +10,7 @@
+ import inference_limits;
+ import work_counters;
+ import phase_profile;
++import direct.emit;
+
+ fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
+  // Plain #run reads checked Core at emission. Quoted code still uses the live
+@@ -110,7 +111,7 @@
+  }
+  if !valid {squid_phase_profile::recordChecking(squid_work_counters::Frontend{parallel_worker_processes:children,parallel_retries:1,..});}
+  timing.exit();
+- if !valid {ready.deinit();return Preparation.inactive,failure;}
++ if !valid {squid_direct_emit::endEarly();ready.deinit();return Preparation.inactive,failure;}
+  return Preparation.ready{publishPrepared(ready)},Error.none;
+ }
+
+@@ -152,7 +153,7 @@
+  // Decode completed Core packets in completion order so the coordinator overlaps
+  // deserialization with worker execution, then apply deterministic source-order
+  // budget checks and retained-packet publication.
+- for _ in 0..unit_count {
++ for delivered in 0..unit_count {
+   var unit:u32=0;
+   let size=squid_native::persist_wait_any_core(handle,unit);
+   if size<squid_project_packet::execution_core_header_bytes || unit==0 || (unit as i64)>unit_count || unit_seen[unit-1]!=0 {return Error.invalid_artifact;}
+@@ -169,6 +170,21 @@
+   var candidates:i64=0;
+   let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,debit,candidates,counts);
+   if failure!=Error.none {return failure;}
++  if delivered+1==unit_count*4/5 && unit_count>=64 && squid_direct_emit::speculate() {
++   var safe:bool[>..]=[];
++   safe.resize(unit_count,false);
++   for u in source.order.items {
++    if unit_seen[u-1]==0 {continue;}
++    var complete=true;
++    for imported in source.unitImports(u) {
++     if !safe[imported.target-1] {complete=false;break;}
++    }
++    let prelude=source.prelude_unit;
++    if source.unit(u).implicit_prelude && prelude!=0 && prelude!=u && !safe[prelude-1] {complete=false;}
++    safe[u-1]=complete;
++   }
++   squid_direct_emit::startEarly(ready.units,safe[..]);
++  }
+   unit_debit[unit-1]=debit;
+   unit_candidates[unit-1]=candidates;
+   if stored.len!=0 {
+@@ -195,6 +211,7 @@
+   }
+   ready.stats.syntax_nodes+=source.unit(unit).tree.nodes.len-1;
+  }
++ if squid_direct_emit::speculate() {squid_native::debug_write(str("joined ",squid_native::clock_ns(),"\n"));}
+  squid_phase_profile::recordChecking(counts);
+  return Error.none;
+ }

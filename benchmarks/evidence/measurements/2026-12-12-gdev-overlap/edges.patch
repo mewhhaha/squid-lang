@@ -1,0 +1,804 @@
+diff --git a/compiler-goose/build/source-identity.json b/compiler-goose/build/source-identity.json
+index f73518fd..9f60b98d 100644
+--- a/compiler-goose/build/source-identity.json
++++ b/compiler-goose/build/source-identity.json
+@@ -23,7 +23,7 @@
+     "schema": 1,
+     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
+   },
+-  "digest": "b3d6033b82598c6d626cafe8f4afb13d6a76a4017917d34b5e63519802d7624f",
++  "digest": "b4db9b3d5edd3ff5aae0b48c0de5d4b3c6c951becd786de7a41dadf62d76047a",
+   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
+   "qualification": "unverified source and build inputs",
+   "resource_roots": [
+@@ -410,9 +410,9 @@
+       "sha256": "8881174743af96534206b8b1b0ff2e5a9a4b0e2381e2110b31852b80880ed61a"
+     },
+     {
+-      "bytes": 23116,
++      "bytes": 23320,
+       "path": "src/direct/direct.goose",
+-      "sha256": "3a194f1a8574a0a5519f08c4d5c2245151bef48ee91bde29fd6ca7946848b86d"
++      "sha256": "59da8ce8161e2c797d6f7f0da53fe8dba8fba8e8960a64c8d5d04b01d31c873e"
+     },
+     {
+       "bytes": 195605,
+@@ -505,9 +505,9 @@
+       "sha256": "305e09575d5d0698c7e7e90679d67813dff94531c66608ded5cf88e49b1880cf"
+     },
+     {
+-      "bytes": 109382,
++      "bytes": 109800,
+       "path": "src/direct/lambda_sets.goose",
+-      "sha256": "bf4c908fd4ced19051df7a760992bc8ad55aef8256eb2eea5ec5f5df069fda70"
++      "sha256": "2d18913764d63f9c5e5e1406d038fae2c21a2c74de1ac3a8f141a0a38f0ffbb4"
+     },
+     {
+       "bytes": 4026,
+@@ -625,9 +625,9 @@
+       "sha256": "128f1fe49de9b1bdcd236be0c4e56193e94491cc82ceed5e4ae9eeb9cc75b987"
+     },
+     {
+-      "bytes": 53117,
++      "bytes": 53139,
+       "path": "src/reuse/body_image.goose",
+-      "sha256": "caa5ad13fa8659fddee27c043ff7c88e4e82e7df776f10feedcf3c0d67bc735b"
++      "sha256": "c588840a6a0f93072f64d9272237429aacce2d04960c0e9bb9458e104bf7c8a8"
+     },
+     {
+       "bytes": 15904,
+@@ -780,9 +780,9 @@
+       "sha256": "8321fa759378f299ad3a18693de5cba831709cd1bc73b3ceb38b09ce0a405d8c"
+     },
+     {
+-      "bytes": 23017,
++      "bytes": 23268,
+       "path": "src/reuse/partial_dependency.goose",
+-      "sha256": "6f46e708d56a346e7d54d4adef2a059879292e8ab5b13f4bcaac5b605b695cf4"
++      "sha256": "ede45533afe2738f049dcc4d02c465233491b70912d720d64f321f2447a5b7b7"
+     },
+     {
+       "bytes": 2445,
+@@ -795,9 +795,9 @@
+       "sha256": "726f099d2a3d7d90931798b44355498e43e68c88696a15c8a4f3051b672c4dba"
+     },
+     {
+-      "bytes": 11628,
++      "bytes": 12187,
+       "path": "src/reuse/persistent_project.goose",
+-      "sha256": "eae5b5aa602b2d247f3969bafc94bff68beac654fa82726e175c5993826f094c"
++      "sha256": "bdfb50247896ba2c68cc47beeaf9c5b02c1b5ef44fff51601eb90fd3cd5b2ad1"
+     },
+     {
+       "bytes": 19690,
+diff --git a/compiler-goose/src/direct/direct.goose b/compiler-goose/src/direct/direct.goose
+index 64018494..05178754 100644
+--- a/compiler-goose/src/direct/direct.goose
++++ b/compiler-goose/src/direct/direct.goose
+@@ -66,12 +66,12 @@ fn compileWithStagedAndAnalysis(units: const Module[:], entry: u32, pinfo: const
+ }
+
+
+-fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
++fn compileTrackedWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1, lambda_edges: const u32[:] = default<const u32[:]>()) -> Result {
+     let r_ti = squid_phase_profile::region("direct.types_init", entry, 0, 0);
+     wasmty::init(types);
+     r_ti.exit();
+     state.track_deps = true;
+-    return compileWithAnalysis(units, entry, types, module, state, pinfo, bytes, message, build_inputs);
++    return compileWithAnalysis(units, entry, types, module, state, pinfo, bytes, message, build_inputs, lambda_edges);
+ }
+
+ fn finishCompile(entry: u32, module: const wasm::Module&, state: const emit::State&, error: Error, message: u8[>..<]&) -> Result {
+@@ -93,9 +93,9 @@ fn compileWith(units: const Module[:], entry: u32, types: wasmty::Types&, module
+     return finishCompile(entry, module, state, error, message);
+ }
+
+-fn compileWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1) -> Result {
++fn compileWithAnalysis(units: const Module[:], entry: u32, types: wasmty::Types&, module: wasm::Module&, state: emit::State&, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, message: u8[>..<]&, build_inputs:i64 = -1, lambda_edges: const u32[:] = default<const u32[:]>()) -> Result {
+     var g = Generator { types: types, module: module, s: state, units: units, build_inputs:build_inputs };
+-    let error = buildWithAnalysis(g, entry, pinfo, bytes);
++    let error = buildWithAnalysis(g, entry, pinfo, bytes, lambda_edges);
+     return finishCompile(entry, module, state, error, message);
+ }
+
+@@ -215,7 +215,7 @@ fn hasSingleShotRodataView(g: const Generator&) -> bool {
+     }
+     return false;
+ }
+-fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&) -> Error {
++fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_schema::ProgramInfo&, bytes: u8[>..<]&, lambda_edges: const u32[:] = default<const u32[:]>()) -> Error {
+     if !g.hasUnit(entry) { return Error.unsupported; }
+     g.s.rt_flags_known = true;
+     g.s.rt_has_fork = pinfo.has_fork;
+@@ -227,7 +227,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
+     g.s.float_bits_observable = fb_obs;
+     g.s.float_bits_canon_at_bits = fb_at_bits;
+     g.ensureAssociatedIndex();
+-    squid_direct_lambda_sets::analyze(g, entry);
++    squid_direct_lambda_sets::analyze(g, entry, lambda_edges);
+     let m .= g.units[entry - 1];
+     var entries: u8[>..<] = [];
+     var constants: u8[>..<] = [];
+diff --git a/compiler-goose/src/direct/lambda_sets.goose b/compiler-goose/src/direct/lambda_sets.goose
+index e1ff1c11..17b2f2f8 100644
+--- a/compiler-goose/src/direct/lambda_sets.goose
++++ b/compiler-goose/src/direct/lambda_sets.goose
+@@ -1641,246 +1641,274 @@ fn expandContract(a: Analyzer&, unit: u32, decl: u32) {
+     }
+ }
+
+-fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_gi: i64) {
+-    let record_edges = owner_gi >= 0;
++// Preserve the Core walk order but defer dispatch, type queries and
++// reachability to whole-program analysis. The plan holds no Core references.
++// Unit offsets point to a table of body ranges followed by local node IDs.
++// Offset zero means that the unit uses the ordinary reachable-only walk.
++root struct EdgePlan {
++    words: u32[>..<] = [],
++    work: u32[>..<] = [],
++    scratch_edges: u32[>..<] = [],
++}
++fn prepare(plan: EdgePlan&, m: const Module&) {
++    let base = plan.words.len;
++    if base + m.bodies.len + 1 + m.nodes.len * 2 > 0xffffffff { return; }
++    // A highly shared Core DAG can revisit nodes. Bound speculative work
++    // even for bodies which will later turn out to be unreachable.
++    var budget = m.nodes.len * 2;
++    plan.words.resize(base + m.bodies.len + 1, 0);
++    for body, index in m.bodies {
++        plan.words[base + index] = plan.words.len as u32;
++        if body.root == 0 || body.binding == 0 { continue; }
++        plan.work.push(body.root);
++        while plan.work.len != 0 {
++            let id = plan.work.pop();
++            if id == 0 { continue; }
++            if budget == 0 {
++                plan.work.clear();
++                plan.words.resize(base);
++                return;
++            }
++            budget -= 1;
++            if edgeNode(plan, m, id) { plan.words.push(id); }
++        }
++    }
++    plan.words[base + m.bodies.len] = plan.words.len as u32;
++    plan.words[m.unit - 1] = base as u32;
++}
++
++// Enqueue children in the same order for both paths. Only return nodes
++// that can affect the call graph or the higher-order flag.
++fn edgeNode<A>(a: A&, m: const Module&, id: u32) -> bool {
++    let n = m.node(id);
++    match n.tag {
++        reference => {
++            let target = m.reference(id);
++            if target.unit != 0 { return true; }
++            if target.binding >= m.bindings.len { return false; }
++            let kind = m.binding(target.binding).kind;
++            return kind == iface::Kind.global || kind == iface::Kind.external;
++        },
++        call, contract_method => { for item in m.children(id) { a.work.push(item); } },
++        project, result_associated, fork_ => { a.work.push(n.a); },
++        closure => { a.work.push(m.closure(id).body); },
++        constructor_function, primitive_function, operation_value => {},
++        apply, effect_provider, handle, associated => { a.work.push(n.a); a.work.push(n.b); },
++        scalar => { a.work.push(n.a); a.work.push(n.b); return n.c == 1; },
++        with_handle => {
++            for item in m.children(id) { a.work.push(item); }
++            a.work.push(n.a);
++        },
++        state_provider, comptime_if => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
++        comptime_for => {
++            if m.extra[n.c + 2] == 4 { a.work.push(m.extra[n.c + 3]); a.work.push(m.extra[n.c + 4]); }
++            a.work.push(n.b);
++        },
++        comptime_meta => {
++            if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); }
++        },
++        staging => { a.work.push(n.a); a.work.push(n.b); },
++        bind => { a.work.push(n.b); return n.c >= 2; },
++        if_value, if_stmt => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); return false; },
++        logical, type_same => { a.work.push(n.a); a.work.push(n.b); return false; },
++        block_, suite, use_batch, product, record, array, array_op, storage => { for item in m.children(id) { a.work.push(item); } return false; },
++        construct => { a.work.push(n.b); return false; },
++        return_, trace => { a.work.push(n.a); return false; },
++        pattern_bind => { a.work.push(n.b); a.work.push(n.c); collectPatternEdges(a, m, n.a); return false; },
++        match_ => {
++            for item in m.matchInputs(id) { a.work.push(item); }
++            for arm in m.matchArms(id) {
++                a.work.push(arm.guard_); a.work.push(arm.body);
++                for row in m.armRows(arm) { for pattern in m.rowPatterns(row) { collectPatternEdges(a, m, pattern); } }
++            }
++            return false;
++        },
++        loop_ => {
++            let info = m.loopInfo(id);
++            a.work.push(info.first); a.work.push(info.end); a.work.push(info.body);
++            collectPatternEdges(a, m, info.pattern);
++            return false;
++        },
++        break_ => { for item in m.breakValues(id) { a.work.push(item); } return false; },
++        update => {
++            let info = m.updateInfo(id);
++            a.work.push(info.root); a.work.push(info.value);
++            for selector in m.updateSelectors(id) { if selector.kind == core::UpdateKind.index { a.work.push(selector.index); } }
++            return false;
++        },
++        effect_reflection => {
++            if n.a == 2 || n.a == 3 || n.a == 4 { a.work.push(n.b); }
++            if n.c != 0 { a.work.push(n.c); }
++        },
++        spark => {
++            let info = m.sparkInfo(id);
++            a.work.push(info.source); a.work.push(info.end); a.work.push(info.init); a.work.push(info.combine); a.work.push(info.body);
++            let dims = m.sparkExtraDimCount(id);
++            for dim in 0..dims { a.work.push(m.sparkExtraDimStart(id, dim)); a.work.push(m.sparkExtraDimEnd(id, dim)); }
++        },
++        flat_op => {
++            if core::flatOpHasOperand(n.c) { a.work.push(n.a); }
++        },
++        _ => { return false; },
++    }
++    return true;
++}
++fn collectPatternEdges<A>(a: A&, m: const Module&, pattern: u32) {
++    if pattern == 0 { return; }
++    let base = a.scratch_edges.len;
++    a.scratch_edges.push(pattern);
++    while a.scratch_edges.len > base {
++        let current = a.scratch_edges.pop();
++        if current == 0 { continue; }
++        let p = m.pattern(current);
++        match p.tag {
++            value => { a.work.push(p.a); },
++            constructor, record_payload => { a.scratch_edges.push(p.b); },
++            product, collection => { for item in m.patternChildren(current) { a.scratch_edges.push(item); } },
++            _ => {},
++        }
++    }
++}
++
++fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_gi: i64, plan: const u32[:]) {
++    if owner_gi >= 0 && plan.len != 0 && plan[m.unit - 1] != 0 {
++        let binding = a.globals[owner_gi].binding;
++        let slot = plan[m.unit - 1] + m.binding(binding).body_id;
++        for id in plan[plan[slot]..plan[slot + 1]] { applyEdge(a, g, m, id, owner_gi); }
++        return;
++    }
+     let base = a.work.len;
+     a.work.push(root);
+     while a.work.len > base {
+         let id = a.work.pop();
+-        if id == 0 { continue; }
+-        let n = m.node(id);
+-        match n.tag {
+-            reference => {
+-                let target = m.reference(id);
+-                var gi: i64 = -1;
+-                if target.unit == 0 {
+-                    if target.binding < (m.bindings.len as u32) {
+-                        let bk = m.binding(target.binding).kind;
+-                        if bk == iface::Kind.global {
+-                            gi = globalOf(a, m.unit, target.binding);
+-                        } else if bk == iface::Kind.external {
+-                            let resolved = g.resolve(m, target);
+-                            gi = globalOf(a, resolved.unit, resolved.binding);
+-                        }
++        if id != 0 && edgeNode(a, m, id) { applyEdge(a, g, m, id, owner_gi); }
++    }
++}
++fn applyEdge(a: Analyzer&, g: Generator&, m: const Module&, id: u32, owner_gi: i64) {
++    let record_edges = owner_gi >= 0;
++    let n = m.node(id);
++    match n.tag {
++        reference => {
++            let target = m.reference(id);
++            var gi: i64 = -1;
++            // edgeNode already discarded local and invalid bindings.
++            if target.unit == 0 && m.binding(target.binding).kind == iface::Kind.global {
++                gi = globalOf(a, m.unit, target.binding);
++            } else {
++                let resolved = g.resolve(m, target);
++                gi = globalOf(a, resolved.unit, resolved.binding);
++            }
++            if gi >= 0 {
++                markReachable(a, gi);
++                if record_edges {
++                    a.gl_edges.push(gi as u32);
++                    if a.globals[gi].kind == GLOBAL_FUNCTION || a.globals[gi].kind == GLOBAL_PRIMITIVE {
++                        a.globals[owner_gi].has_higher_order = true;
+                     }
+-                } else {
+-                    let resolved = g.resolve(m, target);
+-                    gi = globalOf(a, resolved.unit, resolved.binding);
+                 }
+-                if gi >= 0 {
+-                    markReachable(a, gi);
+-                    if record_edges {
+-                        a.gl_edges.push(gi as u32);
+-                        if a.globals[gi].kind == GLOBAL_FUNCTION || a.globals[gi].kind == GLOBAL_PRIMITIVE {
++            }
++        },
++        call => {
++            let info = m.call(id);
++            var gi: i64 = -1;
++            if info.target.unit == 0 && info.target.binding < (m.bindings.len as u32) &&
++                m.binding(info.target.binding).kind == iface::Kind.global {
++                gi = globalOf(a, m.unit, info.target.binding);
++            } else {
++                let resolved = g.resolve(m, info.target);
++                gi = globalOf(a, resolved.unit, resolved.binding);
++            }
++            if gi >= 0 {
++                markReachable(a, gi);
++                if record_edges {
++                    a.gl_edges.push(gi as u32);
++                    if a.globals[gi].kind == GLOBAL_PRIMITIVE {
++                        a.globals[owner_gi].has_higher_order = true;
++                    } else if a.globals[gi].kind == GLOBAL_FUNCTION {
++                        let tm .= g.units[a.globals[gi].unit - 1];
++                        let tb .= tm.body(a.globals[gi].binding);
++                        if !tb || info.arguments.len != tm.bodyParameters(tb).len {
+                             a.globals[owner_gi].has_higher_order = true;
+                         }
+                     }
+                 }
+-            },
+-            call => {
+-                let info = m.call(id);
+-                var gi: i64 = -1;
+-                if info.target.unit == 0 && info.target.binding < (m.bindings.len as u32) &&
+-                    m.binding(info.target.binding).kind == iface::Kind.global {
+-                    gi = globalOf(a, m.unit, info.target.binding);
+-                } else {
+-                    let resolved = g.resolve(m, info.target);
+-                    gi = globalOf(a, resolved.unit, resolved.binding);
+-                }
+-                if gi >= 0 {
+-                    markReachable(a, gi);
+-                    if record_edges {
+-                        a.gl_edges.push(gi as u32);
+-                        if a.globals[gi].kind == GLOBAL_PRIMITIVE {
+-                            a.globals[owner_gi].has_higher_order = true;
+-                        } else if a.globals[gi].kind == GLOBAL_FUNCTION {
+-                            let tm .= g.units[a.globals[gi].unit - 1];
+-                            let tb .= tm.body(a.globals[gi].binding);
+-                            if !tb || info.arguments.len != tm.bodyParameters(tb).len {
++            } else if record_edges {
++                a.globals[owner_gi].has_higher_order = true;
++            }
++        },
++        project => {
++            var need_method = m.dispatchSignature(id) != 0;
++            if !need_method && !isFieldProjection(a, g, m, n.b) { need_method = true; }
++            if need_method {
++                let field = m.projection(n.b).field;
++                let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), field);
++                if ok {
++                    let gi = resolvedGlobal(a, g, m, target);
++                    if gi >= 0 {
++                        markReachable(a, gi);
++                        if record_edges {
++                            a.gl_edges.push(gi as u32);
++                            if a.globals[gi].kind == GLOBAL_PRIMITIVE {
+                                 a.globals[owner_gi].has_higher_order = true;
++                            } else if a.globals[gi].kind == GLOBAL_FUNCTION {
++                                let tm .= g.units[a.globals[gi].unit - 1];
++                                let tb .= tm.body(a.globals[gi].binding);
++                                if !tb || tm.bodyParameters(tb).len != 1 { a.globals[owner_gi].has_higher_order = true; }
+                             }
+                         }
+-                    }
+-                } else if record_edges {
+-                    a.globals[owner_gi].has_higher_order = true;
+-                }
+-                for item in info.arguments { a.work.push(item); }
+-            },
+-            project => {
+-                a.work.push(n.a);
+-                var need_method = m.dispatchSignature(id) != 0;
+-                if !need_method && !isFieldProjection(a, g, m, n.b) { need_method = true; }
+-                if need_method {
+-                    let field = m.projection(n.b).field;
+-                    let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), field);
+-                    if ok {
+-                        let gi = resolvedGlobal(a, g, m, target);
+-                        if gi >= 0 {
+-                            markReachable(a, gi);
+-                            if record_edges {
+-                                a.gl_edges.push(gi as u32);
+-                                if a.globals[gi].kind == GLOBAL_PRIMITIVE {
+-                                    a.globals[owner_gi].has_higher_order = true;
+-                                } else if a.globals[gi].kind == GLOBAL_FUNCTION {
+-                                    let tm .= g.units[a.globals[gi].unit - 1];
+-                                    let tb .= tm.body(a.globals[gi].binding);
+-                                    if !tb || tm.bodyParameters(tb).len != 1 { a.globals[owner_gi].has_higher_order = true; }
+-                                }
+-                            }
+-                        } else {
+-                            noteUnresolvedMember(a, g, m, field);
+-                            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+-                            expandMemberSymbol(a, g, m, field);
+-                        }
+                     } else {
+                         noteUnresolvedMember(a, g, m, field);
+                         if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+                         expandMemberSymbol(a, g, m, field);
+                     }
+-                }
+-            },
+-            closure => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(m.closure(id).body);
+-            },
+-            constructor_function, primitive_function, operation_value => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-            },
+-            apply => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b);
+-            },
+-            fork_ => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a);
+-            },
+-            with_handle => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                for item in m.children(id) { a.work.push(item); }
+-                a.work.push(n.a);
+-            },
+-            effect_provider, handle => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b);
+-            },
+-            state_provider => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b); a.work.push(n.c);
+-            },
+-            associated => {
+-                if n.op != core::Op.none { a.all_associated_ops = true; expandAssocOps(a); }
+-                if n.c != 0 { noteUnresolvedMember(a, g, m, n.c); expandMemberSymbol(a, g, m, n.c); }
+-                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b);
+-            },
+-            result_associated => {
+-                noteUnresolvedMember(a, g, m, n.b);
+-                expandMemberSymbol(a, g, m, n.b);
+-                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a);
+-            },
+-            contract_method => {
+-                if n.a < (m.member_templates.len as u32) {
+-                    let contract = m.member_templates[n.a].contract;
+-                    squid_direct_map::put(a.unresolved_contracts, key(contract.unit, contract.decl), 1);
+-                    expandContract(a, contract.unit, contract.decl);
+                 } else {
+-                    a.all_members_unresolved = true;
+-                    expandAllDispatch(a);
++                    noteUnresolvedMember(a, g, m, field);
++                    if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
++                    expandMemberSymbol(a, g, m, field);
+                 }
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                for item in m.children(id) {
+-                    if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, m.typeOf(item)) { a.globals[owner_gi].has_higher_order = true; }
+-                    a.work.push(item);
+-                }
+-            },
+-            scalar => {
+-                if n.c == 1 {
+-                    a.all_associated_ops = true;
+-                    expandAssocOps(a);
+-                    if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
+-                }
+-                a.work.push(n.a); a.work.push(n.b);
+-            },
+-            comptime_for => {
+-                if record_edges { a.globals[owner_gi].has_higher_order = true; }
+-                if m.extra[n.c + 2] == 4 { a.work.push(m.extra[n.c + 3]); a.work.push(m.extra[n.c + 4]); }
+-                a.work.push(n.b);
+-            },
+-            comptime_if => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b); a.work.push(n.c);
+-            },
+-            if_value, if_stmt => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
+-            comptime_meta => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); }
+-            },
+-            staging => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.a); a.work.push(n.b);
+-            },
+-            logical, type_same => { a.work.push(n.a); a.work.push(n.b); },
+-            block_, suite, use_batch, product, record, array, array_op, storage => { for item in m.children(id) { a.work.push(item); } },
+-            bind => {
+-                if record_edges && n.c >= 2 { a.globals[owner_gi].has_higher_order = true; }
+-                a.work.push(n.b);
+-            },
+-            construct => { a.work.push(n.b); },
+-            return_, trace => { a.work.push(n.a); },
+-            pattern_bind => { a.work.push(n.b); a.work.push(n.c); collectPatternEdges(a, m, n.a); },
+-            match_ => {
+-                for item in m.matchInputs(id) { a.work.push(item); }
+-                for arm in m.matchArms(id) {
+-                    a.work.push(arm.guard_); a.work.push(arm.body);
+-                    for row in m.armRows(arm) { for pattern in m.rowPatterns(row) { collectPatternEdges(a, m, pattern); } }
+-                }
+-            },
+-            loop_ => {
+-                let info = m.loopInfo(id);
+-                a.work.push(info.first); a.work.push(info.end); a.work.push(info.body);
+-                collectPatternEdges(a, m, info.pattern);
+-            },
+-            break_ => { for item in m.breakValues(id) { a.work.push(item); } },
+-            update => {
+-                let info = m.updateInfo(id);
+-                a.work.push(info.root); a.work.push(info.value);
+-                for selector in m.updateSelectors(id) { if selector.kind == core::UpdateKind.index { a.work.push(selector.index); } }
+-            },
+-            effect_reflection => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                if n.a == 2 || n.a == 3 || n.a == 4 { a.work.push(n.b); }
+-                if n.c != 0 { a.work.push(n.c); }
+-            },
+-            spark => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                let info = m.sparkInfo(id);
+-                a.work.push(info.source); a.work.push(info.end); a.work.push(info.init); a.work.push(info.combine); a.work.push(info.body);
+-                let dims = m.sparkExtraDimCount(id);
+-                for dim in 0..dims { a.work.push(m.sparkExtraDimStart(id, dim)); a.work.push(m.sparkExtraDimEnd(id, dim)); }
+-            },
+-            flat_op => {
+-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+-                if core::flatOpHasOperand(n.c) { a.work.push(n.a); }
+-            },
+-            _ => {},
+-        }
+-    }
+-}
+-fn collectPatternEdges(a: Analyzer&, m: const Module&, pattern: u32) {
+-    if pattern == 0 { return; }
+-    let base = a.scratch_edges.len;
+-    a.scratch_edges.push(pattern);
+-    while a.scratch_edges.len > base {
+-        let current = a.scratch_edges.pop();
+-        if current == 0 { continue; }
+-        let p = m.pattern(current);
+-        match p.tag {
+-            value => { a.work.push(p.a); },
+-            constructor, record_payload => { a.scratch_edges.push(p.b); },
+-            product, collection => { for item in m.patternChildren(current) { a.scratch_edges.push(item); } },
+-            _ => {},
+-        }
++            }
++        },
++        closure, constructor_function, primitive_function, operation_value, apply, with_handle,
++        effect_provider, handle, state_provider, comptime_for, bind => {
++            if record_edges { a.globals[owner_gi].has_higher_order = true; }
++        },
++        associated => {
++            if n.op != core::Op.none { a.all_associated_ops = true; expandAssocOps(a); }
++            if n.c != 0 { noteUnresolvedMember(a, g, m, n.c); expandMemberSymbol(a, g, m, n.c); }
++            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
++        },
++        result_associated => {
++            noteUnresolvedMember(a, g, m, n.b);
++            expandMemberSymbol(a, g, m, n.b);
++            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
++        },
++        contract_method => {
++            if n.a < (m.member_templates.len as u32) {
++                let contract = m.member_templates[n.a].contract;
++                squid_direct_map::put(a.unresolved_contracts, key(contract.unit, contract.decl), 1);
++                expandContract(a, contract.unit, contract.decl);
++            } else {
++                a.all_members_unresolved = true;
++                expandAllDispatch(a);
++            }
++            if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
++            for item in m.children(id) {
++                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, m.typeOf(item)) { a.globals[owner_gi].has_higher_order = true; }
++            }
++        },
++        scalar => {
++            // Only scalar operations that can dispatch reach this pass.
++            a.all_associated_ops = true;
++            expandAssocOps(a);
++            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) ||
++                (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) {
++                a.globals[owner_gi].has_higher_order = true;
++            }
++        },
++        fork_, comptime_if, comptime_meta, staging, effect_reflection, spark, flat_op => {
++            if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
++        },
++        _ => {},
+     }
+ }
+
+@@ -1948,7 +1976,7 @@ fn clearStateResults(g: Generator&) {
+     // fresh State starts empty and resetUnitCaches only sets ls_ready = false.
+ }
+
+-fn analyze(g: Generator&, entry: u32) {
++fn analyze(g: Generator&, entry: u32, plan: const u32[:]) {
+     clearStateResults(g);
+     if disabledByEnvironment() { return; }
+     if g.s.ls_sets.len != 0 || g.s.ls_lambdas.len != 0 { return; }
+@@ -2069,7 +2097,7 @@ fn analyze(g: Generator&, entry: u32) {
+             if process.step_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, process.step_target)); }
+         }
+         for tag in m.type_tags {
+-            if tag.has_default && tag.value != 0 { collectEdges(a, g, m, tag.value, -1); }
++            if tag.has_default && tag.value != 0 { collectEdges(a, g, m, tag.value, -1, plan); }
+         }
+     }
+     var rhead: i64 = 0;
+@@ -2079,7 +2107,7 @@ fn analyze(g: Generator&, entry: u32) {
+         let m .= g.units[a.globals[gi].unit - 1];
+         let body .= m.body(a.globals[gi].binding);
+         a.globals[gi].edge_start = a.gl_edges.len as u32;
+-        if body { collectEdges(a, g, m, body.root, gi); }
++        if body { collectEdges(a, g, m, body.root, gi, plan); }
+         a.globals[gi].edge_len = (a.gl_edges.len as u32) - a.globals[gi].edge_start;
+     }
+     components_(a);
+diff --git a/compiler-goose/src/reuse/body_image.goose b/compiler-goose/src/reuse/body_image.goose
+index 765ffee7..688ceddf 100644
+--- a/compiler-goose/src/reuse/body_image.goose
++++ b/compiler-goose/src/reuse/body_image.goose
+@@ -1107,6 +1107,6 @@ fn emitTrackedWithAnalysis(prepared:const Prepared&,replay:Replay&,pinfo:const s
+     replay.types.units=rooted_units;
+     var bytes:u8[>..<]=[];
+     var message:u8[>..<]=[];
+-    let built=squid_direct::compileTrackedWithAnalysis(rooted_units,prepared.entry,replay.types,replay.module,replay.state,pinfo,bytes,message,build_inputs);
++    let built=squid_direct::compileTrackedWithAnalysis(rooted_units,prepared.entry,replay.types,replay.module,replay.state,pinfo,bytes,message,build_inputs,prepared.lambda_edges);
+     return finishTracked(prepared,replay,built,bytes[..],message[..]);
+ }
+diff --git a/compiler-goose/src/reuse/partial_dependency.goose b/compiler-goose/src/reuse/partial_dependency.goose
+index 472236c8..344e997e 100644
+--- a/compiler-goose/src/reuse/partial_dependency.goose
++++ b/compiler-goose/src/reuse/partial_dependency.goose
+@@ -55,13 +55,18 @@ fn deinit(self_:Result&) {self_.result.deinit();if self_.diagnostic_filename.pre
+ // the unit vector, the paths and the flags; unit_owners owns each Core. A
+ // cached Core is a copy of the admitted seed's (raw frozen input carries no
+ // lifetime authority in this port); `borrowed` marks those positions.
+-struct Prepared {spliced_unit:u32=0,units:Core[:]=default<Core[:]>(),paths:const u8[:][:]=default<const u8[:][:]>(),borrowed:bool[:]=default<bool[:]>(),unit_has_fork:u8[:]=default<u8[:]>(),entry:u32=0,source_bytes:i64=0,stats:Stats=default<Stats>(),catalog_owner:Owner=Owner{},unit_owners:CoreOwners[:]=default<CoreOwners[:]>(),wire_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>()}
++struct Prepared {
++ // Optional Core traversal offsets and node IDs owned by catalog_owner.
++ lambda_edges:u32[:]=default<u32[:]>(),
++ spliced_unit:u32=0,units:Core[:]=default<Core[:]>(),paths:const u8[:][:]=default<const u8[:][:]>(),borrowed:bool[:]=default<bool[:]>(),unit_has_fork:u8[:]=default<u8[:]>(),entry:u32=0,source_bytes:i64=0,stats:Stats=default<Stats>(),catalog_owner:Owner=Owner{},unit_owners:CoreOwners[:]=default<CoreOwners[:]>(),wire_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>()}
+ // Re-publish the owned runs without retaining the temporary header.
+ fn publishPrepared(value:Prepared)->Prepared {
+  assert(value.catalog_owner.unique());
+  let units=value.catalog_owner.mutable(value.units);let paths=value.catalog_owner.mutable(value.paths);let borrowed=value.catalog_owner.mutable(value.borrowed);let unit_has_fork=value.catalog_owner.mutable(value.unit_has_fork);
+  let unit_owners=core_owners.realloc_slice(value.unit_owners,value.unit_owners.len);assert(opt::same_slice_identity(unit_owners,value.unit_owners));
+- return Prepared{spliced_unit:value.spliced_unit,units:units,paths:paths,borrowed:borrowed,unit_has_fork:unit_has_fork,entry:value.entry,source_bytes:value.source_bytes,stats:value.stats,catalog_owner:value.catalog_owner,unit_owners:unit_owners,wire_owner:value.wire_owner};
++ var edges=default<u32[:]>();
++ if value.lambda_edges.len!=0 {edges=value.catalog_owner.mutable(value.lambda_edges);}
++ return Prepared{lambda_edges:edges,spliced_unit:value.spliced_unit,units:units,paths:paths,borrowed:borrowed,unit_has_fork:unit_has_fork,entry:value.entry,source_bytes:value.source_bytes,stats:value.stats,catalog_owner:value.catalog_owner,unit_owners:unit_owners,wire_owner:value.wire_owner};
+ }
+ fn scanUnitFork(m:const Core&)->u8 {
+  for node in m.nodes { if node.tag==squid_check_core::Tag.fork_ { return 2; } }
+diff --git a/compiler-goose/src/reuse/persistent_project.goose b/compiler-goose/src/reuse/persistent_project.goose
+index 387e09be..0e5309d3 100644
+--- a/compiler-goose/src/reuse/persistent_project.goose
++++ b/compiler-goose/src/reuse/persistent_project.goose
+@@ -10,6 +10,7 @@ import support.project_packet;
+ import inference_limits;
+ import work_counters;
+ import phase_profile;
++import direct.lambda_sets;
+
+ fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
+  // Plain #run reads checked Core at emission. Quoted code still uses the live
+@@ -143,6 +144,12 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
+  if packets.len!=0 {stored=retained_packet_tables.realloc_slice(packets,packets.len);}
+  var counts=squid_work_counters::Frontend{parallel_batches:1,parallel_worker_slots:children,parallel_worker_processes:children,..};
+  let unit_count=source.units.len;
++ // While other workers check, prepare the unit-local part of closure
++ // specialization. Only tracked cold emission consumes these plans.
++ var edges=squid_direct_lambda_sets::EdgePlan{};
++ if packets.len!=0 && unit_count>=64 && !squid_direct_lambda_sets::disabledByEnvironment() {
++  edges.words.resize(unit_count,0);
++ }
+  var unit_debit:i64[>..]=[];
+  unit_debit.resize(unit_count,0);
+  var unit_candidates:i64[>..]=[];
+@@ -169,6 +176,7 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
+   var candidates:i64=0;
+   let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,debit,candidates,counts);
+   if failure!=Error.none {return failure;}
++  if edges.words.len!=0 {edges.prepare(ready.units[unit-1]);}
+   unit_debit[unit-1]=debit;
+   unit_candidates[unit-1]=candidates;
+   if stored.len!=0 {
+@@ -195,6 +203,11 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
+   }
+   ready.stats.syntax_nodes+=source.unit(unit).tree.nodes.len-1;
+  }
++ if edges.words.len!=0 {
++  let owned,err=ready.catalog_owner.copy(edges.words[..]);
++  if err!=Error.none {return err;}
++  ready.lambda_edges=owned;
++ }
+  squid_phase_profile::recordChecking(counts);
+  return Error.none;
+ }
+diff --git a/compiler-goose/src/source_identity.goose b/compiler-goose/src/source_identity.goose
+index a11fca93..8f6ed1a6 100644
+--- a/compiler-goose/src/source_identity.goose
++++ b/compiler-goose/src/source_identity.goose
+@@ -1,6 +1,6 @@
+ // Generated from actual Goose/host/build inputs by build.py.
+ // Regenerated before every build.
+ namespace squid_source_identity;
+-let digest:u8[32]=[179,214,3,59,130,89,140,109,98,108,175,232,244,175,177,61,106,118,164,1,121,23,211,75,94,99,81,152,2,215,98,79];
++let digest:u8[32]=[180,219,155,61,94,221,63,245,170,224,180,140,13,229,212,179,198,201,81,190,205,120,109,231,164,29,173,246,45,118,4,122];
+ let inference_budget:u64=1000000;
+ let artifact_replay:bool=false;
+diff --git a/tools/squid-cli/tests/lambda_set_specialization.rs b/tools/squid-cli/tests/lambda_set_specialization.rs
+index 8671f7f7..a08fef9c 100644
+--- a/tools/squid-cli/tests/lambda_set_specialization.rs
++++ b/tools/squid-cli/tests/lambda_set_specialization.rs
+@@ -152,3 +152,57 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
+     assert_eq!(call_u32(b2.wasm(), "run", 5), 105);
+     client.close().unwrap();
+ }
++
++#[test]
++fn parallel_core_arrival_preserves_closure_selection_and_edits() {
++    use std::fmt::Write as _;
++
++    let project = TempProject::new().unwrap();
++    let mut main = String::new();
++    let mut terms = Vec::new();
++    for i in 0..64 {
++        // Unreachable closures must not contribute to the set at the call site.
++        let module = format!(
++            r#"func unused (x: U32): U32 -> U32 => return func y => x * y
++pub func transform (x: U32): U32 =>
++  let f = if x > 3 then (func v => v + {i}) else (func v => v * 2)
++  return f x
++"#
++        );
++        project.write(format!("m{i}.sq"), module).unwrap();
++        writeln!(main, "import * as m{i} from \"./m{i}\"").unwrap();
++        terms.push(format!("(m{i}.transform x)"));
++    }
++    writeln!(main, "io run (x: U32): U32 => return {}", terms.join(" + ")).unwrap();
++    let entry = project.write("main.sq", main).unwrap();
++    let mut reference = None;
++    for workers in [1, 4] {
++        let options = BuildOptions {
++            frontend_workers: Some(workers),
++            ..BuildOptions::default()
++        };
++        let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
++        let cold = client.build().unwrap();
++        cold.assert_ok();
++        if let Some(expected) = &reference {
++            assert!(
++                cold.wasm() == expected,
++                "parallel output differs from serial"
++            );
++        } else {
++            reference = Some(cold.wasm().to_vec());
++        }
++        assert!(!disassemble(cold.wasm()).contains("call_indirect"));
++        assert_eq!(call_u32(cold.wasm(), "run", 2), 256);
++        assert_eq!(call_u32(cold.wasm(), "run", 5), 64 * 5 + 2016);
++
++        client.update(
++            "m7.sq",
++            "pub func transform (x: U32): U32 => return x + 17\n",
++        );
++        let edited = client.build().unwrap();
++        edited.assert_ok();
++        assert_eq!(call_u32(edited.wasm(), "run", 5), 64 * 5 + 2026);
++        client.close().unwrap();
++    }
++}

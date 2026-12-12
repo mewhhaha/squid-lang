@@ -1,0 +1,88 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -4360,5 +4360,5 @@
+     var tr_fallback: u64 = 0;
+     var tr_reasons: u64[20] = [0; 20];
+-    let do_trace = emitTracing();
++    let do_trace = true;
+     var next_par: i64 = 0;
+     var next_par_batch: i64 = 0;
+@@ -4441,4 +4441,8 @@
+     }
+     closeEmitPool(pool);
++    for inst in g.s.instances {
++        let k = inst.key;
++        squid_native::debug_write(str("inst ",k.unit," ",k.id," ",kindCode(k.kind)," ",k.parent," ",k.evidence_context," ",inst.site," ",inst.deps_len,"\n"));
++    }
+     if do_trace {
+         var line: u8[>..] = [];
+--- a/compiler-goose/src/direct/function_entry.goose
++++ b/compiler-goose/src/direct/function_entry.goose
+@@ -529,5 +529,9 @@
+     s.dep_epoch_next += 1;
+     s.dep_epoch = s.dep_epoch_next;
++    let tick = squid_native::thread_cpu_ns();
+     let error = emitInstanceBody(g, id);
++    let elapsed = squid_native::thread_cpu_ns() - tick;
++    let k = g.s.instances[id].key;
++    squid_native::debug_write(str("job ",k.unit," ",k.id," ",emit::kindCode(k.kind)," ",k.parent," ",k.evidence_context," ",elapsed," ",g.s.parallel_readonly as u32,"\n"));
+     if error == Error.none && s.track_deps {
+         let count = s.dep_scratch.len - dep_mark;
+--- a/compiler-goose/src/direct/lambda_sets.goose
++++ b/compiler-goose/src/direct/lambda_sets.goose
+@@ -1954,4 +1954,5 @@
+     if g.s.ls_sets.len != 0 || g.s.ls_lambdas.len != 0 { return; }
+     let region = squid_phase_profile::region("direct.lambda_sets", entry, 0, 0);
++    squid_native::debug_write(str("ls start ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     var a = Analyzer {};
+     a.verts.push(Vertex { size: 0 });
+@@ -2073,4 +2074,5 @@
+         }
+     }
++    squid_native::debug_write(str("ls collect ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     var rhead: i64 = 0;
+     while rhead < a.reach_q.len {
+@@ -2083,5 +2085,7 @@
+         a.globals[gi].edge_len = (a.gl_edges.len as u32) - a.globals[gi].edge_start;
+     }
++    squid_native::debug_write(str("ls components ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     components_(a);
++    squid_native::debug_write(str("ls flow ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     for ci in 0..(a.component_start.len - 1) {
+         if a.over_budget { break; }
+@@ -2194,6 +2198,9 @@
+         return;
+     }
++    squid_native::debug_write(str("ls unknown ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     markUnknownCallers(a, g, entry);
++    squid_native::debug_write(str("ls propagate ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     propagateTop(a);
++    squid_native::debug_write(str("ls extract ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     extract(a, g);
+     if tracing() {
+@@ -2214,4 +2221,5 @@
+         squid_native::debug_write(line[..]);
+     }
++    squid_native::debug_write(str("ls done ",squid_native::thread_cpu_ns()," ",squid_native::clock_ns(),"\n"));
+     g.s.ls_ready = true;
+     region.exit();
+--- a/compiler-goose/src/reuse/persistent_project.goose
++++ b/compiler-goose/src/reuse/persistent_project.goose
+@@ -86,4 +86,5 @@
+  var pids:i64[16]=[0;16];
+  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
++ squid_native::debug_write(str("start ",squid_native::clock_ns()," ",source.entry,"\n"));
+  var children:u64=0;
+  for index in 0..width {
+@@ -110,4 +111,5 @@
+  }
+  if !valid {squid_phase_profile::recordChecking(squid_work_counters::Frontend{parallel_worker_processes:children,parallel_retries:1,..});}
++ squid_native::debug_write(str("joined ",squid_native::clock_ns(),"\n"));
+  timing.exit();
+  if !valid {ready.deinit();return Preparation.inactive,failure;}
+@@ -170,4 +172,5 @@
+   let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,debit,candidates,counts);
+   if failure!=Error.none {return failure;}
++  squid_native::debug_write(str("core ",unit," ",squid_native::clock_ns()," ",ready.units[unit-1].bodies.len," ",source.filename(unit),"\n"));
+   unit_debit[unit-1]=debit;
+   unit_candidates[unit-1]=candidates;
