@@ -1,0 +1,15 @@
+func require condition =>
+  if not condition:
+    return @panic "invalid packet"
+  return ()
+
+func exact (values: #[U32]) => func count => require (values.length == count)
+func pair xs: U32 => xs[0] + xs[1]
+
+io decode (xs: #[U32]): U32 =>
+  use exact xs 2
+  return pair xs
+
+io first (xs: #[U32]): U32 =>
+  use require (xs.length > 0)
+  return xs[0]

@@ -1401,3 +1401,121 @@ io run (i: U32): U32 => forward { values: #[7], tag: 0 } i
         reject_index_proof(&changed, "index_proof_required");
     }
 }
+
+#[test]
+fn validators_discharge_call_requirements_and_keep_their_traps() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/validated_lengths.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "decode", array([3, 5])), U32(8));
+    assert_eq!(call(&mut guest, "first", array([7])), U32(7));
+    guest.call_expect_trap("decode", array([3]));
+    guest.call_expect_trap("decode", array([3, 5, 7]));
+    guest.call_expect_trap("first", array([]));
+    reject_index_proof(&source.replace("exact xs 2", "exact xs 1"), "array_bounds");
+}
+
+#[test]
+fn only_successful_unconditional_validation_of_the_current_owner_counts() {
+    let source = r####"func check (xs: #[U32]) -> (n: U32) =>
+  if xs.length != n:
+    return @panic "invalid length"
+  return ()
+io read (input: #[U32]): U32 =>
+  let xs = @copy input
+  use check xs 2
+  return xs[1]
+"####;
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(call(&mut guest, "read", array([7, 9])), U32(9));
+    guest.call_expect_trap("read", array([]));
+    for changed in [
+        source.replace(
+            "if xs.length != n:",
+            "if n == 2:\n    return ()\n  if xs.length != n:",
+        ),
+        source.replace("@panic \"invalid length\"", "()"),
+        source.replace("xs.length != n", "xs.length == n"),
+        source.replace("use check xs 2", "use check #[7, 9] 2"),
+        source.replace("use check xs 2", "if xs.length > 0:\n    use check xs 2"),
+        source.replace("  return xs[1]", "  xs := self.truncate 0\n  return xs[1]"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
+}
+
+#[test]
+fn validation_follows_parameter_positions_and_rechecks_edited_imports() {
+    let project = TempProject::new().unwrap();
+    let helper = r####"func require condition =>
+  if not condition:
+    return @panic "invalid lanes"
+  return ()
+func exact (values: #[U32]) => func count => require (values.length == count)
+pub func verify (n: U32) -> (xs: #[U32]) => exact xs n
+"####;
+    let path = project.write("lanes.sq", helper).unwrap();
+    let entry = project
+        .write(
+            "main.sq",
+            r####"import * as lanes from "./lanes"
+io read (xs: #[U32]): U32 =>
+  use lanes.verify 2 xs
+  return xs[1]
+"####,
+        )
+        .unwrap();
+    let mut client = session(&entry, BuildOptions::default(), 30);
+    client.build().unwrap().assert_ok();
+    client.update(&path, helper.replace("not condition", "condition"));
+    client
+        .build()
+        .unwrap()
+        .assert_fails_with_code("index_proof_required");
+    client.update(&path, helper);
+    let mut guest = guest(&client.build().unwrap());
+    assert_eq!(call(&mut guest, "read", array([2, 6])), U32(6));
+    guest.call_expect_trap("read", array([1]));
+}
+
+#[test]
+fn validated_slices_prove_the_start_offsets_and_exclusive_loop_end() {
+    let source = r####"func require condition =>
+  if not condition:
+    return @panic "invalid slice"
+  return ()
+func bounds (xs: #[U32]) -> (at: U32) -> (n: U32) =>
+  return require (xs.has_slice at n)
+func window (xs: #[U32]) -> (at: U32) -> (n: U32): U32 =>
+  use bounds xs at n
+  let sum = 0u32
+  for i in at..at + n:
+    sum := self + xs[i]
+  return sum
+func pair (xs: #[U32]) -> (at: U32): U32 =>
+  use bounds xs at 2
+  return xs[at] + xs[at + 1]
+io run (at: U32): U32 =>
+  let xs = #[3u32, 5u32, 7u32]
+  return window xs at 2 + pair xs at
+io empty (at: U32): U32 => window #[3u32] at 0
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 1), 24);
+    assert_eq!(word(&mut guest, "empty", 1), 0);
+    guest.call_expect_trap("run", U32(2));
+    guest.call_expect_trap("run", U32(u32::MAX));
+    for changed in [
+        source.replace("at..at + n", "at..at + n + 1"),
+        source.replace("xs[at + 1]", "xs[at + 2]"),
+        source.replace("bounds xs at 2", "bounds xs 0 2"),
+        source.replace("at n\n  let sum", "at 1\n  let sum"),
+        source.replace("  let sum = 0u32", "  let sum = xs[at]"),
+        source.replace("xs.has_slice at n", "xs.has_slice n at"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
+}

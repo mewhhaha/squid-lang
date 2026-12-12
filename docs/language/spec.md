@@ -460,6 +460,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   set of direct uses and rejects a missing proof, including an unknown
   argument length. Host inputs and indirect uses require an independent
   proof inside the function. Runtime index mode retains its usual checks.
+- **Successful validation** can establish a strict bounds proof for later
+  statements in a sequential suite. A direct validator can establish a
+  Boolean condition, an exact collection length or a valid slice if
+  failure necessarily traps before normal return. The proof applies to
+  the checked arguments. It does not survive replacement by a shorter
+  collection or pass between independent items of a deferred batch.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

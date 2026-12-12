@@ -982,6 +982,34 @@ writes on an owned record. The compiler follows direct calls across
 modules. For a callback, an unused helper or a host entry, give the
 parameter an appropriate length in its type or guard the access locally.
 
+You can also put the check in a validator. Here `require` traps when
+its argument is false. Once `exact` returns, the decoder knows that both
+elements exist.
+
+```squid
+func require condition =>
+  if not condition:
+    return @panic "invalid packet"
+  return ()
+
+func exact (values: #[U32]) => func count => require (values.length == count)
+
+io decode (xs: #[U32]): U32 =>
+  use exact xs 2
+  return xs[0] + xs[1]
+```
+
+In strict mode the checker follows the bodies of direct calls, including
+imports. It can reuse a condition such as `use require (xs.length > 0)`
+or a length checked against a parameter. Put the check first in the
+validator. An early return that skips it prevents the proof. The
+validator still runs, so a packet of the wrong length still traps.
+
+For a span, `use require (xs.has_slice start count)` validates the range
+`start..start + count`. An empty range can start at `xs.length`. To read
+`xs[start]` directly, the checker also needs to know that `count` is
+positive.
+
 An explicit fixed-length result type also works with `std/array.generate`
 when the count is an integer literal. The compiler checks that the count
 matches the annotation.

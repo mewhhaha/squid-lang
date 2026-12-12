@@ -2258,6 +2258,23 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
     while fi > 0 {
         fi--;
         let current = facts[fi];
+        if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) {
+            // The start itself is a valid index only for a nonempty span.
+            if sameTerm(units, m, definitions, index_node, current.span_start) {
+                var budget: i64 = 64;
+                let count = numberRange(units, m, definitions, current.span_len, facts, [], budget);
+                if count.lo > 0 { return true; }
+            }
+            // has_slice proves the exclusive end cannot wrap.
+            for loop_fact in facts {
+                if loop_fact.loop_end == 0 || loop_fact.index == 0 || loop_fact.upper_only ||
+                    loop_fact.index != local(m, index_node) { continue; }
+                let end = m.node(origin(m, definitions, loop_fact.loop_end));
+                if scalarOperator(units, m, end) == core::Op.add &&
+                    sameTerm(units, m, definitions, end.a, current.span_start) &&
+                    sameTerm(units, m, definitions, end.b, current.span_len) { return true; }
+            }
+        }
         if current.comparison != core::Op.none {
             let op = current.comparison;
             var lo_node: u32 = 0;
@@ -5461,13 +5478,138 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
     }
 }
 
-recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], statements: const u32[:], facts: Fact[>..<]&, depth: u32) -> Failure {
+// A validator's result is a fact about its arguments on normal return.
+// Keep parameter positions here. Core node ids belong to one module only.
+struct Validation {
+    predicate: i64 = -1,
+    truth: bool = true,
+    collection: i64 = -1,
+    count: i64 = -1,
+    start: i64 = -1,
+}
+
+// Only follow the first unconditionally evaluated expression. A later
+// panic can be bypassed by an early return, including a return of ().
+fn validationEntry(m: const Module&, root: u32) -> u32 {
+    var id = root;
+    for _ in 0..12 {
+        if id == 0 { return 0; }
+        let n = m.node(id);
+        if n.tag == core::Tag.return_ {
+            id = n.a;
+        } else if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
+            let statements = m.children(id);
+            if statements.len == 0 { return 0; }
+            id = statements[0];
+        } else { return id; }
+    }
+    return 0;
+}
+
+fn validatedCondition(units: const Module[:], m: const Module&, params: const core::Parameter[:], condition: u32, truth: bool) -> Validation {
+    var id = condition;
+    var yes = truth;
+    for _ in 0..8 {
+        let n = m.node(id);
+        if n.tag != core::Tag.scalar || n.op != core::Op.not_ { break; }
+        id = n.a;
+        yes = !yes;
+    }
+    let predicate = findParamOrdinal(params, local(m, id));
+    if predicate >= 0 { return Validation {predicate: predicate, truth: yes, ..}; }
+    var guards: Fact[1] = [Fact {0, 0, ..}];
+    var size: i64 = 0;
+    collectGuardFacts(units, m, [], id, yes, guards[..], size);
+    if size == 0 { return Validation {}; }
+    let fact = guards[0];
+    if fact.span_owner != 0 {
+        let collection = findParamOrdinal(params, fact.span_owner);
+        let start = findParamOrdinal(params, local(m, fact.span_start));
+        let count = findParamOrdinal(params, local(m, fact.span_len));
+        if collection >= 0 && start >= 0 && count >= 0 {
+            return Validation {collection: collection, start: start, count: count, ..};
+        }
+        return Validation {};
+    }
+    if fact.comparison != core::Op.equal || m.typeOf(fact.left) != types::u32_type { return Validation {}; }
+    for left in [true, false] {
+        let length = if left { fact.left } else { fact.right };
+        let other = if left { fact.right } else { fact.left };
+        let collection = findParamOrdinal(params, lengthOwner(units, m, length));
+        let count = findParamOrdinal(params, local(m, other));
+        if collection >= 0 && count >= 0 { return Validation {collection: collection, count: count, ..}; }
+    }
+    return Validation {};
+}
+
+recursive fn validationForCall(units: const Module[:], caller: const Module&, id: u32, depth: u32) -> Validation {
+    if depth >= 6 { return Validation {}; }
+    let call = caller.call(id);
+    let target = referenceTarget(units, caller, call.target);
+    if target.binding == 0 || call.own != 0 { return Validation {}; }
+    let m .= units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.is_kernel { return Validation {}; }
+    let params = m.bodyParameters(body);
+    if params.len != call.arguments.len { return Validation {}; }
+    let entry = validationEntry(m, body.root);
+    if entry == 0 { return Validation {}; }
+    let n = m.node(entry);
+    if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
+        let a = validationEntry(m, n.b);
+        let b = validationEntry(m, n.c);
+        let fail_true = a != 0 && m.node(a).tag == core::Tag.panic;
+        let fail_false = b != 0 && m.node(b).tag == core::Tag.panic;
+        if fail_true == fail_false { return Validation {}; }
+        return validatedCondition(units, m, params, n.a, fail_false);
+    }
+    if n.tag != core::Tag.call { return Validation {}; }
+    let inner = validationForCall(units, m, entry, depth + 1);
+    let args = m.call(entry).arguments;
+    if inner.predicate >= 0 {
+        return validatedCondition(units, m, params, args[inner.predicate], inner.truth);
+    }
+    if inner.collection >= 0 {
+        let collection = findParamOrdinal(params, local(m, args[inner.collection]));
+        let count = findParamOrdinal(params, local(m, args[inner.count]));
+        let start = if inner.start >= 0 { findParamOrdinal(params, local(m, args[inner.start])) } else { -1 };
+        if inner.start >= 0 && start < 0 { return Validation {}; }
+        if collection >= 0 && count >= 0 { return Validation {collection: collection, count: count, start: start, ..}; }
+    }
+    return Validation {};
+}
+
+fn addValidationFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: Fact[>..<]&) {
+    let check = validationForCall(units, m, id, 0);
+    let args = m.call(id).arguments;
+    if check.predicate >= 0 {
+        var added: Fact[16] = [Fact {0, 0, ..}; 16];
+        var count: i64 = 0;
+        collectGuardFacts(units, m, definitions, args[check.predicate], check.truth, added[..], count);
+        for i in 0..count { facts.push(added[i]); }
+    } else if check.collection >= 0 {
+        let owner = local(m, args[check.collection]);
+        if owner == 0 { return; }
+        if check.start >= 0 {
+            facts.push(Fact {owner: 0, index: 0, span_owner: owner, span_start: args[check.start], span_len: args[check.count], ..});
+        } else {
+            facts.push(Fact {owner: 0, index: 0, exact_len_owner: owner, exact_len_node: args[check.count], ..});
+        }
+    }
+}
+
+recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], statements: const u32[:], facts: Fact[>..<]&, depth: u32, ordered: bool) -> Failure {
     let m .= graph.m;
     let entry_saved = facts.len;
     for id, ordinal in statements {
         let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, id), facts, depth+1);
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
+        // Independent batch items may execute in parallel. Only subsequent
+        // statements in a sequential suite can rely on normal return.
+        if ordered && n.tag == core::Tag.call {
+            addValidationFacts(units, m, definitions, id, facts);
+        }
         if n.tag == core::Tag.loop_ {
             var out_added: Fact[32] = [Fact {0, 0, ..}; 32];
             var out_count: i64 = 0;
@@ -5475,7 +5617,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             if out_count != 0 {
                 let saved = facts.len;
                 for oi in 0..out_count { facts.push(out_added[oi]); }
-                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1);
+                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
                 var kept: Fact[16] = [Fact {0, 0, ..}; 16];
                 var kcount: i64 = 0;
                 var scan = entry_saved;
@@ -5495,7 +5637,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             collectPatternLengthFacts(units, m, definitions, n.a, n.b, facts[..], p_added[..], p_count);
             if p_count != 0 {
                 for ai in 0..p_count { facts.push(p_added[ai]); }
-                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1);
+                let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
                 var kept: Fact[16] = [Fact {0, 0, ..}; 16];
                 var kcount: i64 = 0;
                 var scan = entry_saved;
@@ -5518,7 +5660,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         collectGuardFacts(units, m, definitions, n.a, else_leaves, added[..], count);
         if count == 0 { continue; }
         for ai in 0..count { facts.push(added[ai]); }
-        let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1);
+        let res = visitSuite(pass, units, graph, definitions, statements[ordinal+1..], facts, depth+1, ordered);
         var kept: Fact[16] = [Fact {0, 0, ..}; 16];
         var kcount: i64 = 0;
         var scan = entry_saved;
@@ -5551,7 +5693,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         let id = item.id as u32;
         let n = m.node(id);
         if n.tag == core::Tag.suite || n.tag == core::Tag.use_batch || n.tag == core::Tag.block_ {
-            return visitSuite(pass, units, graph, definitions, m.children(id), facts, depth);
+            return visitSuite(pass, units, graph, definitions, m.children(id), facts, depth, n.tag != core::Tag.use_batch);
         }
         if pass.end != 0 && n.tag == core::Tag.call {
             let failed = checkMinimums(pass, units, m, definitions, id, facts[..]);

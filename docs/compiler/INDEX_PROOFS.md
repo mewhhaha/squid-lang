@@ -211,6 +211,64 @@ both compilers. The larger one included an extra `map` function. A live
 eight-worker Gdev build on each compiler produced identical first-frame
 PNGs and traces in Pen. This checks one hardware frame only.
 
+## Facts after validation
+
+After a direct call in a sequential suite, the strict checker follows
+the first expression that the validator must evaluate. A branch that
+unconditionally panics establishes the opposite condition on normal
+return. An ordinary return from that branch establishes nothing. When
+a validator delegates to another, the checker maps parameters by position
+through up to six direct calls. It does not depend on the helper names.
+
+For example, after `use require (i < xs.length)`, the ordinary guard rules
+can justify `xs[i]`. After `use exact xs 2`, the checker can instead use
+an exact length of two for that owner. This can discharge a subsequent
+helper's minimum length requirement. The call still runs. Strict builds
+reject an unproved access if a validator can return early, checks a
+different array or runs only on one branch. Deferred batch siblings
+cannot rely on the order of their calls.
+
+When a helper requires `values.has_slice start count`, the checker retains
+the start and count separately. A nonempty span proves `values[start]`.
+An empty span at the end of the array is valid but has no first element.
+The checked span also proves that `start + count` cannot wrap, so a loop
+with that exclusive end can index the same collection.
+
+The previous source scan identified 34 Gdev and two Ink first failures
+after a validator with a literal length. Three of the Gdev accesses
+already had a caller proof. All 36 now have a local proof. The rule
+also covers named constants, some computed lengths, and direct Boolean
+checks on ranges and offsets.
+
+| Source root | Boolean and length validators | Additional slice proofs | New proofs since `c726acc4` |
+| --- | ---: | ---: | ---: |
+| Gdev | 65 | 1 | 66 |
+| Wchair | 0 | 0 | 0 |
+| Ink | 13 | 10 | 23 |
+| Total | 78 | 11 | 89 |
+
+All diagnostic builds used the same snapshots and first failures as
+the minimum-length survey. They recorded locally proved accesses before
+propagating requirements to callers. The table excludes the seven sites
+previously proved by callers. Resolving a site can expose another failure
+in the same body.
+
+In an isolated strict build, Gdev's FSR decoder used Ink's `exact`,
+`require`, `finite` and `integer` functions. The previous compiler
+rejected a caller that could supply an empty array. The new Wasm
+returned mode 3 for a single lane containing 3.0 and trapped on empty
+input. The [fixture](../../compiler-goose/tests/fixtures/validated_lengths.sq)
+also exercises a validator followed by a minimum-length call.
+
+Ink's clock decoder also needed the slice proof. Its `whole` helper
+validates two lanes starting at an offset before reading the low and high
+halves of a tick. The isolated decoder returned 65,539 for lanes
+`#[3.0, 1.0, 0.5]` and trapped for a one-lane packet.
+
+With runtime checks enabled and one frontend worker, all three snapshots
+produced the same Wasm as `c726acc4`. The live eight-worker Gdev run also
+matched the baseline Wasm, first hardware frame PNG and frame trace.
+
 ## Remaining work
 
 The smallest change with measured reach is to keep singleton lengths
@@ -220,12 +278,8 @@ requires coordinating affected signatures. A dynamic declaration such as
 one element. A singleton declaration also rules out valid empty states,
 so it belongs only on resources that always exist.
 
-For a larger change, infer guarantees on successful return from validation
-helpers. For example, Ink's `lanes.exact values 3` calls a helper that traps
-unless the length matches. A source scan found 34 Gdev and two Ink first
-failures after an apparent check of this form with a sufficient literal
-length. This is an upper bound and overlaps the gains above. A sound
-implementation would need to prove the condition on every normal return,
-track the checked owner across mutations and invalidate dependent proofs
-after edits. That could also help decoders used as callbacks, where
-enumerating all callers is impractical.
+For validators with multiple successful paths, the larger change would
+be to compute facts shared by every normal return. This requires tracking
+parameter versions at joins, bounding recursive summaries and revisiting
+dependents when a summary changes. It could handle checks after local
+setup or in both arms of a branch. Coverage for those cases is unmeasured.
