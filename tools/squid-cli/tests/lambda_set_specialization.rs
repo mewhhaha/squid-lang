@@ -155,13 +155,17 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
     client.close().unwrap();
 }
 
+fn parallel_source() -> String {
+    // Cross the parallel emission threshold without adding any reachable
+    // functions. The exports below form the first wave of worker jobs.
+    format!("const pad: #[U32] = #[{}0]\n", "0, ".repeat(250_999))
+}
+
 #[test]
 fn parallel_constant_requests_preserve_partial_captures_after_edits() {
     use std::fmt::Write as _;
 
-    // Cross the parallel emission threshold without adding any reachable
-    // functions. The exports below form the first wave of worker jobs.
-    let mut source = format!("const pad: #[U32] = #[{}0]\n", "0, ".repeat(250_999));
+    let mut source = parallel_source();
     source.push_str(
         r#"func shift (a: U32) -> (b: U32): U32 => return a + b
 func migrate x => return x
@@ -198,5 +202,54 @@ io run{i} (x: U32): U32 =>
     edited.assert_ok();
     assert_eq!(call_u32(edited.wasm(), "run37", 2), 103);
     assert_eq!(call_u32(edited.wasm(), "run36", 2), 57);
+    client.close().unwrap();
+}
+
+#[test]
+fn parallel_table_reads_survive_conflicting_addresses_and_staged_edits() {
+    use std::fmt::Write as _;
+
+    let mut source = parallel_source();
+    source.push_str(
+        r#"func sample (i: U32): U32 => return i * 7 + 11
+const table: #[U32] = #run (@array.generate 96 sample)
+const values: #[U32] = #[1, 3, 5]
+const other: #[U32] = #[8, 9, 13]
+"#,
+    );
+    for i in 0..40 {
+        // Both literal arrays initially compete for the same address
+        // immediately after the shared table.
+        let name = if i % 2 == 0 { "values" } else { "other" };
+        writeln!(
+            source,
+            "io run{i} (x: U32): U32 => return table.at x + {name}.at x + #run (sample {i})"
+        )
+        .unwrap();
+    }
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", &source).unwrap();
+    let options = BuildOptions {
+        frontend_workers: Some(4),
+        ..BuildOptions::default()
+    };
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
+    let cold = client.build().unwrap();
+    cold.assert_ok();
+    assert_eq!(call_u32(cold.wasm(), "run36", 2), 293);
+    assert_eq!(call_u32(cold.wasm(), "run37", 2), 308);
+
+    let revised = source.replace("7 + 11", "7 + 15");
+    client.update("main.sq", &revised);
+    let staged = client.build().unwrap();
+    staged.assert_ok();
+    assert_eq!(call_u32(staged.wasm(), "run36", 2), 301);
+    assert_eq!(call_u32(staged.wasm(), "run37", 2), 316);
+
+    client.update("main.sq", revised.replace("[1, 3, 5]", "[2, 4, 6]"));
+    let edited = client.build().unwrap();
+    edited.assert_ok();
+    assert_eq!(call_u32(edited.wasm(), "run36", 2), 302);
+    assert_eq!(call_u32(edited.wasm(), "run37", 2), 316);
     client.close().unwrap();
 }

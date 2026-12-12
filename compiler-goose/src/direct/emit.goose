@@ -555,14 +555,14 @@ root struct State {
 var parallel_inlined: u64[>..] = [];
 
 fn recordStagedDepUnit(g: Generator&, unit: u32) {
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
+    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DEP, unit as u64); return; }
     if unit == 0 { return; }
     for existing in g.s.staged_dep_units { if existing == unit { return; } }
     g.s.staged_dep_units.push(unit);
 }
 
 fn mixStagedDigest(g: Generator&, v: u64) {
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
+    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DIGEST, v); return; }
     g.s.staged_value_digest = (g.s.staged_value_digest ^ v) * 0x100000001b3;
 }
 
@@ -2247,6 +2247,94 @@ let PAR_EV_POOL: u8 = 5;
 let PAR_EV_LAMBDA: u8 = 6;
 let PAR_EV_NAMED_SPEC: u8 = 7;
 let PAR_EV_INFER_CONSTANT: u8 = 8;
+let PAR_EV_STAGE_DEP: u8 = 9;
+let PAR_EV_STAGE_DIGEST: u8 = 10;
+let PAR_EV_STAGE_READ: u8 = 11;
+let PAR_EV_TABLE: u8 = 12;
+let PAR_HEADER_BYTES: i64 = 49;
+let PAR_TABLE_BYTES: i64 = 16;
+
+// A table address can become a folded element index, a view offset or a
+// load immediate. Predict concrete addresses from the wave's cursor and
+// check the entire plan before committing any events. A conflicting
+// earlier allocation sends just the affected caller through serial emission.
+var par_stage_count: u32 = 0;
+var par_table_probe: bool = false;
+var par_table_keys: u64[>..] = [];
+var par_table_base: i64 = 0;
+var par_tables: RodataEntry[>..] = [];
+var par_infer: bool = false;
+
+fn proposeTable(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32) -> RodataEntry {
+    var cursor = g.s.ss_static_cursor;
+    if par_tables.len > par_table_base {
+        let last = par_tables[par_tables.len - 1];
+        cursor = last.addr + last.byte_len;
+    }
+    let table = RodataEntry { addr: tableAddress(cursor), data_start: 0xffffffff, count: count,
+                              byte_len: count * step, elem_ty: elem_ty, step: step };
+    par_tables.push(table);
+    par_table_keys.push(key);
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_TABLE);
+    return table;
+}
+
+fn tableAddress(cursor: u32) -> u32 {
+    let start = if cursor < rt::arena_start { rt::arena_start } else { cursor };
+    return (start + 7) & 0xfffffff8;
+}
+
+fn tableFits(data_len: i64, size: u32) -> bool {
+    return data_len + (size as i64) + 16 <= 262144;
+}
+
+fn tablesMatch(g: const Generator&, plans: const u8[:]) -> bool {
+    var cursor = g.s.ss_static_cursor;
+    var limit = g.module.data.len;
+    for i in 0..(plans.len / PAR_TABLE_BYTES) {
+        let key = squid_bytes::get_u64(plans, i * PAR_TABLE_BYTES);
+        let addr = squid_bytes::get_u32(plans, i * PAR_TABLE_BYTES + 8);
+        let size = squid_bytes::get_u32(plans, i * PAR_TABLE_BYTES + 12);
+        let cached, found = g.s.rodata_map.get(key);
+        if found && cached != 0 {
+            let entry = g.s.rodata_entries[(cached - 1) as i64];
+            if entry.addr != addr || entry.byte_len != size { return false; }
+        } else {
+            if tableAddress(cursor) != addr || !tableFits(limit, size) { return false; }
+            cursor = addr + size;
+            // A merged data segment can include up to seven padding bytes.
+            limit += (size as i64) + 7;
+        }
+    }
+    return true;
+}
+
+fn parallelStage(g: Generator&, kind: u8, value: u64) {
+    // A worker evaluates a staged table for its shape only. The first
+    // real allocation owns its reads and digest, even for shared tables.
+    if par_table_probe { return; }
+    // Bound the event stream for large staged aggregates and asset reads.
+    if g.s.parallel_aborted { return; }
+    if par_stage_count >= 4096 {
+        abortParallel(g, 14);
+        return;
+    }
+    par_stage_count += 1;
+    par_job_ev_count += 1;
+    par_ev_bytes.push(kind);
+    packU32Grow(par_ev_bytes, value as! u32);
+    packU32Grow(par_ev_bytes, (value >> 32) as u32);
+}
+
+fn recordStageRead(g: Generator&, unit: u32, node: u32) {
+    if g.s.parallel_readonly {
+        if !reloc::isRecording() { return; }
+        parallelStage(g, PAR_EV_STAGE_READ, key64(unit, node));
+        return;
+    }
+    reloc::stagedRead(unit, node);
+}
 
 let PAR_PATCH_CALL: u8 = 1;
 let PAR_PATCH_SIG: u8 = 2;
@@ -2918,6 +3006,7 @@ fn unpackCallSpec(
 fn requestConstant(g: Generator&, key: InstanceKey, env: Env, unused_holes: bool, site_unit: u32, site_id: u32) -> u32 {
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
+    par_infer = true;
     par_ev_bytes.push(PAR_EV_INFER_CONSTANT);
     packU32Grow(par_ev_bytes, key.unit);
     packU32Grow(par_ev_bytes, key.id);
@@ -3314,6 +3403,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
     pool.synced_call_specs = g.s.call_specs.len;
     // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
     let ro_count = g.s.rodata_entries.len - pool.synced_rodata_entries;
+    packU32(out, g.s.ss_static_cursor);
     packU32(out, ro_count as u32);
     for ri in pool.synced_rodata_entries..g.s.rodata_entries.len {
         let re = g.s.rodata_entries[ri];
@@ -3586,9 +3676,10 @@ fn applySyncDelta(
         appendSyncedCallSpec(g, cs);
     }
     // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
-    if pos + 4 > sync.len { return false; }
-    let ro_count = squid_bytes::get_u32(sync, pos) as i64;
-    pos += 4;
+    if pos + 8 > sync.len { return false; }
+    g.s.ss_static_cursor = squid_bytes::get_u32(sync, pos);
+    let ro_count = squid_bytes::get_u32(sync, pos + 4) as i64;
+    pos += 8;
     for ri in 0..ro_count {
         if pos + 12 > sync.len { return false; }
         let r_addr = squid_bytes::get_u32(sync, pos);
@@ -3694,6 +3785,9 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             }
             par_job_epoch += 1;
             par_job_ev_count = 0;
+            par_stage_count = 0;
+            par_table_base = par_tables.len;
+            par_infer = false;
             par_body_start = par_body_buf.len;
             par_body_len = 0;
             par_last_header_len = 0;
@@ -3721,12 +3815,12 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             let save_stypes = g.s.scratch_types.len;
             let save_depscratch = g.s.dep_scratch.len;
             let save_reloc_mark = reloc::mark();
-            let save_staged_flag, save_sites_len, save_committed_len = reloc::stagedMark();
             let before_bodies = reloc::bodyCount();
             g.s.instances[w_id].emitted = true;
             let err = squid_direct_function::emitInstance(g, w_id);
-            let reloc_staged_hit = reloc::sitesCount() != save_sites_len;
-            let unchanged = sameSnapshot(base_snap, takeSnapshot(g)) && !reloc_staged_hit;
+            let unchanged = sameSnapshot(base_snap, takeSnapshot(g));
+            // Inference can itself emit a body and allocate unplanned data.
+            if par_infer && par_tables.len != par_table_base { abortParallel(g, 6); }
             let clean = err == Error.none && !g.s.parallel_aborted && !g.module.readonly_hit && !g.s.has_failure && unchanged;
             if clean {
                 pkt.clear();
@@ -3749,6 +3843,12 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
                 packU32(pkt, ev_count);
                 packU32(pkt, ev_bytes_len);
                 packU32(pkt, patches_len);
+                packU32(pkt, (par_tables.len - par_table_base) as u32);
+                for i in par_table_base..par_tables.len {
+                    packU64(pkt, par_table_keys[i]);
+                    packU32(pkt, par_tables[i].addr);
+                    packU32(pkt, par_tables[i].byte_len);
+                }
                 if par_body_len != 0 { pkt.append(par_body_buf[par_body_start..par_body_start + par_body_len]); }
                 if deps_len != 0 {
                     for di in 0..(deps_len as i64) {
@@ -3792,8 +3892,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
                 if do_trace {
                     var rcode: u8 = par_abort_reason;
                     if rcode == 0 {
-                        if reloc_staged_hit { rcode = 19; }
-                        else if g.module.readonly_hit { rcode = 12; }
+                        if g.module.readonly_hit { rcode = 12; }
                         else if !unchanged { rcode = 13; }
                         else if g.s.parallel_aborted { rcode = 14; }
                         else { rcode = 15; }
@@ -3817,9 +3916,6 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             g.s.dep_scratch.resize(save_depscratch);
             reloc::rewind(save_reloc_mark);
             reloc::rewindBodies(before_bodies);
-            if reloc_staged_hit {
-                reloc::rewindStaged(save_staged_flag, save_sites_len, save_committed_len);
-            }
             if !sameSnapshot(base_snap, takeSnapshot(g)) { poisoned = true; }
         }
         squid_native::emit_pool_worker_done(handle, !poisoned);
@@ -3877,6 +3973,7 @@ fn replayParallelEvents(
     owner_inst: u32,
     ev_slice: const u8[:],
     ev_count: i64,
+    plans: const u8[:],
     ev_vals: u32[>..<]&,
     ev_insts: u32[>..<]&,
     u32_buf: u32[>..]&,
@@ -3891,6 +3988,7 @@ fn replayParallelEvents(
     var u32_len: i64 = 0;
     var fld_len: i64 = 0;
     var pos: i64 = 0;
+    var table_pos: i64 = 0;
     for ei in 0..ev_count {
         if pos >= ev_slice.len { return false, Error.none; }
         let tag = ev_slice[pos];
@@ -3910,6 +4008,24 @@ fn replayParallelEvents(
             g.s.traps.push(TrapEntry { kind: kind, unit: unit, start: sp_start, end: sp_end, message_start: msg_start, message_len: mlen as u32 });
             g.s.trap_owner.push(owner_inst);
             ev_vals.push(g.s.traps.len as u32);
+            ev_insts.push(0);
+        } else if tag == PAR_EV_STAGE_DEP || tag == PAR_EV_STAGE_DIGEST || tag == PAR_EV_STAGE_READ {
+            if pos + 8 > ev_slice.len { return false, Error.none; }
+            let value = squid_bytes::get_u64(ev_slice, pos);
+            pos += 8;
+            if tag == PAR_EV_STAGE_DEP { g.recordStagedDepUnit(value as u32); }
+            else if tag == PAR_EV_STAGE_DIGEST { g.mixStagedDigest(value); }
+            else { reloc::stagedRead((value >> 32) as u32, value as! u32); }
+            ev_vals.push(0);
+            ev_insts.push(0);
+        } else if tag == PAR_EV_TABLE {
+            if table_pos + PAR_TABLE_BYTES > plans.len { return false, Error.none; }
+            let key = squid_bytes::get_u64(plans, table_pos);
+            table_pos += PAR_TABLE_BYTES;
+            let target = BindingRef { (key >> 32) as u32, key as! u32 };
+            let _, valid = squid_direct_function::resolveDirectTable(g, target, true);
+            if !valid { return false, Error.none; }
+            ev_vals.push(0);
             ev_insts.push(0);
         } else if tag == PAR_EV_INFER_CONSTANT {
             if pos + 21 > ev_slice.len { return false, Error.none; }
@@ -4174,7 +4290,7 @@ fn replayParallelEvents(
             return false, Error.none;
         }
     }
-    return pos == ev_slice.len, Error.none;
+    return pos == ev_slice.len && table_pos == plans.len, Error.none;
 }
 
 fn emitWavePool(
@@ -4228,7 +4344,7 @@ fn emitWavePool(
         var applied = false;
         // An earlier serial body can register a specialization after the
         // workers took their snapshot. Emit its wrapper on the parent.
-        if size >= 45 && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
+        if size >= PAR_HEADER_BYTES && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
             let pkt = packet[..size];
             let sv = squid_bytes::get_u64(pkt, 1) as! i64;
             let sf = squid_bytes::get_u64(pkt, 9) as! i64;
@@ -4239,9 +4355,9 @@ fn emitWavePool(
             let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
             let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
             let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
-            let expected = 45 + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
-            if expected == size {
-                let body_pos: i64 = 45;
+            let body_pos = PAR_HEADER_BYTES + (squid_bytes::get_u32(pkt, 45) as i64) * PAR_TABLE_BYTES;
+            let expected = body_pos + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
+            if expected == size && (body_pos == PAR_HEADER_BYTES || tablesMatch(g, pkt[PAR_HEADER_BYTES..body_pos])) {
                 let deps_pos = body_pos + body_len;
                 let inl_pos = deps_pos + deps_len * 4;
                 let sites_pos = inl_pos + inl_len * 8;
@@ -4249,7 +4365,7 @@ fn emitWavePool(
                 let patches_pos = ev_pos + ev_bytes_len;
                 var ev_ok = true;
                 if ev_count != 0 {
-                    let rok, rerr = replayParallelEvents(g, id as u32, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+                    let rok, rerr = replayParallelEvents(g, id as u32, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
                     if rerr != Error.none { wave_err = rerr; break; }
                     ev_ok = rok;
                 } else {
@@ -4346,7 +4462,7 @@ fn emitWavePool(
                 tr_reasons[packet[1] as i64] += 1;
             } else if g.s.worker_map.contains(id as u64) {
                 tr_reasons[1] += 1;
-            } else if size >= 45 && packet[0] == 1 {
+            } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
                 tr_reasons[18] += 1;
             } else {
                 tr_reasons[0] += 1;

@@ -3,6 +3,42 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Staged reads and immutable tables, 12 December 2026
+
+**The emission coordinator used about 10 ms less CPU. The 64 ms cold
+compile target remains open.** In [40 release pairs](../benchmarks/evidence/measurements/2026-12-12-gdev-tables/README.md)
+the coordinator won 34 CPU comparisons. The newer Gdev snapshot took
+720 ms before and 702 ms after at the plain medians. Paired elapsed
+savings were 10 ms (95% interval −5 to 23 ms) and 9 ms (−10 to
+29 ms) on the earlier catalog. Neither establishes a wall-time gain.
+
+Workers now report staged dependencies in queue order and predict
+addresses for the tables each caller requests. The coordinator checks
+the whole address plan before applying a result. In a matched release
+trace, serial retries fell from 110 to 47 with byte-identical Wasm.
+The two existing Gdev output variants both matched the reference
+hardware frame and trace. [Eager allocation](../benchmarks/evidence/measurements/2026-12-12-gdev-tables/experiments.md)
+added 83,588 bytes to the data section. Using twelve workers instead
+of eight added 144 ms of aggregate CPU in the paired median.
+
+The smaller follow-up is to measure the twelve rejected address
+plans and try a second placement for callers that request the same
+table after an earlier conflict. A bounded retry would be local to
+emission. Expect at most a few milliseconds if these jobs resemble
+the average table retry. A second attempt can delay the next batch
+and worker CPU may rise.
+
+The larger opportunity is to remove work from checking. The newer
+snapshot spent 2,090 ms of aggregate worker CPU on this phase alone.
+At eight workers even perfect balance would take about 261 ms.
+A shared immutable type representation with per-worker substitutions
+could avoid importing the same definitions into every consumer.
+A 10% reduction would save about 209 ms of aggregate CPU, or 26 ms
+under perfect balance. This estimate assumes the same cost per operation.
+It requires changes to type identity, lifetime, inference budgets
+and invalidation. The first experiment should measure repeated type
+resolution on the longest dependency chain before changing the store.
+
 ## Deferring constant inference in emission, 12 December 2026
 
 **The emission coordinator uses less CPU. The cold compile remains

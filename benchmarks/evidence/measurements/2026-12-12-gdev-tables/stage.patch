@@ -1,0 +1,153 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -555,14 +555,14 @@
+ var parallel_inlined: u64[>..] = [];
+
+ fn recordStagedDepUnit(g: Generator&, unit: u32) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DEP, unit as u64); return; }
+     if unit == 0 { return; }
+     for existing in g.s.staged_dep_units { if existing == unit { return; } }
+     g.s.staged_dep_units.push(unit);
+ }
+
+ fn mixStagedDigest(g: Generator&, v: u64) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DIGEST, v); return; }
+     g.s.staged_value_digest = (g.s.staged_value_digest ^ v) * 0x100000001b3;
+ }
+
+@@ -2247,6 +2247,32 @@
+ let PAR_EV_LAMBDA: u8 = 6;
+ let PAR_EV_NAMED_SPEC: u8 = 7;
+ let PAR_EV_INFER_CONSTANT: u8 = 8;
++let PAR_EV_STAGE_DEP: u8 = 9;
++let PAR_EV_STAGE_DIGEST: u8 = 10;
++let PAR_EV_STAGE_READ: u8 = 11;
++var par_stage_count: u32 = 0;
++var par_stage_enabled: bool = false;
++
++fn parallelStage(g: Generator&, kind: u8, value: u64) {
++    if !par_stage_enabled || par_stage_count >= 4096 {
++        abortParallel(g, 14);
++        return;
++    }
++    par_stage_count += 1;
++    par_job_ev_count += 1;
++    par_ev_bytes.push(kind);
++    packU32Grow(par_ev_bytes, value as! u32);
++    packU32Grow(par_ev_bytes, (value >> 32) as u32);
++}
++
++fn recordStageRead(g: Generator&, unit: u32, node: u32) {
++    if !reloc::isRecording() { return; }
++    if g.s.parallel_readonly {
++        parallelStage(g, PAR_EV_STAGE_READ, key64(unit, node));
++        return;
++    }
++    reloc::stagedRead(unit, node);
++}
+
+ let PAR_PATCH_CALL: u8 = 1;
+ let PAR_PATCH_SIG: u8 = 2;
+@@ -2295,6 +2321,10 @@
+ fn abortParallel(g: Generator&, reason: u8) {
+     g.s.parallel_aborted = true;
+     if par_abort_reason == 0 { par_abort_reason = reason; }
++}
++fn eagerWarm() -> bool {
++    let name="SQUID_WARM_TABLES\0";
++    return squid_native::environment_size(name[0]) >= 0;
+ }
+ fn emitTracing() -> bool {
+     let name = "SQUID_EMIT_TRACE\0";
+@@ -3694,6 +3724,8 @@
+             }
+             par_job_epoch += 1;
+             par_job_ev_count = 0;
++            par_stage_count = 0;
++            par_stage_enabled = eagerWarm();
+             par_body_start = par_body_buf.len;
+             par_body_len = 0;
+             par_last_header_len = 0;
+@@ -3910,6 +3942,15 @@
+             g.s.traps.push(TrapEntry { kind: kind, unit: unit, start: sp_start, end: sp_end, message_start: msg_start, message_len: mlen as u32 });
+             g.s.trap_owner.push(owner_inst);
+             ev_vals.push(g.s.traps.len as u32);
++            ev_insts.push(0);
++        } else if tag == PAR_EV_STAGE_DEP || tag == PAR_EV_STAGE_DIGEST || tag == PAR_EV_STAGE_READ {
++            if pos + 8 > ev_slice.len { return false, Error.none; }
++            let value = squid_bytes::get_u64(ev_slice, pos);
++            pos += 8;
++            if tag == PAR_EV_STAGE_DEP { g.recordStagedDepUnit(value as u32); }
++            else if tag == PAR_EV_STAGE_DIGEST { g.mixStagedDigest(value); }
++            else { reloc::stagedRead((value >> 32) as u32, value as! u32); }
++            ev_vals.push(0);
+             ev_insts.push(0);
+         } else if tag == PAR_EV_INFER_CONSTANT {
+             if pos + 21 > ev_slice.len { return false, Error.none; }
+--- a/compiler-goose/src/direct/function_staging.goose
++++ b/compiler-goose/src/direct/function_staging.goose
+@@ -174,7 +174,7 @@
+             }
+             if ready {
+                 g.recordStagedDepUnit(m.unit);
+-                reloc::stagedRead(m.unit, id);
++                g.recordStageRead(m.unit, id);
+                 recordStageValue(g, s, m.unit, id, value);
+                 entry = beginRodata(g, elem_ty, step, array.len);
+                 for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+@@ -230,7 +230,7 @@
+                 }
+                 if ready {
+                     g.recordStagedDepUnit(m.unit);
+-                    reloc::stagedRead(m.unit, id);
++                    g.recordStageRead(m.unit, id);
+                     recordStageValue(g, s, m.unit, id, value);
+                     entry = beginRodata(g, elem_ty, step, array.len);
+                     for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+@@ -278,7 +278,7 @@
+     var high: u32 = 0;
+     if ok && cur.ty != stage_aggregate && cur.ty != stage_function && cur.returning_to == 0 {
+         g.recordStagedDepUnit(m.unit);
+-        reloc::stagedRead(m.unit, id);
++        g.recordStageRead(m.unit, id);
+         recordStageValue(g, s, m.unit, id, value);
+         low = cur.bits;
+         high = cur.high;
+@@ -945,7 +945,7 @@
+         let cur_body .= cur_owner.body(target.binding);
+         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
+         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+-        reloc::stagedRead(target.unit, 0);
++        g.recordStageRead(target.unit, 0);
+         g.recordStagedDepUnit(target.unit);
+         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
+         if next == target || !g.hasUnit(next.unit) { break; }
+@@ -1032,7 +1032,7 @@
+         let cur_body .= cur_owner.body(target.binding);
+         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
+         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+-        reloc::stagedRead(target.unit, 0);
++        g.recordStageRead(target.unit, 0);
+         g.recordStagedDepUnit(target.unit);
+         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
+         if next == target || !g.hasUnit(next.unit) { break; }
+@@ -1154,7 +1154,7 @@
+             return evaluateStage(g, f, s, m, n.a, s.bindings.items.len, depth + 1);
+         },
+         constant => {
+-            reloc::stagedRead(m.unit,id);
++            g.recordStageRead(m.unit,id);
+             g.recordStagedDepUnit(m.unit);
+             let ty = m.types.node(n.ty).tag;
+             if ty == types::Tag.unit { return StageValue {}; }
+@@ -1203,7 +1203,7 @@
+             }
+             squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+     g.recordStagedDepUnit(target.unit);
+-            reloc::stagedRead(target.unit, 0);
++            g.recordStageRead(target.unit, 0);
+             let body .= owner.body(target.binding);
+             var root = binding.initializer;
+             if body {

@@ -1,0 +1,385 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -555,14 +555,14 @@
+ var parallel_inlined: u64[>..] = [];
+
+ fn recordStagedDepUnit(g: Generator&, unit: u32) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DEP, unit as u64); return; }
+     if unit == 0 { return; }
+     for existing in g.s.staged_dep_units { if existing == unit { return; } }
+     g.s.staged_dep_units.push(unit);
+ }
+
+ fn mixStagedDigest(g: Generator&, v: u64) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DIGEST, v); return; }
+     g.s.staged_value_digest = (g.s.staged_value_digest ^ v) * 0x100000001b3;
+ }
+
+@@ -2247,6 +2247,81 @@
+ let PAR_EV_LAMBDA: u8 = 6;
+ let PAR_EV_NAMED_SPEC: u8 = 7;
+ let PAR_EV_INFER_CONSTANT: u8 = 8;
++let PAR_EV_STAGE_DEP: u8 = 9;
++let PAR_EV_STAGE_DIGEST: u8 = 10;
++let PAR_EV_STAGE_READ: u8 = 11;
++var par_stage_count: u32 = 0;
++var par_stage_enabled: bool = false;
++var par_table_probe: bool = false;
++var par_table_keys: u64[>..] = [];
++var par_table_base: i64 = 0;
++var par_tables: RodataEntry[>..] = [];
++var par_infer: bool = false;
++let PAR_EV_TABLE: u8 = 12;
++
++fn proposeTable(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32) -> RodataEntry {
++    var cursor = g.s.ss_static_cursor;
++    if par_tables.len > par_table_base {
++        let last = par_tables[par_tables.len - 1];
++        cursor = last.addr + last.byte_len;
++    }
++    let table = RodataEntry { addr: tableAddress(cursor), data_start: 0xffffffff, count: count,
++                              byte_len: count * step, elem_ty: elem_ty, step: step };
++    par_tables.push(table);
++    par_table_keys.push(key);
++    par_job_ev_count += 1;
++    par_ev_bytes.push(PAR_EV_TABLE);
++    packU32Grow(par_ev_bytes, (key >> 32) as u32);
++    packU32Grow(par_ev_bytes, key as! u32);
++    return table;
++}
++
++fn tableAddress(cursor: u32) -> u32 {
++    let start = if cursor < rt::arena_start { rt::arena_start } else { cursor };
++    return (start + 7) & 0xfffffff8;
++}
++
++fn tablesMatch(g: const Generator&, plans: const u8[:]) -> bool {
++    var cursor = g.s.ss_static_cursor;
++    var limit = g.module.data.len;
++    for i in 0..(plans.len / 16) {
++        let key = squid_bytes::get_u64(plans, i * 16);
++        let addr = squid_bytes::get_u32(plans, i * 16 + 8);
++        let size = squid_bytes::get_u32(plans, i * 16 + 12);
++        let cached, found = g.s.rodata_map.get(key);
++        if found && cached != 0 {
++            let entry = g.s.rodata_entries[(cached - 1) as i64];
++            if entry.addr != addr || entry.byte_len != size { return false; }
++        } else {
++            if tableAddress(cursor) != addr || limit + (size as i64) + 16 > 262144 { return false; }
++            cursor = addr + size;
++            limit += (size as i64) + 7;
++        }
++    }
++    return true;
++}
++
++fn parallelStage(g: Generator&, kind: u8, value: u64) {
++    if par_table_probe { return; }
++    if !par_stage_enabled || par_stage_count >= 4096 {
++        abortParallel(g, 14);
++        return;
++    }
++    par_stage_count += 1;
++    par_job_ev_count += 1;
++    par_ev_bytes.push(kind);
++    packU32Grow(par_ev_bytes, value as! u32);
++    packU32Grow(par_ev_bytes, (value >> 32) as u32);
++}
++
++fn recordStageRead(g: Generator&, unit: u32, node: u32) {
++    if !reloc::isRecording() { return; }
++    if g.s.parallel_readonly {
++        parallelStage(g, PAR_EV_STAGE_READ, key64(unit, node));
++        return;
++    }
++    reloc::stagedRead(unit, node);
++}
+
+ let PAR_PATCH_CALL: u8 = 1;
+ let PAR_PATCH_SIG: u8 = 2;
+@@ -2295,6 +2370,10 @@
+ fn abortParallel(g: Generator&, reason: u8) {
+     g.s.parallel_aborted = true;
+     if par_abort_reason == 0 { par_abort_reason = reason; }
++}
++fn eagerWarm() -> bool {
++    let name="SQUID_WARM_TABLES\0";
++    return squid_native::environment_size(name[0]) >= 0;
+ }
+ fn emitTracing() -> bool {
+     let name = "SQUID_EMIT_TRACE\0";
+@@ -2918,6 +2997,7 @@
+ fn requestConstant(g: Generator&, key: InstanceKey, env: Env, unused_holes: bool, site_unit: u32, site_id: u32) -> u32 {
+     let ev_idx = par_job_ev_count;
+     par_job_ev_count += 1;
++    par_infer = true;
+     par_ev_bytes.push(PAR_EV_INFER_CONSTANT);
+     packU32Grow(par_ev_bytes, key.unit);
+     packU32Grow(par_ev_bytes, key.id);
+@@ -3314,6 +3394,7 @@
+     pool.synced_call_specs = g.s.call_specs.len;
+     // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
+     let ro_count = g.s.rodata_entries.len - pool.synced_rodata_entries;
++    packU32(out, g.s.ss_static_cursor);
+     packU32(out, ro_count as u32);
+     for ri in pool.synced_rodata_entries..g.s.rodata_entries.len {
+         let re = g.s.rodata_entries[ri];
+@@ -3587,6 +3668,9 @@
+     }
+     // 8. New rodata entries, rodata_map delta, and rodata_fields delta.
+     if pos + 4 > sync.len { return false; }
++    g.s.ss_static_cursor = squid_bytes::get_u32(sync, pos);
++    pos += 4;
++    if pos + 4 > sync.len { return false; }
+     let ro_count = squid_bytes::get_u32(sync, pos) as i64;
+     pos += 4;
+     for ri in 0..ro_count {
+@@ -3694,6 +3778,10 @@
+             }
+             par_job_epoch += 1;
+             par_job_ev_count = 0;
++            par_stage_count = 0;
++            par_stage_enabled = eagerWarm();
++            par_table_base = par_tables.len;
++            par_infer = false;
+             par_body_start = par_body_buf.len;
+             par_body_len = 0;
+             par_last_header_len = 0;
+@@ -3727,6 +3815,7 @@
+             let err = squid_direct_function::emitInstance(g, w_id);
+             let reloc_staged_hit = reloc::sitesCount() != save_sites_len;
+             let unchanged = sameSnapshot(base_snap, takeSnapshot(g)) && !reloc_staged_hit;
++            if par_infer && par_tables.len != par_table_base { abortParallel(g, 6); }
+             let clean = err == Error.none && !g.s.parallel_aborted && !g.module.readonly_hit && !g.s.has_failure && unchanged;
+             if clean {
+                 pkt.clear();
+@@ -3749,6 +3838,12 @@
+                 packU32(pkt, ev_count);
+                 packU32(pkt, ev_bytes_len);
+                 packU32(pkt, patches_len);
++                packU32(pkt, (par_tables.len - par_table_base) as u32);
++                for i in par_table_base..par_tables.len {
++                    packU64(pkt, par_table_keys[i]);
++                    packU32(pkt, par_tables[i].addr);
++                    packU32(pkt, par_tables[i].byte_len);
++                }
+                 if par_body_len != 0 { pkt.append(par_body_buf[par_body_start..par_body_start + par_body_len]); }
+                 if deps_len != 0 {
+                     for di in 0..(deps_len as i64) {
+@@ -3911,6 +4006,24 @@
+             g.s.trap_owner.push(owner_inst);
+             ev_vals.push(g.s.traps.len as u32);
+             ev_insts.push(0);
++        } else if tag == PAR_EV_STAGE_DEP || tag == PAR_EV_STAGE_DIGEST || tag == PAR_EV_STAGE_READ {
++            if pos + 8 > ev_slice.len { return false, Error.none; }
++            if emitTracing() { squid_native::debug_write(str("stage ",tag," ",owner_inst,"\n")); }
++            let value = squid_bytes::get_u64(ev_slice, pos);
++            pos += 8;
++            if tag == PAR_EV_STAGE_DEP { g.recordStagedDepUnit(value as u32); }
++            else if tag == PAR_EV_STAGE_DIGEST { g.mixStagedDigest(value); }
++            else { reloc::stagedRead((value >> 32) as u32, value as! u32); }
++            ev_vals.push(0);
++            ev_insts.push(0);
++        } else if tag == PAR_EV_TABLE {
++            if pos + 8 > ev_slice.len { return false, Error.none; }
++            let target = BindingRef { squid_bytes::get_u32(ev_slice, pos), squid_bytes::get_u32(ev_slice, pos + 4) };
++            pos += 8;
++            let _, valid = squid_direct_function::resolveDirectTable(g, target, true);
++            if !valid { return false, Error.none; }
++            ev_vals.push(0);
++            ev_insts.push(0);
+         } else if tag == PAR_EV_INFER_CONSTANT {
+             if pos + 21 > ev_slice.len { return false, Error.none; }
+             let unit = squid_bytes::get_u32(ev_slice, pos);
+@@ -4228,7 +4341,7 @@
+         var applied = false;
+         // An earlier serial body can register a specialization after the
+         // workers took their snapshot. Emit its wrapper on the parent.
+-        if size >= 45 && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
++        if size >= 49 && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
+             let pkt = packet[..size];
+             let sv = squid_bytes::get_u64(pkt, 1) as! i64;
+             let sf = squid_bytes::get_u64(pkt, 9) as! i64;
+@@ -4239,9 +4352,9 @@
+             let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
+             let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
+             let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
+-            let expected = 45 + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
+-            if expected == size {
+-                let body_pos: i64 = 45;
++            let body_pos = 49 + (squid_bytes::get_u32(pkt, 45) as i64) * 16;
++            let expected = body_pos + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
++            if expected == size && (body_pos == 49 || tablesMatch(g, pkt[49..body_pos])) {
+                 let deps_pos = body_pos + body_len;
+                 let inl_pos = deps_pos + deps_len * 4;
+                 let sites_pos = inl_pos + inl_len * 8;
+@@ -4346,7 +4459,7 @@
+                 tr_reasons[packet[1] as i64] += 1;
+             } else if g.s.worker_map.contains(id as u64) {
+                 tr_reasons[1] += 1;
+-            } else if size >= 45 && packet[0] == 1 {
++            } else if size >= 49 && packet[0] == 1 {
+                 tr_reasons[18] += 1;
+             } else {
+                 tr_reasons[0] += 1;
+--- a/compiler-goose/src/direct/function_staging.goose
++++ b/compiler-goose/src/direct/function_staging.goose
+@@ -172,9 +172,11 @@
+                     break;
+                 }
+             }
+-            if ready {
++            if ready && g.s.parallel_readonly {
++                entry.count = array.len;
++            } else if ready {
+                 g.recordStagedDepUnit(m.unit);
+-                reloc::stagedRead(m.unit, id);
++                g.recordStageRead(m.unit, id);
+                 recordStageValue(g, s, m.unit, id, value);
+                 entry = beginRodata(g, elem_ty, step, array.len);
+                 for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+@@ -230,7 +232,7 @@
+                 }
+                 if ready {
+                     g.recordStagedDepUnit(m.unit);
+-                    reloc::stagedRead(m.unit, id);
++                    g.recordStageRead(m.unit, id);
+                     recordStageValue(g, s, m.unit, id, value);
+                     entry = beginRodata(g, elem_ty, step, array.len);
+                     for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
+@@ -278,7 +280,7 @@
+     var high: u32 = 0;
+     if ok && cur.ty != stage_aggregate && cur.ty != stage_function && cur.returning_to == 0 {
+         g.recordStagedDepUnit(m.unit);
+-        reloc::stagedRead(m.unit, id);
++        g.recordStageRead(m.unit, id);
+         recordStageValue(g, s, m.unit, id, value);
+         low = cur.bits;
+         high = cur.high;
+@@ -945,7 +947,7 @@
+         let cur_body .= cur_owner.body(target.binding);
+         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
+         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+-        reloc::stagedRead(target.unit, 0);
++        g.recordStageRead(target.unit, 0);
+         g.recordStagedDepUnit(target.unit);
+         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
+         if next == target || !g.hasUnit(next.unit) { break; }
+@@ -1032,7 +1034,7 @@
+         let cur_body .= cur_owner.body(target.binding);
+         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
+         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+-        reloc::stagedRead(target.unit, 0);
++        g.recordStageRead(target.unit, 0);
+         g.recordStagedDepUnit(target.unit);
+         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
+         if next == target || !g.hasUnit(next.unit) { break; }
+@@ -1154,7 +1156,7 @@
+             return evaluateStage(g, f, s, m, n.a, s.bindings.items.len, depth + 1);
+         },
+         constant => {
+-            reloc::stagedRead(m.unit,id);
++            g.recordStageRead(m.unit,id);
+             g.recordStagedDepUnit(m.unit);
+             let ty = m.types.node(n.ty).tag;
+             if ty == types::Tag.unit { return StageValue {}; }
+@@ -1203,7 +1205,7 @@
+             }
+             squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
+     g.recordStagedDepUnit(target.unit);
+-            reloc::stagedRead(target.unit, 0);
++            g.recordStageRead(target.unit, 0);
+             let body .= owner.body(target.binding);
+             var root = binding.initializer;
+             if body {
+--- a/compiler-goose/src/direct/function_storage.goose
++++ b/compiler-goose/src/direct/function_storage.goose
+@@ -2391,7 +2391,7 @@
+         g.s.ss_static_cursor = rt::arena_start;
+     }
+     let byte_len = count * step;
+-    let aligned_cursor = (g.s.ss_static_cursor + 7) & 0xfffffff8;
++    let aligned_cursor = emit::tableAddress(g.s.ss_static_cursor);
+     var extend_last = false;
+     let seg_count = g.module.data_segments.len;
+     if byte_len > 0 && seg_count > 0 {
+@@ -2558,7 +2558,10 @@
+         let _, is_poly = g.s.polymorphic.get(polyKey(f, ref.binding));
+         if is_poly { return emit::RodataEntry {}, false; }
+     }
+-    let target = g.resolve(m, ref);
++    return resolveDirectTable(g, g.resolve(m, ref), false);
++}
++
++fn resolveDirectTable(g: Generator&, target: BindingRef, replay: bool) -> emit::RodataEntry, bool {
+     if !g.hasUnit(target.unit) { return emit::RodataEntry {}, false; }
+     let tm .= g.units[target.unit - 1];
+     let body .= tm.body(target.binding);
+@@ -2571,9 +2574,20 @@
+     let key = emit::key64(target.unit, target.binding);
+     let cached, found = g.s.rodata_map.get(key);
+     if found && cached != 0 && ((cached - 1) as i64) < g.s.rodata_entries.len {
+-        g.recordInlined(target.unit, target.binding);
+-        reloc::unpatchableOperand(target.unit, root);
++        if !replay {
++            g.recordInlined(target.unit, target.binding);
++            reloc::unpatchableOperand(target.unit, root);
++        }
+         return g.s.rodata_entries[(cached - 1) as i64], true;
++    }
++    if g.s.parallel_readonly {
++        for i in emit::par_table_base..emit::par_table_keys.len {
++            if emit::par_table_keys[i] == key {
++                g.recordInlined(target.unit, target.binding);
++                reloc::unpatchableOperand(target.unit, root);
++                return emit::par_tables[i], true;
++            }
++        }
+     }
+     let arr_ty, aerr = g.types.lower(tm, tm.binding(target.binding).ty, Env {});
+     if aerr != Error.none {
+@@ -2601,8 +2615,24 @@
+         }
+     }
+     if g.s.parallel_readonly {
+-        emit::abortParallel(g, 6);
+-        return emit::RodataEntry {}, false;
++        if !emit::par_stage_enabled {
++            emit::abortParallel(g, 6);
++            return emit::RodataEntry {}, false;
++        }
++        var count = children.len as u32;
++        if staged {
++            emit::par_table_probe = true;
++            let table, ready = stagedRodata(g, tm, root, elem_ty, step);
++            emit::par_table_probe = false;
++            if !ready {
++                emit::abortParallel(g, 6);
++                return emit::RodataEntry {}, false;
++            }
++            count = table.count;
++        }
++        g.recordInlined(target.unit, target.binding);
++        reloc::unpatchableOperand(target.unit, root);
++        return emit::proposeTable(g, key, elem_ty, step, count), true;
+     }
+     var entry = emit::RodataEntry {};
+     if staged {
+@@ -2620,6 +2650,7 @@
+     let ro_val = g.s.rodata_entries.len as u32;
+     g.s.rodata_map.put(key, ro_val);
+     emit::recordParentRodataMap(key, ro_val);
++    if replay { return entry, true; }
+     g.recordInlined(target.unit, target.binding);
+     reloc::unpatchableOperand(target.unit, root);
+     return entry, true;
+@@ -2755,6 +2786,7 @@
+         if rt.has_fork {
+             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
+         }
++        if rd.byte_len <= 16 && g.s.parallel_readonly { emit::abortParallel(g, 6); }
+         let data_start = rd.data_start as i64;
+         if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
+             var off: u32 = 0;

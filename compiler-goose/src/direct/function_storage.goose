@@ -2327,7 +2327,7 @@ fn extractConstScalar(tm: const Module&, id: u32, elem_tag: wasmty::Tag) -> u32,
 }
 
 fn rodataFits(g: const Generator&, count: u32, step: u32) -> bool {
-    return count <= 65536 && (g.module.data.len as u32) + count * step + 16 <= 262144;
+    return count <= 65536 && emit::tableFits(g.module.data.len, count * step);
 }
 
 fn appendU32Dec(buf: u8[>..]&, val: u32) {
@@ -2387,11 +2387,8 @@ fn beginRodata(g: Generator&, elem_ty: Ty, step: u32, count: u32) -> emit::Rodat
         g.module.memory_pages = 1;
         g.module.memory_max_pages = if wasm::singleShotEnabled() { 4096 } else { 1 };
     }
-    if g.s.ss_static_cursor < rt::arena_start {
-        g.s.ss_static_cursor = rt::arena_start;
-    }
     let byte_len = count * step;
-    let aligned_cursor = (g.s.ss_static_cursor + 7) & 0xfffffff8;
+    let aligned_cursor = emit::tableAddress(g.s.ss_static_cursor);
     var extend_last = false;
     let seg_count = g.module.data_segments.len;
     if byte_len > 0 && seg_count > 0 {
@@ -2558,7 +2555,10 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> emit::RodataE
         let _, is_poly = g.s.polymorphic.get(polyKey(f, ref.binding));
         if is_poly { return emit::RodataEntry {}, false; }
     }
-    let target = g.resolve(m, ref);
+    return resolveDirectTable(g, g.resolve(m, ref), false);
+}
+
+fn resolveDirectTable(g: Generator&, target: BindingRef, replay: bool) -> emit::RodataEntry, bool {
     if !g.hasUnit(target.unit) { return emit::RodataEntry {}, false; }
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -2568,12 +2568,27 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> emit::RodataE
     let node = tm.node(root);
     let staged = node.tag == core::Tag.staging && node.c == squid_check_typed_staging::opCode(squid_check_typed_staging::Op.evaluate);
     if !staged && node.tag != core::Tag.array { return emit::RodataEntry {}, false; }
+    let entry, ready = resolveTableData(g, tm, target, root, staged);
+    // Replayed bodies already carry their own inline edges and operand sites.
+    if ready && !replay {
+        g.recordInlined(target.unit, target.binding);
+        reloc::unpatchableOperand(target.unit, root);
+    }
+    return entry, ready;
+}
+
+fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: u32, staged: bool) -> emit::RodataEntry, bool {
     let key = emit::key64(target.unit, target.binding);
     let cached, found = g.s.rodata_map.get(key);
     if found && cached != 0 && ((cached - 1) as i64) < g.s.rodata_entries.len {
-        g.recordInlined(target.unit, target.binding);
-        reloc::unpatchableOperand(target.unit, root);
         return g.s.rodata_entries[(cached - 1) as i64], true;
+    }
+    if g.s.parallel_readonly {
+        for i in emit::par_table_base..emit::par_table_keys.len {
+            if emit::par_table_keys[i] == key {
+                return emit::par_tables[i], true;
+            }
+        }
     }
     let arr_ty, aerr = g.types.lower(tm, tm.binding(target.binding).ty, Env {});
     if aerr != Error.none {
@@ -2601,8 +2616,18 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> emit::RodataE
         }
     }
     if g.s.parallel_readonly {
-        emit::abortParallel(g, 6);
-        return emit::RodataEntry {}, false;
+        var count = children.len as u32;
+        if staged {
+            emit::par_table_probe = true;
+            let table, ready = stagedRodata(g, tm, root, elem_ty, step);
+            emit::par_table_probe = false;
+            if !ready {
+                emit::abortParallel(g, 6);
+                return emit::RodataEntry {}, false;
+            }
+            count = table.count;
+        }
+        return emit::proposeTable(g, key, elem_ty, step, count), true;
     }
     var entry = emit::RodataEntry {};
     if staged {
@@ -2620,8 +2645,6 @@ fn tryResolveRodata(g: Generator&, f: const Fn&, ref_node: u32) -> emit::RodataE
     let ro_val = g.s.rodata_entries.len as u32;
     g.s.rodata_map.put(key, ro_val);
     emit::recordParentRodataMap(key, ro_val);
-    g.recordInlined(target.unit, target.binding);
-    reloc::unpatchableOperand(target.unit, root);
     return entry, true;
 }
 
@@ -2755,6 +2778,9 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         if rt.has_fork {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
+        // The small-copy path embeds actual bytes. Workers have the
+        // addresses and shapes, but may lack the coordinator's data segment.
+        if rd.byte_len <= 16 && g.s.parallel_readonly { emit::abortParallel(g, 6); }
         let data_start = rd.data_start as i64;
         if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
             var off: u32 = 0;

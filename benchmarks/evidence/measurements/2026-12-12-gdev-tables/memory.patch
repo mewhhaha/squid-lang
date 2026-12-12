@@ -1,0 +1,29 @@
+--- a/cold.py
++++ b/cold.py
+@@ -20,10 +20,11 @@
+
+
+ def measure(binary, root, profile):
+     project = gdev_project(root / "gdev", "std", "src/main.sq", binary)
+     before = total_cpu()
++    pre = resource.getrusage(resource.RUSAGE_CHILDREN)
+     start = time.monotonic_ns()
+     with ProjectClient(**project, frontend_workers=8, profile_backend=profile, profile_trace=profile) as client:
+         b = client.build(timeout_ms=60000)
+         elapsed = (time.monotonic_ns() - start) / 1e6
+     process = total_cpu() - before
+@@ -49,10 +50,14 @@
+                 row[event["stage"]] = [event["us"], event["cpu_us"]]
+         if key in ("launch", "finished", "accept", "consumed", "joined", "plan"):
+             markers.setdefault(key, []).append(list(map(int, values)))
+     if markers:
+         row["overlap"] = markers
++    post = resource.getrusage(resource.RUSAGE_CHILDREN)
++    row.update(faults=post.ru_minflt - pre.ru_minflt,
++               user=round(1e6 * (post.ru_utime - pre.ru_utime)),
++               system=round(1e6 * (post.ru_stime - pre.ru_stime)))
+     return row
+
+
+ if __name__ == "__main__":
+     parser = argparse.ArgumentParser(description=__doc__)

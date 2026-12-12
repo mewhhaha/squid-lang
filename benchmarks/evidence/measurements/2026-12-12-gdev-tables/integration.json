@@ -1,0 +1,26 @@
+{
+  "base": {
+    "compiler": "e6d625638dd32d8c8017369f5248051c19bc67333486837323f54ddf0145fdb0",
+    "modules": 340,
+    "cached": 0,
+    "sourceBytes": 4252916,
+    "workerRetries": 0,
+    "pen": "79a594a6b51a81eae9943b16cfebba1652d73bed34a549af61feec53a58ebc11",
+    "wasm": "16383c7bfb2560cf980cdbf134ca12716c767e65041c6a38bb986e89859bde6f",
+    "png": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frames": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+    "emission": "emit_trace: total_q=3353 opens=1 waves=13 pre=9 between=21 applied=3213 fallback=110 reasons=[0,2,20,0,0,0,33,0,3,0,0,0,0,0,51,0,0,0,0,1]"
+  },
+  "candidate": {
+    "compiler": "520407aad28a50025a24308877d54ab456f303e298fd3d1dadcd398955dde54b",
+    "modules": 340,
+    "cached": 0,
+    "sourceBytes": 4252916,
+    "workerRetries": 0,
+    "pen": "79a594a6b51a81eae9943b16cfebba1652d73bed34a549af61feec53a58ebc11",
+    "wasm": "16383c7bfb2560cf980cdbf134ca12716c767e65041c6a38bb986e89859bde6f",
+    "png": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+    "frames": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+    "emission": "emit_trace: total_q=3353 opens=1 waves=13 pre=9 between=21 applied=3276 fallback=47 reasons=[0,2,20,0,0,0,1,0,3,0,0,0,0,0,9,0,0,0,12,0]"
+  }
+}

@@ -5,7 +5,6 @@ namespace core = squid_check_core;
 namespace ops = squid_check_storage_ops;
 namespace types = squid_check_types;
 namespace emit = squid_direct_emit;
-namespace reloc = squid_direct_relocations;
 namespace wasmty = squid_direct_types;
 namespace iface = squid_reuse_principal_interface;
 namespace buffers = squid_support_pooled_buffer;
@@ -172,9 +171,11 @@ fn stagedRodata(g: Generator&, m: const Module&, id: u32, elem_ty: Ty, step: u32
                     break;
                 }
             }
-            if ready {
+            if ready && g.s.parallel_readonly {
+                entry.count = array.len;
+            } else if ready {
                 g.recordStagedDepUnit(m.unit);
-                reloc::stagedRead(m.unit, id);
+                g.recordStageRead(m.unit, id);
                 recordStageValue(g, s, m.unit, id, value);
                 entry = beginRodata(g, elem_ty, step, array.len);
                 for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
@@ -230,7 +231,7 @@ fn stagedRodataField(g: Generator&, m: const Module&, id: u32, field_name: u32, 
                 }
                 if ready {
                     g.recordStagedDepUnit(m.unit);
-                    reloc::stagedRead(m.unit, id);
+                    g.recordStageRead(m.unit, id);
                     recordStageValue(g, s, m.unit, id, value);
                     entry = beginRodata(g, elem_ty, step, array.len);
                     for part in parts { appendRodataScalar(g, step, part.value.bits, part.value.high); }
@@ -278,7 +279,7 @@ fn stagedProjectScalar(g: Generator&, m: const Module&, id: u32, field_names: co
     var high: u32 = 0;
     if ok && cur.ty != stage_aggregate && cur.ty != stage_function && cur.returning_to == 0 {
         g.recordStagedDepUnit(m.unit);
-        reloc::stagedRead(m.unit, id);
+        g.recordStageRead(m.unit, id);
         recordStageValue(g, s, m.unit, id, value);
         low = cur.bits;
         high = cur.high;
@@ -945,7 +946,7 @@ recursive fn evaluateStageCall(g: Generator&, f: const Fn&, s: Stage&, m: const 
         let cur_body .= cur_owner.body(target.binding);
         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
-        reloc::stagedRead(target.unit, 0);
+        g.recordStageRead(target.unit, 0);
         g.recordStagedDepUnit(target.unit);
         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
         if next == target || !g.hasUnit(next.unit) { break; }
@@ -1032,7 +1033,7 @@ recursive fn callStageTarget(
         let cur_body .= cur_owner.body(target.binding);
         if !cur_body || cur_body.is_function || cur_owner.node(cur_body.root).tag != core::Tag.reference { break; }
         squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
-        reloc::stagedRead(target.unit, 0);
+        g.recordStageRead(target.unit, 0);
         g.recordStagedDepUnit(target.unit);
         let next = g.resolve(cur_owner, cur_owner.reference(cur_body.root));
         if next == target || !g.hasUnit(next.unit) { break; }
@@ -1154,7 +1155,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             return evaluateStage(g, f, s, m, n.a, s.bindings.items.len, depth + 1);
         },
         constant => {
-            reloc::stagedRead(m.unit,id);
+            g.recordStageRead(m.unit, id);
             g.recordStagedDepUnit(m.unit);
             let ty = m.types.node(n.ty).tag;
             if ty == types::Tag.unit { return StageValue {}; }
@@ -1203,7 +1204,7 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             }
             squid_backend_native_assets::stageDefinition(g.build_inputs, target.unit, target.binding);
     g.recordStagedDepUnit(target.unit);
-            reloc::stagedRead(target.unit, 0);
+            g.recordStageRead(target.unit, 0);
             let body .= owner.body(target.binding);
             var root = binding.initializer;
             if body {

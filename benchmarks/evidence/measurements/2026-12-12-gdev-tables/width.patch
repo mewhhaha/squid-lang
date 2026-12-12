@@ -1,0 +1,25 @@
+--- a/cold.py
++++ b/cold.py
+@@ -19,11 +19,11 @@
+     return (s.ru_utime + s.ru_stime) * 1e6
+
+
+-def measure(binary, root, profile):
++def measure(binary, root, profile, workers):
+     project = gdev_project(root / "gdev", "std", "src/main.sq", binary)
+     before = total_cpu()
+     start = time.monotonic_ns()
+-    with ProjectClient(**project, frontend_workers=8, profile_backend=profile, profile_trace=profile) as client:
++    with ProjectClient(**project, frontend_workers=workers, profile_backend=profile, profile_trace=profile) as client:
+         b = client.build(timeout_ms=60000)
+         elapsed = (time.monotonic_ns() - start) / 1e6
+     process = total_cpu() - before
+@@ -69,7 +69,7 @@
+     for i in range(args.pairs):
+         for profile in (False, True)[::(-1)**(i // 2)]:
+             for tag in list(binaries)[::(-1)**(i + int(profile))]:
+-                row = measure(binaries[tag], args.root, profile)
++                row = measure(binaries[tag], args.root, profile, 8 if tag == "baseline" else 12)
+                 print(json.dumps(dict(pair=i, tag=tag, **row)), flush=True)
+     after = digest(args.root)
+     print(json.dumps(dict(inputs=after)), flush=True)

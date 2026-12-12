@@ -1,0 +1,68 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -2296,6 +2296,10 @@
+     g.s.parallel_aborted = true;
+     if par_abort_reason == 0 { par_abort_reason = reason; }
+ }
++fn eagerWarm() -> bool {
++    let name="SQUID_WARM_TABLES\0";
++    return squid_native::environment_size(name[0]) >= 0;
++}
+ fn emitTracing() -> bool {
+     let name = "SQUID_EMIT_TRACE\0";
+     return squid_native::environment_size(name[0]) >= 0;
+@@ -4197,6 +4201,25 @@
+     tr_reasons: u64[:],
+ ) -> Error, i64 {
+     let count = wave_end - wave_start;
++    if eagerWarm() {
++        let start = squid_native::thread_cpu_ns();
++        var refs:i64=0;
++        var added:i64=0;
++        if wave_start < 24 && g.s.rodata_entries.len==0 {
++        for m in g.units {
++            for ref in m.references {
++                refs++;
++                let target = g.resolve(m,ref);
++                let rd,ok=squid_direct_function::resolveDirectTable(g,target,true);
++                if ok {
++                    added++;
++                    if emitTracing() {squid_native::debug_write(str("table ",target.unit," ",target.binding," ",rd.count," ",rd.byte_len,"\n"));}
++                }
++            }
++        }
++        }
++        if emitTracing() {squid_native::debug_write(str("warm ",count," ",refs," ",added," ",squid_native::thread_cpu_ns()-start,"\n"));}
++    }
+     // Give the longest bodies to workers first. Replies retain their
+     // original queue offsets so the parent still commits in queue order.
+     packSyncDelta(g, pool, wave_start, wave_end, sync_buf);
+--- a/compiler-goose/src/direct/function_storage.goose
++++ b/compiler-goose/src/direct/function_storage.goose
+@@ -2558,7 +2558,9 @@
+         let _, is_poly = g.s.polymorphic.get(polyKey(f, ref.binding));
+         if is_poly { return emit::RodataEntry {}, false; }
+     }
+-    let target = g.resolve(m, ref);
++    return resolveDirectTable(g, g.resolve(m, ref), false);
++}
++fn resolveDirectTable(g: Generator&, target: BindingRef, warming: bool) -> emit::RodataEntry, bool {
+     if !g.hasUnit(target.unit) { return emit::RodataEntry {}, false; }
+     let tm .= g.units[target.unit - 1];
+     let body .= tm.body(target.binding);
+@@ -2571,6 +2573,7 @@
+     let key = emit::key64(target.unit, target.binding);
+     let cached, found = g.s.rodata_map.get(key);
+     if found && cached != 0 && ((cached - 1) as i64) < g.s.rodata_entries.len {
++        if warming { return emit::RodataEntry {}, false; }
+         g.recordInlined(target.unit, target.binding);
+         reloc::unpatchableOperand(target.unit, root);
+         return g.s.rodata_entries[(cached - 1) as i64], true;
+@@ -2620,6 +2623,7 @@
+     let ro_val = g.s.rodata_entries.len as u32;
+     g.s.rodata_map.put(key, ro_val);
+     emit::recordParentRodataMap(key, ro_val);
++    if warming { return entry, true; }
+     g.recordInlined(target.unit, target.binding);
+     reloc::unpatchableOperand(target.unit, root);
+     return entry, true;
