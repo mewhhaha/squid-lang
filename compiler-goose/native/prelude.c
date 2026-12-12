@@ -48,18 +48,10 @@ int64_t squid_prelude_image_size(void) { return sizeof(image) - 1; }
 
 #ifdef SQUID_PRELUDE_DATA
 #include "squid_goose.h"
-#ifdef __APPLE__
-extern __typeof__(squid_goose_main_with_prelude) squid_goose_main_with_prelude
-    __asm__("squid_goose_main_with_prelude");
-#endif
 int32_t squid_run_with_prelude(void) {
 #include "prelude_call.inc"
 }
 #else
-#ifdef __APPLE__
-extern int32_t squid_goose_main(void) __asm__("squid_goose_main");
-#else
 extern int32_t squid_goose_main(void);
-#endif
 int32_t squid_run_with_prelude(void) { return squid_goose_main(); }
 #endif

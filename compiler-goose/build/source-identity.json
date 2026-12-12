@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
   },
-  "digest": "9a3b87ff7e3bc1a41b61430af3f1adecb34bc7f3e1faa3bf825517b1d2f3fbe6",
+  "digest": "11b2d4a6a825bb0fab844acbdf132347228768e640142705e989d24dd19a0892",
   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -135,9 +135,9 @@
   ],
   "sources": [
     {
-      "bytes": 22375,
+      "bytes": 21535,
       "path": "build.py",
-      "sha256": "55bfd5ecd005aeca25e18505970302904bdbe040120a7531690180f5a397616f"
+      "sha256": "e6bfd37efe122d44265cf7dd7030dfc700b9742e6bc9caa536da3e7c5bfe538b"
     },
     {
       "bytes": 5746,
@@ -155,11 +155,6 @@
       "sha256": "7e644a567e00f24f4cb1a691b3812b2e55082e6783ff6a5ffd820366c9c5db24"
     },
     {
-      "bytes": 1486,
-      "path": "native/darwin_extern_shims.c",
-      "sha256": "477559c9d02a0b9cf3b920c65e9ac3cb1cbface6ddfc909b9f46e01cbee08451"
-    },
-    {
       "bytes": 2387,
       "path": "native/main.c",
       "sha256": "1c9bad6cfc56cab61762b0a72273f3c90e2206c0e009514a7707ed4e6f52a06d"
@@ -170,9 +165,9 @@
       "sha256": "212a0892201bce46a62f8591af9f7893bc5bc96c7d77f9f23a4bb48ac25376cd"
     },
     {
-      "bytes": 2263,
+      "bytes": 2017,
       "path": "native/prelude.c",
-      "sha256": "a9396c4c3da567735b10c09f3d234af6518b52ae34a110d27a1311bde3447f81"
+      "sha256": "5d2a9d96ff2110f8146ac783edb83e2ed8510ca483a676b43d6dec94e79fdff9"
     },
     {
       "bytes": 4272,

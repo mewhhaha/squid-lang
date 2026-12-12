@@ -456,24 +456,6 @@ def main() -> None:
         native_objects.append(cached_object("compile " + source.stem, source,
             build, compiler, flags, record["configuration"]["cc_sha256"],
             args.stage_timeout))
-    if sys.platform == "darwin":
-        # goosew v2026.4-8 emits __asm__("squid_*") without Mach-O's leading '_'
-        # prefix; alias every defined _squid_* text symbol in native/*.o so ld64
-        # resolves both prefixed (C) and unprefixed (Goose extern) references.
-        nm_out = subprocess.check_output(
-            ["nm", "-gU", *[str(path) for path in native_objects]],
-            text=True,
-        )
-        aliases = sorted({
-            parts[2]
-            for line in nm_out.splitlines()
-            if len(parts := line.split()) == 3
-            and parts[1] == "T"
-            and parts[2].startswith("_squid_")
-        })
-        alias_file = build / "darwin_aliases.txt"
-        alias_file.write_text("".join(f"{sym} {sym[1:]}\n" for sym in aliases))
-        link_flags.extend(["-Wl,-alias_list", str(alias_file)])
     call("emit program", [str(goose), "-o", str(program), "--header", str(header),
           args.inline, "--stdlib", args.stdlib, str(ROOT / "src/main.goose")], args.stage_timeout)
     args.output = args.output.resolve()

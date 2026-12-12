@@ -404,6 +404,7 @@ jobs:
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
           ### Changes since 0.10.1
+          - Both macOS builds use the native symbol names emitted by the pinned Goose toolchain.
           - Match and unpack values in a `while let` loop. Tuple rebinding now supports mixing existing names and new bindings while preserving outer ownership.
           - Pass flat borrowed views inside inline records, tuples and single-constructor wrappers to pure parallel batches.
           - The compiler prepares the standard prelude once, resolves imported types and methods on demand, and can begin checking dependent modules as verified declarations become available.
