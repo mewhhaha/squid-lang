@@ -8,7 +8,6 @@ namespace project = squid_reuse_project;
 import .cli;
 import .cli_diagnostics;
 import .index_proofs;
-import direct.proven;
 import execution_policy;
 import phase_profile;
 import work_counters;
@@ -170,23 +169,23 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
    for unit in prepared.units {if unit.nodes.len!=0 {stats.core_nodes+=unit.nodes.len-1;}}
    stats.check_us=elapsed(prep_start);
    if require_index_proofs {
-    squid_direct_proven::reset();
+    var skip: bool[>..<] = [];
     for unit, index in loaded.units.items {
-     let id = (index + 1) as u32;
-     if unit.is_std || id == loaded.prelude_unit { continue; }
-     let failure, ierr = squid_index_proofs::check(prepared.units, prepared.units[index]);
-     if ierr != Error.none {
-      let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
-      return false,true,ierr;
-     }
-     if failure.node != 0 {
-      let source = prepared.units[index].span(failure.node);
-      let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
-      let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
-      let derr = diagnostic(writer, loaded.filename(id), "check-project", code, source.start, source.end, message);
-      let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
-      return false,true,derr;
-     }
+     skip.push(unit.is_std || (index + 1) as u32 == loaded.prelude_unit);
+    }
+    let failure, ierr = squid_index_proofs::check(prepared.units, skip[..]);
+    if ierr != Error.none {
+     let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
+     return false,true,ierr;
+    }
+    if failure.node != 0 {
+     let source = prepared.units[failure.unit-1].span(failure.node);
+     let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+     var message: u8[>..] = [];
+     squid_index_proofs::describeFailure(prepared.units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message);
+     let derr = diagnostic(writer, loaded.filename(failure.unit), "check-project", code, source.start, source.end, message[..]);
+     let release_start=now();prepared.deinit();stats.teardown_us+=elapsed(release_start);
+     return false,true,derr;
     }
    }
    if command==Command.check_project {
@@ -626,19 +625,19 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index]);stats.lower_us=elapsed(lower_start);return false,error;}
   stats.lower_us=elapsed(lower_start);}
  if require_index_proofs {
-  squid_direct_proven::reset();
+  var skip: bool[>..<] = [];
   for unit, index in loaded.units.items {
-   let id = (index + 1) as u32;
-   if unit.is_std || id == loaded.prelude_unit { continue; }
-   let failure, error = squid_index_proofs::check(units, units[index]);
-   if error != Error.none { return false, error; }
-   if failure.node != 0 {
-    let source = units[index].span(failure.node);
-    let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
-    let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
-    let error = diagnostic(writer, loaded.filename(id), "check-project", code, source.start, source.end, message);
-    return false, error;
-   }
+   skip.push(unit.is_std || (index + 1) as u32 == loaded.prelude_unit);
+  }
+  let failure, error = squid_index_proofs::check(units, skip[..]);
+  if error != Error.none { return false, error; }
+  if failure.node != 0 {
+   let source = units[failure.unit-1].span(failure.node);
+   let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+   var message: u8[>..] = [];
+   squid_index_proofs::describeFailure(units, failure, if failure.source_unit != 0 { loaded.filename(failure.source_unit) } else { "" }, message);
+   let error = diagnostic(writer, loaded.filename(failure.unit), "check-project", code, source.start, source.end, message[..]);
+   return false, error;
   }
  }
  if command==Command.check_project {return true,Error.none;}

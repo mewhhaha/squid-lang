@@ -1036,12 +1036,16 @@ func read (p: Packet): U32 =>
 io run (i: U32): U32 =>
   let p: Packet = { items: #[8, 9], ids: #[0, 1], start: i, count: 1 }
   return read p
+io probe (items: #[U32]): U32 =>
+  let p: Packet = { items, ids: #[0], start: 0, count: 0 }
+  return read p
 "####;
     let result = strict_compile(source, false);
     let mut guest = guest(&result);
     assert_eq!(word(&mut guest, "run", 1), 9);
     assert_eq!(word(&mut guest, "run", 2), 0);
     assert_eq!(word(&mut guest, "run", u32::MAX), 0);
+    assert_eq!(call(&mut guest, "probe", array([])), U32(0));
     for omitted in [
         "p.start > p.items.length or ",
         " or p.items.length != p.ids.length",
@@ -1243,4 +1247,157 @@ io run (i: U32): U32 =>
     client.update(&path, helper);
     let mut guest = guest(&client.build().unwrap());
     assert_eq!(word(&mut guest, "run", 0), 7);
+}
+
+#[test]
+fn minimum_lengths_follow_guarded_calls_and_owned_writes() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/caller_minimum.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 41), 42);
+    assert_eq!(call(&mut guest, "probe", array([5])), U32(0));
+    assert_eq!(call(&mut guest, "probe", array([5, 6])), U32(6));
+
+    reject_index_proof(
+        &source.replace("xs.length < 2", "xs.length < 1"),
+        "index_proof_required",
+    );
+    reject_index_proof(&source.replace("#[1, 2]", "#[1]"), "array_bounds");
+}
+
+#[test]
+fn minimum_lengths_require_all_uses_including_recursive_calls() {
+    let source = r####"func first (xs: #[U32]) -> (i: U32): U32 =>
+  if i == 0:
+    return xs[0]
+  return first xs (i - 1)
+io run (i: U32): U32 => first #[i] i
+"####;
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(word(&mut guest, "run", 3), 3);
+    reject_index_proof(
+        &source.replace("first xs (i", "first #[] (i"),
+        "array_bounds",
+    );
+    reject_index_proof(
+        &source.replace("first #[i] i", "first #[i] i + first #[] i"),
+        "array_bounds",
+    );
+    reject_index_proof(
+        &source.replace("func first", "io first"),
+        "index_proof_required",
+    );
+
+    let head = "func head xs: U32 => xs[0]\n";
+    for body in [
+        "io run (i: U32): U32 => i",
+        "func apply f -> v => f v\nio run (i: U32): U32 => head #[i] + apply head #[]",
+        "io run (i: U32): U32 =>\n  let a = #[i]\n  if i == 0:\n    a := #[]\n  return head a",
+    ] {
+        reject_index_proof(&format!("{head}{body}\n"), "index_proof_required");
+    }
+}
+
+#[test]
+fn editing_either_side_rechecks_cross_module_field_requirements() {
+    let project = TempProject::new().unwrap();
+    let helper = "pub func pair s: U32 => s.values[0] + s.values[1]\n";
+    let main = r####"import { pair } from "./helper"
+func forward s => pair s
+io run (i: U32): U32 => forward { values: #[i, 9] }
+"####;
+    let path = project.write("helper.sq", helper).unwrap();
+    let entry = project.write("main.sq", main).unwrap();
+    for check_only in [true, false] {
+        let mut client = session(
+            &entry,
+            BuildOptions {
+                check_only,
+                ..Default::default()
+            },
+            30,
+        );
+        client.build().unwrap().assert_ok();
+        client.update(&entry, main.replace("#[i, 9]", "#[i]"));
+        let failed = client.build().unwrap();
+        failed.assert_fails_with_code("array_bounds");
+        let message = &failed.diagnostics[0].message;
+        assert!(
+            message.contains("values")
+                && message.contains("at least 2")
+                && message.contains("helper.sq"),
+            "{message}"
+        );
+        client
+            .build()
+            .unwrap()
+            .assert_fails_with_code("array_bounds");
+        client.update(&entry, main);
+        client.build().unwrap().assert_ok();
+        client.update(&path, helper.replace("values[1]", "values[2]"));
+        client
+            .build()
+            .unwrap()
+            .assert_fails_with_code("array_bounds");
+        client.update(&path, helper);
+        let result = client.build().unwrap();
+        result.assert_ok();
+        if !check_only {
+            assert_eq!(word(&mut guest(&result), "run", 4), 13);
+        }
+    }
+}
+
+#[test]
+fn guarded_field_requirements_follow_only_length_preserving_changes() {
+    let source = r####"type S = { values: #[U32], tag: U32 }
+func head s: U32 => s.values[0]
+func guarded (s: own S) -> (i: U32): U32 =>
+  if s.values.length == 0:
+    return 0
+  s.tag := i
+  return head s
+io probe (xs: #[U32]): U32 => guarded { values: @copy xs, tag: 0 } 8
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| source_span(source, trap) != "@copy xs");
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "probe", array([])), U32(0));
+    assert_eq!(call(&mut guest, "probe", array([6])), U32(6));
+    reject_index_proof(
+        &source.replace("s.tag := i", "s.values := #[]"),
+        "array_bounds",
+    );
+    reject_index_proof(
+        &source.replace("s.tag := i", "s.values := self.truncate 0"),
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn forwarding_a_field_through_a_call_requires_every_return_to_preserve_it() {
+    let source = r####"type S = { values: #[U32], tag: U32 }
+func head s: U32 => s.values[0]
+func change (s: own S) -> (i: U32): S =>
+  if i == 0:
+    return s
+  s.tag := i
+  return s
+func forward (s: own S) -> (i: U32): U32 =>
+  let next = change s i
+  return head next
+io run (i: U32): U32 => forward { values: #[7], tag: 0 } i
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 0), 7);
+    assert_eq!(word(&mut guest, "run", 1), 7);
+    for changed in [
+        source.replace("s.tag := i", "s.values := #[]"),
+        source.replace("    return s", "    return { values: #[], tag: i }"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
 }

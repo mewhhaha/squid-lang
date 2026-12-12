@@ -954,10 +954,33 @@ io run (value: U32): U32 =>
   return output[0]
 ```
 
-The guard in the helper still matters because a caller can pass an empty
-array. For dynamic arrays, the strict checker can reuse a caller's bounds
-guard when every return path preserves the same length for that result.
-A branch that replaces the array with a shorter one needs a fresh proof.
+The guard lets `replace_first` accept an empty array. For dynamic arrays,
+the strict checker can reuse a caller's bounds guard when every return path
+preserves the same length for that result. A branch that replaces the array
+with a shorter one needs a fresh proof.
+
+A helper that always needs a particular element can leave the length
+check to its callers. In strict mode, `second` below requires at least two
+elements. A literal supplies the proof in `pair`. The guard supplies it in
+`probe`.
+
+```squid
+func second xs: U32 => xs[1]
+
+io pair (i: U32): U32 => second #[0, i]
+
+io probe (xs: #[U32]): U32 =>
+  if xs.length < 2:
+    return 0
+  return second xs
+```
+
+Changing the guard to `xs.length < 1` leaves the call unproved. The
+diagnostic points to the argument and names the access in `second`.
+This also works for a field such as `s.values[1]`, including element
+writes on an owned record. The compiler follows direct calls across
+modules. For a callback, an unused helper or a host entry, give the
+parameter an appropriate length in its type or guard the access locally.
 
 An explicit fixed-length result type also works with `std/array.generate`
 when the count is an integer literal. The compiler checks that the count

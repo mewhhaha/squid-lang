@@ -452,6 +452,14 @@ unique ownership (`own`) rather than separate grow/resize types:
   preserve the receiver type, including a fixed length supplied by the
   caller. Explicit owned array annotations still constrain the argument.
   An indexing requirement alone establishes no minimum length.
+- **Caller-proved bounds** apply in strict index mode. A constant index
+  `k` into a parameter or one of its collection fields can require a
+  minimum of `k + 1` elements at each direct call. A forwarding function
+  may pass the requirement to its own callers if it preserves that length.
+  Recursive calls have the same obligation. The checker requires a known
+  set of direct uses and rejects a missing proof, including an unknown
+  argument length. Host inputs and indirect uses require an independent
+  proof inside the function. Runtime index mode retains its usual checks.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

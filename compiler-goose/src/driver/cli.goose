@@ -8,7 +8,6 @@ import .cli_diagnostics;
 import .cli_project;
 import .prelude_image;
 import .index_proofs;
-import direct.proven;
 import config_state;
 import inference_limits;
 import execution_policy;
@@ -157,11 +156,17 @@ fn processSingle(writer:squid_io::Writer,command:Command,filename:const u8[:],ou
  lowered.value.unit=1;stats.lower_us=elapsed(lower_start);stats.core_nodes=lowered.value.nodes.len-1;stats.body_lowerings=lowered.value.body_lowerings;
  if lowered.value.diagnostics.len!=0 {let error=lowerDiagnostics(writer,filename,lowered.value);lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,error;}
  if require_index_proofs {
-  squid_direct_proven::reset();
   let single_units:squid_check_core::Module[1]=[lowered.value];
-  let failure,perr=squid_index_proofs::check(single_units[..],lowered.value);
+  let failure,perr=squid_index_proofs::check(single_units[..],[]);
   if perr!=Error.none {lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,perr;}
-  if failure.node!=0 {let source=lowered.value.span(failure.node);let code=if failure.impossible {"array_bounds"} else {"index_proof_required"};let message=if failure.impossible {"Index is outside the collection's bounds"} else {"Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."};let derr=diagnostic(writer,filename,commandName(command),code,source.start,source.end,message);lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,derr;}
+  if failure.node!=0 {
+   let source=lowered.value.span(failure.node);
+   let code=if failure.impossible {"array_bounds"} else {"index_proof_required"};
+   var message: u8[>..] = [];
+   squid_index_proofs::describeFailure(single_units[..], failure, filename, message);
+   let derr=diagnostic(writer,filename,commandName(command),code,source.start,source.end,message[..]);
+   lowered.deinit();checked.deinit();tree.deinit();names.deinit();return false,derr;
+  }
  }
  if command==Command.check {lowered.deinit();checked.deinit();tree.deinit();names.deinit();return true,Error.none;}
  checked.deinit();tree.deinit();names.deinit();source.clear();tokens.clear();comments.clear();diagnostics.clear();

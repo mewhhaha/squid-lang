@@ -7,7 +7,6 @@ namespace project = squid_reuse_project;
 namespace project_check = squid_reuse_project_check;
 import .project_server;
 import config_state;
-import direct.proven;
 import driver.index_proofs;
 import check.check;
 import check.core;
@@ -360,15 +359,12 @@ fn appendLoadDiagnostics(buf: CheckDiagBuffer&, entry_path: const u8[:], loaded:
     return Error.none;
 }
 
-fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], unit: const core::Module&, failure: squid_index_proofs::Failure) -> Error {
-    let source = unit.span(failure.node);
+fn appendIndexFailure(buf: CheckDiagBuffer&, filename: const u8[:], units: const core::Module[:], failure: squid_index_proofs::Failure, origin: const u8[:]) -> Error {
+    let source = units[failure.unit-1].span(failure.node);
     let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
-    let message = if failure.impossible {
-        "Index is outside the collection's bounds"
-    } else {
-        "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."
-    };
-    return pushBasic(buf, filename, "check-project", code, source.start, source.end, message);
+    var message: u8[>..] = [];
+    squid_index_proofs::describeFailure(units, failure, origin, message);
+    return pushBasic(buf, filename, "check-project", code, source.start, source.end, message[..]);
 }
 
 // Fast incremental check when `cache` holds all unchanged dependencies and
@@ -472,13 +468,16 @@ fn checkFromCache(
                 units.push(c);
             }
             units[entry_id - 1] = squid_reuse_dependency_owned_headers::canonical(entry_core_owned.owner, entry_core_owned.value);
-            squid_direct_proven::reset();
-            let proof_fail, perr = squid_index_proofs::check(units[..], units[entry_id - 1]);
+            var skip: bool[>..<] = [];
+            for unit, i in cache.source.units.items {
+                skip.push(unit.is_std || (i + 1) as u32 == cache.source.prelude_unit);
+            }
+            let proof_fail, perr = squid_index_proofs::check(units[..], skip[..]);
             if perr != Error.none {
                 failure = perr;
                 handled = false;
             } else if proof_fail.node != 0 {
-                failure = appendIndexFailure(buf, entry_path, units[entry_id - 1], proof_fail);
+                failure = appendIndexFailure(buf, cache.source.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { cache.source.filename(proof_fail.source_unit) } else { "" });
                 if failure != Error.none {
                     handled = false;
                 }
@@ -583,22 +582,15 @@ fn checkUncached(opened: OpenProject&, loaded: project::Project&, buf: CheckDiag
     }
     checked.deinit();
     if err == Error.none && lowered_ok && !squid_config_state::runtime_index_checks {
-        squid_direct_proven::reset();
-        for index in 0..count {
-            let id = (index + 1) as u32;
-            let unit .= loaded.unit(id);
-            if unit.is_std || id == loaded.prelude_unit {
-                continue;
-            }
-            let proof_fail, perr = squid_index_proofs::check(units[..], units[index]);
-            if perr != Error.none {
-                err = perr;
-                break;
-            }
-            if proof_fail.node != 0 {
-                err = appendIndexFailure(buf, loaded.filename(id), units[index], proof_fail);
-                break;
-            }
+        var skip: bool[>..<] = [];
+        for unit, i in loaded.units.items {
+            skip.push(unit.is_std || (i + 1) as u32 == loaded.prelude_unit);
+        }
+        let proof_fail, perr = squid_index_proofs::check(units[..], skip[..]);
+        if perr != Error.none {
+            err = perr;
+        } else if proof_fail.node != 0 {
+            err = appendIndexFailure(buf, loaded.filename(proof_fail.unit), units[..], proof_fail, if proof_fail.source_unit != 0 { loaded.filename(proof_fail.source_unit) } else { "" });
         }
     }
     for &o in owners {

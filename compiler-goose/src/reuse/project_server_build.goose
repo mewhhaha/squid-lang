@@ -5,7 +5,6 @@ namespace err = squid_error;
 import .project_server;
 import config_state;
 import direct.writer;
-import direct.proven;
 import driver.index_proofs;
 struct AssetRange {id:u32,path:const u8[:],mediaType:const u8[:],sha256:const u8[:],start:u32,length:u32}
 struct AssetDependency {path:const u8[:],sha256:Text}
@@ -100,27 +99,24 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
             // Runtime mode leaves bounds checking to the ordinary Wasm emitter.
             if !all_cached && !squid_config_state::runtime_index_checks {
-                let incremental_splice = reused && payload.value.spliced_unit != 0;
-                if !incremental_splice {
-                    squid_direct_proven::reset();
-                }
                 let opts = opened.options_owner.options();
-                for unit, index in payload.value.units {
-                    if incremental_splice && payload.value.borrowed[index] { continue; }
-                    let path = payload.value.paths[index];
-                    if squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value) { continue; }
-                    let failure, ierr = squid_index_proofs::check(payload.value.units, unit);
-                    if ierr != Error.none {
-                        timing.exit();
-                        return false, operationFailure(writer, opened, id, err::error_name(ierr), "Compiler operation failed");
-                    }
-                    if failure.node != 0 {
-                        timing.exit();
-                        let source = unit.span(failure.node);
-                        let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
-                        let message = if failure.impossible { "Index is outside the collection's bounds" } else { "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor." };
-                        return false, reject(writer, id, opened.revisions, Diagnostic{filename: path, stage: "check-project", code: code, start: source.start, end: source.end, message: message, ..});
-                    }
+                var skip: bool[>..<] = [];
+                for path in payload.value.paths {
+                    skip.push(squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value));
+                }
+                let failure, ierr = squid_index_proofs::check(payload.value.units, skip[..]);
+                if ierr != Error.none {
+                    timing.exit();
+                    return false, operationFailure(writer, opened, id, err::error_name(ierr), "Compiler operation failed");
+                }
+                if failure.node != 0 {
+                    timing.exit();
+                    let path = payload.value.paths[failure.unit-1];
+                    let source = payload.value.units[failure.unit-1].span(failure.node);
+                    let code = if failure.impossible { "array_bounds" } else { "index_proof_required" };
+                    var message: u8[>..] = [];
+                    squid_index_proofs::describeFailure(payload.value.units, failure, if failure.source_unit != 0 { payload.value.paths[failure.source_unit-1] } else { "" }, message);
+                    return false, reject(writer, id, opened.revisions, Diagnostic{filename: path, stage: "check-project", code: code, start: source.start, end: source.end, message: message[..], ..});
                 }
             }
             let track=(retainable || reused) && !squid_direct_writer::testModeEnabled();

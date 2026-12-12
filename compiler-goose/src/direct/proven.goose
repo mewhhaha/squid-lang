@@ -32,15 +32,6 @@ fn beginUnit(unit: u32, node_count: u32) {
     unit_lengths[idx] = node_count;
 }
 
-fn clearUnit(unit: u32) {
-    if unit == 0 { return; }
-    let idx = (unit - 1) as i64;
-    if idx < unit_offsets.len {
-        unit_offsets[idx] = -1;
-        unit_lengths[idx] = 0;
-    }
-}
-
 fn markProven(unit: u32, node: u32) {
     if unit == 0 { return; }
     let idx = (unit - 1) as i64;

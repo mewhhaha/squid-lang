@@ -1,0 +1,13 @@
+func set_pair (own s) -> i =>
+  s.values[0] := i
+  s.values[1] := i + 1
+  return s
+func second xs: U32 => xs[1]
+func forward xs => second xs
+io run (i: U32): U32 =>
+  let s = set_pair { values: #[1, 2] } i
+  return forward s.values
+io probe (xs: #[U32]): U32 =>
+  if xs.length < 2:
+    return 0
+  return forward xs

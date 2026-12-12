@@ -129,8 +129,8 @@ the same restriction in readers of goals and hover state. The overlay
 updates those and the matching hand reader. Consumers type the element
 they read or infer the owner they update. The baseline rejected the inferred
 version but accepted all 28 with explicit `#[?n; T]` signatures in Ink.
-The gain here is less annotation work. Generic bodies still need to
-justify their own indexes even if one caller supplies a singleton.
+At this checkpoint the gain was less annotation work. Generic bodies
+still had to justify their own indexes locally.
 
 Gdev produced identical Wasm with the baseline and new compiler on
 unchanged source. The resource edits changed the Wasm. One real Pen
@@ -139,17 +139,93 @@ builds. With the edits, 1,461 Gdev, 552 Ink and 71 Wchair Squid checks
 passed. This covers the guest suites and a single frame. The isolated
 source copies omitted the sibling projects' separate native Rust suites.
 
+## Minimum lengths at direct calls
+
+A strict build can prove a constant read or write inside a helper from
+all its callers. For example, `s.values[1]` requires at least two elements
+in the field named `values`. The requirement belongs to a function and
+parameter position. It carries the original access location. A failure at
+a call points to the argument, with the required length, field and origin
+in the message. A known short argument gets `array_bounds`. An unknown
+length gets `index_proof_required`.
+
+The first pass tries the local proof first. When that fails, it can record
+a requirement on a parameter or one field of a parameter. Later passes
+match direct uses across the project. Each call must supply a sufficient
+lower bound or pass the requirement to a parameter of its own. This can
+follow an element write, an update to a different field or a helper that
+returns the same field length on every path. A record literal can pass the
+requirement to the array stored in that field.
+
+An equal or stronger requirement already recorded on the same parameter
+and field ends that propagation path. A recursive call with a different
+argument still needs a proof. The checker compares distinct visited calls
+with the inventory of uses. Missing callers, indirect references and
+implicit dispatch prevent this inference. Host entries cannot assume a
+minimum from other Squid calls. Failed checks discard all conditional
+marks before emission. An edited strict project rechecks the requirements
+even for cached dependencies. An unchanged build can reuse a validated
+result. Runtime index mode skips the analysis.
+
+### Measured coverage
+
+The reference was `eb4c8873` on the same 167, 38 and 219 file snapshots.
+The survey matched first failures by source path, line and expression.
+A diagnostic build tracked each original access separately, continued
+past unrelated failures and stopped before emission. A requirement counted
+as proved only when every path through its callers succeeded. This avoids
+counting an error moved from a helper to a caller as a gain.
+
+| Unchanged source | Prior first failures | Requirements inferred | Proved by callers |
+| --- | ---: | ---: | ---: |
+| Gdev | 876 | 440 | 3 |
+| Wchair | 127 | 34 | 1 |
+| Ink | 867 | 169 | 3 |
+| Total | 1,870 | 643 | 7 |
+
+Those seven include the first pose read in Wchair's `leg_chain`
+and a write to `state[1]` in Ink's retained renderer. These counts track
+previously reported sites. A later access in the same body can still fail.
+Of the other 636 inferred requirements, 356 reached an argument without
+a sufficient bound, 227 lacked a complete set of direct callers and 53
+had both problems. The Ink entry imports the whole library. Many helpers
+have no caller in that project.
+
+With the earlier 28 singleton resource edits, 89 of Gdev's 876 previously
+reported sites were proved. Following only unchanged record arguments
+covered 68 of them. Following the same field through helper returns added
+21, including clock reads in buildings and preferences in the menu.
+The experiment used separate source copies. The three projects normally
+use runtime indexing.
+
+An isolated entry used the hover-state reader, writer and reset helper
+from the Gdev source edits. It constructed a record with one hover slot,
+reset the state, wrote a hover with gnorp 42 and read the gnorp back.
+The baseline rejected the reader's `access.hover_state[0]`. The strict
+build with caller proofs returned 42 in Wasm.
+
+With runtime checks and one frontend worker, the baseline and new compiler
+emitted identical Wasm for each snapshot. At eight workers, repeated
+builds of the same Gdev snapshot produced two different binaries with
+both compilers. The larger one included an extra `map` function. A live
+eight-worker Gdev build on each compiler produced identical first-frame
+PNGs and traces in Pen. This checks one hardware frame only.
+
 ## Remaining work
 
-For an API with known array inputs, an explicit `#[?n; T]` signature is
-a small, local change that works even on the baseline. For fields that
-are always singletons, declaring `#[1; T]` at construction gives consumers
-a stronger guarantee, at the cost of updating dynamic signatures together.
+The smallest change with measured reach is to keep singleton lengths
+at construction and through the APIs that move those resources. It
+requires coordinating affected signatures. A dynamic declaration such as
+`scalars: #[GameScalars]` discards the guarantee that a game starts with
+one element. A singleton declaration also rules out valid empty states,
+so it belongs only on resources that always exist.
 
-A larger project would infer minimum lengths and relationships between
-fields required by a generic body, then check those requirements at every
-call. That could cover more of the remaining zero indexes. It would also
-require propagation through higher-order calls, diagnostics that point to
-both the use and the caller, and cache invalidation for changed requirements.
-The benefit is unmeasured. An unchecked zero index alone cannot establish
-that an input is nonempty.
+For a larger change, infer guarantees on successful return from validation
+helpers. For example, Ink's `lanes.exact values 3` calls a helper that traps
+unless the length matches. A source scan found 34 Gdev and two Ink first
+failures after an apparent check of this form with a sufficient literal
+length. This is an upper bound and overlaps the gains above. A sound
+implementation would need to prove the condition on every normal return,
+track the checked owner across mutations and invalidate dependent proofs
+after edits. That could also help decoders used as callbacks, where
+enumerating all callers is impractical.
