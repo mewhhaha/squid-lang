@@ -1,0 +1,32 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -1885,4 +1885,8 @@
+ // Only project workers with a complete graph can recover a definition
+ // directly from its owner. Standalone interfaces must remain self-contained.
++fn broader()->bool {
++    let name="SQUID_TRIAL\0";
++    return squid_native::environment_size(name[0])>=0;
++}
+ fn sparseCatalogs(self_:const Engine&)->bool {
+     if !self_.producer_storage.present || self_.source_validation || self_.editor_marker.present {return false;}
+@@ -2138,9 +2142,10 @@
+         // types follow their own representation rules.
+         let sparse=self_.sparseCatalogs();
++        let defer_all=sparse && broader();
+         for index in 1..producer.nominals.len {
+             let item .= producer.nominals[index];
+             if item.private {continue;}
+             if sparse && item.identity.unit!=producer.unit && item.identity.unit!=self_.prelude_unit &&
+-               item.closed_storage && item.alias==0 && !item.is_opaque {continue;}
++               (item.closed_storage || (defer_all && item.constructors.len!=0)) && item.alias==0 && !item.is_opaque {continue;}
+             let copied,err=self_.copyNominal(producer,index as u32);
+             if err!=Error.none {return err;}
+--- a/compiler-goose/src/reuse/persistent_unit.goose
++++ b/compiler-goose/src/reuse/persistent_unit.goose
+@@ -378,5 +378,5 @@
+     // that sparse consumers also skip and fetch from their defining unit.
+     for item in checked.nominals[self_.nominals..] {
+-        if item.identity.unit==0 || item.identity.unit==prelude || item.identity.unit==checked.unit || item.is_opaque || !item.closed_storage || item.alias!=0 {
++        if item.identity.unit==0 || item.identity.unit==prelude || item.identity.unit==checked.unit || item.is_opaque || (!item.closed_storage && (item.constructors.len==0 || !squid_check_check::broader())) || item.alias!=0 {
+             return false;
+         }

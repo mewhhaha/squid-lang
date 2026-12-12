@@ -1,0 +1,314 @@
+{
+  "inputs": "50b7defdea8e7a5824a59d02c3b0fd9e9ed18abb6592b248a23efafe3d7cae8e",
+  "probe": {
+    "sha256": "ac19e6937807cb259fb0480181939779f1cabfdaba07a6a7f8871da710483933",
+    "samples": [
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2910339,
+        "imports": {
+          "imports": 18339,
+          "copy": 52302846,
+          "complete": 19373094,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 19820829,
+          "uses": 67494,
+          "instances": 99179624,
+          "created": 183523,
+          "cal": 12526144
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2935232,
+        "imports": {
+          "imports": 18339,
+          "copy": 52813900,
+          "complete": 18009524,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 20109527,
+          "uses": 67494,
+          "instances": 99562437,
+          "created": 183523,
+          "cal": 12435851
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 3106845,
+        "imports": {
+          "imports": 18339,
+          "copy": 55916422,
+          "complete": 21177711,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 21159161,
+          "uses": 67494,
+          "instances": 103501316,
+          "created": 183523,
+          "cal": 12551520
+        }
+      },
+      {
+        "wasm": "1112cfcb755f908bcc7827d663cc96642286e755cabc981c9e8e35ff1b734e45",
+        "cpu": 3052085,
+        "imports": {
+          "imports": 18339,
+          "copy": 55519797,
+          "complete": 18033374,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 21022678,
+          "uses": 67494,
+          "instances": 102724146,
+          "created": 183523,
+          "cal": 12557001
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2990500,
+        "imports": {
+          "imports": 18339,
+          "copy": 53926598,
+          "complete": 18732737,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 20220588,
+          "uses": 67494,
+          "instances": 100770468,
+          "created": 183523,
+          "cal": 12525806
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 3041505,
+        "imports": {
+          "imports": 18339,
+          "copy": 54846781,
+          "complete": 19666715,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 20795741,
+          "uses": 67494,
+          "instances": 102519002,
+          "created": 183523,
+          "cal": 12510532
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 3085423,
+        "imports": {
+          "imports": 18339,
+          "copy": 56164884,
+          "complete": 18706173,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 21345759,
+          "uses": 67494,
+          "instances": 103518110,
+          "created": 183523,
+          "cal": 12591066
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2991135,
+        "imports": {
+          "imports": 18339,
+          "copy": 54243650,
+          "complete": 19862535,
+          "nodes": 120386,
+          "mono": 9793,
+          "monoNodes": 28397,
+          "monoCpu": 20488799,
+          "uses": 67494,
+          "instances": 101489727,
+          "created": 183523,
+          "cal": 12522519
+        }
+      }
+    ]
+  },
+  "probe2": {
+    "sha256": "70ab45aaf2d744dc9b5488f540d78f2e3bb30c0cd4d92526abe651a0f978c5e9",
+    "samples": [
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2992860,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 104244205,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 10109765,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 70579556,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 305621,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2927432,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 100882794,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 9703169,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 68296121,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 291541,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 3005652,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 102064064,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 9655200,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 68312140,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 338740,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      },
+      {
+        "wasm": "1112cfcb755f908bcc7827d663cc96642286e755cabc981c9e8e35ff1b734e45",
+        "cpu": 3005691,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 103092998,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 9800106,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 70090684,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 296640,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      },
+      {
+        "wasm": "1112cfcb755f908bcc7827d663cc96642286e755cabc981c9e8e35ff1b734e45",
+        "cpu": 2952321,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 101722534,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 9610621,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 68258997,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 287910,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      },
+      {
+        "wasm": "fc49dc2c035e2c2e1e312380dfbfe7a6fa1a0f5163d7ce2383d6ffad4cdec641",
+        "cpu": 2919696,
+        "imports": {
+          "NominalCount": 38710,
+          "NominalNodes": 228850,
+          "NominalNs": 100536606,
+          "ContractCount": 3485,
+          "ContractNodes": 22269,
+          "ContractNs": 9550518,
+          "ImplementationCount": 43791,
+          "ImplementationNodes": 209261,
+          "ImplementationNs": 68019255,
+          "EffectFamilyCount": 34,
+          "EffectFamilyNodes": 68,
+          "EffectFamilyNs": 293480,
+          "Var": 55549,
+          "Alias": 17034,
+          "Closed": 0,
+          "Remote": 16702,
+          "Prelude": 31527,
+          "Nullary": 58550,
+          "Record": 33467,
+          "Function": 39548,
+          "Usage": 40
+        }
+      }
+    ]
+  },
+  "trial": {
+    "sha256": "10e77050a496e08042fef1be95f7c6c84bb3f39401b8b012eb52716c8383bf9a"
+  }
+}

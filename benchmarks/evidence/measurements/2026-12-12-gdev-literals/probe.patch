@@ -1,0 +1,59 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -562,4 +562,6 @@
+ }
+ struct Engine {
++    probe_copy:u64=0,probe_complete:u64=0,probe_instances:u64=0,probe_uses:i64=0,probe_nodes:i64=0,
++    probe_mono:i64=0,probe_mono_nodes:i64=0,probe_mono_cpu:u64=0,probe_created:i64=0,probe_cal:u64=0,
+     completed_projection_steps:i64=0,completed_projection_limit:i64=0,completed_projection_exhausted:bool=false,
+     import_callees: u32[>..<]&,
+@@ -1417,9 +1419,23 @@
+     for constraint in constraints {if constraint.kind!=types::ObligationKind.callee_use {continue;}let callee_interface=interface.callees.interface(constraint.identity.decl);if !callee_interface.present || depth>=256 {let err=self_.diagnostic(Code.nesting_limit,origin);return opt::none<u32>(),err;}let callee,err=self_.importScheme(callee_interface.value,ExternalTarget{target.unit,constraint.identity.decl, ..},0,origin,depth+1);if err!=Error.none || !callee.present {return callee,err;}self_.import_callees.push(callee.value);}
+     let start=self_.types.nodes.len;
++    let mark=squid_native::thread_cpu_ns();
++    let stamp=squid_native::thread_cpu_ns();
++    self_.probe_cal+=stamp-mark;
+     var copier=squid_check_check_scheme_import::init(interface.types,self_.types,self_.import_tables);
+     let result,err=importSchemeCopied(self_,copier,interface,target,name,origin,callee_mark,variable_mark);
+     copier.reset();
+     if err!=Error.none {return result,err;}
+-    return result,self_.completeNominals(start);
++    let elapsed=squid_native::thread_cpu_ns()-stamp;
++    self_.probe_copy+=elapsed;
++    self_.probe_nodes+=self_.types.nodes.len-start;
++    if interface.scheme.variables.len==0 && interface.scheme.row_variables.len==0 && interface.scheme.obligations.len==0 {
++        self_.probe_mono+=1;
++        self_.probe_mono_cpu+=elapsed;
++        self_.probe_mono_nodes+=self_.types.nodes.len-start;
++    }
++    let before=squid_native::thread_cpu_ns();
++    let error=self_.completeNominals(start);
++    self_.probe_complete+=squid_native::thread_cpu_ns()-before;
++    return result,error;
+ }
+ fn importSchemeCopied(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,interface:const SchemeInterface&,target:ExternalTarget,name:u32,origin:u32,callee_mark:i64,variable_mark:i64)->opt::Option<u32>,Error {
+@@ -6485,4 +6501,14 @@
+ fn summarizeFlags(self_:Engine&,principal:types::Scheme,obligations:const types::Obligation[:],cursor:u32,summary:SchemeSummary,work:SummaryWork&,flags:u32[:])->SchemeSummary,Error {var result=summary;for variable,index in work.public_vars.items {flags[index]=0;if inList(work.parameter_free.items,variable) {flags[index]=1;}}let inputs,err=self_.types.saveList(flags);if err!=Error.none {return result,err;}result.public_inputs=inputs;let output_free,err=self_.types.freeVariables(cursor);if err!=Error.none {return result,err;}for variable,index in work.public_vars.items {flags[index]=0;if inList(output_free,variable) {flags[index]=1;}}let outputs,err=self_.types.saveList(flags);if err!=Error.none {return result,err;}result.public_outputs=outputs;for constraint in obligations[principal.obligations.start..principal.obligations.start+principal.obligations.len] {let err=self_.requirementParts(constraint,work.requirements);if err!=Error.none {return result,err;}}for part in work.requirements.items {let variables,err=self_.types.freeVariables(part);if err!=Error.none {return result,err;}for variable in variables {let err=work.requirement_variables.append(variable);if err!=Error.none {return result,err;}}let rows,err=self_.types.freeRowVariables(part);if err!=Error.none {return result,err;}for row in rows {let err=work.requirement_rows.append(row);if err!=Error.none {return result,err;}}}for variable,index in work.public_vars.items {flags[index]=0;if inList(work.requirement_variables.items,variable) {flags[index]=1;}}let variables,err=self_.types.saveList(flags);if err!=Error.none {return result,err;}result.requirement_variables=variables;let row_flags=equation_type_ids.alloc_slice(work.public_rows.items.len);for row,index in work.public_rows.items {row_flags[index]=0;if inList(work.requirement_rows.items,row) {row_flags[index]=1;}}let rows,error=self_.types.saveList(row_flags);equation_type_ids.free_slice(row_flags);if error!=Error.none {return result,error;}result.requirement_rows=rows;let public_vars,err=self_.types.saveList(work.public_vars.items);if err!=Error.none {return result,err;}result.public_variables=public_vars;let public_rows,err=self_.types.saveList(work.public_rows.items);if err!=Error.none {return result,err;}result.public_rows=public_rows;return result,Error.none;}
+ fn instantiate(self_: Engine&, binding: u32, source: u32) -> u32, Error {
++    if self_.bindings[binding].kind!=iface::Kind.external {return instantiateInner(self_,binding,source);}
++    let before=self_.types.nodes.len;
++    let stamp=squid_native::thread_cpu_ns();
++    let value,error=instantiateInner(self_,binding,source);
++    self_.probe_instances+=squid_native::thread_cpu_ns()-stamp;
++    self_.probe_created+=self_.types.nodes.len-before;
++    self_.probe_uses+=1;
++    return value,error;
++}
++fn instantiateInner(self_: Engine&, binding: u32, source: u32) -> u32, Error {
+     self_.bindings[binding].read = true;
+     self_.operation_refs[source] = self_.bindings[binding].operation_ref;
+--- a/compiler-goose/src/check/check_factory.goose
++++ b/compiler-goose/src/check/check_factory.goose
+@@ -233,4 +233,7 @@
+ }
+ if retained && !engine.acceptRetainedGlobals(retained,options.skip_root) {return default<Checked>(),Error.invalid_artifact;}
++if engine.unit!=0 {
++ squid_native::debug_write(str("I ",engine.unit," ",engine.frontend_work.imported_schemes," ",engine.probe_copy," ",engine.probe_complete," ",engine.probe_nodes," ",engine.probe_mono," ",engine.probe_mono_nodes," ",engine.probe_mono_cpu," ",engine.probe_uses," ",engine.probe_instances," ",engine.probe_created," ",engine.probe_cal,"\n"));
++}
+ let value,error=publishChecked(engine,checked_owner);if error!=Error.none {return default<Checked>(),error;}var checked=value;if !source_validation && engine.initializer_rejected {let result,error=rejectedSource(checked.diagnostics);checked.deinit();if error!=Error.none {return default<Checked>(),error;}var rejected=result;rejected.initializer_rejected=true;rejected.unit=engine.unit;return rejected,Error.none;}
+ engine.frontend_work.modules=1;engine.frontend_work.type_nodes=checked.types.nodes.len as u64;engine.frontend_work.dependency_hits=engine.scheme_dependencies.hits;engine.frontend_work.dependency_recomputations=engine.scheme_dependencies.recomputations;engine.frontend_work.normalization=checked.types.normalization;for binding in checked.bindings {if binding.kind==iface::Kind.external && binding.read {engine.frontend_work.imported_read+=1;}}squid_phase_profile::recordChecking(engine.frontend_work);return checked,Error.none;

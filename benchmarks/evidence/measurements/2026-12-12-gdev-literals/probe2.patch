@@ -1,0 +1,90 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -562,4 +562,11 @@
+ }
+ struct Engine {
++    probeNominalNs:u64=0,probeNominalCount:i64=0,probeNominalNodes:i64=0,
++    probeContractNs:u64=0,probeContractCount:i64=0,probeContractNodes:i64=0,
++    probeImplementationNs:u64=0,probeImplementationCount:i64=0,probeImplementationNodes:i64=0,
++    probeEffectFamilyNs:u64=0,probeEffectFamilyCount:i64=0,probeEffectFamilyNodes:i64=0,
++    probeVar:i64=0,probeAlias:i64=0,probeClosed:i64=0,probeRemote:i64=0,
++    probePrelude:i64=0,probeNullary:i64=0,probeRecord:i64=0,probeFunction:i64=0,probeUsage:i64=0,probeBorrow:i64=0,
++
+     completed_projection_steps:i64=0,completed_projection_limit:i64=0,completed_projection_exhausted:bool=false,
+     import_callees: u32[>..<]&,
+@@ -1972,4 +1979,25 @@
+ }
+ fn copyNominalBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Nominal,defer_result:bool)->u32,Error {
++    let before=self_.types.nodes.len;
++    let stamp=squid_native::thread_cpu_ns();
++    let value,error=copyNominalMeasured(self_,copier,producer,source,defer_result);
++    self_.probeNominalNs+=squid_native::thread_cpu_ns()-stamp;
++    let amount=self_.types.nodes.len-before;
++    if source.variables.len!=0 {self_.probeVar+=amount;}
++    if source.alias!=0 {self_.probeAlias+=amount;}
++    if source.closed_storage {self_.probeClosed+=amount;}
++    if source.identity.unit!=producer.unit {self_.probeRemote+=amount;}
++    if source.identity.unit==self_.prelude_unit {self_.probePrelude+=amount;}
++    for node in self_.types.nodes.items[before..] {
++        if node.tag==types::Tag.nominal && self_.types.nominalArguments(node).len==0 {self_.probeNullary+=1;}
++        if node.tag==types::Tag.record {self_.probeRecord+=1;}
++        if node.tag==types::Tag.function {self_.probeFunction+=1;}
++        if node.tag==types::Tag.usage {self_.probeUsage+=1;}
++    }
++    self_.probeNominalCount+=1;
++    self_.probeNominalNodes+=self_.types.nodes.len-before;
++    return value,error;
++}
++fn copyNominalMeasured(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Nominal,defer_result:bool)->u32,Error {
+     var vars_buf:u32[16]=[0;16];var vars_len:i64=0;var vars_heap:u32[>..<]=[];
+     let src_vars=producer.types.list(source.variables);
+@@ -2055,4 +2083,13 @@
+ fn copyEffectFamily(self_:Engine&,producer:const DeclarationCatalog&,source_index:u32)->u32,Error {let source=producer.effect_families[source_index];let scalar_lookup_25 .= self_.catalogs.effect_family_identities.get(source.identity);if scalar_lookup_25 {let known:u32=scalar_lookup_25;return known,Error.none;}var copier=squid_check_check_scheme_import::init(producer.types,self_.types,self_.import_tables);let family,err=copyEffectFamilyBody(self_,copier,producer,source);copier.reset();return family,err;}
+ fn copyEffectFamilyBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:EffectFamily)->u32,Error {
++    let before=self_.types.nodes.len;
++    let stamp=squid_native::thread_cpu_ns();
++    let value,error=copyEffectFamilyMeasured(self_,copier,producer,source);
++    self_.probeEffectFamilyNs+=squid_native::thread_cpu_ns()-stamp;
++    self_.probeEffectFamilyCount+=1;
++    self_.probeEffectFamilyNodes+=self_.types.nodes.len-before;
++    return value,error;
++}
++fn copyEffectFamilyMeasured(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:EffectFamily)->u32,Error {
+     var variables:u32[>..<]=[];for old in producer.types.list(source.variables) {let fresh,err=self_.types.fresh();if err!=Error.none {return 0,err;}copier.mapping.insert(producer.types.head(old,0),fresh);variables.push(fresh);}var parameters:u32[>..<]=[];for old in producer.types.list(source.parameters) {let copied,err=copier.copy(old,0);if err!=Error.none {return 0,err;}parameters.push(copied);}if self_.effect_families.len==0xffffffff {return 0,Error.type_limit;}let family=self_.effect_families.len as u32;let patterns,err=self_.copyParameterPatterns(producer.parameter_patterns,source.patterns,copier);if err!=Error.none {return 0,err;}let quantified,err=self_.types.saveList(variables);if err!=Error.none {return 0,err;}let parameter_list,err=self_.types.saveList(parameters);if err!=Error.none {return 0,err;}let names,err=self_.types.saveList(producer.types.list(source.parameter_names));if err!=Error.none {return 0,err;}
+     self_.effect_families.push(EffectFamily{ private:source.private, identity:source.identity, name:source.name, callable:source.callable, parameters:parameter_list, variables:quantified, patterns:patterns, parameter_names:names, .. });self_.catalogs.effect_family_identities.insert(source.identity,family);
+@@ -2254,4 +2291,13 @@
+ }
+ fn copyContractBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Contract)->u32,Error {
++    let before=self_.types.nodes.len;
++    let stamp=squid_native::thread_cpu_ns();
++    let value,error=copyContractMeasured(self_,copier,producer,source);
++    self_.probeContractNs+=squid_native::thread_cpu_ns()-stamp;
++    self_.probeContractCount+=1;
++    self_.probeContractNodes+=self_.types.nodes.len-before;
++    return value,error;
++}
++fn copyContractMeasured(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Contract)->u32,Error {
+     var vars_buf:u32[16]=[0;16];var vars_len:i64=0;var vars_heap:u32[>..<]=[];
+     let src_vars=producer.types.list(source.variables);
+@@ -2334,4 +2380,13 @@
+ }
+ fn copyImplementationBody(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Implementation)->u32,Error {
++    let before=self_.types.nodes.len;
++    let stamp=squid_native::thread_cpu_ns();
++    let value,error=copyImplementationMeasured(self_,copier,producer,source);
++    self_.probeImplementationNs+=squid_native::thread_cpu_ns()-stamp;
++    self_.probeImplementationCount+=1;
++    self_.probeImplementationNodes+=self_.types.nodes.len-before;
++    return value,error;
++}
++fn copyImplementationMeasured(self_:Engine&,copier:squid_check_check_scheme_import::Copier&,producer:const DeclarationCatalog&,source:Implementation)->u32,Error {
+     var vars_buf:u32[16]=[0;16];var vars_len:i64=0;var vars_heap:u32[>..<]=[];
+     let src_vars=producer.types.list(source.variables);
+--- a/compiler-goose/src/check/check_factory.goose
++++ b/compiler-goose/src/check/check_factory.goose
+@@ -233,4 +233,5 @@
+ }
+ if retained && !engine.acceptRetainedGlobals(retained,options.skip_root) {return default<Checked>(),Error.invalid_artifact;}
++if engine.unit!=0 {squid_native::debug_write(str("N ",engine.unit," ",engine.probeNominalCount," ",engine.probeNominalNodes," ",engine.probeNominalNs," ",engine.probeContractCount," ",engine.probeContractNodes," ",engine.probeContractNs," ",engine.probeImplementationCount," ",engine.probeImplementationNodes," ",engine.probeImplementationNs," ",engine.probeEffectFamilyCount," ",engine.probeEffectFamilyNodes," ",engine.probeEffectFamilyNs," ",engine.probeVar," ",engine.probeAlias," ",engine.probeClosed," ",engine.probeRemote," ",engine.probePrelude," ",engine.probeNullary," ",engine.probeRecord," ",engine.probeFunction," ",engine.probeUsage,"\n"));}
+ let value,error=publishChecked(engine,checked_owner);if error!=Error.none {return default<Checked>(),error;}var checked=value;if !source_validation && engine.initializer_rejected {let result,error=rejectedSource(checked.diagnostics);checked.deinit();if error!=Error.none {return default<Checked>(),error;}var rejected=result;rejected.initializer_rejected=true;rejected.unit=engine.unit;return rejected,Error.none;}
+ engine.frontend_work.modules=1;engine.frontend_work.type_nodes=checked.types.nodes.len as u64;engine.frontend_work.dependency_hits=engine.scheme_dependencies.hits;engine.frontend_work.dependency_recomputations=engine.scheme_dependencies.recomputations;engine.frontend_work.normalization=checked.types.normalization;for binding in checked.bindings {if binding.kind==iface::Kind.external && binding.read {engine.frontend_work.imported_read+=1;}}squid_phase_profile::recordChecking(engine.frontend_work);return checked,Error.none;

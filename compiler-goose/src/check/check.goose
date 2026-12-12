@@ -628,6 +628,9 @@ struct Engine {
     obligations: types::Obligation[>..<]&,
     pending: PendingObligation[>..<]&,
     pending_literals: PendingLiteral[>..<]&,
+    // Prefix belonging to completed components. Its literals are still
+    // visible to unification, generalization and module-wide defaulting.
+    deferred_prefix:i64=0,
     pending_ranges: PendingRange[>..<]&,
     pending_queue: squid_check_solver_worklist::Queue = squid_check_solver_worklist::Queue {..},
     scheme_dependencies: squid_check_scheme_dependencies::Cache&,
@@ -6462,7 +6465,62 @@ fn environmentRows(self_:Engine&)->u32[:],Error {var free=IdBuffer{..};let error
 fn environmentRowValues(self_:Engine&,free:IdBuffer&)->Error {for entry in self_.env {let binding=self_.bindings[entry.binding];var root=binding.ty;if binding.scheme.root!=0 {root=binding.scheme.root;}let variables,err=self_.types.freeRowVariables(root);if err!=Error.none {return err;}for variable in variables {if !inList(self_.types.list(binding.scheme.row_variables),variable) && !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}for binding in self_.active {let variables,err=self_.types.freeRowVariables(self_.bindings[binding].ty);if err!=Error.none {return err;}for variable in variables {if !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}return Error.none;}
 fn environmentFree(self_:Engine&)->u32[:],Error {var free=IdBuffer{..};let error=environmentTypeValues(self_,free);if error!=Error.none {free.deinit(equation_type_ids);return default<u32[:]>(),error;}let result=equation_type_ids.alloc_slice(free.items.len);for value,index in free.items {result[index]=value;}free.deinit(equation_type_ids);return result,Error.none;}
 fn environmentTypeValues(self_:Engine&,free:IdBuffer&)->Error {for entry in self_.env {let binding=self_.bindings[entry.binding];var root=binding.ty;if binding.scheme.root!=0 {root=binding.scheme.root;}let variables,err=self_.types.freeVariables(root);if err!=Error.none {return err;}for variable in variables {if !inList(self_.types.list(binding.scheme.variables),variable) && !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}for binding in self_.active {let variables,err=self_.types.freeVariables(self_.bindings[binding].ty);if err!=Error.none {return err;}for variable in variables {if !inList(free.items,variable) {let err=free.append(variable);if err!=Error.none {return err;}}}}return Error.none;}
-recursive fn schemeIntoWork<O>(self_:Engine&,resolved:u32,free:const u32[:],excluded:const u32[:],group:const u32[:],capture:bool,certificate_owner:u32,scope:u32,output:O&,suspensions:Suspensions?,work:SchemeWork&)->types::Scheme,Error {let err=self_.schemeCandidates(group,capture,scope,work.candidates);if err!=Error.none {return types::Scheme{..},err;}for variable in excluded {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}let ambient,err=self_.types.effects.freeVariables(self_.ambient);if err!=Error.none {return types::Scheme{..},types::effectError(err);}for row in ambient {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}if !capture {for annotation in self_.computation_annotations {let variables,err=self_.types.freeVariables(annotation);if err!=Error.none {return types::Scheme{..},err;}for variable in variables {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}let rows,err=self_.types.freeRowVariables(annotation);if err!=Error.none {return types::Scheme{..},err;}for row in rows {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}}for variable in self_.computed_variables {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}for row in self_.computed_rows {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}let rows,err=self_.environmentRows();if err!=Error.none {return types::Scheme{..},err;}let error=appendSchemeRows(work.outer_rows,rows);equation_type_ids.free_slice(rows);if error!=Error.none {return types::Scheme{..},error;}}let err=schemeOuterClosure(work);if err!=Error.none {return types::Scheme{..},err;}if self_.pending_literals.len!=0 {var added_lit_outer=false;for lit in self_.pending_literals {if lit.validated {continue;}let lr=self_.types.head(lit.ty,0);if self_.types.node(lr).tag==types::Tag.variable {let err=work.outer.append(lr);if err!=Error.none {return types::Scheme{..},err;}added_lit_outer=true;}}for pending in self_.pending {if pending.solved || pending.suspended || pending.declared || pending.covered {continue;}if inList(group,pending.owner) {continue;}var owner_has_lit=false;for lit in self_.pending_literals {if !lit.validated && lit.owner==pending.owner {owner_has_lit=true;break;}}if !owner_has_lit {continue;}for part in [pending.value.ty,pending.value.other,pending.value.result,pending.value.signature] {if part==0 {continue;}let pvars,perr=self_.types.freeVariables(part);if perr!=Error.none {return types::Scheme{..},perr;}for pv in pvars {let err=work.outer.append(pv);if err!=Error.none {return types::Scheme{..},err;}added_lit_outer=true;}}}if added_lit_outer {let terr=schemeOuterTypeClosure(work);if terr!=Error.none {return types::Scheme{..},terr;}}}for variable in free {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return types::Scheme{..},err;}if !outer {let err=work.variables.append(variable);if err!=Error.none {return types::Scheme{..},err;}}}let rows,err=self_.types.freeRowVariables(resolved);if err!=Error.none {return types::Scheme{..},err;}for row in rows {let outer,err=work.outer_rows_index.contains(work.outer_rows.items,row);if err!=Error.none {return types::Scheme{..},err;}if !outer {let err=work.row_variables.append(row);if err!=Error.none {return types::Scheme{..},err;}}}let err=schemeRetainedClosure(self_,capture,work);if err!=Error.none {return types::Scheme{..},err;}for candidate in work.candidates.entries.items {if !candidate.retained {continue;}for row in work.candidates.effects(candidate) {let protected,err=work.protected_rows_index.contains(work.protected_rows.items,row);if err!=Error.none {return types::Scheme{..},err;}if !protected {let err=work.protected_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}}}return schemeClose(self_,resolved,capture,certificate_owner,output,suspensions,work);}
+// A pending literal cannot be polymorphic. With no candidate constraints
+// only the free variables of this type matter. A constant often has one
+// free variable and its literal is the most recent entry.
+fn excludeLiteralRoots(self_:const Engine&,free:const u32[:],work:SchemeWork&)->Error {
+    if work.candidates.entries.items.len==0 && free.len<=1 {
+        if free.len==0 {return Error.none;}
+        var i=self_.pending_literals.len;
+        while i>0 {
+            i-=1;
+            let lit=self_.pending_literals[i];
+            if !lit.validated && self_.types.head(lit.ty,0)==free[0] {
+                return work.outer.append(free[0]);
+            }
+        }
+        return Error.none;
+    }
+    for lit in self_.pending_literals {
+        if lit.validated {continue;}
+        let root=self_.types.head(lit.ty,0);
+        if self_.types.node(root).tag!=types::Tag.variable {continue;}
+        let err=work.outer.append(root);
+        if err!=Error.none {return err;}
+    }
+    return Error.none;
+}
+recursive fn schemeIntoWork<O>(self_:Engine&,resolved:u32,free:const u32[:],excluded:const u32[:],group:const u32[:],capture:bool,certificate_owner:u32,scope:u32,output:O&,suspensions:Suspensions?,work:SchemeWork&)->types::Scheme,Error {let err=self_.schemeCandidates(group,capture,scope,work.candidates);if err!=Error.none {return types::Scheme{..},err;}for variable in excluded {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}let ambient,err=self_.types.effects.freeVariables(self_.ambient);if err!=Error.none {return types::Scheme{..},types::effectError(err);}for row in ambient {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}if !capture {for annotation in self_.computation_annotations {let variables,err=self_.types.freeVariables(annotation);if err!=Error.none {return types::Scheme{..},err;}for variable in variables {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}let rows,err=self_.types.freeRowVariables(annotation);if err!=Error.none {return types::Scheme{..},err;}for row in rows {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}}for variable in self_.computed_variables {let err=work.outer.append(variable);if err!=Error.none {return types::Scheme{..},err;}}for row in self_.computed_rows {let err=work.outer_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}let rows,err=self_.environmentRows();if err!=Error.none {return types::Scheme{..},err;}let error=appendSchemeRows(work.outer_rows,rows);equation_type_ids.free_slice(rows);if error!=Error.none {return types::Scheme{..},error;}}let err=schemeOuterClosure(work);if err!=Error.none {return types::Scheme{..},err;}
+if self_.pending_literals.len!=0 {
+    let before=work.outer.items.len;
+    let err=self_.excludeLiteralRoots(free,work);
+    if err!=Error.none {return types::Scheme{..},err;}
+    // An obligation owned by a different group can link a deferred
+    // literal to variables in this group's type.
+    for pending in self_.pending {
+        if pending.solved || pending.suspended || pending.declared || pending.covered {continue;}
+        if inList(group,pending.owner) {continue;}
+        var owner_has_lit=false;
+        for lit in self_.pending_literals {
+            if !lit.validated && lit.owner==pending.owner {owner_has_lit=true;break;}
+        }
+        if !owner_has_lit {continue;}
+        for part in [pending.value.ty,pending.value.other,pending.value.result,pending.value.signature] {
+            if part==0 {continue;}
+            let pvars,perr=self_.types.freeVariables(part);
+            if perr!=Error.none {return types::Scheme{..},perr;}
+            for pv in pvars {
+                let err=work.outer.append(pv);
+                if err!=Error.none {return types::Scheme{..},err;}
+            }
+        }
+    }
+    if work.outer.items.len!=before {
+        let err=schemeOuterTypeClosure(work);
+        if err!=Error.none {return types::Scheme{..},err;}
+    }
+}
+for variable in free {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return types::Scheme{..},err;}if !outer {let err=work.variables.append(variable);if err!=Error.none {return types::Scheme{..},err;}}}let rows,err=self_.types.freeRowVariables(resolved);if err!=Error.none {return types::Scheme{..},err;}for row in rows {let outer,err=work.outer_rows_index.contains(work.outer_rows.items,row);if err!=Error.none {return types::Scheme{..},err;}if !outer {let err=work.row_variables.append(row);if err!=Error.none {return types::Scheme{..},err;}}}let err=schemeRetainedClosure(self_,capture,work);if err!=Error.none {return types::Scheme{..},err;}for candidate in work.candidates.entries.items {if !candidate.retained {continue;}for row in work.candidates.effects(candidate) {let protected,err=work.protected_rows_index.contains(work.protected_rows.items,row);if err!=Error.none {return types::Scheme{..},err;}if !protected {let err=work.protected_rows.append(row);if err!=Error.none {return types::Scheme{..},err;}}}}return schemeClose(self_,resolved,capture,certificate_owner,output,suspensions,work);}
 fn schemeOuterTypeClosure(work:SchemeWork&)->Error {var progress=true;while progress {progress=false;for candidate in work.candidates.entries.items {var connected=false;for variable in work.candidates.types(candidate) {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return err;}if outer {connected=true;break;}}if !connected {continue;}for variable in work.candidates.types(candidate) {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return err;}if !outer {let err=work.outer.append(variable);if err!=Error.none {return err;}progress=true;}}}}return Error.none;}
 fn appendSchemeRows(output:IdBuffer&,rows:const u32[:])->Error {for row in rows {let err=output.append(row);if err!=Error.none {return err;}}return Error.none;}
 fn schemeOuterClosure(work:SchemeWork&)->Error {var progress=true;while progress {progress=false;for candidate in work.candidates.entries.items {var connected=false;for variable in work.candidates.types(candidate) {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return err;}if outer {connected=true;break;}}for row in work.candidates.effects(candidate) {let outer,err=work.outer_rows_index.contains(work.outer_rows.items,row);if err!=Error.none {return err;}if outer {connected=true;break;}}if !connected {continue;}for row in work.candidates.effects(candidate) {let outer,err=work.outer_rows_index.contains(work.outer_rows.items,row);if err!=Error.none {return err;}if !outer {let err=work.outer_rows.append(row);if err!=Error.none {return err;}progress=true;}}for variable in work.candidates.types(candidate) {let outer,err=work.outer_index.contains(work.outer.items,variable);if err!=Error.none {return err;}if !outer {let err=work.outer.append(variable);if err!=Error.none {return err;}progress=true;}}}}return Error.none;}
@@ -6598,6 +6656,7 @@ fn restore(self_:GlobalContext&,engine:Engine&) {
 }
 struct GlobalFrame {binding:u32,id:u32,required:u32,initializer_diagnostics:i64,operations_before:i64=0,context:GlobalContext}
 recursive fn beginGlobal(self_:Engine&,binding:u32)->GlobalFrame,Error {
+ if self_.active.len==0 {self_.deferred_prefix=self_.pending_literals.len;}
  let err=self_.inferenceTransition();if err!=Error.none {return default<GlobalFrame>(),err;}self_.counter+=1;self_.global_states.insert(binding,Global{state:State.active,index:self_.counter,low:self_.counter,on_stack:true, ..});self_.active.push(binding);
  var context=GlobalContext{ depth:self_.depth, current:self_.current, pending_start:self_.pending_start, owner:self_.owner, qualification_scope:self_.qualification_scope, target:self_.return_target, ambient:self_.ambient, annotation_binding:self_.annotation_binding, inherited_types:self_.inherited_types, inherited_rows:self_.inherited_rows, closed_types:self_.closed_type_variables, implicit_rows:self_.implicit_row_parameters, .. };let frame,error=beginGlobalBody(self_,binding,context);if error!=Error.none {context.restore(self_);}return frame,error;
 }
@@ -6897,7 +6956,7 @@ recursive fn finishComponentWork(self_:Engine&,binding:u32,group:IdBuffer&)->Err
  if recursive_ {let err=self_.expandInformedUses(group.items,true);if err!=Error.none {return err;}}let err=self_.expandQualificationUses(group.items);if err!=Error.none {return err;}let err=self_.prepareQualifications(group.items);if err!=Error.none {return err;}let err=self_.solveFields();if err!=Error.none {return err;}if self_.selected_globals.len!=0 || self_.componentLow(start,binding)!=state_index {return Error.none;}if self_.active.len!=start+group.items.len {continue;}
  if self_.pending_literals.len!=0 {
   var has_group_lit=false;
-  for lit in self_.pending_literals {
+  for lit in self_.pending_literals[self_.deferred_prefix..] {
    if !lit.validated && inList(group.items,lit.owner) {has_group_lit=true;break;}
   }
   if has_group_lit {
@@ -10182,7 +10241,19 @@ fn shouldDeferPendingLiteral(self_:Engine&,lit:PendingLiteral,root:u32,group:con
  }
  return false,Error.none;
 }
+// Merge the numeric requirements of literals sharing an inference variable.
+// A negative integer wins over an unsigned one. Only ASCII characters
+// alone can use U8. Floats do not override an integer requirement.
+fn numericDefault(self_:const Engine&,lit:const PendingLiteral&,current:u32)->u32 {
+ if lit.is_float || current==types::i32_type {return current;}
+ if lit.negative {return types::i32_type;}
+ if current==types::u32_type || !lit.is_char || lit.lit_node==0 ||
+    ast::integerMagnitude(self_.tree.node(lit.lit_node))>=0x80 {return types::u32_type;}
+ return types::u8_type;
+}
 fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool,Error {
+ if all {self_.deferred_prefix=0;}
+ let first=self_.deferred_prefix;
  if self_.pending_literals.len==0 {return false,Error.none;}
  var changed=false;
  let contract_narrowed,cerr=self_.narrowPendingLiteralsFromContracts(group,all);
@@ -10191,7 +10262,23 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
  let dispatch_narrowed,derr=self_.narrowPendingLiteralsFromDispatch(group,all);
  if derr!=Error.none {return changed,derr;}
  if dispatch_narrowed {changed=true;}
- for i in 0..self_.pending_literals.len {
+ // After narrowing, this pass only binds roots to concrete defaults.
+ // Build the index once for a large final pass. Never keep it across
+ // solving, rollback, or a later group.
+ var defaults=dictionary<u32,u32>{};
+ let indexed=all && self_.pending_literals.len>=16;
+ if indexed {
+  for lit in self_.pending_literals {
+   if lit.validated {continue;}
+   let root=self_.types.head(lit.ty,0);
+   if self_.types.node(root).tag!=types::Tag.variable {continue;}
+   let found .= defaults.get(root);
+   var current=types::f32_type;
+   if found {current=found;}
+   defaults.insert(root,self_.numericDefault(lit,current));
+  }
+ }
+ for i in first..self_.pending_literals.len {
   let lit=self_.pending_literals[i];
   if lit.validated {continue;}
   if !all && !inList(group,lit.owner) {continue;}
@@ -10219,32 +10306,22 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
    changed=true;
    continue;
   }
-  var has_int=false;
-  var any_negative=false;
-  var all_char_u8=true;
-  for j in 0..self_.pending_literals.len {
-   let other=self_.pending_literals[j];
-   if other.validated {continue;}
-   if self_.types.head(other.ty,0)!=root {continue;}
-   if !other.is_float {
-    has_int=true;
-    if other.negative {any_negative=true;}
-    if !other.is_char || other.lit_node==0 || ast::integerMagnitude(self_.tree.node(other.lit_node))>=0x80 {
-     all_char_u8=false;
-    }
+  var def=types::f32_type;
+  if indexed {
+   let found .= defaults.get(root);
+   assert(found);
+   def=found;
+  } else {
+   for other in self_.pending_literals {
+    if other.validated || self_.types.head(other.ty,0)!=root {continue;}
+    def=self_.numericDefault(other,def);
    }
-  }
-  var def:u32=types::f32_type;
-  if has_int {
-   if any_negative {def=types::i32_type;}
-   else if all_char_u8 {def=types::u8_type;}
-   else {def=types::u32_type;}
   }
   let uerr=self_.types.unify(root,def);
   if uerr!=Error.none {return changed,uerr;}
   changed=true;
  }
- for i in 0..self_.pending_literals.len {
+ for i in first..self_.pending_literals.len {
   let lit=self_.pending_literals[i];
   if lit.validated {continue;}
   if !all && !inList(group,lit.owner) {continue;}
@@ -10256,8 +10333,9 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
  }
  // No consumer uses a validated literal. Keep unresolved literals in
  // their original order, including ones owned by another active group.
- var remaining:i64=0;
- for lit,index in self_.pending_literals {
+ var remaining=first;
+ for index in first..self_.pending_literals.len {
+  let lit=self_.pending_literals[index];
   if lit.validated {continue;}
   if remaining!=index {self_.pending_literals[remaining]=lit;}
   remaining+=1;
