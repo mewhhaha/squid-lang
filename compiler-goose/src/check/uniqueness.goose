@@ -5691,11 +5691,45 @@ fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopI
     }
     return false;
 }
+// A scalar foreach can carry its source record through sibling writes.
+// Require a straight chain of updates. Each version must be read only
+// as the root of the next update (or as the final backedge), ruling out
+// captures, aliasing RHS expressions and intervening whole-record moves.
+fn onlySiblingWrites(self_: const Analyzer&, m: const Module&, id: u32, carry: LoopCarry, symbol: u32) -> bool {
+    if self_.dry || symbol == 0 || m.loopInfo(id).can_exit { return false; }
+    var binding = carry.backedge;
+    var expected = id;
+    for hop in 0..16 {
+        var seen = false;
+        var at: i64 = 0;
+        while at < self_.reads.len {
+            if self_.reads[at] == binding {
+                if self_.reads[at + 1] != expected { return false; }
+                seen = true;
+            }
+            at += 2;
+        }
+        if !seen { return false; }
+        if binding == carry.iteration { return true; }
+        let init = m.binding(binding).initializer;
+        if init == 0 || m.node(init).tag != core::Tag.update { return false; }
+        let field = m.updateRootField(init);
+        if field == 0 || field == symbol { return false; }
+        expected = m.updateInfo(init).root;
+        binding = m.localBinding(expected);
+        if binding == 0 { return false; }
+    }
+    return false;
+}
+
 recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.loopInfo(id);
     let carries = m.loopCarries(id);
     var exits = false;
     var iterated: u32 = 0;
+    var source_record: u32 = 0;
+    var source_field: u32 = 0;
+    var source_fact = none;
     var aliasing = false;
     var update_container_fact: Fact = none;
     var indexed_update_has_root = false;
@@ -5793,6 +5827,9 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 let target, found = place(self_, m, info.first);
                 if found && target.binding == source.origin && target.len != 0 {
                     weakened = replace(self_, fact, target.fields[..target.len], none);
+                    source_record = target.binding;
+                    source_field = target.fields[0];
+                    source_fact = fact;
                 }
             }
             set(self_, source.origin, weakened);
@@ -5923,7 +5960,14 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     // its own all the way down holds none.
     var kept = false;
     for carry, at in carries {
-        let met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
+        var met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
+        // Keep the field shared throughout the loop. Restore only that
+        // field on the outgoing version, leaving all sibling facts intact.
+        if source_record != 0 && carry.incoming == source_record && met != spent &&
+            onlySiblingWrites(self_, m, id, carry, source_field) {
+            let saved = field(self_, source_fact, source_field);
+            met = withField(self_, met, source_field, saved);
+        }
         define(self_, carry.outgoing, met);
         if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
             if local(self_, carry.backedge) && self_.weakened_at[carry.backedge] != 0 {

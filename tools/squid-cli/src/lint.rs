@@ -3292,6 +3292,279 @@ fn collect_float_vars<'a>(decl_tokens: &'a [Tok]) -> BTreeSet<&'a str> {
     float_vars
 }
 
+// Only a path of names is safe to repeat here. Calls and subscripts can
+// observe a different owner. Leave comments and bitwise '&' untouched.
+fn whole_view_range(source: &str, tokens: &[Tok], i: usize) -> Option<(usize, usize)> {
+    let path = i + 1;
+    if tokens.get(path)?.kind != TokKind::Ident || tokens[i].end != tokens[path].start {
+        return None;
+    }
+    if i > 0
+        && tokens[i - 1].end == tokens[i].start
+        && (tokens[i - 1].kind != TokKind::Symbol
+            || matches!(tokens[i - 1].text.as_str(), ")" | "]" | "}"))
+        && tokens[i - 1].kind != TokKind::Newline
+    {
+        return None;
+    }
+    let mut open = path + 1;
+    while tokens.get(open)?.text == "." && tokens.get(open + 1)?.kind == TokKind::Ident {
+        open += 2;
+    }
+    let repeat = open + 3;
+    let suffix = repeat + open - path;
+    if tokens.get(open)?.text != "["
+        || tokens.get(open + 1)?.text != "0"
+        || tokens.get(open + 2)?.text != ".."
+        || tokens.get(suffix)?.text != "."
+        || tokens.get(suffix + 1)?.text != "length"
+        || tokens.get(suffix + 2)?.text != "]"
+        || !tokens[path..open]
+            .iter()
+            .zip(&tokens[repeat..suffix])
+            .all(|(a, b)| a.text == b.text)
+    {
+        return None;
+    }
+    let start = tokens[open].end;
+    let end = tokens[suffix + 2].start;
+    if source[start..end].contains('/') {
+        return None;
+    }
+    Some((start, end))
+}
+
+// Restrict automatic copy removal to literal values and already independent
+// copies. A view, even one used only for reading, may need a snapshot.
+fn redundant_copy(source: &str, tokens: &[Tok], i: usize) -> Option<usize> {
+    let copy = tokens.get(i + 1)?;
+    let value = tokens.get(i + 2)?;
+    if copy.text != "copy"
+        || tokens[i].end != copy.start
+        || !source[copy.end..value.start].trim().is_empty()
+    {
+        return None;
+    }
+    let scalar = |t: &Tok| t.kind == TokKind::Number || matches!(t.text.as_str(), "true" | "false");
+    let end = if scalar(value) {
+        i + 3
+    } else if value.text == "#[" {
+        let close = find_matching_close(tokens, i + 2)?;
+        let items = &tokens[i + 3..close];
+        if items.is_empty() || !items.iter().all(|t| scalar(t) || t.text == ",") {
+            return None;
+        }
+        close + 1
+    } else if value.text == "("
+        && tokens.get(i + 3)?.text == "@"
+        && tokens.get(i + 4)?.text == "copy"
+        && tokens.get(i + 5)?.kind == TokKind::Ident
+        && tokens.get(i + 6)?.text == ")"
+    {
+        i + 7
+    } else {
+        return None;
+    };
+    if tokens.get(end).is_some_and(|t| {
+        t.kind != TokKind::Newline && !matches!(t.text.as_str(), "," | ")" | "]" | "}")
+    }) {
+        return None;
+    }
+    Some(value.start)
+}
+
+// A view can outlive its construction. Offer this as an individual
+// code action only, never as part of the batch rewrite.
+fn copy_for_view(source: &str, line: &[Tok], rest: &[&[Tok]]) -> Option<LintDiagnostic> {
+    let [keyword, name, colon, array, ..] = line else {
+        return None;
+    };
+    if keyword.text != "let"
+        || name.kind != TokKind::Ident
+        || colon.text != ":"
+        || array.text != "#["
+    {
+        return None;
+    }
+    let eq = find_matching_close(line, 3)? + 1;
+    let [assign, sigil, copy, root, dot, field] = line.get(eq..)? else {
+        return None;
+    };
+    if assign.text != "="
+        || sigil.text != "@"
+        || copy.text != "copy"
+        || dot.text != "."
+        || root.kind != TokKind::Ident
+        || field.kind != TokKind::Ident
+        || source[sigil.start..root.start].trim_end() != "@copy"
+    {
+        return None;
+    }
+    let mut found = false;
+    for row in rest {
+        if row[0].indent < keyword.indent {
+            break;
+        }
+        let mut i = 0;
+        while i < row.len() {
+            if row[i].text == name.text {
+                if found || i == 0 || row[i - 1].text != "&" || row[i - 1].end != row[i].start {
+                    return None;
+                }
+                if row.get(i + 1)?.text == "[" && whole_view_range(source, row, i - 1).is_some() {
+                    i += 8;
+                } else if row.get(i + 1)?.text == "["
+                    && row.get(i + 2)?.text == ".."
+                    && row.get(i + 3)?.text == "]"
+                {
+                    i += 4;
+                } else {
+                    return None;
+                }
+                found = true;
+            } else {
+                i += 1;
+            }
+        }
+        if !found && row.iter().any(|t| t.text == ":=") {
+            return None;
+        }
+    }
+    found.then(|| LintDiagnostic {
+        code: "COPY_FOR_VIEW",
+        severity: LintSeverity::Hint,
+        tag: None,
+        start: sigil.start,
+        end: copy.end,
+        message: format!(
+            "Only a view uses `{}`. Borrow directly if no snapshot is needed.",
+            name.text
+        ),
+        fix: Some(LintFix {
+            title: "Borrow the field instead of taking a snapshot".into(),
+            edits: vec![LintEdit {
+                start: sigil.start,
+                end: root.start,
+                new_text: String::new(),
+            }],
+        }),
+    })
+}
+
+fn lint_simplifications(source: &str, tokens: &[Tok], out: &mut Vec<LintDiagnostic>) {
+    for (i, tok) in tokens.iter().enumerate() {
+        let (code, start, end, replacement, message) = match tok.text.as_str() {
+            "&" => {
+                let Some((start, end)) = whole_view_range(source, tokens, i) else {
+                    continue;
+                };
+                (
+                    "WHOLE_VIEW",
+                    start,
+                    end,
+                    "..",
+                    "Use `[..]` for the whole view",
+                )
+            }
+            "@" => {
+                let Some(end) = redundant_copy(source, tokens, i) else {
+                    continue;
+                };
+                (
+                    "REDUNDANT_COPY",
+                    tok.start,
+                    end,
+                    "",
+                    "Remove the redundant `@copy`",
+                )
+            }
+            _ => continue,
+        };
+        out.push(LintDiagnostic {
+            code,
+            severity: LintSeverity::Hint,
+            tag: Some(LintTag::Unnecessary),
+            start,
+            end,
+            message: message.into(),
+            fix: Some(LintFix {
+                title: message.into(),
+                edits: vec![LintEdit {
+                    start,
+                    end,
+                    new_text: replacement.into(),
+                }],
+            }),
+        });
+    }
+}
+
+fn simplify_source(source: &str) -> String {
+    let mut fixes = Vec::new();
+    lint_simplifications(source, &lex_source(source), &mut fixes);
+    let mut result = source.to_owned();
+    for fix in fixes.into_iter().rev().filter_map(|d| d.fix) {
+        for edit in fix.edits {
+            result.replace_range(edit.start..edit.end, &edit.new_text);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod simplification_tests {
+    use super::*;
+
+    #[test]
+    fn copied_views_are_reviewed_individually() {
+        let src = "func count (own s) =>\n  let rows: #[U32] = @copy s.rows\n  return length (&rows[..])\n";
+        let hints = |text: &str| {
+            lint_source(text)
+                .into_iter()
+                .filter(|d| d.code == "COPY_FOR_VIEW")
+                .count()
+        };
+        assert_eq!(hints(src), 1);
+        assert_eq!(hints(&src.replace("[..]", "[0..rows.length]")), 1);
+        assert_eq!(
+            hints(&src.replace("  return", "  s.rows[0] := 1\n  return")),
+            0
+        );
+        assert_eq!(
+            hints(&src.replace("  return", "  let other = rows\n  return")),
+            0
+        );
+        assert_eq!(simplify_source(src), src);
+    }
+
+    #[test]
+    fn simplifies_only_identical_paths_and_disposable_copies() {
+        let source = r#"// &xs[0..xs.length]
+let example = "&xs[0..xs.length]"
+let xs = @copy #[1, 2]
+let ys = @copy (@copy xs)
+let a = &box.items[0 .. box.items.length]
+let b = &xs[0..ys.length]
+let c = &xs[1..xs.length]
+let d = &xs[0..=xs.length]
+let e = &(next ())[0..(next ()).length]
+let f = &xs[0.. /* keep */ xs.length]
+let g = x&xs[0..xs.length]
+let h = @copy box.items
+let i = @copy #[box.items]
+let j = @copy #[1, 2].reverse
+let k = &xs[0..xs.length]
+"#;
+        let expected = source
+            .replace("xs = @copy #[1, 2]", "xs = #[1, 2]")
+            .replace("ys = @copy (@copy xs)", "ys = (@copy xs)")
+            .replace("box.items[0 .. box.items.length]", "box.items[..]")
+            .replace("k = &xs[0..xs.length]", "k = &xs[..]");
+        assert_eq!(simplify_source(source), expected);
+        assert_eq!(simplify_source(&expected), expected);
+    }
+}
+
 fn lint_expressions(
     source: &str,
     tokens: &[Tok],
@@ -5081,6 +5354,10 @@ fn lint_optimizations(
                 continue;
             }
             let indent = line[0].indent;
+
+            if let Some(hint) = copy_for_view(source, line, &decl_lines[li + 1..]) {
+                out.push(hint);
+            }
 
             // Track `let name: Scalar = ...`
             if line.len() >= 5
@@ -7613,6 +7890,7 @@ pub fn lint_source_with_path(source: &str, path: Option<&Path>) -> Vec<LintDiagn
         });
     }
     lint_reachability(&tokens, &decls, &mut out);
+    lint_simplifications(source, &tokens, &mut out);
     lint_expressions(source, &tokens, &decls, &mut out);
     lint_statements_and_idioms(source, &tokens, &imports, &decls, &mut out);
     lint_optimizations(source, &tokens, &imports, &decls, &mut out);
@@ -7648,19 +7926,22 @@ fn collect_sq_files(path: &Path, out: &mut Vec<PathBuf>) {
 pub fn cmd_lint(args: &[String]) -> i32 {
     let mut json = false;
     let mut deny_warnings = false;
+    let mut simplify = false;
     let mut targets = Vec::new();
 
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: squid lint [--json] [--deny-warnings] <FILE.sq|DIR...>\n\n\
-                     Check Squid source files for unused imports, unused bindings, dead code, and common lints."
+                    "Usage: squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>\n\n\
+                     Check Squid source files for unused imports, unused bindings, dead code, and common lints.\n\
+                     --simplify rewrites whole views and redundant literal or duplicate copies in place before linting."
                 );
                 return 0;
             }
             "--json" => json = true,
             "--deny-warnings" => deny_warnings = true,
+            "--simplify" => simplify = true,
             a if a.starts_with('-') => {
                 eprintln!("Unknown option for `squid lint`: {a}");
                 return 2;
@@ -7690,6 +7971,18 @@ pub fn cmd_lint(args: &[String]) -> i32 {
         let Ok(source) = fs::read_to_string(file) else {
             eprintln!("Failed to read {}", file.display());
             return 1;
+        };
+        let source = if simplify {
+            let updated = simplify_source(&source);
+            if updated != source {
+                if let Err(error) = fs::write(file, &updated) {
+                    eprintln!("Failed to update {}: {error}", file.display());
+                    return 1;
+                }
+            }
+            updated
+        } else {
+            source
         };
         let diags = lint_source_with_path(&source, Some(file));
         for d in &diags {

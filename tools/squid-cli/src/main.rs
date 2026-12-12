@@ -39,7 +39,7 @@ Usage:
   squid check <ENTRY.sq> [project options]
   squid test [PATHS...] [--filter TEXT] [--jobs N] [--bail] [--json] [project options]
   squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>
-  squid lint [--json] [--deny-warnings] <FILE.sq|DIR...>
+  squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>
   squid doc [TARGET.sq|DIR] [--search QUERY] [--out DIR [--html]] [--json]
   squid lsp [project options]
   squid pkg <init|add|remove|install|list|check> [args...]

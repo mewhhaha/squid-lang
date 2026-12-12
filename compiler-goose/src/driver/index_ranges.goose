@@ -1320,6 +1320,38 @@ fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[
     return numberRangeImpl(units, m, definitions, id, facts, args, budget);
 }
 
+recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], record: u32, member: const u8[:], facts: const Fact[:], budget: i64&) -> Interval {
+    let unknown = Interval {0, 0xffffffff};
+    if record == 0 || budget <= 0 { return unknown; }
+    budget--;
+    if lastOwnerInvalidation(m, definitions, local(m, record), facts) >= 0 { return unknown; }
+    let src = origin(m, definitions, record);
+    let n = m.node(src);
+    if n.tag == core::Tag.reference && src != record {
+        return fieldLengthRange(units, m, definitions, src, member, facts, budget);
+    }
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
+        var args: u32[8] = [0; 8];
+        var count: i64 = 0;
+        let target, _ = unwrapCallTarget(units, m, src, args[..], count);
+        let summary = summarizeCalleeReturnLength(units, target, 0, member);
+        if summary.kind == 3 { return Interval {summary.const_len as u64, summary.const_len as u64}; }
+        if summary.param_idx >= count { return unknown; }
+        let arg = args[summary.param_idx];
+        if summary.kind == 4 { return fieldLengthRange(units, m, definitions, arg, member, facts, budget); }
+        if summary.kind == 1 && isCollectionType(m, m.typeOf(arg)) {
+            let base = lengthRange(units, m, definitions, arg, facts, budget);
+            let add = summary.add_const as u64;
+            return arithmetic(core::Op.add, base, Interval {add, add}, 0xffffffff);
+        }
+        if summary.kind == 2 { return numberRangeImpl(units, m, definitions, arg, facts, ArgumentRanges {}, budget); }
+        return unknown;
+    }
+    let base, value = fieldSource(m, src, member);
+    if base != 0 { return fieldLengthRange(units, m, definitions, base, member, facts, budget); }
+    return lengthRange(units, m, definitions, value, facts, budget);
+}
+
 recursive fn lengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, facts: const Fact[:], budget: i64&) -> Interval {
     var result = lengthRangeInner(units, m, definitions, owner, facts, budget);
     if owner != 0 {
@@ -1399,6 +1431,33 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         if sp.present && sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(n.a)).present {
             return lengthRange(units, m, definitions, n.a, facts, budget);
         }
+
+        let path = extractOwnerPath(m, definitions, owner);
+        if !sp.present || m.projectionVariants(n.b).len == 0 || lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return unknown; }
+        var result = fieldLengthRange(units, m, definitions, n.a, sp.value, facts, budget);
+        if path.binding == 0 { return result; }
+        // Only earlier facts may constrain a bound. This also terminates
+        // chains of equalities between the lengths of parallel fields.
+        var fi = facts.len;
+        while fi > 0 && budget > 0 {
+            fi--;
+            let f = facts[fi];
+            if f.comparison == core::Op.none { continue; }
+            var other: u32 = 0;
+            var op = f.comparison;
+            if matchesOwnerLength(units, m, definitions, path, f.left) { other = f.right; }
+            else if matchesOwnerLength(units, m, definitions, path, f.right) {
+                other = f.left;
+                op = reversedComparison(op);
+            }
+            if other != 0 {
+                let target = lengthTargetNode(units, m, origin(m, definitions, other));
+                let bound = if target != 0 { lengthRange(units, m, definitions, target, facts[..fi], budget) }
+                    else { numberRangeImpl(units, m, definitions, other, facts[..fi], ArgumentRanges {}, budget) };
+                result = constrainInterval(result, bound, op);
+            }
+        }
+        return result;
     }
     if n.tag == core::Tag.update {
         let selectors = m.updateSelectors(owner);

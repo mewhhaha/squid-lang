@@ -679,6 +679,18 @@ fn rowPatterns(self_: const Module&, row: PatternRow) -> const PatternId[:] { re
 fn updateInfo(self_: const Module&, id: Id) -> UpdateInfo { let value = self_.node(id); assert(value.tag == Tag.update); return self_.updates[value.a]; }
 fn updatePath(self_: const Module&, id: Id) -> const u32[:] { let range = self_.updateInfo(id).path; return self_.extra[range.start..range.start + range.len]; }
 fn updateSelectors(self_: const Module&, id: Id) -> const UpdateStep[:] { let range = self_.updateInfo(id).selectors; return self_.update_steps[range.start..range.start + range.len]; }
+// Plain record writes use a projection path. Writes through storage
+// use selectors so that fields and indices can be interleaved.
+fn updateRootField(m: const Module&, id: Id) -> u32 {
+    let steps = m.updateSelectors(id);
+    if steps.len != 0 {
+        if steps[0].kind != UpdateKind.field { return 0; }
+        return m.projection(steps[0].projection).field;
+    }
+    let path = m.updatePath(id);
+    return if path.len == 0 { 0 } else { m.projection(path[0]).field };
+}
+
 fn arrayOperation(self_: const Module&, id: Id) -> ArrayOp {
     let value = self_.node(id); assert(value.tag == Tag.array_op);
     let operation, error = squid_backend_collection_ops::opFromCode(value.c);

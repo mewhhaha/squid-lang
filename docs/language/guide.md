@@ -1088,8 +1088,16 @@ Direct array reads and updates check bounds at runtime and fail during constant
 evaluation for an invalid index. `values.get(index)` returns `$Just value` or
 `$Nothing`; `values.set(index)(replacement)` returns `$Just updated_array` or
 `$Nothing`. These are ordinary functions, including their bounds checks. A guard
-such as `if index < values.length:` is also useful. Direct accesses keep their
-bounds checks inside guards; no proof token is required.
+such as `if index < values.length:` is also useful. With strict index checking,
+the compiler can prove a read or update from the guard. For example,
+`if state.at + 1 < values.length:` justifies `values[state.at + 1]` while the
+index and bound remain valid. Unsigned addition can wrap, so that comparison
+alone cannot justify `values[state.at]`.
+
+For a view of a span, first reject `span.start > packet.bytes.length`, then
+reject `span.count > packet.bytes.length - span.start`. After both checks,
+`&packet.bytes[span.start..span.start + span.count]` is in bounds. Checking
+the sum alone can miss overflow.
 
 `@array.length`, `@array.get`, and `@array.set` are the underlying array
 primitives. `@array.fill count value` evaluates the fill value once;
@@ -1478,6 +1486,18 @@ storage. Use it for retained history and previous-state data; copy separately
 referenced payloads as needed.
 A view records a borrowed range and length, not a snapshot of its contents.
 Use `&values[..]` for a view spanning the whole collection.
+
+Run `squid lint src` to preview suggestions. `squid lint --simplify src`
+edits files in place. It shortens whole views on matching names or field
+paths and removes redundant copies of scalar literals, simple scalar array
+literals and already copied locals. A `COPY_FOR_VIEW` hint requires individual
+review. Keep the copy if later writes must remain invisible to the view.
+
+When iterating a field of an owned record, a loop over scalar items can
+update sibling fields and then pass the record to an `own` parameter after
+the loop. Passing the whole record while still borrowing the field requires
+separating the inputs or taking a snapshot.
+
 `consume &values[..]` passes that view as one argument. A space before `&`
 and an adjacent operand after it mark an attached borrow in a call.
 `left & right` and `left&right` use the infix operator.

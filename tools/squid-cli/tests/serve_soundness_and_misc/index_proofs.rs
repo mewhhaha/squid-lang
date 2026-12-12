@@ -745,6 +745,17 @@ io stale_field (state: own World): U32 =>
     return state.rows[0]
   return 0
 "####,
+        "array_bounds",
+    );
+    reject_index_proof(
+        r####"type World = { rows: #[U32] }
+func replaced (state: own World) -> (other: own #[U32]): U32 =>
+  if 0 < state.rows.length:
+    state.rows := other
+    return state.rows[0]
+  return 0
+io run (): U32 => 0
+"####,
         "index_proof_required",
     );
 }
@@ -965,5 +976,124 @@ io proven_slice_and_simd (xs: #[U8]): U32 =>
     assert_eq!(
         call(&mut guest, "proven_slice_and_simd", AbiValue::Bytes(data)),
         U32(820)
+    );
+}
+
+#[test]
+fn stable_guards_follow_values_and_reject_changed_indices() {
+    let source = r####"type S = { at: U32, values: #[U32] }
+func get (s: own S) -> (xs: #[U32]): U32 =>
+  if s.at < s.values.length and s.at + 1 < xs.length:
+    s.values[s.at] := self + xs[s.at + 1]
+    return s.values[s.at]
+  return 0
+io run (i: U32): U32 =>
+  let s: S = { at: i, values: #[1, 2] }
+  return get s #[10, 20, 30]
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 0), 21);
+    assert_eq!(word(&mut guest, "run", 1), 32);
+    assert_eq!(word(&mut guest, "run", 2), 0);
+    for changed in [
+        source.replace("xs[s.at + 1]", "xs[s.at + 2]"),
+        source.replace("    return s.values", "    s.at := 99\n    return s.values"),
+        source.replace(
+            "    return s.values",
+            "    s.values := #[]\n    return s.values",
+        ),
+    ] {
+        let rejected = strict_compile(&changed, true);
+        assert!(matches!(
+            rejected.diagnostics[0].code.as_str(),
+            "index_proof_required" | "array_bounds"
+        ));
+    }
+    // The guard checks the wrapped sum. It says nothing about the
+    // unincremented index when i is U32.MAX.
+    reject_index_proof(
+        r####"io read (xs: #[U32]) -> (i: U32): U32 =>
+  if i + 1 < xs.length:
+    return xs[i]
+  return 0
+"####,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn stable_guards_prove_remaining_capacity_and_parallel_lengths() {
+    let source = r####"type Packet = { items: #[U32], ids: #[U32], start: U32, count: U32 }
+func read (p: Packet): U32 =>
+  if p.ids.length == 0 or p.items.length != p.ids.length:
+    return 0
+  if p.start > p.items.length or p.count > p.items.length - p.start:
+    return 0
+  let view = &p.items[p.start..p.start + p.count]
+  return p.items[0] + view.length
+io run (i: U32): U32 =>
+  let p: Packet = { items: #[8, 9], ids: #[0, 1], start: i, count: 1 }
+  return read p
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 1), 9);
+    assert_eq!(word(&mut guest, "run", 2), 0);
+    assert_eq!(word(&mut guest, "run", u32::MAX), 0);
+    for omitted in [
+        "p.start > p.items.length or ",
+        " or p.items.length != p.ids.length",
+    ] {
+        reject_index_proof(&source.replace(omitted, ""), "index_proof_required");
+    }
+}
+
+#[test]
+fn stable_record_lengths_require_agreement_on_every_return() {
+    let source = r####"type S is data = $S { values: #[U32], tag: U32 }
+func wrap (xs: own #[U32]): S => $S { tag: 0, values: xs }
+func change (s: own S) -> (i: U32): S =>
+  if i == 0:
+    return s
+  s.tag := i
+  return s
+io run (i: U32): U32 =>
+  let s = wrap #[7]
+  s := change self i
+  return s.values[0]
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 0), 7);
+    assert_eq!(word(&mut guest, "run", 1), 7);
+    for changed in [
+        source.replace("    return s", "    return wrap #[]"),
+        source.replace("s.tag := i", "s.values := #[]"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
+}
+
+#[test]
+fn stable_sibling_iteration_ends_before_the_next_move() {
+    let source = r####"type S = { events: #[U32], total: U32 }
+func take (s: own S): S => s
+func sum (s: own S): S =>
+  for ev in s.events:
+    s.total := self + ev
+  return take s
+io run (i: U32): U32 =>
+  let s: S = { events: #[1, 2, i], total: 0 }
+  let result = sum s
+  return result.total
+"####;
+    let result = strict_compile(source, false);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 5), 8);
+    reject_cli(
+        &source.replace("s.total := self + ev", "s := take self"),
+        "own_argument",
     );
 }
