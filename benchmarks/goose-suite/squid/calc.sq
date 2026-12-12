@@ -18,50 +18,62 @@ const DIV_ZERO: U64 = 0x8000000000000000u64
 type Expr is data = $Expr { shape: U64, value: U64 }
 type RunRes is data = $RunRes { val: U64, err: U32, nodes: U32 }
 
+// A pending group needs a close parenthesis. A pending binary expression
+// needs an operator and a right subtree at the saved depth. Four bits
+// per frame cover the maximum depth of six.
 func gen_expr (text: own #[U8]) -> (tlen: U32) -> (d: U32) -> (seed: U64): (#[U8], U32, U64) =>
-  let s = rng.xs_next seed
-  let k = (s & 7u64).to_u32
-  if d == 0 or k == 0:
-    let v = 1 + ((s >> 8u64) % 99u64).to_u32
-    if v >= 10:
-      if tlen >= text.length:
-        @panic "calc text overflow"
-      text[tlen] := (48 + v / 10).to_u8
-      tlen := self + 1
+  let pending = 0
+  for ever:
+    seed := rng.xs_next self
+    let k = (seed & 7u64).to_u32
     if tlen >= text.length:
       @panic "calc text overflow"
-    text[tlen] := (48 + v % 10).to_u8
-    return (text, tlen + 1, s)
-  return case k of
-    1 => do:
+    if d != 0 and k != 0:
+      d := self - 1
+      if k == 1:
+        text[tlen] := '-'
+        tlen := self + 1
+      else if k == 2:
+        text[tlen] := '('
+        tlen := self + 1
+        pending := (self << 4) | 1
+      else:
+        pending := (self << 4) | (d + 2)
+    else:
+      let v = 1 + ((seed >> 8u64) % 99u64).to_u32
+      if v >= 10:
+        text[tlen] := (48 + v / 10).to_u8
+        tlen := self + 1
       if tlen >= text.length:
         @panic "calc text overflow"
-      text[tlen] := '-'
-      return gen_expr text (tlen + 1) (d - 1) s
-    2 => do:
-      if tlen >= text.length:
-        @panic "calc text overflow"
-      text[tlen] := '('
-      let (group, stop, next_seed) = gen_expr text (tlen + 1) (d - 1) s
-      if stop >= group.length:
-        @panic "calc text overflow"
-      group[stop] := ')'
-      return (group, stop + 1, next_seed)
-    _ => do:
-      let (t1, l1, s1) = gen_expr text tlen (d - 1) s
-      let op = ((s1 >> 16u64) & 3u64).to_u32
+      text[tlen] := (48 + v % 10).to_u8
+      tlen := self + 1
+      for ever:
+        if pending == 0:
+          return (text, tlen, seed)
+        let frame = pending & 15
+        pending := self >> 4
+        if tlen >= text.length:
+          @panic "calc text overflow"
+        if frame != 1:
+          d := frame - 2
+          break
+        text[tlen] := ')'
+        tlen := self + 1
+      let op = ((seed >> 16u64) & 3u64).to_u32
       let op_ch: U8 =
         case op of
           0 => '+'
           1 => '-'
           2 => '*'
           _ => '/'
-      if l1 >= t1.length or 3 > t1.length - l1:
+      if tlen >= text.length or 3 > text.length - tlen:
         @panic "calc text overflow"
-      t1[l1] := ' '
-      t1[l1 + 1] := op_ch
-      t1[l1 + 2] := ' '
-      return gen_expr t1 (l1 + 3) (d - 1) (rng.xs_next s1)
+      text[tlen] := ' '
+      text[tlen + 1] := op_ch
+      text[tlen + 2] := ' '
+      tlen := self + 3
+      seed := rng.xs_next self
 
 func gen_and_corrupt (text: own #[U8]) -> (init_depth: U32) -> (init_seed: U64): (#[U8], U32) =>
   let (t0, tlen, seed) = gen_expr text 0 init_depth init_seed
