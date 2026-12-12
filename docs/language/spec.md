@@ -446,6 +446,12 @@ unique ownership (`own`) rather than separate grow/resize types:
 - **Read-only borrow coercion:** A borrowed (non-`own`) parameter of type `#[T]`
   accepts `#[T]`, `#[n; T]`, and `*#[T]`. Inside the callee the array cannot
   grow or shrink, so its length stays fixed for the call.
+- **Inferred owned indexing:** An indexed write on an unconstrained
+  receiver requires a writable indexed collection. A read of an unannotated
+  owned parameter requires a readable indexed collection. These requirements
+  preserve the receiver type, including a fixed length supplied by the
+  caller. Explicit owned array annotations still constrain the argument.
+  An indexing requirement alone establishes no minimum length.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

@@ -935,6 +935,30 @@ requires a dynamic array. Multiple dynamic arguments with the same `?n`
 have the same type-level length information and may have different runtime
 lengths. Use `#[n; T]` when you need proof of equal lengths.
 
+An unannotated owned parameter can also keep the caller's array type.
+Indexing requires a readable or writable collection as appropriate.
+An element write preserves its length. This works when a helper returns
+the collection alongside another value.
+
+```squid
+func replace_first (own xs) -> (value: U32) =>
+  if xs.length == 0:
+    return (xs, false)
+  xs[0] := value
+  return (xs, true)
+
+io run (value: U32): U32 =>
+  let input: #[1; U32] = #[7]
+  let (result, changed) = replace_first input value
+  let output: #[1; U32] = result
+  return output[0]
+```
+
+The guard in the helper still matters because a caller can pass an empty
+array. For dynamic arrays, the strict checker can reuse a caller's bounds
+guard when every return path preserves the same length for that result.
+A branch that replaces the array with a shorter one needs a fresh proof.
+
 An explicit fixed-length result type also works with `std/array.generate`
 when the count is an integer literal. The compiler checks that the count
 matches the annotation.

@@ -3419,17 +3419,8 @@
    "wasm_sha256": "1cc1a3b49b6742038f93765d2e4d08defcad5cfeba41768645919a5e827e0ebc"
   },
   "input_alias_descriptors.sq": {
-   "exit": 1,
+   "exit": 0,
    "records": [
-    {
-     "code": "index_proof_required",
-     "end": 2209,
-     "filename": "input_alias_descriptors.sq",
-     "kind": "diagnostic",
-     "message": "Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor.",
-     "stage": "check-project",
-     "start": 2192
-    },
     {
      "body_elaborations": 5,
      "body_lowerings": 5,
@@ -3449,7 +3440,7 @@
      },
      "core_nodes": 4717,
      "effect_rows": 102,
-     "emitted_functions": 0,
+     "emitted_functions": 34,
      "filename": "input_alias_descriptors.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -3457,13 +3448,15 @@
      "row_versions": 51,
      "source_bytes": 64201,
      "stage": "build-project",
-     "success": false,
+     "success": true,
      "syntax_nodes": 486,
      "type_nodes": 385,
      "type_versions": 67,
-     "wasm_bytes": 0
+     "wasm_bytes": 7064
     }
-   ]
+   ],
+   "wasm_bytes": 7064,
+   "wasm_sha256": "9abd01b60d0b25c22d596698c7d64924435663d01f538dd50ca95b2066bba1ef"
   },
   "input_alias_partition.sq": {
    "exit": 0,

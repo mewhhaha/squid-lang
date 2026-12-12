@@ -7303,12 +7303,9 @@ fn intrinsicArity(name:const u8[:])->opt::Option<i64> {
  for candidate in ["@state.reader","@state.writer","@effect.state","@array.set","@type.call"] {if name==candidate {return opt::some(3 as i64);}}
  for candidate in ["@effect.run","@effect.reader","@effect.writer"] {if name==candidate {return opt::some(4 as i64);}}return opt::none<i64>();
 }
-// The element of what `source` indexes. A container whose type is known
-// must be an array of some kind. One that is a field of a record whose type
-// is not known yet (`access.log[0]` in a function written against any
-// record with that field) waits for the type; anything else is an array.
-// Known owners determine their own element type. A projected field can carry
-// this obligation to its caller; an ordinary unconstrained name defaults to Array.
+// A projected field or an owned parameter can carry its indexing
+// requirement to the caller. Keep the receiver type open even when a read
+// precedes the first write. Other unconstrained reads default to Array.
 recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mode:u32=storage::indexed_read)->Error {
  let root,err=self_.types.resolve(owner,0);if err!=Error.none {return err;}
  if self_.pendingLiteralKind(root)==3 {
@@ -7319,13 +7316,29 @@ recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mod
  let actual=storage::collectionElement(self_.types,self_.types.head(root,0),mode);
  if actual.present {return self_.constrain(element,actual.value,source);}
  if self_.types.node(root).tag==types::Tag.variable {
+  var deferred = mode == storage::indexed_write;
+  if !deferred {
+   let receiver=self_.tree.node(source).a;
+   let binding=self_.resolved[receiver];
+   if binding!=0 && self_.bindings[binding].kind==iface::Kind.parameter {
+    let decl=self_.bindings[binding].declaration;
+    deferred=self_.tree.node(decl).tag==ast::tag_parameter && self_.tree.parameter(decl).own;
+   }
+  }
   let count=self_.pending.len;
   for index in 0..count {
+   if deferred {break;}
    let other=self_.pending[index];
    if other.owner!=self_.current || other.solved {continue;}
-   if other.value.kind!=types::ObligationKind.writable_field && other.value.kind!=types::ObligationKind.field {continue;}
-   let result,err=self_.types.resolve(other.value.result,0);if err!=Error.none {return err;}
-   if result==root {return self_.appendPending(PendingObligation{value:types::Obligation{ty:owner,kind:types::ObligationKind.collection,source:source,result:element,signature:mode,..},owner:self_.current,..});}
+   if other.value.kind==types::ObligationKind.collection && other.value.signature==storage::indexed_write {
+    deferred=self_.types.head(other.value.ty,0)==root;
+   } else if other.value.kind==types::ObligationKind.writable_field || other.value.kind==types::ObligationKind.field {
+    let result,err=self_.types.resolve(other.value.result,0);if err!=Error.none {return err;}
+    deferred=result==root;
+   }
+  }
+  if deferred {
+   return self_.appendPending(PendingObligation{value:types::Obligation{ty:owner,kind:types::ObligationKind.collection,source:source,result:element,signature:mode,..},owner:self_.current,..});
   }
  }
  let sequence,err=self_.types.sequence(types::Tag.array,element);if err!=Error.none {return err;}
@@ -12443,6 +12456,19 @@ recursive fn pendingMemberSelection(self_:Engine&,index:i64,pending:PendingOblig
   let disamb,derr=self_.disambiguatePendingStringMember(owner,constraint.name,constraint.source);
   if derr!=Error.none {return false,derr;}
   if disamb!=0 {owner=disamb;tag=self_.types.node(owner).tag;}
+ }
+ // Indexable receivers all expose a U32 length. Give the comparison
+ // its type now, but retain the field obligation for method selection.
+ if tag==types::Tag.variable && kind==types::ObligationKind.field &&
+    self_.pool.get(constraint.name)=="length" && self_.types.node(self_.types.head(constraint.result,0)).tag==types::Tag.variable {
+  for other in self_.pending {
+   if other.owner!=pending.owner || other.solved || other.value.kind!=types::ObligationKind.collection {continue;}
+   if other.value.signature!=storage::indexed_write && other.value.signature!=storage::indexed_read {continue;}
+   if self_.types.head(other.value.ty,0)!=owner {continue;}
+   let err=self_.constrain(constraint.result,types::u32_type,constraint.source);
+   if err!=Error.none {return false,err;}
+   break;
+  }
  }
  var literal_right_dispatch=false;
  if tag==types::Tag.variable && kind==types::ObligationKind.dispatch && self_.pendingLiteralKind(owner)!=0 {

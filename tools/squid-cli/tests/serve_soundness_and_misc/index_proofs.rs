@@ -1097,3 +1097,150 @@ io run (i: U32): U32 =>
         "own_argument",
     );
 }
+
+#[test]
+fn indexed_owner_keeps_the_callers_length_across_modules_and_tuple_slots() {
+    let helper = r####"pub func update (own xs) -> (value: U32) =>
+  if xs.length == 0:
+    return (0u32, xs)
+  let prev = xs[0]
+  if value == 0:
+    xs[0] := 12u32
+  else:
+    xs[0] := value
+  return (prev, xs)
+"####;
+    let main = r####"import { update } from "./helper"
+func first (a: own #[U32]) -> (i: U32): U32 =>
+  if i >= a.length:
+    return 0
+  let (prev, b) = update a i
+  return b[i] + prev
+io run (i: U32): U32 =>
+  let a: #[2; U32] = #[7, 9]
+  let (prev, b) = update a i
+  let c: #[2; U32] = b
+  return first #[3, 5] i + c[0] + prev
+io empty (i: U32): U32 =>
+  let a: #[U32] = #[]
+  let (prev, b) = update a i
+  return prev + b.length
+"####;
+    let result = project_build(
+        [("helper.sq", helper), ("main.sq", main)],
+        &BuildOptions {
+            emit_test_metadata: true,
+            ..Default::default()
+        },
+    );
+    result.assert_ok();
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 0), 34);
+    assert_eq!(word(&mut guest, "run", 1), 16);
+    assert_eq!(word(&mut guest, "run", 2), 9);
+    assert_eq!(word(&mut guest, "empty", 2), 0);
+}
+
+#[test]
+fn tuple_lengths_require_the_right_owner_on_every_path() {
+    let source = r####"func change (xs: own #[U32]) -> (i: U32) =>
+  if xs.length == 0 or i == 0:
+    return (xs, 0u32)
+  if i == 1:
+    xs[0] := 4
+  else:
+    xs[0] := 5
+  return (xs, i)
+io run (i: U32): U32 =>
+  let (xs, tag) = change #[7] i
+  return xs[0] + tag
+"####;
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(word(&mut guest, "run", 0), 7);
+    assert_eq!(word(&mut guest, "run", 1), 5);
+    assert_eq!(word(&mut guest, "run", 2), 7);
+    for changed in [
+        source.replace("return (xs, 0u32)", "return (#[], 0u32)"),
+        source.replace("xs[0] := 5", "xs := #[]"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
+    reject_index_proof(
+        r####"func pair (xs: own #[U32]) -> (ys: own #[U32]) => (ys, xs)
+io run (i: U32): U32 =>
+  let (short, long) = pair #[i] #[]
+  return short[0]
+"####,
+        "array_bounds",
+    );
+}
+
+#[test]
+fn tuple_record_guard_survives_sibling_updates_but_not_field_replacement() {
+    let source = r####"type S = { values: #[U32], tag: U32 }
+func update (own s) -> (i: U32) =>
+  if i == 0:
+    return (s, i)
+  s.tag := i
+  return (s, i)
+func first (s: own S) -> (i: U32): U32 =>
+  if i >= s.values.length:
+    return 0
+  let (r, tag) = update s i
+  return r.values[i] + tag
+io run (i: U32): U32 =>
+  let s: S = { values: #[7, 9], tag: 0 }
+  return first s i
+"####;
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(word(&mut guest, "run", 0), 7);
+    assert_eq!(word(&mut guest, "run", 1), 10);
+    assert_eq!(word(&mut guest, "run", 2), 0);
+    reject_index_proof(
+        &source.replace("s.tag := i", "s.values := #[]"),
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn record_length_survives_repeated_append_and_slice() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/input_alias_descriptors.sq");
+    let mut guest = guest(&strict_compile(source, false));
+    assert_eq!(
+        call(&mut guest, "answer", U32(0)),
+        array([0, 70, 0, 2112, 2311, 2211, 2, 3, 99, 3, 4, 99, 4, 1, 6])
+    );
+}
+
+#[test]
+fn editing_only_a_callee_body_rechecks_the_callers_tuple_proof() {
+    let project = TempProject::new().unwrap();
+    let helper = r####"pub func change (xs: own #[U32]) -> (i: U32): (#[U32], U32) =>
+  if i == 0:
+    return (xs, i)
+  return (xs, 0)
+"####;
+    let path = project.write("helper.sq", helper).unwrap();
+    let entry = project
+        .write(
+            "main.sq",
+            r####"import { change } from "./helper"
+io run (i: U32): U32 =>
+  let (rows, tag) = change #[7] i
+  return rows[0] + tag
+"####,
+        )
+        .unwrap();
+    let mut client = session(&entry, BuildOptions::default(), 30);
+    client.build().unwrap().assert_ok();
+    client.update(&path, helper.replace("return (xs, i)", "return (#[], i)"));
+    client
+        .build()
+        .unwrap()
+        .assert_fails_with_code("index_proof_required");
+    client.update(&path, helper);
+    let mut guest = guest(&client.build().unwrap());
+    assert_eq!(word(&mut guest, "run", 0), 7);
+}

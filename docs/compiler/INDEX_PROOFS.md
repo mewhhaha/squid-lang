@@ -87,16 +87,69 @@ first Wchair snapshot failed the chair-prompt check on both the original
 and edited builds. A later source and test snapshot passed all 71
 checks with the edits. These counts cover guest tests only.
 
+## Generic owners and tuple returns
+
+Against `260d0238`, the checker now retains an indexing obligation for
+unannotated owned parameters. A read before the first write can keep the
+same receiver type. The obligation establishes that `.length` is a U32.
+An arbitrary record field named `length` cannot establish a collection bound.
+
+On tuple destructuring, the checker records the call and result position
+for each relevant binding. It follows a requested length back to an
+argument, a named field of an argument, a count, or a constant. This is
+a fact about length only. The new binding has its own ownership identity.
+A merge or an early return must agree on the source of the length. The
+checker drops the proof when a branch can shrink the array, the owner
+changes, or the bounded search runs out of steps. A change to a callee's
+body can invalidate the caller's proof even with the same signature.
+
+The same survey procedure used the Gdev and Ink snapshots above. Wchair
+had grown to 38 files, with source hash
+`37ecab6155bf6cb4b19582c871e60cf7d25221ac54d5b9b9bb14a7446d02a8db`.
+These are separate runs from the earlier source edits.
+
+| Failing Core bodies | Baseline | New compiler | With resource edits |
+| --- | ---: | ---: | ---: |
+| Gdev | 878 | 876 | 876 |
+| Wchair | 127 | 127 | 127 |
+| Ink | 876 | 867 | 866 |
+| Total | 1,881 | 1,870 | 1,869 |
+
+On unchanged sources 19 previously reported accesses passed, revealing
+eight later failures. For instance, a loop over `access.station_seen.length`
+proves a write to `station_seen[i]`. The adjacent `station_hovered[i]`
+still needs evidence that the two fields have compatible lengths.
+
+In a source overlay, all 28 singleton resources passed through Ink's
+`restore_resource` with their exact lengths. Changing the helper to infer
+the owned parameter and tuple result covered 22 in the main build.
+The other six also needed changes to consumers of the arena, clock,
+preferences, building, loading and station state. Guest tests exposed
+the same restriction in readers of goals and hover state. The overlay
+updates those and the matching hand reader. Consumers type the element
+they read or infer the owner they update. The baseline rejected the inferred
+version but accepted all 28 with explicit `#[?n; T]` signatures in Ink.
+The gain here is less annotation work. Generic bodies still need to
+justify their own indexes even if one caller supplies a singleton.
+
+Gdev produced identical Wasm with the baseline and new compiler on
+unchanged source. The resource edits changed the Wasm. One real Pen
+hardware frame and the corresponding trace matched across all three
+builds. With the edits, 1,461 Gdev, 552 Ink and 71 Wchair Squid checks
+passed. This covers the guest suites and a single frame. The isolated
+source copies omitted the sibling projects' separate native Rust suites.
+
 ## Remaining work
 
-The cheapest next improvements are explicit fixed sizes at boundaries that
-already agree on a length. This requires changing constructors and consumers
-together. A zero index alone is insufficient evidence of a singleton.
+For an API with known array inputs, an explicit `#[?n; T]` signature is
+a small, local change that works even on the baseline. For fields that
+are always singletons, declaring `#[1; T]` at construction gives consumers
+a stronger guarantee, at the cost of updating dynamic signatures together.
 
-A larger change would carry symbolic length relationships through generic
-record parameters and tuple returns, including persistence helpers. It
-would let more callers share one proof, at the cost of checking each return,
-merge and resize and invalidating cached summaries when callees change.
-The potential benefit is unmeasured. Trial annotations on 28 restored
-Gdev resources hit dynamic signatures even after removing a concrete
-annotation on the restore helper.
+A larger project would infer minimum lengths and relationships between
+fields required by a generic body, then check those requirements at every
+call. That could cover more of the remaining zero indexes. It would also
+require propagation through higher-order calls, diagnostics that point to
+both the use and the caller, and cache invalidation for changed requirements.
+The benefit is unmeasured. An unchecked zero index alone cannot establish
+that an input is nonempty.
