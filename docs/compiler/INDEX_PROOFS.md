@@ -336,16 +336,75 @@ checks. Its 16 native checks passed separately. The Gdev edits touched
 42 files including tests and support code. The Wchair edit took one
 line. Neither experiment changed the sibling checkouts.
 
+### Literal lengths through local bindings
+
+The prior experiment exposed a distinction between an array literal
+written in a record and the same literal given a local name first.
+At `09bfb78a`, moving `#[initial_state]` into `let state = #[initial_state]`
+lost the length before `$Access { state, ... }` checked its fields. In
+Gdev's colony path constructor the checker reported a mismatch between
+`#[State]` and `#[1; State]`.
+
+The source checker now associates an unannotated local with its array
+literal. A simple alias can forward this evidence. An `if` expression
+keeps it when both arms have the same count. At a fixed-length use,
+the checker builds a type from the literal's actual count and the
+local's element type. Ordinary unification checks both against the
+consumer's requirements. The binding itself remains growable.
+
+The lookup is specific to the current binding version. An indexed
+write preserves the outer count. For example, Gdev's kite test updates
+`building_state[0].sites` and `building_state[0].next_id` before storing
+the array in a record. The lookup stops at whole-array rebindings,
+loop carries and outer locals of repeatable handlers. An explicit
+dynamic annotation also discards the evidence. The
+[fixture](../../compiler-goose/tests/fixtures/local_array_lengths.sq)
+exercises dynamic and fixed consumers, growth, aliases, and both forms
+of record field syntax. The session test changes the count and adds a
+truncating loop backedge, then restores the original program.
+
+The same 157 Gdev sites gained proofs with these source changes.
+
+| Gdev changes | Explicit lengths | With local inference |
+| --- | ---: | ---: |
+| Field declarations | 27 | 27 |
+| Readers | 2 | 2 |
+| Constructor locals in the game | 32 | 0 |
+| Test and support code | 31 | 0 |
+| Total changed lines | 92 | 29 |
+
+One reader takes a concrete staffing record and can infer the type
+of `owners.state`. The other takes a generic record. Removing its local
+array annotation leaves 156 proofs. Keeping `#[1; scalar_state.State]`
+there restores the proof for `state_owner[0]`. Wchair already wrote
+the literal in the record and still needs just the one field change.
+
+With one frontend worker, the shorter Gdev patch produced the same
+Wasm as the fully annotated patch on both the frozen and live sources.
+On the earlier 28-resource experiment, removing all 28 constructor
+annotations also produced byte-identical Wasm. The previous compiler
+rejected that version at `orbit: orbit_state`.
+
+The three unedited snapshots produced the same runtime-check Wasm as
+`09bfb78a`. The unedited and patched Gdev builds matched on the first
+hardware frame PNG and trace. The proof counts above still require
+source changes to the field declarations.
+
+The shorter patch passed 1,461 Gdev guest checks and 16 native checks
+with unchanged test sources. The kite module exports `stream` and has
+no `test_` entries. Running that export for scenarios 0 through 31
+produced identical drawing data to the original game on the previous
+compiler.
+
 ## Remaining work
 
-The low-effort change is to annotate resources that always exist,
-starting with Wchair's one field. An exact length rules out empty
-states, so each resource needs a check of its lifetime. Gdev also
-needs matching changes in test fixtures that construct the records.
+A resource with a guaranteed lifetime can use a fixed field declaration.
+This preserves the length for every reader, at the cost of excluding empty
+or differently sized values. An explicitly dynamic field still carries
+no length guarantee across a function boundary.
 
-The larger compiler change would preserve a literal's length through
-local inference until a consumer chooses a fixed or dynamic array.
-That would remove repeated annotations at construction. The checker
-would need to handle multiple consumers, rebindings and branches that
-choose different lengths. The 184 proofs above measure explicit source
-changes. How many could be recovered automatically remains unmeasured.
+More than one level of projection remains a common gap. For instance,
+an unannotated parameter can expose `access.salt.state[0]` without a
+concrete type for `salt`. Extending the caller analysis to carry nested
+field paths would require following each path through updates and joins,
+and rejecting any path that a caller can replace with a shorter array.

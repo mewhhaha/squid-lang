@@ -648,6 +648,13 @@ Range       = Expression ".." Expression
   `%[1, 2, 3]` builds packed sequential `%[T]` (`Packed T`); `~[1, 2, 3]` builds
   sequence `~[T]` (`Seq T`). Empty `#[]`, `%[]`, and `~[]` require an expected
   type.
+- A simple unannotated `let` binding of an array literal retains its
+  length for a use that expects a fixed array. The checker unifies the
+  actual count and element type with the expected type. It follows
+  unannotated aliases and `if` expressions whose arms agree on the count.
+  Writes to an element or its fields preserve the outer array's count.
+  Other uses retain the dynamic array type. Explicit dynamic annotations,
+  whole-array rebindings and loop carries do not inherit this evidence.
 - Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
   (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
   sequences, ranges (`0..n`), and any iterable.

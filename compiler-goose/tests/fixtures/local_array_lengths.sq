@@ -1,0 +1,33 @@
+type State is data = $State { slots: #[2; U32] }
+
+func read (state: State): U32 => state.slots[0] + state.slots[1]
+func pair (xs: #[2; U32]): U32 => xs[1]
+func count (xs: #[U32]): U32 => xs.length
+
+io run (n: U32): U32 =>
+  let slots = if n > 0 then #[n, 7] else #[3, 5]
+  let first = count slots
+  let second = pair slots
+  let third = read ($State { slots })
+  return first + second + third
+
+io grow (n: U32): U32 =>
+  let slots = #[n, 5]
+  let before = pair slots
+  slots := self.push n
+  return before + slots.length
+
+io named (n: U32): U32 =>
+  let values = #[n, 4]
+  let alias = values
+  return read ($State { slots: alias })
+
+type Cell is data = $Cell { value: U32 }
+type Row is data = $Row { cells: #[1; Cell] }
+
+io updated (n: U32): U32 =>
+  let cells = #[$Cell { value: 0 }]
+  cells[0] := $Cell { value: n }
+  cells[0].value := self + 1
+  let row = $Row { cells }
+  return row.cells[0].value

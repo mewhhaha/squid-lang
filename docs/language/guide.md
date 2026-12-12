@@ -1027,6 +1027,29 @@ For a span, `use require (xs.has_slice start count)` validates the range
 `xs[start]` directly, the checker also needs to know that `count` is
 positive.
 
+When a record field expects a fixed length, you can name the array
+before constructing the record.
+
+```squid
+type State is data = $State { slots: #[1; U32] }
+
+func initial (n: U32): State =>
+  let slots = #[n]
+  return $State { slots }
+```
+
+The checker remembers the literal's length for both `{ slots }` and
+`{ slots: slots }`. You can also pass the local directly to a function
+expecting `#[1; U32]`. An unannotated alias keeps the length, as does
+`if flag then #[1] else #[2]`. A branch that produces a different count
+prevents that proof.
+
+Writing `slots[0] := n` preserves the count. The local can still grow.
+After `slots := self.push n` the new value
+cannot use the original length. Writing `let slots: #[U32] = #[n]`
+also discards the length. Use `#[1; U32]` when the binding itself must
+stay fixed.
+
 An explicit fixed-length result type also works with `std/array.generate`
 when the count is an integer literal. The compiler checks that the count
 matches the annotation.

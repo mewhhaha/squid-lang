@@ -1601,3 +1601,60 @@ io run (at: U32): U32 =>
         update(&mut client, &changed).assert_fails_with_code("index_proof_required");
     }
 }
+
+#[test]
+fn local_array_literals_keep_their_length_only_for_matching_consumers() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/local_array_lengths.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 2), 18);
+    assert_eq!(word(&mut guest, "run", 0), 15);
+    assert_eq!(word(&mut guest, "grow", 8), 8);
+    assert_eq!(word(&mut guest, "named", 9), 13);
+    assert_eq!(word(&mut guest, "updated", 23), 24);
+
+    for changed in [
+        source.replace("#[3, 5]", "#[3]"),
+        source.replace("#[n, 4]", "#[n]"),
+        source.replace("let values =", "let values: #[U32] ="),
+        source.replace(
+            "let alias = values",
+            "values := self.truncate 1\n  let alias = values",
+        ),
+        source.replace(
+            "let alias = values",
+            "if n == 0:\n    values := self.truncate 1\n  let alias = values",
+        ),
+        source.replace("before + slots.length", "before + pair slots"),
+        source.replace(
+            "  cells[0] :=",
+            "  cells := self.push ($Cell { value: 2 })\n  cells[0] :=",
+        ),
+    ] {
+        strict_compile(&changed, true).assert_fails_with_code("type_mismatch");
+    }
+}
+
+#[test]
+fn literal_lengths_follow_local_versions_across_edits_and_loops() {
+    let source = r####"func first (xs: #[1; U32]): U32 => xs[0]
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let sum = 0u32
+  for i in 0..n:
+    sum := self + first xs
+  return sum
+"####;
+    let (_project, mut client) = new_session(source, BuildOptions::default());
+    client.build().unwrap().assert_ok();
+    for changed in [
+        source.replace("#[n]", "#[n, n]"),
+        source.replace("first xs", "first xs\n    xs := self.truncate 0"),
+    ] {
+        update(&mut client, &changed).assert_fails_with_code("type_mismatch");
+        let restored = update(&mut client, source);
+        restored.assert_ok();
+        assert_eq!(word(&mut guest(&restored), "run", 3), 9);
+    }
+}
