@@ -150,15 +150,15 @@ in the message. A known short argument gets `array_bounds`. An unknown
 length gets `index_proof_required`.
 
 The first pass tries the local proof first. When that fails, it can record
-a requirement on a parameter or one field of a parameter. Later passes
-match direct uses across the project. Each call must supply a sufficient
-lower bound or pass the requirement to a parameter of its own. This can
-follow an element write, an update to a different field or a helper that
-returns the same field length on every path. A record literal can pass the
-requirement to the array stored in that field.
+a requirement on a parameter or a path of up to two fields. Later
+passes match direct uses across the project. Each call must supply a
+sufficient lower bound or pass the requirement to a parameter of its
+own. This can follow an element write, an update to a different field
+or a helper that returns the same field length on every path. A record
+literal can pass the requirement to the array stored in that field.
 
 An equal or stronger requirement already recorded on the same parameter
-and field ends that propagation path. A recursive call with a different
+and field path ends that propagation path. A recursive call with a different
 argument still needs a proof. The checker compares distinct visited calls
 with the inventory of uses. Missing callers, indirect references and
 implicit dispatch prevent this inference. Host entries cannot assume a
@@ -396,6 +396,59 @@ no `test_` entries. Running that export for scenarios 0 through 31
 produced identical drawing data to the original game on the previous
 compiler.
 
+### Nested fields at direct calls
+
+At `39efdb6e`, the checker could compare two fields in a local guard
+but dropped a request for `access.salt.state[0]` before looking at
+callers. The requirement now carries a module and field symbol for
+each component. For example, a callee using `pool.state[0]` and a caller
+passing `access.salt` can supply the two names from different modules.
+The [recorded example](../../compiler-goose/tests/fixtures/nested_minimum.sq)
+uses a fixed field in a nominal record inside a structural record.
+
+The checker compares the full path when matching guards or combining
+requirements. It follows local aliases and checks the declared field
+types in order. A record literal or a field replacement moves the
+remaining requirement to the value supplied for that field. A helper
+returning a record can forward the requirement when all paths return
+the same outer field unchanged. A third projection or an indexed parent
+stops inference.
+
+With the same 29-line Gdev patch, 99 remaining first failures contained
+a constant index after two fields. Of those, 66 indexed a field named
+`state`. The first experiment proved 23 of those 66. Following aliases,
+assigned values and unchanged fields of returned records brought that
+to 26, including six writes. These are additional to the 157 local
+proofs above, for 183 distinct sites in the patched snapshot.
+
+The diagnostic builds for both `39efdb6e` and this change kept each
+source location separate through all forwarding steps. They counted
+a failure at a caller against the original access, including when
+another call to the same function succeeded. This survey stops before
+emission. A separate strict program used Gdev's building-picture
+types, reader and writer with Ink's stored draw and matrix types.
+The baseline rejected `access.building_pictures.state[0] := state`.
+The new Wasm wrote and read back rebuilt counts of 0, 42 and 1,234,567.
+
+On unedited Gdev, Wchair and Ink, the new analysis proved no
+additional first failures. The same 29 lines of Gdev changes still
+supply the singleton guarantees. Of the 40 remaining nested `state`
+sites in that experiment, 23 reached at least one argument without
+a proof. Nine of those sites had a failed call in `scenes.sq`.
+
+With runtime checks and one frontend worker, all three unedited
+snapshots emitted byte-identical Wasm to `39efdb6e`. The live Gdev
+builds also matched at eight workers. The first hardware frame PNG
+and trace matched the baseline with and without the singleton patch.
+These checks cover one frame.
+
+Ten alternating pairs of cold builds of the unedited Gdev snapshot
+used runtime checks, eight frontend workers and 340 fresh modules.
+Median wall time was 581.5 ms at `39efdb6e` and 581 ms with this change.
+The ranges overlapped at 559–623 ms and 540–724 ms. Both compilers
+again produced the same two Wasm variants at eight workers in a
+separate comparison. Both variants passed Wasm validation.
+
 ## Remaining work
 
 A resource with a guaranteed lifetime can use a fixed field declaration.
@@ -403,8 +456,8 @@ This preserves the length for every reader, at the cost of excluding empty
 or differently sized values. An explicitly dynamic field still carries
 no length guarantee across a function boundary.
 
-More than one level of projection remains a common gap. For instance,
-an unannotated parameter can expose `access.salt.state[0]` without a
-concrete type for `salt`. Extending the caller analysis to carry nested
-field paths would require following each path through updates and joins,
-and rejecting any path that a caller can replace with a shorter array.
+A sequence of helpers can rebuild the same record many times. For
+example, Gdev's scene initialization passes `access` through several
+resets and callbacks before calling `buildings.reset_storage`. Tracking
+which fields each helper can replace could preserve more proofs across
+that sequence. An unknown callback still needs an explicit guarantee.

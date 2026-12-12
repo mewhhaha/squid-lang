@@ -453,9 +453,11 @@ unique ownership (`own`) rather than separate grow/resize types:
   caller. Explicit owned array annotations still constrain the argument.
   An indexing requirement alone establishes no minimum length.
 - **Caller-proved bounds** apply in strict index mode. A constant index
-  `k` into a parameter or one of its collection fields can require a
-  minimum of `k + 1` elements at each direct call. A forwarding function
-  may pass the requirement to its own callers if it preserves that length.
+  `k` into a parameter or a collection reached through up to two named
+  fields can require at least `k + 1` elements at each direct call. A
+  forwarding function may pass the requirement to its callers if it
+  preserves that length. Replacing the collection or an enclosing record
+  requires a proof for the replacement.
   Recursive calls have the same obligation. The checker requires a known
   set of direct uses and rejects a missing proof, including an unknown
   argument length. Host inputs and indirect uses require an independent

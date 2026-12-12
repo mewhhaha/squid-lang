@@ -1300,12 +1300,91 @@ io run (i: U32): U32 => first #[i] i
 }
 
 #[test]
+fn nested_updates_use_the_callers_declared_length() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/nested_minimum.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    assert_eq!(word(&mut guest(&result), "run", 42), 42);
+    reject_index_proof(
+        &source
+            .replace("#[1; U32]", "#[U32]")
+            .replace("#[0u32]", "#[]"),
+        "array_bounds",
+    );
+}
+
+#[test]
+fn nested_guards_require_the_same_owner_and_both_fields_on_every_path() {
+    let source = r####"type Pool = { state: #[U32], tag: U32 }
+type World = { salt: Pool }
+func head access: U32 => access.salt.state[0]
+func guarded (world: own World) -> (n: U32): U32 =>
+  if world.salt.state.length == 0:
+    return 0
+  world.salt.tag := n
+  return head world
+io probe (xs: #[U32]): U32 => guarded { salt: { state: @copy xs, tag: 0 } } 8
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| source_span(source, trap) != "@copy xs");
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "probe", array([])), U32(0));
+    assert_eq!(call(&mut guest, "probe", array([6])), U32(6));
+
+    for update in [
+        "world.salt.state := #[]",
+        "if n == 8:\n    world.salt.state := #[]",
+    ] {
+        reject_index_proof(
+            &source.replace("world.salt.tag := n", update),
+            "index_proof_required",
+        );
+    }
+    reject_index_proof(
+        &source.replace(
+            "world.salt.tag := n",
+            "world.salt := { state: #[], tag: n }",
+        ),
+        "array_bounds",
+    );
+
+    let different_fields = r####"func read w: U32 => w.a.x[0] + w.a.y[0] + w.b.x[0]
+io run (n: U32): U32 => read { a: { x: #[n], y: #[n] }, b: { x: #[n] } }
+"####;
+    for bad in ["y: #[n]", "b: { x: #[n]"] {
+        reject_index_proof(
+            &different_fields.replace(bad, &bad.replace("#[n]", "#[]")),
+            "array_bounds",
+        );
+    }
+}
+
+#[test]
+fn nested_requirements_follow_unchanged_fields_through_returned_records() {
+    let source = r####"func head access: U32 => access.salt.state[0]
+func bump (own w) =>
+  w.tag := 9u32
+  return w
+func pick (own w) => head (bump w)
+io run (n: U32): U32 => pick { salt: { state: #[n] }, tag: 0u32 }
+"####;
+    let result = strict_compile(source, false);
+    assert_eq!(word(&mut guest(&result), "run", 17), 17);
+    reject_index_proof(
+        &source.replace("w.tag := 9u32", "w.salt.state := #[]"),
+        "index_proof_required",
+    );
+}
+
+#[test]
 fn editing_either_side_rechecks_cross_module_field_requirements() {
     let project = TempProject::new().unwrap();
     let helper = "pub func pair s: U32 => s.values[0] + s.values[1]\n";
     let main = r####"import { pair } from "./helper"
-func forward s => pair s
-io run (i: U32): U32 => forward { values: #[i, 9] }
+func forward s =>
+  let pool = s.pool
+  return pair pool
+io run (i: U32): U32 => forward { pool: { values: #[i, 9] } }
 "####;
     let path = project.write("helper.sq", helper).unwrap();
     let entry = project.write("main.sq", main).unwrap();
@@ -1324,7 +1403,7 @@ io run (i: U32): U32 => forward { values: #[i, 9] }
         failed.assert_fails_with_code("array_bounds");
         let message = &failed.diagnostics[0].message;
         assert!(
-            message.contains("values")
+            message.contains("pool.values")
                 && message.contains("at least 2")
                 && message.contains("helper.sq"),
             "{message}"

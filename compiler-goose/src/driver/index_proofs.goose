@@ -67,6 +67,17 @@ fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_bind
     return -1;
 }
 
+// A forwarded projection can join names from different modules.
+struct FieldRef {
+    unit: u32 = 0,
+    symbol: u32 = 0,
+}
+
+fn fieldName(units: const Module[:], field: FieldRef) -> const u8[:] {
+    if field.symbol == 0 { return ""; }
+    return units[field.unit - 1].fieldSpelling(field.symbol).value;
+}
+
 struct Failure {
     node: u32 = 0,
     impossible: bool = false,
@@ -74,8 +85,8 @@ struct Failure {
     minimum: u32 = 0,
     source: u32 = 0,
     source_unit: u32 = 0,
-    field_unit: u32 = 0,
-    field: u32 = 0,
+    field: FieldRef = FieldRef {..},
+    nested: FieldRef = FieldRef {..},
 }
 
 struct OwnerPath {
@@ -5179,8 +5190,8 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
 struct Minimum {
     function: BindingRef,
     parameter: u32,
-    field_unit: u32,
-    field: u32,
+    field: FieldRef = FieldRef {..},
+    nested: FieldRef = FieldRef {..},
     count: u32,
     source_unit: u32,
     source: u32,
@@ -5204,8 +5215,26 @@ fn firstNeed(pass: const ProofPass&, target: BindingRef) -> i64 {
     return -1;
 }
 
-fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:], need: Minimum) -> bool {
-    if path.binding == 0 || path.field2 != 0 || path.idx_binding != 0 || path.has_idx_const { return false; }
+fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], target: OwnerPath, facts: const Fact[:], need: Minimum) -> bool {
+    var path = target;
+    // A local alias can name the collection or an enclosing record.
+    // Compose only complete paths, never a truncated prefix.
+    for hop in 0..8 {
+        if path.binding == 0 || path.idx_binding != 0 || path.has_idx_const ||
+            path.binding >= definitions.len || definitions[path.binding] == 0 { break; }
+        if lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return false; }
+        var original = extractOwnerPath(m, definitions, definitions[path.binding]);
+        if original.binding == 0 { break; }
+        if original.field1 == 0 {
+            original.field1 = path.field1;
+            original.field2 = path.field2;
+        } else if path.field1 != 0 {
+            if original.field2 != 0 || path.field2 != 0 { return false; }
+            original.field2 = path.field1;
+        }
+        path = original;
+    }
+    if path.binding == 0 || path.idx_binding != 0 || path.has_idx_const { return false; }
     if lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return false; }
     let body .= m.body(pass.caller);
     if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
@@ -5214,18 +5243,22 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
     next.calls = 0;
     next.seen = 0;
     if path.field1 != 0 {
-        if next.field != 0 || !m.fieldSpelling(path.field1).present { return false; }
-        next.field_unit = m.unit;
-        next.field = path.field1;
+        let first = m.fieldSpelling(path.field1);
+        if !first.present || need.nested.symbol != 0 { return false; }
+        next.field = FieldRef {m.unit, path.field1};
+        next.nested = need.field;
+        if path.field2 != 0 {
+            let second = m.fieldSpelling(path.field2);
+            if !second.present || need.field.symbol != 0 { return false; }
+            next.nested = FieldRef {m.unit, path.field2};
+        }
     }
     for p, pi in m.bodyParameters(body) {
         if p.binding == 0 { continue; }
         var budget: i64 = 48;
         if path.field1 != 0 {
-            if !keepsPathLengthWithin(m, definitions, path.binding, p.binding, path.field1, 0, false, budget) { continue; }
-        } else if need.field != 0 {
-            // A field name from another module uses that module's symbol
-            // table. Only forward the unchanged record here.
+            if !keepsPathLengthWithin(m, definitions, path.binding, p.binding, path.field1, path.field2, false, budget) { continue; }
+        } else if need.field.symbol != 0 {
             if path.binding != p.binding { continue; }
         } else if !keepsLength(m, definitions, path.binding, p.binding) { continue; }
         if lastOwnerInvalidation(m, definitions, p.binding, facts) >= 0 { return false; }
@@ -5236,7 +5269,7 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
             let old = pass.needs[at];
             at = old.previous;
             if old.parameter == next.parameter &&
-                old.field_unit == next.field_unit && old.field == next.field && old.count >= next.count { return true; }
+                old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
         }
         pass.heads.insert(next.function, pass.needs.len);
         pass.needs.push(next);
@@ -5248,20 +5281,12 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
 fn inferMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], path: OwnerPath, index: u32, facts: const Fact[:], site: u32) -> bool {
     let k, known = sameConstU32(m, definitions, index);
     if !known || k == 0xffffffff { return false; }
-    var receiver = path;
-    // A local alias of a field carries the same requirement on its owner.
-    if receiver.binding != 0 && receiver.field1 == 0 && receiver.idx_binding == 0 && !receiver.has_idx_const &&
-        receiver.binding < definitions.len && definitions[receiver.binding] != 0 {
-        if lastOwnerInvalidation(m, definitions, receiver.binding, facts) >= 0 { return false; }
-        let original = extractOwnerPath(m, definitions, definitions[receiver.binding]);
-        if original.binding != 0 { receiver = original; }
-    }
-    return requireMinimum(pass, m, definitions, receiver, facts, Minimum {
-        function: BindingRef {binding: 0, ..}, parameter: 0, field_unit: m.unit, field: 0,
+    return requireMinimum(pass, m, definitions, path, facts, Minimum {
+        function: BindingRef {binding: 0, ..}, parameter: 0,
         count: k + 1, source_unit: m.unit, source: site, ..});
 }
 
-fn declaredMemberMinimum(m: const Module&, ty: u32, member: const u8[:]) -> u32 {
+fn declaredMemberType(m: const Module&, ty: u32, member: const u8[:]) -> u32 {
     var record = m.types.node(ty);
     if record.tag == types::Tag.usage { record = m.types.node(record.a); }
     if record.tag == types::Tag.nominal {
@@ -5278,19 +5303,26 @@ fn declaredMemberMinimum(m: const Module&, ty: u32, member: const u8[:]) -> u32 
         let field = m.types.recordField(record, i);
         let spelling = m.fieldSpelling(field.name);
         if !spelling.present || spelling.value != member { continue; }
-        let fixed, known = literalLengthFromType(m, field.ty);
-        if known { return fixed; }
-        let minimum = storage::minLengthOf(m.types, field.ty);
-        if minimum.present { return minimum.value; }
+        return field.ty;
     }
     return 0;
 }
 
-fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], facts: const Fact[:]) -> Interval {
+fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:]) -> Interval {
     var budget: i64 = 192;
-    var bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget);
-    let minimum = declaredMemberMinimum(m, m.typeOf(arg), member);
-    if minimum > bound.lo && minimum <= bound.hi { bound.lo = minimum; }
+    var bound = Interval {0, 0xffffffff};
+    var ty = declaredMemberType(m, m.typeOf(arg), member);
+    if inner.len != 0 {
+        if ty != 0 { ty = declaredMemberType(m, ty, inner); }
+    } else {
+        bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget);
+    }
+    if ty != 0 {
+        let fixed, known = literalLengthFromType(m, ty);
+        if known { return Interval {fixed, fixed}; }
+        let minimum = storage::minLengthOf(m.types, ty);
+        if minimum.present && minimum.value > bound.lo && minimum.value <= bound.hi { bound.lo = minimum.value; }
+    }
     let b = local(m, arg);
     if b == 0 || lastOwnerInvalidation(m, definitions, b, facts) >= 0 { return bound; }
     var i = facts.len;
@@ -5302,10 +5334,14 @@ fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u3
             let term = if left { f.left } else { f.right };
             let target = lengthTargetNode(units, m, origin(m, definitions, term));
             let path = extractOwnerPath(m, definitions, target);
-            if path.field1 == 0 || path.field2 != 0 { continue; }
+            if path.field1 == 0 || (path.field2 == 0) != (inner.len == 0) { continue; }
             let spelling = m.fieldSpelling(path.field1);
             if !spelling.present || spelling.value != member { continue; }
-            if !sameOwnerPath(m, definitions, OwnerPath {binding: b, field1: path.field1, ..}, path) { continue; }
+            if path.field2 != 0 {
+                let nested = m.fieldSpelling(path.field2);
+                if !nested.present || nested.value != inner { continue; }
+            }
+            if !sameOwnerPath(m, definitions, OwnerPath {binding: b, field1: path.field1, field2: path.field2, ..}, path) { continue; }
             let other = if left { f.right } else { f.left };
             let value = numberRange(units, m, definitions, other, facts[..i], [], budget);
             bound = constrainInterval(bound, value, if left { f.comparison } else { reversedComparison(f.comparison) });
@@ -5348,30 +5384,38 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
         let arg = call.arguments[need.parameter];
         var budget: i64 = 192;
         var range = Interval {0, 0xffffffff};
-        var path = extractOwnerPath(m, definitions, arg);
-        if need.field == 0 {
-            range = lengthRange(units, m, definitions, arg, facts, budget);
-        } else {
-            let name = units[need.field_unit - 1].fieldSpelling(need.field);
-            if !name.present { return Failure {node: arg, ..}; }
-            range = memberMinimum(units, m, definitions, arg, name.value, facts);
-            if range.lo >= need.count { continue; }
-            // A record literal can forward an array parameter into a field.
-            let value = recordMember(m, origin(m, definitions, arg), name.value);
-            if value != 0 {
-                path = extractOwnerPath(m, definitions, value);
-                need.field = 0;
-            } else {
-                let owner = forwardedRecord(units, m, definitions, facts, pass.caller, arg, name.value);
-                path = OwnerPath {binding: owner, ..};
+        var current = arg;
+        var path = OwnerPath {..};
+        while need.field.symbol != 0 {
+            let name = fieldName(units, need.field);
+            range = memberMinimum(units, m, definitions, current, name, fieldName(units, need.nested), facts);
+            if range.lo >= need.count || range.hi < need.count { break; }
+            // A literal or replacement starts a new proof at the assigned
+            // value. Consume exactly one component before checking it.
+            if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
+            let _, value = fieldSource(m, origin(m, definitions, current), name);
+            if value == 0 {
+                path = extractOwnerPath(m, definitions, current);
+                if path.field1 == 0 {
+                    let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, name);
+                    if owner != 0 { path.binding = owner; }
+                }
+                break;
             }
+            current = value;
+            need.field = need.nested;
+            need.nested = FieldRef {..};
+        }
+        if need.field.symbol == 0 {
+            range = lengthRange(units, m, definitions, current, facts, budget);
+            path = extractOwnerPath(m, definitions, current);
         }
         if range.lo >= need.count { continue; }
         if range.hi >= need.count && requireMinimum(pass, m, definitions, path, facts, need) { continue; }
         return Failure {
             node: arg, impossible: range.hi < need.count, minimum: need.count,
             source: need.source, source_unit: need.source_unit,
-            field_unit: pass.needs[ni].field_unit, field: pass.needs[ni].field, ..};
+            field: pass.needs[ni].field, nested: pass.needs[ni].nested, ..};
     }
     return Failure {..};
 }
@@ -5439,9 +5483,11 @@ fn describeFailure(units: const Module[:], failure: Failure, origin_path: const 
         return;
     }
     message.append("This argument");
-    if failure.field != 0 {
-        let name = units[failure.field_unit - 1].fieldSpelling(failure.field);
-        if name.present { message.append("'s field `"); message.append(name.value); message.append("`"); }
+    if failure.field.symbol != 0 {
+        message.append("'s field `");
+        message.append(fieldName(units, failure.field));
+        if failure.nested.symbol != 0 { message.append("."); message.append(fieldName(units, failure.nested)); }
+        message.append("`");
     }
     message.append(" needs at least ");
     squid_direct_function::appendU32Dec(message, failure.minimum);

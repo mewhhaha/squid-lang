@@ -977,10 +977,22 @@ io probe (xs: #[U32]): U32 =>
 
 Changing the guard to `xs.length < 1` leaves the call unproved. The
 diagnostic points to the argument and names the access in `second`.
-This also works for a field such as `s.values[1]`, including element
-writes on an owned record. The compiler follows direct calls across
-modules. For a callback, an unused helper or a host entry, give the
-parameter an appropriate length in its type or guard the access locally.
+
+The same rule applies through two fields. Here the caller supplies the
+length, so `first` can stay generic.
+
+```squid
+func first world: U32 => world.pool.values[0]
+
+io sample (n: U32): U32 => first { pool: { values: #[n] } }
+```
+
+Passing `{ pool: { values: #[] } }` makes the diagnostic name
+`pool.values`. Writing an element of an owned array preserves its length.
+Replacing `pool` or `pool.values` requires a fresh proof. The compiler
+follows direct calls across modules. For a callback, an unused helper or
+a host entry, give the parameter an appropriate length in its type or
+guard the access locally.
 
 You can also put the check in a validator. Here `require` traps when
 its argument is false. Once `exact` returns, the decoder knows that both
