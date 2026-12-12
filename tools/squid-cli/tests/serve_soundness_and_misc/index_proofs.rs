@@ -1615,6 +1615,48 @@ io run (n: U32): U32 => pick { salt: { state: #[n] }, tag: 0u32 }
 }
 
 #[test]
+fn nested_return_lengths_follow_indexed_writes_and_all_returns() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/nested_return_length.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut instance = guest(&result);
+    assert_eq!(word(&mut instance, "run", 0), 9);
+    assert_eq!(word(&mut instance, "run", 33), 42);
+    reject_index_proof(&source.replace("#[0u32, 9u32]", "#[0u32]"), "array_bounds");
+    for edit in ["world.pool.values := #[]", "world.pool := { values: #[] }"] {
+        reject_index_proof(
+            &source.replace("    return world", &format!("    {edit}\n    return world")),
+            "index_proof_required",
+        );
+    }
+}
+
+#[test]
+fn a_guard_follows_a_returned_sibling_update_but_not_a_replacement() {
+    let source = r####"type Pool = { values: #[U32], tag: U32 }
+type World = { pool: Pool }
+func change (world: own World) -> (n: U32) =>
+  world.pool.tag := n
+  return world
+func guarded (world: own World) -> (n: U32): U32 =>
+  if world.pool.values.length == 0:
+    return 0
+  let next = change world n
+  return next.pool.values[0]
+io run (xs: #[U32]): U32 => guarded { pool: { values: @copy xs, tag: 0 } } 8
+"####;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| source_span(source, trap) != "@copy xs");
+    let mut instance = guest(&result);
+    assert_eq!(call(&mut instance, "run", array([])), U32(0));
+    assert_eq!(call(&mut instance, "run", array([42])), U32(42));
+    reject_index_proof(
+        &source.replace("world.pool.tag := n", "world.pool.values := #[]"),
+        "index_proof_required",
+    );
+}
+
+#[test]
 fn editing_either_side_rechecks_cross_module_field_requirements() {
     let project = TempProject::new().unwrap();
     let helper = "pub func pair s: U32 => s.values[0] + s.values[1]\n";

@@ -375,14 +375,17 @@ fn literalLengthFromType(m: const Module&, raw_ty: u32) -> u32, bool {
 // different arguments, and a record update may replace just one field.
 fn priorLengthPath(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:]) -> OwnerPath {
     let unknown = OwnerPath {..};
-    if path.field2 != 0 || path.has_idx_const || path.idx_binding != 0 { return unknown; }
+    if path.has_idx_const || path.idx_binding != 0 { return unknown; }
     if path.field1 == 0 { return priorMemberPath(units, m, definitions, path, facts, []); }
     let spelling = m.fieldSpelling(path.field1);
     if !spelling.present { return unknown; }
-    return priorMemberPath(units, m, definitions, path, facts, spelling.value);
+    if path.field2 == 0 { return priorMemberPath(units, m, definitions, path, facts, spelling.value); }
+    let second = m.fieldSpelling(path.field2);
+    if !second.present { return unknown; }
+    return priorMemberPath(units, m, definitions, path, facts, spelling.value, second.value);
 }
 
-fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:], member: const u8[:]) -> OwnerPath {
+fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, facts: const Fact[:], member: const u8[:], inner: const u8[:] = []) -> OwnerPath {
     let unknown = OwnerPath {..};
     var call: u32 = 0;
     var slot: i64 = -1;
@@ -392,9 +395,14 @@ fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const 
         if tag == core::Tag.call || tag == core::Tag.apply {
             call = src;
         } else if member.len != 0 {
-            let base, value = fieldSource(m, src, member);
-            if base != 0 { return OwnerPath {binding: local(m, base), field1: path.field1, ..}; }
-            return extractOwnerPath(m, definitions, value);
+            let base, value = fieldSource(m, src, member, inner);
+            if base != 0 { return OwnerPath {binding: local(m, base), field1: path.field1, field2: path.field2, ..}; }
+            var prior = extractOwnerPath(m, definitions, value);
+            if inner.len != 0 {
+                if prior.field1 != 0 || prior.has_idx_const || prior.idx_binding != 0 { return unknown; }
+                prior.field1 = path.field2;
+            }
+            return prior;
         } else {
             return unknown;
         }
@@ -407,8 +415,8 @@ fn priorMemberPath(units: const Module[:], m: const Module&, definitions: const 
         }
     }
     if call == 0 { return unknown; }
-    let summary, arg = selectedCallLength(units, m, call, member, slot);
-    if summary.kind == 4 { return OwnerPath {binding: local(m, arg), field1: path.field1, ..}; }
+    let summary, arg = selectedCallLength(units, m, call, LengthSelection {member: member, inner: inner, slot: slot});
+    if summary.kind == 4 { return OwnerPath {binding: local(m, arg), field1: path.field1, field2: path.field2, ..}; }
     if summary.kind == 1 && summary.add_const == 0 { return extractOwnerPath(m, definitions, arg); }
     return unknown;
 }
@@ -2432,6 +2440,14 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
     return false;
 }
 
+// Field names belong to the caller's module. Compare spellings when
+// following the same selection through a callee in another module.
+struct LengthSelection {
+    member: const u8[:] = [],
+    inner: const u8[:] = [],
+    slot: i64 = -1,
+}
+
 struct ReturnLenSummary {
     kind: u8 = 0,       // 0=unknown, 1=param collection len + add_const, 2=param u32 val, 3=const len, 4=same field of param
     param_idx: i64 = 0,
@@ -2535,44 +2551,58 @@ fn recordMember(m: const Module&, id: u32, name: const u8[:]) -> u32 {
 
 // Returns the next record to inspect, or the value assigned to the field.
 // Indexed writes keep the field's length. A replacement starts a new proof.
-fn fieldSource(m: const Module&, id: u32, name: const u8[:]) -> u32, u32 {
+fn fieldSource(m: const Module&, id: u32, name: const u8[:], inner: const u8[:] = []) -> u32, u32 {
     if m.node(id).tag != core::Tag.update { return 0, recordMember(m, id, name); }
     let path = m.updateSelectors(id);
     let field = m.updateRootField(id);
     if field == 0 { return 0, 0; }
     let spelling = m.fieldSpelling(field);
     if !spelling.present { return 0, 0; }
-    if spelling.value != name || (path.len > 1 && path[1].kind == core::UpdateKind.index) {
-        return m.updateInfo(id).root, 0;
+    let root = m.updateInfo(id).root;
+    if spelling.value != name { return root, 0; }
+    let plain = m.updatePath(id);
+    if path.len == 1 || (path.len == 0 && plain.len == 1) { return 0, m.updateInfo(id).value; }
+    if path.len > 1 && path[1].kind == core::UpdateKind.index {
+        if inner.len == 0 { return root, 0; }
+        return 0, 0;
     }
-    if path.len == 1 || (path.len == 0 && m.updatePath(id).len == 1) { return 0, m.updateInfo(id).value; }
+    // A write below the outer field may still preserve the selected
+    // collection. Never forward a replacement of either field.
+    if inner.len != 0 && (path.len > 1 || plain.len > 1) {
+        if path.len > 1 && path[1].kind != core::UpdateKind.field { return 0, 0; }
+        let proj = if path.len > 1 { path[1].projection } else { plain[1] };
+        let second = m.fieldSpelling(projectionFieldSymbol(m, proj));
+        if second.present && (second.value != inner || (path.len > 2 && path[2].kind == core::UpdateKind.index)) {
+            return root, 0;
+        }
+    }
     return 0, 0;
 }
 
 // A merge may carry a parameter through different element updates on
 // each path. The result has a symbolic length only when both paths agree.
-recursive fn bindingLengthSummary(units: const Module[:], m: const Module&, params: const u32[:], body: u32, binding: u32, depth: u32, member: const u8[:], slot: i64) -> ReturnLenSummary {
+recursive fn bindingLengthSummary(units: const Module[:], m: const Module&, params: const u32[:], body: u32, binding: u32, depth: u32, selection: LengthSelection) -> ReturnLenSummary {
     if binding == 0 || depth > 8 { return ReturnLenSummary {..}; }
     let pi = findParamIndex(params, binding);
     if pi >= 0 {
-        if slot >= 0 { return ReturnLenSummary {..}; }
-        if member.len != 0 { return ReturnLenSummary {kind: 4, param_idx: pi, ..}; }
+        if selection.slot >= 0 { return ReturnLenSummary {..}; }
+        if selection.member.len != 0 { return ReturnLenSummary {kind: 4, param_idx: pi, ..}; }
         return ReturnLenSummary {kind: 1, param_idx: pi, ..};
     }
     let init = m.binding(binding).initializer;
-    if init != 0 { return summarizeExprLen(units, m, params, body, init, depth + 1, member, slot); }
+    if init != 0 { return summarizeExprLen(units, m, params, body, init, depth + 1, selection); }
     for merge in m.merges {
         if merge.result != binding { continue; }
-        let left = bindingLengthSummary(units, m, params, body, merge.then_binding, depth + 1, member, slot);
+        let left = bindingLengthSummary(units, m, params, body, merge.then_binding, depth + 1, selection);
         if left.kind == 0 { break; }
-        let right = bindingLengthSummary(units, m, params, body, merge.else_binding, depth + 1, member, slot);
+        let right = bindingLengthSummary(units, m, params, body, merge.else_binding, depth + 1, selection);
         if sameSummary(left, right) { return left; }
         break;
     }
     return ReturnLenSummary {..};
 }
 
-recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: const u32[:], body_root: u32, expr_id: u32, depth: u32, member: const u8[:] = [], slot: i64 = -1) -> ReturnLenSummary {
+recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: const u32[:], body_root: u32, expr_id: u32, depth: u32, selection: LengthSelection = LengthSelection {..}) -> ReturnLenSummary {
     if expr_id == 0 || depth > 8 { return ReturnLenSummary {..}; }
     var cur = expr_id;
     var suite_id = body_root;
@@ -2593,33 +2623,37 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
     if cur == 0 { return ReturnLenSummary {..}; }
     let n = m.node(cur);
     if n.tag == core::Tag.if_value {
-        let left = summarizeExprLen(units, m, params, suite_id, n.b, depth + 1, member, slot);
+        let left = summarizeExprLen(units, m, params, suite_id, n.b, depth + 1, selection);
         if left.kind == 0 { return left; }
-        let right = summarizeExprLen(units, m, params, suite_id, n.c, depth + 1, member, slot);
+        let right = summarizeExprLen(units, m, params, suite_id, n.c, depth + 1, selection);
         if sameSummary(left, right) { return left; }
         return ReturnLenSummary {..};
     }
-    if n.tag == core::Tag.reference && (slot >= 0 || member.len != 0) {
-        return bindingLengthSummary(units, m, params, suite_id, local(m, cur), depth, member, slot);
+    if n.tag == core::Tag.reference && (selection.slot >= 0 || selection.member.len != 0) {
+        return bindingLengthSummary(units, m, params, suite_id, local(m, cur), depth, selection);
     }
     if n.tag != core::Tag.call && n.tag != core::Tag.apply {
-        if slot >= 0 {
-            if n.tag == core::Tag.product && slot < m.children(cur).len {
-                return summarizeExprLen(units, m, params, suite_id, m.children(cur)[slot], depth + 1, member);
+        if selection.slot >= 0 {
+            if n.tag == core::Tag.product && selection.slot < m.children(cur).len {
+                return summarizeExprLen(units, m, params, suite_id, m.children(cur)[selection.slot], depth + 1, LengthSelection {member: selection.member, inner: selection.inner, ..});
             }
             return ReturnLenSummary {..};
         }
-        if member.len != 0 {
-            let base, value = fieldSource(m, cur, member);
-            if base != 0 { return summarizeExprLen(units, m, params, suite_id, base, depth + 1, member); }
-            return summarizeExprLen(units, m, params, suite_id, value, depth + 1);
+        if selection.member.len != 0 {
+            let base, value = fieldSource(m, cur, selection.member, selection.inner);
+            if base != 0 { return summarizeExprLen(units, m, params, suite_id, base, depth + 1, selection); }
+            let sub = summarizeExprLen(units, m, params, suite_id, value, depth + 1, LengthSelection {member: selection.inner, ..});
+            // After consuming a field, the remaining suffix alone cannot
+            // identify the same full path on a parameter.
+            if sub.kind == 4 { return ReturnLenSummary {..}; }
+            return sub;
         }
     }
     let lit, is_lit = literalLength(m, cur);
     if is_lit { return ReturnLenSummary {kind: 3, const_len: lit, ..}; }
     if n.tag == core::Tag.reference {
         let b = local(m, cur);
-        let summary = bindingLengthSummary(units, m, params, suite_id, b, depth, member, slot);
+        let summary = bindingLengthSummary(units, m, params, suite_id, b, depth, selection);
         if summary.kind != 0 { return summary; }
         // O(1) check of loops directly in suite_id (no full m.nodes scan)
         if suite_id != 0 && (m.node(suite_id).tag == core::Tag.suite || m.node(suite_id).tag == core::Tag.block_) {
@@ -2729,7 +2763,7 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         var cargs: u32[8] = [0; 8];
         var cargc: i64 = 0;
         let target, fsym = unwrapCallTarget(units, m, cur, cargs[..], cargc);
-        if slot < 0 && member.len == 0 && fsym != 0 && cargc >= 1 {
+        if selection.slot < 0 && selection.member.len == 0 && fsym != 0 && cargc >= 1 {
             let sp = m.fieldSpelling(fsym);
             if sp.present && (sp.value == "reverse_range" || sp.value == "reverse" || sp.value == "copy" || sp.value == "reserve") {
                 return summarizeExprLen(units, m, params, body_root, cargs[0], depth + 1);
@@ -2741,9 +2775,9 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
             }
         }
         if target.binding != 0 && depth < 3 {
-            let csum = summarizeCalleeReturnLength(units, target, depth + 1, member, slot);
+            let csum = summarizeCalleeReturnLength(units, target, depth + 1, selection);
             if csum.kind == 4 && csum.param_idx < cargc {
-                return summarizeExprLen(units, m, params, body_root, cargs[csum.param_idx], depth + 1, member);
+                return summarizeExprLen(units, m, params, body_root, cargs[csum.param_idx], depth + 1, LengthSelection {member: selection.member, inner: selection.inner, ..});
             }
             if csum.kind == 3 { return csum; }
             if csum.kind == 1 && csum.param_idx < cargc {
@@ -2775,62 +2809,62 @@ fn sameSummary(a: ReturnLenSummary, b: ReturnLenSummary) -> bool {
     return a.kind != 0 && a.kind == b.kind && a.param_idx == b.param_idx && a.const_len == b.const_len && a.add_const == b.add_const;
 }
 
-recursive fn checkEarlyReturnsAgree(units: const Module[:], m: const Module&, params: const u32[:], body_root: u32, id: u32, want: ReturnLenSummary, sum_depth: u32, depth: u32 = 0, member: const u8[:] = [], slot: i64 = -1) -> bool {
+recursive fn checkEarlyReturnsAgree(units: const Module[:], m: const Module&, params: const u32[:], body_root: u32, id: u32, want: ReturnLenSummary, sum_depth: u32, depth: u32 = 0, selection: LengthSelection = LengthSelection {..}) -> bool {
     if id == 0 { return true; }
     if depth > 16 || sum_depth > 3 { return false; }
     let n = m.node(id);
     if n.tag == core::Tag.return_ {
         let rt = m.node(n.a).tag;
         if rt == core::Tag.block_ || rt == core::Tag.suite || rt == core::Tag.return_ {
-            return checkEarlyReturnsAgree(units, m, params, n.a, n.a, want, sum_depth, depth + 1, member, slot);
+            return checkEarlyReturnsAgree(units, m, params, n.a, n.a, want, sum_depth, depth + 1, selection);
         }
         if rt == core::Tag.if_value {
             let iv = m.node(n.a);
-            return sameSummary(summarizeExprLen(units, m, params, body_root, iv.b, sum_depth + 1, member, slot), want) &&
-                sameSummary(summarizeExprLen(units, m, params, body_root, iv.c, sum_depth + 1, member, slot), want) &&
-                checkEarlyReturnsAgree(units, m, params, body_root, iv.b, want, sum_depth, depth + 1, member, slot) &&
-                checkEarlyReturnsAgree(units, m, params, body_root, iv.c, want, sum_depth, depth + 1, member, slot);
+            return sameSummary(summarizeExprLen(units, m, params, body_root, iv.b, sum_depth + 1, selection), want) &&
+                sameSummary(summarizeExprLen(units, m, params, body_root, iv.c, sum_depth + 1, selection), want) &&
+                checkEarlyReturnsAgree(units, m, params, body_root, iv.b, want, sum_depth, depth + 1, selection) &&
+                checkEarlyReturnsAgree(units, m, params, body_root, iv.c, want, sum_depth, depth + 1, selection);
         }
         if rt == core::Tag.match_ {
             for arm in m.matchArms(n.a) {
-                if !sameSummary(summarizeExprLen(units, m, params, body_root, arm.body, sum_depth + 1, member, slot), want) { return false; }
-                if !checkEarlyReturnsAgree(units, m, params, body_root, arm.body, want, sum_depth, depth + 1, member, slot) { return false; }
+                if !sameSummary(summarizeExprLen(units, m, params, body_root, arm.body, sum_depth + 1, selection), want) { return false; }
+                if !checkEarlyReturnsAgree(units, m, params, body_root, arm.body, want, sum_depth, depth + 1, selection) { return false; }
             }
             return true;
         }
-        let got = summarizeExprLen(units, m, params, body_root, n.a, sum_depth + 1, member, slot);
+        let got = summarizeExprLen(units, m, params, body_root, n.a, sum_depth + 1, selection);
         return sameSummary(got, want);
     }
     if n.tag == core::Tag.suite || n.tag == core::Tag.block_ {
         for c in m.children(id) {
-            if !checkEarlyReturnsAgree(units, m, params, id, c, want, sum_depth, depth + 1, member, slot) { return false; }
+            if !checkEarlyReturnsAgree(units, m, params, id, c, want, sum_depth, depth + 1, selection) { return false; }
         }
         return true;
     }
     if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
-        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, member, slot) &&
-            checkEarlyReturnsAgree(units, m, params, body_root, n.c, want, sum_depth, depth + 1, member, slot);
+        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, selection) &&
+            checkEarlyReturnsAgree(units, m, params, body_root, n.c, want, sum_depth, depth + 1, selection);
     }
     if n.tag == core::Tag.loop_ {
-        return checkEarlyReturnsAgree(units, m, params, body_root, m.loopInfo(id).body, want, sum_depth, depth + 1, member, slot);
+        return checkEarlyReturnsAgree(units, m, params, body_root, m.loopInfo(id).body, want, sum_depth, depth + 1, selection);
     }
     if n.tag == core::Tag.match_ {
         for arm in m.matchArms(id) {
-            if !checkEarlyReturnsAgree(units, m, params, body_root, arm.body, want, sum_depth, depth + 1, member, slot) { return false; }
+            if !checkEarlyReturnsAgree(units, m, params, body_root, arm.body, want, sum_depth, depth + 1, selection) { return false; }
         }
         return true;
     }
     if n.tag == core::Tag.pattern_bind {
-        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, member, slot) &&
-            checkEarlyReturnsAgree(units, m, params, body_root, n.c, want, sum_depth, depth + 1, member, slot);
+        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, selection) &&
+            checkEarlyReturnsAgree(units, m, params, body_root, n.c, want, sum_depth, depth + 1, selection);
     }
     if n.tag == core::Tag.bind {
-        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, member, slot);
+        return checkEarlyReturnsAgree(units, m, params, body_root, n.b, want, sum_depth, depth + 1, selection);
     }
     return true;
 }
 
-recursive fn summarizeCalleeReturnLength(units: const Module[:], target: BindingRef, depth: u32 = 0, member: const u8[:] = [], slot: i64 = -1) -> ReturnLenSummary {
+recursive fn summarizeCalleeReturnLength(units: const Module[:], target: BindingRef, depth: u32 = 0, selection: LengthSelection = LengthSelection {..}) -> ReturnLenSummary {
     if target.binding == 0 || target.unit == 0 || target.unit > units.len || depth > 3 { return ReturnLenSummary {..}; }
     let defining .= units[target.unit - 1];
     let body .= defining.body(target.binding);
@@ -2860,9 +2894,9 @@ recursive fn summarizeCalleeReturnLength(units: const Module[:], target: Binding
         }
         break;
     }
-    let tail = summarizeExprLen(units, defining, all_params[..pcount], root, root, depth, member, slot);
+    let tail = summarizeExprLen(units, defining, all_params[..pcount], root, root, depth, selection);
     if tail.kind == 0 { return ReturnLenSummary {..}; }
-    if !checkEarlyReturnsAgree(units, defining, all_params[..pcount], root, root, tail, depth, 0, member, slot) { return ReturnLenSummary {..}; }
+    if !checkEarlyReturnsAgree(units, defining, all_params[..pcount], root, root, tail, depth, 0, selection) { return ReturnLenSummary {..}; }
     return tail;
 }
 
@@ -3140,7 +3174,7 @@ fn sameLengthRoot(units: const Module[:], m: const Module&, definitions: const u
             var prior: u32 = 0;
             for f in facts {
                 if f.result_binding == 0 || f.result_binding != b { continue; }
-                let sum, arg = selectedCallLength(units, m, f.result_call, [], f.result_slot as i64);
+                let sum, arg = selectedCallLength(units, m, f.result_call, LengthSelection {slot: f.result_slot as i64, ..});
                 if sum.kind == 1 && sum.add_const == 0 { prior = arg; }
                 break;
             }
@@ -5425,15 +5459,12 @@ fn declaredMemberRange(m: const Module&, record: u32, member: const u8[:], inner
     return Interval {0, 0xffffffff};
 }
 
-fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:]) -> Interval {
-    var budget: i64 = 192;
+recursive fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:], budget: i64&) -> Interval {
     var bound = declaredMemberRange(m, m.typeOf(arg), member, inner);
     if bound.lo == bound.hi { return bound; }
-    if inner.len == 0 {
-        let minimum = bound.lo;
-        bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget);
-        if minimum > bound.lo && minimum <= bound.hi { bound.lo = minimum; }
-    }
+    let minimum = bound.lo;
+    bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget, inner);
+    if minimum > bound.lo && minimum <= bound.hi { bound.lo = minimum; }
     let b = local(m, arg);
     if b == 0 || lastOwnerInvalidation(m, definitions, b, facts) >= 0 { return bound; }
     var i = facts.len;
@@ -5454,7 +5485,7 @@ fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u3
             }
             if !sameOwnerPath(m, definitions, OwnerPath {binding: b, field1: path.field1, field2: path.field2, ..}, path) { continue; }
             let other = if left { f.right } else { f.left };
-            let value = numberRange(units, m, definitions, other, facts[..i], [], budget);
+            let value = numberRangeImpl(units, m, definitions, other, facts[..i], ArgumentRanges {}, budget);
             bound = constrainInterval(bound, value, if left { f.comparison } else { reversedComparison(f.comparison) });
         }
     }
@@ -5464,7 +5495,7 @@ fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u3
 // A caller can pass a new version of its record through several helpers.
 // Only forward a field requirement if the return summary identifies the
 // same named field of one parameter on every path.
-fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const u32[:], facts: const Fact[:], caller: u32, arg: u32, member: const u8[:]) -> u32 {
+fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const u32[:], facts: const Fact[:], caller: u32, arg: u32, selection: LengthSelection) -> u32 {
     let b = local(m, arg);
     if lastOwnerInvalidation(m, definitions, b, facts) >= 0 { return 0; }
     let body .= m.body(caller);
@@ -5474,7 +5505,7 @@ fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const 
     if b != 0 && definitions[b] == 0 && m.binding(b).initializer != 0 { return 0; }
     var params: u32[>..] = [];
     for p in parameters { params.push(p.binding); }
-    let summary = summarizeExprLen(units, m, params[..], body.root, arg, 0, member);
+    let summary = summarizeExprLen(units, m, params[..], body.root, arg, 0, selection);
     if summary.kind != 4 || summary.param_idx >= params.len { return 0; }
     return params[summary.param_idx];
 }
@@ -5508,7 +5539,8 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
             var path = OwnerPath {..};
             while need.field.symbol != 0 {
                 let name = fieldName(units, need.field);
-                range = memberMinimum(units, m, definitions, current, name, fieldName(units, need.nested), facts);
+                let inner = fieldName(units, need.nested);
+                range = memberMinimum(units, m, definitions, current, name, inner, facts, budget);
                 if range.lo >= need.count || range.hi < need.count { break; }
                 // A literal or replacement starts a new proof at the assigned
                 // value. Consume exactly one component before checking it.
@@ -5517,7 +5549,7 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
                 if value == 0 {
                     path = extractOwnerPath(m, definitions, current);
                     if path.field1 == 0 {
-                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, name);
+                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, LengthSelection {member: name, inner: inner, ..});
                         if owner != 0 { path.binding = owner; }
                     }
                     break;

@@ -1320,20 +1320,22 @@ fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[
     return numberRangeImpl(units, m, definitions, id, facts, args, budget);
 }
 
-fn selectedCallLength(units: const Module[:], m: const Module&, id: u32, member: const u8[:], slot: i64) -> ReturnLenSummary, u32 {
+fn selectedCallLength(units: const Module[:], m: const Module&, id: u32, selection: LengthSelection) -> ReturnLenSummary, u32 {
     var args: u32[8] = [0; 8];
     var count: i64 = 0;
     let target, _ = unwrapCallTarget(units, m, id, args[..], count);
-    let summary = summarizeCalleeReturnLength(units, target, 0, member, slot);
+    let summary = summarizeCalleeReturnLength(units, target, 0, selection);
     if summary.kind == 3 { return summary, 0; }
     if summary.param_idx >= count { return ReturnLenSummary {..}, 0; }
     return summary, args[summary.param_idx];
 }
 
-recursive fn selectedLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], call: u32, member: const u8[:], slot: i64, facts: const Fact[:], budget: i64&) -> Interval {
-    let summary, arg = selectedCallLength(units, m, call, member, slot);
+recursive fn selectedLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], call: u32, selection: LengthSelection, facts: const Fact[:], budget: i64&) -> Interval {
+    let summary, arg = selectedCallLength(units, m, call, selection);
     if summary.kind == 3 { return Interval {summary.const_len as u64, summary.const_len as u64}; }
-    if summary.kind == 4 { return fieldLengthRange(units, m, definitions, arg, member, facts, budget); }
+    // A preserved path inherits both the argument's declared length and
+    // guards on that version of the argument. Share the traversal budget.
+    if summary.kind == 4 { return memberMinimum(units, m, definitions, arg, selection.member, selection.inner, facts, budget); }
     if summary.kind == 1 {
         let base = lengthRange(units, m, definitions, arg, facts, budget);
         let add = summary.add_const as u64;
@@ -1343,7 +1345,7 @@ recursive fn selectedLengthRange(units: const Module[:], m: const Module&, defin
     return Interval {0, 0xffffffff};
 }
 
-recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], record: u32, member: const u8[:], facts: const Fact[:], budget: i64&) -> Interval {
+recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], record: u32, member: const u8[:], facts: const Fact[:], budget: i64&, inner: const u8[:] = []) -> Interval {
     let unknown = Interval {0, 0xffffffff};
     if record == 0 || budget <= 0 { return unknown; }
     budget--;
@@ -1351,20 +1353,25 @@ recursive fn fieldLengthRange(units: const Module[:], m: const Module&, definiti
     let src = origin(m, definitions, record);
     let n = m.node(src);
     if n.tag == core::Tag.reference && src != record {
-        return fieldLengthRange(units, m, definitions, src, member, facts, budget);
+        return fieldLengthRange(units, m, definitions, src, member, facts, budget, inner);
     }
     if n.tag == core::Tag.call || n.tag == core::Tag.apply {
-        return selectedLengthRange(units, m, definitions, src, member, -1, facts, budget);
+        return selectedLengthRange(units, m, definitions, src, LengthSelection {member: member, inner: inner, ..}, facts, budget);
     }
     if n.tag == core::Tag.reference {
         for f, fi in facts {
             if f.result_binding != 0 && f.result_binding == local(m, src) {
-                return selectedLengthRange(units, m, definitions, f.result_call, member, f.result_slot as i64, facts[..fi], budget);
+                return selectedLengthRange(units, m, definitions, f.result_call, LengthSelection {member: member, inner: inner, slot: f.result_slot as i64}, facts[..fi], budget);
             }
         }
     }
-    let base, value = fieldSource(m, src, member);
-    if base != 0 { return fieldLengthRange(units, m, definitions, base, member, facts, budget); }
+    if n.tag == core::Tag.project && inner.len == 0 && m.projectionVariants(n.b).len != 0 {
+        let outer = m.fieldSpelling(projectionFieldSymbol(m, n.b));
+        if outer.present { return fieldLengthRange(units, m, definitions, n.a, outer.value, facts, budget, member); }
+    }
+    let base, value = fieldSource(m, src, member, inner);
+    if base != 0 { return fieldLengthRange(units, m, definitions, base, member, facts, budget, inner); }
+    if inner.len != 0 { return fieldLengthRange(units, m, definitions, value, inner, facts, budget); }
     return lengthRange(units, m, definitions, value, facts, budget);
 }
 
@@ -1413,7 +1420,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             fi--;
             let current = facts[fi];
             if current.result_binding != 0 && binding == current.result_binding {
-                let bound = selectedLengthRange(units, m, definitions, current.result_call, [], current.result_slot as i64, facts[..fi], budget);
+                let bound = selectedLengthRange(units, m, definitions, current.result_call, LengthSelection {slot: current.result_slot as i64, ..}, facts[..fi], budget);
                 length = constrainInterval(length, bound, core::Op.equal);
             }
             if current.exact_len_owner != 0 && keepsLength(m, definitions, binding, current.exact_len_owner) {

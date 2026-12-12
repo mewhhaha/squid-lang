@@ -4112,6 +4112,46 @@
    "wasm_bytes": 4866,
    "wasm_sha256": "2e4ae91ec0f23144d2caa94c9dc4d8a8ad10db99e77fb325475ebad64d1003fd"
   },
+  "nested_return_length.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 4,
+     "body_lowerings": 4,
+     "check_occurs_steps": 43,
+     "checker": {
+      "associated_steps": 43,
+      "inference_steps": 153,
+      "instantiations": 6,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 3,
+      "obligations_appended": 20,
+      "pending_peak": 20,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 4481,
+     "effect_rows": 60,
+     "emitted_functions": 34,
+     "filename": "nested_return_length.sq",
+     "files": 2,
+     "imported_schemes": 4,
+     "kind": "compilation",
+     "row_versions": 13,
+     "source_bytes": 62007,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 68,
+     "type_nodes": 339,
+     "type_versions": 30,
+     "wasm_bytes": 4958
+    }
+   ],
+   "wasm_bytes": 4958,
+   "wasm_sha256": "21b55ff8c5e2b8387d180ca6b06af330b8a600d384949fcd6410d9fa49555ef7"
+  },
   "nominal/compiler-binary-type-call.sq": {
    "exit": 0,
    "records": [

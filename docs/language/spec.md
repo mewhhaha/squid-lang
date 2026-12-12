@@ -456,7 +456,10 @@ unique ownership (`own`) rather than separate grow/resize types:
   `k` into a parameter or a collection reached through up to two named
   fields can require at least `k + 1` elements at each direct call. A
   forwarding function may pass the requirement to its callers if it
-  preserves that length. Replacing the collection or an enclosing record
+  preserves that length. A returned record can retain a bound on a
+  two-field path when every return preserves the length at that path
+  on the same input. Element writes and updates to sibling fields
+  preserve the length. Replacing the collection or an enclosing record
   requires a proof for the replacement. A fixed or minimum field length
   guaranteed by the instantiated record type applies to every value of
   that type. A guard on the old value cannot establish that guarantee.

@@ -11,8 +11,8 @@ an upper bound and a fact about the index expression have different lifetimes.
   named fields.
 - A write to an element preserves the array's length. Replacing the whole
   array requires evidence about the new value. When a function returns a
-  record, the checker can follow a field back to a literal, a collection
-  parameter, or the corresponding field of a parameter. Return paths have
+  record, the checker can follow up to two fields back to a literal, a
+  collection parameter or the same path on a parameter. Return paths have
   to agree. The analysis is bounded and gives up on unknown sources.
 - A test of `i + 1` proves a bound on the same computed value, including
   when unsigned addition wraps. To take a span, check the start against the
@@ -672,3 +672,83 @@ This was a separate source experiment in copies of the sibling projects.
 With all 32 Gdev and three Ink lines changed, 76 guest checks passed in
 nine modules. The first hardware frame PNG and trace matched the live
 unedited build.
+
+### Following nested fields through returned records
+
+At `6a963d44` the checker tracked two names at a direct call but only
+one when inspecting a returned record. A helper writing
+`world.pool.values[0]` appeared to replace `pool`. The caller lost the
+length of `pool.values` even when it supplied a two-element literal.
+
+`LengthSelection` carries a tuple slot and both field names through
+return analysis. An indexed write to the selected array and an update
+to its sibling preserve the path. Each normal return must agree on
+the source of the length. After a record constructor supplies the
+outer field, a match on just the inner name cannot stand in for the
+original path. The range analysis checks both declared bounds and
+guards on the input version, sharing its traversal budget across calls.
+
+The [strict example](../../compiler-goose/tests/fixtures/nested_return_length.sq)
+returns 9 through the early return and 42 after writing 33. A single
+element is enough for the write but fails the subsequent two-element
+read with `array_bounds`. The executed tests also cover an empty input
+guard followed by a sibling update and reject replacements on an early
+return.
+
+A reduced Gdev case uses Ink's 17-lane `Fog` and three-lane `Clouds`
+types. It writes both fields of `access.frame.settings[0]`, returns
+`access` and reads the first and last fog lanes and the cloud cover.
+The baseline rejected the read. The new strict Wasm returned the input
+plus 11 for 0, 1, 31, 1,000 and 65,535. An empty settings array failed
+at the call with `array_bounds`.
+
+The return analysis alone resolved none of the 280 remaining Gdev
+requirements. It also left the original caller survey unchanged on
+unedited Gdev, Wchair and Ink. The callers in the game still needed
+evidence of the initial lengths.
+
+### Keeping singleton lengths in the game and library
+
+The next experiment changed three field declarations to length one.
+Ink's frame owns `settings`. Gdev's world owns `camera` and `clock`.
+These fields already start with one element. Several readers explicitly
+typed the entire array as dynamic, discarding the length. The readers
+now type the element they need. The clock still checks the length of
+generic input. As in the earlier resource experiment, `restore_resource`
+infers the owner and result so restoring the clock preserves its type.
+
+| Field | Local proofs | Caller proofs | Deferred requirements |
+| --- | ---: | ---: | ---: |
+| Frame settings | 21 | 2 | 0 |
+| Camera | 0 | 20 | 0 |
+| Clock | 1 | 24 | 4 |
+| Total | 22 | 46 | 4 |
+
+This accounts for 72 original sites, including seven writes. The four
+deferred reads are in `celebrations.sq`, `cycle.sq` and `robots.sq`.
+The survey matched the HUD's `clock_owner[0]` to its replacement
+`access.clock[0]` and adjusted later line numbers for the removed alias.
+With the earlier edits, 208 of 280 unsatisfied requirements remained.
+The same changes applied on their own accounted for the same 72 sites,
+leaving 441 of 513. No earlier successes regressed. The diagnostic
+survey tracks individual accesses and stops before emission.
+
+Ink also read an entire settings row into a local to update fog.
+Both compilers can already write `access.frame.settings[0].fog := fog`
+directly in the runtime-checked game. The experiment removed
+`set_fog`, `prepare_fog` and the redundant settings length check.
+With the standalone changes and again with the combined edits,
+78 Gdev and 62 Ink guest checks passed in isolated copies. Ink's native
+fog packet test passed, including volume encoding and quality tiers.
+The first hardware frame PNG and trace matched the unedited game.
+The source experiments left the sibling checkouts unchanged.
+
+With runtime checks and one worker, Gdev, Wchair and Ink each emitted
+the same Wasm as `6a963d44` on identical inputs. The paired live Gdev
+builds with eight workers also matched. Ten alternating cold pairs on
+the unedited Gdev snapshot used eight workers and 340 fresh modules.
+Median wall time went from 499.5 ms to 507.5 ms, with ranges of
+488–535 ms and 481–573 ms. Median CPU time went from 2,688.5 ms to
+2,709.5 ms. Both compilers produced two sizes 48 bytes apart in the
+parallel runs. These builds skip strict analysis. The timings show
+no speedup.

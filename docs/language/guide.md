@@ -1041,7 +1041,23 @@ io run (n: U32): U32 => pair { values: #[n, 9] }
 
 Changing the body of `run` to `from_pool { pool: { values: #[n, 9] } }`
 works. Passing `#[n]` there fails at the call because `pool.values`
-needs two elements. Here the type of `pool` is generic. An unused
+needs two elements. You can also pass the result of a helper that
+updates the first element. With `Wrap`, `pair` and `from_pool` as above,
+this version of `run` returns 42 for input 33.
+
+```squid
+func install (own world) -> (n: U32) =>
+  if n == 0:
+    return world
+  world.pool.values[0] := n
+  return world
+io run (n: U32): U32 => from_pool (install { pool: { values: #[0u32, 9u32] } } n)
+```
+
+Both returns preserve the length of `pool.values`. Replacing the
+array with `#[]` on either path loses the proof.
+
+Here the type of `pool` is generic. An unused
 helper taking `xs: #[a]` has only a generic element type, so it still
 needs a guard or a length in the array type. Host entries also need
 their own proof.
