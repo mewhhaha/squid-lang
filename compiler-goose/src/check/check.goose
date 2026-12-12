@@ -1030,8 +1030,16 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
     for &imported in catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}
     let completed=self_.completeNominals(0);
     if completed!=Error.none {return completed;}
-    for &imported in imports {
-        let err=self_.importBinding(imported);
+    let namespaces=self_.namespaceImports();
+    let shared_prelude=namespaces.len!=0 && namespaces[namespaces.len-1].name==0;
+    for &imported,index in imports {
+        // Preserve the exact order used to discover associated methods. The
+        // prelude is last, with local shadowing already applied by the caller.
+        if shared_prelude && index>=namespaces[namespaces.len-1].position {
+            intmap::put(self_.source_orders,self_.imported_global_order,imported.name,imported.target.binding);
+            continue;
+        }
+        let err=self_.importBinding(imported,index);
         if err!=Error.none {return err;}
     }
     for imported in headers {let err=self_.importHeader(imported);if err!=Error.none {return err;}}let err=self_.effectHeaders();if err!=Error.none {return err;}
@@ -1149,7 +1157,13 @@ fn lastDot(text:const u8[:])->opt::Option<i64> {var index=text.len;while index!=
 fn qualifiedKey(self_:const Engine&,name:u32)->opt::Option<Qualified> {let text=self_.pool.get(name);let separator=firstDot(text);if !separator.present {return opt::none<Qualified>();}let namespace_,ns_present=self_.pool.lookup(text[..separator.value]);if !ns_present {return opt::none<Qualified>();}let member,present=self_.pool.lookup(text[separator.value+1..]);if !present {return opt::none<Qualified>();}return opt::some(Qualified{namespace_,member, ..});}
 fn qualifiedBinding(self_:Engine&,name:u32)->opt::Option<u32>,Error {let found .= self_.catalogs.qualified_symbols.get(name);if found {return opt::some(found.binding),Error.none;}let key=self_.qualifiedKey(name);if !key.present {return opt::none<u32>(),Error.none;}let binding,err=self_.qualifiedImportBinding(key.value);if err!=Error.none || !binding.present {return binding,err;}self_.catalogs.qualified_symbols.insert(name,QualifiedResolution{key.value.namespace_,binding.value, ..});return binding,Error.none;}
 fn globalBinding(self_:Engine&,name:u32)->opt::Option<u32>,Error {let text=self_.pool.get(name);let separator=firstDot(text);if separator.present {let root,present=self_.pool.lookup(text[..separator.value]);if present && self_.lookup(root).present {return opt::none<u32>(),Error.none;}}return self_.catalogBinding(name);}
-fn catalogBinding(self_:Engine&,name:u32)->opt::Option<u32>,Error {let scalar_lookup_3 .= self_.catalogs.globals.get(name);if scalar_lookup_3 {let binding:u32=scalar_lookup_3;return opt::some(binding),Error.none;}let target .= self_.imported_globals.get(name);if target {return self_.importedBinding(target);}return self_.qualifiedBinding(name);}
+fn catalogBinding(self_:Engine&,name:u32)->opt::Option<u32>,Error {
+    let local .= self_.catalogs.globals.get(name);
+    if local {let binding:u32=local;return opt::some(binding),Error.none;}
+    let target=self_.importTarget(name);
+    if target.unit!=0 {return self_.importedBinding(target);}
+    return self_.qualifiedBinding(name);
+}
 fn sourceDuplicateName(self_:const Engine&)->opt::Option<u32> {if self_.source_validation {for constructor in self_.constructors[1..] {if constructor.identity.unit!=self_.unit {continue;}let scalar_lookup_4 .= self_.catalogs.globals.get(constructor.name);if scalar_lookup_4 {let binding:u32=scalar_lookup_4;let declaration=self_.bindings[binding].declaration;let nom=self_.nominals[constructor.nominal];let ctor_ast=self_.tree.children(self_.tree.node(nom.declaration).b)[constructor.tag];if self_.tree.span(declaration).start<self_.tree.span(ctor_ast).start {return opt::some(declaration);}return opt::some(ctor_ast);}let target .= self_.imported_globals.get(constructor.name);if target {let found .= self_.imported_values.get(target);assert(found!=null);let index:u32=found;let imported=self_.import_arena.records[index];return opt::some(imported.origin);}}}
     var diagnostic_count=self_.diagnostics.len;if self_.source_validation {diagnostic_count=self_.source_header_diagnostics_count;}for diagnostic_index in 0..diagnostic_count {let issue=sourceDiagnosticAt(self_,diagnostic_index);if issue.code!=Code.duplicate_name || self_.tree.node(issue.node).tag!=ast::tag_value_decl {continue;}let name=self_.tree.value_decl(issue.node).name;let scalar_lookup_5 .= self_.catalogs.globals.get(name);if scalar_lookup_5 {let binding:u32=scalar_lookup_5;return opt::some(self_.bindings[binding].declaration);}let target .= self_.imported_globals.get(name);if target {let found .= self_.imported_values.get(target);assert(found!=null);let index:u32=found;let imported=self_.import_arena.records[index];return opt::some(imported.origin);}}return opt::none<u32>();
 }
@@ -1238,8 +1252,32 @@ fn publishPendingAssociated(self_:Engine&)->Error {
  self_.associated_pending.clear();return Error.none;
 }
 fn importHeader(self_:Engine&,imported:SourceHeader)->Error {assert(self_.source_validation);let key=Qualified{imported.namespace_,imported.member, ..};if imported.expose && ((imported.namespace_==0 && self_.hasGlobal(imported.name)) || (imported.namespace_!=0 && self_.hasQualified(key))) {return self_.diagnostic(Code.duplicate_name,imported.origin);}let scalar_lookup_14 .= self_.catalogs.external_targets.get(imported.target);var binding:u32=0;if scalar_lookup_14 {let existing:u32=scalar_lookup_14;binding=existing;}else {var name=imported.name;if imported.namespace_!=0 {name=imported.member;}let ty,err=self_.types.fresh();if err!=Error.none {return err;}let fresh,err=self_.addBinding(Binding{ capability_parameters:imported.capability_parameters, name:name, declaration:imported.origin, owner:imported.origin, kind:iface::Kind.external, named_function:imported.named_function, ty:ty, external:opt::some(imported.target), .. });if err!=Error.none {return err;}self_.catalogs.external_targets.insert(imported.target,fresh);binding=fresh;}if !imported.expose {return Error.none;}if imported.namespace_==0 {self_.catalogs.globals.insert(imported.name,binding);intmap::put(self_.source_orders,self_.global_order,imported.name,0);}else {self_.catalogs.qualified.insert(key,binding);}return Error.none;}
-fn hasGlobal(self_:const Engine&,name:u32)->bool {return self_.catalogs.globals.contains(name) || self_.imported_globals.contains(name);}
-fn hasQualified(self_:const Engine&,key:Qualified)->bool {return self_.catalogs.qualified.contains(key) || self_.imported_qualified.contains(key);}
+// Explicit imports store zero in the source-order map and keep their full
+// target in imported_globals. Direct prelude values need only a binding ID.
+fn importTarget(self_:const Engine&,name:u32)->ExternalTarget {
+    let binding,present=intmap::get(self_.source_orders,self_.imported_global_order,name);
+    if !present {return ExternalTarget{0,0};}
+    if binding!=0 {return ExternalTarget{self_.prelude_unit,binding};}
+    let target .= self_.imported_globals.get(name);
+    assert(target!=null);
+    return target;
+}
+fn hasGlobal(self_:const Engine&,name:u32)->bool {
+    return self_.catalogs.globals.contains(name) || self_.importTarget(name).unit!=0;
+}
+fn namespaceImports(self_:const Engine&)->const squid_reuse_project_check::NamespaceImport[:] {
+    if !self_.producer_storage.present {return default<const squid_reuse_project_check::NamespaceImport[:]>();}
+    return self_.producer_storage.value.context.namespaces;
+}
+fn namespaceTarget(self_:const Engine&,key:Qualified)->ExternalTarget {
+    for ns in self_.namespaceImports() {
+        if ns.name!=0 && ns.name==key.namespace_ {return ns.values.member(key.member);}
+    }
+    return ExternalTarget{0,0};
+}
+fn hasQualified(self_:const Engine&,key:Qualified)->bool {
+    return self_.catalogs.qualified.contains(key) || self_.imported_qualified.contains(key) || self_.namespaceTarget(key).unit!=0;
+}
 fn hasCatalogBinding(self_:const Engine&,name:u32)->bool {return self_.hasGlobal(name) || self_.hasQualified(self_.catalogKey(name));}
 fn importInterface(self_:const Engine&,imported:ImportedBinding)->SchemeInterface,Error {
     if imported.method!=0 {return self_.import_arena.methods[imported.method-1],Error.none;}
@@ -1251,15 +1289,31 @@ fn importedBinding(self_:Engine&,target:ExternalTarget)->opt::Option<u32>,Error 
     let existing .= self_.catalogs.external_targets.get(target);
     if existing {let binding:u32=existing;return opt::some(binding),Error.none;}
     let found .= self_.imported_values.get(target);
-    if !found {return opt::none<u32>(),Error.none;}
-    let index:u32=found;
-    let imported=self_.import_arena.records[index];
+    var imported=default<ImportedBinding>();
+    if found {
+        let index:u32=found;
+        imported=self_.import_arena.records[index];
+    } else {
+        let first,present=squid_reuse_project_check::firstImport(self_.namespaceImports(),target,0x7fffffffffffffff);
+        if !present || (first.namespace_==0 && self_.importTarget(first.name)!=target) {
+            return opt::none<u32>(),Error.none;
+        }
+        imported=first;
+    }
     let name=if imported.namespace_!=0 {imported.member} else {imported.name};
     let interface,error=self_.importInterface(imported);
     if error!=Error.none {return opt::none<u32>(),error;}
     return self_.importScheme(interface,target,name,imported.origin,0);
 }
-fn qualifiedImportBinding(self_:Engine&,key:Qualified)->opt::Option<u32>,Error {let scalar_lookup_16 .= self_.catalogs.qualified.get(key);if scalar_lookup_16 {let binding:u32=scalar_lookup_16;return opt::some(binding),Error.none;}let target .= self_.imported_qualified.get(key);if !target {return opt::none<u32>(),Error.none;}return self_.importedBinding(target);}
+fn qualifiedImportBinding(self_:Engine&,key:Qualified)->opt::Option<u32>,Error {
+    let local .= self_.catalogs.qualified.get(key);
+    if local {let binding:u32=local;return opt::some(binding),Error.none;}
+    let target .= self_.imported_qualified.get(key);
+    if target {return self_.importedBinding(target);}
+    let shared=self_.namespaceTarget(key);
+    if shared.unit==0 {return opt::none<u32>(),Error.none;}
+    return self_.importedBinding(shared);
+}
 // Explicit parser context adapters retain all source authority hooks.
 fn source_duplicate_name(self_:const Engine&)->u32,bool {let value=self_.sourceDuplicateName();return value.value,value.present;}
 fn source_operator_target_exists(self_:Engine&,name:u32)->bool,Error {return self_.sourceOperatorTargetExists(name);}
@@ -1342,13 +1396,14 @@ fn registerImport(self_:Engine&,imported:ImportedBinding,method:const SchemeInte
 fn registerMethod(self_:Engine&,target:ExternalTarget,origin:ast::Id,interface:const SchemeInterface&)->Error {
     return self_.registerImport(ImportedBinding{target:target,origin:origin,..},interface);
 }
-fn importBinding(self_:Engine&,imported:const ImportedBinding&)->Error {
+fn importBinding(self_:Engine&,imported:const ImportedBinding&,position:i64)->Error {
     let key=Qualified{imported.namespace_,imported.member,..};
     if (imported.namespace_==0 && self_.hasGlobal(imported.name)) ||
        (imported.namespace_!=0 && self_.hasQualified(key)) {
         return self_.diagnostic(Code.duplicate_name,imported.origin);
     }
-    let error=self_.registerImport(imported);
+    let first,found=squid_reuse_project_check::firstImport(self_.namespaceImports(),imported.target,position);
+    let error=self_.registerImport(if found {first} else {imported});
     if error!=Error.none {return error;}
     if imported.namespace_==0 {
         self_.imported_globals.insert(imported.name,imported.target);
@@ -1533,8 +1588,8 @@ fn indexAssociated(self_:Engine&)->Error {
                 if (!known || named_roots[root] == 0) && !self_.catalogs.globals.contains(key) { continue; }
             }
         }
-        let target .= self_.imported_globals.get(key);
-        assert(target != null);
+        let target=self_.importTarget(key);
+        assert(target.unit!=0);
         let binding, err = self_.importedBinding(target);
         if err != Error.none { return err; }
         if binding.present {
@@ -12433,7 +12488,7 @@ recursive fn expandPendingLiteralUses(self_:Engine&,group:const u32[:])->Error {
 recursive fn expandInformedUses(self_:Engine&,group:const u32[:],recursive_:bool)->Error {var changed=true;while changed {changed=false;var index=self_.pendingRange(group).start;while index<self_.pending.len {let item=self_.pending[index];if item.solved || item.suspended || item.value.kind!=types::ObligationKind.callee_use || !inList(group,item.owner) {index+=1;continue;}let root,err=self_.types.resolve(item.value.ty,0);if err!=Error.none {return err;}let product=self_.types.node(root);let summary=self_.bindings[item.value.identity.decl].summary;let count=summary.public_variables.len;if !recursive_ && summary.only_result_selected {let resolved,err=self_.resolveUse(index);if err!=Error.none {return err;}changed=changed || resolved;index+=1;continue;}if !recursive_ && summary.has_explicit {var closed=true;for ordinal in 0..count {let part=self_.types.list(types::List{product.a,product.b, ..})[ordinal];let fixed,err=self_.types.equalClosed(part,part);if err!=Error.none {return err;}if !fixed {closed=false;break;}}if closed {index+=1;continue;}}var informed=recursive_;for ordinal in 0..count {let part=self_.types.list(types::List{product.a,product.b, ..})[ordinal];if self_.types.node(part).tag!=types::Tag.variable {informed=true;break;}}if !informed {index+=1;continue;}self_.pending[index].solved=true;self_.counters.use_expansions+=1;let err=self_.expandUse(item,0);if err!=Error.none {return err;}changed=true;index+=1;}if changed {let err=self_.solveFields();if err!=Error.none {return err;}}}return Error.none;}
 fn sourceEditorProbe(self_:const Engine&,id:u32)->bool {return self_.editorAt(id);}
 fn editorAt(self_:const Engine&,id:u32)->bool {if !self_.editor_marker.present {return false;}let span=self_.tree.span(id);let marker=self_.editor_marker.value;return span.start<=marker.span.start && span.end==marker.span.end;}
-fn isNamespace(self_:const Engine&,name:u32)->bool {for slot in self_.imported_qualified.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.qualified.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.nominal_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.constructor_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.contract_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.implementation_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.effect_family_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.effect_operation_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}return false;}
+fn isNamespace(self_:const Engine&,name:u32)->bool {for ns in self_.namespaceImports() {if ns.name!=0 && ns.name==name {return true;}}for slot in self_.imported_qualified.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.qualified.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.nominal_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.constructor_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.contract_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.implementation_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.effect_family_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}for slot in self_.catalogs.effect_operation_names.slots {if slot.tag!=0 && slot.key.namespace_==name {return true;}}return false;}
 fn captureEditor(self_:Engine&,id:u32,receiver:u32,namespace_:u32)->u32,Error {if self_.editor_capture.present && self_.editor_capture.value.node==id && self_.expr_types[id]!=0 {return self_.expr_types[id],Error.none;}var scope_bindings:u32[33]=[0;33];var scope_names:u32[33]=[0;33];var count:i64=0;var visible:u32[>..]=[];var visible_names:u32[>..]=[];var seen:dictionary<u32,bool> = dictionary<u32,bool>{};var truncated=false;var index=self_.env.len;while index!=0 {index-=1;let entry=self_.env[index];if entry.name==0 || seen.contains(entry.name) {continue;}let ename=self_.pool.get(entry.name);if ename.len>0 && ename[0]=='$' as u8 {continue;}seen.insert(entry.name,true);if count<scope_bindings.len {scope_bindings[count]=entry.binding;scope_names[count]=entry.name;count+=1;}if !startsBytes(ename,self_.editor_marker.value.prefix) {continue;}if visible.len==4096 {truncated=true;break;}visible.push(entry.binding);visible_names.push(entry.name);}var type_scope:u32[>..]=[];var type_index=self_.type_env.items.len;while type_index!=0 {type_index-=1;let entry=self_.type_env.items[type_index];type_scope.append([entry.name,entry.ty]);}let scope,err=self_.types.saveList(scope_bindings[..count]);if err!=Error.none {return 0,err;}self_.holes.push(Engine_holes{id,scope,self_.current, ..});let names,err=self_.types.saveList(scope_names[..count]);if err!=Error.none {return 0,err;}let values,err=self_.types.saveList(visible);if err!=Error.none {return 0,err;}let visible_labels,err=self_.types.saveList(visible_names);if err!=Error.none {return 0,err;}let types,err=self_.types.saveList(type_scope);if err!=Error.none {return 0,err;}self_.editor_capture=opt::some(EditorCapture{ kind:self_.editor_marker.value.kind, node:id, scope:scope, visible:values, visible_names:visible_labels, scope_names:names, type_scope:types, truncated:truncated, owner:self_.current, receiver:receiver, namespace_:namespace_, .. });return self_.types.fresh();}
 fn holeScope(self_:Engine&)->types::List,Error {var scope:u32[33]=[0;33];var count:i64=0;var index=self_.env.len;while index!=0 && count!=scope.len {index-=1;let entry=self_.env[index];if entry.name==0 {continue;}let ename=self_.pool.get(entry.name);if ename.len>0 && ename[0]=='$' as u8 {continue;}var shadowed=false;for binding in scope[..count] {if self_.bindings[binding].name==entry.name {shadowed=true;break;}}if !shadowed {scope[count]=entry.binding;count+=1;}}return self_.types.saveList(scope[..count]);}
 fn prepareCompletionImports(self_:Engine&,capture:const EditorCapture&)->Error {if capture.kind==squid_reuse_completion_probe::Kind.type_ || capture.kind==squid_reuse_completion_probe::Kind.constructor || capture.kind==squid_reuse_completion_probe::Kind.intrinsic {return Error.none;}let prefix=self_.editor_marker.value.prefix;if capture.namespace_==0 {if capture.receiver!=0 {return Error.none;}for position in 0..(self_.imported_global_order.capacity as i64) {if !intmap::used(self_.source_orders,self_.imported_global_order,position as u32) {continue;}let key=intmap::keyAt(self_.source_orders,self_.imported_global_order,position as u32);if !startsBytes(self_.pool.get(key),prefix) {continue;}let found .= self_.imported_globals.get(key);assert(found!=null);let target:ExternalTarget=found;let binding,err=self_.importedBinding(target);if err!=Error.none {return err;}if binding.present {self_.catalogs.globals.insert(key,binding.value);intmap::put(self_.source_orders,self_.global_order,key,0);}}}else {for slot in self_.imported_qualified.slots {if slot.tag==0 || slot.key.namespace_!=capture.namespace_ || !startsBytes(self_.pool.get(slot.key.member),prefix) {continue;}let binding,err=self_.importedBinding(slot.val);if err!=Error.none {return err;}if binding.present {self_.catalogs.qualified.insert(slot.key,binding.value);}}}return Error.none;}

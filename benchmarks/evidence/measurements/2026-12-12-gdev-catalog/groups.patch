@@ -1,0 +1,166 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -1058,4 +1058,96 @@
+     _=>{return Code.unsupported;},
+ }}
++
++// Snapshot-specific plan. Digits encode shared, left, right and final roots.
++// The driver validates the input digest before enabling this experiment.
++fn plan(unit:u32)->const u8[:] {
++    let name="SQUID_PROBE_GROUPS\0";
++    if squid_native::environment_size(name[0])<0 {return "";}
++    if unit==177 {return "011111111011011111000010000000010011111111100011000110101111111111111111000001111011111111110111111111100111111111100111000001111110000011111000012020222222222222222222222222222222222222222222222222222222222222222222222222222222";}
++    if unit==297 {return "1222200222222222222222111111100022222000022020000000000020022111111111101111110001102011002023122222222222222222222222";}
++    if unit==37 {return "113121022222222222222202321111111133331101301133";}
++    return "";
++}
++fn inferPart(self_:Engine&,layout:const u8[:],which:u8)->Error {
++    let roots=self_.tree.roots.items.len;
++    for ordinal in 0..roots {
++        let root=self_.tree.roots.items[ordinal];
++        if self_.tree.node(root).tag!=ast::tag_value_decl {continue;}
++        let id=self_.resolved[root];
++        if id==0 || id>layout.len {return Error.invalid_artifact;}
++        if layout[id-1]!=which {continue;}
++        self_.root_global=id;
++        let err=self_.inferGlobal(id);
++        if err!=Error.none {return err;}
++    }
++    if self_.diagnostics.len!=0 || self_.active.len!=0 {return Error.invalid_artifact;}
++    return Error.none;
++}
++fn probeParts(self_:Engine&,layout:const u8[:],batch:squid_reuse_project_check::DeclarationBatch&)->Error {
++    let unit=self_.unit;
++    let start=squid_native::thread_cpu_ns();
++    let err=self_.inferPart(layout,48);
++    if err!=Error.none {return err;}
++    let common=self_.body_elaborations;
++    let shared=squid_native::thread_cpu_ns();
++    let wall=squid_native::clock_ns();
++    let serial_mode="SQUID_PROBE_SERIAL\0";
++    if squid_native::environment_size(serial_mode[0])>=0 {
++        let err=self_.inferPart(layout,49);
++        if err!=Error.none {return err;}
++        let middle=squid_native::thread_cpu_ns();
++        let err=self_.inferPart(layout,50);
++        let done=squid_native::thread_cpu_ns();
++        squid_native::debug_write(str("S ",unit," ",shared-start," ",middle-shared," ",done-middle," ",squid_native::clock_ns()-wall,"\n"));
++        return err;
++    }
++    // A private queue transfers only the checked public schemes and metadata.
++    let transfer=squid_native::persist_open(1);
++    if !squid_native::persist_node(transfer,1,1) {return Error.invalid_artifact;}
++    let child=squid_native::fork_process();
++    if child==0 {
++        if squid_native::persist_claim(transfer)!=1 {squid_native::job_exit(1);}
++        let err=self_.inferPart(layout,50);
++        let done=squid_native::thread_cpu_ns();
++        batch.shared=transfer;
++        batch.forked=true;
++        if err!=Error.none || self_.publishGroup(batch)!=Error.none || !batch.sent {squid_native::job_exit(1);}
++        let projected=squid_native::thread_cpu_ns();
++        squid_native::debug_write(str("R ",unit," ",self_.body_elaborations-common," ",done," ",projected-done," ",squid_native::clock_ns()-wall,"\n"));
++        squid_native::job_exit(0);
++    }
++    if child<0 {return Error.invalid_artifact;}
++    let err=self_.inferPart(layout,49);
++    let left=self_.body_elaborations-common;
++    let left_cpu=squid_native::thread_cpu_ns()-shared;
++    let left_wall=squid_native::clock_ns()-wall;
++    if !squid_native::wait_success(child as u32) || err!=Error.none {return Error.invalid_artifact;}
++    let count=squid_native::persist_size(transfer,1,1);
++    let len=squid_native::persist_size(transfer,1,3);
++    if count<=0 || len<=0 {return Error.invalid_artifact;}
++    var packet:u8[>..]=[];packet.resize(len,0);
++    var sizes:u8[>..]=[];sizes.resize(16,0);
++    for _ in 0..count {batch.ready.push(0);}
++    if !squid_native::persist_read(transfer,1,3,packet[0],len as u64) ||
++       !squid_native::persist_read(transfer,1,1,batch.ready[0],count as u64) ||
++       !squid_native::persist_read(transfer,1,2,sizes[0],16) {return Error.invalid_artifact;}
++    squid_native::persist_close(transfer);
++    for n in 0..8 {
++        batch.nominals|=(sizes[2*n] as i64)<<(8*n);
++        batch.constructors|=(sizes[2*n+1] as i64)<<(8*n);
++    }
++    var offered:i64=0;
++    for bit in batch.ready {if bit!=0 {offered+=1;}}
++    if !squid_native::persist_publish(batch.shared,unit,3,packet[0],len as u64) {return Error.invalid_artifact;}
++    batch.sent=true;
++    let joined=squid_native::clock_ns()-wall;
++    // Replay to supply the body-local IDs and the final module for confirmation.
++    let stamp=squid_native::thread_cpu_ns();
++    let err=self_.inferPart(layout,50);
++    let serial=squid_native::thread_cpu_ns()-stamp;
++    let replay=self_.body_elaborations-common-left;
++    squid_native::debug_write(str("L ",unit," ",common," ",left," ",replay," ",offered," ",len," ",shared-start," ",left_cpu," ",left_wall," ",joined," ",serial,"\n"));
++    return err;
++}
+ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool[:]>())->Error {
+     let tree .= self_.tree;let pool .= self_.pool;let unit=self_.unit;if self_.source_validation {let start=self_.header_diagnostics.len;let count=self_.diagnostics.len;
+@@ -1068,4 +1160,10 @@
+         var batch:squid_reuse_project_check::DeclarationBatch?=null;
+         if self_.producer_storage.present {batch .= self_.producer_storage.value.context.batch;}
++        let layout=plan(unit);
++        if batch && layout.len!=0 {
++            let err=self_.probeParts(layout,batch);
++            if err!=Error.none {return err;}
++            batch .= null;
++        }
+         let count=tree.roots.items.len;
+         for index in 0..count {
+--- a/compiler-goose/src/reuse/persistent_unit.goose
++++ b/compiler-goose/src/reuse/persistent_unit.goose
+@@ -102,4 +102,7 @@
+                 if binding==0 {return batch;}
+                 if binding<batch.interface.bindings.len && batch.interface.bindings[binding].scheme.root!=0 {
++                    if squid_check_check::plan(unit).len!=0 {
++                        squid_native::debug_write(str("H ",unit," ",cache.current," ",binding,"\n"));
++                    }
+                     cache.declaration_reads++;
+                     return batch;
+@@ -354,5 +357,5 @@
+
+ fn blocking(self_:DeclarationBatch&,unit:u32)->bool {
+-    return squid_native::persist_blocking(self_.shared,unit);
++    return self_.forked || squid_native::persist_blocking(self_.shared,unit);
+ }
+ fn publish(self_:DeclarationBatch&,tree:const squid_parse_ast::Tree&,checked:Checked)->Error {
+@@ -362,5 +365,14 @@
+     releaseOwned(exports);
+     if error!=Error.none {return Error.none;}
+-    if !squid_native::persist_publish(self_.shared,checked.unit,3,packet[0],packet.len as u64) {return Error.invalid_artifact;}
++    if self_.forked {
++        if !squid_native::persist_publish(self_.shared,1,3,packet[0],packet.len as u64) {return Error.invalid_artifact;}
++        if !squid_native::persist_publish(self_.shared,1,1,self_.ready[0],self_.ready.len as u64) {return Error.invalid_artifact;}
++        var sizes:u8[>..]=[];
++        for n in 0..8 {
++            sizes.push((checked.nominals.len>>(n*8)) as! u8);
++            sizes.push((checked.constructors.len>>(n*8)) as! u8);
++        }
++        if !squid_native::persist_publish(self_.shared,1,2,sizes[0],16) {return Error.invalid_artifact;}
++    } else if !squid_native::persist_publish(self_.shared,checked.unit,3,packet[0],packet.len as u64) {return Error.invalid_artifact;}
+     self_.sent=true;
+     self_.nominals=checked.nominals.len;
+--- a/compiler-goose/src/reuse/project_check.goose
++++ b/compiler-goose/src/reuse/project_check.goose
+@@ -85,4 +85,5 @@
+  forwarded:const Export[:],
+  ready:u8[>..]&,
++ forked:bool=false,
+  sent:bool=false,
+  nominals:i64=0,
+--- a/compiler-goose/src/reuse/project_check_module.goose
++++ b/compiler-goose/src/reuse/project_check_module.goose
+@@ -115,5 +115,5 @@
+   // Amortize the two projections over large producers with multiple
+   // consumers. Coalesce completed groups at the source midpoint.
+-  if shared!=0 && tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2 {
++  if shared!=0 && (check::plan(unit).len!=0 || (tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2)) {
+    batch.shared=shared;
+    batch.after=(source.source.len/2) as u32;
+@@ -148,4 +148,5 @@
+  let exports,error=self_.moduleExports(unit,check::declarationCatalog(checked),checked.bindings,checked.diagnostics,forwarded[..]);if error!=Error.none {checked.deinit();return error;}
+  if batch.sent && !batch.confirm(self_.source.prelude_unit,tree,checked,exports) {
++  squid_native::debug_write(str("FAIL ",unit,"\n"));
+   checked.deinit();
+   releaseOwned(exports);

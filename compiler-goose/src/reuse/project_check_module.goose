@@ -48,6 +48,7 @@ fn exportedDeclarations<D>(unit:u32,catalog:check::DeclarationCatalog,declaratio
 fn checkModule(self_:Engine&,unit:u32)->Error {let source=self_.source.unit(unit);squid_phase_profile::traceModule(unit,self_.source.symbols.get(source.filename),source.source.len);let region=squid_phase_profile::region("check.module",unit,0,source.source.len as u32);let error=checkModuleBody(self_,unit);region.exit();return error;}
 fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::Module?=null,skip_root:const bool[:]=default<const bool[:]>(),selective:check::Checked?=null)->Error {
  let before=self_.diagnostics.items.len;let source=self_.source.unit(unit);let tree:const ast::Tree& =source.tree;
+ var namespaces:NamespaceImport[>..]=[];
  var occupied=dictionary<u32,bool>{};var occupied_ctors=dictionary<u32,bool>{};var forwarded:Export[>..]=[];var imports:check::ImportedBinding[>..]=[];var headers:check::SourceHeader[>..]=[];var catalogs:check::ImportedCatalog[>..]=[];var source_catalogs:check::SourceCatalog[>..]=[];
  for root in tree.roots.items {let node=tree.node(root);if node.tag==ast::tag_value_decl || node.tag==ast::tag_entry_kernel_decl || node.tag==ast::tag_entry_process_decl || node.tag==ast::tag_data_decl || node.tag==ast::tag_type_alias_decl || node.tag==ast::tag_contract_decl || node.tag==ast::tag_implementation_decl || node.tag==ast::tag_effect_type_decl || node.tag==ast::tag_effect_decl {occupied.insert(node.a,true);}if node.tag==ast::tag_data_decl {let constructor_count=tree.children(node.b).len;for index in 0..constructor_count {let constructor=tree.children(node.b)[index];let name=tree.node(constructor).a;occupied_ctors.insert(name,true);}}
  if ((node.tag==ast::tag_value_decl && tree.value_decl(root).exported) || node.tag==ast::tag_entry_kernel_decl || node.tag==ast::tag_entry_process_decl) && unit!=self_.source.entry {{ let propagated_error = self_.diagnostic(unit,tree.span(root),Code.entry_module); if propagated_error != Error.none { return propagated_error; } }}}
@@ -56,7 +57,13 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  if info.namespace_!=0 {let present=occupied.contains(info.namespace_) || occupied_ctors.contains(info.namespace_);if !present {occupied.insert(info.namespace_,true);}if present {{ let propagated_error = self_.diagnostic(unit,info.namespace_span,Code.duplicate_name); if propagated_error != Error.none { return propagated_error; } }continue;}}
  let found=self_.catalogModule(imported.target);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,imported.span,Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }continue;}let producer=found.value;
  { let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,imported.declaration.node); if propagated_error != Error.none { return propagated_error; } }
- if info.namespace_!=0 {for exported in producer.exports {var original=producer;if exported.kind!=squid_reuse_frozen_dependency::ExportKind.value && exported.target.unit!=0 && exported.target.unit!=imported.target {let current=self_.catalogModule(exported.target.unit);if !current.present {return Error.invalid_artifact;}original=current.value;}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,original,exported,exported.name,info.namespace_,imported.declaration.node); if propagated_error != Error.none { return propagated_error; } }}}
+ if info.namespace_!=0 {
+  let values .= producer.values;
+  let indexed=values!=null && values.slots.len!=0 && self_.source.compiled_modules.len==0;
+  if values && indexed {namespaces.push(NamespaceImport{info.namespace_,imported.declaration.node,imports.len,values});}
+  for exported in producer.exports {
+   if indexed && exported.kind==squid_reuse_frozen_dependency::ExportKind.value {continue;}
+   var original=producer;if exported.kind!=squid_reuse_frozen_dependency::ExportKind.value && exported.target.unit!=0 && exported.target.unit!=imported.target {let current=self_.catalogModule(exported.target.unit);if !current.present {return Error.invalid_artifact;}original=current.value;}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,original,exported,exported.name,info.namespace_,imported.declaration.node); if propagated_error != Error.none { return propagated_error; } }}}
  else {let binding_count=tree.list(info.bindings).len;
  var export_heads=dictionary<u32,i64>{};var export_next:i64[>..]=[];
  let indexed_exports=!forwarding && binding_count>=4 && producer.exports.len>=16;
@@ -92,12 +99,17 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  }
  if source.implicit_prelude {
  let prelude=self_.source.prelude_unit;let found=self_.catalogModule(prelude);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,Span{0,0, ..},Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }}
- else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }for exported in producer.exports {if exported.kind==squid_reuse_frozen_dependency::ExportKind.constructor {if occupied_ctors.contains(exported.name) || occupied.contains(exported.name) {continue;}} else {if occupied.contains(exported.name) {continue;}}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,producer,exported,exported.name,0,0); if propagated_error != Error.none { return propagated_error; } }}
+ else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }
+ let values .= producer.values;
+ if values && values.direct && self_.source.compiled_modules.len==0 {
+  namespaces.push(NamespaceImport{0,0,imports.len,values});
+ }
+ for exported in producer.exports {if exported.kind==squid_reuse_frozen_dependency::ExportKind.constructor {if occupied_ctors.contains(exported.name) || occupied.contains(exported.name) {continue;}} else {if occupied.contains(exported.name) {continue;}}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,producer,exported,exported.name,0,0); if propagated_error != Error.none { return propagated_error; } }}
  }}
  if self_.prepare_names {return check::prepareGeneratedNames(self_.source.symbols,tree,catalogs[..]);}
  var ready:u8[>..]=[];
  var batch=DeclarationBatch{0,0,forwarded[..],ready,..};
- var context=BodyNameContext{self_, ..};
+ var context=BodyNameContext{engine:self_,namespaces:namespaces[..],..};
  if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation && self_.source.compiled_modules.len==0 {
   let shared=self_.persistentCache().shared;
   // Amortize the two projections over large producers with multiple

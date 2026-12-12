@@ -3,6 +3,39 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Shared import catalogs, 12 December 2026
+
+**The catalog saves worker CPU. A cold wall-time gain remains unproven.**
+Each persistent worker indexes a producer's exported values once per
+decoded packet. Modules share those read-only indexes and keep their own
+aliases, prelude shadowing, import order and inference stores.
+
+On the 340-module Gdev snapshot, import requests fell from 388,877 to
+21,110. Both releases elaborated 10,584 bodies, copied 18,339 schemes
+and produced the same two Wasm variants. Median paired worker CPU saving
+was 46 ms across eight workers (95% interval 4–81 ms). On the 339-module
+snapshot it was 53 ms (29–77 ms). The newer snapshot's plain cold
+medians were 856 and 841 ms, but its median **paired** saving was only
+1 ms (−87 to 71 ms). The 64 ms target remains open.
+
+The [independent-store prototype](../benchmarks/evidence/measurements/2026-12-12-gdev-catalog/README.md)
+shared 88 prerequisites, inferred 296 bodies across disjoint branches and
+left 10 roots for the join. Consumers read 11 declarations checked only
+in the child before publication. All three packets matched the final
+projection in every run. The split saved 25 ms summed over three modules
+before replay. Replaying 154 bodies for Core cost another 76 ms of worker
+CPU. The production compiler keeps the existing scheduler.
+
+The smaller next experiment is to time waits by binding and move the
+release point for producers whose consumers stall. This is a local queue
+and instrumentation change worth at most the waits on the longest chain.
+Publishing earlier can also increase waits. The larger option is to
+lower each branch to independent Core fragments and relocate IDs at the
+join. That could remove replay, but the join would have to preserve type,
+effect and ownership facts, budgets and diagnostic order. Measure the
+cost of relocating one real module against its branch saving before
+building a general merger.
+
 ## Checking through module boundaries, 12 December 2026
 
 Early publication cut median checking time by **8.4%** on the frozen
@@ -42,7 +75,7 @@ were checked. A Linux worker can now check a consumer while its producer
 continues inference. A lookup can use a published declaration immediately.
 Only a lookup that needs a missing scheme waits for the full interface.
 
-* The [checker](../compiler-goose/src/check/check.goose#L1085) uses its
+* The [checker](../compiler-goose/src/check/check.goose#L1093) uses its
   existing groups of mutually recursive globals. It selects completed,
   public schemes, excludes unresolved literals and unquantified type
   variables, and closes the set over callee obligations. External callees
@@ -54,7 +87,7 @@ Only a lookup that needs a missing scheme waits for the full interface.
   start. The current policy uses the first group boundary past half the
   source bytes for modules with at least 3,000 syntax nodes and two
   consumers. A timing sweep compared five release points.
-* The [producer](../compiler-goose/src/reuse/persistent_unit.goose#L309)
+* The [producer](../compiler-goose/src/reuse/persistent_unit.goose#L373)
   projects those same declarations again after final checking. It compares
   the bytes of the catalog, exports, schemes, effect rows, obligations,
   capabilities and summaries. It ignores only appended transitive types
@@ -90,12 +123,9 @@ profiles above saw 35 waits per build. A queue policy could save a few
 milliseconds if those waits block the longest chains. Estimating demand
 from imports alone risks delaying useful work.
 
-For a larger change, share a read-only import catalog and a single set of
-checked prerequisite schemes across groups in the same module. The trace
-suggests up to 35–40 ms of extra worker CPU to eliminate on these three
-modules. That estimate bounds setup CPU savings in this experiment.
-The wall-time effect remains unknown. This requires stable type and binding identities,
-local inference stores and ordered merging of budgets and diagnostics.
+The [shared catalog experiment](../benchmarks/evidence/measurements/2026-12-12-gdev-catalog/README.md)
+below the module boundary tested the next step on the original sources.
+It removed repeated setup but still had to replay bodies for Core.
 
 [Paired measurements, release-point sweep and verification](../benchmarks/evidence/measurements/2026-12-12-gdev-declarations/README.md)
 

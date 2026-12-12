@@ -23,18 +23,25 @@ def digest(root):
     return result.hexdigest()
 
 
-def measure(root, compiler, profile):
+def measure(root, compiler, profile, scheduler=False):
     project = gdev_project(root / "gdev", "std", "src/main.sq", compiler)
     start = time.monotonic_ns()
     with ProjectClient(**project, frontend_workers=8, profile_backend=profile) as client:
         build = client.build(timeout_ms=60000)
         elapsed = (time.monotonic_ns() - start) / 1e6
+        if scheduler:
+            # Linux counts only the compiler main thread here. This includes
+            # startup and receipt of Wasm but excludes forked checking workers.
+            stat = Path(f"/proc/{client._child.pid}/schedstat").read_text()
+            running, queued, _ = map(int, stat.split())
         assert build.success, build.diagnostics
         stats = build.stats
         assert not stats.get("artifactHit") and stats["cachedModules"] == 0
         assert stats["sourceLoad"]["reusedSyntaxModules"] == 0
         row = dict(ms=round(elapsed, 3), wasm=sha256(build.wasm).hexdigest(),
                    modules=stats["freshModules"], sourceBytes=stats["sourceBytes"])
+        if scheduler:
+            row.update(mainCpu=running // 1000, mainQueued=queued // 1000)
         if profile:
             p = stats["phaseProfile"]
             c = p["checking"]
@@ -44,6 +51,8 @@ def measure(root, compiler, profile):
                        backend=p["phases"]["backend"]["us"], imports=c["imported_schemes"],
                        nodes=c["type_nodes"], replyBytes=c["parallel_worker_reply_bytes"],
                        bodies=stats["frontend"]["body_elaborations"])
+            if "import_requests" in c:
+                row["requests"] = c["import_requests"]
             for counter in ("batches", "reads", "waits"):
                 row[counter] = c.get("parallel_declaration_" + counter, 0)
     return row
@@ -55,6 +64,8 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--root", type=Path, default=Path(".."))
     parser.add_argument("--pairs", type=int, default=24)
+    parser.add_argument("--scheduler", action="store_true",
+                        help="run profiled pairs only and record Linux main thread CPU and queue time")
     args = parser.parse_args()
     binaries = {"baseline": args.baseline, "candidate": args.candidate}
     before = digest(args.root)
@@ -62,9 +73,10 @@ def main():
         k: sha256(v.read_bytes()).hexdigest() for k, v in binaries.items()
     })), flush=True)
     for i in range(args.pairs):
-        for profile in (False, True)[::(-1)**(i // 2)]:
+        modes = (True,) if args.scheduler else (False, True)
+        for profile in modes[::(-1)**(i // 2)]:
             for tag in list(binaries)[::(-1)**(i + int(profile))]:
-                result = measure(args.root, binaries[tag], profile)
+                result = measure(args.root, binaries[tag], profile, args.scheduler)
                 print(json.dumps(dict(pair=i, tag=tag, **result)), flush=True)
     after = digest(args.root)
     print(json.dumps(dict(inputs=after)), flush=True)

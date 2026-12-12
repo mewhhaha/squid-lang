@@ -9,6 +9,7 @@ import phase_profile;
 type PersistentSummary=squid_check_check::SchemeSummary;
 reusable[] var persistent_summaries:PersistentSummary[>..]=[];
 struct PersistentProducer {
+    values:ValueCatalog=ValueCatalog{..},
     owner:squid_project_packet::Owner=default<squid_project_packet::Owner>(),
     interface:squid_reuse_principal_interface::Interface=default<squid_reuse_principal_interface::Interface>(),
     exports:const Export[:]=default<const Export[:]>(),
@@ -56,6 +57,7 @@ fn persistentCache(self_:const Engine&)->PersistentCache& {
 
 fn deinitPersistentProducer(self_:PersistentProducer&) {
     if self_.summaries.len!=0 {persistent_summaries.free_slice(self_.summaries);}
+    releaseOwned(self_.values.slots);
     self_.owner.deinit();
     self_=PersistentProducer{..};
 }
@@ -152,6 +154,67 @@ fn readPersistentSummaries(reader:squid_project_packet::Reader&,bindings:i64)->c
     persistent_summaries.free_slice(summaries);
     return default<const PersistentSummary[:]>();
 }
+// Both halves store one-based export positions. The reverse table preserves
+// the first spelling of a target even across re-exports and associated calls.
+fn indexValues(unit:u32,exports:const Export[:])->ValueCatalog {
+    var count:i64=0;
+    var direct=true;
+    for item in exports {
+        if item.kind!=squid_reuse_frozen_dependency::ExportKind.value {continue;}
+        if item.target.unit!=unit || item.target.binding==0 {direct=false;}
+        count+=1;
+    }
+    if count==0 {return ValueCatalog{..};}
+    var size:i64=2;
+    while size<count*2 {size*=2;}
+    let slots=owned_u32.alloc_slice(size*2);
+    for &slot in slots {slot=0;}
+    let mask=size-1;
+    for item,i in exports {
+        if item.kind!=squid_reuse_frozen_dependency::ExportKind.value {continue;}
+        var pos=(item.name as i64)&mask;
+        while slots[pos]!=0 {
+            // Let the normal import walk report duplicate names in order.
+            if exports[slots[pos]-1].name==item.name {releaseOwned(slots);return ValueCatalog{..};}
+            pos=(pos+1)&mask;
+        }
+        slots[pos]=(i+1) as u32;
+        pos=(squid_reuse_principal_interface::hash(item.target)&(mask as u64)) as i64;
+        while slots[size+pos]!=0 && exports[slots[size+pos]-1].target!=item.target {pos=(pos+1)&mask;}
+        if slots[size+pos]==0 {slots[size+pos]=(i+1) as u32;}
+    }
+    return ValueCatalog{exports,slots,direct};
+}
+fn member(self_:ValueCatalog,name:u32)->ExternalTarget {
+    let mask=self_.slots.len/2-1;
+    var pos=(name as i64)&mask;
+    while self_.slots[pos]!=0 {
+        let item=self_.exports[self_.slots[pos]-1];
+        if item.name==name {return item.target;}
+        pos=(pos+1)&mask;
+    }
+    return ExternalTarget{0,0};
+}
+fn firstImport(namespaces:const NamespaceImport[:],target:ExternalTarget,before:i64)->squid_check_check::ImportedBinding,bool {
+    if namespaces.len==0 {return default<squid_check_check::ImportedBinding>(),false;}
+    let hash=squid_reuse_principal_interface::hash(target);
+    for ns in namespaces {
+        if ns.position>before {break;}
+        let size=ns.values.slots.len/2;
+        let mask=size-1;
+        var pos=(hash&(mask as u64)) as i64;
+        while ns.values.slots[size+pos]!=0 {
+            let item=ns.values.exports[ns.values.slots[size+pos]-1];
+            if item.target==target {
+                if ns.name==0 {return squid_check_check::ImportedBinding{name:item.name,target:target,origin:0,..},true;}
+                return squid_check_check::ImportedBinding{namespace_:ns.name,member:item.name,target:target,origin:ns.origin,..},true;
+            }
+            pos=(pos+1)&mask;
+        }
+    }
+    return default<squid_check_check::ImportedBinding>(),false;
+}
+
 fn decodePersistentProducer(destination:PersistentProducer&,unit:u32,packet:const u8[:])->Error {
     var owner,error=squid_project_packet::initOwner();
     if error!=Error.none {return error;}
@@ -171,6 +234,7 @@ fn decodePersistentProducer(destination:PersistentProducer&,unit:u32,packet:cons
         deinitPersistentProducer(selected);
         return Error.invalid_artifact;
     }
+    selected.values=indexValues(unit,exports);
     destination=selected;
     return Error.none;
 }

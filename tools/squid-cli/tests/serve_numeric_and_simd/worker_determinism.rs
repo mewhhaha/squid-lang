@@ -294,6 +294,63 @@ fn declaration_batches_preserve_late_errors_and_executed_code() {
 }
 
 #[test]
+fn shared_imports_preserve_aliases_and_module_local_prelude_shadowing() {
+    let project = TempProject::new().unwrap();
+    project
+        .write("producer.sq", "func identity x => return x\n")
+        .unwrap();
+    project
+        .write(
+            "facade.sq",
+            "export { identity as pass } from \"./producer\"\n",
+        )
+        .unwrap();
+    let mut main = String::new();
+    for index in 0..16 {
+        let imports = if index % 2 == 0 {
+            "import * as p from \"./facade\"\nimport { identity as local } from \"./producer\""
+        } else {
+            "import { identity as local } from \"./producer\"\nimport * as p from \"./facade\""
+        };
+        let shadow = if index % 2 == 0 {
+            "func add (x: U32) -> (y: U32): U32 => return @u32.sub x y\n"
+        } else {
+            ""
+        };
+        project
+            .write(
+                format!("side{index}.sq"),
+                format!("{imports}\n{shadow}func apply (x: U32): U32 => return if p.pass true then add (local x) 2 else x\n"),
+            )
+            .unwrap();
+        writeln!(main, "import * as s{index} from \"./side{index}\"").unwrap();
+    }
+    main.push_str("io answer (arg: U32): U32 => return add (s0.apply arg) (s1.apply arg)\n");
+    project.write("main.sq", main).unwrap();
+    let [one, many] = [1, 4].map(|workers| {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    profile_backend: true,
+                    ..BuildOptions::default()
+                },
+            )
+            .unwrap();
+        let result = client.build().unwrap();
+        result.assert_ok();
+        if cfg!(target_os = "linux") && workers > 1 {
+            assert!(checking_stat(&result, "parallel_worker_jobs") >= 16);
+            assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+        }
+        assert_eq!(call(&mut guest(&result), "answer", U32(21)), U32(42));
+        result
+    });
+    assert_same_build(&one, &many);
+}
+
+#[test]
 fn staged_imports_use_parallel_workers_and_current_core_after_edits() {
     let project = TempProject::new().unwrap();
     let mut imports = "import { plus, base, spin } from \"./math\"\n".to_owned();

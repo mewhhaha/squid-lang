@@ -8,7 +8,7 @@ import phase_profile;
 struct SourceModule {validation:check::SourceValidation,exports:Export[:],valid:bool}
 struct CompiledCatalog {exports:Export[:]=default<Export[:]>(),declarations:check::SourceDeclaration[:]=default<check::SourceDeclaration[:]>()}
 enum CatalogOwner {inactive,typed{value:const Checked&},source{value:const check::SourceValidation&},frozen{value:const squid_reuse_principal_interface::Interface&}}
-struct CatalogModule {owner:CatalogOwner=CatalogOwner.inactive,exports:const Export[:]=default<const Export[:]>(),valid:bool=false,summaries:const check::SchemeSummary[:]=default<const check::SchemeSummary[:]>()}
+struct CatalogModule {owner:CatalogOwner=CatalogOwner.inactive,exports:const Export[:]=default<const Export[:]>(),valid:bool=false,summaries:const check::SchemeSummary[:]=default<const check::SchemeSummary[:]>(),values:const ValueCatalog?=null}
 fn catalog(self_:CatalogModule)->check::DeclarationCatalog {match self_.owner {
  typed payload=>{return check::declarationCatalog(payload.value);},source payload=>{return check::declarationCatalog(payload.value);},
  frozen payload=>{return check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(payload.value,self_.summaries)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:0, ..}.catalog();},inactive=>{abort("inactive project declaration catalog");},
@@ -61,7 +61,7 @@ fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
 fn catalogModule(self_:const Engine&,unit:u32,binding:u32=0)->opt::Option<CatalogModule> {
  if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true, ..});}
  let producer .= self_.persistentProducer(unit,binding);
- if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries, ..});}
+ if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries,producer.values, ..});}
  if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return opt::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}
  else {let module .= self_.checkedModule(unit);if module {return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}
  return opt::none<CatalogModule>();

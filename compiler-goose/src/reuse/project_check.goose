@@ -88,5 +88,21 @@ struct DeclarationBatch {
  nominals:i64=0,
  constructors:i64=0,
 }
-struct BodyNameContext {engine:const Engine?=null,batch:DeclarationBatch?=null}
+// The producer owns the lookup tables. A module only supplies local spellings
+// and import order. No entry here contains an inference-store ID.
+struct NamespaceImport {
+    // Zero denotes the implicit prelude, always last. Position counts
+    // individual imports before this namespace, including explicit aliases.
+    name:u32,origin:u32,position:i64,
+    values:ValueCatalog,
+}
+struct ValueCatalog {
+    exports:const Export[:]=default<const Export[:]>(),
+    slots:const u32[:]=default<const u32[:]>(),
+    direct:bool=false,
+}
+struct BodyNameContext {
+    engine:const Engine?=null,batch:DeclarationBatch?=null,
+    namespaces:const NamespaceImport[:]=default<const NamespaceImport[:]>(),
+}
 fn borrow(self_:BodyNameContext)->const Engine? {return self_.engine;}
