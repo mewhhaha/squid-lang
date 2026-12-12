@@ -213,18 +213,30 @@ PNGs and traces in Pen. This checks one hardware frame only.
 
 ## Facts after validation
 
-After a direct call in a sequential suite, the strict checker follows
-the first expression that the validator must evaluate. A branch that
-unconditionally panics establishes the opposite condition on normal
-return. An ordinary return from that branch establishes nothing. When
-a validator delegates to another, the checker maps parameters by position
-through up to six direct calls. It does not depend on the helper names.
+After a direct call in a sequential suite, the strict checker uses
+facts established on every normal return. When a branch tests a Boolean
+call, it uses facts common to the returns that produce the selected
+value. For example, a decoder can reject a short packet and then reject
+nonfinite elements. Every `true` result still implies a long enough packet.
+
+The checker follows simple local bindings and splits at conditionals.
+It intersects the facts on the branches that fall through and collects
+completed returns separately. A later check therefore cannot strengthen
+an earlier return. Panics contribute no return. A loop or unsupported
+expression counts as a possible return with only the facts known at
+entry. The same conservative rule applies when the analysis reaches
+its depth or work limit. A path retains up to eight guarantees.
+
+Direct calls map facts by parameter position, including across modules.
+For slice bounds supplied by record fields, the caller must project the
+same fields from the checked argument version. The checker uses field
+names to translate between modules and excludes method projections.
 
 For example, after `use require (i < xs.length)`, the ordinary guard rules
 can justify `xs[i]`. After `use exact xs 2`, the checker can instead use
 an exact length of two for that owner. This can discharge a subsequent
 helper's minimum length requirement. The call still runs. Strict builds
-reject an unproved access if a validator can return early, checks a
+reject an unproved access if a validator can skip the check, checks a
 different array or runs only on one branch. Deferred batch siblings
 cannot rely on the order of their calls.
 
@@ -269,17 +281,71 @@ With runtime checks enabled and one frontend worker, all three snapshots
 produced the same Wasm as `c726acc4`. The live eight-worker Gdev run also
 matched the baseline Wasm, first hardware frame PNG and frame trace.
 
+### Multiple returns and Boolean predicates
+
+Against `cff39dfd`, the same survey gained 12 local proofs on unchanged
+Ink sources. Eleven came from `available`, `bytes_available` and
+`finite_lanes` in the codec. The other was the borrowed slice in
+`pen/semantic.sq`, whose predicate checks `slice.start` and `slice.count`.
+The copy loop grows its arena, and a second read occurs inside a callback.
+Those two accesses still lack proofs. The Gdev and Wchair counts held
+steady. No previously credited validator proof disappeared.
+
+The [fixture](../../compiler-goose/tests/fixtures/validation_paths.sq)
+checks a saved length on one branch and the original length on another.
+It also covers a predicate that rejects short inputs before a loop and
+can reject an element inside the loop. The executed tests check both
+outcomes and reject an early success that bypasses validation.
+
+The isolated Ink decoder used the original `available`, `finite_lanes` and
+`read_lane_f32` definitions. The baseline rejected `values[i]` in the
+loop. The strict build decoded 7.0 at offset one, returned the next
+offset of two, and rejected a one-element input. With runtime checks,
+each one-worker snapshot produced identical Wasm to `cff39dfd`. An
+eight-worker cold build of live Gdev also matched the baseline Wasm,
+first hardware frame PNG and trace.
+
+### Preserving single-element resources
+
+Of the original 1,870 sites, 1,762 remained after the caller and
+validator improvements. Many resource fields begin with a single
+element and lose that guarantee when stored in a dynamic array field.
+Separate source copies tested how much that distinction matters.
+
+| Source root | Remaining original sites | Starting with an access at index zero | Additional proofs with explicit lengths |
+| --- | ---: | ---: | ---: |
+| Gdev | 807 | 585 | 157 |
+| Wchair | 126 | 37 | 27 |
+| Ink | 829 | 146 | No edits |
+
+The middle column counts expressions beginning with a name or field
+path followed by `[0]`. It includes arrays that can legitimately be
+empty or grow. Only the last column measures new proofs.
+
+Wchair needed one declaration change from `scalars: #[t.GameScalars]`
+to `scalars: #[1; t.GameScalars]`. Gdev used exact lengths on 27 fields
+named `state`. Its constructors also needed typed locals, and two
+readers had explicitly declared dynamic arrays. The edited snapshots
+built with runtime checks. The Gdev Wasm changed, and its first
+hardware frame and trace matched the unedited snapshot.
+
+For guest tests, separate copies used the then-current sibling sources
+and their matching tests. Wchair passed 72 checks. Gdev needed the
+same length annotations in test constructors and passed 1,461 guest
+checks. Its 16 native checks passed separately. The Gdev edits touched
+42 files including tests and support code. The Wchair edit took one
+line. Neither experiment changed the sibling checkouts.
+
 ## Remaining work
 
-The smallest change with measured reach is to keep singleton lengths
-at construction and through the APIs that move those resources. It
-requires coordinating affected signatures. A dynamic declaration such as
-`scalars: #[GameScalars]` discards the guarantee that a game starts with
-one element. A singleton declaration also rules out valid empty states,
-so it belongs only on resources that always exist.
+The low-effort change is to annotate resources that always exist,
+starting with Wchair's one field. An exact length rules out empty
+states, so each resource needs a check of its lifetime. Gdev also
+needs matching changes in test fixtures that construct the records.
 
-For validators with multiple successful paths, the larger change would
-be to compute facts shared by every normal return. This requires tracking
-parameter versions at joins, bounding recursive summaries and revisiting
-dependents when a summary changes. It could handle checks after local
-setup or in both arms of a branch. Coverage for those cases is unmeasured.
+The larger compiler change would preserve a literal's length through
+local inference until a consumer chooses a fixed or dynamic array.
+That would remove repeated annotations at construction. The checker
+would need to handle multiple consumers, rebindings and branches that
+choose different lengths. The 184 proofs above measure explicit source
+changes. How many could be recovered automatically remains unmeasured.

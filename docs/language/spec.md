@@ -462,10 +462,13 @@ unique ownership (`own`) rather than separate grow/resize types:
   proof inside the function. Runtime index mode retains its usual checks.
 - **Successful validation** can establish a strict bounds proof for later
   statements in a sequential suite. A direct validator can establish a
-  Boolean condition, an exact collection length or a valid slice if
-  failure necessarily traps before normal return. The proof applies to
-  the checked arguments. It does not survive replacement by a shorter
-  collection or pass between independent items of a deferred batch.
+  Boolean condition, an exact collection length or a valid slice when
+  all normal returns imply that fact. In a branch that tests a direct
+  Boolean call, the checker can also use facts shared by all returns
+  producing the selected result. Trapping paths establish no normal
+  return. The proof applies to the checked arguments. It does not
+  survive replacement by a shorter collection or pass between
+  independent items of a deferred batch.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

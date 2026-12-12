@@ -1001,9 +1001,26 @@ io decode (xs: #[U32]): U32 =>
 
 In strict mode the checker follows the bodies of direct calls, including
 imports. It can reuse a condition such as `use require (xs.length > 0)`
-or a length checked against a parameter. Put the check first in the
-validator. An early return that skips it prevents the proof. The
-validator still runs, so a packet of the wrong length still traps.
+or a length checked against a parameter. You can compute the length
+once and check it in different branches. Each path that returns normally
+must establish the same bound. The validator still runs, so a packet
+of the wrong length still traps.
+
+A predicate can also tell the checker when a read is safe.
+
+```squid
+func available (xs: #[U32]) -> (at: U32) -> (count: U32) =>
+  xs.has_slice at count
+
+io pair (xs: #[U32]): U32 =>
+  if not (available xs 0 2):
+    return 0
+  return xs[0] + xs[1]
+```
+
+Only the paths that return `true` matter for the last line. The helper
+can return `false` for other reasons too, such as a malformed element.
+An early `true` that skips the check would prevent the proof.
 
 For a span, `use require (xs.has_slice start count)` validates the range
 `start..start + count`. An empty range can start at `xs.length`. To read

@@ -1,0 +1,33 @@
+func require condition =>
+  if not condition:
+    return @panic "invalid length"
+  return ()
+
+func check (xs: #[U32]) -> (n: U32) -> (flag: Bool) =>
+  let size = xs.length
+  if flag:
+    use require (size == n)
+    return ()
+  if n != xs.length:
+    return @panic "wrong length"
+  return ()
+
+io read (xs: #[U32]): U32 =>
+  use check xs 2 (xs.length > 1)
+  return xs[1]
+
+func available (xs: #[U32]) -> (at: U32) -> (count: U32) =>
+  xs.has_slice at count
+
+func valid (xs: #[U32]) -> (at: U32) -> (count: U32) =>
+  if not (available xs at count):
+    return false
+  for i in at..at + count:
+    if xs[i] == 0:
+      return false
+  return true
+
+io pair (xs: #[U32]): U32 =>
+  if not (valid xs 0 2):
+    return 0
+  return xs[0] + xs[1]

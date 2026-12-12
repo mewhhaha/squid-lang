@@ -1198,6 +1198,16 @@ recursive fn emitSimdU8MaxBounds(units: const Module[:], m: const Module&, defin
     }
 }
 
+fn sliceGuard(units: const Module[:], m: const Module&, id: u32) -> Fact {
+    var args: u32[8] = [0; 8];
+    var argc: i64 = 0;
+    let name, known = preludeDeclName(units, m, id, args[..], argc);
+    if known && argc == 3 && (name == "Array.has_slice" || name == "View.has_slice") {
+        return Fact {owner: 0, index: 0, span_owner: local(m, args[0]), span_start: args[1], span_len: args[2], ..};
+    }
+    return Fact {0, 0, ..};
+}
+
 recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, yes: bool, out: Fact[:], count: i64&, depth: i64 = 0) {
     if id == 0 || depth > 12 || count >= out.len { return; }
     let inner, is_not = isBoolNotCall(units, m, id);
@@ -1220,16 +1230,11 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
         return;
     }
     if yes {
-        var cargs: u32[8] = [0; 8];
-        var cargc: i64 = 0;
-        let pname, pok = preludeDeclName(units, m, id, cargs[..], cargc);
-        if pok && cargc == 3 && (pname == "Array.has_slice" || pname == "View.has_slice") {
-            let so = local(m, cargs[0]);
-            if so != 0 && count < out.len {
-                out[count] = Fact { owner: 0, index: 0, span_owner: so, span_start: cargs[1], span_len: cargs[2], .. };
-                count++;
-                return;
-            }
+        let span = sliceGuard(units, m, id);
+        if span.span_owner != 0 {
+            out[count] = span;
+            count++;
+            return;
         }
     } else {
         let gl, gr, is_any_gt = matchSimdAnyGt(units, m, definitions, id);
@@ -1237,6 +1242,10 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
             emitSimdU8MaxBounds(units, m, definitions, gl, gr, out, count, 0);
             return;
         }
+    }
+    if n.tag == core::Tag.call && m.types.node(m.typeOf(id)).tag == types::Tag.boolean {
+        collectValidationFacts(units, m, definitions, id, if yes { Outcome.yes } else { Outcome.no }, out, count, depth);
+        return;
     }
     let fact = guardFact(units, m, definitions, id, yes);
     if fact.comparison != core::Op.none && count < out.len {
@@ -2259,6 +2268,13 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
         fi--;
         let current = facts[fi];
         if current.span_owner != 0 && keepsLength(m, definitions, owner_binding, current.span_owner) {
+            // A literal index need not be written as start + offset.
+            let index, known_index = sameConstU32(m, definitions, index_node);
+            let start, known_start = sameConstU32(m, definitions, current.span_start);
+            if known_index && known_start {
+                let count, known_count = sameConstU32(m, definitions, current.span_len);
+                if known_count && (index as u64) < (start as u64) + (count as u64) { return true; }
+            }
             // The start itself is a valid index only for a nonempty span.
             if sameTerm(units, m, definitions, index_node, current.span_start) {
                 var budget: i64 = 64;
@@ -5486,115 +5502,288 @@ struct Validation {
     collection: i64 = -1,
     count: i64 = -1,
     start: i64 = -1,
+    field_unit: u32 = 0,
+    start_field: u32 = 0,
+    count_field: u32 = 0,
 }
 
-// Only follow the first unconditionally evaluated expression. A later
-// panic can be bypassed by an early return, including a return of ().
-fn validationEntry(m: const Module&, root: u32) -> u32 {
-    var id = root;
-    for _ in 0..12 {
-        if id == 0 { return 0; }
-        let n = m.node(id);
-        if n.tag == core::Tag.return_ {
-            id = n.a;
-        } else if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
-            let statements = m.children(id);
-            if statements.len == 0 { return 0; }
-            id = statements[0];
-        } else { return id; }
+enum Outcome { normal, yes, no }
+
+// An empty live path establishes nothing. A path that traps, or that
+// returns the other Boolean result, does not participate in a join.
+struct Guarantees {
+    live: bool = true,
+    items: Validation[8] = [Validation {}; 8],
+    len: i64 = 0,
+}
+
+fn containsValidation(path: const Guarantees&, item: Validation) -> bool {
+    for old in path.items[..path.len] {
+        if old.predicate == item.predicate && old.truth == item.truth &&
+            old.collection == item.collection && old.count == item.count && old.start == item.start &&
+            old.field_unit == item.field_unit && old.start_field == item.start_field && old.count_field == item.count_field { return true; }
+    }
+    return false;
+}
+
+fn establish(path: Guarantees&, item: Validation) {
+    if path.len == path.items.len || containsValidation(path, item) { return; }
+    path.items[path.len] = item;
+    path.len++;
+}
+
+fn joinValidations(common: Guarantees&, path: const Guarantees&) {
+    if !path.live { return; }
+    if !common.live { common = path; return; }
+    var kept: i64 = 0;
+    for i in 0..common.len {
+        let item = common.items[i];
+        if containsValidation(path, item) { common.items[kept] = item; kept++; }
+    }
+    common.len = kept;
+}
+
+// Only skip setup and evaluate guards whose operands cannot leave the
+// function midway through evaluation. Unknown control flow stops the scan.
+recursive fn simpleOperand(m: const Module&, id: u32, budget: i64&, depth: u32 = 0) -> bool {
+    if id == 0 { return true; }
+    if depth > 12 || budget <= 0 { return false; }
+    budget--;
+    let n = m.node(id);
+    match n.tag {
+        reference, constant => { return true; },
+        project => { return simpleOperand(m, n.a, budget, depth + 1); },
+        scalar, logical, associated, apply => {
+            return simpleOperand(m, n.a, budget, depth + 1) && simpleOperand(m, n.b, budget, depth + 1);
+        },
+        call, storage, array_op, product, record, array => {
+            for arg in m.children(id) {
+                if !simpleOperand(m, arg, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Use the original SSA value of a let-bound condition or length. Stop at
+// parameters, joins, and nontrivial control flow.
+fn validationSource(m: const Module&, id: u32) -> u32 {
+    var source = id;
+    for _ in 0..8 {
+        let b = local(m, source);
+        if b == 0 { break; }
+        let init = m.binding(b).initializer;
+        if init == 0 { break; }
+        source = init;
+    }
+    return source;
+}
+
+// A slice descriptor may supply one or both bounds. Only structural
+// fields of an argument qualify, never a method with the same spelling.
+fn boundParameter(m: const Module&, params: const core::Parameter[:], id: u32) -> i64, u32 {
+    let source = validationSource(m, id);
+    let n = m.node(source);
+    if n.tag == core::Tag.project && m.projectionVariants(n.b).len != 0 {
+        let field = projectionFieldSymbol(m, n.b);
+        if field != 0 { return findParamOrdinal(params, local(m, n.a)), field; }
+    }
+    return findParamOrdinal(params, local(m, source)), 0;
+}
+
+// Facts use node ids in the caller. Reuse an existing projection of
+// the same argument version, translating field symbols across modules.
+fn boundArgument(units: const Module[:], m: const Module&, arg: u32, unit: u32, field: u32) -> u32 {
+    if field == 0 { return arg; }
+    let binding = local(m, arg);
+    let name = units[unit - 1].fieldSpelling(field);
+    if binding == 0 || !name.present { return 0; }
+    for node, i in m.nodes {
+        if node.tag != core::Tag.project || local(m, node.a) != binding || m.projectionVariants(node.b).len == 0 { continue; }
+        let spelling = m.fieldSpelling(projectionFieldSymbol(m, node.b));
+        if spelling.present && spelling.value == name.value { return i as u32; }
     }
     return 0;
 }
 
-fn validatedCondition(units: const Module[:], m: const Module&, params: const core::Parameter[:], condition: u32, truth: bool) -> Validation {
-    var id = condition;
-    var yes = truth;
-    for _ in 0..8 {
-        let n = m.node(id);
-        if n.tag != core::Tag.scalar || n.op != core::Op.not_ { break; }
-        id = n.a;
-        yes = !yes;
+recursive fn assumeValidation(units: const Module[:], m: const Module&, params: const core::Parameter[:],
+    condition: u32, truth: bool, path: Guarantees&, budget: i64&, depth: u32) {
+    if condition == 0 || depth >= 24 || budget <= 0 { return; }
+    budget--;
+    let id = validationSource(m, condition);
+    let n = m.node(id);
+    if n.tag == core::Tag.constant && m.types.node(m.typeOf(id)).tag == types::Tag.boolean {
+        if (n.a != 0) != truth { path.live = false; }
+        return;
+    }
+    if n.tag == core::Tag.scalar && n.op == core::Op.not_ {
+        assumeValidation(units, m, params, n.a, !truth, path, budget, depth + 1);
+        return;
+    }
+    if n.tag == core::Tag.logical {
+        if (truth && n.op == core::Op.and_) || (!truth && n.op == core::Op.or_) {
+            assumeValidation(units, m, params, n.a, truth, path, budget, depth + 1);
+            assumeValidation(units, m, params, n.b, truth, path, budget, depth + 1);
+        }
+        return;
     }
     let predicate = findParamOrdinal(params, local(m, id));
-    if predicate >= 0 { return Validation {predicate: predicate, truth: yes, ..}; }
-    var guards: Fact[1] = [Fact {0, 0, ..}];
-    var size: i64 = 0;
-    collectGuardFacts(units, m, [], id, yes, guards[..], size);
-    if size == 0 { return Validation {}; }
-    let fact = guards[0];
-    if fact.span_owner != 0 {
-        let collection = findParamOrdinal(params, fact.span_owner);
-        let start = findParamOrdinal(params, local(m, fact.span_start));
-        let count = findParamOrdinal(params, local(m, fact.span_len));
-        if collection >= 0 && start >= 0 && count >= 0 {
-            return Validation {collection: collection, start: start, count: count, ..};
-        }
-        return Validation {};
+    if predicate >= 0 {
+        establish(path, Validation {predicate: predicate, truth: truth, ..});
+        return;
     }
-    if fact.comparison != core::Op.equal || m.typeOf(fact.left) != types::u32_type { return Validation {}; }
+    if truth {
+        let span = sliceGuard(units, m, id);
+        if span.span_owner != 0 {
+            let collection = findParamOrdinal(params, span.span_owner);
+            let start, start_field = boundParameter(m, params, span.span_start);
+            let count, count_field = boundParameter(m, params, span.span_len);
+            if collection >= 0 && start >= 0 && count >= 0 {
+                let unit = if start_field != 0 || count_field != 0 { m.unit } else { 0 };
+                establish(path, Validation {collection: collection, start: start, count: count,
+                    field_unit: unit, start_field: start_field, count_field: count_field, ..});
+            }
+            return;
+        }
+    }
+    if n.tag == core::Tag.call {
+        inheritValidations(units, m, params, id, if truth { Outcome.yes } else { Outcome.no }, path, budget, depth + 1);
+        return;
+    }
+    let fact = guardFact(units, m, [], id, truth);
+    if fact.comparison != core::Op.equal || m.typeOf(fact.left) != types::u32_type { return; }
     for left in [true, false] {
         let length = if left { fact.left } else { fact.right };
         let other = if left { fact.right } else { fact.left };
-        let collection = findParamOrdinal(params, lengthOwner(units, m, length));
-        let count = findParamOrdinal(params, local(m, other));
-        if collection >= 0 && count >= 0 { return Validation {collection: collection, count: count, ..}; }
+        let collection = findParamOrdinal(params, lengthOwner(units, m, validationSource(m, length)));
+        let count = findParamOrdinal(params, validationBinding(m, other));
+        if collection >= 0 && count >= 0 {
+            establish(path, Validation {collection: collection, count: count, ..});
+        }
     }
-    return Validation {};
 }
 
-recursive fn validationForCall(units: const Module[:], caller: const Module&, id: u32, depth: u32) -> Validation {
-    if depth >= 6 { return Validation {}; }
+fn validationBinding(m: const Module&, id: u32) -> u32 {
+    return local(m, validationSource(m, id));
+}
+
+recursive fn inheritValidations(units: const Module[:], m: const Module&, params: const core::Parameter[:],
+    id: u32, outcome: Outcome, path: Guarantees&, budget: i64&, depth: u32) {
+    let checks = validationForCall(units, m, id, outcome, budget, depth + 1);
+    let args = m.call(id).arguments;
+    for inner in checks.items[..checks.len] {
+        if inner.predicate >= 0 {
+            assumeValidation(units, m, params, args[inner.predicate], inner.truth, path, budget, depth + 1);
+        } else {
+            let collection = findParamOrdinal(params, validationBinding(m, args[inner.collection]));
+            let count = findParamOrdinal(params, validationBinding(m, args[inner.count]));
+            let start = if inner.start >= 0 { findParamOrdinal(params, validationBinding(m, args[inner.start])) } else { -1 };
+            if inner.start >= 0 && start < 0 { continue; }
+            if collection >= 0 && count >= 0 {
+                var mapped = inner;
+                mapped.collection = collection;
+                mapped.count = count;
+                mapped.start = start;
+                establish(path, mapped);
+            }
+        }
+    }
+}
+
+// Track fallthrough separately from completed returns. Once a path returns,
+// a later check in the enclosing suite cannot strengthen that path.
+recursive fn validationPaths(units: const Module[:], m: const Module&, body: const core::Body&, id: u32,
+    result: bool, outcome: Outcome, path: Guarantees&, exits: Guarantees&, budget: i64&, depth: u32) {
+    if !path.live || id == 0 { return; }
+    if depth >= 24 || budget <= 0 {
+        joinValidations(exits, path);
+        path.live = false;
+        return;
+    }
+    budget--;
+    let n = m.node(id);
+    let params = m.bodyParameters(body);
+    if n.tag == core::Tag.panic { path.live = false; return; }
+    if n.tag == core::Tag.return_ && n.b == body.root {
+        validationPaths(units, m, body, n.a, true, outcome, path, exits, budget, depth + 1);
+        joinValidations(exits, path);
+        path.live = false;
+        return;
+    }
+    if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
+        let statements = m.children(id);
+        for child, i in statements {
+            validationPaths(units, m, body, child, result && i + 1 == statements.len, outcome, path, exits, budget, depth + 1);
+            if !path.live { break; }
+        }
+        return;
+    }
+    if (n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value) && simpleOperand(m, n.a, budget) {
+        var other = path;
+        assumeValidation(units, m, params, n.a, true, path, budget, depth + 1);
+        assumeValidation(units, m, params, n.a, false, other, budget, depth + 1);
+        let value = result && n.tag == core::Tag.if_value;
+        validationPaths(units, m, body, n.b, value, outcome, path, exits, budget, depth + 1);
+        validationPaths(units, m, body, n.c, value, outcome, other, exits, budget, depth + 1);
+        joinValidations(path, other);
+        return;
+    }
+    let expr = if n.tag == core::Tag.bind { n.b } else { id };
+    if !simpleOperand(m, expr, budget) {
+        // Even a loop or a local block can hide a return. Keep only facts
+        // already established on entry to the unsupported expression.
+        joinValidations(exits, path);
+        path.live = false;
+        return;
+    }
+    if result && outcome != Outcome.normal && n.tag != core::Tag.bind {
+        assumeValidation(units, m, params, expr, outcome == Outcome.yes, path, budget, depth + 1);
+    } else if m.node(expr).tag == core::Tag.call {
+        inheritValidations(units, m, params, expr, Outcome.normal, path, budget, depth + 1);
+    }
+}
+
+recursive fn validationForCall(units: const Module[:], caller: const Module&, id: u32, outcome: Outcome, budget: i64&, depth: u32) -> Guarantees {
+    if depth >= 24 || budget <= 0 { return Guarantees {}; }
     let call = caller.call(id);
     let target = referenceTarget(units, caller, call.target);
-    if target.binding == 0 || call.own != 0 { return Validation {}; }
+    if target.binding == 0 || call.own != 0 { return Guarantees {}; }
     let m .= units[target.unit - 1];
     let body .= m.body(target.binding);
-    if !body || !body.is_function || body.runtime || body.is_kernel { return Validation {}; }
-    let params = m.bodyParameters(body);
-    if params.len != call.arguments.len { return Validation {}; }
-    let entry = validationEntry(m, body.root);
-    if entry == 0 { return Validation {}; }
-    let n = m.node(entry);
-    if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
-        let a = validationEntry(m, n.b);
-        let b = validationEntry(m, n.c);
-        let fail_true = a != 0 && m.node(a).tag == core::Tag.panic;
-        let fail_false = b != 0 && m.node(b).tag == core::Tag.panic;
-        if fail_true == fail_false { return Validation {}; }
-        return validatedCondition(units, m, params, n.a, fail_false);
-    }
-    if n.tag != core::Tag.call { return Validation {}; }
-    let inner = validationForCall(units, m, entry, depth + 1);
-    let args = m.call(entry).arguments;
-    if inner.predicate >= 0 {
-        return validatedCondition(units, m, params, args[inner.predicate], inner.truth);
-    }
-    if inner.collection >= 0 {
-        let collection = findParamOrdinal(params, local(m, args[inner.collection]));
-        let count = findParamOrdinal(params, local(m, args[inner.count]));
-        let start = if inner.start >= 0 { findParamOrdinal(params, local(m, args[inner.start])) } else { -1 };
-        if inner.start >= 0 && start < 0 { return Validation {}; }
-        if collection >= 0 && count >= 0 { return Validation {collection: collection, count: count, start: start, ..}; }
-    }
-    return Validation {};
+    if !body || !body.is_function || body.runtime || body.is_kernel { return Guarantees {}; }
+    if m.bodyParameters(body).len != call.arguments.len { return Guarantees {}; }
+    var path = Guarantees {};
+    var exits = Guarantees {live: false, ..};
+    validationPaths(units, m, body, body.root, true, outcome, path, exits, budget, depth + 1);
+    joinValidations(exits, path);
+    if !exits.live { return Guarantees {}; }
+    return exits;
 }
 
-fn addValidationFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: Fact[>..<]&) {
-    let check = validationForCall(units, m, id, 0);
+recursive fn collectValidationFacts(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32,
+    outcome: Outcome, out: Fact[:], count: i64&, depth: i64) {
+    if depth > 12 { return; }
+    var budget: i64 = 192;
+    let checks = validationForCall(units, m, id, outcome, budget, 0);
     let args = m.call(id).arguments;
-    if check.predicate >= 0 {
-        var added: Fact[16] = [Fact {0, 0, ..}; 16];
-        var count: i64 = 0;
-        collectGuardFacts(units, m, definitions, args[check.predicate], check.truth, added[..], count);
-        for i in 0..count { facts.push(added[i]); }
-    } else if check.collection >= 0 {
-        let owner = local(m, args[check.collection]);
-        if owner == 0 { return; }
-        if check.start >= 0 {
-            facts.push(Fact {owner: 0, index: 0, span_owner: owner, span_start: args[check.start], span_len: args[check.count], ..});
-        } else {
-            facts.push(Fact {owner: 0, index: 0, exact_len_owner: owner, exact_len_node: args[check.count], ..});
+    for check in checks.items[..checks.len] {
+        if count >= out.len { return; }
+        if check.predicate >= 0 {
+            collectGuardFacts(units, m, definitions, args[check.predicate], check.truth, out, count, depth + 1);
+            continue;
         }
+        let owner = local(m, args[check.collection]);
+        if owner == 0 { continue; }
+        if check.start >= 0 {
+            let start = boundArgument(units, m, args[check.start], check.field_unit, check.start_field);
+            let length = boundArgument(units, m, args[check.count], check.field_unit, check.count_field);
+            if start == 0 || length == 0 { continue; }
+            out[count] = Fact {owner: 0, index: 0, span_owner: owner, span_start: start, span_len: length, ..};
+        } else {
+            out[count] = Fact {owner: 0, index: 0, exact_len_owner: owner, exact_len_node: args[check.count], ..};
+        }
+        count++;
     }
 }
 
@@ -5608,7 +5797,10 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         // Independent batch items may execute in parallel. Only subsequent
         // statements in a sequential suite can rely on normal return.
         if ordered && n.tag == core::Tag.call {
-            addValidationFacts(units, m, definitions, id, facts);
+            var added: Fact[16] = [Fact {0, 0, ..}; 16];
+            var count: i64 = 0;
+            collectValidationFacts(units, m, definitions, id, Outcome.normal, added[..], count, 0);
+            for i in 0..count { facts.push(added[i]); }
         }
         if n.tag == core::Tag.loop_ {
             var out_added: Fact[32] = [Fact {0, 0, ..}; 32];

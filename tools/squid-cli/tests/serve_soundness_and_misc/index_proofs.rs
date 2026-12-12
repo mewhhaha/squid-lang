@@ -1519,3 +1519,85 @@ io empty (at: U32): U32 => window #[3u32] at 0
         reject_index_proof(&changed, "index_proof_required");
     }
 }
+
+#[test]
+fn validators_keep_only_guarantees_shared_by_the_requested_returns() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/validation_paths.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "read", array([3, 5])), U32(5));
+    guest.call_expect_trap("read", array([3]));
+    guest.call_expect_trap("read", array([3, 5, 7]));
+    assert_eq!(call(&mut guest, "pair", array([3, 5])), U32(8));
+    assert_eq!(call(&mut guest, "pair", array([3])), U32(0));
+    assert_eq!(call(&mut guest, "pair", array([0, 5])), U32(0));
+    for changed in [
+        source.replace("    use require (size == n)\n", ""),
+        source.replace("size == n", "size == 1"),
+        source.replace("  if flag:", "  size := n\n  if flag:"),
+        source.replace("n != xs.length", "n == xs.length"),
+        source.replacen("return false", "return true", 1),
+        source.replace("not (valid xs 0 2)", "valid xs 0 2"),
+        source.replace("valid xs 0 2", "valid xs 0 1"),
+        source.replace("valid xs 0 2", "valid #[3, 5] 0 2"),
+    ] {
+        reject_index_proof(&changed, "index_proof_required");
+    }
+}
+
+#[test]
+fn slice_predicates_match_the_checked_record_version_and_fields() {
+    let project = TempProject::new().unwrap();
+    let helper = r####"pub type Slice is data = $Slice { start: U32, count: U32 }
+pub func missing (arena: #[U32]) -> (slice: Slice): Bool =>
+  return not (arena.has_slice slice.start slice.count)
+"####;
+    let path = project.write("ranges.sq", helper).unwrap();
+    let source = r####"import { Slice, missing } from "./ranges"
+func read (arena: #[U32]) -> (slice: Slice): U32 =>
+  if missing arena slice:
+    return 0
+  let total = 0u32
+  for i in 0..slice.count:
+    total := self + arena[slice.start + i]
+  return total
+io run (at: U32): U32 =>
+  return read #[3, 5, 7] ($Slice { start: at, count: 2 })
+"####;
+    let entry = project.write("main.sq", source).unwrap();
+    let mut client = session(
+        &entry,
+        BuildOptions {
+            emit_test_metadata: true,
+            ..BuildOptions::default()
+        },
+        30,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 1), 12);
+    assert_eq!(word(&mut guest, "run", 2), 0);
+    assert_eq!(word(&mut guest, "run", u32::MAX), 0);
+    client.update(&path, helper.replace("return not", "return"));
+    client
+        .build()
+        .unwrap()
+        .assert_fails_with_code("index_proof_required");
+    client.update(&path, helper);
+    client.build().unwrap().assert_ok();
+    for changed in [
+        source.replace("slice.start + i", "slice.count + i"),
+        source.replace("0..slice.count", "0..slice.start"),
+        source
+            .replace(
+                "  let total",
+                "  let other = $Slice { start: 5, count: 2 }\n  let total",
+            )
+            .replace("slice.start + i", "other.start + i"),
+    ] {
+        update(&mut client, &changed).assert_fails_with_code("index_proof_required");
+    }
+}
