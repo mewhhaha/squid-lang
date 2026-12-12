@@ -236,6 +236,8 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
+**[Development results](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)** · Squid led all 46 runtime comparisons in the December 12 run. The changes include SIMD code generation, a faster check for out-of-range searches and updates to the Squid `calc` and `respond` programs. The release charts below cover 0.11.1.
+
 ### Gdev compilation
 
 The first lighting change in an open project took **286 ms** to rebuild. Undoing it took **33 ms**. Both timings include the complete Wasm output. [Paired results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)

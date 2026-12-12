@@ -2,6 +2,8 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Development measurements, December 12](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)** include the [runtime chart](benchmarks/evidence/measurements/2026-12-12-simd-streams/runtime.svg), both full passes for the two affected suites and separate controls for the Squid `calc` and `respond` source changes. The final run led 16/16 cross-language, 18/18 Wasm and 12/12 parallel comparisons.
+
 **[Squid 0.11.1 measurements, December 12](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)** cover [Gdev](#suite-5-compiler-cold-build-incremental-edit--scaling), [Suite 1](#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c), [parallel kernels](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg) and [idiomatic Wasm](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg). Other checkpoints and case studies below retain their original versions.
 
 Active Squid fixtures use named guest entries, typed collections and explicit

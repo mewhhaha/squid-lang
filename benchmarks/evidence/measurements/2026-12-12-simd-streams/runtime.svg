@@ -1,0 +1,276 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1110 865" width="1110" height="865">
+<title>Squid runtime relative to the fastest reference in each run</title>
+<rect width="1110" height="865" fill="#f7f9fa"/>
+<text x="26" y="38" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="24" font-weight="700" fill="#12273c">Runtime against the fastest reference</text>
+<text x="26" y="65" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" fill="#53667a">Lower is faster. The vertical line marks parity. Each run uses its own reference medians.</text>
+<text x="788" y="38" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" fill="#53667a">○  Squid 0.11.1</text>
+<text x="947" y="38" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" fill="#087569">●  Development</text>
+<rect x="16" y="90" width="348" height="705" rx="12" fill="white" stroke="#dce4ea"/>
+<text x="29" y="121" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#12273c">Cross-language</text>
+<text x="351" y="121" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#087569">16/16</text>
+<text x="29" y="145" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="400" fill="#53667a">CPU time · all other implementations</text>
+<path d="M167 179 v528" stroke="#dee7ed"/>
+<text x="167" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0×</text>
+<path d="M212.0 179 v528" stroke="#dee7ed"/>
+<text x="212.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0.5×</text>
+<path d="M257 179 v528" stroke="#53667a"/>
+<text x="257" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#53667a">1×</text>
+<path d="M302.0 179 v528" stroke="#dee7ed"/>
+<text x="302.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">1.5×</text>
+<text x="29" y="200" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">sum</text>
+<path d="M250.83 196 H254.00" stroke="#98abbc" stroke-width="2"/>
+<circle cx="250.83" cy="196" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="254.00" cy="196" r="4" fill="#087569"/>
+<text x="352" y="200" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.97×</text>
+<text x="29" y="233" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">push</text>
+<path d="M237.15 229 H238.93" stroke="#98abbc" stroke-width="2"/>
+<circle cx="237.15" cy="229" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="238.93" cy="229" r="4" fill="#087569"/>
+<text x="352" y="233" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.80×</text>
+<text x="29" y="266" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">strlist</text>
+<path d="M240.80 262 H249.88" stroke="#98abbc" stroke-width="2"/>
+<circle cx="240.80" cy="262" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="249.88" cy="262" r="4" fill="#087569"/>
+<text x="352" y="266" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.92×</text>
+<text x="29" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">records</text>
+<path d="M225.89 295 H230.97" stroke="#98abbc" stroke-width="2"/>
+<circle cx="225.89" cy="295" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="230.97" cy="295" r="4" fill="#087569"/>
+<text x="352" y="299" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.71×</text>
+<text x="29" y="332" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">tree</text>
+<path d="M200.36 328 H195.08" stroke="#98abbc" stroke-width="2"/>
+<circle cx="200.36" cy="328" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="195.08" cy="328" r="4" fill="#087569"/>
+<text x="352" y="332" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.31×</text>
+<text x="29" y="365" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">interp</text>
+<path d="M242.05 361 H244.05" stroke="#98abbc" stroke-width="2"/>
+<circle cx="242.05" cy="361" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="244.05" cy="361" r="4" fill="#087569"/>
+<text x="352" y="365" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.86×</text>
+<text x="29" y="398" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">graph</text>
+<path d="M213.35 394 H215.09" stroke="#98abbc" stroke-width="2"/>
+<circle cx="213.35" cy="394" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="215.09" cy="394" r="4" fill="#087569"/>
+<text x="352" y="398" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.53×</text>
+<text x="29" y="431" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">words</text>
+<path d="M238.03 427 H252.60" stroke="#98abbc" stroke-width="2"/>
+<circle cx="238.03" cy="427" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="252.60" cy="427" r="4" fill="#087569"/>
+<text x="352" y="431" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.95×</text>
+<text x="29" y="464" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">particles</text>
+<path d="M207.15 460 H209.58" stroke="#98abbc" stroke-width="2"/>
+<circle cx="207.15" cy="460" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="209.58" cy="460" r="4" fill="#087569"/>
+<text x="352" y="464" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.47×</text>
+<text x="29" y="497" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">sexp</text>
+<path d="M224.86 493 H226.54" stroke="#98abbc" stroke-width="2"/>
+<circle cx="224.86" cy="493" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="226.54" cy="493" r="4" fill="#087569"/>
+<text x="352" y="497" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.66×</text>
+<text x="29" y="530" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">lru</text>
+<path d="M201.96 526 H205.45" stroke="#98abbc" stroke-width="2"/>
+<circle cx="201.96" cy="526" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="205.45" cy="526" r="4" fill="#087569"/>
+<text x="352" y="530" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.43×</text>
+<text x="29" y="563" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">scene</text>
+<path d="M248.52 559 H255.40" stroke="#98abbc" stroke-width="2"/>
+<circle cx="248.52" cy="559" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="255.40" cy="559" r="4" fill="#087569"/>
+<text x="352" y="563" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.98×</text>
+<text x="29" y="596" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">calc</text>
+<path d="M278.47 592 H245.95" stroke="#98abbc" stroke-width="2"/>
+<circle cx="278.47" cy="592" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="245.95" cy="592" r="4" fill="#087569"/>
+<text x="352" y="596" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.88×</text>
+<text x="29" y="629" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">bintrees</text>
+<path d="M242.93 625 H238.37" stroke="#98abbc" stroke-width="2"/>
+<circle cx="242.93" cy="625" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="238.37" cy="625" r="4" fill="#087569"/>
+<text x="352" y="629" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.79×</text>
+<text x="29" y="662" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">respond</text>
+<path d="M243.27 658 H235.34" stroke="#98abbc" stroke-width="2"/>
+<circle cx="243.27" cy="658" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="235.34" cy="658" r="4" fill="#087569"/>
+<text x="352" y="662" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.76×</text>
+<text x="29" y="695" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">blur</text>
+<path d="M246.73 691 H246.17" stroke="#98abbc" stroke-width="2"/>
+<circle cx="246.73" cy="691" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="246.17" cy="691" r="4" fill="#087569"/>
+<text x="352" y="695" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.88×</text>
+<rect x="381" y="90" width="348" height="705" rx="12" fill="white" stroke="#dce4ea"/>
+<text x="394" y="121" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#12273c">Idiomatic Wasm</text>
+<text x="716" y="121" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#087569">18/18</text>
+<text x="394" y="145" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="400" fill="#53667a">V8 · Rust Wasm at -O3</text>
+<path d="M532 179 v594" stroke="#dee7ed"/>
+<text x="532" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0×</text>
+<path d="M577.0 179 v594" stroke="#dee7ed"/>
+<text x="577.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0.5×</text>
+<path d="M622 179 v594" stroke="#53667a"/>
+<text x="622" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#53667a">1×</text>
+<path d="M667.0 179 v594" stroke="#dee7ed"/>
+<text x="667.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">1.5×</text>
+<text x="394" y="200" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">fibonacci</text>
+<path d="M587.79 196 H596.15" stroke="#98abbc" stroke-width="2"/>
+<circle cx="587.79" cy="196" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="596.15" cy="196" r="4" fill="#087569"/>
+<text x="717" y="200" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.71×</text>
+<text x="394" y="233" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">gcd</text>
+<path d="M596.21 229 H602.46" stroke="#98abbc" stroke-width="2"/>
+<circle cx="596.21" cy="229" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="602.46" cy="229" r="4" fill="#087569"/>
+<text x="717" y="233" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.78×</text>
+<text x="394" y="266" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">prime_sieve</text>
+<path d="M593.18 262 H590.81" stroke="#98abbc" stroke-width="2"/>
+<circle cx="593.18" cy="262" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="590.81" cy="262" r="4" fill="#087569"/>
+<text x="717" y="266" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.65×</text>
+<text x="394" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">integer_recurrence</text>
+<path d="M547.45 295 H547.41" stroke="#98abbc" stroke-width="2"/>
+<circle cx="547.45" cy="295" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="547.41" cy="295" r="4" fill="#087569"/>
+<text x="717" y="299" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.17×</text>
+<text x="394" y="332" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">array_map_reduce</text>
+<path d="M647.73 328 H574.57" stroke="#98abbc" stroke-width="2"/>
+<circle cx="647.73" cy="328" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="574.57" cy="328" r="4" fill="#087569"/>
+<text x="717" y="332" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.47×</text>
+<text x="394" y="365" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">array_filter</text>
+<path d="M629.44 361 H579.55" stroke="#98abbc" stroke-width="2"/>
+<circle cx="629.44" cy="361" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="579.55" cy="361" r="4" fill="#087569"/>
+<text x="717" y="365" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.53×</text>
+<text x="394" y="398" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">prefix_scan</text>
+<path d="M653.62 394 H580.29" stroke="#98abbc" stroke-width="2"/>
+<circle cx="653.62" cy="394" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="580.29" cy="394" r="4" fill="#087569"/>
+<text x="717" y="398" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.54×</text>
+<text x="394" y="431" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">histogram</text>
+<path d="M623.76 427 H602.59" stroke="#98abbc" stroke-width="2"/>
+<circle cx="623.76" cy="427" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="602.59" cy="427" r="4" fill="#087569"/>
+<text x="717" y="431" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.78×</text>
+<text x="394" y="464" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">dot_product</text>
+<path d="M635.78 460 H569.80" stroke="#98abbc" stroke-width="2"/>
+<circle cx="635.78" cy="460" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="569.80" cy="460" r="4" fill="#087569"/>
+<text x="717" y="464" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.42×</text>
+<text x="394" y="497" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">matrix_multiply</text>
+<path d="M564.42 493 H559.16" stroke="#98abbc" stroke-width="2"/>
+<circle cx="564.42" cy="493" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="559.16" cy="493" r="4" fill="#087569"/>
+<text x="717" y="497" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.30×</text>
+<text x="394" y="530" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">binary_search</text>
+<path d="M617.65 526 H598.91" stroke="#98abbc" stroke-width="2"/>
+<circle cx="617.65" cy="526" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="598.91" cy="526" r="4" fill="#087569"/>
+<text x="717" y="530" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.74×</text>
+<text x="394" y="563" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">list_pipeline</text>
+<path d="M628.67 559 H571.04" stroke="#98abbc" stroke-width="2"/>
+<circle cx="628.67" cy="559" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="571.04" cy="559" r="4" fill="#087569"/>
+<text x="717" y="563" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.43×</text>
+<text x="394" y="596" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">option_pipeline</text>
+<path d="M599.62 592 H596.13" stroke="#98abbc" stroke-width="2"/>
+<circle cx="599.62" cy="592" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="596.13" cy="592" r="4" fill="#087569"/>
+<text x="717" y="596" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.71×</text>
+<text x="394" y="629" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">decimal_format</text>
+<path d="M591.90 625 H580.11" stroke="#98abbc" stroke-width="2"/>
+<circle cx="591.90" cy="625" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="580.11" cy="625" r="4" fill="#087569"/>
+<text x="717" y="629" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.53×</text>
+<text x="394" y="662" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">csv_numbers</text>
+<path d="M573.06 658 H566.27" stroke="#98abbc" stroke-width="2"/>
+<circle cx="573.06" cy="658" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="566.27" cy="658" r="4" fill="#087569"/>
+<text x="717" y="662" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.38×</text>
+<text x="394" y="695" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">tree_reduce</text>
+<path d="M568.77 691 H562.94" stroke="#98abbc" stroke-width="2"/>
+<circle cx="568.77" cy="691" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="562.94" cy="691" r="4" fill="#087569"/>
+<text x="717" y="695" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.34×</text>
+<text x="394" y="728" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">expression_eval</text>
+<path d="M560.63 724 H560.09" stroke="#98abbc" stroke-width="2"/>
+<circle cx="560.63" cy="724" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="560.09" cy="724" r="4" fill="#087569"/>
+<text x="717" y="728" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.31×</text>
+<text x="394" y="761" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">run_length</text>
+<path d="M616.56 757 H618.21" stroke="#98abbc" stroke-width="2"/>
+<circle cx="616.56" cy="757" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="618.21" cy="757" r="4" fill="#087569"/>
+<text x="717" y="761" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.96×</text>
+<rect x="746" y="90" width="348" height="705" rx="12" fill="white" stroke="#dce4ea"/>
+<text x="759" y="121" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#12273c">Parallel</text>
+<text x="1081" y="121" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#087569">12/12</text>
+<text x="759" y="145" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="400" fill="#53667a">Elapsed · faster Squid tier vs faster native reference</text>
+<path d="M897 179 v396" stroke="#dee7ed"/>
+<text x="897" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0×</text>
+<path d="M942.0 179 v396" stroke="#dee7ed"/>
+<text x="942.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">0.5×</text>
+<path d="M987 179 v396" stroke="#53667a"/>
+<text x="987" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#53667a">1×</text>
+<path d="M1032.0 179 v396" stroke="#dee7ed"/>
+<text x="1032.0" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="400" fill="#53667a">1.5×</text>
+<text x="759" y="200" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">mandelbrot  ·  1T</text>
+<path d="M924.55 196 H934.11" stroke="#98abbc" stroke-width="2"/>
+<circle cx="924.55" cy="196" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="934.11" cy="196" r="4" fill="#087569"/>
+<text x="1082" y="200" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.41×</text>
+<text x="759" y="233" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">mandelbrot  ·  4T</text>
+<path d="M925.83 229 H932.51" stroke="#98abbc" stroke-width="2"/>
+<circle cx="925.83" cy="229" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="932.51" cy="229" r="4" fill="#087569"/>
+<text x="1082" y="233" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.39×</text>
+<text x="759" y="266" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">mandelbrot  ·  8T</text>
+<path d="M931.23 262 H932.62" stroke="#98abbc" stroke-width="2"/>
+<circle cx="931.23" cy="262" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="932.62" cy="262" r="4" fill="#087569"/>
+<text x="1082" y="266" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.40×</text>
+<text x="759" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ecs_tick  ·  1T</text>
+<path d="M941.83 295 H951.16" stroke="#98abbc" stroke-width="2"/>
+<circle cx="941.83" cy="295" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="951.16" cy="295" r="4" fill="#087569"/>
+<text x="1082" y="299" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.60×</text>
+<text x="759" y="332" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ecs_tick  ·  4T</text>
+<path d="M930.75 328 H936.49" stroke="#98abbc" stroke-width="2"/>
+<circle cx="930.75" cy="328" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="936.49" cy="328" r="4" fill="#087569"/>
+<text x="1082" y="332" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.44×</text>
+<text x="759" y="365" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ecs_tick  ·  8T</text>
+<path d="M927.45 361 H953.39" stroke="#98abbc" stroke-width="2"/>
+<circle cx="927.45" cy="361" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="953.39" cy="361" r="4" fill="#087569"/>
+<text x="1082" y="365" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.63×</text>
+<text x="759" y="398" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">thumbnail  ·  1T</text>
+<path d="M964.51 394 H967.18" stroke="#98abbc" stroke-width="2"/>
+<circle cx="964.51" cy="394" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="967.18" cy="394" r="4" fill="#087569"/>
+<text x="1082" y="398" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.78×</text>
+<text x="759" y="431" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">thumbnail  ·  4T</text>
+<path d="M965.44 427 H984.48" stroke="#98abbc" stroke-width="2"/>
+<circle cx="965.44" cy="427" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="984.48" cy="427" r="4" fill="#087569"/>
+<text x="1082" y="431" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.97×</text>
+<text x="759" y="464" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">thumbnail  ·  8T</text>
+<path d="M973.33 460 H982.32" stroke="#98abbc" stroke-width="2"/>
+<circle cx="973.33" cy="460" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="982.32" cy="460" r="4" fill="#087569"/>
+<text x="1082" y="464" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.95×</text>
+<text x="759" y="497" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ripgrep  ·  1T</text>
+<path d="M901.92 493 H902.24" stroke="#98abbc" stroke-width="2"/>
+<circle cx="901.92" cy="493" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="902.24" cy="493" r="4" fill="#087569"/>
+<text x="1082" y="497" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.06×</text>
+<text x="759" y="530" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ripgrep  ·  4T</text>
+<path d="M903.37 526 H901.48" stroke="#98abbc" stroke-width="2"/>
+<circle cx="903.37" cy="526" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="901.48" cy="526" r="4" fill="#087569"/>
+<text x="1082" y="530" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.05×</text>
+<text x="759" y="563" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#12273c">ripgrep  ·  8T</text>
+<path d="M902.65 559 H908.39" stroke="#98abbc" stroke-width="2"/>
+<circle cx="902.65" cy="559" r="5" stroke="#53667a" fill="white" stroke-width="1.5"/>
+<circle cx="908.39" cy="559" r="4" fill="#087569"/>
+<text x="1082" y="563" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="700" fill="#087569">0.13×</text>
+<text x="26" y="824" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="400" fill="#53667a">Development includes compiler and library changes plus new Squid implementations of calc input generation and respond hashing.</text>
+<text x="26" y="846" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="12" font-weight="400" fill="#53667a">AMD Ryzen 7 7800X3D  ·  Linux x86-64  ·  December 12, 2026  ·  Shared machine, separate runs</text>
+</svg>

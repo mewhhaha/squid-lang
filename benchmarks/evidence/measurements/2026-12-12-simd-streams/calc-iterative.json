@@ -1,0 +1,351 @@
+{
+  "benchmarks": {
+    "calc": {
+      "what": "Generate, parse and evaluate N arithmetic expressions (1/3 malformed).",
+      "param": "N",
+      "sizes": {
+        "medium": {
+          "n": 400000,
+          "rows": {
+            "squid arena + error codes": {
+              "kind": "squid",
+              "tier": null,
+              "ok": true,
+              "ms": 139.43099999999998,
+              "wall_ms": 614.7394274999999,
+              "median_ms": 139.43099999999998,
+              "all_peak_bytes": [
+                2187264,
+                2187264,
+                2187264,
+                2187264,
+                2187264,
+                2187264,
+                2187264,
+                2187264
+              ],
+              "all_ms": [
+                137.664,
+                140.547,
+                137.578,
+                141.306,
+                140.942,
+                139.194,
+                139.668,
+                139.083
+              ],
+              "all_wall_ms": [
+                533.439892,
+                621.818396,
+                451.116569,
+                1306.985241,
+                646.309372,
+                699.659427,
+                607.660459,
+                313.172631
+              ],
+              "peak_bytes": 2187264,
+              "peak_mb": 2.0859375,
+              "compile_ms": 66.66,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ],
+              "squidc_ms": 57.98,
+              "aot_ms": 8.68,
+              "wasm_bytes": 15418
+            },
+            "goose local pool + return from": {
+              "kind": "goose",
+              "tier": null,
+              "ok": true,
+              "ms": 153.79399999999998,
+              "wall_ms": 443.064216,
+              "median_ms": 153.79399999999998,
+              "all_peak_bytes": [
+                2416640,
+                2318336,
+                2449408,
+                2424832,
+                2424832,
+                2256896,
+                2400256,
+                2281472
+              ],
+              "all_ms": [
+                158.04,
+                152.773,
+                153.727,
+                158.335,
+                152.435,
+                154.058,
+                153.861,
+                151.737
+              ],
+              "all_wall_ms": [
+                1090.903325,
+                765.403358,
+                428.105015,
+                458.023417,
+                479.641629,
+                385.589809,
+                361.019572,
+                271.704143
+              ],
+              "peak_bytes": 2449408,
+              "peak_mb": 2.3359375,
+              "compile_ms": 259.66,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "cpp unique_ptr + exceptions": {
+              "kind": "cpp",
+              "tier": "idiomatic",
+              "ok": true,
+              "ms": 586.0895,
+              "wall_ms": 1896.821687,
+              "median_ms": 586.0895,
+              "all_peak_bytes": [
+                4472832,
+                4493312,
+                4427776,
+                4468736,
+                4468736,
+                4591616,
+                4460544,
+                4460544
+              ],
+              "all_ms": [
+                565.054,
+                591.506,
+                607.612,
+                605.851,
+                591.066,
+                567.345,
+                581.113,
+                580.183
+              ],
+              "all_wall_ms": [
+                2444.955032,
+                3027.524338,
+                1770.630604,
+                1068.175316,
+                2376.011541,
+                833.549932,
+                2023.01277,
+                794.198963
+              ],
+              "peak_bytes": 4591616,
+              "peak_mb": 4.37890625,
+              "compile_ms": 636.01,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "cpp arena + error codes": {
+              "kind": "cpp",
+              "tier": "expert",
+              "ok": true,
+              "ms": 164.94650000000001,
+              "wall_ms": 632.024834,
+              "median_ms": 164.94650000000001,
+              "all_peak_bytes": [
+                4354048,
+                4268032,
+                4313088,
+                4313088,
+                4292608,
+                4292608,
+                4325376,
+                4313088
+              ],
+              "all_ms": [
+                156.047,
+                166.027,
+                168.854,
+                164.299,
+                165.594,
+                164.169,
+                169.008,
+                153.994
+              ],
+              "all_wall_ms": [
+                831.247066,
+                550.484323,
+                713.565345,
+                1217.571381,
+                874.223096,
+                236.199355,
+                233.767977,
+                182.351573
+              ],
+              "peak_bytes": 4354048,
+              "peak_mb": 4.15234375,
+              "compile_ms": 616.51,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "rust Box + Result": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 290.4325,
+              "wall_ms": 1033.7290465,
+              "median_ms": 290.4325,
+              "all_peak_bytes": [
+                2621440,
+                2748416,
+                2711552,
+                2617344,
+                2699264,
+                2666496,
+                2740224,
+                2727936
+              ],
+              "all_ms": [
+                278.526,
+                287.361,
+                289.429,
+                289.997,
+                294.354,
+                292.833,
+                292.688,
+                290.868
+              ],
+              "all_wall_ms": [
+                1214.751787,
+                1350.97436,
+                1413.790161,
+                852.706306,
+                1438.494976,
+                413.587981,
+                475.923565,
+                378.542822
+              ],
+              "peak_bytes": 2748416,
+              "peak_mb": 2.62109375,
+              "compile_ms": 149.56,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            },
+            "rust arena + Result": {
+              "kind": "rust",
+              "tier": null,
+              "ok": true,
+              "ms": 150.5065,
+              "wall_ms": 492.30449050000004,
+              "median_ms": 150.5065,
+              "all_peak_bytes": [
+                2695168,
+                2617344,
+                2650112,
+                2723840,
+                2617344,
+                2748416,
+                2580480,
+                2727936
+              ],
+              "all_ms": [
+                150.557,
+                152.534,
+                147.314,
+                152.445,
+                153.579,
+                150.456,
+                148.2,
+                149.665
+              ],
+              "all_wall_ms": [
+                508.662776,
+                552.492565,
+                468.613409,
+                599.849977,
+                939.912045,
+                475.946205,
+                228.307741,
+                220.173589
+              ],
+              "peak_bytes": 2748416,
+              "peak_mb": 2.62109375,
+              "compile_ms": 155.75,
+              "stdout": [
+                "16589727",
+                "6746064",
+                "259281",
+                "5627",
+                "61247",
+                "57752",
+                "16093",
+                "17094074625383217522"
+              ]
+            }
+          },
+          "squid_storage_flags": []
+        }
+      }
+    }
+  },
+  "meta": {
+    "generated_at": "2026-12-12T14:01:39.495682+00:00",
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "os": "Linux 7.3.8-1-cachyos (x86_64)",
+    "clang": "clang version 23.1.5",
+    "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "wtime_aot": "/home/mewhhaha/src/squid-lang/build/release-011/patch/bin/wtime-aot",
+    "squidc": "/home/mewhhaha/src/squid-lang/build/release-011/patch/bin/squidc",
+    "goose": "/home/mewhhaha/src/squid-lang/build/goose-port/upstream-d5ae5bb/build-precision/goose",
+    "reps": 8,
+    "warmups": 1,
+    "sizes": [
+      "medium"
+    ],
+    "runtime_statistic": "median",
+    "affinity": [
+      5
+    ],
+    "protocol": "Rotate implementations each round and reverse after each cycle. Check every output. Report median child CPU, maximum peak RSS and one build CPU sample.",
+    "binary_sha256": {
+      "/home/mewhhaha/src/squid-lang/build/release-011/patch/bin/squidc": "bdb074dc3694898704cdd64aa5ea2ef58ff7fd9ac1decf041e47d4c4d19baad3",
+      "/home/mewhhaha/src/squid-lang/build/release-011/patch/bin/wtime-aot": "607efd5be946a7934cd6540b1c2ca5e2ac6677ebb4e6e1aee100913f11f0277c",
+      "/home/mewhhaha/src/squid-lang/build/goose-port/upstream-d5ae5bb/build-precision/goose": "c6e714b41e304bc5eab4f31309fddfc13ca6ed41821e28d239d6104f88be1dbe",
+      "/home/mewhhaha/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/bin/rustc": "f3834d26669b03f6855fa54bd2381443123e860167bc0c7a8dd137e5cf6e5e4f"
+    }
+  }
+}
