@@ -76,8 +76,8 @@ func write_item (item: own #[U8]) -> (seed: U64) -> (qty: U32) -> (price: U32): 
 // FNV prime powers modulo 2^64, indexed by the fragment byte length.
 const FNV_POW_6: U64 = 0xdc966432edf1c639u64
 const FNV_POW_8: U64 = 0x1efac7090aef4a21u64
-const FNV_POW_9: U64 = 0x936a555d949af613u64
 const FNV_POW_10: U64 = 0x18a5210383502249u64
+const FNV_POW_18: U64 = 0xcffef220f3648569u64
 
 const HASH_ID: U32 = 0
 const HASH_USER: U32 = 256
@@ -85,7 +85,6 @@ const HASH_ITEMS: U32 = 512
 const HASH_TOTAL: U32 = 768
 const HASH_SKU: U32 = 1024
 const HASH_QTY: U32 = 1280
-const HASH_PRICE: U32 = 1536
 
 // The low byte of FNV evolves independently. A fixed fragment's effect
 // on the remaining bits is one multiplication and a low-byte correction.
@@ -100,14 +99,18 @@ func fragment_offsets (table: own #[U64]) -> (base: U32) -> (fragment: #[U8]) ->
   return table
 
 const FIXED_DELTAS: #[U64] = do:
-  let table: #[U64] = @array.fill (7 * 256) 0u64
+  let table: #[U64] = @array.fill (10 * 256) 0u64
   table := fragment_offsets self HASH_ID K_ID FNV_POW_6
   table := fragment_offsets self HASH_USER K_USER FNV_POW_8
   table := fragment_offsets self HASH_ITEMS K_ITEMS FNV_POW_10
   table := fragment_offsets self HASH_TOTAL K_TOTAL FNV_POW_10
   table := fragment_offsets self HASH_SKU b"{\"sku\":\"" FNV_POW_8
-  table := fragment_offsets self HASH_QTY b"\",\"qty\":" FNV_POW_8
-  table := fragment_offsets self HASH_PRICE b",\"price\":" FNV_POW_9
+  // The quantity is a single digit in 1..5. Combine both field names
+  // and the digit into a single eighteen-byte FNV transition.
+  let middle: #[U8] = b"\",\"qty\":0,\"price\":"
+  for i in 0..5:
+    middle[8] := (49 + i).to_u8
+    table := fragment_offsets self (HASH_QTY + i * 256) middle FNV_POW_18
   break table
 
 func fnv_fixed (h: U64) -> (base: U32) -> (factor: U64): U64 =>
@@ -151,10 +154,13 @@ func handle (buf: own #[U8]) -> (item: own #[U8]) -> (seed: U64): (#[U8], #[U8],
     // The item layout is prefix, six SKU bytes, quantity key, one
     // quantity digit, price key, then the price and closing brace.
     hash := fnv_fixed self HASH_SKU FNV_POW_8
-    hash := fnv_span item 8 14 self
-    hash := fnv_fixed self HASH_QTY FNV_POW_8
-    hash := rng.fnv_step self (item.at 22)
-    hash := fnv_fixed self HASH_PRICE FNV_POW_9
+    hash := rng.fnv_step self (item.at 8)
+    hash := rng.fnv_step self (item.at 9)
+    hash := rng.fnv_step self (item.at 10)
+    hash := rng.fnv_step self (item.at 11)
+    hash := rng.fnv_step self (item.at 12)
+    hash := rng.fnv_step self (item.at 13)
+    hash := fnv_fixed self (HASH_QTY + (qty - 1) * 256) FNV_POW_18
     hash := fnv_span item 32 item_len self
     if item_len <= item.length:
       buf := Array.extend_view self item[0 .. item_len]
