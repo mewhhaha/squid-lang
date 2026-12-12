@@ -11,6 +11,16 @@
   --expected-wasm-sha256 HASH`, using the reviewed artifact's SHA-256, and
   inspect the frame PNG.
 
+## Borrowed batch inputs (12 December 2026)
+
+Pure `<~` batches can capture inline records, tuples and single-constructor
+wrappers around flat guest views. Descriptor offsets follow the register
+words. Indirect, boxed and host-backed aggregates stay local. When no
+worker table survives specialization, a reserved dispatch import still
+gets the ABI 8 `squid:par_run` export, which rejects an invalid worker call.
+The Gdev hardware frame matched the PNG hash below. Set `VK_DRIVER_FILES`
+to the hardware ICD if the runner would otherwise select SwiftShader.
+
 ## Pure batch transfers (11 December 2026)
 
 `direct/function_batch.goose` writes an optional transfer layout after the

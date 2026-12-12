@@ -627,6 +627,55 @@ fn isShareableParBatchCapture(g: Generator&, ty: Ty) -> bool {
     return !holds;
 }
 
+// A record is stored in the descriptor as consecutive register words,
+// not as a memory-layout record. Only inline, unconditional guest views
+// have a statically known range here. Leave boxed values, alternatives,
+// indirect elements and dynamic host/guest provenance on the local path.
+recursive fn batchViewRanges(
+    g: Generator&, f: const Fn&, id: u32, ty: Ty, offset: u32,
+    spans: u32[32]&, steps: u32[32]&, count: i64&, depth: i64,
+) -> bool {
+    if depth > 8 || g.module.has_host_ro || wasm::memory64Enabled() { return false; }
+    let held, herr = g.holdsMemory(ty);
+    if herr != Error.none { g.dropFailure(); return false; }
+    if !held { return true; }
+    let boxed, berr = g.types.boxed(ty);
+    if berr != Error.none { g.dropFailure(); return false; }
+    if boxed { return false; }
+    let n = g.types.node(ty);
+    if n.tag == wasmty::Tag.view {
+        if count >= 32 { return false; }
+        let indirect, ierr = g.holdsMemory(n.a);
+        if ierr != Error.none { g.dropFailure(); return false; }
+        if indirect { return false; }
+        let step, serr = stride(g, f, n.a, id);
+        if serr != Error.none { g.dropFailure(); return false; }
+        spans[count] = offset;
+        steps[count] = step | 0x80000000;
+        count += 1;
+        return true;
+    }
+    if n.tag == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none { g.dropFailure(); return false; }
+        if cases.len != 1 { return false; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        return batchViewRanges(g, f, id, payload, offset, spans, steps, count, depth + 1);
+    }
+    if n.tag != wasmty::Tag.record && n.tag != wasmty::Tag.tuple { return false; }
+    var at = offset;
+    for i in 0..(n.b as i64) {
+        let field = if n.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.words[n.a + i] };
+        if !batchViewRanges(g, f, id, field, at, spans, steps, count, depth + 1) { return false; }
+        let bytes, err = tyPlainWordBytes(g, field);
+        if err != Error.none { g.dropFailure(); return false; }
+        at += bytes;
+    }
+    let total, err = tyPlainWordBytes(g, ty);
+    if err != Error.none { g.dropFailure(); return false; }
+    return at - offset == total;
+}
+
 // ---------------------------------------------------------------------------
 // Strategy 1: Parallel multi-core `<~` batch via `"squid:par"."dispatch"`
 // ---------------------------------------------------------------------------
@@ -811,7 +860,9 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
             return unitVal(), false, Error.none;
         }
         let cap_val, found = bindGet(g, f, cap_b);
-        if !found || !isShareableParBatchCapture(g, cap_val.ty) {
+        if !found { return unitVal(), false, Error.none; }
+        if !isShareableParBatchCapture(g, cap_val.ty) &&
+            !batchViewRanges(g, f, id, cap_val.ty, desc_bytes, spans, steps, span_count, 0) {
             return unitVal(), false, Error.none;
         }
         let cbytes, cberr = tyPlainWordBytes(g, cap_val.ty);
@@ -832,6 +883,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
             } else {
                 let step, serr = stride(g, f, elem, id);
                 if serr != Error.none { return neverVal(), true, serr; }
+                if span_count >= 32 { return unitVal(), false, Error.none; }
                 spans[span_count] = desc_bytes;
                 steps[span_count] = if tag == wasmty::Tag.view { step | 0x80000000 } else { step };
                 span_count += 1;

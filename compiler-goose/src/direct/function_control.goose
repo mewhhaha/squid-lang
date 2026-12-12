@@ -22594,6 +22594,14 @@ fn emitParRunHelper(g: Generator&) -> u32 {
     var f = newFn(g, 1, 0);
     let desc_ptr = local32(g, f);
     f.parameter_words = 1;
+    // Imports are reserved before specialization. When no worker survives
+    // there is no table for call_indirect, but ABI 8 still requires par_run.
+    if g.module.table.len == 0 {
+        i32Const(g, 1);
+        op(g, OP_end);
+        finish(g, fn_id, f);
+        return fn_id;
+    }
     let slot = local32(g, f);
     let total_len = local32(g, f);
     let chunk_count = local32(g, f);

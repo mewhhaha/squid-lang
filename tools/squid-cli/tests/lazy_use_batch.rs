@@ -50,7 +50,8 @@ io run (x: U32): U32 =>
   return a + b + c + d
 "#;
 
-    let built = compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    let built =
+        compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
     built.assert_ok();
     let wasm = built.wasm();
     validate_wasm(wasm).unwrap();
@@ -71,6 +72,10 @@ io run (x: U32): U32 =>
     assert_eq!(interp, AbiValue::U32(254));
 
     // Also run via `squid run --aot` with `SQUID_THREADS=4` to verify native multi-threaded dispatch.
+    check_parallel_aot(source, "10", "254");
+}
+
+fn check_parallel_aot(source: &str, input: &str, expected: &str) {
     let project = TempProject::new().unwrap();
     let entry = project.write("main.sq", source).unwrap();
     let mut command = squid_command();
@@ -78,7 +83,7 @@ io run (x: U32): U32 =>
         .arg("run")
         .arg(&entry)
         .arg("run")
-        .arg("10")
+        .arg(input)
         .arg("--aot")
         .env("SQUID_THREADS", "4");
     let sibling = repo_root().join("../wtime/tools/wtime-aot/target/release/wtime-aot");
@@ -93,7 +98,7 @@ io run (x: U32): U32 =>
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.trim(), "254");
+    assert_eq!(stdout.trim(), expected);
 }
 
 #[test]
@@ -213,11 +218,7 @@ fn lazy_use_fmt_lint_and_explain_cli() {
         String::from_utf8_lossy(&fmt_out.stderr)
     );
 
-    let lint_out = squid_command()
-        .arg("lint")
-        .arg(&ok_file)
-        .output()
-        .unwrap();
+    let lint_out = squid_command().arg("lint").arg(&ok_file).output().unwrap();
     assert!(
         lint_out.status.success(),
         "squid lint should pass on valid `<~` code:\nstdout: {}\nstderr: {}",
@@ -265,5 +266,71 @@ fn lazy_use_fmt_lint_and_explain_cli() {
     assert_eq!(
         diag::canonical_code("dependent_lazy_use"),
         "DEPENDENT_LAZY_USE"
+    );
+}
+
+#[test]
+fn view_records_dispatch_and_preserve_slice_offsets() {
+    let source = r#"
+type Columns is data = $Columns { bias: U32, xs: &[U32], ys: &[U32] }
+
+func sum (cols: Columns) -> (k: U32): U32 =>
+  let total = cols.bias
+  for i in 0..cols.xs.length:
+    if i < cols.ys.length:
+      total := self + cols.xs[i] + k * cols.ys[i]
+  return total
+
+io run (n: U32): U32 =>
+  let xs = #[90u32, n, 4u32, 5u32, 60u32]
+  let cols = $Columns { bias: 3, xs: &xs[1..3], ys: &xs[2..4] }
+  use a <~ sum cols 2
+  use b <~ sum cols 5
+  return a + b
+"#;
+    let built =
+        compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    let wasm = built.wasm();
+    validate_wasm(wasm).unwrap();
+    let wat = disassemble(wasm);
+    assert!(wat.contains(r#"(import "squid:par" "dispatch""#));
+    assert!(wat.contains(r#"(export "squid:par_run""#));
+    // A dispatch import alone can also belong to a locally lowered batch.
+    assert!(wat.contains("call_indirect"));
+    check_parallel_aot(source, "7", "91");
+    let mut guest = GuestInstance::new(wasm).unwrap();
+    assert_eq!(
+        guest.call("run", AbiValue::U32(7)).unwrap(),
+        AbiValue::U32(91)
+    );
+}
+
+#[test]
+fn unused_or_local_only_batches_have_a_valid_dispatch_contract() {
+    let source = r#"
+func copy_rows (xs: #[U32]): #[U32] => @copy xs
+io run (n: U32): U32 =>
+  let xs = #[n, 3u32]
+  use a <~ copy_rows xs
+  use b <~ copy_rows xs
+  if a.length == 0 or b.length < 2:
+    return 0
+  return a[0] + b[1]
+"#;
+    let built =
+        compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    let wasm = built.wasm();
+    validate_wasm(wasm).unwrap();
+    let wat = disassemble(wasm);
+    assert!(
+        !wat.contains(r#"(import "squid:par" "dispatch""#)
+            || wat.contains(r#"(export "squid:par_run""#)
+    );
+    let mut guest = GuestInstance::new(wasm).unwrap();
+    assert_eq!(
+        guest.call("run", AbiValue::U32(7)).unwrap(),
+        AbiValue::U32(10)
     );
 }
