@@ -211,7 +211,7 @@ func read_const (tokens: #[Text]) -> (start: U32): Result [(Text, U32), Text] =>
     return $Err (text.concat "Unsupported WGSL constant value for " name)
   return $Ok (text.join "" #["pub const ", name, ": ", ty, " = ", literal, "\n"], start + 5)
 
-func generate_declarations (tokens: #[Text]): Result [Text, Text] =>
+func generate_declarations (tokens: #[Text]): Result [Text, Text] => do try:
   let out = text.builder ()
   let nesting = 0
   let i = 0
@@ -219,13 +219,10 @@ func generate_declarations (tokens: #[Text]): Result [Text, Text] =>
     if i == tokens.length:
       break
     if nesting == 0 and (is_token tokens i "struct" or is_token tokens i "const"):
-      let declaration = if is_token tokens i "struct" then read_struct tokens i else read_const tokens i
-      case declaration of
-        $Ok (generated, next) => do:
-          out := text.append generated self
-          i := next
-        $Err message => do:
-          return $Err (@copy message)
+      use declaration <- if is_token tokens i "struct" then read_struct tokens i else read_const tokens i
+      let (generated, next) = declaration
+      out := text.append generated self
+      i := next
     else:
       if is_token tokens i "{":
         nesting := self + 1

@@ -50,15 +50,12 @@ func quote (value: Text): Text =>
     out := text.append (escaped ch) self
   return text.finish (text.push 34 out)
 
-io generate (source: Text): Result [Text, Text] =>
+io generate (source: Text): Result [Text, Text] => do try:
   let out = text.builder ()
   out := text.append "type UnitSpec is data = $UnitSpec { name: #[U32], hp: U32, speed: F32 }\nconst specs: #[UnitSpec] = #[" self
   let header = false
   for line in text.lines source:
-    let fields = case read_row line of
-      $Ok fields => fields
-      $Err message => do:
-        return $Err (@copy message)
+    use fields <- read_row line
     if fields.length != 3:
       return $Err "Expected three CSV columns"
     if not header:
