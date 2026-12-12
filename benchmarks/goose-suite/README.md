@@ -1,5 +1,13 @@
 # Goose cross-language benchmark suite
 
+## Squid 0.11.1
+
+The [December 12 comparison](../evidence/measurements/2026-12-12-squid-0.11/README.md)
+uses the Linux x64 package, Rust 1.99.0 and eight rotated rounds. The
+runner checks each invocation, including warmup, and records the median
+child CPU time and maximum measured RSS. The following sections describe
+earlier runs with their own toolchains.
+
 ## Graph and blur
 
 Graph uses two bitset frontiers and retains CSR in its original edge order.

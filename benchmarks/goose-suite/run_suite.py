@@ -5,7 +5,7 @@ Compiles and runs Goose (clang -O2), C++ idiomatic & expert (clang++ -O2),
 Rust (rustc -O -C codegen-units=1), and Squid (squidc-goose + wtime-aot x64-v3
 via standalone native squid_runner) on the same machine, verifying byte-for-byte
 identical checksum output across every implementation and measuring:
-  - whole-process wall time (best of `--reps` after 2 discarded warmups)
+  - median child CPU and wall time over `--reps` rotating rounds
   - exact per-process peak RSS via `os.wait4` (`ru_maxrss`, NOT cumulative)
   - cold compile time (ms) and output binary size (bytes)
 
@@ -17,12 +17,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -39,7 +41,7 @@ SQUIDC_DEFAULT = Path(os.environ.get("SQUIDC_BIN", str(ROOT / "compiler-goose/bu
 STD_ROOT = ROOT / "std"
 PRELUDE_PATH = STD_ROOT / "prelude.sq"
 WORK_DIR = ROOT / "build/goose-suite-work"
-OUT_JSON_DEFAULT = ROOT / "benchmarks/evidence/measurements/2026-11-27-goose-suite/results.json"
+OUT_JSON_DEFAULT = WORK_DIR / "results.json"
 
 STACK_RESERVE = "GS_STACK_RESERVE=2147483648ull"
 SIZE_NAMES = ["small", "medium", "large"]
@@ -394,36 +396,49 @@ def run_measured(argv: list[str], cwd: Path | None = None) -> dict:
     }
 
 
-def measure_cmd(argv: list[str], reps: int, warmups: int = 2) -> dict:
-    for _ in range(warmups):
-        r = run_measured(argv)
-        if r["code"] != 0:
-            return {"ok": False, "error": f"exit {r['code']}: {r['err'].strip()}"}
-    cpu_times = []
-    wall_times = []
-    peak = 0
-    out = ""
-    for _ in range(reps):
-        r = run_measured(argv)
-        if r["code"] != 0:
-            return {"ok": False, "error": f"exit {r['code']}: {r['err'].strip()}"}
-        cpu_times.append(r["ms"])
-        wall_times.append(r["wall_ms"])
-        peak = max(peak, r["peak_bytes"])
-        out = r["out"]
-    cpu_times.sort()
-    wall_times.sort()
-    return {
-        "ok": True,
-        "ms": cpu_times[0],  # best user+sys CPU ms across reps (immune to host load preemption)
-        "wall_ms": wall_times[0],
-        "median_ms": cpu_times[len(cpu_times) // 2],
-        "all_ms": [round(x, 3) for x in cpu_times],
-        "all_wall_ms": [round(x, 3) for x in wall_times],
-        "peak_bytes": peak,
-        "peak_mb": round(peak / (1024 * 1024), 2),
-        "out": out,
-    }
+def measure_group(commands: dict[str, list[str]], reps: int, warmups: int) -> dict:
+    """Check all output, then summarize only timed rounds, in execution order."""
+    labels = list(commands)
+    samples = {label: [] for label in labels}
+    errors = {}
+    expected = None
+    for i in range(-warmups, reps):
+        # Rotate the first implementation and reverse after each full cycle.
+        cycle, offset = divmod(max(i, 0), len(labels))
+        order = labels[::-1] if cycle % 2 else labels
+        for label in order[offset:] + order[:offset]:
+            if label in errors:
+                continue
+            result = run_measured(commands[label])
+            if result["code"] != 0:
+                errors[label] = f"exit {result['code']}: {result['err'].strip()}"
+                continue
+            if result["cpu_ms"] <= 0 or result["peak_bytes"] <= 0:
+                errors[label] = "missing child resource measurements"
+                continue
+            if expected is None:
+                expected = result["out"]
+            if result["out"] != expected:
+                errors[label] = f"round {i}: expected {expected!r}, got {result['out']!r}"
+                continue
+            if i >= 0:
+                samples[label].append(result)
+
+    results = {}
+    for label, rows in samples.items():
+        if label in errors:
+            results[label] = {"ok": False, "error": errors[label]}
+            continue
+        cpu = [r["cpu_ms"] for r in rows]
+        wall = [r["wall_ms"] for r in rows]
+        peaks = [r["peak_bytes"] for r in rows]
+        results[label] = {
+            "ok": True, "out": expected,
+            "ms": statistics.median(cpu), "wall_ms": statistics.median(wall),
+            "all_ms": cpu, "all_wall_ms": wall, "all_peak_bytes": peaks,
+            "peak_bytes": max(peaks), "peak_mb": max(peaks) / (1024 * 1024),
+        }
+    return results
 
 
 def build_squid_runner(work_dir: Path) -> Path:
@@ -626,6 +641,9 @@ def main() -> None:
     )
     args = ap.parse_args()
 
+    if args.reps < 1 or args.warmups < 0:
+        ap.error("require positive reps and nonnegative warmups")
+
     only = [s.strip() for s in args.only.split(",") if s.strip()]
     sizes = [s.strip() for s in args.sizes.split(",") if s.strip()]
     langs = {s.strip() for s in args.langs.split(",") if s.strip()}
@@ -641,6 +659,11 @@ def main() -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if args.merge and out_path.exists():
         state = json.loads(out_path.read_text(encoding="utf-8"))
+        meta = state["meta"]
+        if (meta.get("runtime_statistic"), meta["reps"], meta["warmups"]) != (
+            "median", args.reps, args.warmups
+        ):
+            ap.error("cannot merge different timing methods or repetition counts")
     else:
         state = {"benchmarks": {}}
 
@@ -658,6 +681,12 @@ def main() -> None:
         "reps": args.reps,
         "warmups": args.warmups,
         "sizes": sizes,
+        "runtime_statistic": "median",
+        "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+        "protocol": "Rotate implementations each round and reverse after each cycle. Check every output. Report median child CPU, maximum peak RSS and one build CPU sample.",
+        "binary_sha256": {str(path): hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                          for path in (SQUIDC_DEFAULT, wtime_aot, GOOSE_EXE_DEFAULT, rustc)
+                          if Path(path).is_file()},
     }
 
     selected = [b for b in BENCHMARKS if not only or b["name"] in only]
@@ -677,7 +706,8 @@ def main() -> None:
             n = b["sizes"][si]
             sentry = bentry["sizes"].setdefault(sname, {"n": n, "rows": {}})
             sentry["n"] = n
-            expected_out: str | None = None
+            commands = {}
+            builds = {}
             print(f"\n=== {bname} ({sname}: {b['param']}={n:,}) ===", flush=True)
 
             impls = []
@@ -734,37 +764,35 @@ def main() -> None:
                     sentry["rows"][label] = {"kind": kind, "tier": it.get("tier"), "ok": False, "error": built["error"]}
                     continue
 
-                res = measure_cmd(argv, args.reps, args.warmups)
+                commands[label] = argv
+                builds[label] = kind, it, built
+
+            if not commands:
+                failures.append(f"{bname}/{sname}: no implementations built")
+                continue
+            for label, res in measure_group(commands, args.reps, args.warmups).items():
+                kind, it, built = builds[label]
                 if not res["ok"]:
                     print(f"  [RUN FAIL]   {label:32s} {res['error'][:160]}", flush=True)
                     failures.append(f"{bname}/{sname}/{label}: run failed: {res['error']}")
                     sentry["rows"][label] = {"kind": kind, "tier": it.get("tier"), "ok": False, "error": res["error"]}
                     continue
 
-                checksum_ok = True
-                if expected_out is None:
-                    expected_out = res["out"]
-                elif res["out"] != expected_out:
-                    checksum_ok = False
-                    failures.append(
-                        f"{bname}/{sname}/{label}: CHECKSUM MISMATCH\n  expected={expected_out.splitlines()}\n  got     ={res['out'].splitlines()}"
-                    )
-
-                status = "OK" if checksum_ok else "CHECKSUM MISMATCH"
                 extra = f"compile={built['compile_ms']:.0f}ms"
                 if kind == "squid":
                     extra = f"squidc={built['squidc_ms']:.0f}ms aot={built['aot_ms']:.0f}ms wasm={built['wasm_bytes']//1024}KiB"
                 print(
-                    f"  [{status:^6s}] {label:38s} {res['ms']:8.2f} ms  {res['peak_mb']:6.1f} MiB  ({extra})",
+                    f"  [  OK  ] {label:38s} {res['ms']:8.2f} ms  {res['peak_mb']:6.1f} MiB  ({extra})",
                     flush=True,
                 )
                 row_data = {
                     "kind": kind,
                     "tier": it.get("tier"),
-                    "ok": checksum_ok,
-                    "ms": round(res["ms"], 3),
-                    "wall_ms": round(res["wall_ms"], 3),
-                    "median_ms": round(res["median_ms"], 3),
+                    "ok": True,
+                    "ms": res["ms"],
+                    "wall_ms": res["wall_ms"],
+                    "median_ms": res["ms"],
+                    "all_peak_bytes": res["all_peak_bytes"],
                     "all_ms": res["all_ms"],
                     "all_wall_ms": res["all_wall_ms"],
                     "peak_bytes": res["peak_bytes"],

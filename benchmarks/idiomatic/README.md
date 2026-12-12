@@ -7,10 +7,15 @@ in the same Deno/V8 process. Native Rust is a separate comparison and is not
 included here.
 
 ```sh
+export RUSTUP_TOOLCHAIN=1.99.0
 rustup target add wasm32-unknown-unknown
-deno task build:compiler
-deno task bench:idiomatic --out build/bench/idiomatic-release
+just build-compiler
+benchmarks/idiomatic/run.sh --rounds 3 --samples 31 --out build/bench/idiomatic-release
 ```
+
+The runner requires Deno and a clone containing `b9f434d8`. It extracts the
+V8 benchmark driver and host from that commit into a temporary directory,
+then runs them against the current workloads, standard library and compiler.
 
 Use `--compiler PATH`, `--rounds 5`, `--samples 31`, or
 `--cases fibonacci,tree_reduce` to control a campaign. `--verify-only` compiles

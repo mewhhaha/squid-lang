@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" role="img" aria-label="Cold compile time across all 16 benchmarks and Squid Wasm output size">
+  <title>Cold compile time across all 16 benchmarks and Squid Wasm output size</title>
+  <rect x="0.5" y="0.5" width="959" height="679" rx="12" fill="#fafaf8" stroke="#e2e8f0"/>
+  <text x="28.0" y="36.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a" text-anchor="start">Cold Compile Time &amp; Squid Wasm Binary Size (All 16 Benchmarks)</text>
+  <text x="28.0" y="57.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="400" fill="#475569" text-anchor="start">Build CPU time from source to native binary / wtime-aot .so (ms, lower is better) · Squid .wasm size in KiB</text>
+  <rect x="28.0" y="74.5" width="12" height="12" rx="3" fill="#0f766e"/>
+  <text x="45.0" y="84.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#475569" text-anchor="start">Squid (squidc-goose)</text>
+  <rect x="189.0" y="74.5" width="12" height="12" rx="3" fill="#2dd4bf"/>
+  <text x="206.0" y="84.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#475569" text-anchor="start">Squid (+ wtime-aot x64)</text>
+  <rect x="368.9" y="74.5" width="12" height="12" rx="3" fill="#c2592b"/>
+  <text x="385.9" y="84.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#475569" text-anchor="start">Rust (rustc -O)</text>
+  <rect x="498.4" y="74.5" width="12" height="12" rx="3" fill="#2563eb"/>
+  <text x="515.4" y="84.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#475569" text-anchor="start">Goose (goose + clang -O2)</text>
+  <rect x="690.9" y="74.5" width="12" height="12" rx="3" fill="#334155"/>
+  <text x="707.9" y="84.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#475569" text-anchor="start">C++ (clang++ -O2)</text>
+  <rect x="28" y="106" width="636" height="536" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="42.0" y="128.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.8" font-weight="700" fill="#0f172a" text-anchor="start">Cold compile CPU time per benchmark (ms)</text>
+  <rect x="443.8" y="113.0" width="208.2" height="20.0" rx="10" fill="#dcfce7"/>
+  <text x="547.9" y="127.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#166534" text-anchor="middle">Squid geomean 53 ms (0.19× C++)</text>
+  <text x="42.0" y="158.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">sum</text>
+  <rect x="110.0" y="142.0" width="41.5" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="151.5" y="142.0" width="5.2" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="161.7" y="147.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">40 ms</text>
+  <rect x="110.0" y="148.5" width="93.1" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="154.5" width="145.6" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="160.5" width="217.3" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="332.3" y="164.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">187 ms</text>
+  <text x="42.0" y="188.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">push</text>
+  <rect x="110.0" y="172.8" width="40.8" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="150.8" y="172.8" width="6.6" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="162.4" y="178.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">41 ms</text>
+  <rect x="110.0" y="179.3" width="88.7" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="185.3" width="154.3" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="191.3" width="252.1" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="367.1" y="195.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">217 ms</text>
+  <text x="42.0" y="219.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">strlist</text>
+  <rect x="110.0" y="203.6" width="89.5" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="199.5" y="203.6" width="6.0" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="210.5" y="209.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">82 ms</text>
+  <rect x="110.0" y="210.1" width="118.2" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="216.1" width="188.2" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="222.1" width="380.4" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="495.4" y="226.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">327 ms</text>
+  <text x="42.0" y="250.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">records</text>
+  <rect x="110.0" y="234.4" width="43.9" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="153.9" y="234.4" width="8.3" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="167.2" y="239.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">45 ms</text>
+  <rect x="110.0" y="240.9" width="99.9" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="246.9" width="172.7" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="252.9" width="475.3" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="590.3" y="256.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">409 ms</text>
+  <text x="42.0" y="281.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">tree</text>
+  <rect x="110.0" y="265.2" width="39.3" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="149.3" y="265.2" width="6.7" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="161.0" y="270.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">40 ms</text>
+  <rect x="110.0" y="271.7" width="76.0" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="277.7" width="152.2" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="283.7" width="372.7" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="487.7" y="287.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">321 ms</text>
+  <text x="42.0" y="312.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">interp</text>
+  <rect x="110.0" y="296.0" width="41.3" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="151.3" y="296.0" width="5.0" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="161.3" y="301.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">40 ms</text>
+  <rect x="110.0" y="302.5" width="73.4" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="308.5" width="155.0" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="314.5" width="366.6" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="481.6" y="318.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">316 ms</text>
+  <text x="42.0" y="342.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">graph</text>
+  <rect x="110.0" y="326.8" width="73.9" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="183.9" y="326.8" width="5.8" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="194.7" y="332.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">69 ms</text>
+  <rect x="110.0" y="333.3" width="117.3" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="339.3" width="157.7" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="345.3" width="225.7" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="340.7" y="349.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">194 ms</text>
+  <text x="42.0" y="373.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">words</text>
+  <rect x="110.0" y="357.6" width="71.0" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="181.0" y="357.6" width="7.4" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="193.4" y="363.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">67 ms</text>
+  <rect x="110.0" y="364.1" width="124.7" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="370.1" width="180.4" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="376.1" width="381.1" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="496.1" y="380.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">328 ms</text>
+  <text x="42.0" y="404.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">particles</text>
+  <rect x="110.0" y="388.4" width="50.5" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="160.5" y="388.4" width="6.9" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="172.4" y="393.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">49 ms</text>
+  <rect x="110.0" y="394.9" width="82.1" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="400.9" width="153.6" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="406.9" width="207.3" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="322.3" y="410.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">178 ms</text>
+  <text x="42.0" y="435.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">sexp</text>
+  <rect x="110.0" y="419.2" width="87.1" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="197.1" y="419.2" width="8.2" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="210.4" y="424.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">82 ms</text>
+  <rect x="110.0" y="425.7" width="116.7" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="431.7" width="209.6" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="437.7" width="453.0" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="568.0" y="441.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">390 ms</text>
+  <text x="42.0" y="466.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">lru</text>
+  <rect x="110.0" y="450.0" width="47.0" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="157.0" y="450.0" width="6.2" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="168.2" y="455.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">46 ms</text>
+  <rect x="110.0" y="456.5" width="107.5" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="462.5" width="205.6" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="468.5" width="264.8" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="379.8" y="472.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">228 ms</text>
+  <text x="42.0" y="496.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">scene</text>
+  <rect x="110.0" y="480.8" width="46.0" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="156.0" y="480.8" width="6.4" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="167.4" y="486.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">45 ms</text>
+  <rect x="110.0" y="487.3" width="104.9" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="493.3" width="165.0" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="499.3" width="402.9" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="517.9" y="503.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">347 ms</text>
+  <text x="42.0" y="527.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">calc</text>
+  <rect x="110.0" y="511.6" width="53.2" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="163.2" y="511.6" width="9.6" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="177.7" y="517.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">54 ms</text>
+  <rect x="110.0" y="518.1" width="133.1" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="524.1" width="218.8" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="530.1" width="486.0" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="601.0" y="534.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">418 ms</text>
+  <text x="42.0" y="558.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">bintrees</text>
+  <rect x="110.0" y="542.4" width="47.4" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="157.4" y="542.4" width="6.5" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="168.9" y="547.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">46 ms</text>
+  <rect x="110.0" y="548.9" width="81.6" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="554.9" width="176.8" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="560.9" width="218.3" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="333.3" y="564.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">188 ms</text>
+  <text x="42.0" y="589.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">respond</text>
+  <rect x="110.0" y="573.2" width="71.3" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="181.3" y="573.2" width="12.2" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="198.5" y="578.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">72 ms</text>
+  <rect x="110.0" y="579.7" width="116.1" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="585.7" width="229.2" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="591.7" width="401.4" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="516.4" y="595.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">345 ms</text>
+  <text x="42.0" y="620.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.8" font-weight="600" fill="#0f172a" text-anchor="start">blur</text>
+  <rect x="110.0" y="604.0" width="56.2" height="5.5" rx="1.5" fill="#0f766e"/>
+  <rect x="166.2" y="604.0" width="8.7" height="5.5" rx="1.5" fill="#2dd4bf"/>
+  <text x="179.9" y="609.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="700" fill="#0f766e" text-anchor="start">56 ms</text>
+  <rect x="110.0" y="610.5" width="105.2" height="5.0" rx="1.5" fill="#c2592b"/>
+  <rect x="110.0" y="616.5" width="165.4" height="5.0" rx="1.5" fill="#2563eb"/>
+  <rect x="110.0" y="622.5" width="220.7" height="5.0" rx="1.5" fill="#334155"/>
+  <text x="335.7" y="626.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="8.5" font-weight="500" fill="#64748b" text-anchor="start">190 ms</text>
+  <rect x="682" y="106" width="250" height="536" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="696.0" y="128.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.8" font-weight="700" fill="#0f172a" text-anchor="start">Squid .wasm output size</text>
+  <text x="696.0" y="157.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">sum</text>
+  <rect x="758.0" y="146.0" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="146.0" width="36.1" height="14" rx="3" fill="#0f766e"/>
+  <text x="799.1" y="156.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">6.4 KiB</text>
+  <text x="696.0" y="187.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">push</text>
+  <rect x="758.0" y="176.8" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="176.8" width="46.3" height="14" rx="3" fill="#0f766e"/>
+  <text x="809.3" y="187.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">8.2 KiB</text>
+  <text x="696.0" y="218.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">strlist</text>
+  <rect x="758.0" y="207.6" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="207.6" width="46.5" height="14" rx="3" fill="#0f766e"/>
+  <text x="809.5" y="218.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">8.2 KiB</text>
+  <text x="696.0" y="249.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">records</text>
+  <rect x="758.0" y="238.4" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="238.4" width="52.8" height="14" rx="3" fill="#0f766e"/>
+  <text x="815.8" y="248.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">9.3 KiB</text>
+  <text x="696.0" y="280.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">tree</text>
+  <rect x="758.0" y="269.2" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="269.2" width="36.0" height="14" rx="3" fill="#0f766e"/>
+  <text x="799.0" y="279.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">6.4 KiB</text>
+  <text x="696.0" y="311.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">interp</text>
+  <rect x="758.0" y="300.0" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="300.0" width="42.4" height="14" rx="3" fill="#0f766e"/>
+  <text x="805.4" y="310.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">7.5 KiB</text>
+  <text x="696.0" y="341.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">graph</text>
+  <rect x="758.0" y="330.8" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="330.8" width="50.0" height="14" rx="3" fill="#0f766e"/>
+  <text x="813.0" y="341.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">8.8 KiB</text>
+  <text x="696.0" y="372.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">words</text>
+  <rect x="758.0" y="361.6" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="361.6" width="64.1" height="14" rx="3" fill="#0f766e"/>
+  <text x="827.1" y="372.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">11.3 KiB</text>
+  <text x="696.0" y="403.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">particles</text>
+  <rect x="758.0" y="392.4" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="392.4" width="52.5" height="14" rx="3" fill="#0f766e"/>
+  <text x="815.5" y="402.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">9.3 KiB</text>
+  <text x="696.0" y="434.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">sexp</text>
+  <rect x="758.0" y="423.2" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="423.2" width="75.8" height="14" rx="3" fill="#0f766e"/>
+  <text x="838.8" y="433.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">13.4 KiB</text>
+  <text x="696.0" y="465.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">lru</text>
+  <rect x="758.0" y="454.0" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="454.0" width="51.0" height="14" rx="3" fill="#0f766e"/>
+  <text x="814.0" y="464.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">9.0 KiB</text>
+  <text x="696.0" y="495.8" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">scene</text>
+  <rect x="758.0" y="484.8" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="484.8" width="55.6" height="14" rx="3" fill="#0f766e"/>
+  <text x="818.6" y="495.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">9.8 KiB</text>
+  <text x="696.0" y="526.6" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">calc</text>
+  <rect x="758.0" y="515.6" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="515.6" width="90.3" height="14" rx="3" fill="#0f766e"/>
+  <text x="853.3" y="526.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">16.0 KiB</text>
+  <text x="696.0" y="557.4" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">bintrees</text>
+  <rect x="758.0" y="546.4" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="546.4" width="42.7" height="14" rx="3" fill="#0f766e"/>
+  <text x="805.7" y="556.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">7.6 KiB</text>
+  <text x="696.0" y="588.2" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">respond</text>
+  <rect x="758.0" y="577.2" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="577.2" width="112.0" height="14" rx="3" fill="#0f766e"/>
+  <text x="875.0" y="587.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">19.8 KiB</text>
+  <text x="696.0" y="619.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">blur</text>
+  <rect x="758.0" y="608.0" width="112.0" height="14" rx="3" fill="#f1f5f9"/>
+  <rect x="758.0" y="608.0" width="91.1" height="14" rx="3" fill="#0f766e"/>
+  <text x="854.1" y="618.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.6" font-weight="600" fill="#0f172a" text-anchor="start">16.1 KiB</text>
+  <text x="28.0" y="666.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#64748b" text-anchor="start">Squid builds include full squidc-goose compilation + wtime-aot native x64 codegen. Wasm module sizes (6.4–19.8 KiB).</text>
+</svg>

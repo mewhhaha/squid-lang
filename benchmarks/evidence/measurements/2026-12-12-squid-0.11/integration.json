@@ -1,0 +1,41 @@
+{
+  "inputs": "8d5173dd03ef218ac269bdb700b5733994847b06f8fb0c7cb833d196eb25f34e",
+  "compiler": "bdb074dc3694898704cdd64aa5ea2ef58ff7fd9ac1decf041e47d4c4d19baad3",
+  "liveBuild": "75cdd55dfd3bf8096486f01fdfd71781ecca1bb63f0fc6fdfc0ee2e3b266f583",
+  "modules": 340,
+  "cached": 0,
+  "sourceBytes": 4252916,
+  "penAot": "0a6b3b44a1aea6de427ae7804ff84e2abcd8f07351fb6b28d99966e1a0486eba",
+  "frames": [
+    {
+      "wasm": "16383c7bfb2560cf980cdbf134ca12716c767e65041c6a38bb986e89859bde6f",
+      "pen": "2274278b61b4f72fe8520bf2ac94c741ed73b2baf504de213aa67d3c5952fa4e",
+      "scene": "156d9f802916ce2bbe1b5d85da494b9da8237282c4f0318bf487c2a3ab67f9af",
+      "png": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+      "checks": {
+        "exit_zero": true,
+        "one_completed_guest_trace": true,
+        "one_headless_step": true,
+        "first_guest_frame": true,
+        "complete_render": true,
+        "screenshot_640x480": true
+      }
+    },
+    {
+      "wasm": "75cdd55dfd3bf8096486f01fdfd71781ecca1bb63f0fc6fdfc0ee2e3b266f583",
+      "pen": "2274278b61b4f72fe8520bf2ac94c741ed73b2baf504de213aa67d3c5952fa4e",
+      "scene": "156d9f802916ce2bbe1b5d85da494b9da8237282c4f0318bf487c2a3ab67f9af",
+      "png": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+      "checks": {
+        "exit_zero": true,
+        "one_completed_guest_trace": true,
+        "one_headless_step": true,
+        "first_guest_frame": true,
+        "complete_render": true,
+        "screenshot_640x480": true
+      }
+    }
+  ]
+}

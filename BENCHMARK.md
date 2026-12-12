@@ -2,6 +2,8 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Squid 0.11.1 measurements, December 12](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)** cover [Gdev](#suite-5-compiler-cold-build-incremental-edit--scaling), [Suite 1](#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c), [parallel kernels](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg) and [idiomatic Wasm](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg). Other checkpoints and case studies below retain their original versions.
+
 Active Squid fixtures use named guest entries, typed collections and explicit
 borrows. Packet encoding stays at the guest boundary. Workloads that compare
 storage layouts or exercise SIMD spell out those choices in the source so
@@ -36,6 +38,35 @@ contains the previous set of recorded measurements.
 ---
 
 ## Suite 1: 16-Benchmark Cross-Language Suite (Squid vs Goose, Rust & C++)
+
+### Squid 0.11.1 on Linux x64
+
+Squid had the lowest median CPU time on **15/16** medium workloads and beat Goose on 15/16. By geometric mean, Squid used **0.70× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory**. Building the 16 programs to native code took 52.9 ms of CPU time per program for Squid, 86.8 ms for Rust, 150.7 ms for Goose and 273.7 ms for C++ by geometric mean.
+
+![Suite 1 summary](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/summary_overview.svg)
+
+Median child CPU milliseconds after one warmup and eight rotated rounds. All 93 implementations agreed on every run. The table shows the quickest Goose variant and the expert Rust and C++ variants. The leader column includes every implementation, including idiomatic variants.
+
+| Program | Squid | Goose | Rust | C++ | Leader |
+|---|---:|---:|---:|---:|---|
+| `sum` | 51.94 | 55.76 | 56.49 | 58.00 | Squid |
+| `push` | 35.42 | 45.45 | 49.35 | 55.08 | Squid |
+| `strlist` | 65.28 | 79.61 | 106.20 | 89.62 | Squid |
+| `records` | 76.12 | 116.33 | 191.07 | 141.79 | Squid |
+| `tree` | 10.89 | 29.38 | 32.63 | 33.40 | Squid |
+| `interp` | 6.72 | 8.38 | 9.50 | 8.06 | Squid |
+| `graph` | 69.35 | 134.67 | 150.35 | 185.18 | Squid |
+| `words` | 193.04 | 244.59 | 379.28 | 354.35 | Squid |
+| `particles` | 88.84 | 209.09 | 204.13 | 199.13 | Squid |
+| `sexp` | 329.52 | 512.53 | 538.14 | 563.29 | Squid |
+| `lru` | 146.42 | 376.92 | 463.02 | 477.33 | Squid |
+| `scene` | 45.64 | 52.04 | 50.39 | 55.12 | Squid |
+| `calc` | 164.34 | 133.32 | 143.03 | 132.69 | C++ |
+| `bintrees` | 56.31 | 66.74 | 81.28 | 93.66 | Squid |
+| `respond` | 98.03 | 115.67 | 169.34 | 139.66 | Squid |
+| `blur` | 18.30 | 20.66 | 22.05 | 25.60 | Squid |
+
+[Runtime 1–8](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/runtime_part1.svg) · [Runtime 9–16](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/runtime_part2.svg) · [Memory 1–8](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/memory_part1.svg) · [Memory 9–16](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/memory_part2.svg) · [Build CPU and size](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/compile_and_size.svg) · [Samples](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/results.json)
 
 ### Squid 0.7.0 bundle comparison
 
@@ -201,27 +232,30 @@ Five Suite 1 medium workloads (`5` reps after `2` warmups, `run_suite.py --squid
 
 ### 3. Multi-Core `par_spark` / `par_reduce` Head-to-Head vs Native Rust & C++20
 
-Four idiomatic multi-core kernels ([`par_macro_bench.sq`](benchmarks/comparison/par_macro_bench.sq)) compared in-process with identical reusable thread pools and 32-chunk work stealing against native Rust (`rustc 1.99.0 -C opt-level=3 -C target-cpu=native -C lto=thin`) and C++20 (`clang++ 23.1.5 -std=c++20 -O3 -march=native -pthread`) across `1, 4, 8` threads (`9` timed rounds after warmup; 48/48 bit-exact U64 checksums; [runner](benchmarks/comparison/run_par_macro.py)).
+#### Squid 0.11.1
 
-#### Squid 0.10.0 (`2026-12-08`, `9` rounds)
+Using the faster Squid tier for each workload and thread count, Squid beat both native references in **12/12 cases**. Its geometric mean runtime was **0.27× Rust** and **0.23× C++20**. With the default fast tier alone, the ratios were 0.28× and 0.23×.
 
-Measured with Squid `0.10.0` `squidc-goose` and `wtime-aot` `dd42e74` ([raw JSON](benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/results.json)):
+[Four kernels](benchmarks/comparison/par_macro_bench.sq) ran with persistent pools at one, four and eight threads. [The runner](benchmarks/comparison/run_par_macro.py) verified all 48 checksums. Times are median milliseconds over nine rounds after one warmup. Build times in the chart are individual wall measurements.
 
-- **12/12 clean sweep:** Squid holds the **#1 median runtime across every workload at every tested thread count (`1T`, `4T`, `8T`)** — **`0.28×` native Rust `-O3` (`3.57×` faster)** and **`0.24×` native C++20 `-O3` (`4.15×` faster)** by geometric mean (`0.30×` / `0.26×` using default `--opt=fast` alone).
-- **Cold compile time (all 4 kernels):** Squid `--opt=fast` **`46.4 ms`** (**`31.8×` faster** than Rust `1,473.9 ms`, **`18.4×` faster** than C++20 `854.6 ms`); Squid `--opt=peak` **`480.9 ms`** (**`3.1×` faster** than Rust, **`1.8×` faster** than C++20).
+![Parallel kernel timings by thread count](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg)
 
-![Squid 0.10.0 Multi-Core par_spark / par_reduce Overview](benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/par_macro_overview.svg)
+| Kernel | Threads | Squid fast | Squid peak | Rust | C++20 |
+|---|---:|---:|---:|---:|---:|
+| `mandelbrot_par` | 1 | 64.735 | 65.192 | 212.467 | 211.458 |
+| `mandelbrot_par` | 4 | 18.054 | 17.066 | 54.847 | 53.278 |
+| `mandelbrot_par` | 8 | 11.605 | 11.332 | 29.794 | 30.098 |
+| `ecs_tick_par` | 1 | 5.054 | 6.993 | 11.313 | 10.146 |
+| `ecs_tick_par` | 4 | 1.775 | 2.985 | 6.116 | 4.735 |
+| `ecs_tick_par` | 8 | 1.436 | 2.072 | 4.530 | 4.245 |
+| `thumbnail_par` | 1 | 8.251 | 6.299 | 8.397 | 10.879 |
+| `thumbnail_par` | 4 | 2.427 | 2.560 | 3.192 | 5.140 |
+| `thumbnail_par` | 8 | 1.860 | 1.829 | 2.157 | 4.073 |
+| `ripgrep_par` | 1 | 0.866 | 1.124 | 15.846 | 25.911 |
+| `ripgrep_par` | 4 | 0.350 | 0.355 | 4.948 | 7.257 |
+| `ripgrep_par` | 8 | 0.206 | 0.207 | 3.276 | 4.881 |
 
-| Workload | Threads | Squid `--opt=fast` | Squid `--opt=peak` | Native Rust `-O3` | Native C++20 `-O3` | Speedup vs Rust / C++20 |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `mandelbrot_par` (2048×2048) | 1T | 59.45 ms | **59.19 ms** | 214.72 ms | 204.43 ms | **`3.63×`** / **`3.45×`** (2× `F64x2` + 2D `par_spark`) |
-| `mandelbrot_par` (2048×2048) | 8T | 11.23 ms | **10.00 ms** | 28.59 ms | 28.01 ms | **`2.86×`** / **`2.80×`** (`5.92×` scaling) |
-| `ecs_tick_par` (500k × 8 ticks) | 1T | **4.21 ms** | 6.39 ms | 9.48 ms | 8.21 ms | **`2.25×`** / **`1.95×`** (`par_spark %[...]` SoA SIMD + FBIP) |
-| `ecs_tick_par` (500k × 8 ticks) | 8T | **2.21 ms** | 2.36 ms | 4.35 ms | 2.95 ms | **`1.97×`** / **`1.34×`** |
-| `thumbnail_par` (2048×2048 RGB8) | 1T | 7.33 ms | **5.28 ms** | 7.55 ms | 9.36 ms | **`1.43×`** / **`1.77×`** (64B `i8x16` + 3D `par_spark`) |
-| `thumbnail_par` (2048×2048 RGB8) | 8T | 1.77 ms | **1.75 ms** | 1.99 ms | 3.94 ms | **`1.14×`** / **`2.25×`** (both tiers beat Rust & C++20) |
-| `ripgrep_par` (33 MiB `&[U8]`) | 1T | **0.81 ms** | 0.93 ms | 14.70 ms | 21.25 ms | **`18.1×`** / **`26.2×`** (`40.7 GB/s`, 32B AVX2 skip) |
-| `ripgrep_par` (33 MiB `&[U8]`) | 8T | **0.19 ms** | 0.22 ms | 3.63 ms | 5.30 ms | **`19.0×`** / **`27.8×`** (32B AVX2 literal skip on `host_ro`) |
+[Raw results](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/results.json) · [December 8 comparison](https://github.com/mewhhaha/squid-lang/blob/v0.10.1/BENCHMARK.md#3-multi-core-par_spark--par_reduce-head-to-head-vs-native-rust--c20)
 
 #### Earlier Dec 2 checkpoint (`2e3eb47d`)
 
@@ -243,20 +277,36 @@ Updated with packed SoA `spark %[...]` / `par_spark %[...]` + 4-wide `f32x4` SoA
 
 ### 4. Idiomatic Wasm Suite (`std/iter`, `spark` SIMD & Compiler Optimizations vs Rust Wasm `-O3`)
 
-All 18 workloads in [benchmarks/idiomatic](benchmarks/idiomatic/README.md) run in Deno 2.9.7 / V8 (`3` rounds × `31` samples, `complete: true`, 18/18 × 7 witnesses; [latest JSON](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/results.json) · [prev lang JSON](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-idiomatic-lang/results.json) · [Batch A/B JSON](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-idiomatic-ab/results.json) · [baseline JSON](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-12-02-idiomatic/results.json)):
+#### Squid 0.11.1
 
-![Idiomatic Wasm Suite Overview](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/idiomatic_overview.svg)
+In Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **12/18 workloads**, with **0.69×** the runtime by geometric mean. All 126 outputs matched across seven seeds. Compiling to Wasm took 54.1 ms for Squid and 72.6 ms for Rust by geometric mean of three-build medians. Sizes include all sections emitted by each toolchain, without stripping.
 
-- **Overall (all 18 workloads):** **Squid sweeps all 18/18 workloads decisively against Rust Wasm `-O3` at `0.557×` geometric mean (`1.79×` faster overall, down from `0.684×` at `35aa4a1c`, `0.804×` post-A/B, and `1.213×` baseline — a `2.18×` total speedup)**, leading every workload by **`1.07×–5.89×`**, compiling **`1.87×` faster** (`29.4 ms` vs `55.1 ms` geomean), and emitting **`4.9–9.7 KiB`** Wasm vs **`1.48–1.50 MiB`**.
-- **Latest compiler & stdlib upgrades (median µs, Squid vs Rust Wasm `-O3`):**
-  - `prefix_scan`: `1.005× → 0.590×` (**`1.69×` faster**, `2.46 µs` vs `4.18 µs` — 16-wide 4× unrolled `i32x4` Hillis-Steele inclusive scan-reduce SIMD for `iter.from_array |> iter.scan_state (+|^) |> iter.sum / iter.fold / iter.fold_own` with descending `48/32/16/0` preload and single-cycle `vR` chunk carry)
-  - `dot_product`: `1.036× → 0.498×` (**`2.01×` faster**, `3.93 µs` vs `7.89 µs` — 16-wide dual-load `i32x4` SIMD for `iter.zip_arrays` / `iter.zip_views |> iter.map |> iter.sum`)
-  - `fibonacci`: `1.046× → 0.532×` (**`1.88×` faster**, `3.50 µs` vs `6.58 µs` — compile-time constant-prefix advance + zero-swap binary tail for 2-carry shift recurrences)
-  - `decimal_format`: `1.001× → 0.598×` (**`1.67×` faster**, `9.73 µs` vs `16.28 µs` — base-100 2-digit `text.append_u32` + `knownMutable` return propagation unlocking hoisted single-guard append loops; spillover `csv_numbers` **`0.478×` = `2.09×` faster**, `7.91 µs` vs `16.54 µs`)
-  - `gcd`: `0.993× → 0.719×` (**`1.39×` faster**, `105.92 µs` vs `147.25 µs` — algebraic strength reduction of Euclidean `U32` remainder loops to division-free branchless `i32.ctz` Stein's binary GCD)
-  - `option_pipeline`: `1.036× → 0.784×` (**`1.28×` faster**, `8.29 µs` vs `10.57 µs` — polymorphic `ObligationKind.dispatch` solving + evidence-aware `inlineSmall` + `associated` strength reduction + 16-wide branchless masked range `i32x4` SIMD)
-  - `run_length`: `1.072× → 0.922×` (**`1.08×` faster**, `12.35 µs` vs `13.40 µs` — 4-wide Granlund-Montgomery SIMD constant-divisor `U32` `div`/`rem` + 16-wide `array.generate` auto-vectorization)
-  - Full remaining leads: `integer_recurrence` (`0.170×`, `5.89×` faster), `matrix_multiply` (`0.294×`, `3.41×`), `expression_eval` (`0.328×`, `3.05×`), `tree_reduce` (`0.448×`, `2.23×`), `array_map_reduce` (`0.481×`, `2.08×`), `prime_sieve` (`0.643×`, `1.56×`), `list_pipeline` (`0.766×`, `1.31×`), `histogram` (`0.791×`, `1.26×`), `array_filter` (`0.904×`, `1.11×`), `binary_search` (`0.932×`, `1.07×`).
+![Idiomatic Wasm timings and sizes](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg)
+
+Median microseconds per call across 31 interleaved samples. A ratio below 1 means Squid took less time.
+
+| Workload | Squid | Rust | Squid / Rust |
+|---|---:|---:|---:|
+| `fibonacci` | 4.47 | 7.20 | 0.620× |
+| `gcd` | 110.46 | 154.83 | 0.713× |
+| `prime_sieve` | 13.20 | 19.42 | 0.680× |
+| `integer_recurrence` | 4.91 | 28.60 | 0.172× |
+| `array_map_reduce` | 6.70 | 5.21 | 1.286× |
+| `array_filter` | 8.37 | 7.73 | 1.083× |
+| `prefix_scan` | 6.42 | 4.75 | 1.351× |
+| `histogram` | 15.32 | 15.03 | 1.020× |
+| `dot_product` | 12.49 | 10.83 | 1.153× |
+| `matrix_multiply` | 1.84 | 5.11 | 0.360× |
+| `binary_search` | 41.51 | 43.62 | 0.952× |
+| `list_pipeline` | 3.34 | 3.11 | 1.074× |
+| `option_pipeline` | 10.34 | 13.77 | 0.751× |
+| `decimal_format` | 12.83 | 19.28 | 0.666× |
+| `csv_numbers` | 12.43 | 27.25 | 0.456× |
+| `tree_reduce` | 15.17 | 37.13 | 0.409× |
+| `expression_eval` | 5.89 | 18.53 | 0.318× |
+| `run_length` | 15.87 | 16.89 | 0.940× |
+
+[Workloads and method](benchmarks/idiomatic/README.md) · [Raw results](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/results.json) · [December 2 comparison](https://github.com/mewhhaha/squid-lang/blob/v0.10.1/BENCHMARK.md#4-idiomatic-wasm-suite-stditer-spark-simd--compiler-optimizations-vs-rust-wasm--o3)
 
 ---
 
@@ -324,6 +374,24 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 ---
 
 ## Suite 5: Compiler Cold Build, Incremental Edit & Scaling
+
+### Squid 0.11.1 and 0.10.1 on Gdev
+
+On a shared Ryzen 7 7800X3D, Squid 0.11.1 compiled all 340 Gdev modules to Wasm in **665 ms** from scratch, down from **873 ms** with 0.10.1. The median fell **23.8%** across 24 alternating pairs. Each cold build starts a new compiler with eight frontend workers and no artifact cache. The lighting edit and undo use that same process. All three include delivery of the Wasm bytes.
+
+![Gdev elapsed times](benchmarks/evidence/measurements/2026-12-12-squid-0.11/gdev.svg)
+
+| Elapsed ms | 0.10.1 median | 0.11.1 median | Median paired saving | 95% bootstrap interval | 0.11.1 faster |
+|---|---:|---:|---:|---:|---:|
+| Cold build | 872.6 | 664.8 | 193.4 | 184.0 to 207.6 | 24/24 |
+| First lighting edit | 345.2 | 286.2 | 54.9 | 47.9 to 63.2 | 24/24 |
+| Undo | 34.5 | 33.3 | 1.0 | -0.3 to 2.4 | 15/24 |
+
+Each saving subtracts the new time from the old within a pair, then takes the median. Positive values favor 0.11.1. [Samples](benchmarks/evidence/measurements/2026-12-12-squid-0.11/gdev.jsonl) · [Reproduction and checks](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)
+
+Building the 16 programs to native code took 52.9 ms of CPU time per program for Squid, 86.8 ms for Rust, 150.7 ms for Goose and 273.7 ms for C++ by geometric mean. [Native build chart](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/compile_and_size.svg)
+
+### Earlier measurements
 
 - **6-kernel benchmark app (`squid_kernels.sq`):** `18.2 ms` cold `squidc-goose` (+ `5.7 ms` `wtime-aot`, `20.9 KiB` `.wasm`) vs `95.5 ms` `rustc -O3 wasm32` (**`5.2×` faster**, **`70×` smaller** than `1,468 KiB` `.wasm`) and `86.5 ms` `rustc -O3` native rlib.
 - **16-benchmark Goose suite:** `31.1 ms` geomean cold build through native AOT with Squid 0.7.0, versus `70.4 ms` for `rustc -O`, `110.9 ms` for `goose + clang -O2`, and `205.7 ms` for `clang++ -O2`. [Release build samples](benchmarks/evidence/measurements/2026-11-30-squid-0.7/results.json).

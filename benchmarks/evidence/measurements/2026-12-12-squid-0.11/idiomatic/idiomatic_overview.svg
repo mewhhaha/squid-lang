@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-label="Squid 0.11.1 and Rust Wasm -O3 on 18 workloads">
+  <title>Squid 0.11.1 vs Rust on 18 Wasm workloads</title>
+  <rect x="0.5" y="0.5" width="959" height="559" rx="12" fill="#fafaf8" stroke="#e2e8f0"/>
+  <text x="28.0" y="36.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#0f172a" text-anchor="start">Idiomatic Wasm · Squid 0.11.1 vs Rust -O3</text>
+  <text x="28.0" y="56.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.4" font-weight="400" fill="#475569" text-anchor="start">Deno 2.9.7 / V8 · 3 fresh builds · 31 interleaved runtime samples · all 126 outputs matched</text>
+  <rect x="718.0" y="21.0" width="214.0" height="20.0" rx="10" fill="#dcfce7"/>
+  <text x="825.0" y="35.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.0" font-weight="600" fill="#166534" text-anchor="middle">Geometric mean 0.69× · 12/18 wins</text>
+  <rect x="28" y="74" width="624" height="452" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="42.0" y="96.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#0f172a" text-anchor="start">Runtime ratio vs Rust Wasm -O3 (1.00× = Rust Wasm -O3, lower is faster)</text>
+  <line x1="170.0" y1="106" x2="170.0" y2="498" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="170.0" y="513.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">0</text>
+  <line x1="242.7" y1="106" x2="242.7" y2="498" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="242.7" y="513.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">0.25×</text>
+  <line x1="315.4" y1="106" x2="315.4" y2="498" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="315.4" y="513.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">0.50×</text>
+  <line x1="388.1" y1="106" x2="388.1" y2="498" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="388.1" y="513.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">0.75×</text>
+  <line x1="460.8" y1="106" x2="460.8" y2="498" stroke="#475569" stroke-width="1.5"/>
+  <text x="460.8" y="513.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#64748b" text-anchor="middle">1.00× Rust</text>
+  <text x="42.0" y="121.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">integer_recurrence</text>
+  <rect x="170.0" y="111.5" width="49.9" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="225.9" y="121.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.17×</text>
+  <text x="42.0" y="142.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">expression_eval</text>
+  <rect x="170.0" y="132.9" width="92.5" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="268.5" y="142.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.32×</text>
+  <text x="42.0" y="164.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">matrix_multiply</text>
+  <rect x="170.0" y="154.3" width="104.8" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="280.8" y="164.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.36×</text>
+  <text x="42.0" y="185.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">tree_reduce</text>
+  <rect x="170.0" y="175.7" width="118.8" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="294.8" y="185.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.41×</text>
+  <text x="42.0" y="207.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">csv_numbers</text>
+  <rect x="170.0" y="197.1" width="132.7" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="308.7" y="207.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.46×</text>
+  <text x="42.0" y="228.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">fibonacci</text>
+  <rect x="170.0" y="218.5" width="180.3" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="356.3" y="228.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.62×</text>
+  <text x="42.0" y="249.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">decimal_format</text>
+  <rect x="170.0" y="239.9" width="193.6" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="369.6" y="249.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.67×</text>
+  <text x="42.0" y="271.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">prime_sieve</text>
+  <rect x="170.0" y="261.3" width="197.7" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="373.7" y="271.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.68×</text>
+  <text x="42.0" y="292.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">gcd</text>
+  <rect x="170.0" y="282.7" width="207.5" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="383.5" y="292.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.71×</text>
+  <text x="42.0" y="314.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">option_pipeline</text>
+  <rect x="170.0" y="304.1" width="218.5" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="394.5" y="314.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.75×</text>
+  <text x="42.0" y="335.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">run_length</text>
+  <rect x="170.0" y="325.5" width="273.3" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="449.3" y="335.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.94×</text>
+  <text x="42.0" y="356.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">binary_search</text>
+  <rect x="170.0" y="346.9" width="276.8" height="13.5" rx="3" fill="#0f766e"/>
+  <text x="452.8" y="356.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#0f766e" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">0.95×</text>
+  <text x="42.0" y="378.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">histogram</text>
+  <rect x="170.0" y="368.3" width="296.5" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="472.5" y="378.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.02×</text>
+  <text x="42.0" y="399.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">list_pipeline</text>
+  <rect x="170.0" y="389.7" width="312.4" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="488.4" y="399.7" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.07×</text>
+  <text x="42.0" y="421.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">array_filter</text>
+  <rect x="170.0" y="411.1" width="314.9" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="490.9" y="421.1" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.08×</text>
+  <text x="42.0" y="442.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">dot_product</text>
+  <rect x="170.0" y="432.5" width="335.4" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="511.4" y="442.5" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.15×</text>
+  <text x="42.0" y="463.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">array_map_reduce</text>
+  <rect x="170.0" y="453.9" width="374.0" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="550.0" y="463.9" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.29×</text>
+  <text x="42.0" y="485.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.3" font-weight="500" fill="#0f172a" text-anchor="start">prefix_scan</text>
+  <rect x="170.0" y="475.3" width="393.0" height="13.5" rx="3" fill="#c2592b"/>
+  <text x="569.0" y="485.3" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#c2592b" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">1.35×</text>
+  <rect x="668" y="74" width="264" height="218" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="682.0" y="98.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#0f172a" text-anchor="start">Cold compile time</text>
+  <text x="682.0" y="114.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#64748b" text-anchor="start">Geomean across 18 modules</text>
+  <rect x="844.0" y="83.0" width="76.0" height="20.0" rx="10" fill="#dcfce7"/>
+  <text x="882.0" y="97.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.0" font-weight="600" fill="#166534" text-anchor="middle">0.75× Rust</text>
+  <text x="682.0" y="164.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#0f766e" text-anchor="start">Squid</text>
+  <rect x="752.0" y="148.0" width="145.0" height="22" rx="4" fill="#f1f5f9"/>
+  <rect x="752.0" y="148.0" width="108.0" height="22" rx="4" fill="#0f766e"/>
+  <text x="752.0" y="185.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#0f766e" text-anchor="start">54.1 ms</text>
+  <text x="682.0" y="220.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#0f172a" text-anchor="start">Rust Wasm</text>
+  <rect x="752.0" y="204.0" width="145.0" height="22" rx="4" fill="#f1f5f9"/>
+  <rect x="752.0" y="204.0" width="145.0" height="22" rx="4" fill="#c2592b"/>
+  <text x="752.0" y="241.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="start">72.6 ms</text>
+  <rect x="668" y="308" width="264" height="218" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="682.0" y="332.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#0f172a" text-anchor="start">Wasm output size</text>
+  <text x="682.0" y="348.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#64748b" text-anchor="start">Uncompressed .wasm modules</text>
+  <rect x="826.0" y="317.0" width="94.0" height="20.0" rx="10" fill="#dcfce7"/>
+  <text x="873.0" y="331.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.0" font-weight="600" fill="#166534" text-anchor="middle">0.35% of Rust</text>
+  <text x="682.0" y="398.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#0f766e" text-anchor="start">Squid</text>
+  <rect x="752.0" y="382.0" width="145.0" height="22" rx="4" fill="#f1f5f9"/>
+  <rect x="752.0" y="382.0" width="0.5" height="22" rx="4" fill="#0f766e"/>
+  <text x="752.0" y="419.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="700" fill="#0f766e" text-anchor="start">4.8–7.3 KiB</text>
+  <text x="682.0" y="454.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#0f172a" text-anchor="start">Rust Wasm</text>
+  <rect x="752.0" y="438.0" width="145.0" height="22" rx="4" fill="#f1f5f9"/>
+  <rect x="752.0" y="438.0" width="145.0" height="22" rx="4" fill="#c2592b"/>
+  <text x="752.0" y="475.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="start">1.56–1.58 MiB</text>
+  <text x="28.0" y="548.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.0" font-weight="400" fill="#64748b" text-anchor="start">Teal marks a lower runtime than Rust, orange a higher one. Bars show median elapsed time per call relative to Rust.</text>
+</svg>

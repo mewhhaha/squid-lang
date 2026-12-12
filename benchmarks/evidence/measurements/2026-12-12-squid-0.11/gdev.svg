@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-labelledby="title desc">
+  <title id="title">Gdev compilation on two Squid releases</title>
+  <desc id="desc">Each dot is one elapsed time. The vertical strokes mark medians. Each panel starts at zero and has its own scale.</desc>
+  <rect x="0.5" y="0.5" width="959" height="329" rx="12" fill="#fafaf8" stroke="#e2e8f0"/>
+  <text x="24.0" y="35.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a" text-anchor="start">Gdev · 340 modules</text>
+  <text x="24.0" y="59.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="start">24 alternating pairs · eight workers · Ryzen 7 7800X3D · Linux x64</text>
+  <text x="936.0" y="35.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="end">Elapsed milliseconds</text>
+  <text x="936.0" y="57.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#475569" text-anchor="end">Lower is faster</text>
+  <rect x="24" y="80" width="296" height="204" rx="9" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="40.0" y="106.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Cold compile</text>
+  <text x="40.0" y="124.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.1" font-weight="400" fill="#475569" text-anchor="start">New process through complete Wasm</text>
+  <text x="40.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#334155" text-anchor="start">Squid 0.10.1</text>
+  <text x="304.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="end">872.6 ms</text>
+  <path d="M40 172h264" stroke="#e2e8f0"/>
+  <circle cx="278.83" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="270.32" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="259.99" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="253.01" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="252.67" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="255.50" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="260.62" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="271.93" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="265.42" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="259.20" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="275.24" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="272.88" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="275.02" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="284.48" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="287.66" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="274.43" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="276.97" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="280.85" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="282.06" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="264.22" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="266.76" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="267.67" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="270.41" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="261.56" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <path d="M270.36 164v16" stroke="#334155" stroke-width="2.5"/>
+  <text x="40.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#0f766e" text-anchor="start">Squid 0.11.1</text>
+  <text x="304.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="end">664.8 ms</text>
+  <path d="M40 229h264" stroke="#e2e8f0"/>
+  <circle cx="210.97" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="215.52" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="210.98" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="205.17" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="211.57" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="212.32" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="212.05" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="212.93" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="209.22" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="210.44" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="216.05" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="222.01" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="239.00" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="231.26" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="230.02" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="215.65" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="228.86" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="231.56" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="224.28" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="224.97" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="215.49" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="214.78" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="217.85" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="215.30" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <path d="M215.50 221v16" stroke="#0f766e" stroke-width="2.5"/>
+  <text x="40.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">0</text>
+  <text x="172.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="middle">500</text>
+  <text x="304.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="end">1,000</text>
+  <rect x="332" y="80" width="296" height="204" rx="9" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="348.0" y="106.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Lighting edit</text>
+  <text x="348.0" y="124.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.1" font-weight="400" fill="#475569" text-anchor="start">First change in the open project</text>
+  <text x="348.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#334155" text-anchor="start">Squid 0.10.1</text>
+  <text x="612.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="end">345.2 ms</text>
+  <path d="M348 172h264" stroke="#e2e8f0"/>
+  <circle cx="556.00" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="574.35" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="566.80" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="577.93" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="560.51" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="564.06" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="564.45" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="552.41" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="566.49" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="559.80" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="581.34" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="582.04" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="608.62" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="586.05" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="591.29" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="567.90" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="579.61" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="593.97" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="578.96" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="567.30" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="577.16" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="586.93" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="574.55" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="583.59" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <path d="M575.86 164v16" stroke="#334155" stroke-width="2.5"/>
+  <text x="348.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#0f766e" text-anchor="start">Squid 0.11.1</text>
+  <text x="612.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="end">286.2 ms</text>
+  <path d="M348 229h264" stroke="#e2e8f0"/>
+  <circle cx="525.29" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="521.63" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="526.90" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="526.17" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="528.11" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="530.76" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="522.71" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="527.48" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="532.86" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="524.98" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="543.68" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="535.43" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="563.54" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="554.47" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="550.96" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="547.16" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="566.53" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="551.87" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="547.93" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="541.11" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="538.31" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="539.29" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="542.96" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="525.15" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <path d="M536.87 221v16" stroke="#0f766e" stroke-width="2.5"/>
+  <text x="348.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">0</text>
+  <text x="480.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="middle">200</text>
+  <text x="612.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="end">400</text>
+  <rect x="640" y="80" width="296" height="204" rx="9" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="656.0" y="106.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">Undo edit</text>
+  <text x="656.0" y="124.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.1" font-weight="400" fill="#475569" text-anchor="start">Restore the original lighting preset</text>
+  <text x="656.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#334155" text-anchor="start">Squid 0.10.1</text>
+  <text x="920.0" y="156.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#334155" text-anchor="end">34.5 ms</text>
+  <path d="M656 172h264" stroke="#e2e8f0"/>
+  <circle cx="833.94" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="840.15" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="825.03" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="826.00" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="818.64" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="819.74" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="839.61" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="825.94" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="829.95" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="822.72" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="843.02" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="835.95" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="895.74" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="843.00" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="850.81" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="840.74" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="847.85" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="844.92" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="843.60" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="818.10" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="836.37" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="843.63" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="826.23" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <circle cx="855.98" cy="172" r="3.1" fill="#334155" opacity="0.52"/>
+  <path d="M837.99 164v16" stroke="#334155" stroke-width="2.5"/>
+  <text x="656.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#0f766e" text-anchor="start">Squid 0.11.1</text>
+  <text x="920.0" y="213.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f766e" text-anchor="end">33.3 ms</text>
+  <path d="M656 229h264" stroke="#e2e8f0"/>
+  <circle cx="835.50" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="831.25" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="815.80" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="833.56" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="829.44" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="822.22" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="826.35" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="813.67" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="824.53" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="823.50" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="827.29" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="832.97" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="863.70" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="837.78" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="831.25" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="838.05" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="877.93" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="832.49" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="824.28" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="841.92" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="844.61" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="822.72" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="832.47" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <circle cx="834.62" cy="229" r="3.1" fill="#0f766e" opacity="0.52"/>
+  <path d="M831.86 221v16" stroke="#0f766e" stroke-width="2.5"/>
+  <text x="656.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="start">0</text>
+  <text x="788.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="middle">25</text>
+  <text x="920.0" y="264.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569" text-anchor="end">50</text>
+  <text x="24.0" y="311.0" font-family="'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">Dots show individual builds. Lines mark medians. Each panel uses a separate scale. Cold compiles exclude compiler cache hits.</text>
+</svg>

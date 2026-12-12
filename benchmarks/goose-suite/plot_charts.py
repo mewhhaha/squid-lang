@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DIR = ROOT / "benchmarks/evidence/measurements/2026-11-29-goose-suite"
+DEFAULT_DIR = ROOT / "benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1"
 
 FONT = "'DejaVu Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 
@@ -55,29 +55,6 @@ BENCH_ORDER = [
 ]
 
 SHORT_LABELS = {
-    # Squid
-    "squid grow array": "Squid",
-    "squid flat chunks": "Squid",
-    "squid array+reserve, indices": "Squid",
-    "squid packed bytes + offsets": "Squid",
-    "squid packed records + text pool": "Squid",
-    "squid arena + indices": "Squid",
-    "squid arena + tag dispatch": "Squid",
-    "squid CSR two-pass": "Squid",
-    "squid CSR with bitset frontiers": "Squid",
-    "squid packed bytes + open addressing": "Squid",
-    "squid AoS, per component": "Squid",
-    "squid SoA, 4-wide SIMD": "Squid (SIMD)",
-    "squid 8B arena + packed text": "Squid",
-    "squid open addressing + arena": "Squid",
-    "squid arena + inline transforms": "Squid",
-    "squid arena + error codes": "Squid",
-    "squid arena per tree": "Squid",
-    "squid streaming": "Squid",
-    "squid sliding 3-col": "Squid",
-    "squid sliding 3-col, #[U8]": "Squid",
-    "squid 16-wide U8x16 SIMD": "Squid (SIMD)",
-    "squid tiled SIMD stencil": "Squid (SIMD)",
     # Goose
     "goose grow-only array": "Goose",
     "goose array, typed references": "Goose",
@@ -395,8 +372,8 @@ def build_summary_overview(data: dict, size: str) -> str:
     els.append(text(cx3 + 14, cy0 + 24, "Geomean cold compile", size=13.0, weight="700"))
     gc_squid = geomean(compile_ms["squid"])
     gc_cpp = geomean(compile_ms["cpp"])
-    els.append(pill(cx3 + card_w - 12, cy0 + 23, f"{gc_cpp / gc_squid:.1f}× vs C++", PILL_WIN_BG, PILL_WIN_FG, anchor="end"))
-    els.append(text(cx3 + 14, cy0 + 40, "Full build to executable / native .so", size=10.2, fill=TEXT_MUTED))
+    els.append(pill(cx3 + card_w - 12, cy0 + 23, f"{gc_squid / gc_cpp:.2f}× C++", PILL_WIN_BG, PILL_WIN_FG, anchor="end"))
+    els.append(text(cx3 + 14, cy0 + 40, "CPU time to executable / native .so", size=10.2, fill=TEXT_MUTED))
 
     cmp_bars = sorted(
         [
@@ -540,22 +517,21 @@ def build_grid_page(
             if not r.get("ok"):
                 continue
             entries.append((
-                SHORT_LABELS.get(lbl, lbl[:15]),
+                "Squid" if r["kind"] == "squid" else SHORT_LABELS.get(lbl, lbl[:15]),
                 r[metric],
                 row_color(lbl, r, rust_count),
                 r["kind"] == "squid",
             ))
         entries.sort(key=lambda e: e[1])
 
-        # Badge showing Squid rank or win vs idiomatic C++
+        # Use the same ratio direction for time and memory, including losses.
         picks = pick_tier_rows(rows_map)
         squid_v = picks["squid"][1][metric]
         cpp_id_v = picks["cpp_id"][1][metric]
+        badge = f"Squid {squid_v / cpp_id_v:.2f}× idiomatic C++"
         if squid_v <= cpp_id_v:
-            badge = f"Squid {cpp_id_v / squid_v:.2f}× vs idiomatic C++"
             pbg, pfg = PILL_WIN_BG, PILL_WIN_FG
         else:
-            badge = f"Squid {squid_v / cpp_id_v:.2f}× idiomatic C++"
             pbg, pfg = PILL_NEU_BG, PILL_NEU_FG
         els.append(pill(cx + card_w - 10, cy + 21, badge, pbg, pfg, anchor="end"))
         els.append(text(cx + 14, cy + 37, bdata["what"], size=9.8, fill=TEXT_MUTED))
@@ -614,7 +590,7 @@ def build_compile_and_size(data: dict, size: str) -> str:
         text(
             28,
             57,
-            "Full clean build from source to native binary / wtime-aot .so (ms, lower is better) · Squid .wasm size in KiB",
+            "Build CPU time from source to native binary / wtime-aot .so (ms, lower is better) · Squid .wasm size in KiB",
             size=11.8,
             fill=TEXT_SUB,
         )
@@ -637,7 +613,7 @@ def build_compile_and_size(data: dict, size: str) -> str:
     # Left card: 16 benchmarks grouped compile bars
     lx, ly, lw, lh = 28, 106, 636, 536
     els.append(f'  <rect x="{lx}" y="{ly}" width="{lw}" height="{lh}" rx="8" fill="{BG_CARD}" stroke="{BORDER}"/>')
-    els.append(text(lx + 14, ly + 22, "Cold compile time per benchmark (ms)", size=12.8, weight="700"))
+    els.append(text(lx + 14, ly + 22, "Cold compile CPU time per benchmark (ms)", size=12.8, weight="700"))
 
     rows_data = []
     max_cmp = 0.0
@@ -652,7 +628,7 @@ def build_compile_and_size(data: dict, size: str) -> str:
 
     geomean_squid = geomean([r[1] + r[2] for r in rows_data])
     geomean_cpp = geomean([r[5] for r in rows_data])
-    els.append(pill(lx + lw - 12, ly + 21, f"Squid geomean {geomean_squid:.0f} ms ({geomean_cpp / geomean_squid:.1f}× vs C++)", PILL_WIN_BG, PILL_WIN_FG, anchor="end"))
+    els.append(pill(lx + lw - 12, ly + 21, f"Squid geomean {geomean_squid:.0f} ms ({geomean_squid / geomean_cpp:.2f}× C++)", PILL_WIN_BG, PILL_WIN_FG, anchor="end"))
 
     bx = lx + 82
     bmax_w = 486.0
@@ -702,7 +678,7 @@ def build_compile_and_size(data: dict, size: str) -> str:
         text(
             28,
             h - 14,
-            f"Squid builds include full squidc-goose compilation + wtime-aot native x64 codegen. Every .wasm artifact is self-contained ({min_kib:.1f}–{max_kib:.1f} KiB).",
+            f"Squid builds include full squidc-goose compilation + wtime-aot native x64 codegen. Wasm module sizes ({min_kib:.1f}–{max_kib:.1f} KiB).",
             size=10.2,
             fill=TEXT_MUTED,
         )

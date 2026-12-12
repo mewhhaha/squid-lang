@@ -1,14 +1,8 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
-/**
- * Time from source to a native binary, in milliseconds: the geometric mean
- * across 16 benchmark programs. From BENCHMARK.md, suite 5.
- */
-const RUNNERS = [
-  { name: "Squid", ms: 31.1 },
-  { name: "Rust", ms: 70.4 },
-  { name: "C++", ms: 205.7 },
-];
+import measurements from "../measurements.json";
+
+const RUNNERS = Object.entries(measurements.buildCpuMs).map(([name, ms]) => ({ name, ms }));
 
 const SLOWEST = Math.max(...RUNNERS.map((runner) => runner.ms));
 
@@ -50,8 +44,8 @@ export function Race() {
         ))}
       </ol>
       <figcaption>
-        Sixteen benchmark programs, from source to a native binary. Shown 20 times slower than it
-        happens.
+        Build CPU time from source to native code, geometric mean across 16 programs. The animation
+        takes 20 ms per CPU millisecond.
       </figcaption>
     </figure>
   );

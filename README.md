@@ -18,11 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid 0.10.0 benchmark results. Same-session paired geometric means on AMD Ryzen 7 7800X3D: 0.76× Goose and 0.68× expert C++ on 16 Suite 1 workloads, 0.56× Rust Wasm -O3 across 18/18 idiomatic Wasm workloads, 0.28× native Rust -O3 and 0.24× C++20 -O3 across 12/12 multi-core par_spark cases, 0.68× expert C++ peak RSS, and 31 ms cold native build.](benchmarks/readme-overview.svg)
+![Squid 0.11.1 cold Gdev builds, runtime, memory and native compilation](benchmarks/readme-overview.svg)
 
-<sub>AMD Ryzen 7 7800X3D · <code>squidc-goose</code> → <code>wtime-aot</code> AOT-compiled Wasm &amp; Deno/V8 · 100% bit-exact output parity · <a href="BENCHMARK.md">Methodology →</a></sub>
-
-Squid compiled all 326 Gdev modules from scratch in a **607 ms** median (down from **901 ms** in 0.7.0) and reached **471 ms** with an opt-in Zen 4 profile-guided build on the Ryzen 7 7800X3D. [Gdev compile measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md)
+On a shared Ryzen 7 7800X3D, Squid 0.11.1 compiled all 340 Gdev modules to Wasm in **665 ms** from scratch, down from **873 ms** with 0.10.1. The median fell **23.8%** across 24 alternating pairs. [Measurements and methods](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -238,27 +236,33 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-### Multi-core `@par_spark` / `@par_reduce` (Squid 0.10.0)
+### Gdev compilation
 
-Across all four parallel macro-benchmarks (`mandelbrot_par`, `ecs_tick_par`, `thumbnail_par`, `ripgrep_par`) at 1, 4, and 8 threads, **Squid 0.10.0 sweeps 12/12 cases** against both native Rust (`rustc 1.99.0 -O3 -C target-cpu=native`) and C++20 (`clang++ 23.1.5 -O3 -march=native`) with 48/48 bit-exact U64 checksums: **0.28× native Rust runtime (3.57× faster)** and **0.24× native C++20 runtime (4.15× faster)** by geometric mean, while compiling all four kernels in **46 ms** (**31.8× faster than Rust**, **18.4× faster than C++20**). [Raw 0.10.0 measurements](benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/results.json) · [Breakdown](BENCHMARK.md#3-multi-core-par_spark--par_reduce-head-to-head-vs-native-rust--c20).
+The first lighting change in an open project took **286 ms** to rebuild. Undoing it took **33 ms**. Both timings include the complete Wasm output. [Paired results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
-<img src="benchmarks/evidence/measurements/2026-12-08-par-macro-0.10/par_macro_overview.svg" width="100%" alt="Squid 0.10.0 multi-core par_spark and par_reduce comparison across 1T and 8T against native Rust -O3 and C++20 -O3">
+![Gdev cold compilation, first edit and undo using the two Linux x64 releases](benchmarks/evidence/measurements/2026-12-12-squid-0.11/gdev.svg)
 
-### Idiomatic Wasm suite (`std/iter` & `@spark` vs Rust Wasm `-O3`)
+### Multi-core `@par_spark` and `@par_reduce`
 
-Across all 18 idiomatic Wasm workloads in Deno 2.9.7 / V8, **Squid sweeps 18/18 workloads** against Rust Wasm `-O3` at **0.56× geometric mean runtime (1.79× faster)**, compiles **1.87× faster** (`29.4 ms` vs `55.1 ms`), and emits **4.8–9.5 KiB** `.wasm` modules versus **1.41–1.44 MiB** (**225× smaller**). [Raw measurements](benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/results.json) · [Per-workload details](BENCHMARK.md#4-idiomatic-wasm-suite-stditer-spark-simd--compiler-optimizations-vs-rust-wasm--o3).
+Using the faster Squid tier for each workload and thread count, Squid beat both native references in **12/12 cases**. Its geometric mean runtime was **0.27× Rust** and **0.23× C++20**. With the default fast tier alone, the ratios were 0.28× and 0.23×. [All thread counts](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/results.json)
 
-<img src="benchmarks/evidence/measurements/2026-12-02-idiomatic-18of18/idiomatic_overview.svg" width="100%" alt="Idiomatic Wasm suite: Squid sweeps 18/18 workloads against Rust Wasm -O3 at 0.56x geomean runtime">
+![Four parallel workloads at one, four and eight threads](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg)
 
-### Suite 1 cross-language comparison (Squid vs Goose, Rust & C++)
+### Idiomatic Wasm
 
-In the 16-workload medium Suite 1 bundle comparison, Squid led 13 of 16 workloads and beat Goose on 15 of 16, using **0.76× Goose CPU time**, **0.68× expert C++ CPU time**, and **0.68× expert C++ peak RSS** by geometric mean while building to native code in **31 ms**. Subsequent `std/ring` & `--opt=peak` refactors moved Squid to **#1 on all 5 remaining head-to-head workloads** (`graph`, `lru`, `scene`, `calc`, `blur`). All 16 medium Suite 1 workloads remain 100% bit-exact in Squid 0.10.0. [Release benchmark data](BENCHMARK.md#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c) · [5/5 head-to-head refactors](BENCHMARK.md#1-suite-1-head-to-head-stdring-refactors--optfast-vs---optpeak-medium-size).
+In Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **12/18 workloads**, with **0.69×** the runtime by geometric mean. All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/results.json)
 
-<sub>AMD Ryzen 7 7800X3D (Linux <code>x86_64</code>) · bundled <code>wtime-aot</code> · median child CPU time across eight rotated rounds, exact peak RSS and bit-exact outputs.</sub>
+![Runtime, compilation and module size for 18 paired Wasm programs](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg)
 
-<img src="benchmarks/evidence/measurements/2026-11-30-squid-0.7/summary_overview.svg" width="100%" alt="Squid Suite 1 runtime, peak memory, and cold build comparison with Goose, Rust, and C++">
+### Suite 1 cross-language comparison
 
-In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` led every reference at all three sizes. With the bundled AOT, medium `blur` took 19.72 ms versus Goose's 18.61 ms. [Graph and blur paired measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-graph-blur/README.md).
+Squid had the lowest median CPU time on **15/16** medium workloads and beat Goose on 15/16. By geometric mean, Squid used **0.70× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory**. [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/results.json)
+
+![Suite 1 runtime, peak memory and native build CPU time](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/summary_overview.svg)
+
+### Earlier case studies
+
+The comparisons below use the versions recorded in [the benchmark archive](BENCHMARK.md).
 
 | Reference workload | Squid | Comparison | Result |
 |---|---:|---:|---|
@@ -272,14 +276,6 @@ In a separate paired sweep with development wtime `52f073e`, `graph` and `blur` 
 | `#[T]` / `%[T]` / `~[T]` | 241.2 µs sequence indexing · 1.03 ms packed field scan | Rust `Vec` 334.0 µs · Rust manual SoA 5.03 ms | Fastest collection on 12/12 workloads |
 
 In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus Go’s 19.01 ms and `nbody` in 122.95 ms versus C++’s 133.30 ms. The earlier full run and this follow-up together put Squid ahead of Go on 15/15 non-startup workloads. [PLB measurements](https://github.com/mewhhaha/squid-lang/blob/e38c1fa1dcfe460964d5bee0b08a1d41d0cb0337/benchmarks/evidence/measurements/2026-11-29-plb-v128-ntt/results.json).
-
-| Iteration speed | Time |
-|---|---:|
-| 16-suite cold build to native (geomean) | **31.1 ms** (6.6× faster than `clang++ -O2`) |
-| 69k-LOC 3D game, cold build (325 modules) | **~1.1–1.5 s** |
-| Single-file structural incremental edit | **32–53 ms** (10–16× faster than fresh) |
-| No-op / comment edit | **~21 ms** |
-| 1M-LOC synthetic scaling | **~0.50 s** (~2.0M LOC/s) |
 
 <details>
 <summary>November 28 PLB runtime chart (17/18 problems vs Go, Rust, C, C++ &amp; Node.js)</summary>
@@ -295,7 +291,7 @@ In the November 29 PLB comparison, Squid finished `edigits` in 17.04 ms versus G
 
 → **[BENCHMARK.md](BENCHMARK.md)** — full per-benchmark tables, collection families, Ink vs Bevy ECS, `bddicken/languages`, and raw JSON.
 
-An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The current build ran within **2.5% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
+An HTTP macrobenchmark replaced URL path handling in the Rust project Static Web Server with Squid. The measured build ran within **2.5% of upstream throughput** across small and mixed files. [HTTP server case study](benchmarks/http-server/README.md)
 
 A follow-up uses an immutable Squid byte trie and loads file bodies on first access. A dedicated Squid catalog build cut paired CPU by **0.5–5.0%** against the combined build. In the latest repeat, Squid led the measured stock servers on median CPU, throughput, and peak RSS and on paired p99 in all six comparisons. Squid led matched Rust on median p99 and throughput in three comparisons, and the lowest Squid peak RSS was **8–28 KiB** higher. [Immutable asset snapshot](https://github.com/mewhhaha/squid-lang/blob/1c93c4653744fdc881534beeef732dc2e4faeb8c/benchmarks/http-server/SNAPSHOT.md#yielding-once-before-file-region-writes)
 

@@ -1,0 +1,11 @@
+{
+  "modules": 340,
+  "coldMs": 665,
+  "editMs": 286,
+  "vsCpp": 0.6,
+  "buildCpuMs": {
+    "Squid": 52.9,
+    "Rust": 86.8,
+    "C++": 273.7
+  }
+}

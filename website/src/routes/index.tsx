@@ -8,6 +8,7 @@ import { Race } from "../components/Race";
 import { SquidStage } from "../components/SquidStage";
 import { install } from "../content/samples";
 import { jolt } from "../jolt";
+import measurements from "../measurements.json";
 import build from "../planets/build.json";
 import { VERSION, links } from "../site";
 
@@ -37,8 +38,8 @@ function Home() {
         <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A language that builds a 69,000-line game in 0.6 seconds. No garbage collector. No
-            lifetimes.
+            A language that builds a {measurements.modules}-module game in {measurements.coldMs} ms.
+            No garbage collector. No lifetimes.
           </p>
           <div className="actions">
             <Link to="/" hash="get" className="button">
@@ -50,7 +51,7 @@ function Home() {
           </div>
           <p className="hero-hint" aria-live="polite">
             {shaken
-              ? "That shake lasted 0.6 seconds. So does the build."
+              ? `That shake lasted ${measurements.coldMs} ms. So did the median build.`
               : "Drag the squid. Don’t poke it."}
           </p>
         </div>
@@ -62,16 +63,16 @@ function Home() {
           <div className="feature-text">
             <h2>Done before you look up.</h2>
             <p>
-              The compiler writes WebAssembly itself, with no LLVM in between. A whole 3D game, 326
-              modules of it, builds from scratch in 607 ms. Change one file and it is rebuilt in 32
-              to 53.
+              Squid compiles directly to WebAssembly. Building all {measurements.modules} modules of
+              Gdev from scratch took {measurements.coldMs} ms. Editing a lighting preset in the same
+              project took {measurements.editMs} ms to rebuild.
             </p>
             <p>
-              What comes out is quick too: across these 16 programs it used 0.68 times the CPU time
-              of expert C++.
+              Across 16 benchmark programs, Squid used {measurements.vsCpp} times as much CPU time
+              as expert C++ at runtime, measured by geometric mean.
             </p>
             <p className="small">
-              Measured on a Ryzen 7 7800X3D. <a href={links.benchmarks}>See how</a>.
+              Median game build times on a Ryzen 7 7800X3D. <a href={links.benchmarks}>See how</a>.
             </p>
           </div>
           <Race />
