@@ -1300,6 +1300,90 @@ io run (i: U32): U32 => first #[i] i
 }
 
 #[test]
+fn unused_generic_bounds_follow_only_the_required_parameter_path() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/generic_minimum.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    assert_eq!(word(&mut guest(&result), "run", 33), 42);
+
+    let read = source.replace(
+        "pair { values: #[n, 9] }",
+        "from_pool { pool: { values: #[n, 9] } }",
+    );
+    let result = strict_compile(&read, false);
+    assert_eq!(word(&mut guest(&result), "run", 33), 42);
+    reject_index_proof(&read.replace("#[n, 9]", "#[n]"), "array_bounds");
+    let write = source.replace(
+        "pair { values: #[n, 9] }",
+        "(install { pool: { values: #[] } } n).pool.values.length",
+    );
+    reject_index_proof(&write, "array_bounds");
+
+    for helper in [
+        "func get (xs: #[a]) => xs[0]",
+        "func get (xs: #[U32]) -> other => (xs[0], other)",
+        "func get (w: { pool: { state: #[U32] }, other: a }) => (w.pool.state[0], w.other)",
+        "func head s: U32 => s.state[0]\nfunc get (s: { state: #[U32] }) => head s",
+        "func get w -> (i: U32): U32 => w.state[i]",
+    ] {
+        reject_index_proof(
+            &format!("{helper}\nio run (n: U32): U32 => n\n"),
+            "index_proof_required",
+        );
+    }
+}
+
+#[test]
+fn a_new_caller_must_satisfy_an_unused_imported_helpers_bound() {
+    let project = TempProject::new().unwrap();
+    let lib = "pub func pair s: U32 => s.values[0] + s.values[1]\npub func forward access: U32 => pair access.pool\n";
+    let main = "import { pair, forward } from \"./lib\"\nio run (n: U32): U32 => pair { values: #[n, 9] }\n";
+    let path = project.write("lib.sq", lib).unwrap();
+    let entry = project.write("main.sq", main).unwrap();
+    let call = main.replace(
+        "pair { values: #[n, 9] }",
+        "forward { pool: { values: #[n, 9] } }",
+    );
+    for check_only in [true, false] {
+        let mut client = session(
+            &entry,
+            BuildOptions {
+                check_only,
+                ..Default::default()
+            },
+            30,
+        );
+        client.build().unwrap().assert_ok();
+        client.update(&entry, call.replace("#[n, 9]", "#[n]"));
+        let failed = client.build().unwrap();
+        failed.assert_fails_with_code("array_bounds");
+        let message = &failed.diagnostics[0].message;
+        assert!(
+            message.contains("pool.values") && message.contains("lib.sq"),
+            "{message}"
+        );
+        client.update(&entry, main);
+        client.build().unwrap().assert_ok();
+        client.update(
+            &path,
+            lib.replace("pair access.pool", "access.pool.values[2]"),
+        );
+        client.build().unwrap().assert_ok();
+        client.update(&entry, &call);
+        client
+            .build()
+            .unwrap()
+            .assert_fails_with_code("array_bounds");
+        client.update(&path, lib);
+        let result = client.build().unwrap();
+        result.assert_ok();
+        if !check_only {
+            assert_eq!(word(&mut guest(&result), "run", 33), 42);
+        }
+    }
+}
+
+#[test]
 fn loop_carried_records_use_the_replacement_fields_declared_bound() {
     let source =
         include_str!("../../../../compiler-goose/tests/fixtures/loop_record_replacement.sq");

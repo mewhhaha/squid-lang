@@ -5187,8 +5187,9 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
     }
 }
 
-// Minimums are local to one strict project check. Each round discharges
-// the previous round's requirements, or forwards them to caller parameters.
+// The strict part of a function signature is a list of parameter bounds.
+// Rebuild it on every changed project, including for reused Core bodies.
+// Each round checks the new requirements or forwards them to callers.
 struct Minimum {
     function: BindingRef,
     parameter: u32,
@@ -5546,6 +5547,27 @@ fn unproven(need: Minimum) -> Failure {
     return Failure {node: need.source, unit: need.source_unit, ..};
 }
 
+// A requirement can remain on a generic signature until instantiation.
+// Check the parameter of the current function, not the original access:
+// forwarding can specialize a generic record or wrap it in another record.
+// An unrelated type parameter (including the element type of #[a]) cannot
+// supply the missing length.
+fn generalizesMinimum(units: const Module[:], need: Minimum) -> bool {
+    let m .= units[need.function.unit - 1];
+    let body .= m.body(need.function.binding);
+    if !body || body.scheme.variables.len == 0 { return false; }
+    let variables = m.types.list(body.scheme.variables);
+    var ty = withoutUsage(m, m.bodyParameters(body)[need.parameter].ty);
+    for field in [need.field, need.nested] {
+        if findParamIndex(variables, ty) >= 0 { return true; }
+        if field.symbol == 0 { return false; }
+        let member = declaredMemberType(m, ty, fieldName(units, field));
+        if member == 0 { return false; }
+        ty = withoutUsage(m, member);
+    }
+    return findParamIndex(variables, ty) >= 0;
+}
+
 // Implicit dispatch and host entries have no explicit signature to
 // check at the use. They still require a local proof.
 fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pass: const ProofPass&) -> Failure {
@@ -5657,7 +5679,10 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
             }
         }
         for need in needs[pass.start..pass.end] {
-            if need.uses == 0 || need.seen != need.uses { return unproven(need), err::Error.none; }
+            // Even a generic requirement must be checked at every actual use.
+            if need.seen != need.uses || (need.uses == 0 && !generalizesMinimum(units, need)) {
+                return unproven(need), err::Error.none;
+            }
         }
         if pass.end == needs.len { return Failure {..}, err::Error.none; }
         pass.start = pass.end;

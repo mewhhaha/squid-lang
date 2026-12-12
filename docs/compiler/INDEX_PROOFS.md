@@ -160,13 +160,23 @@ literal can pass the requirement to the array stored in that field.
 An equal or stronger requirement already recorded on the same parameter
 and field path ends that propagation path. A recursive call with a different
 argument still needs a proof. The checker compares visited calls and
-function references with the inventory of uses. Missing uses and implicit
-dispatch prevent this inference. An explicit reference needs a guarantee
-from its instantiated signature. Host entries cannot assume a minimum
+function references with the inventory of uses. Any unvisited use or
+implicit dispatch prevents this inference. An explicit reference needs
+a guarantee from its instantiated signature. Host entries cannot assume a minimum
 from other Squid calls. Failed checks discard all conditional
 marks before emission. An edited strict project rechecks the requirements
 even for cached dependencies. An unchanged build can reuse a validated
 result. Runtime index mode skips the analysis.
+
+When the inventory is empty, the checker can keep a minimum on a
+generic function's signature. It follows the parameter type and the
+named fields of the required path, looking for a type variable quantified
+by the function. A forwarding step checks the new parameter and path
+against the forwarding function's own type scheme. This prevents a
+concrete wrapper from inheriting permission to defer a bound. Neither
+an unrelated generic field nor a generic array element type qualifies.
+These requirements live in the strict project's per-function `Minimum`
+records. The compiler rebuilds them from Core when the project changes.
 
 ### Measured coverage
 
@@ -573,9 +583,9 @@ so these measurements do not establish a speedup from this change.
 
 ### Which callers are present?
 
-Seven of the original 40 nested Gdev sites remain after both overlays.
-All seven trace to five functions with zero uses in the main build.
-The checker cannot infer a minimum from an empty set of callers.
+At `5936e904`, seven of the original 40 nested Gdev sites remained
+after both overlays. All seven traced to five functions with zero uses
+in the main build. The checker rejected any requirement with no uses.
 Running the diagnostic survey with both overlays and other entry points
 established each of these seven bounds in at least one build.
 
@@ -593,3 +603,72 @@ lacks a use of the other caller. The construction hand test includes
 both paths and proves the access. Proofs stay specific to each entry
 point. These results do not imply that any complete game or test
 module passes strict checking.
+
+### Keeping a requirement on an unused generic helper
+
+All five helpers above quantify the parameter that carries the missing
+bound. With both source overlays, the main entry now accounts for all
+40 original nested `state` accesses. It proves 33 and keeps the remaining
+seven as requirements on those helpers. Across all fields the same
+experiment accepted 29 more original sites, including 13 writes.
+
+On the unedited snapshots the diagnostic survey found the following
+changes relative to `5936e904`. Each new site had at least one path to
+an unused generic helper and no failing path. No previously accepted
+site failed. These counts overlap the overlay experiment.
+
+| Unedited source | Additional sites with deferred requirements | Writes among them |
+| --- | ---: | ---: |
+| Gdev | 31 | 11 |
+| Wchair | 0 | 0 |
+| Ink | 35 | 18 |
+
+The [recorded example](../../compiler-goose/tests/fixtures/generic_minimum.sq)
+forwards a two-element requirement through `Wrap a`. A session test
+introduces a caller in a different module, removes it, changes the
+unused helper to require three elements and restores the caller.
+Both checking and building reject the two-element argument after that
+edit. Restoring the original helper yields 42 in Wasm.
+
+In the reduced strict Gdev program, an unused generic wrapper around
+`append_brick` triggered `index_proof_required` at the previous
+checkpoint. Both the unused and called variants now run in Wasm,
+returning the expected counts for 0, 1, 2, 1,000 and 65,535 bricks.
+A call with an empty `salt.state` fails at the argument with `array_bounds`.
+
+With runtime checks, the three unedited snapshots emitted identical
+Wasm to the baseline with one worker. The live eight-worker Gdev builds
+also matched. The first hardware frame PNG and trace matched with and
+without the 29-line Gdev overlay. With both overlays, 48 guest checks
+passed across composition, hand salt, live transfers, construction hand
+and performance semantics in isolated copies.
+
+Ten alternating pairs of cold builds of the unedited Gdev snapshot
+used runtime checks, eight workers and 340 fresh modules. Median wall
+time was 597.5 ms at `5936e904` and 599 ms with this change. The ranges
+were 562–864 ms and 537–773 ms. Median CPU time was 3,066.5 ms and
+3,036.5 ms. Both compilers produced two Wasm sizes 48 bytes apart in
+these parallel builds. Runtime mode skips the strict pass and the
+timings show no clear change.
+
+### Three more singleton fields
+
+With the 29 Gdev lines and Ink's focus change, 311 original Gdev
+accesses still had an unsatisfied parameter requirement. Of these, 31
+indexed `elements`, `title_state` or `menu_state`. Their constructors
+already supply one element. Declaring the three fields with length one
+in `world_storage.sq` alone broke `decode_state`. Ink's
+`persist.restore_resource` returned a dynamic array, losing the
+length on the way back into the record.
+
+Inferring the owned parameter and result in `restore_resource`, as in
+the earlier resource experiment, restored the build. With these five
+additional lines changed, 280 of the 311 requirements still failed.
+The checker proved 11 more accesses to `elements`, ten to `title_state`
+and nine to `menu_state`. One more `elements` write in `debug/scenarios.sq`
+retained a generic requirement. No earlier successes regressed.
+
+This was a separate source experiment in copies of the sibling projects.
+With all 32 Gdev and three Ink lines changed, 76 guest checks passed in
+nine modules. The first hardware frame PNG and trace matched the live
+unedited build.

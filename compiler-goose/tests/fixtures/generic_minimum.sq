@@ -1,0 +1,7 @@
+type Wrap a = { pool: a }
+func pair s: U32 => s.values[0] + s.values[1]
+func from_pool (world: Wrap a): U32 => pair world.pool
+func install (own world) -> (n: U32) =>
+  world.pool.values[0] := n
+  return world
+io run (n: U32): U32 => pair { values: #[n, 9] }

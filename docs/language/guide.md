@@ -1026,8 +1026,25 @@ io demo (n: U32): U32 => read head { pool: { values: #[n] } }
 
 Changing the field type to `#[U32]` loses the guarantee even though
 `demo` passes a one-element literal. Each use of `head` must satisfy
-its requirement. For an unused helper or a host entry, specify a length
-in the parameter type or guard the access locally.
+its requirement.
+
+In strict mode you can also write a generic helper before you have
+a caller for it. Here `pair` needs two values. The unused `from_pool`
+passes that requirement on to whoever eventually calls it.
+
+```squid
+type Wrap a = { pool: a }
+func pair s: U32 => s.values[0] + s.values[1]
+func from_pool (world: Wrap a): U32 => pair world.pool
+io run (n: U32): U32 => pair { values: #[n, 9] }
+```
+
+Changing the body of `run` to `from_pool { pool: { values: #[n, 9] } }`
+works. Passing `#[n]` there fails at the call because `pool.values`
+needs two elements. Here the type of `pool` is generic. An unused
+helper taking `xs: #[a]` has only a generic element type, so it still
+needs a guard or a length in the array type. Host entries also need
+their own proof.
 
 You can also put the check in a validator. Here `require` traps when
 its argument is false. Once `exact` returns, the decoder knows that both

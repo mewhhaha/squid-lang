@@ -468,7 +468,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   The checker verifies every direct call, including recursive calls, and
   every explicit reference to the function. A callback's instantiated
   parameter type must guarantee the required length for every invocation.
-  A missing use, an unproved argument or an unresolved callback prevents
+  An unused helper can retain a minimum as a requirement on its generic
+  signature if the parameter or a type reached along the required field
+  path is a type variable quantified by that function. A generic element
+  type in `#[a]` alone does not qualify. The same rule applies to a
+  forwarding function's own parameter and path. In all cases, an
+  unchecked use, an unproved argument or an unresolved callback prevents
   this inference. Host inputs and implicit dispatch require an independent
   proof inside the function. Runtime index mode retains its usual checks.
 - **Successful validation** can establish a strict bounds proof for later
