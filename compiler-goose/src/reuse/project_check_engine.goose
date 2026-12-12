@@ -58,9 +58,9 @@ fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
  if retained && unit!=0 && unit<=retained.modules.len && retained.modules[unit-1].present {return retained.modules[unit-1].value;}
  return null;
 }
-fn catalogModule(self_:const Engine&,unit:u32)->opt::Option<CatalogModule> {
+fn catalogModule(self_:const Engine&,unit:u32,binding:u32=0)->opt::Option<CatalogModule> {
  if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true, ..});}
- let producer .= self_.persistentProducer(unit);
+ let producer .= self_.persistentProducer(unit,binding);
  if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries, ..});}
  if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return opt::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}
  else {let module .= self_.checkedModule(unit);if module {return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}

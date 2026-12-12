@@ -234,6 +234,66 @@ func unwrap value => return value.number
 }
 
 #[test]
+fn declaration_batches_preserve_late_errors_and_executed_code() {
+    let project = TempProject::new().unwrap();
+    let mut prefix = "func early x => return x\n".to_owned();
+    for index in 0..700 {
+        writeln!(
+            prefix,
+            "func f{index} (x: U32): U32 => return @u32.add x {index}"
+        )
+        .unwrap();
+    }
+    let source = |tail: &str| format!("{prefix}func late (x: U32): U32 => return {tail}\n");
+    let mut main = String::new();
+    for index in 0..15 {
+        let name = if index == 1 { "late" } else { "early" };
+        writeln!(main, "import {{ v{index} }} from \"./side{index}\"").unwrap();
+        project
+            .write(
+                format!("side{index}.sq"),
+                format!("import {{ {name} }} from \"./producer\"\nfunc v{index} (x: U32): U32 => return {name} x\n"),
+            )
+            .unwrap();
+    }
+    main.push_str("io answer (arg: U32): U32 => return v0 (v1 arg)\n");
+    project.write("main.sq", main).unwrap();
+    for tail in ["@u32.add x 2", "true"] {
+        project.write("producer.sq", source(tail)).unwrap();
+        let outcomes = [1, 4].map(|workers| {
+            let mut client = project
+                .open(
+                    "main.sq",
+                    BuildOptions {
+                        frontend_workers: Some(workers),
+                        profile_backend: true,
+                        ..no_prelude()
+                    },
+                )
+                .unwrap();
+            let first = client.build().unwrap();
+            if tail == "true" {
+                assert!(!first.ok && first.wasm.is_none());
+            } else {
+                first.assert_ok();
+                if cfg!(target_os = "linux") && workers > 1 {
+                    assert_eq!(checking_stat(&first, "parallel_declaration_batches"), 1);
+                    assert_eq!(checking_stat(&first, "parallel_retries"), 0);
+                }
+                assert_eq!(call(&mut guest(&first), "answer", U32(40)), U32(42));
+            }
+            let edited = overlay(&mut client, &[("producer.sq", &source("@u32.add x 3"))]);
+            edited.assert_ok();
+            assert_eq!(call(&mut guest(&edited), "answer", U32(40)), U32(43));
+            [first, edited]
+        });
+        for (one, many) in outcomes[0].iter().zip(&outcomes[1]) {
+            assert_same_build(one, many);
+        }
+    }
+}
+
+#[test]
 fn staged_imports_use_parallel_workers_and_current_core_after_edits() {
     let project = TempProject::new().unwrap();
     let mut imports = "import { plus, base, spin } from \"./math\"\n".to_owned();

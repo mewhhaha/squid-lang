@@ -158,6 +158,11 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if size<squid_project_packet::execution_core_header_bytes || unit==0 || (unit as i64)>unit_count || unit_seen[unit-1]!=0 {return Error.invalid_artifact;}
   unit_seen[unit-1]=1;
   counts.parallel_worker_reply_bytes+=size as u64;
+  let batch_size=squid_native::persist_size(handle,unit,3);
+  if batch_size>0 {
+   counts.parallel_declaration_batches++;
+   counts.parallel_worker_reply_bytes+=batch_size as u64;
+  }
   let interface_size=squid_native::persist_size(handle,unit,1);
   if interface_size>0 {counts.parallel_worker_reply_bytes+=interface_size as u64;}
   var debit:i64=0;

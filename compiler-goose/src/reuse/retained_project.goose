@@ -887,7 +887,7 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   let module:const project_check::Module& =slots[index].value;
   var packet:u8[>..<]=[];
   let freeze=squid_phase_profile::enter(squid_phase_profile::Phase.freeze);
-  let encoded=project_check::encodePersistentInterface(engine.source.prelude_unit,engine.source.unit(unit).tree,module,unit,packet);
+  let encoded=project_check::encodePersistentInterface(engine.source.unit(unit).tree,module.checked,module.exports,packet);
   freeze.exit();
   if encoded!=Error.none {return encoded;}
   propagated[index]=inherited || symbol_shifted[index] || packet[..]!=previous.packets[index];

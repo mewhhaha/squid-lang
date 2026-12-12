@@ -79,5 +79,14 @@ fn checkedInterface(producer:const Checked&,target:ExternalTarget)->check::Schem
            let __field_order_523_producer_binding: check::BindingId = target.binding; let __field_order_525_types: squid_check_frozen_types::Source = squid_check_frozen_types::fromStore(producer.types); let __field_order_526_scheme: squid_check_types::Scheme = binding.scheme; let __field_order_527_summary: opt::Option<check::SchemeSummary> = summary; let __field_order_529_capability_parameters: squid_check_capability_flow::Parameters = binding.capability_parameters; let __field_order_530_named_function: bool = binding.named_function; let __field_order_531_obligations: const squid_check_types::Obligation[:] = producer.obligations; let __field_order_532_callees: check::Callees = check::Callees.live{check::liveCallees(producer),..}; return check::SchemeInterface{ summary: __field_order_527_summary, producer_binding: __field_order_523_producer_binding, capability_parameters: __field_order_529_capability_parameters, named_function: __field_order_530_named_function, types: __field_order_525_types, scheme: __field_order_526_scheme, obligations: __field_order_531_obligations, callees: __field_order_532_callees, .. };
 }
 // These callbacks borrow the invocation-local checker only during synchronous checking/capture.
-struct BodyNameContext {engine:const Engine?=null}
+struct DeclarationBatch {
+ shared:u64,
+ after:u32,
+ forwarded:const Export[:],
+ ready:u8[>..]&,
+ sent:bool=false,
+ nominals:i64=0,
+ constructors:i64=0,
+}
+struct BodyNameContext {engine:const Engine?=null,batch:DeclarationBatch?=null}
 fn borrow(self_:BodyNameContext)->const Engine? {return self_.engine;}

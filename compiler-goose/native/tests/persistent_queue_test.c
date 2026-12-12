@@ -19,6 +19,7 @@ int64_t squid_persist_claim(uint64_t h);
 bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
                           const uint8_t *bytes, uint64_t len);
 int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind);
+int64_t squid_persist_wait_interface(uint64_t h, uint32_t id);
 int64_t squid_persist_wait_any_core(uint64_t h, uint32_t *out_id);
 bool squid_persist_read(uint64_t h, uint32_t id, uint32_t kind, uint8_t *bytes, uint64_t len);
 void squid_persist_fail(uint64_t h);
@@ -90,6 +91,47 @@ static void priorities_and_early_release(void) {
     assert(memcmp(out, b, sizeof b) == 0);
     assert(!squid_persist_read(h, 3, 2, out, sizeof out - 1));
     wait_exit(child, 0);
+    squid_persist_close(h);
+}
+
+static void declaration_publication(void) {
+    const uint8_t early = 3, final = 1, core = 2;
+    uint64_t h = squid_persist_open(3);
+    assert(h && squid_persist_node(h, 1, 3) && squid_persist_node(h, 2, 2));
+    assert(squid_persist_node(h, 3, 1));
+    assert(squid_persist_edge(h, 2, 1) && squid_persist_edge(h, 3, 1));
+    assert(squid_persist_edge(h, 3, 2));
+    assert(squid_persist_claim(h) == 1);
+    assert(squid_persist_publish(h, 1, 3, &early, 1));
+    assert(!squid_persist_publish(h, 1, 2, &core, 1));
+    int ack[2];
+    assert(pipe(ack) == 0);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        close(ack[0]);
+        assert(squid_persist_claim(h) == 2);
+        uint8_t value;
+        assert(squid_persist_read(h, 1, 3, &value, 1) && value == early);
+        assert(squid_persist_size(h, 1, 1) == 0);
+        assert(write(ack[1], &value, 1) == 1);
+        assert(squid_persist_wait_interface(h, 1) == 1);
+        assert(squid_persist_read(h, 1, 1, &value, 1) && value == final);
+        assert(squid_persist_read(h, 1, 3, &value, 1) && value == early);
+        assert(squid_persist_publish(h, 2, 1, &final, 1));
+        assert(squid_persist_publish(h, 2, 2, &core, 1));
+        _exit(0);
+    }
+    close(ack[1]);
+    uint8_t value;
+    assert(read(ack[0], &value, 1) == 1);
+    close(ack[0]);
+    assert(squid_persist_publish(h, 1, 1, &final, 1));
+    assert(squid_persist_publish(h, 1, 2, &core, 1));
+    wait_exit(child, 0);
+    assert(squid_persist_claim(h) == 3);
+    assert(squid_persist_publish(h, 3, 2, &core, 1));
+    assert(squid_persist_claim(h) == 0);
     squid_persist_close(h);
 }
 
@@ -299,6 +341,7 @@ int main(int argc, char **argv) {
     alarm(8);
     for (unsigned attempt = 0; attempt < 4; ++attempt) {
         priorities_and_early_release();
+        declaration_publication();
         invalid_graphs();
         worker_dies();
 #ifdef PERSIST_WHITEBOX

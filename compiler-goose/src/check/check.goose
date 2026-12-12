@@ -1057,11 +1057,92 @@ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool
     if tree.diagnostics.len==0 {let issue,present,err=squid_parse_source_operators::validate(tree,pool,self_,skip_root);if err!=Error.none {return err;}source_issue=issue;has_issue=present;}
     if has_issue {deinitDiagnosticPayloads(self_.diagnostics);self_.diagnostics.clear();var numeric=opt::none<ast::NumericFault>();       if source_issue.has_numeric_literal {numeric=opt::some(source_issue.numeric_literal);}              let __field_order_37_code: check::Code = sourceIssueCode(source_issue.code); let __field_order_38_node: u32 = source_issue.node; let __field_order_39_span: ast::Span = ast::Span{source_issue.point,source_issue.point, ..}; let __field_order_40_symbol: u32 = source_issue.symbol; let __field_order_41_implicit_type_witness: bool = source_issue.implicit_type_witness; let __field_order_42_source_terminator: squid_parse_source_operators::Terminator = source_issue.terminator; let __field_order_43_numeric_literal: opt::Option<ast::NumericFault> = numeric; var detail=opt::none<const u8[:]>(); if __field_order_37_code==Code.unknown_value && !__field_order_41_implicit_type_witness && __field_order_40_symbol!=0 {detail=self_.unknownSymbolDetail(__field_order_40_symbol);} self_.diagnostics.push(Diagnostic{ code: __field_order_37_code, span: __field_order_39_span, node: __field_order_38_node, symbol: __field_order_40_symbol, implicit_type_witness: __field_order_41_implicit_type_witness, source_terminator: __field_order_42_source_terminator, numeric_literal: __field_order_43_numeric_literal, detail: detail, .. });}
     if !self_.source_validation && tree.diagnostics.len==0 && !has_issue {
-        let ast_walk_8_count=tree.roots.items.len;for ast_walk_8_index in 0..ast_walk_8_count {if skip_root.len!=0 && skip_root[ast_walk_8_index] {continue;}let id=tree.roots.items[ast_walk_8_index];let rtag=tree.node(id).tag;if (rtag==ast::tag_value_decl || rtag==ast::tag_entry_kernel_decl || rtag==ast::tag_entry_process_decl) && self_.resolved[id]!=0 {self_.root_global=self_.resolved[id];let err=self_.inferGlobal(self_.resolved[id]);if err!=Error.none {return err;}}}
+        var batch:squid_reuse_project_check::DeclarationBatch?=null;
+        if self_.producer_storage.present {batch .= self_.producer_storage.value.context.batch;}
+        let count=tree.roots.items.len;
+        for index in 0..count {
+            let id=tree.roots.items[index];
+            if skip_root.len!=0 && skip_root[index] {continue;}
+            let tag=tree.node(id).tag;
+            if tag!=ast::tag_value_decl && tag!=ast::tag_entry_kernel_decl && tag!=ast::tag_entry_process_decl {continue;}
+            if self_.resolved[id]==0 {continue;}
+            self_.root_global=self_.resolved[id];
+            let err=self_.inferGlobal(self_.root_global);
+            if err!=Error.none {return err;}
+            if batch && tree.span(id).end>=batch.after && self_.active.len==0 {
+                let err=self_.publishGroup(batch);
+                if err!=Error.none {return err;}
+                batch .= null;
+            }
+        }
         if skip_root.len==0 {for declaration in self_.implementations {if declaration.identity.unit!=unit {continue;}for member in self_.implementation_members[declaration.members.start..declaration.members.start+declaration.members.len] {if member.kind!=iface::ImplementationMemberKind.value {continue;}self_.root_global=member.target.binding;let err=self_.inferGlobal(member.target.binding);if err!=Error.none {return err;}}}}self_.root_global=0;
         let err=self_.finish();if err!=Error.none {return err;}let err=self_.finishReflection();if err!=Error.none {return err;}let err=self_.finishHoles();if err!=Error.none {return err;}
         if self_.diagnostics.len==0 {let err=self_.validateVisibility();if err!=Error.none {return err;}}
     }return Error.none;
+}
+// Only offer settled global groups between root checks. The snapshot borrows
+// the inference store synchronously and never transfers ownership of it.
+fn publishGroup(self_:Engine&,batch:squid_reuse_project_check::DeclarationBatch&)->Error {
+    if !batch.blocking(self_.unit) {return Error.none;}
+    if self_.diagnostics.len!=0 || self_.mark_depth!=0 || self_.selected_globals.len!=0 {return Error.none;}
+    var associated:Associated[>..]=[];
+    for item in self_.associated {
+        var method=item;
+        if (method.binding&pending_associated)!=0 {
+            method.target=self_.associated_pending[method.binding&~pending_associated];
+            method.binding=0;
+        }
+        associated.push(method);
+    }
+    for _ in self_.bindings.len {batch.ready.push(0);}
+    for binding,index in self_.bindings {
+        if binding.kind!=iface::Kind.global || binding.private || binding.scheme.root==0 {continue;}
+        let state .= self_.global_states.get(index as u32);
+        if !state || state.state!=State.complete || state.on_stack {continue;}
+        // Unquantified variables can still be fixed by later literals or callers.
+        if self_.types.generalized(binding.scheme) {batch.ready[index]=1;}
+    }
+    for lit in self_.pending_literals {
+        if !lit.validated && lit.owner<batch.ready.len {batch.ready[lit.owner]=0;}
+    }
+    var changed=true;
+    while changed {
+        changed=false;
+        for binding,index in self_.bindings {
+            if batch.ready[index]==0 {continue;}
+            let span=binding.scheme.obligations;
+            for goal in self_.obligations[span.start..span.start+span.len] {
+                if goal.kind!=types::ObligationKind.callee_use {continue;}
+                let target=goal.identity.decl;
+                // Imported callees live in a compacted tail whose indices
+                // depend on every later import. Keep them in the final packet.
+                if target>=batch.ready.len || batch.ready[target]==0 {
+                    batch.ready[index]=0;
+                    changed=true;
+                    break;
+                }
+            }
+        }
+    }
+    var any_ready=false;
+    for offered in batch.ready {if offered!=0 {any_ready=true;break;}}
+    if !any_ready {return Error.none;}
+    var obligations:types::Obligation[>..]=[];
+    obligations.append(self_.obligations[..]);
+    var templates:iface::MemberTemplate[>..]=[];
+    templates.append(self_.member_templates[..]);
+    let view=Checked{
+        effect_families:self_.effect_families[..],effect_templates:self_.effect_templates[..],
+        types:types::checkedView(self_.types),
+        parameter_patterns:squid_check_parameter_patterns::checkedView(self_.parameter_patterns),
+        bindings:self_.bindings[..],obligations:obligations[..],unit:self_.unit,
+        associated:associated[..],nominals:self_.nominals[..],contracts:self_.contracts[..],
+        contract_predicates:self_.contract_predicates[..],contract_members:self_.contract_members[..],
+        implementations:self_.implementations[..],implementation_predicates:self_.implementation_predicates[..],
+        implementation_members:self_.implementation_members[..],member_templates:templates[..],
+        constructors:self_.constructors[..],..
+    };
+    return batch.publish(self_.tree,view);
 }
 fn firstDot(text:const u8[:])->opt::Option<i64> {for value,index in text {if value=='.' as u8 {return opt::some(index);}}return opt::none<i64>();}
 fn lastDot(text:const u8[:])->opt::Option<i64> {var index=text.len;while index!=0 {index-=1;if text[index]=='.' as u8 {return opt::some(index);}}return opt::none<i64>();}

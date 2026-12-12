@@ -2164,6 +2164,37 @@ fn appendChildren(self_: const Store&, pending: Id[>..<]&, id: Id, scoped_identi
         nominal, projection, instance_selection => { pending.append(nominalArguments(self_, value)); }, _ => {},
     }
 }
+// A worker may inspect a scheme between inference groups. Resolving it
+// here would allocate nodes and charge the public inference budget.
+fn generalized(self_:const Store&,scheme:Scheme)->bool {
+    var pending:Id[>..<]=[];
+    pending.push(scheme.root);
+    let quantified=list(self_,scheme.variables);
+    var seen=dictionary<Id,bool>{};
+    while pending.len!=0 {
+        let id=head(self_,pending.pop(),0);
+        if id<=never || closedHeight(self_,id)!=0 {continue;}
+        let value=node(self_,id);
+        if value.tag==Tag.variable {
+            if !has(quantified,id) {return false;}
+            continue;
+        }
+        if ::contains(seen,id) {continue;}
+        ::insert(seen,id,true);
+        appendFreeChildren(self_,pending,id,value);
+    }
+    return true;
+}
+fn appendFreeChildren(self_:const Store&,pending:Id[>..<]&,id:Id,value:Node) {
+    if value.tag==Tag.function || value.tag==Tag.provider {
+        for label in rowLabels(self_,value.c) {
+            pending.append(operationArguments(self_,label));
+            let instance=operation(self_,label).instance;
+            if instance.unit==0 && instance.decl!=0 {pending.push(instance.decl);}
+        }
+    }
+    appendChildren(self_,pending,id,true);
+}
 fn freeVariables(self_: Store&, root: Id) -> Id[>..], Error { return freeVariablesMode(self_, root, true); }
 fn freeVariablesMode(self_: Store&, root: Id, bounded: bool) -> Id[>..], Error {
     var values: Id[>..] = [];
@@ -2185,8 +2216,7 @@ fn freeVariablesMode(self_: Store&, root: Id, bounded: bool) -> Id[>..], Error {
             if ::contains(seen,id) { continue; } ::insert(seen,id, true);
         }
         let value = node(self_, id);
-        if value.tag == Tag.function || value.tag == Tag.provider { for label in rowLabels(self_, value.c) { pending.append(operationArguments(self_, label)); let instance = operation(self_, label).instance; if instance.unit == 0 && instance.decl != 0 { pending.push(instance.decl); } } }
-        if value.tag == Tag.variable { values.push(id); } else { appendChildren(self_, pending, id, true); }
+        if value.tag == Tag.variable { values.push(id); } else { appendFreeChildren(self_, pending, id, value); }
     }
     return values, Error.none;
 }

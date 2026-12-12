@@ -153,8 +153,8 @@ fn freezePrincipal(tree: const Tree&,checked: const Checked&) -> OwnedInterface,
  var summaries:ProjectedSchemeSummary[>..]=[];
  return freezeMode(tree,checked,true,false,summaries);
 }
-fn freezePersistent(tree:const Tree&,checked:const Checked&,summaries:ProjectedSchemeSummary[>..]&) -> OwnedInterface,Error {
- return freezeMode(tree,checked,true,true,summaries);
+fn freezePersistent(tree:const Tree&,checked:const Checked&,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>()) -> OwnedInterface,Error {
+ return freezeMode(tree,checked,true,true,summaries,ready);
 }
 fn projectSchemeSummary<C>(projector:Projector<C>&,source:SchemeSummary)->SchemeSummary,Error {
  var value=source;
@@ -187,20 +187,26 @@ fn projectSchemeSummary<C>(projector:Projector<C>&,source:SchemeSummary)->Scheme
 }
 reusable[] var private_flags: bool[>..]=[];
 fn projectPredicate<C>(projector: Projector<C>&,source: types::Obligation) -> types::Obligation,Error { var value=source; let ty,error=projector.projectType(source.ty,0); if error!=Error.none { return default<types::Obligation>(),error; } value.ty=ty; let other,e=projector.projectType(source.other,0); if e!=Error.none { return default<types::Obligation>(),e; } value.other=other; let result,e2=projector.projectType(source.result,0); if e2!=Error.none { return default<types::Obligation>(),e2; } value.result=result; let signature,e3=projector.projectType(source.signature,0); if e3!=Error.none { return default<types::Obligation>(),e3; } value.signature=signature; value.source=0; return value,Error.none; }
-fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,publish_summaries:bool,summaries:ProjectedSchemeSummary[>..]&) -> OwnedInterface,Error {
+fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,publish_summaries:bool,summaries:ProjectedSchemeSummary[>..]&,ready:const u8[:]=default<const u8[:]>()) -> OwnedInterface,Error {
  var projector=Projector<NoPrivate> {private_ctx:NoPrivate {},allow_rank:principal_only,checked:checked,tree:tree};  let initialized=projector.initialize(); if initialized!=Error.none { let __cleanup_result_81_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_81_1: Error = initialized; { projector.deinit(); } return __cleanup_result_81_0, __cleanup_result_81_1; } var owner,error=payload::init(); if error!=Error.none { let __cleanup_result_82_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_82_1: Error = error; { projector.deinit(); } return __cleanup_result_82_0, __cleanup_result_82_1; } var alive=true;  var result=default<Interface>(); result.unit=checked.unit;
  var retained: bool[:]=default<bool[:]>(); var binding_count=checked.bindings.len;
  var compact_src: u32[>..]=[];
  if principal_only {
   retained=private_flags.alloc_slice(checked.bindings.len);
-  for old,index in checked.bindings { retained[index]=(old.kind==iface::Kind.global&&!old.private)||(!publish_summaries&&old.kind==iface::Kind.external); }
+  // An early packet preserves the complete namespace and stable binding
+  // slots. A zero scheme root means the consumer must request the final view.
+  for old,index in checked.bindings {
+   let offered=ready.len==0 || (index<ready.len && ready[index]!=0);
+   retained[index]=(old.kind==iface::Kind.global && !old.private && offered) ||
+                   (!publish_summaries && old.kind==iface::Kind.external);
+  }
   for method in checked.associated {
    if method.binding==0 { continue; }
    let old=checked.bindings[method.binding];
-   if !old.private && (!publish_summaries || !old.external.present) { retained[method.binding]=true; }
+   if ready.len==0 && !old.private && (!publish_summaries || !old.external.present) { retained[method.binding]=true; }
   }
   if publish_summaries {
-   for old in checked.member_templates { if !checked.bindings[old.binding].private { retained[old.binding]=true; } }
+   for old in checked.member_templates { if ready.len==0 && !checked.bindings[old.binding].private { retained[old.binding]=true; } }
    var changed=true;
    while changed {
     changed=false;
@@ -272,7 +278,13 @@ fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,pub
   var index=out_index;
   if compact_src.len!=0 { index=compact_src[out_index] as i64; }
   let old=checked.bindings[index];
-  if !principal_only||retained[index] { var parameters=old.capability_parameters; if old.external.present { parameters=squid_check_capability_flow::Parameters {}; } let ty,error=projector.projectType(old.ty,0); if error!=Error.none { let __cleanup_result_86_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_86_1: Error = error; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_86_0, __cleanup_result_86_1; } let scheme,e=projector.projectScheme(old.scheme); if e!=Error.none { let __cleanup_result_87_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_87_1: Error = e; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_87_0, __cleanup_result_87_1; } bindings[out_index]=iface::Binding {capability_parameters:parameters,private:old.private,name:old.name,kind:old.kind,named_function:old.named_function,ty:ty,scheme:scheme,external:old.external};
+  if !principal_only||retained[index] {
+   var parameters=old.capability_parameters;
+   if old.external.present { parameters=squid_check_capability_flow::Parameters {}; }
+   // The inference type may still contain unfinished rows. Early readers
+   // use the generalized scheme and never the producer's inference type.
+   let root=if ready.len!=0 {old.scheme.root} else {old.ty};
+   let ty,error=projector.projectType(root,0); if error!=Error.none { let __cleanup_result_86_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_86_1: Error = error; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_86_0, __cleanup_result_86_1; } let scheme,e=projector.projectScheme(old.scheme); if e!=Error.none { let __cleanup_result_87_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_87_1: Error = e; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_87_0, __cleanup_result_87_1; } bindings[out_index]=iface::Binding {capability_parameters:parameters,private:old.private,name:old.name,kind:old.kind,named_function:old.named_function,ty:ty,scheme:scheme,external:old.external};
   } else if publish_summaries && old.external.present && !old.private { bindings[out_index]=iface::Binding {private:false,name:0,kind:old.kind,named_function:old.named_function,ty:0,scheme:types::Scheme {},external:old.external};
   } else { bindings[out_index]=iface::Binding {private:old.private,name:0,kind:old.kind,named_function:false,ty:0,scheme:types::Scheme {},external:squid_support::none<iface::ExternalTarget>()}; }
  }

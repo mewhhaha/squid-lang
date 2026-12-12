@@ -16,10 +16,15 @@ struct PersistentProducer {
 }
 reusable[] var persistent_producers:PersistentProducer[>..]=[];
 struct PersistentCache {
+    // A consumer can borrow both views during one check. Keep both
+    // immutable and alive until this lane releases all producer references.
+    batches:PersistentProducer[:]=default<PersistentProducer[:]>(),
     producers:PersistentProducer[:]=default<PersistentProducer[:]>(),
     scratch:u8[:]=default<u8[:]>(),
     shared:u64=0,
     current:u32=0,
+    declaration_reads:u64=0,
+    declaration_waits:u64=0,
     error:Error=Error.none,
 }
 reusable var persistent_caches:PersistentCache[>..]=[];
@@ -35,7 +40,9 @@ fn initPersistentWorker(source:Project)->Engine,Error {
     if persistent_caches.len>=0xffffffff {engine.deinit();return Engine{..},Error.out_of_memory;}
     let producers=persistent_producers.alloc_slice(source.units.len);
     for &producer in producers {producer=PersistentProducer{..};}
-    let index=persistent_caches.alloc_index(PersistentCache{producers:producers,..});
+    let batches=persistent_producers.alloc_slice(source.units.len);
+    for &batch in batches {batch=PersistentProducer{..};}
+    let index=persistent_caches.alloc_index(PersistentCache{producers:producers,batches:batches,..});
     engine.persistent_cache=(index+1) as u32;
     engine.source.symbols.read_only=true;
     engine.source.symbols.missing_name=false;
@@ -59,6 +66,10 @@ fn deinitPersistentProducers(self_:Engine&) {
         if producer.owner.slot!=0 {deinitPersistentProducer(producer);}
     }
     if cache.scratch.len!=0 {owned_u8.free_slice(cache.scratch);cache.scratch=default<u8[:]>();}
+    for &batch in cache.batches {
+        if batch.owner.slot!=0 {deinitPersistentProducer(batch);}
+    }
+    persistent_producers.free_slice(cache.batches);
     persistent_producers.free_slice(cache.producers);
     persistent_caches.free(self_.persistent_cache-1);
     self_.persistent_cache=0;
@@ -67,7 +78,7 @@ fn deinitPersistentProducers(self_:Engine&) {
 // Frozen catalogs are an immutable view for inference. The lane owns its
 // decoded packet cache and remembers the first failure even when a service
 // reports an optional result.
-fn persistentProducer(self_:const Engine&,unit:u32)->const PersistentProducer? {
+fn persistentProducer(self_:const Engine&,unit:u32,binding:u32=0)->const PersistentProducer? {
     if self_.persistent_cache==0 || unit==0 {return null;}
     let cache:PersistentCache& =self_.persistentCache();
     if unit==cache.current || cache.error!=Error.none {return null;}
@@ -77,14 +88,32 @@ fn persistentProducer(self_:const Engine&,unit:u32)->const PersistentProducer? {
         let retained=self_.retainedPersistentPacket(unit);
         var error=Error.none;
         if retained.len!=0 {error=decodePersistentProducer(selected,unit,retained);}
-        else {error=readPersistentProducer(cache,selected,unit,cache.shared);}
+        else {
+            if squid_native::persist_size(cache.shared,unit,1)==0 {
+                let batch:PersistentProducer& =cache.batches[unit-1];
+                if batch.owner.slot==0 {
+                    error=readPersistentProducer(cache,batch,unit,cache.shared,3);
+                    if error!=Error.none {cache.error=error;return null;}
+                }
+                // Catalogs and export names are available immediately. A
+                // concrete lookup must never return a placeholder scheme.
+                if binding==0 {return batch;}
+                if binding<batch.interface.bindings.len && batch.interface.bindings[binding].scheme.root!=0 {
+                    cache.declaration_reads++;
+                    return batch;
+                }
+                cache.declaration_waits++;
+                if squid_native::persist_wait_interface(cache.shared,unit)<=0 {cache.error=Error.invalid_artifact;return null;}
+            }
+            error=readPersistentProducer(cache,selected,unit,cache.shared,1);
+        }
         if error!=Error.none {cache.error=error;return null;}
     }
     return selected;
 }
 
-fn readPersistentProducer(cache:PersistentCache&,destination:PersistentProducer&,unit:u32,shared:u64)->Error {
-    let size=squid_native::persist_size(shared,unit,1);
+fn readPersistentProducer(cache:PersistentCache&,destination:PersistentProducer&,unit:u32,shared:u64,kind:u32)->Error {
+    let size=squid_native::persist_size(shared,unit,kind);
     if size<=0 || size>squid_project_packet::limit {return Error.invalid_artifact;}
     if size>cache.scratch.len {
         var next_cap=size;
@@ -92,7 +121,7 @@ fn readPersistentProducer(cache:PersistentCache&,destination:PersistentProducer&
         if cache.scratch.len!=0 {owned_u8.free_slice(cache.scratch);}
         cache.scratch=owned_u8.alloc_slice(next_cap);
     }
-    if !squid_native::persist_read(shared,unit,1,cache.scratch[0],size as u64) {
+    if !squid_native::persist_read(shared,unit,kind,cache.scratch[0],size as u64) {
         return Error.invalid_artifact;
     }
     return decodePersistentProducer(destination,unit,cache.scratch[..size]);
@@ -186,6 +215,10 @@ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interf
     let check_elapsed=cpuMicros(check_cpu);
     capture.restore(work);
     work.parallel_jobs+=1;
+    work.parallel_declaration_reads=cache.declaration_reads;
+    work.parallel_declaration_waits=cache.declaration_waits;
+    cache.declaration_reads=0;
+    cache.declaration_waits=0;
     if cache.error!=Error.none {return cache.error;}
     if error!=Error.none {return error;}
     if self_.source.symbols.missing_name || self_.diagnostics.items.len!=0 {return Error.invalid_artifact;}
@@ -207,7 +240,7 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     var freeze_elapsed:u64=0;
     if need_interface || squid_native::persist_consumers(shared,unit)!=0 {
         let freeze_cpu=squid_native::thread_cpu_ns();
-        let error=publishPersistentInterface(source.prelude_unit,current.tree,module,unit,shared,packet);
+        let error=publishPersistentInterface(current.tree,module,unit,shared,packet);
         freeze_elapsed=cpuMicros(freeze_cpu);
         if error!=Error.none {return error;}
     }
@@ -247,21 +280,62 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     return Error.none;
 }
 
-fn publishPersistentInterface(prelude:u32,tree:const squid_parse_ast::Tree&,module:const Module&,unit:u32,shared:u64,packet:u8[>..<]&)->Error {
+fn publishPersistentInterface(tree:const squid_parse_ast::Tree&,module:const Module&,unit:u32,shared:u64,packet:u8[>..<]&)->Error {
     packet.clear();
-    let error=encodePersistentInterface(prelude,tree,module,unit,packet);
+    let error=encodePersistentInterface(tree,module.checked,module.exports,packet);
     if error!=Error.none {return error;}
     if !squid_native::persist_publish(shared,unit,1,packet[0],packet.len as u64) {return Error.invalid_artifact;}
     return Error.none;
 }
 
-fn encodePersistentInterface(prelude:u32,tree:const squid_parse_ast::Tree&,module:const Module&,unit:u32,packet:u8[>..<]&)->Error {
+fn blocking(self_:DeclarationBatch&,unit:u32)->bool {
+    return squid_native::persist_blocking(self_.shared,unit);
+}
+fn publish(self_:DeclarationBatch&,tree:const squid_parse_ast::Tree&,checked:Checked)->Error {
+    let exports=exportedDeclarations(checked.unit,squid_check_check::declarationCatalog(checked),checked.bindings,self_.forwarded);
+    var packet:u8[>..<]=[];
+    let error=encodePersistentInterface(tree,checked,exports,packet,self_.ready[..]);
+    releaseOwned(exports);
+    if error!=Error.none {return Error.none;}
+    if !squid_native::persist_publish(self_.shared,checked.unit,3,packet[0],packet.len as u64) {return Error.invalid_artifact;}
+    self_.sent=true;
+    self_.nominals=checked.nominals.len;
+    self_.constructors=checked.constructors.len;
+    return Error.none;
+}
+// Re-project the same group after defaulting, ownership and effect solving.
+// Any difference invalidates the parallel attempt before the parent accepts
+// Core. The ordered checker then owns diagnostics and all budget decisions.
+fn confirm(self_:DeclarationBatch&,prelude:u32,tree:const squid_parse_ast::Tree&,checked:const Checked&,exports:const Export[:])->bool {
+    var packet:u8[>..<]=[];
+    var view=checked;
+    if self_.nominals>checked.nominals.len || self_.constructors>checked.constructors.len {return false;}
+    // Importing a body can append payload types. Only discard entries
+    // that sparse consumers also skip and fetch from their defining unit.
+    for item in checked.nominals[self_.nominals..] {
+        if item.identity.unit==0 || item.identity.unit==prelude || item.identity.unit==checked.unit || item.is_opaque || !item.closed_storage || item.alias!=0 {
+            return false;
+        }
+    }
+    for item in checked.constructors[self_.constructors..] {
+        if item.nominal<self_.nominals || item.nominal>=checked.nominals.len {return false;}
+    }
+    view.nominals=checked.nominals[..self_.nominals];
+    view.constructors=checked.constructors[..self_.constructors];
+    let error=encodePersistentInterface(tree,view,exports,packet,self_.ready[..]);
+    if error!=Error.none {return false;}
+    var original:u8[>..]=[];
+    original.resize(packet.len,0);
+    return squid_native::persist_read(self_.shared,checked.unit,3,original[0],packet.len as u64) &&
+           original[..]==packet[..];
+}
+fn encodePersistentInterface(tree:const squid_parse_ast::Tree&,checked:const Checked&,exports:const Export[:],packet:u8[>..<]&,ready:const u8[:]=default<const u8[:]>())->Error {
     var summaries:squid_reuse_dependency_snapshot::ProjectedSchemeSummary[>..]=[];
-    var frozen,error=squid_reuse_dependency_snapshot::freezePersistent(tree,module.checked,summaries);
+    var frozen,error=squid_reuse_dependency_snapshot::freezePersistent(tree,checked,summaries,ready);
     if error!=Error.none {return error;}
     var writer=squid_project_packet::Writer{packet};
     squid_project_packet::putPersistentInterface(writer,frozen.value);
-    squid_project_packet::put(writer,module.exports);
+    squid_project_packet::put(writer,exports);
     squid_project_packet::count(writer,summaries.len);
     for entry in summaries {
         squid_project_packet::put(writer,entry.binding);

@@ -43,7 +43,7 @@ struct persist_packet {
     _Atomic bool ready;
 };
 struct persist_node {
-    struct persist_packet packets[2];
+    struct persist_packet packets[3]; /* final interface, Core, optional declarations */
     uint32_t priority;
     uint32_t pending;
     uint32_t consumers;
@@ -379,7 +379,27 @@ int64_t squid_persist_claim(uint64_t h) {
 }
 
 static bool persist_valid_packet(const struct persist_queue *queue, uint32_t id, uint32_t kind) {
-    return queue && id != 0 && id <= queue->count && kind != 0 && kind <= 2;
+    return queue && id != 0 && id <= queue->count && kind != 0 && kind <= 3;
+}
+
+/* Only pay to construct a declaration packet when it can unblock work.
+ * This is a scheduling hint. Readiness is checked again by publish. */
+bool squid_persist_blocking(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!persist_valid_packet(queue, id, 3) || persist_lock(queue) != 0) return false;
+    bool blocked = false;
+    const uint64_t *words = persist_edges(queue) + (id - 1) * queue->edge_words;
+    for (uint32_t w = 0; w < queue->edge_words && !blocked; ++w) {
+        for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
+            uint32_t consumer = w * 64 + (uint32_t)__builtin_ctzll(bits);
+            if (queue->nodes[consumer].pending == 1) {
+                blocked = true;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&queue->mutex);
+    return blocked;
 }
 
 bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
@@ -392,7 +412,8 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
     struct persist_packet *packet = &node->packets[kind - 1];
     bool valid = atomic_load_explicit(&queue->failure, memory_order_relaxed) == 0 &&
                  node->owner == getpid() && packet->length == 0 &&
-                 (kind == 1 || node->consumers == 0 ||
+                 (kind != 3 || !node->packets[0].length) &&
+                 (kind != 2 || node->consumers == 0 ||
                   atomic_load_explicit(&node->packets[0].ready, memory_order_relaxed));
     if (valid && len > PERSIST_ARENA_CAPACITY - queue->arena_used) {
         persist_fail_locked(queue, ENOSPC);
@@ -417,7 +438,9 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
         return false;
     }
     atomic_store_explicit(&packet->ready, true, memory_order_release);
-    if (kind == 1) {
+    /* A declaration batch can release a consumer before the complete
+     * interface. Each dependency may decrement pending only once. */
+    if (kind == 3 || (kind == 1 && !node->packets[2].length)) {
         const uint64_t *words = persist_edges(queue) + (id - 1) * queue->edge_words;
         for (uint32_t w = 0; w < queue->edge_words; ++w) {
             for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
@@ -427,7 +450,7 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
                 }
             }
         }
-    } else {
+    } else if (kind == 2) {
         node->owner = 0;
         node->finished = true;
         queue->active--;
@@ -449,21 +472,19 @@ int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     return ready ? (int64_t)packet->length : 0;
 }
 
-/* The coordinator reads completed Core in source order while workers run.
- * Only the completion of the current unit can block it. */
-int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+static int64_t persist_wait_packet(uint64_t h, uint32_t id, uint32_t kind) {
     struct persist_queue *queue = persist_queue(h);
-    if (!persist_valid_packet(queue, id, 2)) return -EINVAL;
+    if (!persist_valid_packet(queue, id, kind)) return -EINVAL;
     const uint64_t started = squid_clock_ns();
     const uint64_t startup_deadline = started + persist_timeout;
     const pid_t caller = getpid();
     uint64_t next_health_check = started + PERSIST_WAIT_NS;
     for (;;) {
-        int64_t size = squid_persist_size(h, id, 2);
+        int64_t size = squid_persist_size(h, id, kind);
         if (size != 0) return size;
         int error = persist_lock(queue);
         if (error != 0) return -error;
-        size = squid_persist_size(h, id, 2);
+        size = squid_persist_size(h, id, kind);
         if (size != 0) {
             pthread_mutex_unlock(&queue->mutex);
             return size;
@@ -493,6 +514,14 @@ int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
         (void)syscall(SYS_futex, &queue->generation, FUTEX_WAIT, generation, &wait, NULL, 0);
         atomic_fetch_sub_explicit(&queue->waiters, 1, memory_order_release);
     }
+}
+
+int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
+    return persist_wait_packet(h, id, 2);
+}
+
+int64_t squid_persist_wait_interface(uint64_t h, uint32_t id) {
+    return persist_wait_packet(h, id, 1);
 }
 
 /* Pops the next completed Core unit in completion order so the coordinator can
@@ -812,12 +841,16 @@ bool squid_persist_edge(uint64_t h, uint32_t consumer, uint32_t producer) {
     (void)h; (void)consumer; (void)producer; return false;
 }
 int64_t squid_persist_claim(uint64_t h) { (void)h; return -ENOTSUP; }
+bool squid_persist_blocking(uint64_t h, uint32_t id) { (void)h; (void)id; return false; }
 bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
                           const uint8_t *bytes, uint64_t len) {
     (void)h; (void)id; (void)kind; (void)bytes; (void)len; return false;
 }
 int64_t squid_persist_size(uint64_t h, uint32_t id, uint32_t kind) {
     (void)h; (void)id; (void)kind; return -ENOTSUP;
+}
+int64_t squid_persist_wait_interface(uint64_t h, uint32_t id) {
+    (void)h; (void)id; return -ENOTSUP;
 }
 int64_t squid_persist_wait_core(uint64_t h, uint32_t id) {
     (void)h; (void)id; return -ENOTSUP;

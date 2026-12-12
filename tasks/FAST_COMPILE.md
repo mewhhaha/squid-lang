@@ -3,10 +3,91 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Checking through module boundaries, 12 December 2026
+
+Early publication cut median checking time by **8.4%** on the frozen
+339-module Gdev project. Median end-to-end compilation fell **3.2%**.
+The candidate finished first in 20 of 24 plain pairs. This is still far
+from the 64 ms target. Even the backend alone took 223 ms in the new
+profiles.
+
+| Workload | Pairs per mode | Cold wall ms | Check phase ms | Worker CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen | 24 | 664 → 643 | 375 → 344 | 1,846 → 1,910 |
+| Live | 12 | 742 → 724 | 459 → 426 | 2,071 → 2,151 |
+| Newer snapshot | 24 | 698 → 649 | 398 → 361 | 1,923 → 1,988 |
+
+Both ordinary releases used eight workers. Cold wall time comes from
+plain builds. Separate profiles measured checking and worker CPU. The
+frozen median paired saving was 31 ms end to end (95% bootstrap interval
+5–38 ms) and 34 ms in checking (24–42 ms). The live checkout changed
+since the previous study. Its first 12 pairs showed a 44 ms paired
+checking saving (18–94 ms), with more uncertainty end to end (−8 to
+61 ms). A repeat crossed an edit to the sibling checkout, so we
+discarded it and captured the changed inputs. On that newer snapshot
+the candidate won 19 of 24 cold pairs. The median paired saving was
+42 ms end to end (25–52 ms) and 40 ms in checking (20–49 ms).
+
+On frozen inputs the median build published 36 early packets. Workers
+served about 122 binding lookups early and waited for the final packet
+35 times. This added 2.3 MB of worker traffic and 3.5% worker CPU. All
+profiles finished without retries. Both compilers elaborated 10,544
+bodies, imported 18,311 schemes and created 2,033,925 type nodes on
+those inputs. Both emitted the same two known Wasm variants.
+
+### How workers overlap
+
+Previously a module published a single interface after all its bodies
+were checked. A Linux worker can now check a consumer while its producer
+continues inference. A lookup can use a published declaration immediately.
+Only a lookup that needs a missing scheme waits for the full interface.
+
+* The [checker](../compiler-goose/src/check/check.goose#L1085) uses its
+  existing groups of mutually recursive globals. It selects completed,
+  public schemes, excludes unresolved literals and unquantified type
+  variables, and closes the set over callee obligations. External callees
+  can change packet indices during compaction. Schemes depending on them
+  wait for the full interface.
+* The [queue](../compiler-goose/native/check_queue.c#L385) accepts one
+  immutable declaration packet per producer and counts each dependency
+  once. A worker only attempts publication if a direct consumer could
+  start. The current policy uses the first group boundary past half the
+  source bytes for modules with at least 3,000 syntax nodes and two
+  consumers. A timing sweep compared five release points.
+* The [producer](../compiler-goose/src/reuse/persistent_unit.goose#L309)
+  projects those same declarations again after final checking. It compares
+  the bytes of the catalog, exports, schemes, effect rows, obligations,
+  capabilities and summaries. It ignores only appended transitive types
+  that sparse consumers resolve from their original module. A mismatch or
+  worker failure discards the parallel attempt. Ordered checking still
+  decides diagnostics and budget limits. The session retains complete
+  interfaces only.
+
+This keeps inference for each producer on one worker. The new concurrency
+comes from enabling consumers earlier. A worker can still stall if it
+reaches an unpublished binding, and producers pay for two extra projections.
+
+### Where to go next
+
+The smallest follow-up is to measure wait duration by binding, then
+prioritize consumers whose requested schemes are already published.
+That could save a few milliseconds if the waits fall on the longest
+chains. It needs a small scheduler experiment. Guessing from import
+names alone can delay useful work on namespace imports.
+
+The larger change is to schedule recursive groups independently within
+a module. It could also overlap work inside a single long producer.
+It needs stable group identities, separate inference stores and ordered
+merging of diagnostics and budgets. The earlier simulation put the
+potential from free cross-module publication at about a third of check
+time. That estimate includes the overlap already realized here and does
+not measure the potential of splitting a producer internally.
+
+[Paired measurements, release-point sweep and verification](../benchmarks/evidence/measurements/2026-12-12-gdev-declarations/README.md)
+
 ## Where cold checking time goes, 12 December 2026
 
-**Try publishing verified groups of declarations as soon as they are ready.**
-On Gdev, a worker currently waits for every imported module to finish
+Before early publication, a Gdev worker waited for every imported module to finish
 checking and publish its interface. A consumer that needs two functions
 can wait for hundreds of unrelated declarations. Adding workers alone
 did little in a scheduling simulation.
@@ -18,7 +99,7 @@ The previous four profiles of the Ink-trained compiler measured a median
 during that interval, with eight workers configured. The
 [phase](../compiler-goose/src/reuse/persistent_project.goose#L77)
 also includes launching the workers and collecting their results.
-[Each worker](../compiler-goose/src/reuse/persistent_unit.goose#L164)
+[Each worker](../compiler-goose/src/reuse/persistent_unit.goose#L193)
 times three operations. A consumer can start after interface publication,
 while the producer is still lowering to Core.
 
@@ -81,8 +162,8 @@ budget accounting. Compare cold wall time, worker CPU and diagnostics
 against the current compiler before extending it across the graph.
 
 A smaller opportunity is to index unresolved literals by owner and
-current type variable. [Generalization](../compiler-goose/src/check/check.goose#L6329)
-visits the pending literals for each group. [Defaulting](../compiler-goose/src/check/check.goose#L10049)
+current type variable. [Generalization](../compiler-goose/src/check/check.goose#L6410)
+visits the pending literals for each group. [Defaulting](../compiler-goose/src/check/check.goose#L10130)
 also scans them to find literals sharing a type. With 400, 800 and 1,600
 independent integer constants the slowest module took 7.3, 20.9 and 74.9
 ms of checking CPU. Explicit U32 types gave 2.5, 3.9 and 6.4 ms.

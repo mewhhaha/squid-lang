@@ -32,18 +32,23 @@ fn appendDiagnostics(self_:Engine&,unit:u32,diagnostics:const check::Diagnostic[
  }return Error.none;
 }
 fn moduleExports<D>(self_:Engine&,unit:u32,catalog:check::DeclarationCatalog,declarations:const D[:],diagnostics:const check::Diagnostic[:],forwarded:const Export[:])->Export[:],Error {
+ let error=self_.appendDiagnostics(unit,diagnostics);
+ if error!=Error.none {return default<Export[:]>(),error;}
+ return exportedDeclarations(unit,catalog,declarations,forwarded),Error.none;
+}
+fn exportedDeclarations<D>(unit:u32,catalog:check::DeclarationCatalog,declarations:const D[:],forwarded:const Export[:])->Export[:] {
  var exports:Export[>..<]=[];for binding,index in declarations {if binding.kind!=squid_reuse_principal_interface::Kind.global || binding.private {continue;}exports.push(Export{name:binding.name,target:ExternalTarget{unit,index as u32, ..}, ..});}
  for nominal,index in catalog.nominals {if index!=0 && nominal.identity.unit==unit && !nominal.private {exports.push(Export{nominal.name,ExternalTarget{unit,0, ..},squid_reuse_frozen_dependency::ExportKind.nominal,index as u32, ..});}}
  for constructor,index in catalog.constructors {if index!=0 && constructor.identity.unit==unit && !constructor.private {exports.push(Export{constructor.name,ExternalTarget{unit,0, ..},squid_reuse_frozen_dependency::ExportKind.constructor,index as u32, ..});}}
  for family,index in catalog.effect_families {if index!=0 && family.identity.unit==unit && !family.private {exports.push(Export{family.name,ExternalTarget{unit,0, ..},squid_reuse_frozen_dependency::ExportKind.effect_family,index as u32, ..});}}
  for contract,index in catalog.contracts {if contract.identity.unit==unit && !contract.private {exports.push(Export{contract.name,ExternalTarget{unit,0, ..},squid_reuse_frozen_dependency::ExportKind.contract,index as u32, ..});}}
  for implementation,index in catalog.implementations {if implementation.identity.unit==unit && !implementation.private {exports.push(Export{implementation.name,ExternalTarget{unit,0, ..},squid_reuse_frozen_dependency::ExportKind.implementation,index as u32, ..});}}
- exports.append(forwarded);let error=self_.appendDiagnostics(unit,diagnostics);if error!=Error.none {return default<Export[:]>(),error;}return copyOwned(exports[..]),Error.none;
+ exports.append(forwarded);return copyOwned(exports[..]);
 }
 fn checkModule(self_:Engine&,unit:u32)->Error {let source=self_.source.unit(unit);squid_phase_profile::traceModule(unit,self_.source.symbols.get(source.filename),source.source.len);let region=squid_phase_profile::region("check.module",unit,0,source.source.len as u32);let error=checkModuleBody(self_,unit);region.exit();return error;}
 fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::Module?=null,skip_root:const bool[:]=default<const bool[:]>(),selective:check::Checked?=null)->Error {
  let before=self_.diagnostics.items.len;let source=self_.source.unit(unit);let tree:const ast::Tree& =source.tree;
- var occupied=dictionary<u32,bool>{};var occupied_ctors=dictionary<u32,bool>{};var forwarded:Export[>..<]=[];var imports:check::ImportedBinding[>..]=[];var headers:check::SourceHeader[>..]=[];var catalogs:check::ImportedCatalog[>..]=[];var source_catalogs:check::SourceCatalog[>..]=[];
+ var occupied=dictionary<u32,bool>{};var occupied_ctors=dictionary<u32,bool>{};var forwarded:Export[>..]=[];var imports:check::ImportedBinding[>..]=[];var headers:check::SourceHeader[>..]=[];var catalogs:check::ImportedCatalog[>..]=[];var source_catalogs:check::SourceCatalog[>..]=[];
  for root in tree.roots.items {let node=tree.node(root);if node.tag==ast::tag_value_decl || node.tag==ast::tag_entry_kernel_decl || node.tag==ast::tag_entry_process_decl || node.tag==ast::tag_data_decl || node.tag==ast::tag_type_alias_decl || node.tag==ast::tag_contract_decl || node.tag==ast::tag_implementation_decl || node.tag==ast::tag_effect_type_decl || node.tag==ast::tag_effect_decl {occupied.insert(node.a,true);}if node.tag==ast::tag_data_decl {let constructor_count=tree.children(node.b).len;for index in 0..constructor_count {let constructor=tree.children(node.b)[index];let name=tree.node(constructor).a;occupied_ctors.insert(name,true);}}
  if ((node.tag==ast::tag_value_decl && tree.value_decl(root).exported) || node.tag==ast::tag_entry_kernel_decl || node.tag==ast::tag_entry_process_decl) && unit!=self_.source.entry {{ let propagated_error = self_.diagnostic(unit,tree.span(root),Code.entry_module); if propagated_error != Error.none { return propagated_error; } }}}
  for imported in self_.source.unitImports(unit) {
@@ -90,7 +95,27 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }for exported in producer.exports {if exported.kind==squid_reuse_frozen_dependency::ExportKind.constructor {if occupied_ctors.contains(exported.name) || occupied.contains(exported.name) {continue;}} else {if occupied.contains(exported.name) {continue;}}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,producer,exported,exported.name,0,0); if propagated_error != Error.none { return propagated_error; } }}
  }}
  if self_.prepare_names {return check::prepareGeneratedNames(self_.source.symbols,tree,catalogs[..]);}
- let context=BodyNameContext{self_, ..};                  let __field_order_582_associated_remaining: i64? .= self_.associated_remaining; let __field_order_583_purity_origins: check::ModuleOrigins = moduleOrigins(self_.source); let __field_order_584_builtin_catalog: bool = unit==self_.source.prelude_unit; let __field_order_585_prelude_unit: u32 = self_.source.prelude_unit; let __field_order_589_producer_capabilities: opt::Option<check::ProducerCapabilities> = opt::Option<check::ProducerCapabilities>{true,check::ProducerCapabilities{context:context,interface:true, ..}}; let __field_order_590_producer_storage: opt::Option<check::ProducerStorage> = opt::Option<check::ProducerStorage>{true,check::ProducerStorage{context:context, ..}}; var options=check::ModuleOptions{ purity_origins: __field_order_583_purity_origins, builtin_catalog: __field_order_584_builtin_catalog, is_std: unit==self_.source.prelude_unit || source.is_std, prelude_unit: __field_order_585_prelude_unit, associated_remaining: __field_order_582_associated_remaining, producer_capabilities: __field_order_589_producer_capabilities, producer_storage: __field_order_590_producer_storage, .. };
+ var ready:u8[>..]=[];
+ var batch=DeclarationBatch{0,0,forwarded[..],ready,..};
+ var context=BodyNameContext{self_, ..};
+ if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation && self_.source.compiled_modules.len==0 {
+  let shared=self_.persistentCache().shared;
+  // Amortize the two projections over large producers with multiple
+  // consumers. Coalesce completed groups at the source midpoint.
+  if shared!=0 && tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2 {
+   batch.shared=shared;
+   batch.after=(source.source.len/2) as u32;
+   context.batch .= batch;
+  }
+ }
+ let prelude_unit=self_.source.prelude_unit;
+ var options=check::ModuleOptions{
+  purity_origins:moduleOrigins(self_.source),builtin_catalog:unit==prelude_unit,
+  is_std:unit==prelude_unit || source.is_std,prelude_unit:prelude_unit,
+  associated_remaining:self_.associated_remaining,
+  producer_capabilities:opt::some(check::ProducerCapabilities{context:context,interface:true,..}),
+  producer_storage:opt::some(check::ProducerStorage{context:context,..}),..
+ };
  match self_.editor {none=>{},query payload=>{options.max_inference_transitions=opt::some(payload.value.budget.remaining);if payload.value.unit==unit {options.editor=opt::some(payload.value.marker);}}}
  if self_.source_validation {
  let value,error=check::validateModuleSource(tree,self_.source.symbols,headers[..],source_catalogs[..],unit,options);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }var validation=value;
@@ -103,12 +128,17 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  let output .= selective;
  if output {
   if checked.diagnostics.len!=0 || checked.initializer_rejected {checked.deinit();return Error.invalid_artifact;}
-  output=checked;
+  output=check::canonicalOwnedChecked(checked);
   return Error.none;
  }
  accountEditorBudget(self_.editor,checked.counters.inference_steps as i64,checked.initializer_rejected,checked.diagnostics);
  if checked.initializer_rejected {let error=self_.appendDiagnostics(unit,checked.diagnostics);checked.deinit();return error;}
  let exports,error=self_.moduleExports(unit,check::declarationCatalog(checked),checked.bindings,checked.diagnostics,forwarded[..]);if error!=Error.none {checked.deinit();return error;}
+ if batch.sent && !batch.confirm(self_.source.prelude_unit,tree,checked,exports) {
+  checked.deinit();
+  releaseOwned(exports);
+  return Error.invalid_artifact;
+ }
  publishModule(self_.result,unit,Module{checked,exports,self_.diagnostics.items.len==before, ..});self_.result.body_elaborations+=checked.body_elaborations;self_.result.imported_schemes+=checked.imported_schemes;self_.result.normalization.merge(checked.types.normalization);return Error.none;
 }
 
