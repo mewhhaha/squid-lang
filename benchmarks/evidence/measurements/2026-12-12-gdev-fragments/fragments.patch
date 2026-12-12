@@ -1,0 +1,551 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -1058,4 +1058,178 @@
+     _=>{return Code.unsupported;},
+ }}
++// Partition large modules by the work below each root. Walk dependency
++// closures in descending order of source span, keeping cycles intact.
++// A closure needed on both sides runs before the fork. A root that
++// requires substantial work on both sides waits for the join.
++fn fragmentMode()->bool {
++    let name="SQUID_PROBE_GROUPS\0";
++    return squid_native::environment_size(name[0])>=0;
++}
++fn planFragments(self_:Engine&,layout:u8[>..]&)->bool {
++    if self_.diagnostics.len!=0 || self_.member_templates.len!=0 {return false;}
++    var n:i64=0;
++    for root in self_.tree.roots.items {
++        let tag=self_.tree.node(root).tag;
++        if tag==ast::tag_import_decl || tag==ast::tag_export_decl || tag==ast::tag_data_decl || tag==ast::tag_type_alias_decl {continue;}
++        if tag!=ast::tag_value_decl {return false;}
++        n+=1;
++        if self_.resolved[root]!=n || firstDot(self_.pool.get(self_.tree.value_decl(root).name)).present {return false;}
++    }
++    if n<32 || n>384 {return false;}
++    let stamp=squid_native::thread_cpu_ns();
++    var weights:i64[>..<]=[];
++    var offsets:i64[>..<]=[];
++    var edges:u32[>..<]=[];
++    var chosen:bool[>..<]=[];
++    var seen:i64[>..<]=[];
++    var pending:u32[>..<]=[];
++    var work:i64=0;
++    var total:i64=0;
++    let underscore,_=self_.pool.lookup("_");
++    var resolver=makeDiscoveryResolver(self_);
++    for i in 0..n {
++        let id=self_.bindings[i+1].declaration;
++        let span=self_.tree.span(id);
++        let weight=(span.end-span.start) as i64;
++        total+=weight;
++        weights.push(weight);
++        offsets.push(edges.len);
++        let refs,error=squid_reuse_global_references::discover(self_.tree,id,resolver,self_.self_name,underscore,work,self_.inference_limit);
++        if error!=Error.none {return false;}
++        var valid=true;
++        for ref in refs {
++            if ref.binding==0 || ref.binding>n {valid=false;break;}
++            edges.push(ref.binding-1);
++        }
++        squid_reuse_global_references::release(refs);
++        if !valid {return false;}
++    }
++    offsets.push(edges.len);
++    for _ in 0..n {layout.push(0);}
++    seen.resize(n,0);
++    chosen.resize(n,false);
++    var left:i64=0;
++    var right:i64=0;
++    for step in 1..n+1 {
++        var next:i64=-1;
++        for size,i in weights {
++            if !chosen[i] && layout[i]==0 && (next<0 || size>weights[next]) {next=i;}
++        }
++        if next<0 {break;}
++        chosen[next]=true;
++        pending.clear();
++        pending.push(next as u32);
++        seen[next]=step;
++        var a:i64=0;
++        var b:i64=0;
++        var at:i64=0;
++        while at<pending.len {
++            let item=pending[at];
++            at+=1;
++            if layout[item]==1 {a+=weights[item];}
++            if layout[item]==2 {b+=weights[item];}
++            for target in edges[offsets[item]..offsets[item+1]] {
++                if seen[target]==step {continue;}
++                pending.push(target);
++                seen[target]=step;
++            }
++        }
++        if min(a,b)*10>weights[next]*7 {continue;}
++        let side:u8=if left+b<=right+a {1} else {2};
++        for id in pending {
++            if (layout[id]&side)==0 {
++                if side==1 {left+=weights[id];}else {right+=weights[id];}
++                layout[id]|=side;
++            }
++        }
++    }
++    var shared:i64=0;
++    for side,i in layout {if side==3 {shared+=weights[i];}}
++    if min(left,right)-shared<15000 || min(left,right)-shared<total/5 {return false;}
++    squid_native::debug_write(str("P ",self_.unit," ",n," ",left-shared," ",right-shared," ",shared," ",squid_native::thread_cpu_ns()-stamp,"\n"));
++    return true;
++}
++fn inferPart(self_:Engine&,layout:const u8[:],which:u8)->Error {
++    let roots=self_.tree.roots.items.len;
++    for ordinal in 0..roots {
++        let root=self_.tree.roots.items[ordinal];
++        if self_.tree.node(root).tag!=ast::tag_value_decl {continue;}
++        let id=self_.resolved[root];
++        if id==0 || id>layout.len {return Error.invalid_artifact;}
++        if layout[id-1]!=which {continue;}
++        self_.root_global=id;
++        let err=self_.inferGlobal(id);
++        if err!=Error.none {return err;}
++    }
++    if self_.diagnostics.len!=0 || self_.active.len!=0 {return Error.invalid_artifact;}
++    // Discovery is an estimate. A dependency discovered by inference can
++    // invalidate the partition even if the total number of bodies matches.
++    var expected:i64=0;
++    for group,i in layout {
++        let state .= self_.global_states.get((i+1) as u32);
++        let done=group==3 || group==which;
++        if !state || state.on_stack || (state.state==State.complete)!=done {return Error.invalid_artifact;}
++        if done {expected+=1;}
++    }
++    if self_.body_elaborations!=expected {return Error.invalid_artifact;}
++    return Error.none;
++}
++fn inferBranches(self_:Engine&,layout:const u8[:],batch:squid_reuse_project_check::DeclarationBatch&)->Error {
++    let unit=self_.unit;
++    let err=self_.inferPart(layout,3);
++    if err!=Error.none {return err;}
++    let common=self_.body_elaborations;
++    let start=squid_native::clock_ns();
++    let cpu=squid_native::thread_cpu_ns();
++    let project .= self_.producer_storage.value.context.borrow();
++    if !project {return Error.invalid_artifact;}
++    let cache .= project.persistentCache();
++    cache.prefix=self_.bindings.len;
++    cache.common=common;
++    cache.common_imports=self_.catalogs.external_targets.count;
++    cache.common_steps=self_.inference_transitions+self_.types.projection_steps;
++    cache.begin=start;
++    let transfer=squid_native::persist_open(1);
++    if !squid_native::persist_node(transfer,1,1) {squid_native::persist_close(transfer);return Error.invalid_artifact;}
++    let child=squid_native::fork_process();
++    if child==0 {
++        if squid_native::persist_claim(transfer)!=1 {squid_native::job_exit(1);}
++        batch.transfer=transfer;
++        let err=self_.inferPart(layout,2);
++        if err!=Error.none {squid_native::persist_fail(transfer);squid_native::job_exit(1);}
++        cache.child_inferred=squid_native::thread_cpu_ns();
++        return Error.none;
++    }
++    if child<0 {squid_native::persist_close(transfer);return Error.invalid_artifact;}
++    cache.pending_child=child as u32;
++    let err=self_.inferPart(layout,1);
++    let elapsed=squid_native::thread_cpu_ns()-cpu;
++    let left=self_.body_elaborations-common;
++    let done=squid_native::clock_ns()-start;
++    var early=Error.none;
++    if err==Error.none {early=self_.publishGroup(batch);}
++    // Decode at publication. Reap only after local inference and finalization.
++    if err!=Error.none || early!=Error.none || squid_native::persist_wait_core(transfer,1)<=0 {
++        squid_native::debug_write(str("CHILD_FAIL ",unit,"\n"));
++        squid_native::persist_close(transfer);
++        return Error.invalid_artifact;
++    }
++    let stamp=squid_native::thread_cpu_ns();
++    let error=cache.readFragment(unit,transfer);
++    squid_native::persist_close(transfer);
++    if error!=Error.none {squid_native::debug_write(str("READ_FAIL ",unit,"\n"));return error;}
++    let imported=squid_native::thread_cpu_ns();
++    let before=self_.types.nodes.len;
++    let error=self_.adoptFragment(cache.fragment);
++    if error!=Error.none {squid_native::debug_write(str("ADOPT_FAIL ",unit,"\n"));return error;}
++    let error=self_.completeNominals(before);
++    if error!=Error.none {return error;}
++    if cache.right_steps<0 || cache.right_steps>self_.inference_limit-self_.inference_transitions {return Error.invalid_artifact;}
++    self_.inference_transitions+=cache.right_steps;
++    self_.body_elaborations+=cache.right;
++    let joined=squid_native::clock_ns()-start;
++    squid_native::debug_write(str("L ",unit," ",common," ",left," ",cache.right," ",elapsed," ",done," ",imported-stamp," ",squid_native::thread_cpu_ns()-imported," ",joined,"\n"));
++    return Error.none;
++}
+ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool[:]>())->Error {
+     let tree .= self_.tree;let pool .= self_.pool;let unit=self_.unit;if self_.source_validation {let start=self_.header_diagnostics.len;let count=self_.diagnostics.len;
+@@ -1068,5 +1242,12 @@
+         var batch:squid_reuse_project_check::DeclarationBatch?=null;
+         if self_.producer_storage.present {batch .= self_.producer_storage.value.context.batch;}
+-        let count=tree.roots.items.len;
++        var fragment=false;
++        if batch && batch.candidate && self_.planFragments(batch.layout) {
++            let err=self_.inferBranches(batch.layout[..],batch);
++            if err!=Error.none {return err;}
++            fragment=batch.transfer!=0;
++            if batch.sent || batch.ready.len!=0 {batch .= null;}
++        }
++        let count=if fragment {0 as i64} else {tree.roots.items.len};
+         for index in 0..count {
+             let id=tree.roots.items[index];
+--- a/compiler-goose/src/check/check_factory.goose
++++ b/compiler-goose/src/check/check_factory.goose
+@@ -251,4 +251,22 @@
+ }
+
++// Only rehydrate missing principals. Body-local IDs remain in the fragment.
++fn adoptFragment(self_:Engine&,core:const core::Module&)->Error {
++ var edited:bool[>..<]=[];
++ edited.resize(core.bindings.len,true);
++ for old,index in core.bindings {
++  if old.kind!=iface::Kind.global || old.body_id==0 {continue;}
++  if index>=self_.bindings.len || self_.bindings[index].kind!=iface::Kind.global ||
++     old.body_id>=core.bodies.len || core.bodies[old.body_id].binding!=index {return Error.invalid_artifact;}
++  edited[index]=false;
++ }
++ var copier=squid_check_check_scheme_import::init(retainedTypeSource(core),self_.types,self_.import_tables);
++ copier.fresh_variables=true;
++ copier.fresh_rows=true;
++ let error=seedRetainedSchemes(self_,core,edited[..],copier);
++ copier.reset();
++ return error;
++}
++
+ fn seedRetainedGlobals(self_:Engine&,core:const core::Module&,skip_root:const bool[:])->Error {
+  if self_.diagnostics.len!=0 {return Error.invalid_artifact;}
+--- a/compiler-goose/src/check/core_builder.goose
++++ b/compiler-goose/src/check/core_builder.goose
+@@ -2451,5 +2451,5 @@
+  }
+  let lowered=core::Body{binding:index as u32,root:root,parameters:List{start:start,len:(self_.tables.parameters.len-start) as u32, ..},scheme:self_.tables.bindings[index].scheme,closed_rows:certificates[index],span:self_.source.tree.span(value.declaration),declaration_name:declaration_name,export_name:export_name,exported:decl_exported,runtime:decl_runtime,is_function:function,is_kernel:decl_is_kernel,test_kind:test_kind,test_name:test_name,test_line:test_line, ..};
+- if edited.len!=0 {
++ if edited.len!=0 && self_.tables.bindings[index].body_id!=0 {
+   let prior_id=self_.tables.bindings[index].body_id;
+   let prior=self_.tables.bodies[prior_id];
+@@ -2554,5 +2554,5 @@
+  return lowerTables(tree,names,checked,diagnostic_origins,true,previous,skip_root,shifts);
+ }
+-fn lowerTables(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,declared_signatures_only:bool,previous:const Module?,skip_root:const bool[:],shifts:const SourceShift[:])->payload::Owned<Module>,Error {
++fn lowerTables(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,declared_signatures_only:bool,previous:const Module?,skip_root:const bool[:],shifts:const SourceShift[:],prefix:i64=0)->payload::Owned<Module>,Error {
+  var table_field_names:core::FieldName[>..]=[];
+  var table_tag_calls:core::Id[>..]=[];
+@@ -2613,6 +2613,7 @@
+  var failure=Error.none;
+  let retained .= previous;
+- if retained {module,failure=builder.splice(owner,retained,skip_root,shifts);}
+- else {module,failure=lowerOwned(builder,owner,declarations,references,members,declared_signatures_only);}
++ if retained && prefix!=0 {module,failure=builder.joinFragment(owner,retained,skip_root,prefix);}
++ else if retained {module,failure=builder.splice(owner,retained,skip_root,shifts);}
++ else {module,failure=lowerOwned(builder,owner,declarations,references,members,declared_signatures_only,skip_root);}
+  builder.deinit();if failure!=Error.none {owner.deinit();return default<payload::Owned<Module>>(),failure;}return payload::Owned<Module>{value:module,owner:owner, ..},Error.none;
+ }
+@@ -2681,5 +2682,5 @@
+  return Error.none;
+ }
+-fn lowerOwned(builder:Builder&,owner:payload::Owner&,declarations:squid_reuse_declaration_dependencies::Recipe[>..<]&,references:core::BindingRef[>..<]&,members:core::DependencyMember[>..<]&,declared_signatures_only:bool)->Module,Error {let error=builder.initialize();
++fn lowerOwned(builder:Builder&,owner:payload::Owner&,declarations:squid_reuse_declaration_dependencies::Recipe[>..<]&,references:core::BindingRef[>..<]&,members:core::DependencyMember[>..<]&,declared_signatures_only:bool,skip_root:const bool[:])->Module,Error {let error=builder.initialize();
+ if error!=Error.none {return default<Module>(),error;
+ }if builder.source.checked.diagnostics.len!=0 {let error=builder.diagnostic(core::Code.unchecked,0);
+@@ -2689,5 +2690,5 @@
+ }let error=builder.allCatalogs(declared_signatures_only);
+ if error!=Error.none {return default<Module>(),error;
+-}let error=builder.allBodies();
++}let error=builder.allBodies(skip_root);
+ if error!=Error.none {return default<Module>(),error;
+ }let error=builder.allTypeTags();
+@@ -2699,5 +2700,5 @@
+ }var result=finished;
+ result.unit=builder.source.checked.unit;
+-if result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
++if skip_root.len==0 && result.diagnostics.len==0 {var rejected:core::Diagnostic[>..<]=[];squid_check_uniqueness::check(result,rejected);if rejected.len!=0 {let diagnostics,error=payload::copy<core::Diagnostic>(owner,rejected[..]);if error!=Error.none {return default<Module>(),error;}result.diagnostics=diagnostics;}}
+ if !declared_signatures_only {
+ let error=squid_reuse_declaration_dependencies::capture(result,declarations,references,members);
+@@ -2903,4 +2904,69 @@
+ }
+
++// Preserve global slots and the bindings created before the fork. Locals
++// allocated on the left start after the right fragment's binding table.
++fn joinFragment(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:const bool[:],prefix:i64)->Module,Error {
++ self_.seedSpliceTables(previous);
++ let error=self_.initialize(true);
++ if error!=Error.none {return default<Module>(),error;}
++ let error=self_.allocateEmpty(self_.scratch.binding_map,self_.source.checked.bindings.len);
++ if error!=Error.none {return default<Module>(),error;}
++ var externals=dictionary<core::BindingRef,u32>{};
++ for value,index in previous.bindings {
++  if value.kind!=iface::Kind.external {continue;}
++  let prior .= externals.get(value.target);
++  if !prior || (previous.bindings[prior].scheme.root==0 && value.scheme.root!=0) {
++   externals.insert(value.target,index as u32);
++  }
++ }
++ var next=previous.bindings.len as u32;
++ for value,index in self_.source.checked.bindings {
++  if index<prefix || value.kind==iface::Kind.global {
++   self_.scratch.binding_map[index]=index as u32;
++  } else {
++   if value.kind==iface::Kind.external {
++    let target=self_.target(index as u32);
++    let prior .= externals.get(target);
++    if prior && (value.scheme.root==0 || previous.bindings[prior].scheme.root!=0) {
++     self_.scratch.binding_map[index]=prior;
++     continue;
++    }
++   }
++   self_.scratch.binding_map[index]=next;
++   next+=1;
++  }
++ }
++ for value,index in self_.source.checked.bindings {
++  let mapped=self_.scratch.binding_map[index];
++  if mapped<previous.bindings.len {
++   if value.kind!=iface::Kind.global || previous.bindings[mapped].body_id!=0 {continue;}
++   let binding,error=self_.lowerBinding(index as u32);
++   if error!=Error.none {return default<Module>(),error;}
++   self_.tables.bindings[mapped]=binding;
++   continue;
++  }
++  if mapped!=self_.tables.bindings.len {return default<Module>(),Error.invalid_artifact;}
++  let binding,error=self_.lowerBinding(index as u32);
++  if error!=Error.none {return default<Module>(),error;}
++  self_.tables.bindings.push(binding);
++ }
++ self_.tables.associated.append(previous.associated);
++ let error=self_.allBodies(skip_root);
++ if error!=Error.none {return default<Module>(),error;}
++ for goal in self_.tables.obligations[previous.obligations.len..] {
++  let error=self_.saveFieldName(goal.name);
++  if error!=Error.none {return default<Module>(),error;}
++ }
++ var result,error=self_.tables.finish(owner,self_.scratch.body_lowerings+previous.bodies.len-1,self_.scratch.effect_variable_count);
++ if error!=Error.none {return default<Module>(),error;}
++ result.unit=previous.unit;
++ for binding,index in result.bindings {
++  if binding.kind==iface::Kind.global && (binding.body_id==0 || binding.body_id>=result.bodies.len || result.bodies[binding.body_id].binding!=index) {return default<Module>(),Error.invalid_artifact;}
++ }
++ var rejected:core::Diagnostic[>..<]=[];
++ squid_check_uniqueness::check(result,rejected);
++ if rejected.len!=0 {return default<Module>(),Error.invalid_artifact;}
++ return result,Error.none;
++}
+ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:const bool[:],shifts:const SourceShift[:])->Module,Error {
+  if hasPhysicalSpliceTypes(previous.types.nodes,previous.types.operations,previous.unit) {
+--- a/compiler-goose/src/reuse/persistent_unit.goose
++++ b/compiler-goose/src/reuse/persistent_unit.goose
+@@ -6,4 +6,5 @@
+ import support.project_packet;
+ import phase_profile;
++import support.bytes;
+
+ type PersistentSummary=squid_check_check::SchemeSummary;
+@@ -18,4 +19,8 @@
+ reusable[] var persistent_producers:PersistentProducer[>..]=[];
+ struct PersistentCache {
++    pending_child:u32=0,common_steps:i64=0,right_steps:i64=0,common_imports:i64=0,right_imports:i64=0,
++    prefix:i64=0,common:i64=0,right:i64=0,begin:u64=0,child_inferred:u64=0,
++    fragment_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>(),
++    fragment:squid_check_core::Module=default<squid_check_core::Module>(),
+     // A consumer can borrow both views during one check. Keep both
+     // immutable and alive until this lane releases all producer references.
+@@ -255,4 +260,67 @@
+     source.symbols.restrictView(end);
+ }
++fn sendFragment(self_:Engine&,unit:u32,transfer:u64,checked:const Checked&,layout:const u8[:])->Error {
++ if checked.diagnostics.len!=0 {return Error.invalid_artifact;}
++ let cache .= self_.persistentCache();
++ let tree .= self_.source.unit(unit).tree;
++
++ var skip:bool[>..<]=[];
++ for root in tree.roots.items {
++  let binding=checked.resolved[root];
++  if tree.node(root).tag!=squid_parse_ast::tag_value_decl {skip.push(true);continue;}
++  let group=layout[binding-1];
++  skip.push(group!=3 && group!=2);
++ }
++ let stamp=squid_native::thread_cpu_ns();
++ var core,error=squid_check_core_builder::lowerTables(tree,self_.source.symbols,checked,moduleOrigins(self_.source),true,null,skip[..],default<const squid_check_core_builder::SourceShift[:]>());
++ if error!=Error.none || core.value.diagnostics.len!=0 {return Error.invalid_artifact;}
++ if checked.body_elaborations!=core.value.bodies.len-1 {return Error.invalid_artifact;}
++ let lowered=squid_native::thread_cpu_ns();
++ var bytes:u8[>..<]=[];
++ var hdr:u8[64]=[0;64];
++ bytes.append(hdr);
++ var writer=squid_project_packet::Writer{bytes};
++ squid_project_packet::put(writer,(checked.counters.inference_steps as i64)-cache.common_steps);
++ squid_project_packet::put(writer,checked.imported_schemes-cache.common_imports);
++ squid_project_packet::putExecutionCoreHeader(writer,core.value);
++ squid_project_packet::putExecutionCoreTables(writer,core.value);
++ if writer.failure!=Error.none {return writer.failure;}
++ if !squid_native::persist_publish(transfer,1,2,bytes[0],bytes.len as u64) {return Error.invalid_artifact;}
++ let end=squid_native::thread_cpu_ns();
++ squid_native::debug_write(str("R ",unit," ",checked.body_elaborations-cache.common," ",core.value.bodies.len-1," ",cache.child_inferred," ",stamp-cache.child_inferred," ",lowered-stamp," ",end-lowered," ",bytes.len," ",squid_native::clock_ns()-cache.begin,"\n"));
++ return Error.none;
++}
++fn readFragment(self_:PersistentCache&,unit:u32,transfer:u64)->Error {
++ let size=squid_native::persist_size(transfer,1,2);
++ var hdr:u8[64]=[0;64];
++ if size<64 || !squid_native::persist_read_at(transfer,1,2,0,hdr[0],64) {return Error.invalid_artifact;}
++ var lens:i64[15]=[0;15];
++ let length=squid_bytes::get_u32(hdr[..],0) as i64;
++ var total=64+length;
++ for i in 0..15 {
++  lens[i]=squid_bytes::get_u32(hdr[..],4+i*4) as i64;
++  total+=lens[i];
++ }
++ if total!=size || length==0 {return Error.invalid_artifact;}
++ var prefix:u8[>..]=[];
++ prefix.resize(length,0);
++ if !squid_native::persist_read_at(transfer,1,2,64,prefix[0],length as u64) {return Error.invalid_artifact;}
++ let owner,error=squid_project_packet::initOwner();
++ if error!=Error.none {return error;}
++ self_.fragment_owner=owner;
++ var reader=squid_project_packet::Reader{prefix[..],owner};
++ var module=default<squid_check_core::Module>();
++ squid_project_packet::get(reader,self_.right_steps);
++ squid_project_packet::get(reader,self_.right_imports);
++ squid_project_packet::getExecutionCoreHeader(reader,module);
++ if reader.failure!=Error.none || reader.at!=length || module.unit!=unit {return Error.invalid_artifact;}
++ var at=64+length;
++ let err=squid_project_packet::getExecutionCoreTablesFromPersist(transfer,1,2,at,size,lens[..],owner,module);
++ if err!=Error.none {return err;}
++ self_.fragment=module;
++ self_.right=module.bodies.len-1-self_.common;
++ if self_.right<=0 || self_.right_imports<0 {return Error.invalid_artifact;}
++ return Error.none;
++}
+ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interface:bool=true)->Error {
+     self_.selectUnitNames(unit);
+@@ -275,8 +343,18 @@
+     var work=squid_work_counters::Frontend{..};
+     let capture=squid_phase_profile::captureChecking(work);
++    let source=self_.source.unit(unit);
++    let measure=source.source.len>=65536 && self_.source.unitImports(unit).len>=24;
++    let start=if measure {squid_native::clock_ns()} else {0 as u64};
+     let check_cpu=squid_native::thread_cpu_ns();
+     let error=self_.checkModule(unit);
++    var child_ok=true;
++    if cache.pending_child!=0 {
++        child_ok=squid_native::wait_success(cache.pending_child);
++        cache.pending_child=0;
++    }
+     let check_elapsed=cpuMicros(check_cpu);
++    let checked_at=if measure {squid_native::clock_ns()} else {0 as u64};
+     capture.restore(work);
++    if !child_ok {return Error.invalid_artifact;}
+     work.parallel_jobs+=1;
+     work.parallel_declaration_reads=cache.declaration_reads;
+@@ -284,4 +362,5 @@
+     cache.declaration_reads=0;
+     cache.declaration_waits=0;
++    if cache.prefix!=0 && (error!=Error.none || self_.diagnostics.items.len!=0) {squid_native::debug_write(str("CHECK_FAIL ",unit," ",self_.diagnostics.items.len,"\n"));}
+     if cache.error!=Error.none {return cache.error;}
+     if error!=Error.none {return error;}
+@@ -293,5 +372,17 @@
+     let slots=moduleSlots(self_.result);
+     if !slots[unit-1].present || !slots[unit-1].value.valid {return Error.invalid_artifact;}
+-    let error=publishPersistentUnit(self_.source,slots[unit-1].value,unit,shared,work,resolution_used,associated_used,check_elapsed,packet,need_interface);
++    let error=publishPersistentUnit(self_.source,slots[unit-1].value,unit,shared,work,resolution_used,associated_used,check_elapsed,packet,need_interface,cache);
++    if measure {
++        let end=squid_native::clock_ns();
++        let cpu=squid_native::thread_cpu_ns()-check_cpu;
++        squid_native::debug_write(str("T ",unit," ",checked_at-start," ",end-start," ",cpu," ",start," ",end,"\n"));
++    }
++    if cache.prefix!=0 {
++        if error!=Error.none {squid_native::debug_write(str("JOIN_FAIL ",unit,"\n"));}
++        cache.fragment_owner.deinit();
++        cache.fragment=default<squid_check_core::Module>();
++        cache.prefix=0;
++        cache.right_imports=0;
++    }
+     slots[unit-1].value.deinit();
+     slots[unit-1]=squid_support::none<Module>();
+@@ -300,5 +391,5 @@
+ }
+
+-fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u64,work:squid_work_counters::Frontend,resolution_used:i64,associated_used:i64,check_cpu_us:u64,packet:u8[>..<]&,need_interface:bool=true)->Error {
++fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u64,work:squid_work_counters::Frontend,resolution_used:i64,associated_used:i64,check_cpu_us:u64,packet:u8[>..<]&,need_interface:bool,cache:PersistentCache&)->Error {
+     let current=source.unit(unit);
+     var freeze_elapsed:u64=0;
+@@ -310,5 +401,15 @@
+     }
+     let lower_cpu=squid_native::thread_cpu_ns();
+-    var core,error=squid_check_core_builder::lowerWithOrigins(current.tree,source.symbols,module.checked,moduleOrigins(source),true);
++    var skip:bool[>..<]=[];
++    var fragment:const squid_check_core::Module?=null;
++    if cache.prefix!=0 {
++        fragment .= cache.fragment;
++        for root in current.tree.roots.items {
++            let binding=module.checked.resolved[root];
++            skip.push(current.tree.node(root).tag!=squid_parse_ast::tag_value_decl || cache.fragment.bindings[binding].body_id!=0);
++        }
++    }
++    var core,error=squid_check_core_builder::lowerTables(current.tree,source.symbols,module.checked,moduleOrigins(source),true,fragment,skip[..],default<const squid_check_core_builder::SourceShift[:]>(),cache.prefix);
++    if cache.prefix!=0 {squid_native::debug_write(str("M ",unit," ",module.checked.body_elaborations," ",core.value.bodies.len-1," ",squid_native::thread_cpu_ns()-lower_cpu," ",squid_native::clock_ns()-cache.begin,"\n"));}
+     let lower_elapsed=cpuMicros(lower_cpu);
+     if error!=Error.none {return error;}
+@@ -329,5 +430,5 @@
+     squid_project_packet::putExecutionCoreHeader(writer,core.value);
+     squid_project_packet::put(writer,module.checked.body_elaborations);
+-    squid_project_packet::put(writer,module.checked.imported_schemes);
++    squid_project_packet::put(writer,module.checked.imported_schemes+cache.right_imports);
+     squid_project_packet::put(writer,module.checked.types.normalization);
+     squid_project_packet::put(writer,work);
+--- a/compiler-goose/src/reuse/project_check.goose
++++ b/compiler-goose/src/reuse/project_check.goose
+@@ -85,4 +85,5 @@
+  forwarded:const Export[:],
+  ready:u8[>..]&,
++ layout:u8[>..]&,candidate:bool=false,transfer:u64=0,
+  sent:bool=false,
+  nominals:i64=0,
+--- a/compiler-goose/src/reuse/project_check_module.goose
++++ b/compiler-goose/src/reuse/project_check_module.goose
+@@ -109,5 +109,6 @@
+  if self_.prepare_names {return check::prepareGeneratedNames(self_.source.symbols,tree,catalogs[..]);}
+  var ready:u8[>..]=[];
+- var batch=DeclarationBatch{0,0,forwarded[..],ready,..};
++ var layout:u8[>..]=[];
++ var batch=DeclarationBatch{0,0,forwarded[..],ready,layout,..};
+  var context=BodyNameContext{engine:self_,namespaces:namespaces[..],..};
+  if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation && self_.source.compiled_modules.len==0 {
+@@ -115,5 +116,7 @@
+   // Amortize the two projections over large producers with multiple
+   // consumers. Coalesce completed groups at the source midpoint.
+-  if shared!=0 && tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2 {
++  // Source size alone also selects large tables and cheap numeric helpers.
++  batch.candidate=source.source.len>=65536 && self_.source.unitImports(unit).len>=24 && check::fragmentMode();
++  if shared!=0 && (batch.candidate || (tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2)) {
+    batch.shared=shared;
+    batch.after=(source.source.len/2) as u32;
+@@ -137,5 +140,19 @@
+  options.retained_core .= options_core;
+  options.skip_root=skip_root;
+- let value,error=check::checkModuleWithOptions(tree,self_.source.symbols,imports[..],catalogs[..],unit,options);{ let propagated_error = error; if propagated_error != Error.none { return propagated_error; } }var checked=value;
++ let value,error=check::checkModuleWithOptions(tree,self_.source.symbols,imports[..],catalogs[..],unit,options);
++ if error!=Error.none {
++  if batch.transfer!=0 {squid_native::persist_fail(batch.transfer);squid_native::job_exit(1);}
++  return error;
++ }
++ var checked=value;
++ if batch.candidate && batch.transfer==0 && self_.persistentCache().prefix!=0 && checked.body_elaborations!=batch.layout.len {
++  checked.deinit();
++  return Error.invalid_artifact;
++ }
++ if batch.transfer!=0 {
++  let err=self_.sendFragment(unit,batch.transfer,checked,batch.layout[..]);
++  if err!=Error.none {squid_native::persist_fail(batch.transfer);squid_native::debug_write(str("SEND_FAIL ",unit," ",checked.diagnostics.len,"\n"));squid_native::job_exit(1);}
++  squid_native::job_exit(0);
++ }
+  let output .= selective;
+  if output {
+@@ -148,4 +165,5 @@
+  let exports,error=self_.moduleExports(unit,check::declarationCatalog(checked),checked.bindings,checked.diagnostics,forwarded[..]);if error!=Error.none {checked.deinit();return error;}
+  if batch.sent && !batch.confirm(self_.source.prelude_unit,tree,checked,exports) {
++  squid_native::debug_write(str("CONFIRM_FAIL ",unit,"\n"));
+   checked.deinit();
+   releaseOwned(exports);

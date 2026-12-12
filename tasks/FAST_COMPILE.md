@@ -3,6 +3,38 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Joining Core after parallel inference, 12 December 2026
+
+**The [working merger](../benchmarks/evidence/measurements/2026-12-12-gdev-fragments/README.md)
+eliminates replay. Cold compilation still has no reliable gain.** The
+experiment discovers dependencies in the original modules, checks
+common prerequisites once and forks independent inference stores.
+The child sends lowered Core. The parent restores missing schemes,
+checks the remaining roots and runs uniqueness on the assembled Core.
+All 394 bodies in the three modules were accounted for exactly once.
+
+On live Gdev the ordinary and split medians were 1,006 and 1,022 ms.
+The median paired saving was 30 ms (95% interval −38 to 50 ms).
+Checking saved 3 ms (−30 to 40 ms). Worker CPU rose by 48 ms.
+Across the two earlier snapshots and the live run, the three modules
+together used more CPU in all 44 plain pairs. Keep the experiment
+outside the default compiler. The 64 ms goal remains open.
+
+The split let robots publish 17 ms sooner on live sources. Storage
+published 11 ms later and was already the last of the three in 11
+of 12 ordinary builds. A small next change would reject splits with
+uneven predicted costs, including child finalization. Skipping storage
+alone could avoid about 17 ms of extra CPU here, with potential losses
+on other machines if the prediction is wrong.
+
+The larger opportunity is to let checking and lowering read imported
+schemes in place, copying only the types that inference mutates. That
+would address work in all workers, including the 18,342 ordinary
+scheme imports on live Gdev. It needs coordinated changes to type
+identity, lifetimes and unification. Measure time copying and resolving
+those schemes before assigning a speed target. The count alone gives
+no estimate of wall time.
+
 ## Shared import catalogs, 12 December 2026
 
 **The catalog saves worker CPU. A cold wall-time gain remains unproven.**
@@ -25,16 +57,6 @@ in the child before publication. All three packets matched the final
 projection in every run. The split saved 25 ms summed over three modules
 before replay. Replaying 154 bodies for Core cost another 76 ms of worker
 CPU. The production compiler keeps the existing scheduler.
-
-The smaller next experiment is to time waits by binding and move the
-release point for producers whose consumers stall. This is a local queue
-and instrumentation change worth at most the waits on the longest chain.
-Publishing earlier can also increase waits. The larger option is to
-lower each branch to independent Core fragments and relocate IDs at the
-join. That could remove replay, but the join would have to preserve type,
-effect and ownership facts, budgets and diagnostic order. Measure the
-cost of relocating one real module against its branch saving before
-building a general merger.
 
 ## Checking through module boundaries, 12 December 2026
 
