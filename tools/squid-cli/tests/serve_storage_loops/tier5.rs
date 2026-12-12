@@ -703,3 +703,33 @@ io lcg_scalar8 (n: U32): U32 =>
     acc := (self * 31) ^ (state >> 16)
   return acc ^ state
 "###;
+
+#[test]
+fn affine_keys_preserve_repeated_writes_and_final_state() {
+    let mut guest = module(
+        r#"
+io bins (n: U32): #[U32] =>
+  let counts = @array.fill 4 0u32
+  if counts.length < 4:
+    return @panic "bins"
+  let state = 17u32
+  for _ in 3..n:
+    state := self * 1664525 + 1013904200 + 23
+    let k = (state >> 16) & 3
+    counts[k] := counts[k] * 31 + state
+  return counts.push state
+"#,
+        true,
+    );
+    for n in [0, 3, 4, 18, 19, 20, 35, 40, 1007] {
+        let mut state = 17;
+        let mut bins = [0_u32; 4];
+        for _ in 3..n {
+            state = next_lcg(state);
+            let bin = &mut bins[((state >> 16) & 3) as usize];
+            *bin = bin.wrapping_mul(31).wrapping_add(state);
+        }
+        let expected = words(bins.into_iter().chain([state]));
+        assert_eq!(call(&mut guest, "bins", U32(n)), expected, "n={n}");
+    }
+}

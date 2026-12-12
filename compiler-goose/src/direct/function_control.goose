@@ -12368,12 +12368,12 @@ recursive fn matchAffineU32Step(m: const Module&, expr_id: u32, target_iter: u32
         let an = m.node(n.a);
         let bn = m.node(n.b);
         if bn.tag == core::Tag.constant {
-            let ok, a_mul, _ = matchAffineU32Step(m, n.a, target_iter);
-            if ok { return true, a_mul, bn.a; }
+            let ok, a_mul, prior = matchAffineU32Step(m, n.a, target_iter);
+            if ok { return true, a_mul, prior + bn.a; }
         }
         if an.tag == core::Tag.constant {
-            let ok, a_mul, _ = matchAffineU32Step(m, n.b, target_iter);
-            if ok { return true, a_mul, an.a; }
+            let ok, a_mul, prior = matchAffineU32Step(m, n.b, target_iter);
+            if ok { return true, a_mul, prior + an.a; }
         }
         return false, 0, 0;
     }
@@ -12504,6 +12504,9 @@ fn tryEmitAffineUnrollLoop(
     var c1: u32 = 0;
     var start_is_zero = false;
     var simd_acc_ok = false;
+    var key_binding: u32 = 0;
+    var key_shift: u32 = 0;
+    var key_mask: u32 = 0;
     var acc_carry: i64 = -1;
     var acc_is_xor = false;
     var term_op = core::Op.none;
@@ -12627,10 +12630,35 @@ fn tryEmitAffineUnrollLoop(
                 }
             }
         }
+        // A masked slice of the next state can address an in-place array.
+        // Generate keys in parallel, but keep the updates in source order:
+        // two or more lanes may select the same element.
+        if has_in_place && !g.runtime_().has_fork && carry_count == 2 &&
+            stmts_len == 3 && affine_stmt == 0 {
+            let key = m.node(stmts[1]);
+            let last = m.node(stmts[2]);
+            let update = if last.tag == core::Tag.bind { last.b } else { stmts[2] };
+            if key.tag == core::Tag.bind && m.node(update).tag == core::Tag.update &&
+                localRef(m, m.updateSelectors(update)[0].index) == key.a {
+                let mask = m.node(key.b);
+                if mask.tag == core::Tag.scalar && (mask.op == core::Op.rem || mask.op == core::Op.bit_and) &&
+                    m.node(mask.b).tag == core::Tag.constant {
+                    let power, divisor = isPow2ConstU32(m, mask.b);
+                    let ok, shift, amount = matchAffineTermOp(m, mask.a, carry_back[affine_carry]);
+                    if ok && (shift == core::Op.shift_right || shift == core::Op.none) &&
+                        (mask.op == core::Op.bit_and || power) {
+                        key_binding = key.a;
+                        key_shift = amount;
+                        key_mask = if mask.op == core::Op.bit_and { m.node(mask.b).a } else { divisor - 1 };
+                        acc_term_node = key.b;
+                    }
+                }
+            }
+        }
         start_is_zero = f.read_ramp_base == 0xffffffff && m.node(info.first).tag == core::Tag.constant && m.node(info.first).a == 0;
         matched = true;
         markUnpatchableExprConstants(m, affine_rhs_id, 0);
-        if simd_acc_ok {
+        if simd_acc_ok || key_binding != 0 {
             markUnpatchableExprConstants(m, acc_term_node, 0);
             if start_is_zero { reloc::unpatchableOperand(m.unit, info.first); }
         }
@@ -12640,7 +12668,7 @@ fn tryEmitAffineUnrollLoop(
     let affine_loc = w(g, g.s.vals[iteration.start + affine_carry], 0);
 
     // Fast path: 16-wide (4 x v128) SIMD LCG recurrence!
-    if simd_acc_ok {
+    if simd_acc_ok || key_binding != 0 {
         var ak16: u32[16] = [0; 16];
         var ck16: u32[16] = [0; 16];
         ak16[0] = a1;
@@ -12728,13 +12756,37 @@ fn tryEmitAffineUnrollLoop(
         let s_exit = open(g, f, OP_block);
         let s_top = open(g, f, OP_loop);
 
-        lget(g, vacc0); emitAffineVecTerm(g, vs0, term_op, term_const, v_mask); simdOp(g, v_acc_op);
-        emitAffineVecTerm(g, vs2, term_op, term_const, v_mask); simdOp(g, v_acc_op);
-        lset(g, vacc0);
+        if key_binding != 0 {
+            let keys = local(g, f, VT_v128);
+            let key = local32(g, f);
+            let state = local32(g, f);
+            for vec in [vs0, vs1, vs2, vs3] {
+                lget(g, vec);
+                i32Const(g, key_shift); simdOp(g, SIMD_i32x4_shr_u);
+                v128Const4(g, key_mask); simdOp(g, SIMD_v128_and);
+                lset(g, keys);
+                for lane in 0..4 {
+                    f.checked_elems_len = 0;
+                    lget(g, vec); simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8); lset(g, state);
+                    lget(g, keys); simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8); lset(g, key);
+                    bindPut(g, f, carry_back[affine_carry], valOf1(g, wasmty::u32_, state));
+                    bindPut(g, f, key_binding, valOf1(g, wasmty::u32_, key));
+                    let _, err = stmt(g, f, stmts[2]);
+                    if err != Error.none { return err; }
+                    let arr = 1 - affine_carry;
+                    bindPut(g, f, carry_iter[arr], g.s.vals[iteration.start + arr]);
+                }
+            }
+            f.checked_elems_len = 0;
+        } else {
+            lget(g, vacc0); emitAffineVecTerm(g, vs0, term_op, term_const, v_mask); simdOp(g, v_acc_op);
+            emitAffineVecTerm(g, vs2, term_op, term_const, v_mask); simdOp(g, v_acc_op);
+            lset(g, vacc0);
 
-        lget(g, vacc1); emitAffineVecTerm(g, vs1, term_op, term_const, v_mask); simdOp(g, v_acc_op);
-        emitAffineVecTerm(g, vs3, term_op, term_const, v_mask); simdOp(g, v_acc_op);
-        lset(g, vacc1);
+            lget(g, vacc1); emitAffineVecTerm(g, vs1, term_op, term_const, v_mask); simdOp(g, v_acc_op);
+            emitAffineVecTerm(g, vs3, term_op, term_const, v_mask); simdOp(g, v_acc_op);
+            lset(g, vacc1);
+        }
 
         lget(g, rem);
         i32Const(g, 16);
@@ -12756,21 +12808,23 @@ fn tryEmitAffineUnrollLoop(
         simdLaneOp(g, SIMD_i32x4_extract_lane, 3);
         lset(g, affine_loc);
 
-        // Horizontal reduction of vacc0 (op) vacc1 into acc_loc!
-        let vtot = local(g, f, VT_v128);
-        lget(g, vacc0);
-        lget(g, vacc1);
-        simdOp(g, v_acc_op);
-        lset(g, vtot);
+        if simd_acc_ok {
+            // Horizontal reduction of vacc0 (op) vacc1 into acc_loc!
+            let vtot = local(g, f, VT_v128);
+            lget(g, vacc0);
+            lget(g, vacc1);
+            simdOp(g, v_acc_op);
+            lset(g, vtot);
 
-        let acc_loc = w(g, g.s.vals[iteration.start + acc_carry], 0);
-        lget(g, acc_loc);
-        for lane in 0..4 {
-            lget(g, vtot);
-            simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
-            op(g, s_acc_op);
+            let acc_loc = w(g, g.s.vals[iteration.start + acc_carry], 0);
+            lget(g, acc_loc);
+            for lane in 0..4 {
+                lget(g, vtot);
+                simdLaneOp(g, SIMD_i32x4_extract_lane, lane as u8);
+                op(g, s_acc_op);
+            }
+            lset(g, acc_loc);
         }
-        lset(g, acc_loc);
 
         lget(g, index);
         lget(g, n16);

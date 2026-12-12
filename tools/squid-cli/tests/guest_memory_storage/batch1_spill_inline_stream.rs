@@ -232,3 +232,55 @@ io test_pipelines (n: U32): #[U32] =>
         ])
     );
 }
+
+#[test]
+fn push_reductions_preserve_tails_wrapping_and_stop() {
+    let mut guest = run(r#"
+import * as iter from "std/iter"
+
+io reductions (n: U32): #[U32] =>
+  let xs = @spark #[i * 7919 + 0xfffffff0 | i <- 0..n]
+  let ys = @spark #[i + 2 | i <- 0..19]
+  let filtered = iter.from_array xs
+    |> iter.map (func x => return x * 3)
+    |> iter.filter (func x => return x % 7 == 0)
+    |> iter.sum
+  let scanned = iter.from_array xs
+    |> iter.scan_state 17 (func acc -> x => return acc + x)
+    |> iter.sum
+  let zipped = iter.zip_arrays xs ys
+    |> iter.map (func pair =>
+      let (x, y) = pair
+      return x * y)
+    |> iter.sum
+  let short = iter.from_array xs
+    |> iter.take 3
+    |> iter.sum
+  let first = iter.from_array xs (func acc -> x => return stop_with (acc + x)) 5
+  return #[filtered, scanned, zipped, short, first.value]
+"#);
+    for n in [0_u32, 1, 15, 16, 17, 19, 31, 32, 33, 99] {
+        let values = (0..n).map(|i| (i * 7919).wrapping_add(0xfffffff0));
+        let filtered = values
+            .clone()
+            .map(|x| x.wrapping_mul(3))
+            .filter(|x| x % 7 == 0);
+        let scanned = values.clone().scan(17_u32, |acc, x| {
+            *acc = acc.wrapping_add(x);
+            Some(*acc)
+        });
+        let zipped = values.clone().zip(2..21).map(|(x, y)| x.wrapping_mul(y));
+        let expected = [
+            filtered.fold(0, u32::wrapping_add),
+            scanned.fold(0, u32::wrapping_add),
+            zipped.fold(0, u32::wrapping_add),
+            values.clone().take(3).fold(0, u32::wrapping_add),
+            values.take(1).fold(5, u32::wrapping_add),
+        ];
+        assert_eq!(
+            guest.call("reductions", U32(n)).unwrap(),
+            words(expected),
+            "n={n}"
+        );
+    }
+}
