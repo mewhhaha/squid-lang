@@ -1,5 +1,46 @@
 # Deferred literals on cold Gdev compiles
 
+## Cold Gdev results
+
+The baseline was `e3ceae70` and the candidate was `f09bca13`. Both
+used the ordinary Linux x86-64 release configuration and eight frontend
+workers. Each row compares the same two releases on one frozen input.
+The [driver](../2026-12-12-gdev-declarations/measure.py) alternated
+compiler order and rotated the plain and profiled builds. Each build
+started a fresh compiler, received complete Wasm and reused no artifact,
+syntax or module. OS filesystem caches were warm.
+
+Times are milliseconds. The two middle columns show separate medians.
+The paired column uses the median of within-pair differences, which can
+differ substantially from subtracting the medians on this shared host.
+The [report](../2026-12-12-gdev-catalog/report.py) resamples whole pairs
+10,000 times with seed 20261212. Positive values favor the candidate.
+
+| Snapshot | Metric | Reference | Candidate | Paired saving [95% interval] | Wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Catalog](current.jsonl) | Plain wall | 1,529 | 1,511 | 87 [6, 275] | 14/20 |
+| | Check | 862 | 819 | 45 [−5, 95] | 13/20 |
+| | Worker CPU | 2,396 | 2,369 | 39 [13, 50] | 15/20 |
+| | Backend | 556 | 549 | 8 [−45, 25] | 12/20 |
+| [Newer sibling copy](live.jsonl) | Plain wall | 1,265 | 1,238 | −2 [−83, 30] | 8/16 |
+| | Check | 681 | 660 | 29 [−56, 83] | 10/16 |
+| | Worker CPU | 2,364 | 2,336 | 36 [9, 56] | 13/16 |
+| | Backend | 461 | 457 | −21 [−58, 37] | 6/16 |
+
+Both snapshots show a worker CPU reduction. The cold wall improvement
+on the first snapshot did not repeat on the second. The host's
+one-minute load average was 34–42 at spot checks during the comparison.
+The worker CPU saving is spread across eight workers and cannot be
+subtracted directly from elapsed time.
+
+All 144 builds compiled 340 fresh modules. All 72 profiles completed
+without retries. On the first input both compilers elaborated 10,584
+bodies, imported 18,339 schemes and created 2,044,134 type nodes. On
+the newer input they recorded 10,588, 18,365 and 2,044,740 respectively.
+Each compiler emitted the same set of two Wasm hashes per snapshot.
+The two outputs below from live integration occurred with **both**
+compilers on the newer input.
+
 ## Focused results
 
 [Eight alternating pairs per case](focused.jsonl) used four frontend
@@ -128,4 +169,5 @@ python3 "$d/focused.py" "$BASE" "$NEW" --root ..
 python3 "$p/2026-12-12-gdev-declarations/measure.py" "$BASE" "$NEW" \
     --root .. --pairs 20 > build/repeated.jsonl
 python3 "$p/2026-12-12-gdev-catalog/report.py" build/repeated.jsonl
+python3 "$p/2026-12-12-gdev-catalog/report.py" "$d/current.jsonl" "$d/live.jsonl"
 ```

@@ -3,6 +3,48 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Deferred literals, 12 December 2026
+
+**The new checker consistently saves worker CPU on Gdev. Cold wall
+time improved on one of two snapshots.** It skips earlier declarations
+when finishing unrelated ones, searches for just the relevant type
+variable in simple schemes and groups numeric defaults once per final
+pass. Deferred constants still accept constraints from later uses.
+
+The [paired measurements](../benchmarks/evidence/measurements/2026-12-12-gdev-literals/README.md)
+compare releases `e3ceae70` and `f09bca13`. Across 20 pairs on the
+catalog snapshot, worker CPU fell by a median 39 ms and cold wall
+time by 87 ms (95% interval 6–275 ms). On the newer sibling sources,
+16 pairs saved 36 ms of worker CPU (9–56 ms). Plain medians were
+1,265 and 1,238 ms, but the paired saving was −2 ms (−83 to 30 ms).
+The 64 ms target remains open.
+
+The project importing Pen's protocol saved 23 ms of worker CPU.
+Giving the 911 constants explicit widths removed the clear advantage.
+At 3,200 independent constants, worker CPU fell from 259 to 25 ms.
+This 10.3× result applies to that scaling test alone.
+
+The import probes put scheme copying at about 42 ms of aggregate CPU.
+Copying named types and trait implementations cost about 170 ms
+including clocks. Broader lazy loading changed which programs passed
+a fixed inference budget, so it remains an experiment.
+
+The smaller follow-up is to batch repeated copies of nullary named
+types inside each worker while preserving budget charges. The probe
+counted 58,550 such nodes among 228,850 allocated for named types.
+If cost scales with node count, even eliminating their share would
+save only about 26 ms of aggregate CPU. A local lookup table is cheap
+to try but its overhead could erase the gain.
+
+For a larger change, measure how early the backend could specialize
+functions from completed Core while workers finish checking other
+modules. The newer profile spent 457 ms in the backend. Overlapping
+one quarter would save about 114 ms if contention were negligible.
+This estimate depends on how early functions become available. It requires
+stable identities for instances, a way to delay ownership-dependent
+decisions and deterministic final linking. Trace when required bodies
+and ownership facts become available before committing to that design.
+
 ## Joining Core after parallel inference, 12 December 2026
 
 **The [working merger](../benchmarks/evidence/measurements/2026-12-12-gdev-fragments/README.md)
