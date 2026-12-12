@@ -4125,7 +4125,7 @@ fn partial(g: Generator&, f: Fn&, kind: InstanceKind, target: BindingRef, ty: Ty
     if error != Error.none { return neverVal(), error; }
     if (kind == emit::InstanceKind.partial || kind == emit::InstanceKind.primitive) &&
         arguments.len <= 4 && f.evidence_context == 0 &&
-        !g.s.parallel_readonly && !g.s.replaying && f.known_closures_len < 64 &&
+        !g.s.replaying && f.known_closures_len < 64 &&
         g.types.concrete(full, 0) {
         var defer_ok = true;
         for at in 0..(arguments.len as i64) {

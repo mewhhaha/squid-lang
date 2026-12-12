@@ -1,0 +1,465 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -556,5 +556,5 @@
+
+ fn recordStagedDepUnit(g: Generator&, unit: u32) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { demandFailure(20558); g.s.parallel_aborted = true; return; }
+     if unit == 0 { return; }
+     for existing in g.s.staged_dep_units { if existing == unit { return; } }
+@@ -563,5 +563,5 @@
+
+ fn mixStagedDigest(g: Generator&, v: u64) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { demandFailure(20565); g.s.parallel_aborted = true; return; }
+     g.s.staged_value_digest = (g.s.staged_value_digest ^ v) * 0x100000001b3;
+ }
+@@ -777,5 +777,5 @@
+ // Moves the current failure into the build's list, counting repeats.
+ fn recordFailure(g: Generator&, m: const Module&, id: u32) {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++    if g.s.parallel_readonly { demandFailure(20779); g.s.parallel_aborted = true; return; }
+     var failure = g.s.failure;
+     if !g.s.has_failure {
+@@ -1255,5 +1255,5 @@
+ fn runtime_(g: Generator&) -> const Runtime& {
+     if !g.s.has_rt {
+-        if g.s.parallel_readonly { g.s.parallel_aborted = true; return g.s.rt; }
++        if g.s.parallel_readonly { demandFailure(21257); g.s.parallel_aborted = true; return g.s.rt; }
+         var hf = g.s.rt_has_fork;
+         var hp = g.s.rt_has_persistent;
+@@ -1953,5 +1953,5 @@
+ // A lambda instance whose result type its body determines.
+ recursive fn inferClosure(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, captures: Tys, site: const Module&, site_id: u32) -> u32, Error {
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { demandFailure(21955); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let function = g.module.addFunction(g.module.signature([], []));
+     let id = g.s.instances.len as u32;
+@@ -2285,5 +2285,5 @@
+ var par_abort_reason: u8 = 0;
+ fn abortParallel(g: Generator&, reason: u8) {
+-    g.s.parallel_aborted = true;
++    demandFailure(22287); g.s.parallel_aborted = true;
+     if par_abort_reason == 0 { par_abort_reason = reason; }
+ }
+@@ -2680,5 +2680,5 @@
+     if (fn_id & PAR_PROV_BIT) == 0 { return false; }
+     let idx = par_job_fn_base + ((fn_id & PAR_PROV_MASK) as i64);
+-    if idx >= par_fn_ev.len { g.s.parallel_aborted = true; return false; }
++    if idx >= par_fn_ev.len { demandFailure(22682); g.s.parallel_aborted = true; return false; }
+     par_patches.push(ParPatch { kind: PAR_PATCH_CALL, code_off: g.s.code.len as u32, ev_idx: par_fn_ev[idx] });
+     g.s.code.push(0);
+@@ -2689,5 +2689,5 @@
+     if (sig_id & PAR_PROV_BIT) == 0 { return false; }
+     let idx = par_job_sig_base + ((sig_id & PAR_PROV_MASK) as i64);
+-    if idx >= par_prov_sig_ev.len { g.s.parallel_aborted = true; return false; }
++    if idx >= par_prov_sig_ev.len { demandFailure(22691); g.s.parallel_aborted = true; return false; }
+     par_patches.push(ParPatch { kind: PAR_PATCH_SIG, code_off: g.s.code.len as u32, ev_idx: par_prov_sig_ev[idx] });
+     g.s.code.push(0);
+@@ -2698,5 +2698,5 @@
+     if (slot & PAR_PROV_BIT) == 0 { return false; }
+     let idx = par_job_slot_base + ((slot & PAR_PROV_MASK) as i64);
+-    if idx >= par_slot_ev.len { g.s.parallel_aborted = true; return false; }
++    if idx >= par_slot_ev.len { demandFailure(22700); g.s.parallel_aborted = true; return false; }
+     g.s.code.push(wasm::OP_i32_const);
+     par_patches.push(ParPatch { kind: PAR_PATCH_SLOT, code_off: g.s.code.len as u32, ev_idx: par_slot_ev[idx] });
+@@ -2977,5 +2977,5 @@
+         orig_head = g.s.instances[parent].env.head;
+         parent = workerToParentInst(parent);
+-        if parent == 0xffffffff { g.s.parallel_aborted = true; }
++        if parent == 0xffffffff { demandFailure(22979); g.s.parallel_aborted = true; }
+     }
+     let ev_idx = par_job_ev_count;
+@@ -3620,5 +3620,5 @@
+     par_job_epoch = 0;
+     let recording = reloc::isRecording();
+-    let do_trace = emitTracing();
++    let do_trace = true;
+     var sync_buf: u8[>..<] = [];
+     var wave_qidx: u32[>..<] = [];
+@@ -3699,4 +3699,6 @@
+             let save_staged_flag, save_sites_len, save_committed_len = reloc::stagedMark();
+             let before_bodies = reloc::bodyCount();
++            let demand_start = squid_native::thread_cpu_ns();
++            demand_failure = 0;
+             g.s.instances[w_id].emitted = true;
+             let err = squid_direct_function::emitInstance(g, w_id);
+@@ -3763,7 +3765,9 @@
+                     }
+                 }
++                squid_native::debug_write(str("reply ",p_id," ",squid_native::thread_cpu_ns()-demand_start," ",deps_len," ",ev_count," ",body_len," ",inl_len," ",sites_len," ",patches_len,"\n"));
+                 squid_native::emit_pool_publish_job(handle, lane, q_idx, pkt[0], pkt.len as u64);
+             } else {
+                 if do_trace {
++                    squid_native::debug_write(str("failed ",p_id," ",squid_native::thread_cpu_ns()-demand_start," ",demand_failure," ",par_abort_reason," ",g.module.readonly_hit as u32," ",g.s.has_failure as u32,"\n"));
+                     var rcode: u8 = par_abort_reason;
+                     if rcode == 0 {
+@@ -4312,5 +4316,7 @@
+             }
+             g.s.instances[id].emitted = true;
++            let serial = squid_native::thread_cpu_ns();
+             let error = squid_direct_function::emitInstance(g, id);
++            squid_native::debug_write(str("redo ",id," ",squid_native::thread_cpu_ns()-serial,"\n"));
+             if error != Error.none { wave_err = error; break; }
+         }
+@@ -4360,5 +4366,5 @@
+     var tr_fallback: u64 = 0;
+     var tr_reasons: u64[20] = [0; 20];
+-    let do_trace = emitTracing();
++    let do_trace = true;
+     var next_par: i64 = 0;
+     var next_par_batch: i64 = 0;
+@@ -4441,4 +4447,30 @@
+     }
+     closeEmitPool(pool);
++    for inst, i in g.s.instances {
++        let k = inst.key;
++        squid_native::debug_write(str("final ",i," ",k.unit," ",k.id," ",k.ty," ",kindCode(k.kind)," ",k.parent," ",k.evidence_context," ",inst.site," ",inst.deps_len,"\n"));
++    }
++    let scan_start = squid_native::thread_cpu_ns();
++    var hits: u32[>..] = [];
++    var count: i64 = 0;
++    for m in g.units {
++        for call in m.calls {
++            if call.callee_type == 0 { continue; }
++            let target = g.resolve(m, call.target);
++            if !g.hasUnit(target.unit) { continue; }
++            let tm .= g.unitModule(target.unit);
++            let body .= tm.body(target.binding);
++            if !body || !body.is_function { continue; }
++            count += 1;
++            let ty, err = g.types.lower(m, call.callee_type, Env {});
++            if err != Error.none || !g.types.concrete(ty, 0) { continue; }
++            hits.push(m.unit); hits.push(target.unit); hits.push(target.binding); hits.push(ty);
++        }
++    }
++    squid_native::debug_write(str("scan ",count," ",squid_native::thread_cpu_ns()-scan_start,"\n"));
++    for i in 0..(hits.len / 4) {
++        let j = 4*i;
++        squid_native::debug_write(str("request ",hits[j]," ",hits[j+1]," ",hits[j+2]," ",hits[j+3],"\n"));
++    }
+     if do_trace {
+         var line: u8[>..] = [];
+@@ -4460,2 +4492,5 @@
+     return result_err;
+ }
++
++var demand_failure: u32 = 0;
++fn demandFailure(code: u32) { if demand_failure == 0 { demand_failure = code; } }
+--- a/compiler-goose/src/direct/function.goose
++++ b/compiler-goose/src/direct/function.goose
+@@ -2790,5 +2790,5 @@
+ fn emitTrapSite(g: Generator&, f: Fn&, kind: u8, id: u32, message: Chars) {
+     if !g.module.has_memory {
+-        if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++        if g.s.parallel_readonly { emit::demandFailure(32792); g.s.parallel_aborted = true; return; }
+         g.module.has_memory = true;
+         g.module.memory_pages = 1;
+@@ -2818,5 +2818,5 @@
+ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
+     if !g.module.has_memory {
+-        if g.s.parallel_readonly { g.s.parallel_aborted = true; return; }
++        if g.s.parallel_readonly { emit::demandFailure(32820); g.s.parallel_aborted = true; return; }
+         g.module.has_memory = true;
+         g.module.memory_pages = 1;
+--- a/compiler-goose/src/direct/function_control.goose
++++ b/compiler-goose/src/direct/function_control.goose
+@@ -23373,5 +23373,5 @@
+     }
+
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return neverVal(), true, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(83375); g.s.parallel_aborted = true; return neverVal(), true, Error.unsupported; }
+
+     // Evaluate extra range dimensions (for 2D / 3D row-parallel `par_spark`).
+--- a/compiler-goose/src/direct/function_lambda_sets.goose
++++ b/compiler-goose/src/direct/function_lambda_sets.goose
+@@ -327,5 +327,5 @@
+     if present { return existing, true, Error.none; }
+     if g.s.parallel_readonly {
+-        g.s.parallel_aborted = true;
++        emit::demandFailure(110329); g.s.parallel_aborted = true;
+         return 0, false, Error.unsupported;
+     }
+@@ -914,5 +914,5 @@
+             } else {
+                 if g.s.parallel_readonly {
+-                    g.s.parallel_aborted = true;
++                    emit::demandFailure(110916); g.s.parallel_aborted = true;
+                     return neverVal(), false, Error.unsupported;
+                 }
+@@ -935,5 +935,5 @@
+         let sl = g.s.instances[inst].slot;
+         if (sl & emit::PAR_PROV_BIT) != 0 {
+-            g.s.parallel_aborted = true;
++            emit::demandFailure(110937); g.s.parallel_aborted = true;
+             return neverVal(), false, Error.unsupported;
+         }
+--- a/compiler-goose/src/direct/function_seq.goose
++++ b/compiler-goose/src/direct/function_seq.goose
+@@ -181,5 +181,5 @@
+ fn ensureSeqRuntime(g: Generator&) -> Error {
+     if g.s.seq_rt_ready { return Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150183); g.s.parallel_aborted = true; return Error.unsupported; }
+     let rt = g.runtime_();
+     g.s.seq_slab_head = g.module.addGlobal(VT_i32, true, 0);
+@@ -533,5 +533,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150535); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -558,5 +558,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150560); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32], []));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -645,5 +645,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150647); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -681,5 +681,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150683); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -711,5 +711,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150713); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -766,5 +766,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150768); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -817,5 +817,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150819); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -854,5 +854,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150856); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -900,5 +900,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150902); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -944,5 +944,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(150946); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1117,5 +1117,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151119); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1152,5 +1152,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151154); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1199,5 +1199,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151201); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -1372,5 +1372,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151374); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -1501,5 +1501,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151503); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -1719,5 +1719,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151721); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1788,5 +1788,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151790); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1942,5 +1942,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151944); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -1979,5 +1979,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(151981); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -2065,5 +2065,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152067); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -2288,5 +2288,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152290); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -2331,5 +2331,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152333); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32, VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -2419,5 +2419,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152421); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -2520,5 +2520,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152522); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -2616,5 +2616,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152618); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -2842,5 +2842,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152844); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -2907,5 +2907,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(152909); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32, VT_i32], [VT_i32]));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -3150,5 +3150,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(153152); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32, VT_i32], []));
+     g.s.seq_helpers.put(key, fn_id);
+@@ -3270,5 +3270,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(153272); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -3472,5 +3472,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(153474); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -3575,5 +3575,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(153577); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -3792,5 +3792,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(153794); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let lay, lerr = g.types.layout(sp.elem_ty);
+     if lerr != Error.none { return 0, lerr; }
+@@ -5919,5 +5919,5 @@
+     let existing, found = g.s.seq_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(155921); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature(
+         [VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32, VT_i32],
+--- a/compiler-goose/src/direct/function_storage.goose
++++ b/compiler-goose/src/direct/function_storage.goose
+@@ -6044,5 +6044,5 @@
+     let existing, found = g.s.deep_copy_helpers.get(key);
+     if found { return existing, Error.none; }
+-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
++    if g.s.parallel_readonly { emit::demandFailure(186046); g.s.parallel_aborted = true; return 0, Error.unsupported; }
+     let fn_id = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
+     g.s.deep_copy_helpers.put(key, fn_id);
+--- a/compiler-goose/src/reuse/persistent_project.goose
++++ b/compiler-goose/src/reuse/persistent_project.goose
+@@ -86,4 +86,5 @@
+  var pids:i64[16]=[0;16];
+  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
++ squid_native::debug_write(str("start ",squid_native::clock_ns()," ",source.entry,"\n"));
+  var children:u64=0;
+  for index in 0..width {
+@@ -110,4 +111,5 @@
+  }
+  if !valid {squid_phase_profile::recordChecking(squid_work_counters::Frontend{parallel_worker_processes:children,parallel_retries:1,..});}
++ squid_native::debug_write(str("joined ",squid_native::clock_ns(),"\n"));
+  timing.exit();
+  if !valid {ready.deinit();return Preparation.inactive,failure;}
+@@ -170,4 +172,5 @@
+   let failure=readPersistentCoreFromPersist(handle,unit,size,bytes,ready,debit,candidates,counts);
+   if failure!=Error.none {return failure;}
++  squid_native::debug_write(str("core ",unit," ",squid_native::clock_ns()," ",ready.units[unit-1].bodies.len," ",source.filename(unit),"\n"));
+   unit_debit[unit-1]=debit;
+   unit_candidates[unit-1]=candidates;

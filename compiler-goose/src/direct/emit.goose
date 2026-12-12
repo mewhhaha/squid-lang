@@ -1773,7 +1773,15 @@ recursive fn namedWithSpec(g: Generator&, target: BindingRef, ty: Ty, spec_id: u
     var result, error = g.types.lower(m, m.typeOf(body.root), env);
     if error != Error.none {
         // Otherwise the body determines its result type: emit it now.
-        if !has_peeled { return inferResultWith(g, key, env, lowered, unused_holes, site, site_id); }
+        if !has_peeled {
+            // Constant reads use the type requested at the reference. Only
+            // the definition needs its inferred result, so the worker can
+            // finish the caller before the coordinator emits the constant.
+            if g.s.parallel_readonly && !body.is_function && parameters.len == 0 && spec_id == 0 {
+                return requestConstant(g, key, env, unused_holes, site.unit, site_id), Error.none;
+            }
+            return inferResultWith(g, key, env, lowered, unused_holes, site, site_id);
+        }
         result = peeled;
     }
     if result == wasmty::never && has_peeled { result = peeled; }
@@ -2238,6 +2246,7 @@ let PAR_EV_PARTIAL: u8 = 4;
 let PAR_EV_POOL: u8 = 5;
 let PAR_EV_LAMBDA: u8 = 6;
 let PAR_EV_NAMED_SPEC: u8 = 7;
+let PAR_EV_INFER_CONSTANT: u8 = 8;
 
 let PAR_PATCH_CALL: u8 = 1;
 let PAR_PATCH_SIG: u8 = 2;
@@ -2902,6 +2911,22 @@ fn unpackCallSpec(
         if !ok { return cs; }
     }
     return cs;
+}
+
+// Only send the concrete request. Rebuild the environment when replay
+// first encounters it, after any earlier request for the same key.
+fn requestConstant(g: Generator&, key: InstanceKey, env: Env, unused_holes: bool, site_unit: u32, site_id: u32) -> u32 {
+    let ev_idx = par_job_ev_count;
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_INFER_CONSTANT);
+    packU32Grow(par_ev_bytes, key.unit);
+    packU32Grow(par_ev_bytes, key.id);
+    packU32Grow(par_ev_bytes, key.evidence_context);
+    packU32Grow(par_ev_bytes, site_unit);
+    packU32Grow(par_ev_bytes, site_id);
+    par_ev_bytes.push(if unused_holes { 1 } else { 0 });
+    packTyGrow(g.types, key.ty, par_ev_bytes);
+    return pushProvisionalInstance(g, key, env, Tys {}, key.ty, false, Tys {}, unused_holes, site_unit, ev_idx);
 }
 
 fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
@@ -3886,6 +3911,22 @@ fn replayParallelEvents(
             g.s.trap_owner.push(owner_inst);
             ev_vals.push(g.s.traps.len as u32);
             ev_insts.push(0);
+        } else if tag == PAR_EV_INFER_CONSTANT {
+            if pos + 21 > ev_slice.len { return false, Error.none; }
+            let unit = squid_bytes::get_u32(ev_slice, pos);
+            let binding = squid_bytes::get_u32(ev_slice, pos + 4);
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 8);
+            let site_unit = squid_bytes::get_u32(ev_slice, pos + 12);
+            let site_id = squid_bytes::get_u32(ev_slice, pos + 16);
+            let unused_holes = ev_slice[pos + 20] != 0;
+            pos += 21;
+            var ok = true;
+            let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok { return false, Error.none; }
+            let real_id, err = namedWith(g, BindingRef { unit, binding }, ty, unused_holes, g.units[site_unit - 1], site_id, ev_ctx);
+            if err != Error.none { return false, err; }
+            ev_vals.push(g.s.instances[real_id].function);
+            ev_insts.push(real_id);
         } else if tag == PAR_EV_NAMED {
             if pos + 8 > ev_slice.len { return false, Error.none; }
             let unit = squid_bytes::get_u32(ev_slice, pos);

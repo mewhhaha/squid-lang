@@ -1,0 +1,71 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -1733,4 +1733,5 @@
+     if error != Error.none {
+         if !has_peeled {
++            squid_native::debug_write(str("infer_spec ",current_qid," ",target.unit," ",target.binding," ",site.unit," ",site_id,"\n"));
+             abortParallel(g, 8);
+             return 0, Error.unsupported;
+@@ -1803,5 +1804,6 @@
+ }
+ recursive fn inferResultWith(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, unused_holes: bool, site: const Module&, site_id: u32) -> u32, Error {
+-    if g.s.parallel_readonly { abortParallel(g, 8); return 0, Error.unsupported; }
++    if g.s.parallel_readonly {
++        squid_native::debug_write(str("infer ",current_qid," ",key.unit," ",key.id," ",site.unit," ",site_id," ",key.parent,"\n")); abortParallel(g, 8); return 0, Error.unsupported; }
+     let function = g.module.addFunction(g.module.signature([], []));
+     let id = g.s.instances.len as u32;
+@@ -3620,5 +3622,5 @@
+     par_job_epoch = 0;
+     let recording = reloc::isRecording();
+-    let do_trace = emitTracing();
++    let do_trace = true;
+     var sync_buf: u8[>..<] = [];
+     var wave_qidx: u32[>..<] = [];
+@@ -3699,4 +3701,5 @@
+             let save_staged_flag, save_sites_len, save_committed_len = reloc::stagedMark();
+             let before_bodies = reloc::bodyCount();
++            current_qid = p_id;
+             g.s.instances[w_id].emitted = true;
+             let err = squid_direct_function::emitInstance(g, w_id);
+@@ -4157,4 +4160,5 @@
+ ) -> Error, i64 {
+     let count = wave_end - wave_start;
++    squid_native::debug_write(str("wave ",g.s.queue[wave_start]," ",count,"\n"));
+     // Give the longest bodies to workers first. Replies retain their
+     // original queue offsets so the parent still commits in queue order.
+@@ -4360,5 +4364,5 @@
+     var tr_fallback: u64 = 0;
+     var tr_reasons: u64[20] = [0; 20];
+-    let do_trace = emitTracing();
++    let do_trace = true;
+     var next_par: i64 = 0;
+     var next_par_batch: i64 = 0;
+@@ -4441,4 +4445,12 @@
+     }
+     closeEmitPool(pool);
++    for inst, i in g.s.instances {
++        let k = inst.key;
++        if k.kind == InstanceKind.named {
++            let m .= g.units[k.unit-1];
++            let body .= m.body(k.id);
++            if body { squid_native::debug_write(str("final ",i," ",k.unit," ",k.id," ",body.span.start," ",body.span.end,"\n")); }
++        }
++    }
+     if do_trace {
+         var line: u8[>..] = [];
+@@ -4460,2 +4472,7 @@
+     return result_err;
+ }
++
++var current_qid: u32 = 0;
++fn seeRodata(target: BindingRef, staged: bool, len: i64, root:u32, parallel:bool, id:u32) {
++    squid_native::debug_write(str("ro ",if parallel {current_qid} else {id}," ",target.unit," ",target.binding," ",staged as u32," ",len," ",root," ",parallel as u32,"\n"));
++}
+--- a/compiler-goose/src/direct/function_storage.goose
++++ b/compiler-goose/src/direct/function_storage.goose
+@@ -2601,4 +2601,5 @@
+         }
+     }
++    emit::seeRodata(target,staged,children.len,root,g.s.parallel_readonly,g.s.active_instance);
+     if g.s.parallel_readonly {
+         emit::abortParallel(g, 6);

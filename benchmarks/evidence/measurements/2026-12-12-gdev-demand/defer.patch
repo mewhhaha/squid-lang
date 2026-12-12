@@ -1,0 +1,72 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -1774,5 +1774,13 @@
+     if error != Error.none {
+         // Otherwise the body determines its result type: emit it now.
+-        if !has_peeled { return inferResultWith(g, key, env, lowered, unused_holes, site, site_id); }
++        if !has_peeled {
++            // A constant reference consumes the requested type, even when
++            // unused function fields leave holes. The coordinator can infer
++            // the definition's result at its normal position in link order.
++            if g.s.parallel_readonly && !body.is_function && parameters.len == 0 && spec_id == 0 && site_id != 0 && deferConstants() {
++                return addParallelNamed(g, key, env, lowered, ty, unused_holes, site.unit, site_id), Error.none;
++            }
++            return inferResultWith(g, key, env, lowered, unused_holes, site, site_id);
++        }
+         result = peeled;
+     }
+@@ -2239,4 +2247,9 @@
+ let PAR_EV_LAMBDA: u8 = 6;
+ let PAR_EV_NAMED_SPEC: u8 = 7;
++let PAR_EV_INFER_CONSTANT: u8 = 8;
++fn deferConstants() -> bool {
++    let name = "SQUID_SERIAL_CONSTANTS\0";
++    return squid_native::environment_size(name[0]) < 0;
++}
+
+ let PAR_PATCH_CALL: u8 = 1;
+@@ -2905,8 +2918,9 @@
+ }
+
+-fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32) -> u32 {
++fn addParallelNamed(g: Generator&, key: InstanceKey, env: Env, parameters: Tys, result: Ty, unused_holes: bool, site_unit: u32, infer_site: u32 = 0) -> u32 {
+     let ev_idx = par_job_ev_count;
+     par_job_ev_count += 1;
+-    par_ev_bytes.push(PAR_EV_NAMED);
++    par_ev_bytes.push(if infer_site == 0 { PAR_EV_NAMED } else { PAR_EV_INFER_CONSTANT });
++    if infer_site != 0 { packU32Grow(par_ev_bytes, infer_site); }
+     packU32Grow(par_ev_bytes, key.unit);
+     packU32Grow(par_ev_bytes, key.id);
+@@ -3887,5 +3901,11 @@
+             ev_vals.push(g.s.traps.len as u32);
+             ev_insts.push(0);
+-        } else if tag == PAR_EV_NAMED {
++        } else if tag == PAR_EV_NAMED || tag == PAR_EV_INFER_CONSTANT {
++            var infer_site: u32 = 0;
++            if tag == PAR_EV_INFER_CONSTANT {
++                if pos + 4 > ev_slice.len { return false, Error.none; }
++                infer_site = squid_bytes::get_u32(ev_slice, pos);
++                pos += 4;
++            }
+             if pos + 8 > ev_slice.len { return false, Error.none; }
+             let unit = squid_bytes::get_u32(ev_slice, pos);
+@@ -3935,8 +3955,15 @@
+                 let pstart = g.s.tys.len as u32;
+                 for pt in ptmp { g.s.tys.push(pt); }
+-                let made, err = addInstance(g, key, env, Tys { pstart, param_len as u32 }, result_ty, g.units[site_unit - 1], 0);
+-                if err != Error.none { return false, err; }
+-                g.s.instances[made].unused_holes = unused_holes;
+-                real_id = made;
++                let params = Tys { pstart, param_len as u32 };
++                if tag == PAR_EV_INFER_CONSTANT {
++                    let made, err = inferResultWith(g, key, env, params, unused_holes, g.units[site_unit - 1], infer_site);
++                    if err != Error.none { return false, err; }
++                    real_id = made;
++                } else {
++                    let made, err = addInstance(g, key, env, params, result_ty, g.units[site_unit - 1], 0);
++                    if err != Error.none { return false, err; }
++                    g.s.instances[made].unused_holes = unused_holes;
++                    real_id = made;
++                }
+             }
+             ev_vals.push(g.s.instances[real_id].function);

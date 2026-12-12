@@ -73,7 +73,8 @@ io run (x: U32): U32 =>
   return r0 + r1 + r2 + r3 + r4
 "#;
 
-    let built = compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    let built =
+        compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
     built.assert_ok();
     let wasm = built.wasm();
     let wat = disassemble(wasm);
@@ -100,7 +101,8 @@ io run (x: U32): U32 =>
   return a + b.to_u32
 "#;
 
-    let built = compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    let built =
+        compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
     built.assert_ok();
     let wasm = built.wasm();
     let wat = disassemble(wasm);
@@ -150,5 +152,51 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
     b2.assert_ok();
     assert_eq!(call_u32(b2.wasm(), "run", 2), 10);
     assert_eq!(call_u32(b2.wasm(), "run", 5), 105);
+    client.close().unwrap();
+}
+
+#[test]
+fn parallel_constant_requests_preserve_partial_captures_after_edits() {
+    use std::fmt::Write as _;
+
+    // Cross the parallel emission threshold without adding any reachable
+    // functions. The exports below form the first wave of worker jobs.
+    let mut source = format!("const pad: #[U32] = #[{}0]\n", "0, ".repeat(250_999));
+    source.push_str(
+        r#"func shift (a: U32) -> (b: U32): U32 => return a + b
+func migrate x => return x
+func encode (x: U32): U32 => return x * 3
+func decode (x: U32): U32 => return x + 5
+"#,
+    );
+    for i in 0..40 {
+        // The unused polymorphic field leaves the constant's type open.
+        writeln!(
+            source,
+            r#"const codec{i} = {{key: {i}, encode, decode, migrate}}
+io run{i} (x: U32): U32 =>
+  let c = codec{i}
+  let apply = if x < 12 then shift c.key else shift 7
+  return apply (c.encode (c.decode x))"#
+        )
+        .unwrap();
+    }
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", &source).unwrap();
+    let options = BuildOptions {
+        frontend_workers: Some(4),
+        ..BuildOptions::default()
+    };
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
+    let cold = client.build().unwrap();
+    cold.assert_ok();
+    assert_eq!(call_u32(cold.wasm(), "run37", 2), 58);
+    assert_eq!(call_u32(cold.wasm(), "run37", 17), 73);
+
+    client.update("main.sq", source.replace("key: 37,", "key: 82,"));
+    let edited = client.build().unwrap();
+    edited.assert_ok();
+    assert_eq!(call_u32(edited.wasm(), "run37", 2), 103);
+    assert_eq!(call_u32(edited.wasm(), "run36", 2), 57);
     client.close().unwrap();
 }

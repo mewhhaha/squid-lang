@@ -3,6 +3,41 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Deferring constant inference in emission, 12 December 2026
+
+**The emission coordinator uses less CPU. The cold compile remains
+well above the 64 ms target.** The [paired releases and traces](../benchmarks/evidence/measurements/2026-12-12-gdev-demand/README.md)
+show median coordinator CPU savings of 14.7 ms on the newer Gdev copy
+and 13.9 ms on the earlier catalog. The candidate won 35 of 40 emission
+CPU comparisons. On plain builds it won 20 of 40. Paired elapsed
+savings were 7.6 ms (95% interval −36 to 56 ms) and 1.6 ms (−88 to
+48 ms). Neither establishes a wall-time improvement.
+
+Direct call keys from checked Core would have identified only 767
+final instances by three quarters of checking. The subset without
+dependency or linker events accounted for less than 5% of successful
+worker CPU. Instead, the compiler now sends a request when a worker
+needs a constant whose definition requires result inference. The
+worker finishes the caller while the coordinator handles the request
+in order. Workers also defer creating partial applications until
+needed. The newer release trace had 156 fewer queued functions and
+four fewer serial retries. Both new Wasm variants matched the
+reference Pen frame and trace.
+
+A small next experiment is to stop a worker as soon as it needs a
+read-only table it cannot allocate. The affected jobs spent 20 ms of
+worker CPU before retrying. Only the portion after the first miss is
+recoverable. Early exit is local to emission but must unwind temporary
+state correctly.
+
+The larger change is to let workers request immutable tables by binding
+and emit relocations for their addresses. The coordinator would assign
+addresses in queue order, check data limits and record dependencies on
+staged inputs. This touches storage lowering, linking and retained
+edits. The measured ceiling is about 24 ms of serial retry CPU before
+paying for table construction and relocation. The gain on elapsed time
+would likely be smaller.
+
 ## Checking and backend overlap, 12 December 2026
 
 **Neither [overlap experiment](../benchmarks/evidence/measurements/2026-12-12-gdev-overlap/README.md)

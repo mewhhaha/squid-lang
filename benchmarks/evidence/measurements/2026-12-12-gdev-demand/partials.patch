@@ -1,0 +1,23 @@
+--- a/compiler-goose/src/direct/emit.goose
++++ b/compiler-goose/src/direct/emit.goose
+@@ -2248,4 +2248,5 @@
+ let PAR_EV_NAMED_SPEC: u8 = 7;
+ let PAR_EV_INFER_CONSTANT: u8 = 8;
++var parallel_partials = false;
+ fn deferConstants() -> bool {
+     let name = "SQUID_SERIAL_CONSTANTS\0";
+@@ -3629,4 +3630,5 @@
+
+ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
++    parallel_partials = deferConstants();
+     par_base_types = g.types.nodes.len;
+     par_base_spellings = g.types.spellings.len;
+--- a/compiler-goose/src/direct/function.goose
++++ b/compiler-goose/src/direct/function.goose
+@@ -4126,5 +4126,5 @@
+     if (kind == emit::InstanceKind.partial || kind == emit::InstanceKind.primitive) &&
+         arguments.len <= 4 && f.evidence_context == 0 &&
+-        !g.s.parallel_readonly && !g.s.replaying && f.known_closures_len < 64 &&
++        (!g.s.parallel_readonly || emit::parallel_partials) && !g.s.replaying && f.known_closures_len < 64 &&
+         g.types.concrete(full, 0) {
+         var defer_ok = true;
