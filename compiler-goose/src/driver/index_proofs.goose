@@ -87,6 +87,8 @@ struct Failure {
     source_unit: u32 = 0,
     field: FieldRef = FieldRef {..},
     nested: FieldRef = FieldRef {..},
+    declared_only: bool = false,
+    callback_parameter: u32 = 0,
 }
 
 struct OwnerPath {
@@ -5192,15 +5194,17 @@ struct Minimum {
     parameter: u32,
     field: FieldRef = FieldRef {..},
     nested: FieldRef = FieldRef {..},
+    declared_only: bool = false,
     count: u32,
     source_unit: u32,
     source: u32,
     previous: i64 = -1,
-    calls: i64 = 0,
+    uses: i64 = 0,
     seen: i64 = 0,
 }
 
 struct ProofPass {
+    units: const Module[:],
     needs: Minimum[>..<]&,
     heads: dictionary<BindingRef, i64>&,
     visited: bool[>..<]&,
@@ -5213,6 +5217,104 @@ fn firstNeed(pass: const ProofPass&, target: BindingRef) -> i64 {
     let head = pass.heads.get(target);
     if head { return head; }
     return -1;
+}
+
+fn recordMinimum(pass: ProofPass&, m: const Module&, ordinal: i64, item: Minimum) -> bool {
+    var next = item;
+    next.function = BindingRef {m.unit, pass.caller};
+    next.parameter = ordinal as u32;
+    next.uses = 0;
+    next.seen = 0;
+    next.previous = firstNeed(pass, next.function);
+    var at = next.previous;
+    while at >= 0 {
+        let old = pass.needs[at];
+        at = old.previous;
+        // A type guarantee implies a value guarantee, but a value
+        // guarantee alone cannot cover a later replacement.
+        if old.parameter == next.parameter && (old.declared_only || !next.declared_only) &&
+            old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
+    }
+    pass.heads.insert(next.function, pass.needs.len);
+    pass.needs.push(next);
+    return true;
+}
+
+fn withoutUsage(m: const Module&, ty: u32) -> u32 {
+    let n = m.types.node(ty);
+    return if n.tag == types::Tag.usage { n.a } else { ty };
+}
+
+// Follow the type equation created by an update to a different field.
+// A callee_use stores the substitution for a helper's public variables.
+// Trace the equation inside the helper and map its input back to this use.
+recursive fn previousRecordType(m: const Module&, span: types::List, root: u32, name: const u8[:], depth: u32, budget: i64&) -> u32 {
+    if depth >= 16 || budget <= 0 { return 0; }
+    budget--;
+    let goals = m.obligations[span.start..span.start + span.len];
+    for goal in goals {
+        if goal.kind != types::ObligationKind.update || goal.result != root || goal.ty == root { continue; }
+        let changed = m.fieldSpelling(goal.name);
+        if changed.present && changed.value != name { return withoutUsage(m, goal.ty); }
+    }
+    for goal in goals {
+        if goal.kind != types::ObligationKind.callee_use { continue; }
+        let product = m.types.node(goal.ty);
+        if product.tag != types::Tag.product { continue; }
+        let args = m.types.list(types::List {product.a, product.b});
+        let decl = goal.identity.decl;
+        if decl == 0 || decl >= m.bindings.len { continue; }
+        let binding = m.binding(decl);
+        let vars = m.types.list(binding.public_variables);
+        for arg, i in args {
+            if arg != root || i >= vars.len { continue; }
+            var current = vars[i];
+            while current != 0 && budget > 0 {
+                current = previousRecordType(m, binding.scheme.obligations, current, name, depth + 1, budget);
+                let param = findParamIndex(vars, current);
+                if param >= 0 && param < args.len {
+                    if args[param] != root { return args[param]; }
+                    break;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// A callback may replace any field. Only a guarantee on every value of
+// the instantiated record type survives, never a guard on the old value.
+fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Minimum) -> bool {
+    if need.field.symbol == 0 { return false; }
+    let body .= m.body(pass.caller);
+    if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
+    let name = fieldName(pass.units, need.field);
+    var root = withoutUsage(m, ty);
+    var budget: i64 = 128;
+    while budget > 0 {
+        if m.types.node(root).tag != types::Tag.variable { break; }
+        for p, pi in m.bodyParameters(body) {
+            if p.binding == 0 || withoutUsage(m, p.ty) != root { continue; }
+            var next = need;
+            next.declared_only = true;
+            return recordMinimum(pass, m, pi, next);
+        }
+        root = previousRecordType(m, body.scheme.obligations, root, name, 0, budget);
+    }
+    return false;
+}
+
+// Use the parameter type instantiated at this call, before considering
+// any value-specific information about the expression supplied for it.
+fn instantiatedParameter(m: const Module&, signature: u32, ordinal: u32) -> u32 {
+    var ty = signature;
+    for i in 0..(ordinal + 1) {
+        let arrow = m.types.node(withoutUsage(m, ty));
+        if arrow.tag != types::Tag.function { return 0; }
+        if i == ordinal { return arrow.a; }
+        ty = arrow.b;
+    }
+    return 0;
 }
 
 fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], target: OwnerPath, facts: const Fact[:], need: Minimum) -> bool {
@@ -5239,9 +5341,6 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
     let body .= m.body(pass.caller);
     if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
     var next = need;
-    next.function = BindingRef {m.unit, pass.caller};
-    next.calls = 0;
-    next.seen = 0;
     if path.field1 != 0 {
         let first = m.fieldSpelling(path.field1);
         if !first.present || need.nested.symbol != 0 { return false; }
@@ -5262,20 +5361,9 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
             if path.binding != p.binding { continue; }
         } else if !keepsLength(m, definitions, path.binding, p.binding) { continue; }
         if lastOwnerInvalidation(m, definitions, p.binding, facts) >= 0 { return false; }
-        next.parameter = pi as u32;
-        next.previous = firstNeed(pass, next.function);
-        var at = next.previous;
-        while at >= 0 {
-            let old = pass.needs[at];
-            at = old.previous;
-            if old.parameter == next.parameter &&
-                old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
-        }
-        pass.heads.insert(next.function, pass.needs.len);
-        pass.needs.push(next);
-        return true;
+        return recordMinimum(pass, m, pi, next);
     }
-    return false;
+    return requireDeclaredMinimum(pass, m, m.binding(path.binding).ty, next);
 }
 
 fn inferMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], path: OwnerPath, index: u32, facts: const Fact[:], site: u32) -> bool {
@@ -5308,20 +5396,26 @@ fn declaredMemberType(m: const Module&, ty: u32, member: const u8[:]) -> u32 {
     return 0;
 }
 
-fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:]) -> Interval {
-    var budget: i64 = 192;
-    var bound = Interval {0, 0xffffffff};
-    var ty = declaredMemberType(m, m.typeOf(arg), member);
-    if inner.len != 0 {
-        if ty != 0 { ty = declaredMemberType(m, ty, inner); }
-    } else {
-        bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget);
-    }
+fn declaredMemberRange(m: const Module&, record: u32, member: const u8[:], inner: const u8[:]) -> Interval {
+    var ty = if member.len == 0 { record } else { declaredMemberType(m, record, member) };
+    if inner.len != 0 && ty != 0 { ty = declaredMemberType(m, ty, inner); }
     if ty != 0 {
         let fixed, known = literalLengthFromType(m, ty);
         if known { return Interval {fixed, fixed}; }
         let minimum = storage::minLengthOf(m.types, ty);
-        if minimum.present && minimum.value > bound.lo && minimum.value <= bound.hi { bound.lo = minimum.value; }
+        if minimum.present { return Interval {minimum.value, 0xffffffff}; }
+    }
+    return Interval {0, 0xffffffff};
+}
+
+fn memberMinimum(units: const Module[:], m: const Module&, definitions: const u32[:], arg: u32, member: const u8[:], inner: const u8[:], facts: const Fact[:]) -> Interval {
+    var budget: i64 = 192;
+    var bound = declaredMemberRange(m, m.typeOf(arg), member, inner);
+    if bound.lo == bound.hi { return bound; }
+    if inner.len == 0 {
+        let minimum = bound.lo;
+        bound = fieldLengthRange(units, m, definitions, arg, member, facts, budget);
+        if minimum > bound.lo && minimum <= bound.hi { bound.lo = minimum; }
     }
     let b = local(m, arg);
     if b == 0 || lastOwnerInvalidation(m, definitions, b, facts) >= 0 { return bound; }
@@ -5369,8 +5463,9 @@ fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const 
 }
 
 fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> Failure {
-    let call = m.call(id);
-    let target = referenceTarget(units, m, call.target);
+    let reference = m.node(id).tag == core::Tag.reference;
+    let ref = if reference { m.reference(id) } else { m.call(id).target };
+    let target = referenceTarget(units, m, ref);
     let repeated = pass.visited[id];
     pass.visited[id] = true;
     var at = firstNeed(pass, target);
@@ -5380,42 +5475,53 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
         at = need.previous;
         if ni >= pass.end { continue; }
         if !repeated { pass.needs[ni].seen++; }
-        if need.parameter >= call.arguments.len { return Failure {node: id, ..}; }
-        let arg = call.arguments[need.parameter];
+        if !reference && need.parameter >= m.children(id).len { return Failure {node: id, ..}; }
+        let arg = if reference { id } else { m.children(id)[need.parameter] };
         var budget: i64 = 192;
         var range = Interval {0, 0xffffffff};
-        var current = arg;
-        var path = OwnerPath {..};
-        while need.field.symbol != 0 {
-            let name = fieldName(units, need.field);
-            range = memberMinimum(units, m, definitions, current, name, fieldName(units, need.nested), facts);
-            if range.lo >= need.count || range.hi < need.count { break; }
-            // A literal or replacement starts a new proof at the assigned
-            // value. Consume exactly one component before checking it.
-            if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
-            let _, value = fieldSource(m, origin(m, definitions, current), name);
-            if value == 0 {
-                path = extractOwnerPath(m, definitions, current);
-                if path.field1 == 0 {
-                    let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, name);
-                    if owner != 0 { path.binding = owner; }
+        // A function reference can be invoked with any value allowed by
+        // its signature. It never inherits a guard from a particular call.
+        if reference || need.declared_only {
+            let signature = if reference { m.typeOf(id) } else { m.call(id).callee_type };
+            let ty = instantiatedParameter(m, signature, need.parameter);
+            range = declaredMemberRange(m, ty, fieldName(units, need.field), fieldName(units, need.nested));
+            if range.lo >= need.count || requireDeclaredMinimum(pass, m, ty, need) { continue; }
+        } else {
+            var current = arg;
+            var path = OwnerPath {..};
+            while need.field.symbol != 0 {
+                let name = fieldName(units, need.field);
+                range = memberMinimum(units, m, definitions, current, name, fieldName(units, need.nested), facts);
+                if range.lo >= need.count || range.hi < need.count { break; }
+                // A literal or replacement starts a new proof at the assigned
+                // value. Consume exactly one component before checking it.
+                if lastOwnerInvalidation(m, definitions, local(m, current), facts) >= 0 { break; }
+                let _, value = fieldSource(m, origin(m, definitions, current), name);
+                if value == 0 {
+                    path = extractOwnerPath(m, definitions, current);
+                    if path.field1 == 0 {
+                        let owner = forwardedRecord(units, m, definitions, facts, pass.caller, current, name);
+                        if owner != 0 { path.binding = owner; }
+                    }
+                    break;
                 }
-                break;
+                current = value;
+                need.field = need.nested;
+                need.nested = FieldRef {..};
             }
-            current = value;
-            need.field = need.nested;
-            need.nested = FieldRef {..};
+            if need.field.symbol == 0 {
+                range = lengthRange(units, m, definitions, current, facts, budget);
+                path = extractOwnerPath(m, definitions, current);
+            }
+            if range.lo >= need.count { continue; }
+            if range.hi >= need.count && requireMinimum(pass, m, definitions, path, facts, need) { continue; }
+            if path.binding == 0 && range.hi >= need.count && requireDeclaredMinimum(pass, m, m.typeOf(current), need) { continue; }
         }
-        if need.field.symbol == 0 {
-            range = lengthRange(units, m, definitions, current, facts, budget);
-            path = extractOwnerPath(m, definitions, current);
-        }
-        if range.lo >= need.count { continue; }
-        if range.hi >= need.count && requireMinimum(pass, m, definitions, path, facts, need) { continue; }
         return Failure {
             node: arg, impossible: range.hi < need.count, minimum: need.count,
             source: need.source, source_unit: need.source_unit,
-            field: pass.needs[ni].field, nested: pass.needs[ni].nested, ..};
+            field: pass.needs[ni].field, nested: pass.needs[ni].nested, declared_only: need.declared_only,
+            callback_parameter: if reference { need.parameter + 1 } else { 0 }, ..};
     }
     return Failure {..};
 }
@@ -5424,8 +5530,8 @@ fn unproven(need: Minimum) -> Failure {
     return Failure {node: need.source, unit: need.source_unit, ..};
 }
 
-// A first-class reference, implicit dispatch or host entry can bypass
-// direct calls. Do not elide a check when the set of uses is open.
+// Implicit dispatch and host entries have no explicit signature to
+// check at the use. They still require a local proof.
 fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pass: const ProofPass&) -> Failure {
     if target.binding != 0 {
         let resolved = referenceTarget(units, m, target);
@@ -5441,14 +5547,12 @@ fn indirectUse(units: const Module[:], m: const Module&, target: BindingRef, pas
 fn checkUses(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, bool {
     var active = false;
     for node, id in m.nodes {
-        if node.tag == core::Tag.reference {
-            let failed = indirectUse(units, m, m.reference(id as u32), pass);
-            if failed.node != 0 { return failed, false; }
-        } else if node.tag == core::Tag.call {
-            let target = referenceTarget(units, m, m.call(id as u32).target);
+        if node.tag == core::Tag.reference || node.tag == core::Tag.call {
+            let ref = if node.tag == core::Tag.reference { m.reference(id as u32) } else { m.call(id as u32).target };
+            let target = referenceTarget(units, m, ref);
             var at = firstNeed(pass, target);
             while at >= pass.start {
-                if at < pass.end { pass.needs[at].calls++; active = true; }
+                if at < pass.end { pass.needs[at].uses++; active = true; }
                 at = pass.needs[at].previous;
             }
         }
@@ -5482,7 +5586,10 @@ fn describeFailure(units: const Module[:], failure: Failure, origin_path: const 
         else { message.append("Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."); }
         return;
     }
-    message.append("This argument");
+    if failure.callback_parameter != 0 {
+        message.append("Callback parameter ");
+        squid_direct_function::appendU32Dec(message, failure.callback_parameter);
+    } else { message.append("This argument"); }
     if failure.field.symbol != 0 {
         message.append("'s field `");
         message.append(fieldName(units, failure.field));
@@ -5497,6 +5604,8 @@ fn describeFailure(units: const Module[:], failure: Failure, origin_path: const 
     message.append(" at byte ");
     squid_direct_function::appendU32Dec(message, units[failure.source_unit - 1].span(failure.source).start);
     if failure.impossible { message.append(". The argument is too short."); }
+    else if failure.callback_parameter != 0 { message.append(". The callback signature must guarantee this length."); }
+    else if failure.declared_only { message.append(". A replacement can change the length. Give the field a minimum length in its type."); }
     else { message.append(". Check the length before calling."); }
 }
 
@@ -5512,14 +5621,14 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
     var needs: Minimum[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
-    var pass = ProofPass {needs: needs, heads: heads, visited: visited, ..};
+    var pass = ProofPass {units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
             if pass.end != 0 {
                 let failed, active = checkUses(units, m, pass);
                 if failed.node != 0 { return failed, err::Error.none; }
                 if !active { continue; }
-                // Compare distinct visited call nodes against the whole
+                // Compare visited call and reference nodes against the whole
                 // module inventory, including uses outside the body walk.
                 visited.resize(0, false);
                 visited.resize(m.nodes.len, false);
@@ -5532,7 +5641,7 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
             }
         }
         for need in needs[pass.start..pass.end] {
-            if need.calls == 0 || need.seen != need.calls { return unproven(need), err::Error.none; }
+            if need.uses == 0 || need.seen != need.uses { return unproven(need), err::Error.none; }
         }
         if pass.end == needs.len { return Failure {..}, err::Error.none; }
         pass.start = pass.end;
@@ -5933,7 +6042,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         if n.tag == core::Tag.suite || n.tag == core::Tag.use_batch || n.tag == core::Tag.block_ {
             return visitSuite(pass, units, graph, definitions, m.children(id), facts, depth, n.tag != core::Tag.use_batch);
         }
-        if pass.end != 0 && n.tag == core::Tag.call {
+        if pass.end != 0 && (n.tag == core::Tag.call || n.tag == core::Tag.reference) {
             let failed = checkMinimums(pass, units, m, definitions, id, facts[..]);
             if failed.node != 0 { return failed; }
         }

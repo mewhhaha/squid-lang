@@ -989,10 +989,24 @@ io sample (n: U32): U32 => first { pool: { values: #[n] } }
 
 Passing `{ pool: { values: #[] } }` makes the diagnostic name
 `pool.values`. Writing an element of an owned array preserves its length.
-Replacing `pool` or `pool.values` requires a fresh proof. The compiler
-follows direct calls across modules. For a callback, an unused helper or
-a host entry, give the parameter an appropriate length in its type or
-guard the access locally.
+Replacing `pool` or `pool.values` requires a fresh proof. A length guard
+on the old value cannot prove anything about the replacement.
+
+A callback can supply that proof through its signature. Here every
+`World` has a nonempty array, so `read` can safely call `head` with
+any `World` it receives.
+
+```squid
+type World = { pool: { values: #[1; U32] } }
+func head world: U32 => world.pool.values[0]
+func read (get: World -> U32) -> (world: World): U32 => get world
+io demo (n: U32): U32 => read head { pool: { values: #[n] } }
+```
+
+Changing the field type to `#[U32]` loses the guarantee even though
+`demo` passes a one-element literal. Each use of `head` must satisfy
+its requirement. For an unused helper or a host entry, specify a length
+in the parameter type or guard the access locally.
 
 You can also put the check in a validator. Here `require` traps when
 its argument is false. Once `exact` returns, the decoder knows that both

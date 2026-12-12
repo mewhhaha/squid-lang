@@ -1,0 +1,19 @@
+type Pool is data = $Pool { state: #[1; U32], tag: U32 }
+type Initial = { salt: Pool, counter: Bool }
+type World = { salt: Pool, counter: U32 }
+type Hooks world = { reset: own world -> world }
+func head access: U32 => access.salt.state[0]
+func begin (hooks: Hooks world) -> (own access): U32 =>
+  access := hooks.reset (own access)
+  return head access
+func reset (w: own World): World =>
+  w.salt := $Pool { state: #[72u32], tag: 1 }
+  return w
+func clear (own world) =>
+  world.counter := 0u32
+  return world
+func launch hooks -> (own world) =>
+  world := clear world
+  return begin hooks (own world)
+func read (world: own Initial): U32 => launch { reset } world
+io run (n: U32): U32 => read { counter: false, salt: $Pool { state: #[n], tag: 0 } }

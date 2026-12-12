@@ -139,7 +139,7 @@ builds. With the edits, 1,461 Gdev, 552 Ink and 71 Wchair Squid checks
 passed. This covers the guest suites and a single frame. The isolated
 source copies omitted the sibling projects' separate native Rust suites.
 
-## Minimum lengths at direct calls
+## Minimum lengths at function uses
 
 A strict build can prove a constant read or write inside a helper from
 all its callers. For example, `s.values[1]` requires at least two elements
@@ -159,10 +159,11 @@ literal can pass the requirement to the array stored in that field.
 
 An equal or stronger requirement already recorded on the same parameter
 and field path ends that propagation path. A recursive call with a different
-argument still needs a proof. The checker compares distinct visited calls
-with the inventory of uses. Missing callers, indirect references and
-implicit dispatch prevent this inference. Host entries cannot assume a
-minimum from other Squid calls. Failed checks discard all conditional
+argument still needs a proof. The checker compares visited calls and
+function references with the inventory of uses. Missing uses and implicit
+dispatch prevent this inference. An explicit reference needs a guarantee
+from its instantiated signature. Host entries cannot assume a minimum
+from other Squid calls. Failed checks discard all conditional
 marks before emission. An edited strict project rechecks the requirements
 even for cached dependencies. An unchanged build can reuse a validated
 result. Runtime index mode skips the analysis.
@@ -449,15 +450,83 @@ The ranges overlapped at 559–623 ms and 540–724 ms. Both compilers
 again produced the same two Wasm variants at eight workers in a
 separate comparison. Both variants passed Wasm validation.
 
+### Replacements and callbacks
+
+Gdev's scene initialization passes an owned record through several
+helpers and callbacks. The original value can be gone by the time
+`buildings.reset_storage` reads `access.buildings.state[0]`. At
+`ab6a6773`, following value identity stopped there. A second use
+passes the same reset function to `persist.restore_into` as a callback.
+
+The checker now distinguishes two ways to satisfy the requirement.
+
+- An individual argument can have enough elements because of a literal,
+  an earlier guard or a length-preserving operation.
+- Every value of the instantiated parameter type can have enough
+  elements because of a fixed or minimum field length. Only this
+  guarantee can pass through a replacement or an explicit function
+  reference. When both requirements reach the same parameter, a proof
+  about the individual argument cannot discharge the type requirement.
+
+For a generic record, the checker finds a parameter with the same type
+variable. An update to a different field can change the record type.
+The checker's update constraint still equates the types of untouched
+fields. A `callee_use` constraint maps the helper's public type variables
+to their instantiations at the call. The proof follows those mappings
+into and out of helpers, stopping at an update to the required field,
+an unknown relationship or the traversal limit. The
+[fixture](../../compiler-goose/tests/fixtures/replaced_record_minimum.sq)
+changes a sibling field from `Bool` to `U32` before a callback replaces
+the pool. The executed Wasm reads 72 from the replacement.
+
+On the same 29-line Gdev overlay, following the parameter's type
+variable proved 13 of the remaining 40 nested `state` accesses.
+Following update constraints through helpers brought the total to 16.
+Checking concrete callback signatures raised it to 22. Propagating the
+requirement through generic callbacks raised it to **28 of 40**, including
+12 writes and all nine sites that failed in `scenes.sq`. This brings
+the cumulative count to 211 distinct original Gdev failures resolved.
+No previously proved sites were lost. Unedited Gdev, Wchair and Ink
+gained no proofs in this step.
+
+An executable strict case used Gdev's celebrations, speech and wind
+storage and reset helpers with a simplified scene hook and restore
+callback. At `ab6a6773` the first celebrations write failed. The
+new Wasm returned 4,250 for scene initialization and 4,249 for restore
+with each input seed (0, 42 and 1,234,567).
+
+With runtime checks, the three unedited snapshots emitted identical
+Wasm to `ab6a6773` with one worker. The live eight-worker Gdev builds
+also matched. The first hardware frame PNG and trace matched with and
+without the singleton declarations.
+
+Ten alternating cold build pairs used the unedited Gdev snapshot,
+runtime checks, eight workers and 340 fresh modules. Median wall time
+was 1,291 ms at `ab6a6773` and 1,204 ms with this change. The machine
+was busy. The ranges were 880–1,744 ms and 988–2,511 ms, and each
+compiler won five pairs. Median CPU time was 3,730 ms and 3,708.5 ms.
+This run does not establish a speed change.
+
+### Ink focus state
+
+Declaring `Focus.state` as `#[1; FocusState]` in Ink's `lib/ui/tree.sq`
+resolved five original failures in Ink. With the Gdev overlay, the same
+declaration proved the write in `library.sq` locally and two more accesses
+in `ui/menu.sq` and `world_storage.sq` through callers. This brings Gdev
+to 214. Wchair's proof count was unchanged.
+
+The declaration excludes empty and multi-element focus storage. Eight
+Ink test and benchmark locals explicitly widened a one-element literal
+to `#[tree.FocusState]`. Removing those annotations let the checker infer
+the length. With the edits in isolated source copies, Gdev passed 1,461
+guest and 16 native checks. Ink at `6aeeb006` passed 564 guest and 268
+native checks. The first Gdev frame and trace still matched.
+
 ## Remaining work
 
-A resource with a guaranteed lifetime can use a fixed field declaration.
-This preserves the length for every reader, at the cost of excluding empty
-or differently sized values. An explicitly dynamic field still carries
-no length guarantee across a function boundary.
-
-A sequence of helpers can rebuild the same record many times. For
-example, Gdev's scene initialization passes `access` through several
-resets and callbacks before calling `buildings.reset_storage`. Tracking
-which fields each helper can replace could preserve more proofs across
-that sequence. An unknown callback still needs an explicit guarantee.
+Nine of the original 40 nested Gdev sites remain after both overlays.
+Seven lack a complete set of observed uses in the survey. Two reads in
+`salt_simulation.sq` fail at calls to `append_brick` and
+`redirect_overflow` inside the loop over arrived bricks. The next
+experiment is to track which nested field types survive each trip
+around that loop, including branches that reassign `access.salt`.

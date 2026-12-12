@@ -457,10 +457,16 @@ unique ownership (`own`) rather than separate grow/resize types:
   fields can require at least `k + 1` elements at each direct call. A
   forwarding function may pass the requirement to its callers if it
   preserves that length. Replacing the collection or an enclosing record
-  requires a proof for the replacement.
-  Recursive calls have the same obligation. The checker requires a known
-  set of direct uses and rejects a missing proof, including an unknown
-  argument length. Host inputs and indirect uses require an independent
+  requires a proof for the replacement. A fixed or minimum field length
+  guaranteed by the instantiated record type applies to every value of
+  that type. A guard on the old value cannot establish that guarantee.
+  Updating another field preserves the required field's type.
+
+  The checker verifies every direct call, including recursive calls, and
+  every explicit reference to the function. A callback's instantiated
+  parameter type must guarantee the required length for every invocation.
+  A missing use, an unproved argument or an unresolved callback prevents
+  this inference. Host inputs and implicit dispatch require an independent
   proof inside the function. Runtime index mode retains its usual checks.
 - **Successful validation** can establish a strict bounds proof for later
   statements in a sequential suite. A direct validator can establish a

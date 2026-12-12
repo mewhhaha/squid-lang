@@ -1300,6 +1300,110 @@ io run (i: U32): U32 => first #[i] i
 }
 
 #[test]
+fn replaced_records_need_a_guarantee_on_the_instantiated_type() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/replaced_record_minimum.sq");
+    for program in [
+        source.to_owned(),
+        source.replace("#[1; U32]", "#[1..; U32]"),
+    ] {
+        let result = strict_compile(&program, false);
+        assert_no_bounds(&result, |_| true);
+        assert_eq!(word(&mut guest(&result), "run", 11), 72);
+    }
+    let dynamic = source
+        .replace("#[1; U32]", "#[U32]")
+        .replace("#[72u32]", "#[]");
+    let failed = strict_compile(&dynamic, true);
+    failed.assert_fails_with_code("index_proof_required");
+    let message = &failed.diagnostics[0].message;
+    assert!(
+        message.contains("salt.state") && message.contains("replacement"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_guard_before_reset_cannot_discharge_a_post_reset_requirement() {
+    let source = r####"type World = { salt: { state: #[U32] } }
+type Hooks world = { reset: own world -> world }
+func head access: U32 => access.salt.state[0]
+func begin (hooks: Hooks world) -> (own access): U32 =>
+  let before = head access
+  access := hooks.reset (own access)
+  return head access + before
+func reset (w: own World): World =>
+  w.salt.state := #[]
+  return w
+func read (world: own World): U32 =>
+  if world.salt.state.length == 0:
+    return 0
+  return begin { reset } world
+io run (n: U32): U32 => read { salt: { state: #[n] } }
+"####;
+    reject_index_proof(source, "index_proof_required");
+    let (helpers, _) = source.split_once("func read ").unwrap();
+    let literal = format!(
+        "{helpers}io run (n: U32): U32 => begin {{ reset }} {{ salt: {{ state: #[n] }} }}\n"
+    );
+    reject_index_proof(&literal, "index_proof_required");
+}
+
+#[test]
+fn replacing_the_required_field_breaks_the_original_record_type_proof() {
+    let source = r####"type Pool is data = $Pool { state: #[1; U32], tag: U32 }
+type Initial = { salt: Pool, counter: U32 }
+type World = { salt: { state: #[U32], tag: U32 }, counter: U32 }
+type Hooks world = { reset: own world -> world }
+func head access: U32 => access.salt.state[0]
+func begin (hooks: Hooks world) -> (own access): U32 =>
+  access := hooks.reset (own access)
+  return head access
+func reset (w: own World): World =>
+  w.salt := { state: #[], tag: 1 }
+  return w
+func clear (own world) =>
+  world.salt := { state: #[1u32], tag: 0u32 }
+  return world
+func launch hooks -> (own world) =>
+  world := clear world
+  return begin hooks (own world)
+func read (world: own Initial): U32 => launch { reset } world
+io run (n: U32): U32 => read { counter: 1u32, salt: $Pool { state: #[n], tag: 0 } }
+"####;
+    reject_index_proof(source, "index_proof_required");
+}
+
+#[test]
+fn callback_parameter_bounds_are_checked_at_every_instantiation() {
+    let source = r####"type World = { salt: { state: #[1; U32] } }
+func head access: U32 => access.salt.state[0]
+func restore (read: world -> U32) -> (value: world) => read value
+func decode access => restore head access
+func run_with (world: World): U32 => decode world
+io run (n: U32): U32 => run_with { salt: { state: #[n] } }
+"####;
+    let result = strict_compile(source, false);
+    assert_eq!(word(&mut guest(&result), "run", 23), 23);
+    reject_index_proof(
+        &source.replace("#[1; U32]", "#[U32]"),
+        "index_proof_required",
+    );
+    let mixed = source.to_owned()
+        + r####"func other (read: { salt: { state: #[U32] } } -> U32): U32 =>
+  read { salt: { state: #[] } }
+io also (): U32 => other head
+"####;
+    let failed = strict_compile(&mixed, true);
+    failed.assert_fails_with_code("index_proof_required");
+    let message = &failed.diagnostics[0].message;
+    assert!(
+        message.contains("Callback parameter 1") && message.contains("salt.state"),
+        "{message}"
+    );
+}
+
+#[test]
 fn nested_updates_use_the_callers_declared_length() {
     let source = include_str!("../../../../compiler-goose/tests/fixtures/nested_minimum.sq");
     let result = strict_compile(source, false);
