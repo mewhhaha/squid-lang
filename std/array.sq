@@ -40,6 +40,8 @@ pub func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
   let size = values.length
   if size == 0:
     return $Nothing
+  if needle > values.at (size - 1):
+    return $Nothing
   let base = 0
   // Keep the last value <= needle in the candidate interval if one exists.
   for ever:
