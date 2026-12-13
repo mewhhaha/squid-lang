@@ -2061,7 +2061,7 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         if g.hasUnit(resolved_g.unit) {
             let tm .= g.units[resolved_g.unit - 1];
             let tbody .= tm.body(resolved_g.binding);
-            if tbody && forwardsGenerate(tm, tbody) {
+            if tbody && forwardsArrayOp(tm, tbody, collections::Op.generate) {
                 let out_ty, ok_out = lowerInEnv(g, m, m.typeOf(id), f.env);
                 if ok_out && tagOf(g, out_ty) == wasmty::Tag.array {
                     gen_wrap = true;

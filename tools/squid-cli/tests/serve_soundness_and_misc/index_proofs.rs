@@ -2506,3 +2506,74 @@ fn descending_cursor_and_index_updates_sort_stable_runs() {
         reject_index_proof(&bad, "index_proof_required");
     }
 }
+
+#[test]
+fn stable_merge_proves_exclusive_cursors_and_swapped_index_buffers() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/merged_index_runs.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for n in [0u32, 1, 15, 16, 17, 31, 32, 33, 41, 63, 64, 65, 127, 128] {
+        let mut ids: Vec<_> = (0..n).collect();
+        ids.sort_by_key(|&i| (n - i) % 5);
+        let expected = ids
+            .into_iter()
+            .fold(0u32, |hash, i| hash.wrapping_mul(31).wrapping_add(i));
+        assert_eq!(word(&mut guest, "run", n), expected, "n = {n}");
+    }
+    for bad in [
+        source.replace("let i = low", "let i = low + 1"),
+        source.replace("let j = mid", "let j = mid + 1"),
+        source.replace("j >= high", "j > high"),
+        source.replace("i := self + 1", "i := self + 2"),
+        source.replace("j := self + 1", "j := self + 2"),
+        source.replace("i := self + 1", "i := self + 1\n          j := self + 1"),
+        source.replace(
+            "i := self + 1",
+            "if k == 1:\n            j := self + 2\n            continue\n          i := self + 1",
+        ),
+        source.replace("dst[k] := ids[i]", "dst[k] := ids[j]"),
+        source.replace("dst = Array.create n 0", "dst = Array.create (n - 1) 0"),
+        source.replace("dst = Array.create n 0", "dst = Array.create n n"),
+        source.replace("dst[k] := ids[j]", "dst[k] := n"),
+        source.replace(
+            "    let tmp",
+            "    if width == 16:\n      ids := Array.create n n\n      continue\n    let tmp",
+        ),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn swapped_buffers_keep_lengths_and_element_bounds_on_every_exit() {
+    let source = r#"io run (n: U32): U32 =>
+  let values = @array.generate n (func (i: U32) => i + 1)
+  let ids = @array.generate n (func (i: U32) => i)
+  let dst = @array.fill n 0u32
+  for k in 0..n:
+    if k == 2:
+      break
+    dst[k] := ids[k]
+    let tmp = ids
+    ids := dst
+    dst := tmp
+  let hash = 0u32
+  for i in 0..n:
+    hash := hash * 10 + values[ids[i]] + values[dst[i]]
+  return hash
+"#;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (n, expected) in [(0, 0), (1, 2), (2, 22), (3, 224)] {
+        assert_eq!(word(&mut guest, "run", n), expected);
+    }
+    for bad in [
+        source.replace("      break", "      dst[k] := n\n      break"),
+        source.replace("      break", "      ids[k] := n\n      break"),
+        source.replace("@array.fill n 0u32", "@array.fill (n - 1) 0u32"),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}

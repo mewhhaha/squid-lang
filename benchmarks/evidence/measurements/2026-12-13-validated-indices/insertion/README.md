@@ -68,8 +68,9 @@ frozen Gdev (341 modules), Wchair (118) and an import-only Ink entry
 Wasm. Both passed validation and produced identical PNGs and frame
 traces for one hardware frame in Pen.
 
-The insertion stage extracted from Ink's generic `short_order` now
-compiles in strict mode. The full helper still needs evidence for the
-merge stage. A scratch version compiled with checks for matching buffer
-lengths, in-range IDs after swapping buffers and a nonexhausted right
-cursor. The sibling sources are unchanged.
+At this revision, the insertion stage extracted from Ink's generic
+`short_order` compiled in strict mode. The full helper still needed checks
+for matching buffer lengths, in-range IDs after swapping buffers and a
+nonexhausted right cursor. [Merging runs](../merging/) covers the
+subsequent proof and full sort measurements. The sibling sources are
+unchanged.

@@ -116,6 +116,36 @@ combines these proofs in an insertion sort. The
 [execution measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/insertion/)
 compare it with explicit guards and runtime checks.
 
+### Merging runs
+
+Two facts make a buffer swap safe. Each buffer has an exact length,
+and each element is below a known limit. The limit can differ from
+the length. A zero-filled `U32` buffer of length `n` satisfies both
+properties with bound `n`, vacuously for an empty buffer.
+
+The checker groups up to 16 loop variables that agree on both
+properties with the first eligible buffer. It assumes their element
+bounds at iteration entry while tracing the next versions back to
+any of those entry buffers. It follows direct aliases, indexed writes
+and joins, checking all exits as well as the normal backedge. Each
+source read needs its own bounds proof. The group shares a budget of
+128 steps. If any member fails, the checker discards the assumptions
+and still tries the independent proofs.
+
+For `k` in `low..high`, let `i` start at `low` and `j` at `mid`.
+The branch joins must show that exactly one cursor advances by one
+and the other is unchanged. The checker declines this proof if a
+`continue` targets the loop. At every iteration entry,
+`i + j <= k + mid` in mathematical integers. A wrapping increment
+can only decrease the left side. The compiler emits no sum.
+
+In the false arm of `i < mid and (j >= high or p)`, either
+`i >= mid`, which implies `j <= k < high`, or the disjunction was
+false, which implies `j < high` directly. The checker records that
+bound only for this arm. The [full sort](../../compiler-goose/tests/fixtures/merged_index_runs.sq)
+uses the proof for three merge passes in the
+[short-array benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/merging/).
+
 ### Returning an array of positions
 
 A direct producer can establish both `result.length == n` and

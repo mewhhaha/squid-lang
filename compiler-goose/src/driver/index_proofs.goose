@@ -61,6 +61,9 @@ struct Fact {
     // A U32 bound, or a collection argument whose length is the bound.
     element_limit: u32 = 0,
     element_binding: u32 = 0,
+    // The guard is known false only inside this specific else arm.
+    else_branch: u32 = 0,
+    false_guard: u32 = 0,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -3363,6 +3366,9 @@ fn provenViewSpan(units: const Module[:], m: const Module&, definitions: const u
             if exact_len != 0 {
                 if exact_start == 0 {
                     if sameIndexBound(units, m, definitions, exact_len, bound) { return true; }
+                    let a, b, is_min = matchMinExpr(units, m, definitions, bound);
+                    if is_min && (sameIndexBound(units, m, definitions, exact_len, a) ||
+                        sameIndexBound(units, m, definitions, exact_len, b)) { return true; }
                     let bo = lengthTargetNode(units, m, origin(m, definitions, bound));
                     let bo_b = local(m, bo);
                     if bo_b != 0 {
@@ -4983,21 +4989,26 @@ recursive fn bindingAtMostConst(
 // Trace the actual array versions, not the length-only definitions
 // synthesized for joins. Every write must use a value already in range.
 recursive fn preservesIndexBound(units: const Module[:], m: const Module&, definitions: const u32[:],
-    binding: u32, entry: u32, limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    binding: u32, roots: const u32[:], limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
     if binding == 0 || budget <= 0 { return false; }
-    if binding == entry { return true; }
+    if inBindingSet(roots, roots.len, binding) { return true; }
     budget--;
     let init = m.binding(binding).initializer;
     if init != 0 {
-        if definitions[binding] != init || m.node(init).tag != core::Tag.update { return false; }
+        if definitions[binding] != init { return false; }
+        if m.node(init).tag == core::Tag.reference {
+            return preservesIndexBound(units, m, definitions, local(m, init), roots, limit, facts, budget);
+        }
+        if m.node(init).tag != core::Tag.update { return false; }
         let path = m.updateSelectors(init);
         if path.len != 1 || path[0].kind != core::UpdateKind.index { return false; }
         let update = m.updateInfo(init);
         let prior = local(m, update.root);
         let source = elementSource(m, definitions, update.value, []);
-        // Accept a saved element from iteration entry, a read immediately
-        // before this write, or the position of a bounded enclosing loop.
-        if source == 0 || (source != entry && source != prior) {
+        // A saved entry value, the previous version, or another bounded
+        // source all work. The source read itself is checked separately.
+        if source == 0 || (source != prior && !inBindingSet(roots, roots.len, source) &&
+            !sameIndexBound(units, m, definitions, limit, indexEvidence(facts[..], source).element_limit)) {
             let slot = local(m, update.value);
             if slot == 0 { return false; }
             var bounded = false;
@@ -5010,21 +5021,21 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
             }
             if !bounded { return false; }
         }
-        return preservesIndexBound(units, m, definitions, prior, entry, limit, facts, budget);
+        return preservesIndexBound(units, m, definitions, prior, roots, limit, facts, budget);
     }
     for merge in m.merges {
         if merge.result == binding {
-            return preservesIndexBound(units, m, definitions, merge.then_binding, entry, limit, facts, budget) &&
-                preservesIndexBound(units, m, definitions, merge.else_binding, entry, limit, facts, budget);
+            return preservesIndexBound(units, m, definitions, merge.then_binding, roots, limit, facts, budget) &&
+                preservesIndexBound(units, m, definitions, merge.else_binding, roots, limit, facts, budget);
         }
     }
     let inner, ordinal, found = findLoopCarryOutgoing(m, binding);
     if !found { return false; }
     let carry = m.loopCarries(inner)[ordinal];
-    if !preservesIndexBound(units, m, definitions, carry.incoming, entry, limit, facts, budget) { return false; }
+    if !preservesIndexBound(units, m, definitions, carry.incoming, roots, limit, facts, budget) { return false; }
     let saved = facts.len;
     pushRangeLoopFacts(units, m, definitions, inner, facts);
-    let ok = loopPreservesIndices(units, m, definitions, inner, carry, ordinal, limit, facts, budget);
+    let ok = loopPreservesIndices(units, m, definitions, inner, carry, ordinal, [carry.iteration], limit, facts, budget);
     facts.resize(saved, Fact {0, 0, ..});
     return ok;
 }
@@ -5032,15 +5043,121 @@ recursive fn preservesIndexBound(units: const Module[:], m: const Module&, defin
 // Induction must cover the normal backedge and each explicit exit,
 // including continues that bypass later writes.
 recursive fn loopPreservesIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
-    id: u32, carry: core::LoopCarry, ordinal: i64, limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
-    if !preservesIndexBound(units, m, definitions, carry.backedge, carry.iteration, limit, facts, budget) { return false; }
+    id: u32, carry: core::LoopCarry, ordinal: i64, roots: const u32[:], limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    if !preservesIndexBound(units, m, definitions, carry.backedge, roots, limit, facts, budget) { return false; }
     for node, idx in m.nodes {
         if node.tag != core::Tag.break_ || node.a != id { continue; }
         let values = m.breakValues(idx as u32);
         if ordinal >= values.len || !preservesIndexBound(units, m, definitions, local(m, values[ordinal]),
-            carry.iteration, limit, facts, budget) { return false; }
+            roots, limit, facts, budget) { return false; }
     }
     return true;
+}
+
+fn indexEvidence(facts: const Fact[:], binding: u32) -> Fact {
+    for &fact in facts {
+        if fact.element_source == binding && fact.element_limit != 0 { return fact; }
+    }
+    return Fact {0, 0, ..};
+}
+
+// Prove a simultaneous invariant when buffers trade places. Both lengths
+// and element bounds have to agree. The tentative entry facts stay local
+// until every buffer has passed the backedge and exit checks.
+fn collectBufferFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&, outgoing: bool, out: Fact[:], count: i64&) {
+    let carries = m.loopCarries(id);
+    if carries.len < 2 || facts.len == 0 { return; }
+    var roots: u32[16] = [0; 16];
+    var ordinals: i64[16] = [0; 16];
+    var size: i64 = 0;
+    var limit: u32 = 0;
+    var length: u32 = 0;
+    for carry, ordinal in carries {
+        let evidence = indexEvidence(facts[..], carry.incoming);
+        if evidence.exact_len_owner != carry.incoming || evidence.exact_len_start != 0 || evidence.exact_len_node == 0 { continue; }
+        if size == 0 {
+            limit = evidence.element_limit;
+            length = evidence.exact_len_node;
+        } else if !sameIndexBound(units, m, definitions, limit, evidence.element_limit) ||
+            !sameIndexBound(units, m, definitions, length, evidence.exact_len_node) { continue; }
+        roots[size] = carry.iteration;
+        ordinals[size] = ordinal;
+        size++;
+        if size == roots.len { break; }
+    }
+    if size < 2 || count + size > out.len { return; }
+    let saved = facts.len;
+    for root in roots[..size] {
+        facts.push(Fact {owner: 0, index: 0, element_source: root, element_limit: limit, ..});
+    }
+    var budget: i64 = 128;
+    var valid = true;
+    for ordinal in ordinals[..size] {
+        if !loopPreservesIndices(units, m, definitions, id, carries[ordinal], ordinal, roots[..size], limit, facts, budget) {
+            valid = false;
+            break;
+        }
+    }
+    facts.resize(saved, Fact {0, 0, ..});
+    if !valid { return; }
+    for ordinal in ordinals[..size] {
+        let carry = carries[ordinal];
+        let binding = if outgoing { carry.outgoing } else { carry.iteration };
+        out[count] = Fact {owner: 0, index: 0, element_source: binding, element_limit: limit,
+            exact_len_owner: binding, exact_len_node: length, ..};
+        count++;
+    }
+}
+
+// The selected branch advances this cursor once. The other branch
+// must pass through the original SSA value.
+fn advancesOnBranch(units: const Module[:], m: const Module&, definitions: const u32[:],
+    loop_id: u32, branch: u32, cursor: u32, start: u32, on_true: bool) -> bool {
+    if cursor == 0 || m.binding(cursor).ty != types::u32_type { return false; }
+    for carry in m.loopCarries(loop_id) {
+        if carry.iteration != cursor { continue; }
+        if carry.incoming != local(m, start) &&
+            !sameTerm(units, m, definitions, definitions[carry.incoming], start) { return false; }
+        for join in m.branchMerges(branch) {
+            if join.result != carry.backedge { continue; }
+            let unchanged = if on_true { join.else_binding } else { join.then_binding };
+            let next = if on_true { join.then_binding } else { join.else_binding };
+            if unchanged != cursor || next == 0 || definitions[next] == 0 { return false; }
+            let step = m.node(definitions[next]);
+            if scalarOperator(units, m, step) != core::Op.add || local(m, step.a) != cursor { return false; }
+            let amount, known = sameConstU32(m, definitions, step.b);
+            return known && amount == 1;
+        }
+    }
+    return false;
+}
+
+// For k in low..high, i starts at low and j at mid. Exactly one
+// advances per step, so i+j <= k+mid in mathematical integers (wrapping
+// can only decrease the sum). Thus i >= mid implies j <= k < high.
+// When i < mid, reaching the else arm of i < mid and (j >= high or p)
+// also proves j < high. This says nothing about j in the true arm.
+fn pairedCursorGuard(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&) {
+    if m.loopCarries(id).len < 2 { return; }
+    let loop_ = m.loopInfo(id);
+    let branch = singleStatement(m, loop_.body);
+    if branch == 0 || m.node(branch).tag != core::Tag.if_stmt { return; }
+    let test = m.node(m.node(branch).a);
+    if test.tag != core::Tag.logical || test.op != core::Op.and_ { return; }
+    let choice = m.node(test.b);
+    if choice.tag != core::Tag.logical || choice.op != core::Op.or_ { return; }
+    let left = guardFact(units, m, definitions, test.a, true);
+    let right = guardFact(units, m, definitions, choice.a, false);
+    if left.comparison != core::Op.less || right.comparison != core::Op.less ||
+        !sameTerm(units, m, definitions, right.right, loop_.end) { return; }
+    if !advancesOnBranch(units, m, definitions, id, branch, left.index, loop_.first, true) ||
+        !advancesOnBranch(units, m, definitions, id, branch, right.index, left.right, false) { return; }
+    for node in m.nodes {
+        if node.tag == core::Tag.break_ && node.a == id && node.op == core::Op.continue_ { return; }
+    }
+    facts.push(Fact {owner: 0, index: 0, else_branch: branch, false_guard: choice.a, ..});
 }
 
 // A range first..end runs at most end times. If a cursor starts at
@@ -5091,20 +5208,20 @@ fn collectLoopCarryFacts(
     var dom_count: i64 = 0;
     collectDominatingBodyGuards(units, m, definitions, loop_.body, dom_buf[..], dom_count);
     let carries = m.loopCarries(loop_id);
+    collectBufferFacts(units, m, definitions, loop_id, facts, for_outgoing, out, count);
     for carry, ordinal in carries {
         if count >= out.len { break; }
-        var element_limit: u32 = 0;
-        for &fact in facts[..] {
-            if fact.element_limit != 0 && fact.element_source == carry.incoming {
-                element_limit = fact.element_limit;
-                break;
-            }
-        }
-        if element_limit != 0 {
+        let evidence = indexEvidence(facts[..], carry.incoming);
+        let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+        if evidence.element_limit != 0 && indexEvidence(out[..count], binding).element_limit == 0 {
             var budget: i64 = 64;
-            if loopPreservesIndices(units, m, definitions, loop_id, carry, ordinal, element_limit, facts, budget) {
-                let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
-                out[count] = Fact {owner: 0, index: 0, element_source: binding, element_limit: element_limit, ..};
+            if loopPreservesIndices(units, m, definitions, loop_id, carry, ordinal, [carry.iteration], evidence.element_limit, facts, budget) {
+                var bounded = Fact {owner: 0, index: 0, element_source: binding, element_limit: evidence.element_limit, ..};
+                if evidence.exact_len_owner == carry.incoming && evidence.exact_len_start == 0 {
+                    bounded.exact_len_owner = binding;
+                    bounded.exact_len_node = evidence.exact_len_node;
+                }
+                out[count] = bounded;
                 count++;
             }
         }
@@ -6208,24 +6325,32 @@ fn singleStatement(m: const Module&, input: u32) -> u32 {
     return 0;
 }
 
-// An inline callback cannot escape the generator. A named function might
-// also be invoked with arbitrary arguments, so it gets no range assumption.
-fn generator(units: const Module[:], m: const Module&, id: u32) -> u32, u32 {
+fn arrayConstructor(units: const Module[:], m: const Module&, id: u32, op: collections::Op) -> u32, u32 {
     let n = m.node(id);
-    if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.generate {
+    if n.tag == core::Tag.array_op && m.arrayOperation(id) == op {
         let args = m.children(id);
-        if args.len == 2 && m.node(args[1]).tag == core::Tag.closure { return args[0], args[1]; }
+        if args.len == 2 { return args[0], args[1]; }
     } else if n.tag == core::Tag.call {
         let info = m.call(id);
         let args = info.arguments;
-        if args.len != 2 || m.node(args[1]).tag != core::Tag.closure { return 0, 0; }
+        if args.len != 2 { return 0, 0; }
+        if op == collections::Op.generate && m.node(args[1]).tag != core::Tag.closure { return 0, 0; }
+        if op == collections::Op.fill && m.typeOf(args[1]) != types::u32_type { return 0, 0; }
         let target = referenceTarget(units, m, info.target);
         if target.binding == 0 { return 0, 0; }
         let defining .= units[target.unit - 1];
         let body .= defining.body(target.binding);
-        if body && squid_direct_function::forwardsGenerate(defining, body) { return args[0], args[1]; }
+        if body && squid_direct_function::forwardsArrayOp(defining, body, op) { return args[0], args[1]; }
     }
     return 0, 0;
+}
+
+// An inline callback cannot escape the generator. A named function might
+// also be invoked with arbitrary arguments, so it gets no range assumption.
+fn generator(units: const Module[:], m: const Module&, id: u32) -> u32, u32 {
+    let count, callback = arrayConstructor(units, m, id, collections::Op.generate);
+    if callback == 0 || m.node(callback).tag != core::Tag.closure { return 0, 0; }
+    return count, callback;
 }
 
 // A one-expression generator returns either a position in its own range
@@ -6548,6 +6673,14 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
                 limit = returnedLimit(units, m, n.b, budget, 0);
                 length = limit;
             }
+            // Zero is below every nonempty length. Empty arrays have no elements.
+            if limit == 0 && callback == 0 {
+                let size, seed = arrayConstructor(units, m, n.b, collections::Op.fill);
+                if size != 0 {
+                    let value, known = sameConstU32(m, definitions, seed);
+                    if known && value == 0 { length = size; limit = size; }
+                }
+            }
             if limit != 0 {
                 facts.push(Fact {owner: 0, index: 0, element_source: n.a, element_limit: limit,
                     exact_len_owner: n.a, exact_len_node: length, ..});
@@ -6864,6 +6997,15 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 var added: Fact[16] = [Fact {0, 0, ..}; 16];
                 var count: i64 = 0;
                 collectGuardFacts(units, m, definitions, n.a, branch == 0, added[..], count);
+                if branch == 1 && m.node(n.a).tag == core::Tag.logical && count < added.len {
+                    for &fact in facts[..] {
+                        if fact.else_branch == id {
+                            added[count] = guardFact(units, m, definitions, fact.false_guard, false);
+                            count++;
+                            break;
+                        }
+                    }
+                }
                 let saved = facts.len;
                 for ai in 0..count { facts.push(added[ai]); }
                 let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
@@ -6992,6 +7134,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             let saved = facts.len;
             if loop_.kind == core::LoopKind.range {
                 pushRangeLoopFacts(units, m, definitions, id, facts);
+                pairedCursorGuard(units, m, definitions, id, facts);
             } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
                 let pattern = m.pattern(loop_.pattern);
                 let source = local(m, loop_.first);

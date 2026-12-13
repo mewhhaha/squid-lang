@@ -3778,6 +3778,46 @@
    "wasm_bytes": 5215,
    "wasm_sha256": "4fbc01d3ee7f717cbbdf417df2d97bbdb5d7d1d2d9d6132abf9112079b6f3e78"
   },
+  "merged_index_runs.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 3,
+     "body_lowerings": 3,
+     "check_occurs_steps": 119,
+     "checker": {
+      "associated_steps": 78,
+      "inference_steps": 541,
+      "instantiations": 106,
+      "memo_declined": 0,
+      "memo_hits": 1,
+      "memo_misses": 2,
+      "obligations_appended": 5,
+      "pending_peak": 5,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 4695,
+     "effect_rows": 232,
+     "emitted_functions": 34,
+     "filename": "merged_index_runs.sq",
+     "files": 2,
+     "imported_schemes": 19,
+     "kind": "compilation",
+     "row_versions": 119,
+     "source_bytes": 63044,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 355,
+     "type_nodes": 727,
+     "type_versions": 86,
+     "wasm_bytes": 7683
+    }
+   ],
+   "wasm_bytes": 7683,
+   "wasm_sha256": "d6f5d2dfc3cf9813ce52e1bd6906dfa9d896742bd0fec869b8838c3d9ef39673"
+  },
   "mutating_owner_return_fresh.sq": {
    "exit": 0,
    "records": [

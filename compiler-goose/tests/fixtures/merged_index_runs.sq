@@ -1,0 +1,54 @@
+func identity (n: U32): #[U32] =>
+  let out = Array.create n 0
+  for i in 0..n:
+    out[i] := i
+  return out
+
+func short_order (le: a -> a -> Bool) -> (keys: &[a]): #[U32] =>
+  let n = keys.length
+  let ids = identity n
+  for run in 0..((n + 15) / 16):
+    let low = run * 16
+    for i in low + 1..min n (low + 16):
+      let v = keys[i]
+      let j = i
+      for _ in low..i:
+        let prev = ids[j - 1]
+        if le keys[prev] v:
+          break
+        ids[j] := prev
+        j := self - 1
+      ids[j] := i
+  if n <= 16:
+    return ids
+  let dst = Array.create n 0
+  let width = 16
+  for 0..32:
+    if width >= n:
+      break
+    for run in 0..((n + width * 2 - 1) / (width * 2)):
+      let low = run * width * 2
+      let mid = min (low + width) n
+      let high = min (mid + width) n
+      let i = low
+      let j = mid
+      for k in low..high:
+        if i < mid and (j >= high or le keys[ids[i]] keys[ids[j]]):
+          dst[k] := ids[i]
+          i := self + 1
+        else:
+          dst[k] := ids[j]
+          j := self + 1
+    let tmp = ids
+    ids := dst
+    dst := tmp
+    width := self * 2
+  return ids
+
+io run (n: U32): U32 =>
+  let keys = @array.generate n (func (i: U32) => (n - i) % 5)
+  let ids = short_order (func (x: U32) -> (y: U32) => x <= y) &keys[0..n]
+  let hash = 0u32
+  for id in ids:
+    hash := hash * 31 + id
+  return hash

@@ -16,25 +16,41 @@ def build(binary, source, checked=False):
         return client.build(timeout_ms=60000)
 
 
+def guarded_sort(source, variant):
+    if variant == "insertion":
+        guards = [
+            ("        let prev", "        if j == 0:\n          break\n"),
+            ("        if keys[prev]", "        if prev >= n:\n          return 0\n"),
+            ("    hash :=", "    if id >= n:\n      return 0\n"),
+        ]
+    else:
+        assert variant == "merging"
+        guards = [
+            ("    for run in 0..((n + width",
+             "    if ids.length != n or dst.length != n:\n      return ids\n"
+             "    for idx in ids:\n      if idx >= n:\n        return ids\n"),
+            ("          dst[k] := ids[j]", "          if j >= high:\n            break\n"),
+        ]
+    for read, guard in guards:
+        assert source.count(read) == 1
+        source = source.replace(read, guard + read)
+    return source
+
+
 def measure(before, after, variant="."):
     root = Path(__file__).resolve().parent
     mesh = root / variant / "mesh.sq"
     if variant == "insertion":
         mesh = Path("compiler-goose/tests/fixtures/sorted_index_runs.sq").resolve()
+    elif variant == "merging":
+        mesh = Path("compiler-goose/tests/fixtures/merged_index_runs.sq").resolve()
     rejected = build(before, mesh)
     assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
     with tempfile.TemporaryDirectory() as tmp:
         guarded = Path(tmp) / "guarded.sq"
         source = mesh.read_text()
-        if variant == "insertion":
-            for read, guard in [
-                ("        let prev", "        if j == 0:\n          break\n"),
-                ("        if keys[prev]", "        if prev >= n:\n          return 0\n"),
-                ("    hash :=", "    if id >= n:\n      return 0\n"),
-            ]:
-                assert source.count(read) == 1
-                source = source.replace(read, guard + read)
-            guarded.write_text(source)
+        if variant in {"insertion", "merging"}:
+            guarded.write_text(guarded_sort(source, variant))
         elif variant in {"generated", "returned"}:
             start = "  let total = 0u32"
             assert source.count(start) == 1

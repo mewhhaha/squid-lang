@@ -6,7 +6,8 @@ checks. These measurements cover an isolated Wasm workload based on
 Ink's navigation mesh.
 
 For indices created inside the program, see [generated IDs and swaps](generated/),
-[indices returned by a helper](returned/) and [stable insertion sort](insertion/).
+[indices returned by a helper](returned/), [stable insertion sort](insertion/)
+and [the complete short sort](merging/).
 
 ![CPU by validation strategy in Node](vertices.png)
 

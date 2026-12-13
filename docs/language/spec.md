@@ -517,15 +517,29 @@ unique ownership (`own`) rather than separate grow/resize types:
   inherits the element bound of `a` when each read is proved in range.
   A loop of indexed writes can preserve a bound if each value comes
   from the same list at iteration entry or immediately before its write,
-  or is a position proved below the same limit. Both sides of a branch,
+  from a list with the same element bound, or is a position proved
+  below that limit. Both sides of a branch,
   nested loops and every `break` and `continue` must preserve the bound.
   These rules allow duplicate indices.
+- **Swapping index buffers** can preserve both the exact length and
+  the element bound. The buffers must agree on each property before
+  the loop, and every path through the loop must preserve both.
+  A `U32` array filled with zeros has every element below its length,
+  including when it is empty. An index below `min x n` can select an
+  element of a buffer whose exact length is `n`.
 - **Descending cursors** in a `U32` range loop can establish a lower
   bound. If a cursor starts at the exclusive end of the range and each
   path to another iteration decrements it by at most one, the cursor
   is positive at iteration entry. This can prove the subtraction in
   `ids[j - 1]` safe. The upper bound still needs its own proof.
   After the last decrement the cursor can be zero.
+- **Paired cursors** can prove the right input of a merge is available.
+  In a range `low..high`, start `i` at `low` and `j` at `mid`. The
+  checker recognizes a single branch on
+  `i < mid and (j >= high or p)` that increments only `i` by one
+  in the true arm and only `j` by one in the false arm. When no
+  `continue` targets this loop, `j < high` holds on entry to the
+  false arm. Each access still needs a matching collection length.
 - **Returned indices** can retain both their length and their element
   bound in strict mode. A direct helper can generate forward or reverse
   indices, or fill an array of length `n` with `out[i] := i` over

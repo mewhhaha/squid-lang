@@ -581,6 +581,29 @@ zero, so `j - 1` needs a fresh proof after the loop. The
 [sorted runs example](../../compiler-goose/tests/fixtures/sorted_index_runs.sq)
 uses the same approach on groups of up to 16 elements.
 
+To merge two sorted runs, start one cursor at the beginning of each
+run. Advance only the cursor you read from.
+
+```squid
+let i = low
+let j = mid
+for k in low..high:
+  if i < mid and (j >= high or le keys[ids[i]] keys[ids[j]]):
+    dst[k] := ids[i]
+    i := self + 1
+  else:
+    dst[k] := ids[j]
+    j := self + 1
+```
+
+If the left run is empty, the right cursor can be at most `k`, which
+is still below `high`. Otherwise the test selects the left run whenever
+the right run is empty. In both cases the `else` arm can read `ids[j]`.
+The [complete sort](../../compiler-goose/tests/fixtures/merged_index_runs.sq)
+starts with an identity order and a zero-filled destination of the same
+length. Each merge copies valid IDs. The buffers can trade places
+between passes without scanning the IDs again.
+
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 
