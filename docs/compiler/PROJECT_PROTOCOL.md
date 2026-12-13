@@ -208,6 +208,22 @@ resolves paths again. A bundle can cover only part of the project. Every
 bundled module must still be reachable from the entry through imports or the
 implicit prelude. The loader can discover additional application modules.
 
+On Unix, `squid dependencies` can also publish a local image of the
+verified library. The producer validates the graph during freezing.
+The consumer checks the compiler and settings, matches a digest of the
+**entire** portable bundle, maps the image read-only and verifies checksums
+on the metadata and each table. It copies fixed-layout tables into owned
+memory in bulk and closes the mapping before checking current source
+contents and resolving imports. The source checks apply on every open.
+
+Only use a trusted local `SQUID_CACHE_DIR`. The native tables rely on the
+compiler that wrote them. Checksums detect accidental damage and do not
+authenticate a writer. Four slots under `squid-project/library-*` hold up
+to 128 MiB each. Each publication uses atomic replacement. Missing, damaged
+or evicted images take the ordinary portable decoder and validation path.
+The portable file is always required. The server never uses the whole-build
+Wasm cache when a bundle is present.
+
 The server reuses modules whose source and dependencies are unchanged
 (`cachedModules`) and checks the rest (`freshModules`). A reused module still
 counts toward the source limits and consumes its recorded resolution and

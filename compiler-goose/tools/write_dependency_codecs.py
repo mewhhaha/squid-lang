@@ -97,6 +97,22 @@ def actual(d):return d['goose'] or 'Void'
 def error_return(d,error='error'):return 'return default<'+actual(d)+'>(),'+error+';'
 def step(d,expr,target,var='decoded'):
  return '{let '+var+',error='+expr+';if error!=Error.none {'+error_return(d)+'}'+target+'='+var+';}'
+# The native compiler also checks flatness at bytes_of. Options are regular
+# (present, value) records. Tagged unions and owners stay on the field codec.
+# For these three leaf records, reset transient fields once at publication
+# to the defaults produced by the portable decoder.
+projected={
+ 'check.types.Node': ['closed_height','closed_generation'],
+ 'reuse.principal_interface.Constructor': ['deferred_result'],
+ 'reuse.principal_interface.Associated': ['target'],
+}
+unwired={d['name']:d['unwired'] for d in MODEL['descriptors'] if d.get('unwired')}
+def image_flat(d,root=True):
+ if d['name'] in unwired and (not root or projected.get(d['name'])!=unwired[d['name']]):return False
+ if d['kind']=='struct':return all(image_flat(child,False) for _,child,_ in d['fields'])
+ if d['kind'] in ('array','optional'):return image_flat(d['children'][0],False)
+ return d['kind'] in ('primitive','enum')
+
 def minimum(d):
  kind=d['kind']
  if kind in ('slice','optional','enum','union','union_tag'):return 1
@@ -162,6 +178,13 @@ for d in ORDER:
   child=d['children'][0];lines.append(f'for item in value {{let error=write_{proc(child)}(writer,item,level+1);if error!=Error.none {{return error;}}}}return Error.none;')
  elif kind=='slice':
   child=d['children'][0];lines.append('if value.len>writer.remaining || value.len>0xffffffff {return Error.artifact_limit;}writer.remaining-=value.len;let error=writer.varint(value.len as u64);if error!=Error.none {return error;}')
+  if child['name']!='u8' and image_flat(child):
+   if child['name'] in unwired:
+    record=actual(child)
+    lines.append(f'if writer.image && writer.writing {{var records:{record}[>..]=[];for item in value {{var clean=default<{record}>();')
+    for _,_,target in child['fields']:lines.append(f'clean.{target}=item.{target};')
+    lines.append('records.push(clean);}return writer.appendFlat(bytes_of(records[..]));}')
+   lines.append('if writer.image {return writer.appendFlat(bytes_of(value));}')
   if child['name']=='u8':lines.append('return writer.append(value);')
   else:lines.append(f'for item in value {{let error=write_{proc(child)}(writer,item,level+1);if error!=Error.none {{return error;}}}}return Error.none;')
  elif kind=='optional':
@@ -213,6 +236,8 @@ for d in ORDER:
   child=d['children'][0];lines.append(f'var result=default<{t}>();for index in 0..{d["count"]} '+step(d,f'read_{proc(child)}(reader,level+1)','result[index]')+'return result,Error.none;')
  elif kind=='slice':
   child=d['children'][0];w=minimum(child);lines.append('let count,error=reader.varint();if error!=Error.none {'+error_return(d)+'}if count>0xffffffff {'+error_return(d,'Error.invalid_artifact')+'}if reader.remaining<0 || count>reader.remaining as u64 {'+error_return(d,'Error.artifact_limit')+'}reader.remaining-=count as i64;')
+  if child['name']!='u8' and image_flat(child):
+   lines.append(f'if reader.mapping!=0 {{return readFlat<{actual(child)},O>(reader,count as i64);}}')
   if w:lines.append(f'if count>((reader.bytes.len-reader.at)/{w}) as u64 {{{error_return(d,"Error.invalid_artifact")}}}')
   lines.append(f'let result,error=allocateDecoded<{actual(child)}>(reader.owner,count as i64);if error!=Error.none {{{error_return(d)}}}')
   if child['name']=='u8':lines.append('let bytes,error=reader.take(count as i64);if error!=Error.none {'+error_return(d)+'}for byte,index in bytes {result[index]=byte;}')

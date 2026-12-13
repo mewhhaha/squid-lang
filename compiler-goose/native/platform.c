@@ -707,3 +707,24 @@ uint64_t squid_runtime_observation(uint32_t field) {
     return 0;
 }
 #endif
+
+/* Only compiler-owned, atomically replaced images are mapped. The Goose
+ * reader checks each range against the descriptor size before copying. */
+uint64_t squid_map_library(int32_t fd, uint64_t size) {
+#if defined(_WIN32)
+    return 0;
+#else
+    struct stat st;
+    if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 022)) return 0;
+    void *base = mmap(NULL, (size_t)size, PROT_READ, MAP_PRIVATE, fd, 0);
+    return base == MAP_FAILED ? 0 : (uintptr_t)base;
+#endif
+}
+void squid_copy_library(uint64_t handle, uint64_t offset, const uint8_t *dst, uint64_t count) {
+    memcpy((void *)dst, (const uint8_t *)(uintptr_t)handle + offset, (size_t)count);
+}
+void squid_unmap_library(uint64_t handle, uint64_t size) {
+#if !defined(_WIN32)
+    munmap((void *)(uintptr_t)handle, (size_t)size);
+#endif
+}

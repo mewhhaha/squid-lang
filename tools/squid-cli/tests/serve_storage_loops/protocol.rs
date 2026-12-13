@@ -18,11 +18,17 @@ fn options() -> BuildOptions {
 
 #[track_caller]
 fn command(args: &[&str], success: bool) -> Vec<JsonValue> {
-    let output = Command::new(squidc_bin())
-        .args(args)
-        .env_clear()
-        .output()
-        .unwrap();
+    cached_command(args, success, None)
+}
+
+#[track_caller]
+fn cached_command(args: &[&str], success: bool, cache: Option<&Path>) -> Vec<JsonValue> {
+    let mut cmd = Command::new(squidc_bin());
+    cmd.args(args).env_clear();
+    if let Some(path) = cache {
+        cmd.env("SQUID_CACHE_DIR", path);
+    }
+    let output = cmd.output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         output.status.success(),
@@ -86,6 +92,80 @@ fn verified(dir: &TempProject) -> (String, Vec<u8>) {
         Some(identity.as_str())
     );
     (identity, bytes)
+}
+
+#[cfg(unix)]
+#[test]
+fn mapped_library_requires_the_exact_bundle_and_current_sources() {
+    let dir = TempProject::new().unwrap();
+    let library = dir.write("lib.sq", "const value = 42\n").unwrap();
+    let entry = dir
+        .write(
+            "main.sq",
+            "import {value} from \"./lib\"\nio const answer = value\n",
+        )
+        .unwrap();
+    let entry = entry.to_str().unwrap();
+    let archive = dir.path().join("deps.sqdep");
+    let archive = archive.to_str().unwrap();
+    let wasm = dir.path().join("out.wasm");
+    let cache = Some(dir.path());
+    cached_command(
+        &["dependencies", entry, archive, "--prelude", "none"],
+        true,
+        cache,
+    );
+    let build = |ok| {
+        let rows = cached_command(
+            &[
+                "build-project",
+                entry,
+                wasm.to_str().unwrap(),
+                "--dependencies",
+                archive,
+                "--prelude",
+                "none",
+            ],
+            ok,
+            cache,
+        );
+        rows.last()
+            .unwrap()
+            .get("work")
+            .unwrap()
+            .get("image_hit")
+            .unwrap()
+            .as_bool()
+            .unwrap()
+    };
+    assert!(build(true));
+    let expected = fs::read(&wasm).unwrap();
+    let original = fs::read(archive).unwrap();
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(archive, changed).unwrap();
+    assert!(!build(false));
+    fs::write(archive, original).unwrap();
+    fs::write(&library, "const value = 43\n").unwrap();
+    build(false);
+    fs::write(&library, "const value = 42\n").unwrap();
+    assert!(build(true));
+
+    let slot = fs::read_dir(dir.path().join("squid-project"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut image = fs::read(&slot).unwrap();
+    *image.last_mut().unwrap() ^= 1;
+    fs::write(&slot, image).unwrap();
+    fs::remove_file(&wasm).unwrap();
+    assert!(!build(true));
+    assert_eq!(fs::read(&wasm).unwrap(), expected);
+    fs::write(&slot, b"truncated").unwrap();
+    assert!(!build(true));
+    assert_eq!(fs::read(&wasm).unwrap(), expected);
 }
 
 fn cli_oracle(dir: &TempProject, entry: &Path, result: &BuildResult, extra: &[&str]) {

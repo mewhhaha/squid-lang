@@ -376,7 +376,15 @@ pub(crate) struct CompileResult {
 
 pub(crate) fn run_squidc(tc: &Toolchain, args: &[String]) -> Result<CompileResult, String> {
     let squidc = tc.require_squidc()?;
-    let output = Command::new(squidc)
+    let mut command = Command::new(squidc);
+    if (args.first().is_some_and(|arg| arg == "dependencies")
+        || args.iter().any(|arg| arg == "--dependencies"))
+        && let Some(root) = project_client::BuildOptions::default().cache_dir
+        && root.is_absolute()
+    {
+        command.env("SQUID_CACHE_DIR", root);
+    }
+    let output = command
         .args(args)
         .output()
         .map_err(|e| format!("failed to launch `{}`: {e}", squidc.display()))?;

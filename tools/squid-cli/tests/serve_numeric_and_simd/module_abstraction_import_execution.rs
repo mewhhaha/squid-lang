@@ -397,6 +397,7 @@ fn verified_string_library_serves_fresh_readers_and_invalidates_changed_bytes() 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_squid"))
         .env("SQUID_HOME", repo_root())
         .env("SQUIDC_BIN", squidc_bin())
+        .env("SQUID_CACHE_DIR", project.path())
         .arg("dependencies")
         .arg(&entry)
         .arg(&bundle)
@@ -420,6 +421,7 @@ fn verified_string_library_serves_fresh_readers_and_invalidates_changed_bytes() 
                 BuildOptions {
                     frontend_workers: Some(workers),
                     dependencies: Some(bundle.clone()),
+                    cache_dir: (workers == 4).then(|| project.path().to_owned()),
                     profile_backend: true,
                     runtime_index_checks: true,
                     ..BuildOptions::default()

@@ -34,7 +34,7 @@ type Alias=project::Alias;
 type Project=project::Project;
 type Frozen=squid_reuse_frozen_dependency::FrozenDependency;
 type OwnedFrozen=payload::Owned<Frozen>;
-struct Metrics {frontend_us:i64=0,freeze_us:i64=0,frontend_teardown_us:i64=0,encode_us:i64=0,decode_us:i64=0,validation_us:i64=0,source_us:i64=0,relink_us:i64=0,compile_us:i64=0,source_bytes:i64=0,artifact_bytes:i64=0,wasm_bytes:i64=0,modules:i64=0,cached_modules:i64=0,fresh_modules:i64=0,dictionary:i64=0,syntax_nodes:i64=0,body_elaborations:i64=0,body_lowerings:i64=0,interface_bytes:i64=0,core_bytes:i64=0,interface_bindings:i64=0,interface_global_bindings:i64=0}
+struct Metrics {image_hit:bool=false,frontend_us:i64=0,freeze_us:i64=0,frontend_teardown_us:i64=0,encode_us:i64=0,decode_us:i64=0,validation_us:i64=0,source_us:i64=0,relink_us:i64=0,compile_us:i64=0,source_bytes:i64=0,artifact_bytes:i64=0,wasm_bytes:i64=0,modules:i64=0,cached_modules:i64=0,fresh_modules:i64=0,dictionary:i64=0,syntax_nodes:i64=0,body_elaborations:i64=0,body_lowerings:i64=0,interface_bytes:i64=0,core_bytes:i64=0,interface_bindings:i64=0,interface_global_bindings:i64=0}
 fn jsonStringify(self_:Metrics,writer:squid_json::Writer&)->Error {return squid_json::jsonStringify(self_,writer);}
 fn elapsed(start:u64)->i64 {let now=squid_native::clock_ns();if now<start {return 0;}return ((now-start)/1000) as i64;}
 fn payloadMetrics(value:const Frozen&,metrics:Metrics&) {metrics.modules=value.modules.len;metrics.dictionary=value.symbols.len;for module in value.modules {metrics.interface_bytes+=squid_reuse_payload_bytes::bytes(module.interface);metrics.core_bytes+=squid_reuse_payload_bytes::bytes(module.core);metrics.interface_bindings+=module.interface.bindings.len;for binding in module.interface.bindings {if binding.kind==squid_reuse_principal_interface::Kind.global || binding.kind==squid_reuse_principal_interface::Kind.external {metrics.interface_global_bindings++;}}}}
@@ -89,11 +89,38 @@ fn work<S>(writer:S&,create:bool,entry:const u8[:],output:const u8[:],artifact:T
     var canonical,error=initCanonical(raw_options);if error!=Error.none {return false,error;}let result,failure=workCanonical(writer,create,entry,output,artifact,canonical.view(raw_options),compiler,metrics);canonical.deinit();return result,failure;
 }
 fn workCanonical<S>(writer:S&,create:bool,entry:const u8[:],output:const u8[:],artifact:Text,options:Options,compiler:Digest,metrics:Metrics&)->bool,Error {
-    if create {var prepared,error=createFrontend(writer,entry,output,options,compiler,metrics);if error!=Error.none {return false,error;}match prepared {rejected=>{return false,Error.none;},inactive=>{abort("inactive dependency creation");},ready bound=>{var payload=bound;let at=squid_native::clock_ns();let bytes,error=squid_reuse_dependency_format::encode(payload.key,payload.frozen.value);payload.frozen.deinit();if error!=Error.none {return false,error;}metrics.encode_us=elapsed(at);metrics.artifact_bytes=bytes.len;let error=publish(output,bytes);squid_reuse_dependency_format::release(bytes);return error==Error.none,error;}}}
+    if create {
+        var prepared,error=createFrontend(writer,entry,output,options,compiler,metrics);
+        if error!=Error.none {return false,error;}
+        match prepared {
+            rejected=>{return false,Error.none;},
+            inactive=>{abort("inactive dependency creation");},
+            ready bound=>{
+                var payload=bound;
+                let at=squid_native::clock_ns();
+                let bytes,error=squid_reuse_dependency_format::encode(payload.key,payload.frozen.value);
+                if error!=Error.none {payload.frozen.deinit();return false,error;}
+                metrics.artifact_bytes=bytes.len;
+                var path:u8[>..<]=[];
+                let image=squid_reuse_dependency_format::encodeImage(bytes,payload.frozen.value,path);
+                payload.frozen.deinit();
+                metrics.encode_us=elapsed(at);
+                // Publishing the optional image can fail independently of
+                // the requested output. Always leave the portable file last.
+                if image.len!=0 {
+                    publish(path,image);
+                    squid_reuse_dependency_format::release(image);
+                }
+                let error=publish(output,bytes);
+                squid_reuse_dependency_format::release(bytes);
+                return error==Error.none,error;
+            },
+        }
+    }
     if !artifact.present {return false,Error.invalid_path;}var inputs=project::FileInputs{..};var bytes:u8[>..<]=[];let error=inputs.read(artifact.value,67108864+212,bytes);if error!=Error.none {return false,error;}metrics.artifact_bytes=bytes.len;var stats=squid_reuse_dependency_project_loader::Stats{..};var frozen,error=squid_reuse_dependency_project_loader::load(inputs,bytes[..],compiler,settings(options),options,stats);bytes.clear();if error!=Error.none {return false,error;}let result,failure=buildLoaded(writer,entry,output,artifact.value,options,frozen,stats,metrics);frozen.deinit();return result,failure;
 }
 fn buildLoaded<S>(writer:S&,entry:const u8[:],output:const u8[:],artifact:const u8[:],options:Options,frozen:OwnedFrozen&,stats:squid_reuse_dependency_project_loader::Stats,metrics:Metrics&)->bool,Error {
-    metrics.decode_us=stats.decode_us;metrics.validation_us=stats.validation_us;metrics.source_us=stats.source_us;metrics.source_bytes=stats.source_bytes;payloadMetrics(frozen.value,metrics);var inputs=project::FileInputs{..};var entry_identity:u8[>..<]=[];let error=inputs.canonical(entry,entry_identity);if error!=Error.none {return false,error;}var destination:u8[>..<]=[];let exists,error=existingOutput(output,destination);if error!=Error.none {return false,error;}if exists {if destination==entry_identity {return false,Error.output_is_source;}for module in frozen.value.modules {if destination==module.identity.normalized_path {return false,Error.output_is_source;}}var artifact_identity:u8[>..<]=[];let error=inputs.canonical(artifact,artifact_identity);if error!=Error.none {return false,error;}if destination==artifact_identity {return false,Error.output_is_artifact;}}
+    metrics.image_hit=stats.image_hit;metrics.decode_us=stats.decode_us;metrics.validation_us=stats.validation_us;metrics.source_us=stats.source_us;metrics.source_bytes=stats.source_bytes;payloadMetrics(frozen.value,metrics);var inputs=project::FileInputs{..};var entry_identity:u8[>..<]=[];let error=inputs.canonical(entry,entry_identity);if error!=Error.none {return false,error;}var destination:u8[>..<]=[];let exists,error=existingOutput(output,destination);if error!=Error.none {return false,error;}if exists {if destination==entry_identity {return false,Error.output_is_source;}for module in frozen.value.modules {if destination==module.identity.normalized_path {return false,Error.output_is_source;}}var artifact_identity:u8[>..<]=[];let error=inputs.canonical(artifact,artifact_identity);if error!=Error.none {return false,error;}if destination==artifact_identity {return false,Error.output_is_artifact;}}
     var protected_output=opt::none<const u8[:]>();var protected_path:u8[>..]=[];if exists {protected_path.append(destination);protected_output=opt::some<const u8[:]>(protected_path[..]);}let at=squid_native::clock_ns();var entry_path:u8[>..]=[];entry_path.append(entry_identity);var composed,error=squid_reuse_partial_dependency::compileOwned(entry_path[..],protected_output,options,frozen);if error!=Error.none {return false,error;}metrics.source_bytes=composed.source_bytes;metrics.cached_modules=composed.cached_modules;metrics.fresh_modules=composed.fresh_modules;metrics.compile_us=elapsed(at);metrics.syntax_nodes=composed.result.stats.syntax_nodes;metrics.body_elaborations=composed.result.stats.body_elaborations;metrics.body_lowerings=composed.result.stats.body_lowerings;
     let rejected,error=writeResultDiagnostics(writer,composed,entry_identity);if error!=Error.none || rejected {composed.deinit();return false,error;}metrics.wasm_bytes=composed.result.compiled.bytes.len;let error=publish(output,composed.result.compiled.bytes);composed.deinit();return error==Error.none,error;
 }

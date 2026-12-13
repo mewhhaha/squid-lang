@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
   },
-  "digest": "191bb7d7dca8643f60a7eddcbee1252e8b27872aa87c167d0b57847b14cf59c3",
+  "digest": "6e3fc32b1d2516b1e9ba7e219eae605e63a44d7023dd1ad424e67f1498b94adc",
   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -160,9 +160,9 @@
       "sha256": "1c9bad6cfc56cab61762b0a72273f3c90e2206c0e009514a7707ed4e6f52a06d"
     },
     {
-      "bytes": 28562,
+      "bytes": 29370,
       "path": "native/platform.c",
-      "sha256": "212a0892201bce46a62f8591af9f7893bc5bc96c7d77f9f23a4bb48ac25376cd"
+      "sha256": "2bc53686d61b374e1ce84143c5b0ab776fbe936b958f8792803ab64187cf6e4e"
     },
     {
       "bytes": 2952,
@@ -660,9 +660,9 @@
       "sha256": "25036ee04512d36df79943393a9214ad54f80930a1434038b62064631a8af38f"
     },
     {
-      "bytes": 18729,
+      "bytes": 19526,
       "path": "src/reuse/dependency_cli.goose",
-      "sha256": "e922dba5dad8e980b21b39fdfde400c135f844efd34ef73c290ad8dbca74ca42"
+      "sha256": "b893a399682b244804e48a54a1a89ae7f22c5b03ee7c3d5b7c1117af65425854"
     },
     {
       "bytes": 36400,
@@ -675,14 +675,14 @@
       "sha256": "86c9eb57d540f9ed57b3c4591408e9ef76dd1f8ad36f8e4f166697f1ad94760e"
     },
     {
-      "bytes": 11745,
+      "bytes": 17311,
       "path": "src/reuse/dependency_format.goose",
-      "sha256": "553d882e0d574ac70e1f2f9ac9ccf00532c448eb6bde5890d797f79f287cf887"
+      "sha256": "00994637c9f2ed91282517f8a507051a45252b61e64aa8d689d1dfd680f225dc"
     },
     {
-      "bytes": 554586,
+      "bytes": 564021,
       "path": "src/reuse/dependency_format_codecs.goose",
-      "sha256": "081a1afcaf394daf621ade6607731d2011650819794977e227ab1af68274d59a"
+      "sha256": "0f5a5de2e8d887fafe8d5ecd898dba9c2b316c19310ed1ee7d0bf61769e07a97"
     },
     {
       "bytes": 126188,
@@ -705,9 +705,9 @@
       "sha256": "ac97a1846c1d36ce5ae5d3007a9fd381d1b9f35210409d7df433bc9a97e518ef"
     },
     {
-      "bytes": 4272,
+      "bytes": 4747,
       "path": "src/reuse/dependency_project_loader.goose",
-      "sha256": "ddc094f49344f1f3adba39118ede000b8922ee38d13826f0d379afb1a07ab606"
+      "sha256": "5276d31b2e29b94d17318df634e564b506dc0d565f5f6be9b8b2ca7168d46d71"
     },
     {
       "bytes": 10583,
@@ -970,9 +970,9 @@
       "sha256": "17743384ffe1e5c9c438bab8e6b3a87539e8ddb5df5cf6287914fe1dfaca63ad"
     },
     {
-      "bytes": 7537,
+      "bytes": 7762,
       "path": "src/support/native.goose",
-      "sha256": "54d9fb31b7e207040a42c3981e80bd24b1cc98ea01e0fac0d1363610b114c49e"
+      "sha256": "9a531a416ba9bc7182b98036d65956ad3b201aa6ed5d943ceedc86a38eb8b1b1"
     },
     {
       "bytes": 1033,

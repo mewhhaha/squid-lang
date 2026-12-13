@@ -41,8 +41,14 @@ aliases and inference budget used to create the bundle. For a session with
 creating the bundle.
 
 Read `cachedModules` and `freshModules` on the build reply to confirm reuse.
-Opening a session includes decoding and validating the bundle. Include that
-cost when timing a fresh process. See the [reuse rules](PROJECT_PROTOCOL.md).
+On Unix the CLI also prepares a local image for faster opens. Use the same
+trusted cache directory for creation and consumption. The CLI and Rust
+client use `SQUID_CACHE_DIR`, then `XDG_CACHE_HOME`, then `~/.cache`.
+Set `SQUID_CACHE_DIR` to an empty string to disable disk reuse. When using
+the compiler directly, set an absolute `SQUID_CACHE_DIR` for both commands.
+The compiler's `build-project --dependencies` metrics report
+`work.image_hit`. Either path checks the current sources. Include the
+session open in fresh-process timings. See the [reuse rules](PROJECT_PROTOCOL.md).
 
 `frontend_workers` and `semantic_workers` configure independent checking and
 lowering pools. Their CLI equivalents are `--frontend-workers` and

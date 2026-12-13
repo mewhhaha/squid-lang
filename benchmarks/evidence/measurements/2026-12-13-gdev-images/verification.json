@@ -1,0 +1,71 @@
+{
+  "compilers": {
+    "baseline": "2d27ae1493b4c5009182f5d557ad994b07a8f95025f72311b8a744b6c64bb15a",
+    "candidate": "11039e141d8c30e49c47b178cfc57af200ea7f5adfbad3c6afec7ee065c94e4a"
+  },
+  "live_frame": {
+    "base": {
+      "frame": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1",
+      "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+      "wasm": "04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3"
+    },
+    "ink": {
+      "cached": 115,
+      "checked": 226,
+      "elaborated": 4654,
+      "frame": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "fresh": 226,
+      "lowered": 4791,
+      "open_instructions": 627230677,
+      "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1",
+      "source_bytes": 4277970,
+      "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+      "wasm": "78751d909190ef8dbf08b1a1c4482e2927db002305987697e494d3edaa6bedf4"
+    },
+    "live": {
+      "frame": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
+      "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1",
+      "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
+      "wasm": "04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3"
+    }
+  },
+  "serial_source": {
+    "gdev": {
+      "base": {
+        "bytes": 8451317,
+        "modules": 341,
+        "wasm": "049ad3e8b23b071bd5d4e525f5d1f9262e790e9146920323424512842cd9e468"
+      },
+      "candidate": {
+        "bytes": 8451317,
+        "modules": 341,
+        "wasm": "049ad3e8b23b071bd5d4e525f5d1f9262e790e9146920323424512842cd9e468"
+      }
+    },
+    "ink": {
+      "base": {
+        "bytes": 4751,
+        "modules": 248,
+        "wasm": "dd42a20b8642e22e014b460f7dd25aba97aaa34f8f37b6da01a163d45353beef"
+      },
+      "candidate": {
+        "bytes": 4751,
+        "modules": 248,
+        "wasm": "dd42a20b8642e22e014b460f7dd25aba97aaa34f8f37b6da01a163d45353beef"
+      }
+    },
+    "wchair": {
+      "base": {
+        "bytes": 4269344,
+        "modules": 118,
+        "wasm": "ea3b311e01aa7bedc6274de07365550af00cf7ab9df97196e4e8370815d70b27"
+      },
+      "candidate": {
+        "bytes": 4269344,
+        "modules": 118,
+        "wasm": "ea3b311e01aa7bedc6274de07365550af00cf7ab9df97196e4e8370815d70b27"
+      }
+    }
+  }
+}
