@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
   },
-  "digest": "a1d6cc4bbb01ec755b474be60deaff2cd00d52b70788355545db0bcf8e604ab8",
+  "digest": "837ff4299bd1b3c941e2a74844cc89d7efcc5eecf1871dd5e9dd0f171c9f8860",
   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -385,9 +385,9 @@
       "sha256": "423235679d2b1d5c834d1597bd8a72633ccabc52c1f12f9a53c1bcb6b84e6d56"
     },
     {
-      "bytes": 339883,
+      "bytes": 340681,
       "path": "src/check/uniqueness.goose",
-      "sha256": "fb9a9f0c69227d68c945a13e3661532615dcce9df1904ee2c91f978220f05765"
+      "sha256": "fc3687246bdf70744760a2412ead21abb3c8df034bd8218a92906a8c4d09781e"
     },
     {
       "bytes": 80361,

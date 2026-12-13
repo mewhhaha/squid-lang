@@ -1,0 +1,212 @@
+{
+  "after": {
+    "digest": "c25cc4367aa26f405fe46059fe4581c86df9ea6f0bdf5149e51e5baa57db78cc",
+    "functions": 580,
+    "module_scans": 710,
+    "modules_solved": 10,
+    "nonzero": 8,
+    "queries": 4564,
+    "scans": 790
+  },
+  "before": {
+    "digest": "c25cc4367aa26f405fe46059fe4581c86df9ea6f0bdf5149e51e5baa57db78cc",
+    "functions": 5780,
+    "module_scans": 7108,
+    "modules_solved": 256,
+    "nonzero": 8,
+    "queries": 4564,
+    "scans": 7108
+  },
+  "declarations": [
+    {
+      "gdev_outside": {
+        "bodies": 1504,
+        "finish_ns": 14151014,
+        "infer_ns": 26939826,
+        "references_ns": 2045581
+      },
+      "gdev_reachable": {
+        "bodies": 4068,
+        "finish_ns": 115582369,
+        "infer_ns": 425370111,
+        "references_ns": 16410993
+      },
+      "ink_outside": {
+        "bodies": 1087,
+        "finish_ns": 15722334,
+        "infer_ns": 90255036,
+        "references_ns": 5143397
+      },
+      "ink_reachable": {
+        "bodies": 1387,
+        "finish_ns": 22115546,
+        "infer_ns": 101773621,
+        "references_ns": 5470044
+      },
+      "std_outside": {
+        "bodies": 1523,
+        "finish_ns": 16121341,
+        "infer_ns": 53594332,
+        "references_ns": 3049483
+      },
+      "std_reachable": {
+        "bodies": 717,
+        "finish_ns": 7137065,
+        "infer_ns": 16125959,
+        "references_ns": 1119071
+      }
+    },
+    {
+      "gdev_outside": {
+        "bodies": 1504,
+        "finish_ns": 18236299,
+        "infer_ns": 37600630,
+        "references_ns": 2602844
+      },
+      "gdev_reachable": {
+        "bodies": 4068,
+        "finish_ns": 156789082,
+        "infer_ns": 604271458,
+        "references_ns": 23111449
+      },
+      "ink_outside": {
+        "bodies": 1087,
+        "finish_ns": 19879638,
+        "infer_ns": 118706418,
+        "references_ns": 6734809
+      },
+      "ink_reachable": {
+        "bodies": 1387,
+        "finish_ns": 28088101,
+        "infer_ns": 131315014,
+        "references_ns": 7196408
+      },
+      "std_outside": {
+        "bodies": 1523,
+        "finish_ns": 20959469,
+        "infer_ns": 71923096,
+        "references_ns": 4230634
+      },
+      "std_reachable": {
+        "bodies": 717,
+        "finish_ns": 9159232,
+        "infer_ns": 21519772,
+        "references_ns": 1589933
+      }
+    },
+    {
+      "gdev_outside": {
+        "bodies": 1504,
+        "finish_ns": 17500193,
+        "infer_ns": 37260755,
+        "references_ns": 2567623
+      },
+      "gdev_reachable": {
+        "bodies": 4068,
+        "finish_ns": 154068885,
+        "infer_ns": 603755438,
+        "references_ns": 23356995
+      },
+      "ink_outside": {
+        "bodies": 1087,
+        "finish_ns": 19382410,
+        "infer_ns": 115010219,
+        "references_ns": 6671126
+      },
+      "ink_reachable": {
+        "bodies": 1387,
+        "finish_ns": 27594101,
+        "infer_ns": 129278522,
+        "references_ns": 6853687
+      },
+      "std_outside": {
+        "bodies": 1523,
+        "finish_ns": 20519146,
+        "infer_ns": 73027638,
+        "references_ns": 4194687
+      },
+      "std_reachable": {
+        "bodies": 717,
+        "finish_ns": 9129271,
+        "infer_ns": 22273080,
+        "references_ns": 1563343
+      }
+    },
+    {
+      "gdev_outside": {
+        "bodies": 1504,
+        "finish_ns": 17472454,
+        "infer_ns": 36525780,
+        "references_ns": 2623603
+      },
+      "gdev_reachable": {
+        "bodies": 4068,
+        "finish_ns": 156068728,
+        "infer_ns": 600988919,
+        "references_ns": 23465014
+      },
+      "ink_outside": {
+        "bodies": 1087,
+        "finish_ns": 19011899,
+        "infer_ns": 112416144,
+        "references_ns": 6524705
+      },
+      "ink_reachable": {
+        "bodies": 1387,
+        "finish_ns": 27586378,
+        "infer_ns": 127864288,
+        "references_ns": 6941186
+      },
+      "std_outside": {
+        "bodies": 1523,
+        "finish_ns": 21207628,
+        "infer_ns": 74585893,
+        "references_ns": 4362262
+      },
+      "std_reachable": {
+        "bodies": 717,
+        "finish_ns": 9507029,
+        "infer_ns": 22395441,
+        "references_ns": 1658893
+      }
+    },
+    {
+      "gdev_outside": {
+        "bodies": 1504,
+        "finish_ns": 18392089,
+        "infer_ns": 37956749,
+        "references_ns": 2619090
+      },
+      "gdev_reachable": {
+        "bodies": 4068,
+        "finish_ns": 159161457,
+        "infer_ns": 598216402,
+        "references_ns": 23571719
+      },
+      "ink_outside": {
+        "bodies": 1087,
+        "finish_ns": 19811668,
+        "infer_ns": 113348134,
+        "references_ns": 6456625
+      },
+      "ink_reachable": {
+        "bodies": 1387,
+        "finish_ns": 27427455,
+        "infer_ns": 127399021,
+        "references_ns": 6673037
+      },
+      "std_outside": {
+        "bodies": 1523,
+        "finish_ns": 20898831,
+        "infer_ns": 70071472,
+        "references_ns": 4132786
+      },
+      "std_reachable": {
+        "bodies": 717,
+        "finish_ns": 9463732,
+        "infer_ns": 21472841,
+        "references_ns": 1537921
+      }
+    }
+  ]
+}

@@ -268,6 +268,7 @@ root struct Analyzer {
     non_freezable: bool[>..] = [],
     loop_outer: LoopOuter[>..<] = [],
     non_escaping_params: u32[>..] = [],
+    non_escaping_known: bool[>..] = [],
     non_escaping_arity: u8[>..] = [],
     members: dictionary<u64, u32> = dictionary<u64, u32> {},
     lends_cache: u8[>..] = [],
@@ -522,7 +523,6 @@ fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins:
         analyzer.reader_arity.resize(binding_count, 0);
         analyzer.comptime_reader.resize(binding_count, 0);
         analyzer.member_kind.resize(binding_count, 0);
-        analyzer.non_escaping_params.resize(binding_count, 0);
         analyzer.non_escaping_arity.resize(binding_count, 0);
         analyzer.local_binding_index.resize(binding_count, 0);
         for binding, index in module.bindings {
@@ -580,61 +580,18 @@ fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins:
     analyzer.owns_cache.resize(type_count, 0);
     analyzer.lends_cache.resize(type_count, 0);
     analyzer.calls_cache.resize(type_count, 0);
-    // Least-fixed-point scan of local function parameters that are only used
-    // in place (e.g. @storage.push/.push/.truncate, proven non-escaping local
-    // callees, or pure downward closures returning scalars/Unit) and never
-    // escape into the return value or any alias.
-    var has_candidate_param = false;
+    // A summary can only help a complete call with a non-scalar argument.
+    // Record eligible local functions here. Most modules never request one.
     for body, bi in module.bodies {
-        if bi == 0 || body.root == 0 || !body.is_function || body.binding >= analyzer.non_escaping_params.len { continue; }
+        if bi == 0 || body.root == 0 || !body.is_function || body.binding >= binding_count { continue; }
         if selective && !needed_callee[bi] { continue; }
         let params = module.bodyParameters(body);
         if params.len == 0 || params.len > 32 { continue; }
-        analyzer.non_escaping_arity[body.binding] = params.len as! u8;
-        for p, pos in params {
-            if pos >= 32 { break; }
-            if p.ty > types::never { has_candidate_param = true; break; }
-        }
-    }
-    if has_candidate_param {
-        var body_cand_masks: u32[>..] = [];
-        body_cand_masks.resize(module.bodies.len, 0);
-        var body_has_local_call: bool[>..] = [];
-        body_has_local_call.resize(module.bodies.len, true);
-        for body, bi in module.bodies {
-            if bi == 0 || body.root == 0 || !body.is_function || body.binding >= analyzer.non_escaping_params.len { continue; }
-            if selective && !needed_callee[bi] { continue; }
-            let params = module.bodyParameters(body);
-            if params.len == 0 || params.len > 32 { continue; }
-            var cmask: u32 = 0;
-            for p, pos in params {
-                if pos >= 32 { break; }
-                if p.ty > types::never { cmask |= (1 as u32) << (pos as! u32); }
+        for p in params {
+            if p.ty > types::never {
+                analyzer.non_escaping_arity[body.binding] = params.len as! u8;
+                break;
             }
-            body_cand_masks[bi] = cmask;
-        }
-        var pbindings: u32[32] = [0; 32];
-        for iter in 0..8 {
-            var changed = false;
-            for body, bi in module.bodies {
-                let all_cand = body_cand_masks[bi];
-                if all_cand == 0 { continue; }
-                if iter > 0 && !body_has_local_call[bi] { continue; }
-                let prev_mask = analyzer.non_escaping_params[body.binding];
-                let remaining = all_cand & ~prev_mask;
-                if remaining == 0 { continue; }
-                let params = module.bodyParameters(body);
-                for p, pos in params { pbindings[pos] = p.binding; }
-                var saw_local = false;
-                let kept = paramNonEscapingMask(analyzer, module, body.root, pbindings[..params.len], remaining, 0, false, saw_local);
-                if iter == 0 { body_has_local_call[bi] = saw_local; }
-                let next_mask = prev_mask | kept;
-                if next_mask != prev_mask {
-                    analyzer.non_escaping_params[body.binding] = next_mask;
-                    changed = true;
-                }
-            }
-            if !changed { break; }
         }
     }
     for merge in module.merges {
@@ -2795,9 +2752,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             // still missing) may hold them, so then they are shared.
             let holder = lends(self_, m, n.ty) || (unresolved && openType(self_, m, n.ty)) || (returns_lent && (holds(self_, m, n.ty) || openType(self_, m, n.ty)));
             var non_esc: u32 = 0;
-            if !unresolved && binding != 0 && binding < self_.non_escaping_params.len && self_.non_escaping_arity[binding] != 0 && count >= (self_.non_escaping_arity[binding] as i64) {
-                non_esc = self_.non_escaping_params[binding];
-            }
+            if holder && !unresolved { non_esc = nonEscaping(self_, m, binding, count); }
             var exits = false;
             let base = self_.captured.len;
             let ends = self_.briefs.len;
@@ -3001,6 +2956,78 @@ fn callDownwardSafe(self_: Analyzer&, m: const Module&, call_id: u32, callee: u3
         if owns(self_, m, aty) || calls(self_, m, aty) || openType(self_, m, aty) { return false; }
     }
     return true;
+}
+// A summary can only change a call whose result might borrow an argument.
+// Scan its local callee once. If that answer can depend on another local
+// call, solve the module in declaration order, including recursive groups.
+fn nonEscaping(self_: Analyzer&, m: const Module&, binding: u32, count: i64) -> u32 {
+    if binding == 0 || binding >= self_.non_escaping_arity.len { return 0; }
+    let arity = self_.non_escaping_arity[binding];
+    if arity == 0 || count < arity as i64 { return 0; }
+    if self_.non_escaping_params.len == 0 {
+        self_.non_escaping_params.resize(m.bindings.len, 0);
+        self_.non_escaping_known.resize(m.bindings.len, false);
+    }
+    if self_.non_escaping_known[binding] { return self_.non_escaping_params[binding]; }
+    let body .= m.body(binding);
+    if !body || body.parameters.len != arity { return 0; }
+    let params = m.bodyParameters(body);
+    var candidates: u32 = 0;
+    var pbindings: u32[32] = [0; 32];
+    for p, pos in params {
+        if p.ty > types::never { candidates |= (1 as u32) << (pos as! u32); }
+        pbindings[pos] = p.binding;
+    }
+    var saw_local = false;
+    let kept = paramNonEscapingMask(self_, m, body.root, pbindings[..params.len], candidates, 0, false, saw_local);
+    if !saw_local {
+        self_.non_escaping_params[binding] = kept;
+        self_.non_escaping_known[binding] = true;
+        return kept;
+    }
+    solveNonEscaping(self_, m);
+    return self_.non_escaping_params[binding];
+}
+fn solveNonEscaping(analyzer: Analyzer&, module: const Module&) {
+    // Restart from zero so earlier queries cannot change the eight-round limit.
+    var body_cand_masks: u32[>..] = [];
+    body_cand_masks.resize(module.bodies.len, 0);
+    var body_has_local_call: bool[>..] = [];
+    body_has_local_call.resize(module.bodies.len, true);
+    for body, bi in module.bodies {
+        if body.binding >= analyzer.non_escaping_arity.len || analyzer.non_escaping_arity[body.binding] == 0 { continue; }
+        let params = module.bodyParameters(body);
+        var cmask: u32 = 0;
+        for p, pos in params {
+            if p.ty > types::never { cmask |= (1 as u32) << (pos as! u32); }
+        }
+        body_cand_masks[bi] = cmask;
+        analyzer.non_escaping_params[body.binding] = 0;
+        analyzer.non_escaping_known[body.binding] = true;
+    }
+    var pbindings: u32[32] = [0; 32];
+    for iter in 0..8 {
+        var changed = false;
+        for body, bi in module.bodies {
+            let all_cand = body_cand_masks[bi];
+            if all_cand == 0 { continue; }
+            if iter > 0 && !body_has_local_call[bi] { continue; }
+            let prev_mask = analyzer.non_escaping_params[body.binding];
+            let remaining = all_cand & ~prev_mask;
+            if remaining == 0 { continue; }
+            let params = module.bodyParameters(body);
+            for p, pos in params { pbindings[pos] = p.binding; }
+            var saw_local = false;
+            let kept = paramNonEscapingMask(analyzer, module, body.root, pbindings[..params.len], remaining, 0, false, saw_local);
+            if iter == 0 { body_has_local_call[bi] = saw_local; }
+            let next_mask = prev_mask | kept;
+            if next_mask != prev_mask {
+                analyzer.non_escaping_params[body.binding] = next_mask;
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
 }
 // Single-pass bitmask version of parameter non-escape analysis. Each bit in
 // `cand_mask` represents a parameter in `pbindings`; a bit remains set in the
@@ -4236,9 +4263,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
     let stored_mask, shell_own_mask, single_store, shell_slot = ownCallInfo(self_, m, callee_binding, used_at, mask, arguments);
     let holder = lends(self_, m, result);
     var non_esc: u32 = 0;
-    if callee_binding != 0 && callee_binding < self_.non_escaping_params.len && self_.non_escaping_arity[callee_binding] != 0 && arguments.len >= (self_.non_escaping_arity[callee_binding] as i64) {
-        non_esc = self_.non_escaping_params[callee_binding];
-    }
+    if holder { non_esc = nonEscaping(self_, m, callee_binding, arguments.len); }
     let base = self_.captured.len;
     let ends = self_.briefs.len;
     let held_base = self_.arguments_held.len;

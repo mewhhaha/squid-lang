@@ -502,6 +502,45 @@ io tuple (n: U32) : U32 => return do:
 }
 
 #[test]
+fn returned_views_retain_only_the_source_across_local_calls() {
+    let source = r#"func forward (left: #[U32]) -> (right: #[U32]): &[U32] =>
+  return select left right
+func select (left: #[U32]) -> (right: #[U32]): &[U32] =>
+  let count = @storage.length left
+  if count <= right.length:
+    return &right[0..count]
+  return &right[0..right.length]
+
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let ys = #[7]
+  let view1 = select xs ys
+  if view1.length == 0:
+    return 0
+  xs[0] := xs[0] + view1[0]
+  let view2 = forward xs ys
+  xs[0] := xs[0] + 1
+  if view2.length == 0:
+    return 0
+  return xs[0] + view2[0]
+"#;
+    // Query the leaf first, then its caller, and also in the reverse order.
+    for program in [
+        source.to_owned(),
+        source
+            .replace("select xs ys", "forward xs ys")
+            .replace("let view2 = forward xs ys", "let view2 = select xs ys"),
+    ] {
+        let mut guest = run(&program);
+        call(&mut guest, "run", U32(4), U32(19));
+        reject(
+            &program.replace("xs[0] := xs[0] + 1", "ys[0] := 2"),
+            "aliased_update",
+        );
+    }
+}
+
+#[test]
 fn last_borrow_use_restores_ownership() {
     {
         let mut guest = run(r#"io back (n: U32) : U32 => return do:

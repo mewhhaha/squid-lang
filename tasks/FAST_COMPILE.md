@@ -3,6 +3,34 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Checking argument escape on demand, 13 December 2026
+
+[Cold Gdev measurements](../benchmarks/evidence/measurements/2026-12-13-gdev-borrows/)
+show 0.284% fewer user instructions across the compiler process tree.
+The ownership checker made 790 scans for argument escape, down from
+7,108. The answers matched at all 4,564 call sites visited, counting
+repeated visits. The elapsed time comparison was inconclusive. The
+candidate median of 1,899 ms on this busy host remains far above 64 ms.
+
+A small next experiment would limit propagation to calls that pass a
+parameter directly to a local callee. Ten modules accounted for the
+remaining 710 scans in propagation. Even eliminating them all would
+save roughly 0.03% of compiler instructions if each scan cost as much
+as the ones removed. This looks like a poor trade for more complexity
+in the fixed point calculation.
+
+The larger opportunity is to separate the checking of unchanged
+library declarations from compilation of a consumer. The compiler
+spent around 295 ms of aggregate CPU in three checking steps for
+declarations outside the backend's reachable set, including 97 ms in
+the standard library. A verified library interface could serve callers
+on demand while preserving diagnostics from a full library check.
+The first experiment should measure a small set of standard modules,
+including the cost of validating source identities and loading the
+interfaces. Changes to source, dependencies, checker budgets or compiler
+identity must still give the same diagnostics as checking from source.
+This is a larger project with an uncertain effect on elapsed time.
+
 ## Wasm compaction and combined result, 13 December 2026
 
 [Compared directly with PR #60](../benchmarks/evidence/measurements/2026-12-13-gdev-compaction/),
