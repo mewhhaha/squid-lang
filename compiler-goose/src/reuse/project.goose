@@ -68,7 +68,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
     }
 }
 struct Import { declaration: DeclarationId, target: UnitId=0, path: Symbol, namespace_: Symbol, bindings: ast::List, span: Span }
-struct Unit { filename: Symbol, source: const u8[:], tree: ast::Tree, imports: Range=Range {..}, implicit_prelude: bool=false, is_std: bool=false, parse_start:i64=0, parse_end:i64=0, parse_names:const u32[:]=default<const u32[:]>(), parser_tree:ast::Tree=ast::Tree{..}, visible_names:i64=0 }
+struct Unit { filename: Symbol, source: const u8[:], tree: ast::Tree, imports: Range=Range {..}, implicit_prelude: bool=false, is_std: bool=false, parse_start:i64=0, parse_end:i64=0, parse_names:const u32[:]=default<const u32[:]>(), visible_names:i64=0 }
 reusable[] var owned_source: u8[>..]=[];
 reusable[] var owned_lexical: squid_parse_lexer::Diagnostic[>..]=[];
 fn copySource(bytes: const u8[:]) -> const u8[:] { if bytes.len==0 {return default<const u8[:]>();} let result=owned_source.alloc_slice(bytes.len); result.move_from(bytes); return result; }
@@ -90,7 +90,7 @@ fn canonicalOwnedDiagnostic(value:Diagnostic)->Diagnostic {
  return Diagnostic{unit:value.unit,span:value.span,code:value.code,target:value.target,cause:cause,lex_code:value.lex_code,parse_code:value.parse_code,publication:publication,parse_detail:value.parse_detail,lexical_details:lexical};
 }
 fn deinit(self_:Diagnostic&) {if self_.cause.present {releaseSource(self_.cause.value);}if self_.publication.present {releaseSource(self_.publication.value.code);releaseSource(self_.publication.value.message);}releaseLexical(self_.lexical_details);self_=default<Diagnostic>();}
-fn canonicalUnit(value:Unit)->Unit {return Unit{filename:value.filename,source:owned_source.realloc_slice(value.source,value.source.len),tree:ast::canonical(value.tree),imports:value.imports,implicit_prelude:value.implicit_prelude,is_std:value.is_std,parse_start:value.parse_start,parse_end:value.parse_end,parse_names:value.parse_names,parser_tree:ast::canonical(value.parser_tree),visible_names:value.visible_names};}
+fn canonicalUnit(value:Unit)->Unit {return Unit{filename:value.filename,source:owned_source.realloc_slice(value.source,value.source.len),tree:ast::canonical(value.tree),imports:value.imports,implicit_prelude:value.implicit_prelude,is_std:value.is_std,parse_start:value.parse_start,parse_end:value.parse_end,parse_names:value.parse_names,visible_names:value.visible_names};}
 fn isPathSep(byte:u8)->bool {return byte=='/' as u8 || byte=='\\' as u8;}
 fn pathUnderRoot(canonical:const u8[:],root:const u8[:])->bool {
     if root.len==0 || canonical.len<=root.len {return false;}
@@ -102,7 +102,7 @@ fn isStdPath(canonical:const u8[:],options:Options,canonical_std_root:const u8[:
     if !options.std_root.present {return false;}
     return pathUnderRoot(canonical,options.std_root.value);
 }
-fn deinit(self_: Unit&) {self_.tree.deinit();self_.parser_tree.deinit();project_check::releaseOwned(self_.parse_names);releaseSource(self_.source);self_.source=default<const u8[:]>();}
+fn deinit(self_: Unit&) {self_.tree.deinit();project_check::releaseOwned(self_.parse_names);releaseSource(self_.source);self_.source=default<const u8[:]>();}
 struct UnitBuffer {storage:Unit[:]=default<Unit[:]>(),items:Unit[:]=default<Unit[:]>(),len:i64=0,failure:Error=Error.none}
 reusable[] var project_UnitBuffer_runs:Unit[>..]=[];
 var inactive_UnitBuffer:UnitBuffer=UnitBuffer {..};
@@ -436,9 +436,36 @@ fn parserSymbols(project:const Project&)->const squid_parse_symbols::Pool& {
     if saved.lease!=0 {return saved;}
     return project.symbols;
 }
-fn parserTree(unit:const Unit&)->const ast::Tree& {
-    if unit.visible_names!=0 {return unit.parser_tree;}
-    return unit.tree;
+// Only trees borrowed from the previous linked project use checking IDs
+// during discovery. Fresh parses and remapped copies use parser IDs.
+fn linkedSyntax(previous:const Project&,id:UnitId,tree:const ast::Tree&)->bool {
+    return projects[previous.lease-1].checking_ids.len!=0 && id<=previous.units.len &&
+        tree.lease!=0 && previous.unit(id).tree.lease==tree.lease;
+}
+
+// A changed graph, parse error or switch to serial loading can invalidate
+// the previous checking order. Restore parser IDs on private copies only.
+fn restoreParserNames(project:Project&,previous:const Project&)->Error {
+    let ids=projects[previous.lease-1].checking_ids;
+    if ids.len==0 {return Error.none;}
+    var inverse:u32[>..]=[];
+    for &unit,index in project.units.items {
+        if !linkedSyntax(previous,(index+1) as u32,unit.tree) {continue;}
+        if inverse.len==0 {
+            inverse.resize(previous.symbols.entries.len,0);
+            for checked,parsed in ids {
+                if checked!=0 {inverse[checked-1]=parsed as u32;}
+            }
+        }
+        var copy,error=ast::initPooled();
+        if error!=Error.none {return error;}
+        error=copy.copyParsed(unit.tree);
+        if error==Error.none && !squid_reuse_parse_packet::relocate_tree(copy,0,inverse[..]) {error=Error.invalid_artifact;}
+        if error!=Error.none {copy.deinit();return error;}
+        unit.tree.deinit();
+        unit.tree=ast::canonical(copy);
+    }
+    return Error.none;
 }
 fn sameParserPrefix<P>(loader:const Loader<P>&,previous:const Project&,end:i64)->bool {
     if end>parserSymbols(previous).entries.len {return false;}
@@ -460,25 +487,33 @@ fn reuseSyntax<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:ast:
     let symbols .= loader.project.symbols;
     if old.implicit_prelude!=loader.prelude_ready || old.source!=source ||
        previous.filename((index+1) as u32)!=symbols.get(filename) {return false,Error.none;}
-    if !loader.stable_prefix || old.parse_start!=symbols.entries.len ||
+    let ids=projects[previous.lease-1].checking_ids;
+    // Without a deferred entry there is no later linking pass. Translate
+    // dependency names now, even when the parser prefix still matches.
+    let needs_parser_ids=ids.len!=0 && entryPacket(loader.project).len==0 &&
+        old.parse_end>projects[previous.lease-1].parser_seed;
+    if needs_parser_ids || !loader.stable_prefix || old.parse_start!=symbols.entries.len ||
        !sameParserPrefix(loader,previous,old.parse_start) {
         loader.stable_prefix=false;
         // The seed owns the inherited operators. Later spellings can move, even
         // when this file saw them only because another module used them first.
         let seed=loader.parser_seed;
         if loader.options.prelude_path.present && !loader.prelude_ready {return false,Error.none;}
+        // Index the relocation by the IDs actually stored in the old tree.
         let map .= loader.remap;
         if map.len==0 {
-            let failure=map.ensure(parserSymbols(previous).entries.len);
+            let failure=map.ensure(previous.symbols.entries.len);
             if failure!=Error.none {return false,failure;}
-            map.items=map.storage[..parserSymbols(previous).entries.len];
+            map.items=map.storage[..previous.symbols.entries.len];
             map.len=map.items.len;
             for &word in map.items {word=0;}
         }
         for old_id in old.parse_names {
             let actual,error=symbols.intern_hashed(parserSymbols(previous).get(old_id),parserSymbols(previous).entries.items[old_id-1].hash);
             if error!=Error.none {return false,error;}
-            map.items[old_id-1]=actual;
+            let from_id=if ids.len!=0 {ids[old_id]} else {old_id};
+            if from_id==0 {return false,Error.invalid_artifact;}
+            map.items[from_id-1]=actual;
             recorded.push(actual);
         }
         if tree.lease==0 {
@@ -486,7 +521,7 @@ fn reuseSyntax<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:ast:
             if tree_error!=Error.none {return false,tree_error;}
             tree=initialized;
         }
-        let copied=tree.copyParsed(parserTree(old));
+        let copied=tree.copyParsed(old.tree);
         if copied!=Error.none {return false,copied;}
         if !squid_reuse_parse_packet::relocate_tree(tree,seed as u32,map.items[seed..]) {return false,Error.invalid_artifact;}
         loader.project.reused_syntax++;
@@ -496,8 +531,10 @@ fn reuseSyntax<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:ast:
     if replay_err!=Error.none {return false,replay_err;}
     recorded.append(old.parse_names);
     loader.verified_symbols=old.parse_end;
-    if old.parser_tree.lease!=0 {
-        let shared,error=old.parser_tree.retainParsed();
+    // The prelude seed is shared by parser and checker. Dependencies can
+    // retain checked trees until the graph's new order is known.
+    if ids.len!=0 && entryPacket(loader.project).len!=0 {
+        let shared,error=old.tree.retainParsed();
         if error!=Error.none {return false,error;}
         if tree.lease!=0 {tree.deinit();}
         tree=ast::canonical(shared);
@@ -648,7 +685,21 @@ fn finishRead<P>(self_:Loader<P>&,id:UnitId,lexical:const squid_parse_lexer::Dia
         let root_count=tree.roots.items.len;for root_index in 0..root_count {let root=tree.roots.items[root_index];
             let tag=tree.node(root).tag;if tag!=ast::tag_import_decl&&tag!=ast::tag_export_decl {continue;}
             let info=tree.import_decl(root);
-            let appended=self_.project.imports.push(Import {declaration:DeclarationId {id,root, ..},path:info.path,namespace_:info.namespace_,bindings:info.bindings,span:info.path_span, ..});
+            var path=info.path;
+            var ns=info.namespace_;
+            let previous .= self_.previous;
+            if previous && linkedSyntax(previous,id,tree) {
+                // DFS only needs the header. Keep the shared body untouched.
+                let mapped,ok=self_.project.symbols.lookup(previous.symbols.get(path));
+                if !ok {return 0,Error.invalid_artifact;}
+                path=mapped;
+                if ns!=0 {
+                    let mapped_ns,found=self_.project.symbols.lookup(previous.symbols.get(ns));
+                    if !found {return 0,Error.invalid_artifact;}
+                    ns=mapped_ns;
+                }
+            }
+            let appended=self_.project.imports.push(Import {declaration:DeclarationId {id,root, ..},path:path,namespace_:ns,bindings:info.bindings,span:info.path_span, ..});
             if appended!=Error.none {return 0,appended;}
         }
     }
@@ -676,7 +727,7 @@ fn walk<P>(self_:Loader<P>&,root:UnitId)->Error {
     return Error.none;
 }
 struct LoadContext {
-    single_entry_only:bool=false,previous:const Project?=null,parse_workers:u8=1,retain_parser_trees:bool=true,entrypath:const u8[:],result:opt::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:opt::Option<const bool[:]>,library:bool=false,provided:bool=false,
+    single_entry_only:bool=false,previous:const Project?=null,parse_workers:u8=1,link_names:bool=true,entrypath:const u8[:],result:opt::Option<Project>,dependency:const squid_reuse_frozen_dependency::FrozenDependency?=null,mutable:squid_reuse_frozen_dependency::FrozenDependency?=null,mutable_owner:squid_reuse_dependency_payload::Owner?=null,reuse:opt::Option<const bool[:]>,library:bool=false,provided:bool=false,
 }
 fn publishLoaded(context:LoadContext&,project:const Project&,modules:const squid_reuse_frozen_dependency::Module[:]) {
  if context.reuse.present {context.result=opt::some<Project>(canonicalLoaded(project,modules,context.reuse.value));}
@@ -706,7 +757,7 @@ fn load(entrypath:const u8[:],options:Options)->Project,Error {
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),Error.none;
 }
 fn loadParallel(entrypath:const u8[:],options:Options,workers:u8)->Project,Error {
-    var inputs=FileInputs {..};var context=LoadContext {parse_workers:workers,retain_parser_trees:false,entrypath:entrypath, ..};let error=withLoader(options,inputs,context,loadSourceParallel);
+    var inputs=FileInputs {..};var context=LoadContext {parse_workers:workers,link_names:false,entrypath:entrypath, ..};let error=withLoader(options,inputs,context,loadSourceParallel);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,default<const squid_reuse_frozen_dependency::Module[:]>(),default<const bool[:]>()),Error.none;
 }
 fn loadWithInputs<P>(entrypath:const u8[:],options:Options,inputs:P&)->Project,Error {
@@ -750,7 +801,7 @@ fn loadSourceUsing<P,F>(context:LoadContext&,loader:Loader<P>&)->Error {
     loader.reading_entry=loader.options.input_mode==InputMode.project;
     let entry,failure=loader.read(context.entrypath,Origin {..});loader.reading_entry=false;if failure!=Error.none {return failure;}if !entry.present {return Error.none;}
     loader.project.entry=entry.value;
-    if entryPacket(loader.project).len!=0 {return loadEntryDependencies(loader,entry.value,parallel,context.retain_parser_trees);}
+    if entryPacket(loader.project).len!=0 {return loadEntryDependencies(loader,entry.value,parallel,context.link_names);}
     // A new symbol at the root invalidates the IDs of the remaining syntax.
     // Start the ordinary worker batch at its imports before walking them.
     if parallel && previous && loader.visits.items[entry.value-1]!=Visit.finished && loader.project.diagnostics.len==0 {
@@ -810,7 +861,7 @@ fn sameSymbolPool(a:const squid_parse_symbols::Pool&,b:const squid_parse_symbols
 
 // A producer sees its entire dependency chain, including generated names.
 // Keep parser coordinates separately so unchanged syntax can serve both views.
-fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?,retain_parser_trees:bool=true)->Error {
+fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?)->Error {
     let pool,error=squid_parse_symbols::initPooled();
     if error!=Error.none {return error;}
     let original .= projects[project.lease-1].parser_symbols;
@@ -829,7 +880,8 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
                 if id as u32==entry {continue;}
                 let u .= project.units.items[id-1];
                 let pu .= previous.units.items[id-1];
-                if pu.parser_tree.lease!=u.tree.lease || pu.parser_tree.lease==0 ||
+                let same_seed=pu.parse_end<=projects[previous.lease-1].parser_seed && pu.source==u.source;
+                if (pu.tree.lease!=u.tree.lease && !same_seed) ||
                    u.imports.start!=pu.imports.start || u.imports.len!=pu.imports.len ||
                    old_map[u.filename]!=pu.filename {
                     all_same=false;break;
@@ -844,10 +896,6 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
                     if id as u32==entry {continue;}
                     let unit .= project.units.items[id-1];
                     let prev_u .= previous.units.items[id-1];
-                    let linked,rerr=prev_u.tree.retainParsed();
-                    if rerr!=Error.none {return rerr;}
-                    unit.parser_tree=ast::canonical(unit.tree);
-                    unit.tree=ast::canonical(linked);
                     let range=unit.imports;
                     for &edge in project.imports.items[range.start..range.start+range.len] {
                         edge.namespace_=unit.tree.import_decl(edge.declaration.node).namespace_;
@@ -920,22 +968,21 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
             } else {
                 unit_changed[id-1]=true;
             }
-            var linked=ast::Tree{..};
-            var error=Error.none;
             var max_vis:i64=prev_u.visible_names;
             if unchanged_tree {
-                linked,error=prev_u.tree.retainParsed();
+                if prev_u.tree.lease!=unit.tree.lease {
+                    let linked,error=prev_u.tree.retainParsed();
+                    if error!=Error.none {return error;}
+                    unit.tree.deinit();
+                    unit.tree=ast::canonical(linked);
+                }
             } else {
                 for old in unit.parse_names {
                     if (names[old] as i64)>max_vis {max_vis=names[old] as i64;}
                 }
-                linked,error=ast::initPooled();
-                if error==Error.none {error=linked.copyParsed(unit.tree);}
-                if error==Error.none && !squid_reuse_parse_packet::relocate_tree(linked,0,names[1..]) {error=Error.invalid_artifact;}
+                assert(!linkedSyntax(previous,id,unit.tree));
+                if !squid_reuse_parse_packet::relocate_tree(unit.tree,0,names[1..]) {return Error.invalid_artifact;}
             }
-            if error!=Error.none {linked.deinit();return error;}
-            unit.parser_tree=ast::canonical(unit.tree);
-            unit.tree=ast::canonical(linked);
             let range=unit.imports;
             for &edge in project.imports.items[range.start..range.start+range.len] {
                 edge.namespace_=unit.tree.import_decl(edge.declaration.node).namespace_;
@@ -954,6 +1001,10 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
         }
         projects[project.lease-1].checking_ids=project_check::copyOwned(names[..]);
         return Error.none;
+    }
+    if previous {
+        let restored=restoreParserNames(project,previous);
+        if restored!=Error.none {return restored;}
     }
     var cap_entries=original.entries.len;
     var cap_bytes=original.bytes.len;
@@ -984,33 +1035,11 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
     for id in order {
         if id==entry {continue;}
         let unit .= project.units.items[id-1];
-        var same_tree=false;
-        var old_map=default<const u32[:]>();
-        if previous && id<=previous.units.len && previous.unit(id).parser_tree.lease==unit.tree.lease {
-            old_map=projects[previous.lease-1].checking_ids;
-            same_tree=old_map.len!=0;
-        }
         for old in unit.parse_names {
             let error=linkSymbol(original,project.symbols,names[..],old);
             if error!=Error.none {return error;}
-            if same_tree && names[old]!=old_map[old] {same_tree=false;}
         }
-        if !previous && !retain_parser_trees {
-            if !squid_reuse_parse_packet::relocate_tree(unit.tree,0,names[1..]) {return Error.invalid_artifact;}
-        } else {
-            var linked=ast::Tree{..};
-            var error=Error.none;
-            if previous && same_tree {
-                linked,error=previous.unit(id).tree.retainParsed();
-            } else {
-                linked,error=ast::initPooled();
-                if error==Error.none {error=linked.copyParsed(unit.tree);}
-                if error==Error.none && !squid_reuse_parse_packet::relocate_tree(linked,0,names[1..]) {error=Error.invalid_artifact;}
-            }
-            if error!=Error.none {linked.deinit();return error;}
-            unit.parser_tree=ast::canonical(unit.tree);
-            unit.tree=ast::canonical(linked);
-        }
+        if !squid_reuse_parse_packet::relocate_tree(unit.tree,0,names[1..]) {return Error.invalid_artifact;}
         let range=unit.imports;
         for &edge in project.imports.items[range.start..range.start+range.len] {
             edge.namespace_=unit.tree.import_decl(edge.declaration.node).namespace_;
@@ -1023,7 +1052,7 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
     return Error.none;
 }
 
-fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId,parallel:bool,retain_parser_trees:bool=true)->Error {
+fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId,parallel:bool,link_names:bool=true)->Error {
     let project .= loader.project;
     // Keep only the prelude and entry filename. DFS needs the paths spelled
     // by the entry's edges, but never inspects its body.
@@ -1042,11 +1071,16 @@ fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId,parallel:bool,retain_
     project.symbols=squid_parse_symbols::canonical(dependencies);
     let walked=loader.walk(entry);
     if walked!=Error.none {return walked;}
-    if project.diagnostics.len==0 {
-        if parallel && retain_parser_trees && project.units.len>=16 {
-            let failure=linkCheckingNames(project,entry,prefix,loader.previous,retain_parser_trees);
-            if failure!=Error.none {return failure;}
-        } else {
+    if project.diagnostics.len==0 && parallel && link_names && project.units.len>=16 {
+        let failure=linkCheckingNames(project,entry,prefix,loader.previous);
+        if failure!=Error.none {return failure;}
+    } else {
+        let previous .= loader.previous;
+        if previous {
+            let restored=restoreParserNames(project,previous);
+            if restored!=Error.none {return restored;}
+        }
+        if project.diagnostics.len==0 {
             let prepared,failure=project_check::preparePersistentNames(project,entry);
             if failure!=Error.none {return failure;}
             assert(prepared);

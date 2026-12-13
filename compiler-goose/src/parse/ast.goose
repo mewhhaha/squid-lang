@@ -479,8 +479,14 @@ fn deinit(self_: Tree&) {
 inline fn node(tree: const Tree&, id: Id) -> Node { return tree.nodes.items[id]; }
 inline fn span(tree: const Tree&, id: Id) -> Span { return tree.spans.items[id]; }
 fn declaration_nodes(tree: const Tree&, root: Id) -> List, bool {
- for owner in tree.declaration_nodes.items {
-  if owner.root != root { continue; }
+ // The parser appends disjoint node runs in allocation order.
+ var lo:i64=0;
+ var hi=tree.declaration_nodes.len;
+ while lo<hi {
+  let mid=lo+(hi-lo)/2;
+  let owner=tree.declaration_nodes.items[mid];
+  if owner.root<root {lo=mid+1;continue;}
+  if owner.root>root {hi=mid;continue;}
   if owner.first == 0 || owner.first >= owner.end || owner.end > tree.nodes.len || root < owner.first || root >= owner.end { return List {..}, false; }
   return List {owner.first, owner.end-owner.first, ..}, true;
  }
