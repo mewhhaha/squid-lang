@@ -749,8 +749,6 @@ pub func order_u32 (keys: #[n; U32]): #[Index n] =>
     for id in ids:
       let b = base + ((keys[id] >> bits) & 255)
       let at = counts[b]
-      if at >= next.length:
-        @panic "sort.order_u32 bucket overflow"
       next[at] := id
       counts[b] := at + 1
     let tmp = ids

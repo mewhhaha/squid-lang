@@ -51,12 +51,14 @@ func order_u32 (keys: #[n; U32]): #[Index n] =>
             path.write_text(source)
             result = build(binary, path, checked=True)
             assert result.success, result.diagnostics
+            metadata[tag] = dict(bytes=len(result.wasm), sha256=sha256(result.wasm).hexdigest())
             if tag != "ink":
                 strict = build(binary, path)
                 assert strict.success, strict.diagnostics
-                assert strict.wasm == result.wasm
+                if strict.wasm != result.wasm:
+                    metadata[tag].update(strict_bytes=len(strict.wasm),
+                                         strict_sha256=sha256(strict.wasm).hexdigest())
             (tmp / (tag + ".wasm")).write_bytes(result.wasm)
-            metadata[tag] = dict(bytes=len(result.wasm), sha256=sha256(result.wasm).hexdigest())
         data = json.loads(subprocess.check_output(["node", root / "order.mjs", tmp]))
         data.update(programs=metadata, compiler=sha256(binary.read_bytes()).hexdigest())
         (root / "results.json").write_text(json.dumps(data, indent=2) + "\n")

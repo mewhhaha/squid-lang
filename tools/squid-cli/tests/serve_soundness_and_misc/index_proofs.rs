@@ -2577,3 +2577,114 @@ fn swapped_buffers_keep_lengths_and_element_bounds_on_every_exit() {
         reject_index_proof(&bad, "index_proof_required");
     }
 }
+
+#[test]
+fn histogram_scatter_requires_matching_counts_offsets_and_permutations() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/radix_indices.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        source_span(source, trap).starts_with("next[at]")
+    });
+    let mut guest = guest(&result);
+    for n in [0u32, 1, 2, 33, 256, 257, 513, 8192] {
+        let mut ids: Vec<_> = (0..n).collect();
+        ids.sort_by_key(|&i| {
+            let v = i % 257;
+            v.wrapping_mul(2654435761) ^ (v >> 1)
+        });
+        let hash = ids
+            .into_iter()
+            .fold(0u32, |h, i| h.wrapping_mul(31).wrapping_add(i));
+        assert_eq!(word(&mut guest, "run", n), hash, "n = {n}");
+    }
+    for (from, to) in [
+        ("Array.create 1024 0", "Array.create 1024 1"),
+        ("out[i] := i", "out[i] := 0"),
+        ("let ids = identity n", "let ids = Array.create n 0"),
+        (
+            "let next = Array.create n",
+            "let next = Array.create (n - 1)",
+        ),
+        (
+            "let value = word keys[i]",
+            "if i == 1:\n      continue\n    let value = word keys[i]",
+        ),
+        ("value >> 16", "value >> 17"),
+        ("counts[b1] := self + 1", "counts[b1] := self + 2"),
+        (
+            "      continue",
+            "      counts[base + 1] := n\n      continue",
+        ),
+        ("let start = 0", "let start = 1"),
+        ("pass * 256", "pass * 255"),
+        ("pass * 8", "pass * 7"),
+        (
+            "let count = counts",
+            "if bucket == 1:\n        continue\n      let count = counts",
+        ),
+        (
+            "counts[base + bucket] := start",
+            "counts[base + bucket] := start + 1",
+        ),
+        ("start := self + count", "start := self + 1"),
+        ("word keys[id]", "word keys[i]"),
+        ("word keys[id]", "word keys[id] + 1"),
+        ("let at = counts[slot]", "let at = counts[base]"),
+        ("next[at] := id", "next[at] := i"),
+        ("counts[slot] := at + 1", "counts[slot] := at + 2"),
+        (
+            "let id = ids[i]",
+            "if i == 1:\n        break\n      let id = ids[i]",
+        ),
+    ] {
+        assert!(source.contains(from));
+        reject_index_proof(&source.replace(from, to), "index_proof_required");
+    }
+}
+
+#[test]
+fn standard_index_order_proves_the_radix_write() {
+    let source = r#"import * as sort from "std/sort"
+io run (n: U32): U32 =>
+  let keys = @array.generate n (func (i: U32) => n - i)
+  return @storage.with_indices keys (func domain => return do:
+    let ids = sort.order_u32 domain
+    let hash = 0u32
+    for id in ids:
+      hash := hash * 31 + domain[id]
+    break hash
+  )
+"#;
+    let result = strict_compile(source, false);
+    let library = include_str!("../../../../std/sort.sq");
+    assert_no_bounds(&result, |trap| {
+        source_span(library, trap).starts_with("next[at]")
+    });
+    let expected = (1..=513).fold(0u32, |h, k| h.wrapping_mul(31).wrapping_add(k));
+    assert_eq!(word(&mut guest(&result), "run", 513), expected);
+}
+
+#[test]
+fn histogram_key_callbacks_must_be_pure_on_both_traversals() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/radix_indices.sq");
+    let (radix, _) = source.split_once("io run").unwrap();
+    let effectful = radix
+        .replace("word: a -> U32)", "word: a -> U32 ! {Foreign})")
+        .replace(
+            "(keys: &[a]): #[U32] =>",
+            "(keys: &[a]): #[U32] ! {Foreign} =>",
+        )
+        .replace("let value = word", "use value <- word")
+        .replace(
+            "let first = word",
+            "if n == 0:\n    return ids\n  use first <- word",
+        )
+        .replace(
+            "let slot = base + (((word keys[id]) >> shift) & 255)",
+            "use value <- word keys[id]\n      let slot = base + ((value >> shift) & 255)",
+        )
+        + "io run (n: U32): U32 => return n\n";
+    for program in [&effectful, &effectful.replace("{Foreign}", "{| e}")] {
+        reject_index_proof(program, "index_proof_required");
+    }
+}

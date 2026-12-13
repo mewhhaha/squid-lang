@@ -1,4 +1,4 @@
-"""Count user instructions for complete fresh strict builds of the short sort."""
+"""Count user instructions for complete fresh strict builds of an index sort."""
 from hashlib import sha256
 from itertools import permutations
 import json
@@ -15,10 +15,11 @@ from instructions import compiler_counter
 harness = runpy.run_path(str(root / "measure.py"))
 
 
-def main(before, after):
-    fixture = Path("compiler-goose/tests/fixtures/merged_index_runs.sq")
+def main(before, after, variant="merging"):
+    name = {"merging": "merged_index_runs.sq", "radix": "radix_indices.sq"}[variant]
+    fixture = Path("compiler-goose/tests/fixtures") / name
     source = fixture.read_text()
-    guarded = harness["guarded_sort"](source, "merging")
+    guarded = harness["guarded_sort"](source, variant)
     print(json.dumps({tag: sha256(path.read_bytes()).hexdigest() for tag, path in
                       [("before", before), ("after", after), ("fixture", fixture)]}))
     with tempfile.TemporaryDirectory() as tmp:
@@ -42,4 +43,4 @@ def main(before, after):
 
 
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

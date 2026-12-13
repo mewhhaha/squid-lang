@@ -5,7 +5,8 @@ import { cpuUsage, versions } from 'node:process'
 const directory = process.argv[2]
 const variant = process.argv[3]
 const merging = variant === 'merging'
-const sorting = merging || variant === 'insertion'
+const radix = variant === 'radix' || variant === 'radix/stdlib'
+const sorting = merging || radix || variant === 'insertion'
 const generated = variant === 'returned' || variant === 'generated'
 const passes = variant === 'returned' ? 1 : 16
 const calls = merging ? 4096 : variant === 'returned' ? 32 : 8
@@ -14,13 +15,15 @@ const input = merging ? 127 : generated || sorting ? 65537 : 1023
 function expected(n) {
     if (generated) return n * 3 * passes
     if (!sorting) return n < 1024 ? 65537 * 3 * passes : 0
-    const key = i => (n - i) % 5
+    const key = radix
+        ? i => (Math.imul(i % 257, 2654435761) ^ ((i % 257) >>> 1)) >>> 0
+        : i => (n - i) % 5
     let hash = 0
-    const width = merging ? n : 16
+    const width = merging || radix ? n : 16
     for (let low = 0; low < n; low += width) {
         const ids = Array.from({ length: Math.min(width, n - low) }, (_, i) => low + i)
         ids.sort((a, b) => key(a) - key(b))
-        for (const id of ids) hash = (Math.imul(hash, 31) + (merging ? id : id * 5 + key(id))) | 0
+        for (const id of ids) hash = (Math.imul(hash, 31) + (merging || radix ? id : id * 5 + key(id))) | 0
     }
     return hash
 }

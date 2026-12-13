@@ -1,0 +1,54 @@
+func identity (n: U32): #[U32] =>
+  let out = Array.create n 0
+  for i in 0..n:
+    out[i] := i
+  return out
+
+func radix (word: a -> U32) -> (keys: &[a]): #[U32] =>
+  let n = keys.length
+  let ids = identity n
+  let next = Array.create n 0
+  // Build all four byte histograms in one pass over keys.
+  let counts = Array.create 1024 0
+  for i in 0..n:
+    let value = word keys[i]
+    let b0 = value & 255
+    let b1 = 256 + ((value >> 8) & 255)
+    let b2 = 512 + ((value >> 16) & 255)
+    let b3 = 768 + ((value >> 24) & 255)
+    counts[b0] := self + 1
+    counts[b1] := self + 1
+    counts[b2] := self + 1
+    counts[b3] := self + 1
+  let first = word keys[0]
+  for pass in 0..4:
+    let shift = pass * 8
+    let base = pass * 256
+    // A digit every key shares leaves the order as it is.
+    if counts[base + ((first >> shift) & 255)] == n:
+      continue
+    let start = 0
+    for bucket in 0..256:
+      let count = counts[base + bucket]
+      counts[base + bucket] := start
+      start := self + count
+    for i in 0..n:
+      let id = ids[i]
+      let slot = base + (((word keys[id]) >> shift) & 255)
+      let at = counts[slot]
+      next[at] := id
+      counts[slot] := at + 1
+    let tmp = ids
+    ids := next
+    next := tmp
+  return ids
+
+io run (n: U32): U32 =>
+  let rows = @array.generate n (func (i: U32) => ((i % 257) * 2654435761) ^ ((i % 257) >> 1))
+  if n == 0:
+    return 0
+  let ids = radix (func (x: U32) => x) rows
+  let hash = 0u32
+  for id in ids:
+    hash := hash * 31 + id
+  return hash

@@ -34,6 +34,8 @@ title = {
     "returned": "Keep index bounds across function returns",
     "insertion": "Prove index bounds through insertion sort",
     "merging": "Prove index bounds through the full short sort",
+    "radix": "Prove bucket writes in radix sorting",
+    "radix/stdlib": "Prove bucket writes in std/sort.order_u32",
 }[variant]
 fig.text(.065, .855, title, fontsize=20, weight="bold", color=ink)
 fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
@@ -45,11 +47,15 @@ if variant in {"generated", "returned"}:
     caption = "Each sample includes eight calls with generation and swaps. Vertical marks show medians."
 if variant == "returned":
     caption = "Each sample includes 32 calls that build and use the IDs. Vertical marks show medians."
-if variant in {"insertion", "merging"}:
+if variant in {"insertion", "merging", "radix"}:
     labels = ["Runtime bounds checks", "Strict, explicit guards", "Strict, inferred bounds"]
     caption = "Eight calls per sample  ·  65,537 IDs per call  ·  Runs of 16  ·  Vertical lines mark medians"
 if variant == "merging":
     caption = "4,096 calls per sample  ·  127 IDs per call  ·  Three merge passes  ·  Vertical lines mark medians"
+if variant in {"radix", "radix/stdlib"}:
+    caption = "Eight calls per sample  ·  65,537 IDs per call  ·  Four byte passes  ·  Vertical lines mark medians"
+if variant == "radix/stdlib":
+    labels = ["Runtime bounds checks", "Previous library", "Proven bucket writes"]
 for y, tag in enumerate(["runtime", "guarded", "proven"]):
     values = times[tag]
     median = np.median(values)

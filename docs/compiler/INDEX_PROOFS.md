@@ -146,6 +146,42 @@ bound only for this arm. The [full sort](../../compiler-goose/tests/fixtures/mer
 uses the proof for three merge passes in the
 [short-array benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/merging/).
 
+### Counting passes
+
+[The histogram proof](../../compiler-goose/src/driver/index_histograms.goose)
+uses a stronger property of position generators. An identity order,
+reverse order or full indexed identity fill covers every position once.
+The same holds for `@storage.indices`. A successful bounds scan alone
+cannot establish this property.
+
+Let `c[b]` be the number of input keys in bucket `b`, and `s[b]` the
+sum of counts for smaller buckets. Starting at zero, a complete count
+loop increments one counter per key per bank. Each bank totals `n`.
+An exclusive prefix sum replaces each count with its starting offset.
+Every partial sum is at most `n`, so it fits in `U32`.
+
+The scatter visits each key position once. Before its next write to
+bucket `b`, the offset is `s[b] + used[b]`, where `used[b] < c[b]`.
+Consequently the offset is below `s[b] + c[b] <= n`. Advancing by one
+can reach the end of the bucket. Distinct buckets have disjoint
+intervals, and every position is copied once. Swapping the buffers
+therefore supplies a permutation for the next pass.
+
+The proof checks the actual SSA inputs, backedges, swap aliases and
+explicit exits. It accepts one to eight banks of a common power-of-two
+width from 2 to 65,536. It checks each constant digit extraction
+against the variable shift and mask used in the scatter, including
+an omitted mask when the high digit already fits. A key callback must
+be the same pure binding in both traversals. Partial loops lose the
+proof. A whole-pass `continue` must carry all three inputs unchanged.
+
+Only the destination update receives a proof mark. The ordinary checker
+still visits its operands. Standard library modules normally retain
+runtime checks, so the compiler inspects their loop headers and runs
+this self-contained proof on candidates without inferring any caller
+requirements. See the [generic fixture](../../compiler-goose/tests/fixtures/radix_indices.sq)
+and [both benchmarks](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/radix/).
+
 ### Returning an array of positions
 
 A direct producer can establish both `result.length == n` and

@@ -1476,6 +1476,13 @@ The scoped positions cannot escape or index an unrelated dynamic
 array. To save plain numeric positions, convert them with
 `index.to_u32` from `std/index`. This loses the length proof.
 
+If you implement a [radix sort](../../compiler-goose/tests/fixtures/radix_indices.sq),
+strict mode can also prove the write to each bucket. Start with every
+position exactly once, count the keys and turn the counts into starting
+offsets. Visit the same positions and advance each bucket by one per
+write. Both traversals must use the same pure key function. See the
+[counting pass rules](../compiler/INDEX_PROOFS.md#counting-passes).
+
 ### Owned updates and copies
 
 Arrays are owned values backed by storage, while records, tuples, sums, and

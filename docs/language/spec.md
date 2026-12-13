@@ -540,6 +540,16 @@ unique ownership (`own`) rather than separate grow/resize types:
   in the true arm and only `j` by one in the false arm. When no
   `continue` targets this loop, `j < high` holds on entry to the
   false arm. Each access still needs a matching collection length.
+- **Counting passes** can establish a destination bound in strict mode.
+  The checker recognizes a zeroed histogram with one counter per digit
+  value per pass, an exclusive prefix sum over the active counters and
+  a complete scatter of the key positions. Counting and scattering must
+  select the same digits of the same keys, optionally through the same
+  pure function. The starting positions must cover each key exactly once.
+  A list of individually bounded IDs can contain duplicates and is
+  insufficient. Each scatter writes the current ID, advances its bucket
+  by one and exchanges equally sized buffers after completing the pass.
+  Skipping a whole pass must leave the buffers and counters unchanged.
 - **Returned indices** can retain both their length and their element
   bound in strict mode. A direct helper can generate forward or reverse
   indices, or fill an array of length `n` with `out[i] := i` over

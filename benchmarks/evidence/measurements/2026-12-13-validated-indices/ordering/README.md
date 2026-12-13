@@ -22,9 +22,9 @@ ordered prefix. For larger unsorted inputs it counts all four bytes
 in one traversal, then visits the positions in order for each digit
 from least to most significant. A byte shared by every key needs no
 pass. The radix path uses a second array of positions and 1,024
-counters. One explicit guard protects each bucket write. The
-compiler can establish the bounds of the returned indices from their
-type, but cannot yet derive the bucket cursor bound from the counts.
+counters. In the measured revision (`a70dadbf`), an explicit guard
+protected each bucket write. The [subsequent proof](../radix/)
+derives the cursor bound from the counts.
 
 ## Measurements
 
@@ -42,8 +42,9 @@ has the smallest margin. Wasm sizes for the three programs were
 10,115, 10,429 and 7,099 bytes respectively.
 
 The [build script](measure_order.py) uses the same release compiler
-and runtime bounds setting for all three programs. It verifies that
-both typed programs also compile in strict mode with identical Wasm.
+and runtime bounds setting for all three programs. Both typed programs
+also compiled in strict mode with identical Wasm at this revision.
+The script records separate strict sizes and hashes when they differ.
 The comparison uses `sort.sort_stable_by` on a typed identity order.
 The second control extracts the unchanged helpers through radix
 sorting from [Ink's source](https://github.com/mewhhaha/ink/blob/4c460cf3c623db2bef0ccfddfb6458264561576b/lib/sort.sq)

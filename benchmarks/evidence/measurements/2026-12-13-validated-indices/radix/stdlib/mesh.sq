@@ -1,0 +1,11 @@
+import * as sort from "std/sort"
+
+io run (n: U32): U32 =>
+  let rows = @array.generate n (func (i: U32) => ((i % 257) * 2654435761) ^ ((i % 257) >> 1))
+  return @storage.with_indices rows (func domain => return do:
+    let ids = sort.order_u32 domain
+    let hash = 0u32
+    for id in ids:
+      hash := hash * 31 + @storage.index_value id
+    break hash
+  )

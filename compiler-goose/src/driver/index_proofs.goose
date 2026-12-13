@@ -7,6 +7,7 @@ namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 namespace err = squid_error;
 import .index_ranges;
+import .index_histograms;
 import check.core;
 import check.frozen_core_graph;
 import check.storage_types;
@@ -6095,7 +6096,17 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
                 visited.resize(0, false);
                 visited.resize(m.nodes.len, false);
             }
-            if skip.len != 0 && skip[i] { continue; }
+            if skip.len != 0 && skip[i] {
+                // Library bodies keep dynamic checks by default. Counting
+                // passes have a self-contained proof with no caller needs.
+                if pass.end == 0 && hasCountingPass(m) {
+                    var definitions: u32[>..<] = [];
+                    bindingDefinitions(m, definitions);
+                    squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+                    proveHistogramWrites(units, m, definitions[..]);
+                }
+                continue;
+            }
             var failed, error = checkUnit(units, m, pass);
             if error != err::Error.none || failed.node != 0 {
                 failed.unit = m.unit;
@@ -6431,10 +6442,12 @@ fn filledIndices(units: const Module[:], m: const Module&, id: u32) -> u32, u32 
     return carry.outgoing, loop_.end;
 }
 
-// The only information crossing a module boundary is a parameter position.
+// Every successful path generates all positions once (forward, reverse,
+// or a complete indexed fill). A mere element bound is insufficient for
+// counting passes. Only the parameter position crosses the module boundary.
 // A scalar argument supplies the bound directly. A collection supplies its
 // length. Translate through the actual argument at every wrapper.
-recursive fn returnedLimit(units: const Module[:], m: const Module&, id: u32, budget: i64&, depth: u32) -> u32 {
+recursive fn returnedPermutationLimit(units: const Module[:], m: const Module&, id: u32, budget: i64&, depth: u32) -> u32 {
     if depth >= 16 || budget <= 0 || m.node(id).tag != core::Tag.call { return 0; }
     let elem = storage::readableElement(m.types, m.typeOf(id));
     if !elem.present || elem.value != types::u32_type { return 0; }
@@ -6511,7 +6524,7 @@ recursive fn indexResultParameter(units: const Module[:], m: const Module&, body
     let bound = positionCount(units, m, expr);
     if bound != 0 && simpleOperand(m, bound, budget) { return limitParameter(units, m, body, bound); }
     if !simpleOperand(m, expr, budget) { return -1; }
-    return limitParameter(units, m, body, returnedLimit(units, m, expr, budget, depth + 1));
+    return limitParameter(units, m, body, returnedPermutationLimit(units, m, expr, budget, depth + 1));
 }
 
 // A completed scan proves a universal bound only when every iteration
@@ -6670,7 +6683,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             var limit = generatedLimit(units, m, definitions, count, callback, facts[..]);
             if callback == 0 && m.node(n.b).tag == core::Tag.call {
                 var budget: i64 = 128;
-                limit = returnedLimit(units, m, n.b, budget, 0);
+                limit = returnedPermutationLimit(units, m, n.b, budget, 0);
                 length = limit;
             }
             // Zero is below every nonempty length. Empty arrays have no elements.
@@ -6944,6 +6957,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             for step, ordinal in selectors {
                 if step.kind == core::UpdateKind.index {
                     if ordinal == 0 {
+                        if squid_direct_proven::isProven(m.unit, id) { continue; }
                         let failed = access(units, m, definitions, id, root, step.index, facts[..]);
                         if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, root, step.index, facts[..], id)) { return failed; }
                     } else {
@@ -7172,10 +7186,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
     return Failure {..};
 }
 
-fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
-    let graph, error = squid_check_frozen_core_validation::initGraph(m);
-    if error != err::Error.none { return Failure {..}, error; }
-    var definitions: u32[>..<] = [];
+fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
     definitions.resize(m.bindings.len, 0);
     var mutable_binding: bool[>..<] = [];
     mutable_binding.resize(m.bindings.len, false);
@@ -7192,6 +7203,17 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     }
     for is_mut, bi in mutable_binding {
         if is_mut { definitions[bi] = 0; }
+    }
+}
+
+fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Failure, err::Error {
+    let graph, error = squid_check_frozen_core_validation::initGraph(m);
+    if error != err::Error.none { return Failure {..}, error; }
+    var definitions: u32[>..<] = [];
+    bindingDefinitions(m, definitions);
+    if pass.end == 0 {
+        squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+        if hasCountingPass(m) { proveHistogramWrites(units, m, definitions[..]); }
     }
     // Canonicalize 1-op length-preserving SIMD/bytes store wrapper calls to their source array arg
     // so `keepsLengthWithin` and loop/merge propagation track array length through stdlib store calls.
@@ -7260,7 +7282,6 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
         }
         if !changed { break; }
     }
-    if pass.end == 0 { squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32); }
     var facts: Fact[>..<] = [];
     for body in m.bodies {
         pass.caller = body.binding;

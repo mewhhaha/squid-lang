@@ -10,6 +10,8 @@ For indices created inside the program, see [generated IDs and swaps](generated/
 and [the complete short sort](merging/).
 For a standard library API that returns typed positions, see
 [stable U32 ordering](ordering/).
+The [radix benchmarks](radix/) cover the bucket write in both the
+generic algorithm and the standard library.
 
 ![CPU by validation strategy in Node](vertices.png)
 

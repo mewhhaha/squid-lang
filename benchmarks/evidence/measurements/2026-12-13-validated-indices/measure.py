@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,9 +10,9 @@ import tempfile
 from scripts.integration.project_client import ProjectClient
 
 
-def build(binary, source, checked=False):
+def build(binary, source, checked=False, std="std"):
     with ProjectClient(executable=str(Path(binary).resolve()), entry=str(source),
-                       std_root="std", prelude="std/prelude.sq",
+                       std_root=str(std), prelude=str(Path(std) / "prelude.sq"),
                        runtime_index_checks=checked) as client:
         return client.build(timeout_ms=60000)
 
@@ -22,6 +23,10 @@ def guarded_sort(source, variant):
             ("        let prev", "        if j == 0:\n          break\n"),
             ("        if keys[prev]", "        if prev >= n:\n          return 0\n"),
             ("    hash :=", "    if id >= n:\n      return 0\n"),
+        ]
+    elif variant == "radix":
+        guards = [
+            ("      next[at] := id", '      if at >= n:\n        @panic "bucket overflow"\n'),
         ]
     else:
         assert variant == "merging"
@@ -44,12 +49,21 @@ def measure(before, after, variant="."):
         mesh = Path("compiler-goose/tests/fixtures/sorted_index_runs.sq").resolve()
     elif variant == "merging":
         mesh = Path("compiler-goose/tests/fixtures/merged_index_runs.sq").resolve()
-    rejected = build(before, mesh)
-    assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
+    elif variant == "radix":
+        mesh = Path("compiler-goose/tests/fixtures/radix_indices.sq").resolve()
+    library = variant == "radix/stdlib"
+    if not library:
+        rejected = build(before, mesh)
+        assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
     with tempfile.TemporaryDirectory() as tmp:
         guarded = Path(tmp) / "guarded.sq"
         source = mesh.read_text()
-        if variant in {"insertion", "merging"}:
+        if library:
+            guarded = mesh
+            old_std = shutil.copytree("std", Path(tmp) / "std")
+            (old_std / "sort.sq").write_bytes(subprocess.check_output(
+                ["git", "show", "a70dadbf:std/sort.sq"]))
+        elif variant in {"insertion", "merging", "radix"}:
             guarded.write_text(guarded_sort(source, variant))
         elif variant in {"generated", "returned"}:
             start = "  let total = 0u32"
@@ -67,10 +81,11 @@ def measure(before, after, variant="."):
             ("runtime", before, mesh, True),
             ("proven", after, mesh, False),
         ]:
-            result = build(binary, entry, checked)
+            std = old_std if library and tag == "guarded" else "std"
+            result = build(binary, entry, checked, std)
             assert result.success, result.diagnostics
             if tag != "proven":
-                control = build(after, entry, checked)
+                control = build(after, entry, checked, std)
                 assert control.success and result.wasm == control.wasm
             path = Path(tmp) / (tag + ".wasm")
             path.write_bytes(result.wasm)
