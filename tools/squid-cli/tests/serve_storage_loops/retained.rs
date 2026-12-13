@@ -312,6 +312,44 @@ fn retained_syntax_follows_disk_bytes_parser_symbols_prelude_and_symlinks() {
 }
 
 #[test]
+fn shared_syntax_survives_graph_changes_and_failed_discovery() {
+    let (dir, mut session) = project(worker_options(false));
+    let oracle = BuildOptions {
+        frontend_workers: Some(1),
+        ..bare()
+    };
+    dir.write(
+        "leaf.sq",
+        "func value () => return { amount: 37, other: 5 }\n",
+    )
+    .unwrap();
+    dir.write(
+        "read.sq",
+        "import * as leaf from \"./leaf\"\nfunc read () => return (leaf.value ()).amount\n",
+    )
+    .unwrap();
+    let prefix = "import { read } from \"./read\"\n";
+    let body = "io answer (): U32 => return read ()\n";
+    let imports = padding(&dir, "pad", 16, "const amount: U32 = 3\n");
+    let full = format!("{prefix}{imports}{body}");
+    dir.write("main.sq", &full).unwrap();
+    expect_answer(&compare(&mut session, &oracle, &[]), Unit, 37);
+
+    // Keep the first imports stable while the rest of the graph changes.
+    // A failed walk must leave the previous revision usable.
+    let missing = format!("{prefix}{imports}import * as absent from \"./missing\"\n{body}");
+    assert!(!compare(&mut session, &oracle, &[("main.sq", &missing)]).ok);
+    let extra = padding(&dir, "extra", 1, "const other: U32 = 8\n");
+    let larger = format!("{prefix}{imports}{extra}{body}");
+    let small = format!("{prefix}{body}");
+    for source in [&larger, &small, &full] {
+        let result = compare(&mut session, &oracle, &[("main.sq", source)]);
+        expect_answer(&result, Unit, 37);
+        assert!(nested_stat(&result, "sourceLoad", "reusedSyntaxModules") >= 2);
+    }
+}
+
+#[test]
 fn entry_names_can_change_without_breaking_dependency_fields_and_bindings() {
     let options = worker_options(false);
     let oracle = BuildOptions {

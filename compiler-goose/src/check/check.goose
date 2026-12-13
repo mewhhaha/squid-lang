@@ -6909,6 +6909,24 @@ recursive fn collectReturnDomain(self_:const Engine&,raw_id:u32,ret_ty:u32,is_st
   return false;
  }
 }
+// Parsed declarations own a contiguous run of nodes. Trees without that
+// index still need the span check over the entire resolution table.
+fn referencesSelf(self_:const Engine&,binding:u32,decl_id:u32)->bool {
+ let decl_span=self_.tree.span(decl_id);
+ let nodes,indexed=ast::declaration_nodes(self_.tree,decl_id);
+ var first:i64=1;
+ var end=self_.resolved.len;
+ if indexed {
+  first=nodes.start as i64;
+  end=min(end,first+(nodes.len as i64));
+ }
+ for nid in first..end {
+  if self_.resolved[nid]!=binding || (nid as u32)==decl_id {continue;}
+  let span=self_.tree.span(nid as u32);
+  if span.start>=decl_span.start && span.end<=decl_span.end {return true;}
+ }
+ return false;
+}
 fn refineFunctionReturn(self_:Engine&,binding:u32)->Error {
  if self_.is_std || self_.builtin_catalog {return Error.none;}
  if self_.diagnostics.len!=0 {return Error.none;}
@@ -6919,14 +6937,7 @@ fn refineFunctionReturn(self_:Engine&,binding:u32)->Error {
  if decl_id==0 || self_.tree.node(decl_id).tag!=ast::tag_value_decl {return Error.none;}
  let decl=self_.tree.value_decl(decl_id);
  if !decl.function_declaration || decl.annotation!=0 || decl.runtime || self_.tree.testMeta(decl_id).present || ast::hasNonHintAttributes(self_.tree,self_.pool,decl.attributes) {return Error.none;}
- // Skip self-recursive functions
- let decl_span=self_.tree.span(decl_id);
- for nid in 1..self_.resolved.len {
-  if self_.resolved[nid]==binding && (nid as u32)!=decl_id {
-   let nspan=self_.tree.span(nid as u32);
-   if nspan.start>=decl_span.start && nspan.end<=decl_span.end {return Error.none;}
-  }
- }
+ if self_.referencesSelf(binding,decl_id) {return Error.none;}
  // Walk lambda spine
  var lam_ids:u32[16]=[0;16];
  var param_tys:u32[16]=[0;16];
@@ -7043,19 +7054,7 @@ recursive fn finishComponentStage(self_:Engine&,binding:u32,start:i64,state_inde
   if self_.bindings[member].capability_parameters.inline_hint==ast::compiler_hint_inline {
    var is_rec=group.len>1 || recursive_;
    let decl_id=self_.bindings[member].declaration;
-   if !is_rec && decl_id!=0 {
-    let decl_span=self_.tree.span(decl_id);
-    let decl_range,has_range=ast::declaration_nodes(self_.tree,decl_id);
-    var scan_start:i64=1;
-    var scan_end=self_.resolved.len;
-    if has_range {scan_start=decl_range.start as i64;scan_end=(decl_range.start+decl_range.len) as i64;if scan_end>self_.resolved.len {scan_end=self_.resolved.len;}}
-    for nid in scan_start..scan_end {
-     if self_.resolved[nid]==member && (nid as u32)!=decl_id {
-      let nspan=self_.tree.span(nid as u32);
-      if nspan.start>=decl_span.start && nspan.end<=decl_span.end {is_rec=true;break;}
-     }
-    }
-   }
+   if !is_rec && decl_id!=0 {is_rec=self_.referencesSelf(member,decl_id);}
    if is_rec {
     let err=self_.diagnostic(Code.unsupported_attribute,decl_id);if err!=Error.none {return ComponentProgress.done,err;}
     self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("cannot apply @[inline] to a recursive function"));
