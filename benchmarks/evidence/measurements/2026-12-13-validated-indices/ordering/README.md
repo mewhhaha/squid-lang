@@ -61,6 +61,8 @@ No sibling application was migrated.
 
 ## Reproduction
 
+Use revision `a70dadbf` for the recorded comparison. The current harness
+uses the [new length-preserving result](../composition/) for fresh runs.
 Run from the repository root with Node, NumPy and Matplotlib installed.
 Omit both arguments to redraw the chart from recorded data.
 

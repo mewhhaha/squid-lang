@@ -11,7 +11,8 @@ and [the complete short sort](merging/).
 For a standard library API that returns typed positions, see
 [stable U32 ordering](ordering/).
 The [radix benchmarks](radix/) cover the bucket write in both the
-generic algorithm and the standard library.
+generic algorithm and the standard library. See [composing orders](composition/)
+for a three-axis vertex sort with length-preserving positions.
 
 ![CPU by validation strategy in Node](vertices.png)
 

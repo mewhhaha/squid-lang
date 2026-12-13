@@ -1263,13 +1263,24 @@ cannot use the original length. Writing `let slots: #[U32] = #[n]`
 also discards the length. Use `#[1; U32]` when the binding itself must
 stay fixed.
 
-An explicit fixed-length result type also works with `std/array.generate`
-when the count is an integer literal. The compiler checks that the count
+An explicit fixed-length result type also works with `std/array.generate`.
+Use an integer literal or read the length of a sized array or view
+directly with `@storage.length`. The compiler checks that the count
 matches the annotation.
 
 ```squid
 let squares: #[4; U32] = array.generate 4 (func i => i * i)
 ```
+
+To build one key per row, keep the same length in the return type.
+
+```squid
+func keys (rows: #[n; U32]): #[n; U32] =>
+  return @array.generate (@storage.length rows) (func (i: U32) => rows[i] % 17)
+```
+
+An intermediate `U32` count or a `.length` method call loses the
+connection to `n` for this constructor rule.
 
 Packed arrays (`%[T]` / `Packed T`) cannot be randomly indexed (`p[i]`),
 sliced (`&p[start..end]`), or linked (`^p[i]`), which allows the direct Wasm
@@ -1452,22 +1463,23 @@ io answer () => return do:
 
 ### Ordering positions
 
-`sort.order_u32` returns the positions of keys in ascending order.
+`index.order_u32` returns the positions of keys in ascending order.
 Equal keys keep their original order. Given `#[n; U32]`, the result
-is `#[Index n]`, so each position can index another array of length
-`n`. The [standard library example](../../std/README.md#natural-ordering-and-sorting)
-uses this to reorder labels.
+is `#[n; Index n]`. Both the order and the keys have length `n`, so
+each position can index either array. The [standard library example](../../std/README.md#natural-ordering-and-sorting)
+uses this to reorder labels. Import `std/index` for these operations
+alone. If you also sort values, `std/sort` exports both ordering helpers.
 
 For a dynamic array, `@storage.with_indices` gives its length a name
 scoped to the callback. Use the positions inside that callback and
 return the computed values.
 
 ```squid
-import * as sort from "std/sort"
+import * as index from "std/index"
 
 func ranked (keys: #[U32]): #[U32] =>
   return @storage.with_indices keys (func domain => return do:
-    let order = sort.order_u32 domain
+    let order = index.order_u32 domain
     break #[domain[i] | i <- order]
   )
 ```
@@ -1475,6 +1487,19 @@ func ranked (keys: #[U32]): #[U32] =>
 The scoped positions cannot escape or index an unrelated dynamic
 array. To save plain numeric positions, convert them with
 `index.to_u32` from `std/index`. This loses the length proof.
+
+For several floating-point keys, start with `index.all` for an array
+or `index.all_view` for a view. Apply `index.reorder_f32` from the least
+significant key to the most significant. Each pass preserves the
+previous order on ties. This example sorts by x, breaking ties by y.
+
+```squid
+import * as index from "std/index"
+
+func order_xy (x: #[n; F32]) -> (y: #[n; F32]): #[n; Index n] =>
+  let by_y = index.reorder_f32 (func i => y[i]) (index.all y)
+  return index.reorder_f32 (func i => x[i]) by_y
+```
 
 If you implement a [radix sort](../../compiler-goose/tests/fixtures/radix_indices.sq),
 strict mode can also prove the write to each bucket. Start with every

@@ -5,6 +5,7 @@ namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 namespace err = squid_error;
+import backend.collection_ops;
 import parse.ast;
 import check.core;
 import check.effects;
@@ -284,14 +285,19 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
         },
         index, indices => {
             let length = storage::lengthOf(m.types, storage::unwrapShared(m.types,input));
+            if !length.present { return Contract {..}, err::Error.invalid_artifact; }
             var index_ty = n.ty;
             if op == ops::Op.indices {
-                let array = m.types.node(n.ty);
-                if array.tag != types::Tag.array { return Contract {..}, err::Error.invalid_artifact; }
-                index_ty = array.a;
+                let array = storage::info(m.types, n.ty);
+                let out_len = storage::lengthOf(m.types, n.ty);
+                if !array.present || array.value.kind != storage::sized_array || !out_len.present {
+                    return Contract {..}, err::Error.invalid_artifact;
+                }
+                same(result, length.value, out_len.value);
+                index_ty = array.value.element;
             }
             let out_length = storage::indexLength(m.types, index_ty);
-            if !length.present || !out_length.present { return Contract {..}, err::Error.invalid_artifact; }
+            if !out_length.present { return Contract {..}, err::Error.invalid_artifact; }
             same(result, length.value, out_length.value);
             if op == ops::Op.index { same(result, types::u32_type, m.typeOf(args[1])); }
         },
@@ -457,6 +463,36 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
     }
     return result, err::Error.none;
 }
+
+// Inspect the count only after the bounds pass has validated every
+// operand and type. Constructor results can carry an exact symbolic size
+// when their count is the actual length of a sized array or view.
+fn constructorSize(m: const core::Module&, id: u32, remaining: i64&) -> err::Error {
+    let extent = storage::lengthOf(m.types, m.typeOf(id));
+    if !extent.present { return err::Error.none; }
+    let count_id = m.children(id)[0];
+    let count = m.node(count_id);
+    if count.tag == core::Tag.storage && count.c == ops::opCode(ops::Op.length) {
+        let owner = m.typeOf(m.children(count_id)[0]);
+        let length = storage::lengthOf(m.types, storage::unwrapShared(m.types, owner));
+        if !length.present { return err::Error.invalid_artifact; }
+        let same, error = equalStorageType(m.types, extent.value, length.value, remaining, 0);
+        if error != err::Error.none { return error; }
+        if !same { return err::Error.invalid_artifact; }
+        return err::Error.none;
+    }
+    let length = m.types.node(extent.value);
+    if length.tag != types::Tag.nominal || !storage::isLengthLiteral(length.a, length.b) {
+        return err::Error.invalid_artifact;
+    }
+    // Literal fills can also use a named constant or a singleton type.
+    if m.arrayOperation(id) == squid_backend_collection_ops::Op.generate || count.tag == core::Tag.constant {
+        if count.tag != core::Tag.constant || count.ty != types::u32_type || count.b != 0 ||
+            count.a != storage::lengthLiteralValue(length.b) { return err::Error.invalid_artifact; }
+    }
+    return err::Error.none;
+}
+
 fn validate(m: const core::Module&) -> err::Error {
     var present = false;
     for node in m.types.nodes {
@@ -471,6 +507,12 @@ fn validate(m: const core::Module&) -> err::Error {
         if node.tag == core::Tag.storage {
             let evidence, error = contract(m, index as u32); if error != err::Error.none { return error; }
             for pair in evidence.pairs[..evidence.len] { if pair.actual == types::never { continue; } let same, error = equalStorageType(m.types, pair.expected, pair.actual, remaining, 0); if error != err::Error.none || !same { return err::Error.invalid_artifact; } }
+        } else if node.tag == core::Tag.array_op {
+            let op = m.arrayOperation(index as u32);
+            if op == squid_backend_collection_ops::Op.generate || op == squid_backend_collection_ops::Op.fill {
+                let error = constructorSize(m, index as u32, remaining);
+                if error != err::Error.none { return error; }
+            }
         } else if node.tag == core::Tag.array {
             var element = storage::arrayElement(m.types, node.ty);
             if !element.present { element = storage::packedElement(m.types, node.ty); }

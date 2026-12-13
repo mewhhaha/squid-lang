@@ -378,16 +378,6 @@ fn nodes(self_: Bounds) -> Error {
                 if error!=Error.none || value.b!=squid_backend_collection_ops::arity(op) {return Error.invalid_artifact;}
                 let error=self_.listNodes(core::List{value.a,value.b,..});
                 if error!=Error.none {return error;}
-                if op==squid_backend_collection_ops::Op.generate {
-                    let extent=storage::lengthOf(m.types,value.ty);
-                    if extent.present {
-                        let length=m.types.node(extent.value);
-                        let count=m.node(m.extra[value.a]);
-                        if length.tag!=types::Tag.nominal || !storage::isLengthLiteral(length.a,length.b) ||
-                            count.tag!=core::Tag.constant || count.ty!=types::u32_type || count.b!=0 ||
-                            count.a!=storage::lengthLiteralValue(length.b) {return Error.invalid_artifact;}
-                    }
-                }
             },
             closure => { { let propagated_error = index(m.closures.len,value.a); if propagated_error != Error.none { return propagated_error; } } },
             apply,associated,type_same,effect_provider,handle => {

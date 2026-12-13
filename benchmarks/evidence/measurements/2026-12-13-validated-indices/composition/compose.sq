@@ -1,0 +1,14 @@
+import * as sort from "std/sort"
+import * as index from "std/index"
+
+func compose (xs: #[n; U32]): U32 =>
+  let a = sort.order_u32 xs
+  let b = sort.order_u32 xs
+  let h = 0u32
+  for i in a:
+    h := h * 31 + xs[b[i]]
+  return h
+
+io run (n: U32): U32 =>
+  let xs = @array.generate n (func (i: U32) => (n - i) % 17)
+  return @storage.with_indices xs (func domain => compose domain)

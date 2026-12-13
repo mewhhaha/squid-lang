@@ -221,3 +221,16 @@ func order_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_order_u32 (): test.Report => test.run order_checks
+
+func reorder_checks (): Unit ! { test.Test } =>
+  let nan = F32.from_bits 0x7FC00001
+  let neg_nan = F32.from_bits 0xFFC00002
+  let inf = F32.from_bits 0x7F800000
+  let values: #[8; F32] = #[nan, 0.0, F32.from_bits 0x80000000, neg_nan, -inf, inf, -1.0, -1.0]
+  let tie_break: #[8; U32] = #[7, 6, 5, 4, 3, 2, 1, 0]
+  let prior = sort.order_u32 tie_break
+  let order = sort.reorder_f32 (func i => values[i]) prior
+  use test.eq "signed zeros and NaNs keep prior order" #[4u32, 7, 6, 2, 1, 5, 3, 0] #[@storage.index_value i | i <- order]
+  return ()
+
+io test_reorder_f32 (): test.Report => test.run reorder_checks

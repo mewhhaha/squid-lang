@@ -509,6 +509,18 @@ unique ownership (`own`) rather than separate grow/resize types:
   or forward it using its own parameters. Parameter order may change.
   A function used as a callback, an exported host entry or a function
   with no callers cannot rely on this inferred relationship.
+- **Position arrays** from `@storage.indices` have type `#[n; Index n]`
+  for an array or view of exact length `n`. The initial values are
+  the positions in ascending order. The type guarantees the count
+  and element bounds after updates. It allows duplicates. Two orders
+  with the same length can be composed by indexing one with the
+  elements of the other. The length bound by `@storage.with_indices`
+  remains local to its callback.
+- **Generated arrays** can satisfy an expected `#[n; T]` when the count
+  of `@array.generate` or `@array.fill` is a direct `@storage.length xs`
+  and the array or view `xs` has exact length `n`. The same rule applies
+  to a direct wrapper forwarding both arguments unchanged. A minimum
+  length or an ordinary `U32` parameter cannot establish this equality.
 - **Generated indices** in strict mode use the range `0 .. n` for the
   parameter of an inline callback to `@array.generate n`. The same rule
   applies to a direct wrapper that forwards the count and callback

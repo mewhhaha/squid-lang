@@ -1,0 +1,25 @@
+{"before": {"inputs": "4579c9eb1fd27da16289ecf656c517a5b94cb4d7eabfac21f25b8de137f5314a", "compiler": "77099d356d69826cd6ebe0984b87524d19cc1e240b3d30655e53b88077681528"}, "after": {"inputs": "c7f89e11f7508cf65b2e626168b5a8ba4c2810a029df24a65753d932c5117528", "compiler": "62fa6aedb8dc5a67350d696ea266ed9370ad4592640376af7bea852cdb1daa43"}}
+{"pair": 0, "tag": "before", "instructions": 24746202091, "ms": 1411.634, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 0, "tag": "after", "instructions": 24765159591, "ms": 1208.958, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 1, "tag": "after", "instructions": 24736560237, "ms": 1242.788, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 1, "tag": "before", "instructions": 24737327007, "ms": 1071.442, "wasm": "0f65b82bceab31a9793d1341c8280813ba88ca430b5cdb5e0a2d97cc56fcddd4", "modules": 341, "sourceBytes": 4282766}
+{"pair": 2, "tag": "before", "instructions": 24750095317, "ms": 1105.62, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 2, "tag": "after", "instructions": 24733830009, "ms": 965.12, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 3, "tag": "after", "instructions": 24752492313, "ms": 1032.188, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 3, "tag": "before", "instructions": 24735653783, "ms": 1087.697, "wasm": "0f65b82bceab31a9793d1341c8280813ba88ca430b5cdb5e0a2d97cc56fcddd4", "modules": 341, "sourceBytes": 4282766}
+{"pair": 4, "tag": "before", "instructions": 24767875211, "ms": 1135.699, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 4, "tag": "after", "instructions": 24751372403, "ms": 1354.537, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 5, "tag": "after", "instructions": 24772293903, "ms": 1413.336, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 5, "tag": "before", "instructions": 24767852824, "ms": 994.503, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 6, "tag": "before", "instructions": 24760627955, "ms": 1240.681, "wasm": "0f65b82bceab31a9793d1341c8280813ba88ca430b5cdb5e0a2d97cc56fcddd4", "modules": 341, "sourceBytes": 4282766}
+{"pair": 6, "tag": "after", "instructions": 24748818683, "ms": 1146.955, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 7, "tag": "after", "instructions": 24755682099, "ms": 1238.28, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 7, "tag": "before", "instructions": 24748515785, "ms": 1156.777, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 8, "tag": "before", "instructions": 24760850467, "ms": 1172.694, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 8, "tag": "after", "instructions": 24752449292, "ms": 1135.995, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 9, "tag": "after", "instructions": 24781910684, "ms": 1131.357, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 9, "tag": "before", "instructions": 24769639767, "ms": 1039.645, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 10, "tag": "before", "instructions": 24757223537, "ms": 994.92, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 10, "tag": "after", "instructions": 24737925025, "ms": 1693.508, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 11, "tag": "after", "instructions": 24760098590, "ms": 1382.019, "wasm": "f7df88f5ca716c67c46cb1f8e717ead2a048dab6aaf707982039de18e49db329", "modules": 341, "sourceBytes": 4282766}
+{"pair": 11, "tag": "before", "instructions": 24774205706, "ms": 1196.092, "wasm": "0f65b82bceab31a9793d1341c8280813ba88ca430b5cdb5e0a2d97cc56fcddd4", "modules": 341, "sourceBytes": 4282766}

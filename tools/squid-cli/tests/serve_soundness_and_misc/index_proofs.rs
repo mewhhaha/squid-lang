@@ -354,6 +354,25 @@ io increment_dynamic (values: own #[U32]): #[U32] =>
 }
 
 #[test]
+fn runtime_domains_preserve_borrows_in_sized_array_elements() {
+    strict_compile(
+        r####"func repeat (values: #[n; U32]): #[n; &[U32]] =>
+  return @array.fill (@storage.length values) (&values[0..values.length])
+
+io increment_dynamic (values: own #[U32]): #[U32] =>
+  return @storage.with_indices values (func (own domain) => return do:
+    let refs = repeat domain
+    for i in 0..refs.length:
+      domain[i] := refs[i].length
+    break domain
+  )
+"####,
+        true,
+    )
+    .assert_fails_with_code("aliased_update");
+}
+
+#[test]
 fn runtime_domains_reject_wrong_owners_and_escaping_proofs() {
     for source in [
         r####"io read (values: #[U32]): U32 =>
@@ -2656,7 +2675,7 @@ io run (n: U32): U32 =>
   )
 "#;
     let result = strict_compile(source, false);
-    let library = include_str!("../../../../std/sort.sq");
+    let library = include_str!("../../../../std/index.sq");
     assert_no_bounds(&result, |trap| {
         source_span(library, trap).starts_with("next[at]")
     });
@@ -2686,5 +2705,58 @@ fn histogram_key_callbacks_must_be_pure_on_both_traversals() {
         + "io run (n: U32): U32 => return n\n";
     for program in [&effectful, &effectful.replace("{Foreign}", "{| e}")] {
         reject_index_proof(program, "index_proof_required");
+    }
+}
+
+#[test]
+fn generated_keys_and_ordered_positions_share_the_input_length() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/ordered_positions.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        source_span(source, trap).starts_with("rows[ids[i]]")
+            || source_span(source, trap).starts_with("ids[i]")
+    });
+    let mut guest = guest(&result);
+    for n in [0u32, 1, 64, 65, 257] {
+        let mut rows: Vec<_> = (1..=n).rev().collect();
+        rows.sort_by_key(|x| x % 17);
+        let expected = rows
+            .into_iter()
+            .fold(0u32, |h, x| h.wrapping_mul(31).wrapping_add(x));
+        assert_eq!(word(&mut guest, "run", n), expected);
+    }
+    for count in ["rows[0]", "((@storage.length rows) - 1)"] {
+        reject_index_proof(
+            &source.replace("(@storage.length rows)", count),
+            "type_mismatch",
+        );
+    }
+    reject_index_proof(
+        r#"import * as sort from "std/sort"
+io run (xs: #[U32]): U32 =>
+  return @storage.with_indices xs (func a =>
+    @storage.with_indices xs (func b =>
+      @storage.index_value ((sort.order_u32 a)[@storage.index b 0])))
+"#,
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn sized_constructors_reject_an_unrelated_extent() {
+    for constructor in [
+        "@array.generate (@storage.length short) (func i => i)",
+        "@array.fill (@storage.length short) 0u32",
+        "@storage.indices short",
+    ] {
+        let element = if constructor.starts_with("@storage.indices") {
+            "Index 2"
+        } else {
+            "U32"
+        };
+        let source = format!(
+            "io run (): U32 =>\n  let short: #[2; U32] = #[1, 2]\n  let out: #[3; {element}] = {constructor}\n  return out.length\n"
+        );
+        reject_index_proof(&source, "type_mismatch");
     }
 }

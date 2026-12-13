@@ -129,6 +129,8 @@ one frame only.
 
 ## Reproduction
 
+Use revision `99ac5493` for these scripts and standard library sources.
+Later versions [preserve the count in the return type](../composition/).
 Run from the repository root with the release compilers in `BEFORE`
 and `AFTER`. The library comparison reads the earlier `std/sort.sq`
 from Git. The direct Ink check uses `../ink/lib/sort.sq` at the revision

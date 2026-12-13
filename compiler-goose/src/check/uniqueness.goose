@@ -1628,9 +1628,12 @@ recursive fn partsInNode(self_: Analyzer&, m: const Module&, ty: u32, want: u8, 
             return false;
         }
         if storage::isFixedOrShaped(kind) || kind == storage::min_length_array || kind == storage::packed || kind == storage::seq {
-            if want == 0 { return true; }
-            for argument in m.types.nominalArguments(n) { if partsInMemo(self_, m, argument, want, variables, arguments, depth + 1, memo) { return true; } }
-            return false;
+            if want_owned { return true; }
+            // Only elements can carry borrows or callbacks. A runtime length
+            // witness on a sized array is opaque, but holds no values.
+            let inner = element(self_, m, ty);
+            if !inner.present { return conservative; }
+            return partsInMemo(self_, m, inner.value, want, variables, arguments, depth + 1, memo);
         }
         if want != 2 { return want == 1; }
         for argument in m.types.nominalArguments(n) { if partsInMemo(self_, m, argument, want, variables, arguments, depth + 1, memo) { return true; } }

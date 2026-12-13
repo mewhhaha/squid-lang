@@ -32,7 +32,7 @@ def measure(binary, ink_sort):
 """
     sources = {
         "comparison": '''import * as sort from "std/sort"
-func order_u32 (keys: #[n; U32]): #[Index n] =>
+func order_u32 (keys: #[n; U32]): #[n; Index n] =>
   return sort.sort_stable_by (func (i: Index n) -> (j: Index n) => (sort.compare keys[i] keys[j]).to_i32) (@storage.indices keys)
 ''' + typed,
         "ink": ink[:ink.index("// Stable bottom-up")] + entry + """  let ids = order_u32 rows

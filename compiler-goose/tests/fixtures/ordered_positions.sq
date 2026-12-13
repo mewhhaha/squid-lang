@@ -1,0 +1,13 @@
+import * as index from "std/index"
+
+func gather (rows: #[n; U32]): U32 =>
+  let keys: #[n; U32] = @array.generate (@storage.length rows) (func (i: U32) => rows[i] % 17)
+  let ids = index.order_u32 keys
+  let hash = 0u32
+  for i in @storage.indices rows:
+    hash := hash * 31 + rows[ids[i]]
+  return hash
+
+io run (n: U32): U32 =>
+  let rows = @array.generate n (func (i: U32) => n - i)
+  return @storage.with_indices rows (func domain => gather domain)

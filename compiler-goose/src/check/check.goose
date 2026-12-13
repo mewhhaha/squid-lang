@@ -3347,7 +3347,7 @@ recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u3
         let index_ty,err=storage::make(self_.types,storage::bounded_index,length.value);
         if err!=Error.none {return 0,err;}
         if op==ops::Op.indices {
-            let array_ty,err=self_.types.array(index_ty);
+            let array_ty,err=storage::makeSized(self_.types,storage::sized_array,length.value,index_ty);
             if err!=Error.none {return 0,err;}
             result=array_ty;
         } else {
@@ -9185,15 +9185,29 @@ fn contextualGeneratedArray(self_:Engine&,call:ast::Node,leaf:u32,expected:u32,r
         (leaf>=self_.access_paths.len || self_.access_paths[leaf].len==0);
     if !direct && !forwarded {return result,Error.none;}
 
-    let has_mag,magnitude=constExprUnsignedInt(self_,prefix.b);
-    if !has_mag {return result,Error.none;}
-    if magnitude>=(storage::length_literal_limit-storage::length_literal_base) as u64 {
-        return result,Error.none;
-    }
     let element=storage::arrayElement(self_.types,self_.types.head(result,0));
     if !element.present {return result,Error.none;}
-    let size,err=storage::makeLengthLiteral(self_.types,magnitude as u32);
-    if err!=Error.none {return 0,err;}
+    let has_mag,magnitude=constExprUnsignedInt(self_,prefix.b);
+    var size:u32=0;
+    if has_mag {
+        if magnitude>=(storage::length_literal_limit-storage::length_literal_base) as u64 {
+            return result,Error.none;
+        }
+        let literal,err=storage::makeLengthLiteral(self_.types,magnitude as u32);
+        if err!=Error.none {return 0,err;}
+        size=literal;
+    } else {
+        // Only a direct length read supplies a symbolic size. A U32 or a
+        // user-defined member called length need not have that value.
+        let count=self_.tree.node(unwrapGroupNode(self_.tree,prefix.b));
+        if count.tag!=ast::tag_apply {return result,Error.none;}
+        let op=self_.tree.node(unwrapGroupNode(self_.tree,count.a));
+        if op.tag!=ast::tag_intrinsic || self_.pool.get(op.a)!="@storage.length" {return result,Error.none;}
+        let owner=self_.types.head(self_.expr_types[count.b],0);
+        let length=storage::lengthOf(self_.types,storage::unwrapShared(self_.types,owner));
+        if !length.present {return result,Error.none;}
+        size=length.value;
+    }
     let extent=storage::lengthOf(self_.types,head);
     let err=self_.constrain(size,extent.value,prefix.b);
     if err!=Error.none {return 0,err;}

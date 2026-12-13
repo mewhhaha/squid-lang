@@ -72,6 +72,35 @@ measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indice
 cover the corresponding navigation mesh pattern. The original survey
 predates propagation into consumer functions.
 
+### Composing position arrays
+
+For an input of exact length `n`, `@storage.indices` returns
+`#[n; Index n]`. These are two separate equalities. The outer array
+contains exactly `n` entries. The index type of each element refers to
+the same `n`. The [Core storage contract](../../compiler-goose/src/check/storage_core.goose)
+checks both against the input. Consequently if `a` and `b` have this
+type, `a[b[i]]` is valid for any `i: Index n`. This remains true if
+some entries are repeated. The counting-pass proof below needs the
+stronger fact that every position occurs once.
+
+In the ownership checker, the length is a type witness. Only the
+elements of a sized array can carry a borrow from a function argument.
+For example, a loop over `index.all domain` can update the owned
+`domain` in place. Returning an array of views into `domain` still
+keeps it borrowed for as long as those views are live.
+
+When a fixed-length result is expected, the type checker can also
+take the count of a fill or generator from a direct `@storage.length`
+on a sized input. It unifies the length types before checking the
+element type. Core validates the count after checking operand bounds,
+when it can inspect the referenced length operation safely.
+A method with the spelling `length` alone supplies no evidence.
+
+The [fixture](../../compiler-goose/tests/fixtures/ordered_positions.sq)
+generates a key for each row and composes the order with the original
+positions. The [mesh benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/composition/)
+uses a scoped view and passes typed positions into key callbacks.
+
 ### Generating and reordering indices
 
 The checker visits the count first and gives the inline callback

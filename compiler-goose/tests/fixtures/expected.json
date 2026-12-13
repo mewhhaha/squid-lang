@@ -4524,6 +4524,46 @@
     }
    ]
   },
+  "ordered_positions.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 679,
+     "body_lowerings": 680,
+     "check_occurs_steps": 6488,
+     "checker": {
+      "associated_steps": 1839,
+      "inference_steps": 15084,
+      "instantiations": 1266,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 78,
+      "pending_peak": 80,
+      "projection_memo_hits": 0,
+      "shared_uses": 3,
+      "use_expansions": 3
+     },
+     "core_nodes": 4857,
+     "effect_rows": 7411,
+     "emitted_functions": 36,
+     "filename": "ordered_positions.sq",
+     "files": 3,
+     "imported_schemes": 34,
+     "kind": "compilation",
+     "row_versions": 2370,
+     "source_bytes": 65727,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 10273,
+     "type_nodes": 20787,
+     "type_versions": 3212,
+     "wasm_bytes": 6982
+    }
+   ],
+   "wasm_bytes": 6982,
+   "wasm_sha256": "ea4f0af4c6f0cd2866fc7dc5d962c683b3646a1834633d3e56f97da182a0d0f1"
+  },
   "packed_input_oom.sq": {
    "exit": 0,
    "records": [

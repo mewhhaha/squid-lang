@@ -5,7 +5,7 @@ pub func checked (values: #[n; a]) -> (position: U32): Maybe (Index n) =>
   return $Nothing
 
 // Materialize a reusable batch. To visit each index once, use a counted loop.
-pub func all (values: #[n; a]): #[Index n] =>
+pub func all (values: #[n; a]): #[n; Index n] =>
   return @storage.indices values
 
 // Scoped windows have the same proofs and use their own zero-based extent.
@@ -14,8 +14,90 @@ pub func checked_view (values: SizedView n a) -> (position: U32): Maybe (Index n
     return $Just (@storage.index values position)
   return $Nothing
 
-pub func all_view (values: SizedView n a): #[Index n] =>
+pub func all_view (values: SizedView n a): #[n; Index n] =>
   return @storage.indices values
 
 pub func to_u32 (position: Index n): U32 =>
   return @storage.index_value position
+
+/// Positions of U32 keys in ascending order, stable on ties.
+/// The result has length n and indexes any array of that length.
+/// The keys stay in place.
+/// Use @storage.with_indices to bind the length of a dynamic array.
+pub func order_u32 (keys: #[n; U32]): #[n; Index n] =>
+  let ids = @storage.indices keys
+  let size = keys.length
+  let start = size
+  for i in 1..size:
+    if keys[i] < keys[i - 1]:
+      start := i
+      break
+  if start == size:
+    return ids
+  // Extend the sorted prefix in place for small inputs.
+  if size <= 64:
+    for i in start..ids.length:
+      let id = ids[i]
+      let k = keys[id]
+      let j = i
+      for _ in 0..i:
+        let prev = ids[j - 1]
+        if keys[prev] <= k:
+          break
+        ids[j] := prev
+        j := self - 1
+      ids[j] := id
+    return ids
+
+  // Count all four bytes in one traversal. Reordering the indices
+  // preserves these totals for every later digit.
+  let counts = @array.fill 1024 0u32
+  for k in keys:
+    counts[k & 255] := self + 1
+    counts[256 + ((k >> 8) & 255)] := self + 1
+    counts[512 + ((k >> 16) & 255)] := self + 1
+    counts[768 + (k >> 24)] := self + 1
+  let next = @copy ids
+  let first = keys[0]
+  for digit in 0..4:
+    let bits = digit * 8
+    let base = digit * 256
+    if counts[base + ((first >> bits) & 255)] == size:
+      continue
+    // Exclusive offsets give each bucket a disjoint range. Visit the
+    // current order from left to right to keep equal digits stable.
+    let pos = 0u32
+    for bucket in 0..256:
+      let b = base + bucket
+      let count = counts[b]
+      counts[b] := pos
+      pos := self + count
+    for id in ids:
+      let b = base + ((keys[id] >> bits) & 255)
+      let at = counts[b]
+      next[at] := id
+      counts[b] := at + 1
+    let tmp = ids
+    ids := next
+    next := tmp
+  return ids
+
+// Fold IEEE sign and magnitude into unsigned order. Match F32.Ord
+// for NaNs and signed zeros so earlier passes still break ties.
+func float_order_key (value: F32): U32 =>
+  if value != value:
+    return 0xFFFFFFFF
+  let bits = F32.to_bits (if value == 0.0 then 0.0 else value)
+  return if bits >= 0x80000000 then bits ^ 0xFFFFFFFF else bits ^ 0x80000000
+
+/// Stably reorder positions by a floating-point key, evaluated once per
+/// position in input order. Both zeros tie, and NaNs sort last.
+/// Apply the least significant key first when composing multiple passes.
+pub func reorder_f32 (key: Index n -> F32) -> (ids: #[n; Index n]): #[n; Index n] =>
+  let keys: #[n; U32] = @array.fill (@storage.length ids) 0u32
+  for j in 0..ids.length:
+    keys[j] := float_order_key (key ids[j])
+  let order = order_u32 keys
+  for i in 0..order.length:
+    order[i] := ids[order[i]]
+  return order
