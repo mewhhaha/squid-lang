@@ -405,7 +405,8 @@ fn verified_prelude_obeys_source_overlays_and_inference_limits() {
 fn shared_prelude_and_local_methods_stay_distinct_across_edits() {
     let project = TempProject::new().unwrap();
     let library = std::fs::read_to_string(std_root().join("prelude.sq")).unwrap();
-    let prelude = project.write("prelude.sq", &library).unwrap();
+    let original = format!("{library}\npub func U32.step (x: U32) => return @u32.add x 2\n");
+    let prelude = project.write("prelude.sq", &original).unwrap();
     let mut main = String::new();
     for index in 0..18 {
         let source = if index % 2 == 0 {
@@ -431,7 +432,35 @@ fn shared_prelude_and_local_methods_stay_distinct_across_edits() {
             )
             .unwrap()
     });
-    let original = format!("{library}\npub func U32.step (x: U32) => return @u32.add x 2\n");
+    let seed = project
+        .write(
+            "seed.sq",
+            "import * as side from \"./side0\"\nio run (): U32 => return 0\n",
+        )
+        .unwrap();
+    let bundle = project.path().join("methods.sqdep");
+    dependency_bundle(
+        &seed,
+        &bundle,
+        &[
+            "--prelude",
+            prelude.to_str().unwrap(),
+            "--std-root",
+            std_root().to_str().unwrap(),
+        ],
+    );
+    let mut verified = project
+        .open(
+            "main.sq",
+            BuildOptions {
+                frontend_workers: Some(4),
+                prelude: Some(prelude),
+                dependencies: Some(bundle),
+                profile_backend: true,
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
     // Shift the method positions as well as changing the implementation.
     let edited = format!(
         "pub func U32.extra (x: U32) => return x\n{library}\npub func U32.step (x: U32) => return @u32.add x 5\n"
@@ -446,6 +475,16 @@ fn shared_prelude_and_local_methods_stay_distinct_across_edits() {
             assert_eq!(checking_stat(&many, "parallel_retries"), 0);
         }
         assert_eq!(call(&mut guest(&many), "answer", U32(0)), U32(expected));
+        let reused = overlay(&mut verified, &files);
+        reused.assert_ok();
+        if version == &original {
+            assert_eq!(stat(&reused, "cachedModules"), 2);
+            if cfg!(target_os = "linux") {
+                assert_eq!(checking_stat(&reused, "parallel_worker_jobs"), 18);
+                assert_eq!(checking_stat(&reused, "parallel_retries"), 0);
+            }
+        }
+        assert_eq!(call(&mut guest(&reused), "answer", U32(0)), U32(expected));
     }
 }
 

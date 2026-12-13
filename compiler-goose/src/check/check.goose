@@ -1217,7 +1217,7 @@ fn producerInterface(self_:const Engine&,target:ExternalTarget)->opt::Option<Sch
 fn canResolveAssociatedTargets(self_:const Engine&)->bool {
     if !self_.producer_storage.present {return false;}
     let project .= self_.producer_storage.value.context.borrow();
-    return project!=null && (project.compact_associated || (project.persistent_cache!=0 && project.source.compiled_modules.len==0));
+    return project!=null && (project.compact_associated || project.persistent_cache!=0);
 }
 fn defersAssociated(self_:const Engine&)->bool {if !self_.producer_capabilities.present {return false;}return self_.producer_capabilities.value.interface && !self_.source_validation && !self_.editor_marker.present;}
 // The binding of an associated member. The first lookup of an imported
@@ -1891,7 +1891,7 @@ fn nominalIndex(self_:const Engine&,identity:Identity)->opt::Option<u32> {let sc
 fn sparseCatalogs(self_:const Engine&)->bool {
     if !self_.producer_storage.present || self_.source_validation || self_.editor_marker.present {return false;}
     let project .= self_.producer_storage.value.context.borrow();
-    return project!=null && project.persistent_cache!=0 && project.source.compiled_modules.len==0;
+    return project!=null && project.persistent_cache!=0;
 }
 
 // The newly copied nodes are also the work queue. Copying a declaration
@@ -2130,19 +2130,26 @@ fn indexPrelude(base:PreludeMethods&,imported:const ImportedCatalog&) {
 fn preludeMethods(self_:const Engine&)->PreludeMethods {
     if self_.prelude_unit==0 || !self_.defersAssociated() || !self_.canResolveAssociatedTargets() {return PreludeMethods{..};}
     let project .= self_.producer_storage.value.context.borrow();
-    if project==null || project.persistent_cache==0 || project.source.compiled_modules.len!=0 {return PreludeMethods{..};}
+    if project==null || project.persistent_cache==0 {return PreludeMethods{..};}
     let cache .= project.persistentCache();
+    // A verified library already owns a complete interface. Workers only
+    // receive packets for fresh modules, including a replaced prelude.
+    let verified .= project.source.compiledModule(self_.prelude_unit);
+    if verified {return indexedPrelude(cache,verified.interface);}
     if self_.prelude_unit>cache.producers.len {return PreludeMethods{..};}
     let prelude .= cache.producers[self_.prelude_unit-1];
     if prelude.owner.slot==0 {return PreludeMethods{..};}
+    return indexedPrelude(cache,prelude.interface);
+}
+fn indexedPrelude(cache:squid_reuse_project_check::PersistentCache&,prelude:const squid_reuse_principal_interface::Interface&)->PreludeMethods {
     if !cache.prelude_methods.present {
         // Remember an ineligible prelude too. It is fixed for this worker.
-        let imported=ImportedCatalog{frozen:opt::some(frozenProducer(prelude.interface)),kind:ImportedCatalog_kind.catalog, ..};
+        let imported=ImportedCatalog{frozen:opt::some(frozenProducer(prelude)),kind:ImportedCatalog_kind.catalog, ..};
         cache.prelude_methods=opt::some(PreludeMethods{..});
         indexPrelude(cache.prelude_methods.value,imported);
     }
     var base=cache.prelude_methods.value;
-    base.source=prelude.interface.associated;
+    base.source=prelude.associated;
     return base;
 }
 

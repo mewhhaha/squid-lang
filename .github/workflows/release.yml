@@ -397,22 +397,23 @@ jobs:
           Standalone Squid toolchain built with `goosew __GOOSEW__` and powered by `wtime __WTIME__` for **Linux (x64, arm64)**, **macOS (arm64, x64)**, and **Windows (x64)**.
 
           ### What's inside every archive
-          - `bin/squid` — native Squid CLI with embedded `wtime-runtime v0.1.17` for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
+          - `bin/squid` — native Squid CLI with embedded `wtime-runtime v0.1.17` for ABI 8 (`squid check`, `squid build [--aot] [--wasi] [--wasm-opt[=LEVEL]] [--report-alloc]`, `squid run [--aot]`, `squid test`, `squid dependencies`, `squid fmt`, `squid lint`, `squid doc`, `squid lsp`, `squid pkg`, `squid exports`, `squid validate`, `squid guide`, `squid explain`)
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.10.1
-          - Both macOS builds use the native symbol names emitted by the pinned Goose toolchain.
-          - Match and unpack values in a `while let` loop. Tuple rebinding now supports mixing existing names and new bindings while preserving outer ownership.
-          - Pass flat borrowed views inside inline records, tuples and single-constructor wrappers to pure parallel batches.
-          - The compiler prepares the standard prelude once, resolves imported types and methods on demand, and can begin checking dependent modules as verified declarations become available.
-          - Parallel code generation can finish more callers that read staged values and constant arrays. The coordinator checks table addresses before accepting each result.
-          - The language server reuses dependency checks during edits. Project builds can reuse verified Wasm across compiler launches.
+          ### Changes since 0.11.1
+          - The checker carries length and index bounds through more direct calls, record fields, validation branches and loops.
+          - `std/sort` exports `order_u32` and `reorder_f32` for stable ordering with typed positions.
+          - `squid dependencies` can prepare a verified library for multiple applications. Project workers check fresh modules in parallel, revalidate current sources and share immutable tables.
+          - Workers look up verified type definitions on demand and reuse prelude method indexes.
+          - The backend handles more affine array indices and vectorizes more iterator reductions.
+
+          In [20 paired Gdev builds](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md), the 0.12.0 candidate cut median paired time to Wasm by 15.5% against 0.11.1. Both compilers built all 341 modules from source.
 
           The guest ABI remains at 8 and the project session protocol remains at 2.
-          [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.10.1...v__VER__)
+          [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.11.1...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

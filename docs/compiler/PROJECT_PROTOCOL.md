@@ -243,6 +243,19 @@ diagnostics use the consumer's paths. On Linux the coordinator resolves
 module paths and indexes library exports before forking. Workers inherit
 these read-only tables and keep their own inference state.
 
+Workers with a complete project graph look up type definitions and
+associated methods in the defining module as needed. A definition can
+come from a verified library or a freshly checked module. A worker can
+also index the prelude's public methods once, using the active version
+of the prelude. If an edit replaces it, the worker uses the fresh
+interface. Method selection still accounts for local definitions.
+
+The checker copies the types it needs into its own inference store.
+Equal-looking types from different imports can have distinct local
+identities. Preserving those identities matters because equality can
+shorten unification and change the number of inference steps charged.
+Standalone interfaces still carry the definitions their readers need.
+
 On Unix a session without a bundle can reuse a previous process's Wasm
 before it has retained Core. The compiler stores up to 16 builds of at least
 256 KiB of source under `$SQUID_CACHE_DIR/squid-project`. Each slot holds

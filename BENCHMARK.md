@@ -2,6 +2,8 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Squid 0.12.0 cold builds, December 13](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)** compare five ways to build the same 341 Gdev modules. The [compiler results](#suite-5-compiler-cold-build-incremental-edit--scaling) separate a fresh source build from a new compiler process using a verified library.
+
 **[Development measurements, December 12](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)** include the [runtime chart](benchmarks/evidence/measurements/2026-12-12-simd-streams/runtime.svg), both full passes for the two affected suites and separate controls for the Squid `calc` and `respond` source changes. The final run led 16/16 cross-language, 18/18 Wasm and 12/12 parallel comparisons.
 
 **[Squid 0.11.1 measurements, December 12](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)** cover [Gdev](#suite-5-compiler-cold-build-incremental-edit--scaling), [Suite 1](#suite-1-16-benchmark-cross-language-suite-squid-vs-goose-rust--c), [parallel kernels](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg) and [idiomatic Wasm](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg). Other checkpoints and case studies below retain their original versions.
@@ -376,6 +378,22 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 ---
 
 ## Suite 5: Compiler Cold Build, Incremental Edit & Scaling
+
+### Squid 0.12.0 on Gdev
+
+The 0.12.0 candidate returned Wasm sooner than the published 0.11.1 compiler in 18 of 20 paired source builds. The median paired reduction was **15.5%** (95% bootstrap interval 9.1–21.9%). Both used the same standard library sources, eight workers and a fresh process for every build. The host was heavily shared. The December 12 results below used a different workload and system load.
+
+![Cold Gdev builds with all source or a prepared library](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/overview.svg)
+
+| Build | Fresh modules | Verified modules | Time to Wasm | Total CPU | User instructions |
+|---|---:|---:|---:|---:|---:|
+| 0.11.1 | 341 | 0 | 4,109 ms | 4,444 ms | 27.09 billion |
+| 0.12.0 | 341 | 0 | 3,395 ms | 4,096 ms | 24.40 billion |
+| 0.12.0 with std and Ink prepared | 226 | 115 | 3,567 ms | 3,390 ms | 18.79 billion |
+
+These are medians for each mode. The percentages compare runs within each round. Preparing std and Ink took 3.44 s once, outside the table. Using the library saved **16.8% CPU** relative to the 0.12.0 source build. Elapsed time varied too much to establish a benefit from the library.
+
+The final change lets workers read definitions on demand. With a library, it cut CPU time **6.8%** against `78d9f183` in the same experiment. [Checker profiles, intervals and reproduction](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md) · [Raw measurements](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/results.jsonl)
 
 ### Squid 0.11.1 and 0.10.1 on Gdev
 

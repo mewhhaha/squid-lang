@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid 0.11.1 cold Gdev builds, runtime, memory and native compilation](benchmarks/readme-overview.svg)
+![Gdev build time, CPU time and instructions with Squid 0.11.1 and 0.12.0](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/overview.svg)
 
-On a shared Ryzen 7 7800X3D, Squid 0.11.1 compiled all 340 Gdev modules to Wasm in **665 ms** from scratch, down from **873 ms** with 0.10.1. The median fell **23.8%** across 24 alternating pairs. [Measurements and methods](benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)
+**Squid 0.12.0 cut time to Wasm by 15.5%** across 20 paired cold builds of Gdev against 0.11.1. Both compilers built all 341 modules from source. Reusing verified modules from std and Ink reduced CPU time by another 16.8%, with no clear change in elapsed time. [Results and conditions](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -236,11 +236,17 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-**[Development results](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)** · Squid led all 46 runtime comparisons in the December 12 run. The changes include SIMD code generation, a faster check for out-of-range searches and updates to the Squid `calc` and `respond` programs. The release charts below cover 0.11.1.
+### Gdev compilation in 0.12.0
 
-### Gdev compilation
+When 115 modules from std and Ink were already verified, Gdev's remaining 226 modules made **15,769 import requests**, down from **188,018**. Workers now read definitions from the module that owns them as needed. [Measurements and methods](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
 
-The first lighting change in an open project took **286 ms** to rebuild. Undoing it took **33 ms**. Both timings include the complete Wasm output. [Paired results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
+![Import requests and type nodes before and after on-demand lookup](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/imports.svg)
+
+### Earlier measurements
+
+The [December 12 development build](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md) led all 46 runtime comparisons. The changes include SIMD code generation, a faster check for out-of-range searches and updates to the Squid `calc` and `respond` programs. The following charts cover [Squid 0.11.1](benchmarks/readme-overview.svg).
+
+Squid 0.11.1 compiled the earlier 340-module Gdev project from scratch in **665 ms**. The first lighting change in an open project took **286 ms** to rebuild. Undoing it took **33 ms**. All three timings include the complete Wasm output. [Paired results](BENCHMARK.md#squid-0111-and-0101-on-gdev)
 
 ![Gdev cold compilation, first edit and undo using the two Linux x64 releases](benchmarks/evidence/measurements/2026-12-12-squid-0.11/gdev.svg)
 
@@ -342,6 +348,20 @@ runs Binaryen's `wasm-opt` on both standard guest modules (default `O2`) and `--
 (default `O4` when `--wasm-opt` is passed) while preserving `@[cold]` / `@[noinline]` functions
 out-of-line. Pass `--report-alloc` to inspect static `.bss`, zero-copy `.rodata` view, stack, and
 heap storage placement decisions. Requires `wasm-opt` on your `PATH` when enabled.
+
+### Reuse a library across builds
+
+Create a small `library.sq` entry that imports the modules your apps share.
+Each app must reach all those modules through its own imports or the prelude.
+
+```sh
+squid dependencies library.sq shared.sqdep
+squid build app.sq app.wasm --dependencies shared.sqdep
+```
+
+Keep the sources available. Squid checks the files again and rebuilds changed
+modules and their dependents. Regenerate the bundle when you change compilers
+or project settings. [How verified libraries work](docs/compiler/PROJECT_PROTOCOL.md#open)
 
 ### Build from source
 
