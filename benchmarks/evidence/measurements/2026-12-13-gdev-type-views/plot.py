@@ -77,8 +77,8 @@ def draw(pairs, profiles):
         (.72, .24, "instructions", "User instructions", 1e9, "B"),
     ]:
         rows = []
-        for tag, label, color in [("old", "0.11.1", MUTED), ("new", "0.12.0", TEAL),
-                                  ("new_lib", "0.12.0 + lib", GREEN)]:
+        for tag, label, color in [("old", "0.11.1", MUTED), ("new", "0.12.1", TEAL),
+                                  ("new_lib", "0.12.1 + lib", GREEN)]:
             v = np.median([p[tag][field] for p in pairs.values()]) / unit
             rows.append((label, v, f"{v:.2f}{suffix}", color))
         bars(fig, x, width, title, rows, labels=field == "ms")
@@ -93,7 +93,7 @@ def draw(pairs, profiles):
             v = np.median([s[field] for s in profiles[tag]])
             rows.append((label, v, f"{v:,.0f}", color))
         bars(fig, x, .43, title, rows)
-    save(fig, "imports.svg", "Median checker counts for 78d9f183 and the Squid 0.12.0 candidate. Both use a prepared library and eight workers.")
+    save(fig, "imports.svg", "Median checker counts for 78d9f183 and the Squid 0.12.1 candidate. Both use a prepared library and eight workers.")
 
 
 if __name__ == "__main__":

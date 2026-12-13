@@ -1,7 +1,7 @@
-# Compiling Gdev with Squid 0.12.0
+# Compiling Gdev with Squid 0.12.1
 
-The 0.12.0 candidate returned Wasm sooner than 0.11.1 in **18 of 20**
-paired builds from source. The median paired saving was **15.5%**.
+The 0.12.1 candidate returned Wasm sooner than 0.11.1 in **15 of 20**
+paired builds from source. The median paired saving was **5.9%**.
 The prepared library reduced CPU time further. We could not establish
 an elapsed-time benefit for that mode on this shared machine.
 
@@ -11,11 +11,11 @@ an elapsed-time benefit for that mode on this shared machine.
 
 | Compiler | Modules checked | Elapsed ms | CPU ms | Billion user instructions |
 |---|---:|---:|---:|---:|
-| 0.11.1 | 341 | 4,109 | 4,444 | 27.09 |
-| 78d9f183 | 341 | 3,535 | 4,121 | 24.40 |
-| 0.12.0 | 341 | 3,395 | 4,096 | 24.40 |
-| 78d9f183 with library | 226 | 3,451 | 3,641 | 20.00 |
-| 0.12.0 with library | 226 | 3,567 | 3,390 | 18.79 |
+| 0.11.1 | 341 | 5,325 | 4,615 | 27.08 |
+| 78d9f183 | 341 | 4,939 | 4,216 | 24.41 |
+| 0.12.1 | 341 | 4,853 | 4,238 | 24.41 |
+| 78d9f183 with library | 226 | 4,942 | 3,750 | 20.01 |
+| 0.12.1 with library | 226 | 5,050 | 3,499 | 18.78 |
 
 Each row shows medians across 20 processes. The following savings use
 pairs within each round, so they can differ from ratios of those medians.
@@ -23,17 +23,23 @@ Brackets give 95% bootstrap intervals. Negative values mean a cost increase.
 
 | Change | Elapsed saving | CPU saving | Instruction saving |
 |---|---:|---:|---:|
-| 0.11.1 to 0.12.0, source | 15.5% [9.1, 21.9] | 8.4% [7.8, 8.7] | 9.9% [9.9, 10.0] |
-| 78d9f183 to 0.12.0, source | 7.5% [2.0, 13.7] | 0.9% [0.1, 1.6] | 0.0% [−0.1, 0.1] |
-| 78d9f183 to 0.12.0, library | 3.0% [−13.5, 7.7] | 6.8% [5.1, 7.8] | 6.1% [6.0, 6.1] |
-| 0.12.0, source to library | −2.6% [−13.7, 5.4] | 16.8% [16.0, 17.4] | 23.0% [23.0, 23.0] |
+| 0.11.1 to 0.12.1, source | 5.9% [0.9, 9.9] | 7.7% [6.9, 8.2] | 9.9% [9.8, 9.9] |
+| 78d9f183 to 0.12.1, source | −1.0% [−5.3, 6.9] | −0.2% [−1.0, 0.9] | 0.01% [−0.04, 0.05] |
+| 78d9f183 to 0.12.1, library | 2.0% [−5.2, 7.0] | 7.5% [5.1, 7.9] | 6.1% [6.1, 6.2] |
+| 0.12.1, source to library | 2.9% [−7.5, 7.8] | 17.0% [15.9, 17.5] | 23.1% [23.0, 23.1] |
 
-The final change targets library builds. The local source controls
+The import change targets library builds. The local source controls
 performed essentially the same number of instructions and made the
-same 21,226 import requests. We would not attribute their elapsed-time
-difference to the import optimization.
+same 21,226 import requests.
 
-Preparing std and Ink took 2.86 s for 78d9f183 and 3.44 s for 0.12.0
+The median paired CPU saving from 0.11.1 to 0.12.1 was **355 ms**.
+In the [earlier 0.12.0 candidate run](https://github.com/mewhhaha/squid-lang/blob/191faacc/benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
+the elapsed saving was 15.5% and the instruction saving was again 9.9%.
+The Windows linker fix changed the compiler identity, so we repeated
+the experiment. The second run started December 13 and finished December
+14 in Warsaw. Host load varied substantially between runs.
+
+Preparing std and Ink took 5.05 s for 78d9f183 and 5.56 s for 0.12.1
 in single runs. The candidate wrote a 19.33 MB portable bundle and
 a 68.61 MB local image. Reuse makes sense when several builds can
 share that work and reducing CPU demand matters.
@@ -52,12 +58,12 @@ index across jobs in the same worker.
 Both local builds checked 226 modules and reused 115. The profiles show
 where the work disappeared.
 
-| Median per build | 78d9f183 | 0.12.0 | Reduction |
+| Median per build | 78d9f183 | 0.12.1 | Reduction |
 |---|---:|---:|---:|
 | Import requests | 188,018 | 15,769 | 91.6% |
 | Visits to imported types | 1,623,564 | 1,316,783 | 18.9% |
 | New type nodes during import | 607,331 | 504,664 | 16.9% |
-| Worker reply bytes | 76,408,041 | 49,447,370 | 35.3% |
+| Worker reply bytes | 76,328,388 | 49,611,647 | 35.0% |
 
 The checker still creates local IDs for the types it needs. In a separate
 experiment, giving imports of the same nominal type a common ID let
@@ -75,7 +81,7 @@ used the same Gdev, Ink and current standard library sources on a shared
 Ryzen 7 7800X3D running Linux x86-64. The three compilers were the
 [0.11.1 Linux x64 package](https://github.com/mewhhaha/squid-lang/releases/tag/v0.11.1)
 and local release builds of [78d9f183](https://github.com/mewhhaha/squid-lang/commit/78d9f183)
-and the 0.12.0 candidate. The comparison with 0.11.1 includes toolchain
+and the 0.12.1 candidate. The comparison with 0.11.1 includes toolchain
 and packaging differences. The local pair isolates the import change.
 The [December 12 run](../2026-12-12-squid-0.11/README.md) used 340 modules
 and a different machine load.

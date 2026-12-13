@@ -64,9 +64,12 @@ The code the page quotes is cut from `planets.sq` when the site is built, by
 the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
-The page shakes for `GAME_BUILD_MS` (in `src/site.ts`) when the squid is
-poked: the build time the hero quotes, so change the two together. The race
-between compilers takes its times from `BENCHMARK.md`, suite 5.
+The page shakes for the median CPU time saved per Gdev build. In
+`src/measurements.json`, `cpuSavedMs` is the median of the paired CPU
+time differences in Suite 5 and `cpuSavedPercent` is the median of the
+percentage savings. `coldMs` is the new compiler's median elapsed time.
+The edit and runtime numbers and the three-way native build comparison
+still refer to the 0.11.1 measurements.
 
 The version the pages advertise lives in `src/site.ts`.
 

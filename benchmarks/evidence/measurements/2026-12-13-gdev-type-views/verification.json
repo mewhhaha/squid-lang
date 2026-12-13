@@ -1,7 +1,7 @@
 {
   "compilers": {
     "base": "acb2d69ab9507affbc70e58acd01b39b7f93ce3cbcdc4d64b675c057ccb39ade",
-    "candidate": "5bd4111a6153c293c075374b142c043c25fbfccadb6bc64756ad17de0e70d46f"
+    "candidate": "48f6330b50b84e0a1c7d27e50ba8021e058081c2bf946e9e05954e05e6d50518"
   },
   "serial_source": {
     "gdev": {
@@ -43,7 +43,7 @@
   },
   "live_gdev": {
     "base": {
-      "wasm": "708c08760e503ae4a4f9de20cb53921c3bd72e72730e4cb45dcef0891055b49f",
+      "wasm": "04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3",
       "frame": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
       "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
       "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1"
@@ -55,7 +55,7 @@
       "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1"
     },
     "candidate_lib": {
-      "wasm": "ef1a4a5e4ca950c51effe31e46ef04be734f2ea117af8b9cdd80234fdfc27bac",
+      "wasm": "78751d909190ef8dbf08b1a1c4482e2927db002305987697e494d3edaa6bedf4",
       "frame": "19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8",
       "trace": "21cd78655c31c0cb4c522c6e2d8b4ece44c8bbd6246cf22625ecb3c72b8356d8",
       "pen": "8907e582e42ed62d5940c19ca6fca762814ceb1ba7a426f8445f02211acd09b1",

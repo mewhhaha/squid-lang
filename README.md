@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Gdev build time, CPU time and instructions with Squid 0.11.1 and 0.12.0](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/overview.svg)
+![Gdev build time, CPU time and instructions with Squid 0.11.1 and 0.12.1](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/overview.svg)
 
-**Squid 0.12.0 cut time to Wasm by 15.5%** across 20 paired cold builds of Gdev against 0.11.1. Both compilers built all 341 modules from source. Reusing verified modules from std and Ink reduced CPU time by another 16.8%, with no clear change in elapsed time. [Results and conditions](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
+**Squid 0.12.1 used 7.7% less CPU time and reached Wasm 5.9% sooner** than 0.11.1 across 20 paired cold builds of Gdev. Both compilers built all 341 modules from source. Reusing verified modules from std and Ink saved another 17.0% CPU time, with no clear change in elapsed time. [Results and conditions](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -236,7 +236,7 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-### Gdev compilation in 0.12.0
+### Gdev compilation in 0.12.1
 
 When 115 modules from std and Ink were already verified, Gdev's remaining 226 modules made **15,769 import requests**, down from **188,018**. Workers now read definitions from the module that owns them as needed. [Measurements and methods](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
 

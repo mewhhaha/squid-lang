@@ -28,7 +28,6 @@ const SPECS: Array<[name: string, value: string]> = [
 ];
 
 function Home() {
-  // The page shakes for as long as the build takes, so the hint can say so afterwards.
   const [shaken, setShaken] = useState(false);
 
   return (
@@ -38,7 +37,7 @@ function Home() {
         <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A language that builds a {measurements.modules}-module game in {measurements.coldMs} ms.
+            A language that compiles a {measurements.modules}-module game straight to WebAssembly.
             No garbage collector. No lifetimes.
           </p>
           <div className="actions">
@@ -51,7 +50,7 @@ function Home() {
           </div>
           <p className="hero-hint" aria-live="polite">
             {shaken
-              ? `That shake lasted ${measurements.coldMs} ms. So did the median build.`
+              ? `That shake lasted ${measurements.cpuSavedMs} ms. That’s how much CPU time one build saved.`
               : "Drag the squid. Don’t poke it."}
           </p>
         </div>
@@ -61,18 +60,20 @@ function Home() {
       <div className="ink band">
         <section className="feature">
           <div className="feature-text">
-            <h2>Done before you look up.</h2>
+            <h2>Building a whole game.</h2>
             <p>
-              Squid compiles directly to WebAssembly. Building all {measurements.modules} modules of
-              Gdev from scratch took {measurements.coldMs} ms. Editing a lighting preset in the same
-              project took {measurements.editMs} ms to rebuild.
+              Squid {VERSION} compiled all {measurements.modules} modules of Gdev from scratch in{" "}
+              {(measurements.coldMs / 1000).toFixed(2)} seconds on a busy Ryzen 7 7800X3D. It used{" "}
+              {measurements.cpuSavedPercent}% less CPU time than 0.11.1 across 20 paired builds.
             </p>
             <p>
-              Across 16 benchmark programs, Squid used {measurements.vsCpp} times as much CPU time
-              as expert C++ at runtime, measured by geometric mean.
+              In an earlier run with Squid 0.11.1, editing a lighting preset took{" "}
+              {measurements.editMs} ms to rebuild. Across 16 programs, that release used{" "}
+              {measurements.vsCpp} times as much CPU time as expert C++ at runtime, measured by
+              geometric mean.
             </p>
             <p className="small">
-              Median game build times on a Ryzen 7 7800X3D. <a href={links.benchmarks}>See how</a>.
+              Build times are medians. <a href={links.benchmarks}>See the measurements</a>.
             </p>
           </div>
           <Race />

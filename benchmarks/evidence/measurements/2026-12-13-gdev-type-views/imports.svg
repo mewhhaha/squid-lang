@@ -1695,7 +1695,7 @@ z
    </g>
   </g>
   <g id="text_13">
-   <!-- Median checker counts for 78d9f183 and the Squid 0.12.0 candidate. Both use a prepared library and eight workers. -->
+   <!-- Median checker counts for 78d9f183 and the Squid 0.12.1 candidate. Both use a prepared library and eight workers. -->
    <g style="fill: #496576" transform="translate(31.68 274.536) scale(0.1 -0.1)">
     <defs>
      <path id="DejaVuSans-30" d="M 628 4666
@@ -1944,7 +1944,7 @@ z
     <use xlink:href="#DejaVuSans-14" transform="translate(2691.265625 0)"/>
     <use xlink:href="#DejaVuSans-15" transform="translate(2754.890625 0)"/>
     <use xlink:href="#DejaVuSans-11" transform="translate(2818.515625 0)"/>
-    <use xlink:href="#DejaVuSans-13" transform="translate(2850.296875 0)"/>
+    <use xlink:href="#DejaVuSans-14" transform="translate(2850.296875 0)"/>
     <use xlink:href="#DejaVuSans-3" transform="translate(2913.921875 0)"/>
     <use xlink:href="#DejaVuSans-46" transform="translate(2945.703125 0)"/>
     <use xlink:href="#DejaVuSans-44" transform="translate(3000.6875 0)"/>

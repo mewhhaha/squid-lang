@@ -404,13 +404,14 @@ jobs:
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
           ### Changes since 0.11.1
+          - Windows builds reserve an 8 MiB compiler stack so the standard library compiles without overflowing the 1 MiB default.
           - The checker carries length and index bounds through more direct calls, record fields, validation branches and loops.
           - `std/sort` exports `order_u32` and `reorder_f32` for stable ordering with typed positions.
           - `squid dependencies` can prepare a verified library for multiple applications. Project workers check fresh modules in parallel, revalidate current sources and share immutable tables.
           - Workers look up verified type definitions on demand and reuse prelude method indexes.
           - The backend handles more affine array indices and vectorizes more iterator reductions.
 
-          In [20 paired Gdev builds](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md), the 0.12.0 candidate cut median paired time to Wasm by 15.5% against 0.11.1. Both compilers built all 341 modules from source.
+          In [20 paired Gdev builds](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md), the 0.12.1 candidate cut median paired time to Wasm by 5.9% and CPU time by 7.7% against 0.11.1. Both compilers built all 341 modules from source.
 
           The guest ABI remains at 8 and the project session protocol remains at 2.
           [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.11.1...v__VER__)

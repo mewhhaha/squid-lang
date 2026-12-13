@@ -1,8 +1,8 @@
-import { GAME_BUILD_MS } from "./site";
+import { CPU_SAVED_MS } from "./site";
 
 const SVG = "http://www.w3.org/2000/svg";
-/** The shake lasts as long as a full build of the game the site talks about, so a visitor can feel that time. */
-const DURATION = GAME_BUILD_MS;
+/** The shake lasts as long as the CPU time saved in a paired Gdev build. */
+const DURATION = CPU_SAVED_MS;
 /** How far the page is thrown, and how far its red and blue are pulled apart, in pixels at the first jolt. */
 const THROW = 13;
 const SPLIT = 13;

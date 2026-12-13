@@ -32,7 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path, help="published 0.11.1 bin/squidc")
     parser.add_argument("base", type=Path, help="release build of 78d9f183")
-    parser.add_argument("new", type=Path, help="0.12.0 candidate")
+    parser.add_argument("new", type=Path, help="0.12.1 candidate")
     parser.add_argument("--root", type=Path, default=Path(".."))
     parser.add_argument("--pairs", type=int, default=10)
     parser.add_argument("--profiles", type=int, default=3)

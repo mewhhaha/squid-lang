@@ -44,8 +44,8 @@ export function Race() {
         ))}
       </ol>
       <figcaption>
-        Build CPU time from source to native code, geometric mean across 16 programs. The animation
-        takes 20 ms per CPU millisecond.
+        Squid 0.11.1, Rust and C++. Build CPU time from source to native code, geometric mean across
+        16 programs. The animation takes 20 ms per CPU millisecond.
       </figcaption>
     </figure>
   );
