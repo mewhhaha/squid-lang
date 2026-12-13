@@ -3,6 +3,29 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## One syntax tree per dependency, 13 December 2026
+
+**Cold Gdev loading saved 28.1 MiB of resident memory growth and
+10.2 ms of elapsed time.** The [release comparison](../benchmarks/evidence/measurements/2026-12-13-gdev-syntax/README.md)
+also measured a 33 ms saving across checker workers. The loader
+links syntax in place and translates names on demand after edits.
+The checker limits self-reference scans to each declaration, cutting
+23.1 million name comparisons to 464 thousand on Gdev.
+
+Neither window established an end-to-end speedup. Median paired
+savings were 22 ms (95% interval −121 to 151) and 6.6 ms (−15 to
+16). The second window's candidate median of 537 ms leaves about
+473 ms to the 64 ms target.
+
+A small next experiment would combine worker and checker symbol
+translation to avoid another tree walk. Expect at most a few
+milliseconds if the savings match the sampled relocation cost.
+It adds bookkeeping for fallback parses. A larger redesign would
+keep module-local symbols through checking and translate only at
+import boundaries. That could eliminate most relocation work, but
+would require new handling for shared identities, edits and diagnostics.
+Neither estimate closes the gap on its own.
+
 ## Staged reads and immutable tables, 12 December 2026
 
 **The emission coordinator used about 10 ms less CPU. The 64 ms cold
