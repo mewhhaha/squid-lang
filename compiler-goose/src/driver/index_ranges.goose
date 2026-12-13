@@ -1425,7 +1425,12 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             }
             if current.exact_len_owner != 0 && keepsLength(m, definitions, binding, current.exact_len_owner) {
                 if current.exact_len_start == 0 {
-                    let bound = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);
+                    let source = current.exact_len_node;
+                    let bound = if isCollectionType(m, m.typeOf(source)) {
+                        lengthRange(units, m, definitions, source, facts[..fi], budget)
+                    } else {
+                        numberRangeImpl(units, m, definitions, source, facts[..fi], ArgumentRanges {}, budget)
+                    };
                     length = constrainInterval(length, bound, core::Op.equal);
                 } else {
                     let r_end = numberRangeImpl(units, m, definitions, current.exact_len_node, facts[..fi], ArgumentRanges {}, budget);

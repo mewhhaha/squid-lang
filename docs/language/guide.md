@@ -537,6 +537,25 @@ complete triples, neither callback runs. The checker also follows
 that use only existing indices. The guarantee says each index is in
 range. It allows duplicates.
 
+You can move index generation into a helper. Here both directions
+produce exactly `n` entries, and every entry is below `n`. The caller
+can use those indices directly.
+
+```squid
+func order (backward: Bool) -> (n: U32): #[U32] =>
+  if backward:
+    return @array.generate n (func (i: U32) => n - 1 - i)
+  return @array.generate n (func (i: U32) => i)
+
+func reorder (values: #[U32]) -> (backward: Bool): #[U32] =>
+  let ids = order backward values.length
+  return @array.generate values.length (func (k: U32) => values[ids[k]])
+```
+
+The [complete row example](../../compiler-goose/tests/fixtures/returned_indices.sq)
+builds the forward order with a loop and passes the result to another
+helper. If one path returns arbitrary indices, validate them before use.
+
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 

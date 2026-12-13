@@ -1,0 +1,24 @@
+func identity (n: U32): #[U32] =>
+  let out = Array.create n 0
+  for i in 0..n:
+    out[i] := i
+  return out
+
+func order (backward: Bool) -> (count: U32): #[U32] =>
+  if backward:
+    return @array.generate count (func (i: U32) => count - 1 - i)
+  return identity count
+
+func gather (positions: #[U32]) -> (ids: #[U32]): U32 =>
+  let hash = 0u32
+  for id in ids:
+    hash := hash * 10 + positions[id * 3 + 2]
+  return hash
+
+func select (positions: #[U32]) -> (backward: Bool): U32 =>
+  let indices = order backward (positions.length / 3)
+  return gather positions indices
+
+io run (n: U32): U32 =>
+  let values = @array.generate n (func (i: U32) => i + 1)
+  return (select values false) * 1000 + select values true

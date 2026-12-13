@@ -24,7 +24,7 @@ def measure(before, after, variant="."):
     with tempfile.TemporaryDirectory() as tmp:
         guarded = Path(tmp) / "guarded.sq"
         source = mesh.read_text()
-        if variant == "generated":
+        if variant in {"generated", "returned"}:
             start = "  let total = 0u32"
             assert source.count(start) == 1
             guard = "  for j in ids:\n    if j >= count:\n      return 0\n"

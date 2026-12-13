@@ -98,6 +98,31 @@ The [executed fixture](../../compiler-goose/tests/fixtures/generated_indices.sq)
 checks composition and swaps. The [Wasm measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/generated/)
 compare generated indices with a separate validation scan.
 
+### Returning an array of positions
+
+A direct producer can establish both `result.length == n` and
+`result[k] < n` for every valid `k`. The checker follows forward and
+reverse generators as well as a loop whose only statement writes
+`out[i] := i` for `i` in `0 .. n`. It checks that the incoming array has
+exactly that length and that the written version leaves the loop.
+The initial contents are irrelevant because every slot is overwritten.
+
+The summary identifies the parameter supplying `n`. Each direct call
+maps that position to an argument, which can be a count or a collection
+whose length supplies the count. Branches and early returns must agree.
+The analysis stops on unknown control flow, at depth 16 or when it uses
+its budget of 128 steps. It reads the current checked body, including
+across imports. No new interface or runtime representation is needed.
+
+For composition, the result length and the element bound can differ.
+Generating `m` entries with `a[b[i]]` produces exactly `m` entries
+whose values inherit the bound from `a`. The checker uses each fact
+separately. A bound supplied by a collection is measured by its length
+when calculating numeric intervals.
+
+See the [producer and consumer fixture](../../compiler-goose/tests/fixtures/returned_indices.sq)
+and [measurements for a single pass](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/returned/).
+
 ### Direct consumers of validated indices
 
 When a helper reads `table[ids[k]]` or iterates over `ids` and reads

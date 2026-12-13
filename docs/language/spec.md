@@ -519,6 +519,14 @@ unique ownership (`own`) rather than separate grow/resize types:
   from the same list at iteration entry or immediately before its write,
   and no `break` or `continue` bypasses the sequence. These rules prove
   bounds only. They allow duplicate indices.
+- **Returned indices** can retain both their length and their element
+  bound in strict mode. A direct helper can generate forward or reverse
+  indices, or fill an array of length `n` with `out[i] := i` over
+  `0 .. n`. The fill must cover every slot. The checker can use the
+  result when all return paths establish the same limit from a count
+  parameter or the length of a collection parameter. Direct wrappers
+  can forward this relationship. A partial fill, an unknown return
+  path or a change to the result requires a separate proof.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

@@ -2345,3 +2345,119 @@ io run (v: U32): U32 => return sum #[2u32, v, 7]
     client.update(&path, wrapper);
     client.build().unwrap().assert_ok();
 }
+
+#[test]
+fn returned_indices_cover_each_complete_row_in_both_orders() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/returned_indices.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (count, expected) in [
+        (0, 0),
+        (2, 0),
+        (3, 3003),
+        (6, 36063),
+        (8, 36063),
+        (9, 369963),
+    ] {
+        assert_eq!(word(&mut guest, "run", count), expected);
+    }
+    let arbitrary_fill = source.replace("create n 0", "create n n");
+    for bad in [
+        source.replace("out[i] := i", "out[i] := n"),
+        arbitrary_fill.replace("0..n:", "1..n:"),
+        arbitrary_fill.replace("    out[i]", "    if i == 0:\n      continue\n    out[i]"),
+        arbitrary_fill.replace("    out[i]", "    if i == 0:\n      break\n    out[i]"),
+        source.replace("count - 1 - i", "count - i"),
+        source.replace("identity count", "identity (count + 1)"),
+        source.replace("positions.length / 3", "positions.length / 2"),
+        source.replace("  return out", "  out := self.push n\n  return out"),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn returned_order_tracks_the_source_across_import_edits() {
+    let project = TempProject::new().unwrap();
+    let helper = r#"pub func order (other: #[U32]) -> (rows: #[U32]): #[U32] =>
+  let n = rows.length
+  return @array.generate n (func (i: U32) => n - 1 - i)
+"#;
+    let path = project.write("sort.sq", helper).unwrap();
+    let source = r#"import { order } from "./sort"
+func gather (values: #[U32]) -> (other: #[U32]): U32 =>
+  let n = values.length
+  let sorted = order other values
+  let ids = @array.generate n (func (k: U32) => k)
+  let both = @array.generate n (func (k: U32) => sorted[ids[k]])
+  let total = 0u32
+  for i in both:
+    total := total * 10 + values[i]
+  return total
+io run (v: U32): U32 => return gather #[2u32, v, 7] #[9u32]
+"#;
+    let entry = project.write("main.sq", source).unwrap();
+    let mut client = session(
+        &entry,
+        BuildOptions {
+            emit_test_metadata: true,
+            ..BuildOptions::default()
+        },
+        30,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    assert_no_bounds(&result, |_| true);
+    assert_eq!(word(&mut guest(&result), "run", 3), 732);
+    for bad in [
+        helper.replace("rows.length", "other.length"),
+        helper.replace("  let n", "  if rows.length == 1:\n    return #[5u32]\n  let n"),
+        helper.replace("  let n", "  if rows.length == 1:\n    return @array.generate other.length (func (i: U32) => i)\n  let n"),
+        helper.replace("=> n - 1 - i", "=> n"),
+    ] {
+        client.update(&path, bad);
+        client.build().unwrap().assert_fails_with_code("index_proof_required");
+    }
+    client.update(&path, helper);
+    client.build().unwrap().assert_ok();
+    update(
+        &mut client,
+        &source.replace("order other values", "order values other"),
+    )
+    .assert_fails_with_code("index_proof_required");
+}
+
+#[test]
+fn selected_indices_have_the_selection_length_and_the_original_element_bound() {
+    let source = r#"func reverse (n: U32): #[U32] =>
+  return @array.generate n (func (i: U32) => n - 1 - i)
+
+func lookup (values: #[U32]) -> (slots: #[U32]): U32 =>
+  let n = values.length
+  let m = slots.length
+  for slot in slots:
+    if slot >= n:
+      return 0
+  let order = reverse n
+  let ids = @array.generate m (func (k: U32) => order[slots[k]])
+  let total = 0u32
+  for k in 0..m:
+    total := total + values[ids[k]]
+  return total
+
+io run (v: U32): U32 =>
+  return lookup #[3u32, 5, 7] #[v]
+"#;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (slot, expected) in [(0, 7), (1, 5), (2, 3), (3, 0)] {
+        assert_eq!(word(&mut guest, "run", slot), expected);
+    }
+    reject_index_proof(&source.replace("0..m:", "0..n:"), "index_proof_required");
+    reject_index_proof(
+        &source.replace("values[ids[k]]", "slots[ids[k]]"),
+        "index_proof_required",
+    );
+}

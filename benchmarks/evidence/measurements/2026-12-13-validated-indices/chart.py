@@ -27,17 +27,22 @@ for tag, baseline in times.items():
 ink, muted, green = "#152C40", "#516581", "#007667"
 fig, ax = plt.subplots(figsize=(9, 4))
 fig.subplots_adjust(left=.30, right=.86, top=.7, bottom=.2)
-title = "Validate IDs before calling the helper" if variant == "callers" else "Validate the vertex IDs once"
-if variant == "generated":
-    title = "Prove the bounds while generating vertex IDs"
+title = {
+    ".": "Validate the vertex IDs once",
+    "callers": "Validate IDs before calling the helper",
+    "generated": "Prove the bounds while generating vertex IDs",
+    "returned": "Keep index bounds across function returns",
+}[variant]
 fig.text(.065, .855, title, fontsize=20, weight="bold", color=ink)
 fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
          fontsize=12, color=muted)
 labels = ["Runtime bounds checks", "Strict, repeated guard", "Strict, validated IDs"]
 caption = "Each sample includes validation and eight calls. Vertical marks show medians."
-if variant == "generated":
+if variant in {"generated", "returned"}:
     labels = ["Runtime bounds checks", "Strict, one validation scan", "Strict, inferred bounds"]
     caption = "Each sample includes eight calls with generation and swaps. Vertical marks show medians."
+if variant == "returned":
+    caption = "Each sample includes 32 calls that build and use the IDs. Vertical marks show medians."
 for y, tag in enumerate(["runtime", "guarded", "proven"]):
     values = times[tag]
     median = np.median(values)
