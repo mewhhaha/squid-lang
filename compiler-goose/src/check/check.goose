@@ -141,9 +141,6 @@ struct AssociatedMember {
     identity: Identity,
     member: squid_parse_symbols::Symbol
 }
-// An associated entry copied from an imported catalog, keyed by its producer.
-struct ImportedAssociated {identity:Identity,member:squid_parse_symbols::Symbol,target:ExternalTarget}
-fn hash(key:ImportedAssociated)->u64 {return ::hash_combine(::hash_combine(::hash_combine(::hash(key.identity.unit),::hash(key.identity.decl)),::hash(key.member)),::hash_combine(::hash(key.target.unit),::hash(key.target.binding)));}
 // An imported associated member keeps this in `Associated.binding` until its
 // first lookup copies the scheme: the bit, then its `associated_pending` slot.
 let pending_associated:u32=0x80000000;
@@ -1028,10 +1025,14 @@ fn collectModuleHeaders(self_:Engine&,imports:const ImportedBinding[:],headers:c
         let named=tree.node(declaration.body).tag==ast::tag_lambda && !ast::hasNonHintAttributes(tree,pool,declaration.attributes);let fresh,err=self_.types.fresh();if err!=Error.none {return err;}let binding,err=self_.addBinding(Binding{ private:ast::declaration_traits(tree,id).private, name:declaration.name, declaration:id, owner:id, kind:iface::Kind.global, named_function:named, ty:fresh, .. });if err!=Error.none {return err;}self_.catalogs.globals.insert(declaration.name,binding);intmap::put(self_.source_orders,self_.global_order,declaration.name,0);self_.global_states.insert(binding,Global{..});self_.resolved[id]=binding;
     }
     // Catalogs repeat the members they import; each copy is recorded once.
-    var assoc_tags:u32[>..<]=[];
-    var assoc_keys:ImportedAssociated[>..<]=[];
-    var assoc_count:i64=0;
-    for &imported in catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}for &imported in source_catalogs {let err=self_.importCatalog(imported,assoc_tags,assoc_keys,assoc_count);if err!=Error.none {return err;}}
+    var assoc_slots:u32[>..<]=[];
+    let assoc_start=self_.associated.len;
+    for &imported in catalogs {
+        let err=self_.importCatalog(imported,assoc_slots,assoc_start);if err!=Error.none {return err;}
+    }
+    for &imported in source_catalogs {
+        let err=self_.importCatalog(imported,assoc_slots,assoc_start);if err!=Error.none {return err;}
+    }
     let completed=self_.completeNominals(0);
     if completed!=Error.none {return completed;}
     let namespaces=self_.namespaceImports();
@@ -2085,57 +2086,54 @@ fn importForwardedMethod(self_:const ImportedCatalog&,engine:Engine&,target:Exte
  if engine.defersAssociated() {if engine.associated_pending.len>=pending_associated {return 0,false,Error.type_limit;}let pending=pending_associated|(engine.associated_pending.len as u32);engine.associated_pending.push(target);return pending,true,Error.none;}
  return importedMethodBinding(engine,target);
 }
-inline fn assocHash(key:ImportedAssociated)->u64 {
+inline fn assocHash(key:Associated)->u64 {
     let a=(((key.identity.unit as u64)<<32)|(key.identity.decl as u64))*0x9e3779b97f4a7c15;
     let b=(((key.target.unit as u64)<<32)|(key.target.binding as u64))*0xbf58476d1ce4e5b9;
     let c=(key.member as u64)*0x94d049bb133111eb;
     let x=a^b^c;
     return x^(x>>32);
 }
-inline fn assocEqual(a:ImportedAssociated,b:ImportedAssociated)->bool {
-    return a.identity.unit==b.identity.unit && a.identity.decl==b.identity.decl && a.member==b.member && a.target.unit==b.target.unit && a.target.binding==b.target.binding;
+// Binding slots are local to the consumer. Only the producer target,
+// receiver identity and member name determine whether this is a repeat.
+inline fn sameMethod(a:Associated,b:Associated)->bool {
+    return a.identity.unit==b.identity.unit && a.identity.decl==b.identity.decl &&
+        a.member==b.member && a.target.unit==b.target.unit && a.target.binding==b.target.binding;
 }
-inline fn assocContains(tags:const u32[:],keys:const ImportedAssociated[:],key:ImportedAssociated,h:u64,tag:u32)->bool {
-    if tags.len==0 {return false;}
-    let mask=tags.len-1;
-    var slot=(h & (mask as u64)) as i64;
-    loop {
-        let present=tags[slot];
-        if present==0 {return false;}
-        if present==tag && assocEqual(keys[slot],key) {return true;}
-        slot=(slot+1)&mask;
-    }
+// Catalogs commonly forward the same methods in the same order. Only
+// skip the proven prefix. Local methods still need visibility checks.
+fn forwardedPrefix(known:const Associated[:],incoming:const Associated[:])->i64 {
+    let count=min(known.len,incoming.len);
+    var i:i64=0;
+    while i<count && incoming[i].target.unit!=0 && sameMethod(known[i],incoming[i]) {i++;}
+    return i;
 }
-fn assocGrow(tags:u32[>..<]&,keys:ImportedAssociated[>..<]&,new_cap:i64) {
-    var next_tags:u32[>..<]=[];next_tags.resize(new_cap,0);
-    var next_keys:ImportedAssociated[>..<]=[];next_keys.resize(new_cap,default<ImportedAssociated>());
-    let mask=new_cap-1;
-    for old_tag,i in tags {
-        if old_tag!=0 {
-            let k=keys[i];
-            var slot=(assocHash(k) & (mask as u64)) as i64;
-            while next_tags[slot]!=0 {slot=(slot+1)&mask;}
-            next_tags[slot]=old_tag;
-            next_keys[slot]=k;
+// Slots hold one-based indices into the methods recorded in this pass.
+// A miss returns the insertion slot. Publish it only
+// after successfully importing the method.
+fn methodSlot(slots:u32[>..<]&,known:const Associated[:],key:Associated,hint:i64)->i64 {
+    if (known.len+1)*3>slots.len*2 {
+        var capacity=max(64,slots.len*2);
+        if slots.len==0 {
+            while capacity<4096 && capacity*2<hint*3 {capacity*=2;}
+        }
+        slots.resize(capacity,0);
+        for &slot in slots {slot=0;}
+        let mask=capacity-1;
+        for method,index in known {
+            var slot=(assocHash(method)&(mask as u64)) as i64;
+            while slots[slot]!=0 {slot=(slot+1)&mask;}
+            slots[slot]=(index+1) as u32;
         }
     }
-    tags.resize(new_cap,0);
-    keys.resize(new_cap,default<ImportedAssociated>());
-    for i in 0..new_cap {tags[i]=next_tags[i];keys[i]=next_keys[i];}
-}
-inline fn assocInsert(tags:u32[>..<]&,keys:ImportedAssociated[>..<]&,count:i64&,key:ImportedAssociated,h:u64,tag:u32) {
-    if tags.len==0 {assocGrow(tags,keys,64);}
-    else if (count+1)*3>tags.len*2 {assocGrow(tags,keys,tags.len*2);}
-    let mask=tags.len-1;
-    var slot=(h & (mask as u64)) as i64;
-    loop {
-        let present=tags[slot];
-        if present==0 {tags[slot]=tag;keys[slot]=key;count+=1;return;}
-        if present==tag && assocEqual(keys[slot],key) {return;}
+    let mask=slots.len-1;
+    var slot=(assocHash(key)&(mask as u64)) as i64;
+    while slots[slot]!=0 {
+        if sameMethod(known[slots[slot]-1],key) {return -1;}
         slot=(slot+1)&mask;
     }
+    return slot;
 }
-fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_keys:ImportedAssociated[>..<]&,assoc_count:i64&)->Error {
+fn importCatalog<C>(self_:Engine&,imported:const C&,slots:u32[>..<]&,start:i64)->Error {
     let producer=imported.catalog();if imported.kind==ImportedCatalog_kind.catalog {
         // Explicit imports below still establish every visible name. Preserve
         // parameterized definitions for builtin lookup. Aliases and opaque
@@ -2153,7 +2151,8 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_
         for index in 0..producer.contracts.len {if producer.contracts[index].private {continue;}let copied,err=self_.copyContract(producer,index as u32);if err!=Error.none {return err;}}
         for implementation,index in producer.implementations {if implementation.private {continue;}let copied,err=self_.copyImplementation(producer,index as u32);if err!=Error.none {return err;}}
         let lazy_assoc=self_.defersAssociated() && self_.canResolveAssociatedTargets();
-        for method in producer.associated {
+        let prefix=forwardedPrefix(self_.associated[start..],producer.associated);
+        for method in producer.associated[prefix..] {
             var target=method.target;
             var definition=default<SourceDeclaration>();
             var has_def=false;
@@ -2164,34 +2163,31 @@ fn importCatalog<C>(self_:Engine&,imported:const C&,assoc_tags:u32[>..<]&,assoc_
                 if definition.external.present {target=definition.external.value;}
                 has_def=true;
             }
-            // Catalogs repeat the members they import; each is recorded once.
-            let key=ImportedAssociated{method.identity,method.member,target, ..};
-            let kh=assocHash(key);
-            let ktag=(kh as! u32) | 0x80000000;
-            if assocContains(assoc_tags,assoc_keys,key,kh,ktag) {continue;}
+            var entry=method;
+            entry.target=target;
+            let slot=methodSlot(slots,self_.associated[start..],entry,producer.associated.len);
+            if slot<0 {continue;}
             if lazy_assoc && target.unit!=0 {
-                assocInsert(assoc_tags,assoc_keys,assoc_count,key,kh,ktag);
                 if self_.associated_pending.len>=pending_associated {return Error.type_limit;}
-                let pending=pending_associated|(self_.associated_pending.len as u32);
+                entry.binding=pending_associated|(self_.associated_pending.len as u32);
                 self_.associated_pending.push(target);
-                let index=self_.associated.len as u32;
-                self_.associated.push(Associated{method.identity,method.member,method.operator,pending,target, ..});
-                self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);
-                if method.operator!=types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
-                continue;
+            } else {
+                // Forwarded members keep the producer's capability facts.
+                var owned=opt::none<ProducerCapability>();
+                if !has_def || definition.external.present {owned=self_.producerCapability(target);}
+                var binding:u32=0;var recorded=false;var err=Error.none;
+                if has_def {binding,recorded,err=imported.importMethod(self_,definition,target,owned,method.binding);}
+                else {binding,recorded,err=imported.importForwardedMethod(self_,target,owned);}
+                if err!=Error.none {return err;}
+                // Another catalog may still carry an unavailable member.
+                if !recorded {continue;}
+                entry.binding=binding;
             }
-            // A member the catalog's module itself imported keeps its
-            // producer's capability facts, never the alias's copy.
-            var owned=opt::none<ProducerCapability>();if !has_def || definition.external.present {owned=self_.producerCapability(target);}
-            var binding:u32=0;var recorded=false;var err=Error.none;
-            if has_def {binding,recorded,err=imported.importMethod(self_,definition,target,owned,method.binding);}
-            else {binding,recorded,err=imported.importForwardedMethod(self_,target,owned);}
-            if err!=Error.none {return err;}
-            // Forwarded without a copy and no producer to ask: another
-            // catalog may still carry the member.
-            if !recorded {continue;}
-            assocInsert(assoc_tags,assoc_keys,assoc_count,key,kh,ktag);
-            let index=self_.associated.len as u32;self_.associated.push(Associated{method.identity,method.member,method.operator,binding,target, ..});self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);if method.operator!=types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
+            let index=self_.associated.len as u32;
+            self_.associated.push(entry);
+            slots[slot]=(self_.associated.len-start) as u32;
+            self_.catalogs.associated_members.insert(AssociatedMember{method.identity,method.member, ..},index);
+            if method.operator!=types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{method.identity,method.operator, ..},index);}
         }return Error.none;
     }
     if imported.kind==ImportedCatalog_kind.effect_family {let family,err=self_.copyEffectFamily(producer,imported.index);if err!=Error.none {return err;}let key=Qualified{imported.namespace_,imported.name, ..};if self_.catalogs.effect_family_names.contains(key) || self_.catalogs.nominal_names.contains(key) {let err=self_.diagnostic(Code.duplicate_name,imported.origin);if err!=Error.none {return err;}}else {self_.catalogs.effect_family_names.insert(key,family);}if self_.effect_families[family].callable {let operations=checkedTypeList(self_.types,self_.effect_families[family].operations);if (operations.len as i64)!=1 {return Error.type_limit;}self_.catalogs.effect_operation_names.insert(key,self_.types.list(operations)[0]);}return Error.none;}

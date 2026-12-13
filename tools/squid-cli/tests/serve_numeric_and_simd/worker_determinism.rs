@@ -52,6 +52,59 @@ fn project() -> (TempProject, SourceFiles) {
 }
 
 #[test]
+fn shared_imports_keep_distinct_method_producers_after_a_common_prefix() {
+    let project = TempProject::new().unwrap();
+    for (name, value) in [("Left", 19), ("Right", 23)] {
+        let mut source = format!("type {name} is data = ${name} U32\n");
+        for i in 0..90 {
+            writeln!(
+                source,
+                "func {name}.method{i} (n: {name}) -> (x: U32) => return @u32.add x {value}"
+            )
+            .unwrap();
+        }
+        writeln!(source, "func make () => return ${name} 0").unwrap();
+        project
+            .write(format!("{}.sq", name.to_lowercase()), &source)
+            .unwrap();
+    }
+
+    let mut main = String::new();
+    for i in 0..16 {
+        let mut source = String::from("import * as left from \"./left\"\n");
+        if i == 15 {
+            source.push_str(
+                "import * as right from \"./right\"\nfunc make () => return right.make ()\n",
+            );
+        } else {
+            source.push_str("func make () => return left.make ()\n");
+        }
+        project.write(format!("x{i}.sq"), &source).unwrap();
+        writeln!(main, "import * as x{i} from \"./x{i}\"").unwrap();
+    }
+    main.push_str("io answer (): U32 => return @u32.add (@type.call \"method89\" (x0.make ()) 0) (@type.call \"method89\" (x15.make ()) 0)\n");
+    project.write("main.sq", &main).unwrap();
+
+    let build = |workers| {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    ..no_prelude()
+                },
+            )
+            .unwrap();
+        let result = client.build().unwrap();
+        result.assert_ok();
+        let mut guest = GuestInstance::new(result.wasm()).unwrap();
+        assert_eq!(call(&mut guest, "answer", Unit), U32(42));
+        result.wasm.unwrap()
+    };
+    assert_eq!(build(1), build(8));
+}
+
+#[test]
 fn frontend_and_lowering_worker_counts_emit_identical_wasm_and_diagnostics() {
     let (project, original) = project();
     let mut edited = original.clone();

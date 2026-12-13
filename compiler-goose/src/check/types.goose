@@ -2374,13 +2374,12 @@ recursive fn substituteInputs<L,R>(self_:Store&,root:Id,old:const Id[:],fresh_id
 recursive fn substituteInputsInner<L,R>(self_:Store&,root:Id,old:const Id[:],fresh_ids:const Id[:],old_rows:const u32[:],fresh_rows:const effects::Id[:],leaves:const L&,row_leaves:const R&,checked:opt::Option<KindStamp>&)->Id,Error {
  if old.len==0 && old_rows.len==0 {return root,Error.none;}
  let error=checkReplacementKinds(self_,old,fresh_ids,checked);if error!=Error.none {return 0,error;}
- if !self_.has_projections {
-  if root <= never || node(self_, root).tag == Tag.variable || (!self_.has_rank_types && !self_.has_proof_kinds && closedHeight(self_, root) != 0) {
-   increment(self_.normalization.substitute_depth_entries);
-   let index, found = typeIndex(old, leaves, root);
-   if found { return fresh_ids[index], Error.none; }
-   return root, Error.none;
-  }
+ if root <= never || node(self_, root).tag == Tag.variable || (!self_.has_rank_types && !self_.has_proof_kinds && closedHeight(self_, root) != 0) {
+  increment(self_.normalization.substitute_depth_entries);
+  if self_.has_projections { let error = chargeProjection(self_); if error != Error.none { return 0, error; } }
+  let index, found = typeIndex(old, leaves, root);
+  if found { return fresh_ids[index], Error.none; }
+  return root, Error.none;
  }
  var copied=Map_associated_equations{..};let result,error=substituteDepth(self_,root,old,fresh_ids,old_rows,fresh_rows,leaves,row_leaves,copied,0);copied.deinit();return result,error;
 }
@@ -2844,46 +2843,46 @@ fn openFunctionEffect(self_: Store&, effect_row: effects::Id) -> effects::Id, Er
     return next, Error.none;
 }
 fn openCovariant(self_: Store&, root: Id) -> Id, Error {
-    if !self_.has_projections {
-        let value = node(self_, root);
-        if !isCovariantContainer(value.tag) {
-            increment(self_.normalization.open_depth_entries);
-            return root, Error.none;
-        }
-        if value.tag == Tag.function {
-            var chain: Id[16] = [0; 16];
-            var cur = root;
-            var cur_node = value;
-            var count: i64 = 0;
-            while cur_node.tag == Tag.function && count < 16 {
-                chain[count] = cur;
-                count += 1;
-                cur = cur_node.b;
-                cur_node = node(self_, cur);
-            }
-            if !isCovariantContainer(cur_node.tag) {
-                increment(self_.normalization.open_depth_entries);
-                let before = self_.nodes.len;
-                var rebuilt = cur;
-                var idx = count;
-                while idx > 0 {
-                    idx -= 1;
-                    let fn_id = chain[idx];
-                    let fn_node = node(self_, fn_id);
-                    let effect_row, oe = openFunctionEffect(self_, fn_node.c);
-                    if oe != Error.none { return 0, oe; }
-                    if rebuilt == fn_node.b && effect_row == fn_node.c {
-                        rebuilt = fn_id;
-                    } else {
-                        let made, me = functionWithEffects(self_, fn_node.a, rebuilt, effect_row);
-                        if me != Error.none { return 0, me; }
-                        rebuilt = made;
-                    }
-                }
-                if self_.nodes.len > before { saturatedAdd(self_.normalization.open_nodes_added, (self_.nodes.len - before) as u64); }
-                return rebuilt, Error.none;
+    var chain: Id[16] = [0; 16];
+    var cur = root;
+    var cur_node = node(self_, cur);
+    var count: i64 = 0;
+    while cur_node.tag == Tag.function && count < 16 {
+        chain[count] = cur;
+        count += 1;
+        cur = cur_node.b;
+        cur_node = node(self_, cur);
+    }
+    if !isCovariantContainer(cur_node.tag) {
+        // A chain ending at a leaf visits each node once. With projections,
+        // charge each descent, including the leaf, before opening any rows.
+        increment(self_.normalization.open_depth_entries);
+        if self_.has_projections {
+            for i in 0..(count+1) {
+                if i != 0 { increment(self_.normalization.open_depth_entries); }
+                let error = chargeProjection(self_); if error != Error.none { return 0, error; }
             }
         }
+        if count == 0 { return root, Error.none; }
+        let before = self_.nodes.len;
+        var rebuilt = cur;
+        var idx = count;
+        while idx > 0 {
+            idx -= 1;
+            let fn_id = chain[idx];
+            let fn_node = node(self_, fn_id);
+            let effect_row, oe = openFunctionEffect(self_, fn_node.c);
+            if oe != Error.none { return 0, oe; }
+            if rebuilt == fn_node.b && effect_row == fn_node.c {
+                rebuilt = fn_id;
+            } else {
+                let made, me = functionWithEffects(self_, fn_node.a, rebuilt, effect_row);
+                if me != Error.none { return 0, me; }
+                rebuilt = made;
+            }
+        }
+        if self_.nodes.len > before { saturatedAdd(self_.normalization.open_nodes_added, (self_.nodes.len - before) as u64); }
+        return rebuilt, Error.none;
     }
     let attribution_start = self_.nodes.len; var memo = dictionary<CovariantInput, Id> {}; let result, error = openCovariantDepth(self_, root, memo, 0);
     saturatedAdd(self_.normalization.open_nodes_added, (self_.nodes.len - attribution_start) as u64); return result, error;
