@@ -3,6 +3,25 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Shared prelude index, 13 December 2026
+
+[Cold Gdev](../benchmarks/evidence/measurements/2026-12-13-gdev-prelude/) retired
+**0.50% fewer instructions** in 24 paired builds. Median paired
+checker CPU dropped by 29.7 ms. The unprofiled wall time remained
+inconclusive on a heavily loaded machine. The candidate median
+was 3,067 ms, about 3,003 ms above the 64 ms target in this window.
+Compare within each window because machine load varied substantially.
+
+The smaller next experiment is to count identical implementation
+headers before copying them. With only 43,938 retained from 361,281
+incoming rows, skipping duplicates could save a few ms if visibility
+checks dominate. This needs one probe and a focused comparison.
+A larger change would encode shared prelude rows once in worker
+packets and refer to them by index. That could remove most of the
+191,318 repeated method records from transfers. It needs a packet
+format change and invalidation tests for edits and shadowing. Both
+estimates depend on the share of time spent moving those records.
+
 ## Shared method imports and simple function types, 13 December 2026
 
 **Cold Gdev retired 1.10% fewer instructions** in the [release comparison](../benchmarks/evidence/measurements/2026-12-13-gdev-methods/README.md).

@@ -1,0 +1,23 @@
+--- a/compiler-goose/src/check/check.goose
++++ b/compiler-goose/src/check/check.goose
+@@ -14,6 +14,7 @@
+ namespace buffers = squid_support_pooled_buffer;
+ namespace maps = squid_support_pooled_map;
+ import check.core;
++import support.io;
+ import backend.collection_ops;
+ import backend.loop_targets;
+ import backend.opaque_storage;
+@@ -1033,6 +1034,12 @@
+     for &imported in source_catalogs {
+         let err=self_.importCatalog(imported,assoc_slots,assoc_start,base);if err!=Error.none {return err;}
+     }
++    var data:u8[>..<]=[];
++    data.append("BASE ");
++    for v in [self_.unit as i64,self_.associated.len-assoc_start,self_.method_base.entries.len,self_.method_base.ops.count] {
++        decimal(data,v as u32);data.push(32);
++    }
++    data.push(10);let _=squid_io::write_all(squid_io::Writer{2},data[..]);
+     let completed=self_.completeNominals(0);
+     if completed!=Error.none {return completed;}
+     let namespaces=self_.namespaceImports();
