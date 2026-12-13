@@ -1,5 +1,8 @@
 # Mapped libraries for cold Gdev builds
 
+This report covers the first image reader at `603cc055`. See the
+[byte comparison results](exact/README.md) for the current compiler.
+
 With the standard library and Ink prepared, opening a project retired
 **83.6% fewer instructions**. Time to Wasm fell **23.1%** against the
 previous portable bundle. A fresh source build remained competitive.

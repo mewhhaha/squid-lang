@@ -36,6 +36,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--digest-compiler", type=Path,
+                        help="Also test an intermediate compiler using digest-keyed images")
     parser.add_argument("--root", type=Path, default=Path(".."))
     parser.add_argument("--pairs", type=int, default=12)
     parser.add_argument("--probes", type=int, default=5)
@@ -46,9 +48,11 @@ def main():
     args = parser.parse_args()
     inputs = digest(args.root)
     binaries = dict(baseline=args.baseline, candidate=args.candidate)
+    if args.digest_compiler:
+        binaries["digest"] = args.digest_compiler
     hashes = {k: sha256(v.read_bytes()).hexdigest() for k, v in binaries.items()}
     record(inputs=inputs, binaries=hashes)
-    old, new = (config(args.root, v) for v in binaries.values())
+    old, new = config(args.root, args.baseline), config(args.root, args.candidate)
     with TemporaryDirectory() as tmp:
         cache = Path(tmp).resolve()
         os.environ.pop("SQUID_CACHE_DIR", None)
@@ -57,6 +61,15 @@ def main():
             previous = prepare(old, cache, not args.std_only)
             saved = previous[0].rename(cache / "previous.sqdep"), previous[1]
             cases["previous"] = old, saved
+        if args.digest_compiler:
+            other = config(args.root, args.digest_compiler)
+            other_cache = cache / "digest"
+            other_cache.mkdir()
+            os.environ["SQUID_CACHE_DIR"] = str(other_cache)
+            other_bundle = prepare(other, other_cache, not args.std_only)
+            other_image, = (other_cache / "squid-project").glob("library-*")
+            record(digest_image_bytes=other_image.stat().st_size)
+            cases["digest"] = dict(other, cache_dir=str(other_cache)), other_bundle
         os.environ["SQUID_CACHE_DIR"] = str(cache)
         bundle = prepare(new, cache, not args.std_only)
         del os.environ["SQUID_CACHE_DIR"]

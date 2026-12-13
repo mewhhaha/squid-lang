@@ -73,10 +73,10 @@ fn decodeWithOwner<T,O>(owner:O&,bytes:const u8[:],expected:Key,limits:Limits=Li
 // can populate this cache. Never select this decoder from a wire format bit.
 type Library=squid_reuse_frozen_dependency::FrozenDependency;
 let image_limit:i64=134217728;
-// A length, checksum and digest of the entire portable bundle precede the
-// metadata. Nonempty fixed-layout tables follow it in traversal order. The
-// metadata includes each table checksum, verified before using typed values.
-let image_header:i64=48;
+// Metadata length and checksum, bundle length and checksum, metadata,
+// flat tables in traversal order, then the exact portable file. Table
+// checksums live in the metadata and are verified before using typed values.
+let image_header:i64=32;
 fn appendFlat(writer:Encoder&,raw:const u8[:])->Error {
     if raw.len==0 {return Error.none;}
     if raw.len>writer.limits.payload_bytes-writer.flat {return Error.artifact_limit;}
@@ -104,8 +104,8 @@ fn readFlat<T,O>(reader:Decoder<O>&,count:i64)->T[:],Error {
     if checksum!=squid_support_goosehash::hash64(0,dst) {return default<T[:]>(),Error.invalid_artifact;}
     return run,Error.none;
 }
-// Choose one of four slots using the portable payload checksum. Only
-// compute the full bundle digest when a corresponding file exists.
+// Choose a slot with two bits from the portable payload checksum.
+// A hit requires byte equality with the entire portable file.
 fn imagePath(bundle:const u8[:],create:bool,path:u8[>..<]&)->bool {
     let cache="SQUID_CACHE_DIR\0";
     if squid_native::environment_size(cache[0])<=0 {return false;}
@@ -120,28 +120,34 @@ fn imagePath(bundle:const u8[:],create:bool,path:u8[>..<]&)->bool {
 }
 fn encodeImage(bundle:const u8[:],value:Library,path:u8[>..<]&)->u8[:] {
     if !imagePath(bundle,true,path) {return default<u8[:]>();}
-    let key=digest(bundle);
-    let limits=Limits{payload_bytes:image_limit-image_header,..};
+    let limits=Limits{payload_bytes:image_limit-image_header-bundle.len,..};
     var counter=Encoder{image:true,limits:limits,remaining:limits.elements,..};
     if writeValue(counter,value,0)!=Error.none {return default<u8[:]>();}
     if counter.flat>limits.payload_bytes-counter.len {return default<u8[:]>();}
     let start=image_header+counter.len;
-    let output=encoded_bytes.alloc_slice(start+counter.flat);
-    var writer=Encoder{image:true,flat:counter.len,out:output[image_header..],writing:true,limits:limits,remaining:limits.elements,..};
+    let end=start+counter.flat;
+    let output=encoded_bytes.alloc_slice(end+bundle.len);
+    var writer=Encoder{image:true,flat:counter.len,out:output[image_header..end],writing:true,limits:limits,remaining:limits.elements,..};
     if writeValue(writer,value,0)!=Error.none || writer.len!=counter.len || writer.flat!=writer.out.len {
         release(output);
         return default<u8[:]>();
     }
     squid_bytes::put_u64(output,0,start as u64);
-    for byte,index in key {output[16+index]=byte;}
+    squid_bytes::put_u64(output,16,bundle.len as u64);
+    squid_bytes::put_u64(output,24,squid_support_goosehash::hash64(0,bundle));
+    squid_native::copy_u8(output[end],bundle[0],bundle.len as u64);
     squid_bytes::put_u64(output,8,squid_support_goosehash::hash64(0,output[16..start]));
     return output;
 }
-fn decodeImage(owner:squid_reuse_dependency_payload::Owner&,key:Digest,mapping:u64,size:i64)->Library,Error {
-    var header:u8[48]=[0;48];
+fn decodeImage(owner:squid_reuse_dependency_payload::Owner&,bundle:const u8[:],mapping:u64,size:i64)->Library,Error {
+    var header:u8[32]=[0;32];
     squid_native::copy_library(mapping,0,header[0],image_header as u64);
     let start=squid_bytes::get_u64(header,0);
-    if start<image_header as u64 || start>size as u64 || header[16..]!=key[..] {
+    let end=size-bundle.len;
+    if end<image_header || start<image_header as u64 || start>end as u64 ||
+       squid_bytes::get_u64(header,16)!=bundle.len as u64 ||
+       !squid_native::equal_library(mapping,end as u64,bundle[0],bundle.len as u64) ||
+       squid_bytes::get_u64(header,24)!=squid_support_goosehash::hash64(0,bundle) {
         return default<Library>(),Error.invalid_artifact;
     }
     let metadata=encoded_bytes.alloc_slice(start as i64-16);
@@ -152,9 +158,9 @@ fn decodeImage(owner:squid_reuse_dependency_payload::Owner&,key:Digest,mapping:u
     }
     let limits=Limits{payload_bytes:image_limit-image_header,..};
     let mark=owner.mark();
-    var reader=Decoder<squid_reuse_dependency_payload::Owner>{owner:owner,bytes:metadata,limits:limits,remaining:limits.elements,at:32,mapping:mapping,flat:start as i64,end:size};
+    var reader=Decoder<squid_reuse_dependency_payload::Owner>{owner:owner,bytes:metadata,limits:limits,remaining:limits.elements,at:16,mapping:mapping,flat:start as i64,end:end};
     let value,error=readValue(reader,default<Library>(),0);
-    let complete=reader.at==metadata.len && reader.flat==size;
+    let complete=reader.at==metadata.len && reader.flat==end;
     release(metadata);
     if error!=Error.none || !complete {
         owner.rollback(mark);
@@ -173,7 +179,7 @@ fn loadImage(owner:squid_reuse_dependency_payload::Owner&,bundle:const u8[:])->L
     if size>=image_header {mapping=squid_native::map_library(fd,size as u64);}
     squid_native::close(fd);
     if mapping==0 {return default<Library>(),false;}
-    let value,error=decodeImage(owner,digest(bundle),mapping,size);
+    let value,error=decodeImage(owner,bundle,mapping,size);
     squid_native::unmap_library(mapping,size as u64);
     return value,error==Error.none;
 }

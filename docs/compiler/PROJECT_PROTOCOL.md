@@ -210,11 +210,13 @@ implicit prelude. The loader can discover additional application modules.
 
 On Unix, `squid dependencies` can also publish a local image of the
 verified library. The producer validates the graph during freezing.
-The consumer checks the compiler and settings, matches a digest of the
-**entire** portable bundle, maps the image read-only and verifies checksums
-on the metadata and each table. It copies fixed-layout tables into owned
-memory in bulk and closes the mapping before checking current source
-contents and resolving imports. The source checks apply on every open.
+The consumer checks the compiler and settings, maps the image read-only,
+then compares the **entire** portable file byte for byte with the copy
+in the image. This uses extra space to avoid recomputing the full bundle
+digest. The reader verifies checksums on the file, metadata and each
+table. It copies fixed-layout tables into owned memory in bulk and closes
+the mapping before checking current source contents and resolving imports.
+The source checks apply on every open.
 
 Only use a trusted local `SQUID_CACHE_DIR`. The native tables rely on the
 compiler that wrote them. Checksums detect accidental damage and do not

@@ -106,3 +106,4 @@ extern fn prelude_image_size() -> i64 = "squid_prelude_image_size";
 extern fn map_library(fd:i32,size:u64)->u64="squid_map_library";
 extern fn copy_library(handle:u64,offset:u64,dst:const u8&,count:u64)="squid_copy_library";
 extern fn unmap_library(handle:u64,size:u64)="squid_unmap_library";
+extern fn equal_library(handle:u64,offset:u64,first:const u8&,count:u64)->bool="squid_equal_library";

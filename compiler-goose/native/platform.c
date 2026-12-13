@@ -728,3 +728,6 @@ void squid_unmap_library(uint64_t handle, uint64_t size) {
     munmap((void *)(uintptr_t)handle, (size_t)size);
 #endif
 }
+_Bool squid_equal_library(uint64_t handle, uint64_t offset, const uint8_t *first, uint64_t count) {
+    return memcmp((const uint8_t *)(uintptr_t)handle + offset, first, (size_t)count) == 0;
+}

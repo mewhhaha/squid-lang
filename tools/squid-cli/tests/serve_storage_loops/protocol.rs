@@ -145,7 +145,7 @@ fn mapped_library_requires_the_exact_bundle_and_current_sources() {
     *changed.last_mut().unwrap() ^= 1;
     fs::write(archive, changed).unwrap();
     assert!(!build(false));
-    fs::write(archive, original).unwrap();
+    fs::write(archive, &original).unwrap();
     fs::write(&library, "const value = 43\n").unwrap();
     build(false);
     fs::write(&library, "const value = 42\n").unwrap();
@@ -158,11 +158,16 @@ fn mapped_library_requires_the_exact_bundle_and_current_sources() {
         .unwrap()
         .path();
     let mut image = fs::read(&slot).unwrap();
-    *image.last_mut().unwrap() ^= 1;
-    fs::write(&slot, image).unwrap();
-    fs::remove_file(&wasm).unwrap();
-    assert!(!build(true));
-    assert_eq!(fs::read(&wasm).unwrap(), expected);
+    // Damage the last table, then the cached copy of the portable file.
+    // The former exercises rollback after partially loading the image.
+    for index in [image.len() - original.len() - 1, image.len() - 1] {
+        image[index] ^= 1;
+        fs::write(&slot, &image).unwrap();
+        image[index] ^= 1;
+        fs::remove_file(&wasm).unwrap();
+        assert!(!build(true));
+        assert_eq!(fs::read(&wasm).unwrap(), expected);
+    }
     fs::write(&slot, b"truncated").unwrap();
     assert!(!build(true));
     assert_eq!(fs::read(&wasm).unwrap(), expected);
