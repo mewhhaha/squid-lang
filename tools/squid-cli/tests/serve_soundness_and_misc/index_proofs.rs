@@ -2461,3 +2461,48 @@ io run (v: U32): U32 =>
         "index_proof_required",
     );
 }
+
+#[test]
+fn descending_cursor_and_index_updates_sort_stable_runs() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/sorted_index_runs.sq");
+    let conditional = source.replace("        ids[j] := prev", "        if j == 1:\n          ids[j] := ids[j - 1]\n        else:\n          ids[j] := prev");
+    for program in [source, &conditional] {
+        let result = strict_compile(program, false);
+        assert_no_bounds(&result, |_| true);
+        let mut guest = guest(&result);
+        for n in [0u32, 1, 2, 5, 15, 16, 17, 31, 32, 41] {
+            let mut ids: Vec<_> = (0..n).collect();
+            let key = |i: u32| (n - i) % 5;
+            for run in ids.chunks_mut(16) {
+                run.sort_by_key(|&i| key(i));
+            }
+            let expected = ids.into_iter().fold(0u32, |hash, i| {
+                hash.wrapping_mul(31).wrapping_add(i * 5 + key(i))
+            });
+            assert_eq!(word(&mut guest, "run", n), expected, "n = {n}");
+        }
+    }
+    for bad in [
+        source.replace("self - 1", "self - 2"),
+        source.replace("let j = i", "let j = i - 1"),
+        source.replace("low..i:", "low..i + 1:"),
+        source.replace(
+            "        let prev",
+            "        if v == 0:\n          j := 0\n          continue\n        let prev",
+        ),
+        source.replace(
+            "      ids[j] := i",
+            "      let x = ids[j - 1]\n      ids[j] := i",
+        ),
+        source.replace("ids[j] := i", "ids[j] := n"),
+        source.replace("ids[j] := prev", "ids[j] := v"),
+        conditional.replace("ids[j] := ids[j - 1]", "ids[j] := n"),
+        source.replace("          break", "          ids[j] := n\n          break"),
+        source.replace(
+            "          break",
+            "          ids[j] := n\n          continue",
+        ),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}

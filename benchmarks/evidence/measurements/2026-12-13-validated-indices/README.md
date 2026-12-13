@@ -5,8 +5,8 @@ guard, and **9.2% less CPU** than the same loop with runtime bounds
 checks. These measurements cover an isolated Wasm workload based on
 Ink's navigation mesh.
 
-For indices created inside the program, see [generated IDs and swaps](generated/)
-and [indices returned by a helper](returned/).
+For indices created inside the program, see [generated IDs and swaps](generated/),
+[indices returned by a helper](returned/) and [stable insertion sort](insertion/).
 
 ![CPU by validation strategy in Node](vertices.png)
 

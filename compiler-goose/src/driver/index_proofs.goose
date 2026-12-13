@@ -4980,29 +4980,93 @@ recursive fn bindingAtMostConst(
     return false;
 }
 
-// A swap can write a saved value from the start of this iteration or
-// read from the array just before the write. Walk only real definitions,
-// never the length summaries synthesized for merges and nested loops.
-fn rearrangesElements(m: const Module&, definitions: const u32[:], loop_id: u32, carry: core::LoopCarry) -> bool {
-    var current = carry.backedge;
-    for _ in 0..16 {
-        if current == carry.iteration { break; }
-        if current == 0 { return false; }
-        let init = m.binding(current).initializer;
-        if init == 0 || definitions[current] != init || m.node(init).tag != core::Tag.update { return false; }
+// Trace the actual array versions, not the length-only definitions
+// synthesized for joins. Every write must use a value already in range.
+recursive fn preservesIndexBound(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, entry: u32, limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    if binding == 0 || budget <= 0 { return false; }
+    if binding == entry { return true; }
+    budget--;
+    let init = m.binding(binding).initializer;
+    if init != 0 {
+        if definitions[binding] != init || m.node(init).tag != core::Tag.update { return false; }
         let path = m.updateSelectors(init);
         if path.len != 1 || path[0].kind != core::UpdateKind.index { return false; }
         let update = m.updateInfo(init);
+        let prior = local(m, update.root);
         let source = elementSource(m, definitions, update.value, []);
-        current = local(m, update.root);
-        if source == 0 || (source != carry.iteration && source != current) { return false; }
+        // Accept a saved element from iteration entry, a read immediately
+        // before this write, or the position of a bounded enclosing loop.
+        if source == 0 || (source != entry && source != prior) {
+            let slot = local(m, update.value);
+            if slot == 0 { return false; }
+            var bounded = false;
+            for &fact in facts[..] {
+                if fact.index == slot && !fact.upper_only && fact.loop_end != 0 &&
+                    sameIndexBound(units, m, definitions, limit, fact.loop_end) {
+                    bounded = true;
+                    break;
+                }
+            }
+            if !bounded { return false; }
+        }
+        return preservesIndexBound(units, m, definitions, prior, entry, limit, facts, budget);
     }
-    if current != carry.iteration { return false; }
-    // A continue can bypass the normal backedge even in a loop without breaks.
-    for node in m.nodes {
-        if node.tag == core::Tag.break_ && node.a == loop_id { return false; }
+    for merge in m.merges {
+        if merge.result == binding {
+            return preservesIndexBound(units, m, definitions, merge.then_binding, entry, limit, facts, budget) &&
+                preservesIndexBound(units, m, definitions, merge.else_binding, entry, limit, facts, budget);
+        }
+    }
+    let inner, ordinal, found = findLoopCarryOutgoing(m, binding);
+    if !found { return false; }
+    let carry = m.loopCarries(inner)[ordinal];
+    if !preservesIndexBound(units, m, definitions, carry.incoming, entry, limit, facts, budget) { return false; }
+    let saved = facts.len;
+    pushRangeLoopFacts(units, m, definitions, inner, facts);
+    let ok = loopPreservesIndices(units, m, definitions, inner, carry, ordinal, limit, facts, budget);
+    facts.resize(saved, Fact {0, 0, ..});
+    return ok;
+}
+
+// Induction must cover the normal backedge and each explicit exit,
+// including continues that bypass later writes.
+recursive fn loopPreservesIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, carry: core::LoopCarry, ordinal: i64, limit: u32, facts: Fact[>..<]&, budget: i64&) -> bool {
+    if !preservesIndexBound(units, m, definitions, carry.backedge, carry.iteration, limit, facts, budget) { return false; }
+    for node, idx in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id { continue; }
+        let values = m.breakValues(idx as u32);
+        if ordinal >= values.len || !preservesIndexBound(units, m, definitions, local(m, values[ordinal]),
+            carry.iteration, limit, facts, budget) { return false; }
     }
     return true;
+}
+
+// A range first..end runs at most end times. If a cursor starts at
+// end and drops by at most one on every path to the next iteration,
+// it is at least one on entry. The final decrement can leave zero.
+fn countdownStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, carry: core::LoopCarry, ordinal: i64) -> u32 {
+    let loop_ = m.loopInfo(id);
+    if loop_.kind != core::LoopKind.range || m.binding(carry.incoming).ty != types::u32_type { return 0; }
+    let step = definitions[carry.backedge];
+    if step == 0 { return 0; }
+    let n = m.node(step);
+    if (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) ||
+        scalarOperator(units, m, n) != core::Op.sub || local(m, n.a) != carry.iteration { return 0; }
+    let amount, known = sameConstU32(m, definitions, n.b);
+    if !known || amount != 1 { return 0; }
+    if carry.incoming != local(m, loop_.end) &&
+        !sameTerm(units, m, definitions, definitions[carry.incoming], loop_.end) { return 0; }
+    for node, idx in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
+        let values = m.breakValues(idx as u32);
+        if ordinal >= values.len { return 0; }
+        let next = local(m, values[ordinal]);
+        if next != carry.iteration && next != carry.backedge { return 0; }
+    }
+    return step;
 }
 
 fn collectLoopCarryFacts(
@@ -5029,16 +5093,33 @@ fn collectLoopCarryFacts(
     let carries = m.loopCarries(loop_id);
     for carry, ordinal in carries {
         if count >= out.len { break; }
+        var element_limit: u32 = 0;
         for &fact in facts[..] {
-            if fact.element_limit == 0 || fact.element_source != carry.incoming { continue; }
-            if rearrangesElements(m, definitions, loop_id, carry) {
+            if fact.element_limit != 0 && fact.element_source == carry.incoming {
+                element_limit = fact.element_limit;
+                break;
+            }
+        }
+        if element_limit != 0 {
+            var budget: i64 = 64;
+            if loopPreservesIndices(units, m, definitions, loop_id, carry, ordinal, element_limit, facts, budget) {
                 let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
-                out[count] = Fact {owner: 0, index: 0, element_source: binding, element_limit: fact.element_limit, ..};
+                out[count] = Fact {owner: 0, index: 0, element_source: binding, element_limit: element_limit, ..};
                 count++;
             }
-            break;
         }
         if count >= out.len { break; }
+        let step = countdownStep(units, m, definitions, loop_id, carry, ordinal);
+        if step != 0 {
+            let n = m.node(step);
+            let positive = Fact {owner: 0, index: 0, comparison: core::Op.greater_equal, left: n.a, right: n.b, ..};
+            facts.push(positive);
+            if !for_outgoing {
+                out[count] = positive;
+                count++;
+                if count >= out.len { break; }
+            }
+        }
         var found, is_strict, limit_node, limit_owner = findForeverCarryCandidate(units, m, definitions, carry.incoming, facts[..]);
         // Base-case fallback: if `carry.incoming` is constant 0 (`0 <= big` always holds for u32),
         // propose `big` from dominating loop guards like `while big - i >= 16:` or `while i <= big - c:`,

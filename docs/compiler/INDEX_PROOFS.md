@@ -86,17 +86,35 @@ subtractions fit. An empty array requires no invocations. For
 `a[b[i]]` the bound comes from `a`, even when `b` has a different length.
 The checker must prove both reads. It follows at most eight nested reads.
 
-To carry an element bound through a loop, the checker walks back through
-at most 16 indexed writes to the array at iteration entry. Each write
-must copy an element from that starting array or the version immediately
-before the write. This covers saving a value and swapping two entries.
-The walk requires actual initializers because a length summary can
-survive an arbitrary change of contents. A `break` or `continue` targeting
-the loop stops this proof. No sorting property or uniqueness follows.
+To carry an element bound through a loop, the checker traces array
+versions back to iteration entry. A write can copy an element from that
+starting array or the version immediately before the write. It can also
+store a position strictly below the same limit. Both inputs to a branch
+join must preserve the bound. A nested loop needs a valid incoming list,
+and every normal iteration, `break` and `continue` must preserve it.
+The walk uses actual initializers because length alone says nothing
+about contents. A budget of 64 steps bounds the search. No sorting
+property or uniqueness follows.
 
 The [executed fixture](../../compiler-goose/tests/fixtures/generated_indices.sq)
 checks composition and swaps. The [Wasm measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/generated/)
 compare generated indices with a separate validation scan.
+
+### Descending cursors
+
+For `for _ in low..i`, at most `i` iterations run. If `j` starts at
+`i` and drops by at most one each time, its value at entry to iteration
+`t` (counting from zero) is at least `i - t`. Since `t < i`, the checker
+can establish `j >= 1` before checking `j - 1`. It recognizes a unit
+decrement on the normal path and checks that every `continue` carries
+the entry value or that same decrement. A `break` cannot start another
+iteration. The upper bound is checked separately, including on exit.
+The positive lower bound stays inside the loop.
+
+The [stable run fixture](../../compiler-goose/tests/fixtures/sorted_index_runs.sq)
+combines these proofs in an insertion sort. The
+[execution measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/insertion/)
+compare it with explicit guards and runtime checks.
 
 ### Returning an array of positions
 

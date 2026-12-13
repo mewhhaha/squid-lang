@@ -1,0 +1,29 @@
+func identity (n: U32): #[U32] =>
+  let out = Array.create n 0
+  for i in 0..n:
+    out[i] := i
+  return out
+
+func sorted_runs (keys: #[U32]): U32 =>
+  let n = keys.length
+  let ids = identity n
+  for run in 0..((n + 15) / 16):
+    let low = run * 16
+    for i in low + 1..min n (low + 16):
+      let v = keys[i]
+      let j = i
+      for _ in low..i:
+        let prev = ids[j - 1]
+        if keys[prev] <= v:
+          break
+        ids[j] := prev
+        j := self - 1
+      ids[j] := i
+  let hash = 0u32
+  for id in ids:
+    hash := hash * 31 + id * 5 + keys[id]
+  return hash
+
+io run (n: U32): U32 =>
+  let keys = @array.generate n (func (i: U32) => (n - i) % 5)
+  return sorted_runs keys

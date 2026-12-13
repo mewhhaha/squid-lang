@@ -556,6 +556,31 @@ The [complete row example](../../compiler-goose/tests/fixtures/returned_indices.
 builds the forward order with a loop and passes the result to another
 helper. If one path returns arbitrary indices, validate them before use.
 
+When walking backward, initialize the cursor from the exclusive end
+of the range. This loop visits at most `i` positions, so `j` is still
+positive when the loop reads `ids[j - 1]`.
+
+```squid
+func insert_positions (keys: #[U32]): #[U32] =>
+  let ids = @array.generate keys.length (func (i: U32) => i)
+  for i in 1..keys.length:
+    let j = i
+    for _ in 0..i:
+      let prev = ids[j - 1]
+      if keys[prev] <= keys[i]:
+        break
+      ids[j] := prev
+      j := self - 1
+    ids[j] := i
+  return ids
+```
+
+The shift copies a valid index, and the final write stores the current
+position `i`. Both preserve the bound on the IDs. The cursor can reach
+zero, so `j - 1` needs a fresh proof after the loop. The
+[sorted runs example](../../compiler-goose/tests/fixtures/sorted_index_runs.sq)
+uses the same approach on groups of up to 16 elements.
+
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 

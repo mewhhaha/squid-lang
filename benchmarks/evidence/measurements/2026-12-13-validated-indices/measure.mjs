@@ -3,26 +3,40 @@ import { readFileSync } from 'node:fs'
 import { cpuUsage, versions } from 'node:process'
 
 const directory = process.argv[2]
-const returned = process.argv[3] === 'returned'
-const generated = returned || process.argv[3] === 'generated'
-const passes = returned ? 1 : 16
-const calls = returned ? 32 : 8
-const input = generated ? 65537 : 1023
-const totals = 65537 * 3 * passes
+const variant = process.argv[3]
+const sorting = variant === 'insertion'
+const generated = variant === 'returned' || variant === 'generated'
+const passes = variant === 'returned' ? 1 : 16
+const calls = variant === 'returned' ? 32 : 8
+const input = generated || sorting ? 65537 : 1023
+
+function expected(n) {
+    if (generated) return n * 3 * passes
+    if (!sorting) return n < 1024 ? 65537 * 3 * passes : 0
+    const key = i => (n - i) % 5
+    let hash = 0
+    for (let low = 0; low < n; low += 16) {
+        const ids = Array.from({ length: Math.min(16, n - low) }, (_, i) => low + i)
+        ids.sort((a, b) => key(a) - key(b))
+        for (const id of ids) hash = (Math.imul(hash, 31) + id * 5 + key(id)) | 0
+    }
+    return hash
+}
+
+const totals = expected(input)
 const runs = {}
 for (const name of ['guarded', 'runtime', 'proven']) {
     const bytes = readFileSync(directory + '/' + name + '.wasm')
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes))
+    const invoke = sorting ? exports.run : exports.answer
     runs[name] = last => {
-        const value = exports.answer(last)
+        const value = invoke(last)
         exports['squid:finish_invocation']()
         return value
     }
-    const inputs = generated ? [0, 1, 2, 1023, input] : [0, 1, 1023, 1024, 0xffffffff]
-    for (const id of inputs) {
-        const expected = generated ? id * 3 * passes : (id < 1024 ? totals : 0)
-        strictEqual(runs[name](id), expected)
-    }
+    const inputs = sorting ? [0, 1, 15, 16, 17, 41, input]
+        : generated ? [0, 1, 2, 1023, input] : [0, 1, 1023, 1024, 0xffffffff]
+    for (const id of inputs) strictEqual(runs[name](id), expected(id))
 }
 
 function sample(run) {

@@ -32,6 +32,7 @@ title = {
     "callers": "Validate IDs before calling the helper",
     "generated": "Prove the bounds while generating vertex IDs",
     "returned": "Keep index bounds across function returns",
+    "insertion": "Prove index bounds through insertion sort",
 }[variant]
 fig.text(.065, .855, title, fontsize=20, weight="bold", color=ink)
 fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
@@ -43,6 +44,9 @@ if variant in {"generated", "returned"}:
     caption = "Each sample includes eight calls with generation and swaps. Vertical marks show medians."
 if variant == "returned":
     caption = "Each sample includes 32 calls that build and use the IDs. Vertical marks show medians."
+if variant == "insertion":
+    labels = ["Runtime bounds checks", "Strict, explicit guards", "Strict, inferred bounds"]
+    caption = "Eight calls per sample  ·  65,537 IDs per call  ·  Runs of 16  ·  Vertical lines mark medians"
 for y, tag in enumerate(["runtime", "guarded", "proven"]):
     values = times[tag]
     median = np.median(values)

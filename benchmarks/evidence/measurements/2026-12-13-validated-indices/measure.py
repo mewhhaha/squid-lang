@@ -1,4 +1,4 @@
-"""Measure the cost of checking vertex IDs for a Wasm gather loop."""
+"""Measure the cost of checking indices in Wasm loops."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -19,12 +19,23 @@ def build(binary, source, checked=False):
 def measure(before, after, variant="."):
     root = Path(__file__).resolve().parent
     mesh = root / variant / "mesh.sq"
+    if variant == "insertion":
+        mesh = Path("compiler-goose/tests/fixtures/sorted_index_runs.sq").resolve()
     rejected = build(before, mesh)
     assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
     with tempfile.TemporaryDirectory() as tmp:
         guarded = Path(tmp) / "guarded.sq"
         source = mesh.read_text()
-        if variant in {"generated", "returned"}:
+        if variant == "insertion":
+            for read, guard in [
+                ("        let prev", "        if j == 0:\n          break\n"),
+                ("        if keys[prev]", "        if prev >= n:\n          return 0\n"),
+                ("    hash :=", "    if id >= n:\n      return 0\n"),
+            ]:
+                assert source.count(read) == 1
+                source = source.replace(read, guard + read)
+            guarded.write_text(source)
+        elif variant in {"generated", "returned"}:
             start = "  let total = 0u32"
             assert source.count(start) == 1
             guard = "  for j in ids:\n    if j >= count:\n      return 0\n"

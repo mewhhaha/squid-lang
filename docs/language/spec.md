@@ -517,8 +517,15 @@ unique ownership (`own`) rather than separate grow/resize types:
   inherits the element bound of `a` when each read is proved in range.
   A loop of indexed writes can preserve a bound if each value comes
   from the same list at iteration entry or immediately before its write,
-  and no `break` or `continue` bypasses the sequence. These rules prove
-  bounds only. They allow duplicate indices.
+  or is a position proved below the same limit. Both sides of a branch,
+  nested loops and every `break` and `continue` must preserve the bound.
+  These rules allow duplicate indices.
+- **Descending cursors** in a `U32` range loop can establish a lower
+  bound. If a cursor starts at the exclusive end of the range and each
+  path to another iteration decrements it by at most one, the cursor
+  is positive at iteration entry. This can prove the subtraction in
+  `ids[j - 1]` safe. The upper bound still needs its own proof.
+  After the last decrement the cursor can be zero.
 - **Returned indices** can retain both their length and their element
   bound in strict mode. A direct helper can generate forward or reverse
   indices, or fill an array of length `n` with `out[i] := i` over
