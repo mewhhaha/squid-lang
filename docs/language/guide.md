@@ -1450,6 +1450,32 @@ io answer () => return do:
   break copied[0] + copied[1] + copied[2]
 ```
 
+### Ordering positions
+
+`sort.order_u32` returns the positions of keys in ascending order.
+Equal keys keep their original order. Given `#[n; U32]`, the result
+is `#[Index n]`, so each position can index another array of length
+`n`. The [standard library example](../../std/README.md#natural-ordering-and-sorting)
+uses this to reorder labels.
+
+For a dynamic array, `@storage.with_indices` gives its length a name
+scoped to the callback. Use the positions inside that callback and
+return the computed values.
+
+```squid
+import * as sort from "std/sort"
+
+func ranked (keys: #[U32]): #[U32] =>
+  return @storage.with_indices keys (func domain => return do:
+    let order = sort.order_u32 domain
+    break #[domain[i] | i <- order]
+  )
+```
+
+The scoped positions cannot escape or index an unrelated dynamic
+array. To save plain numeric positions, convert them with
+`index.to_u32` from `std/index`. This loses the length proof.
+
 ### Owned updates and copies
 
 Arrays are owned values backed by storage, while records, tuples, sums, and

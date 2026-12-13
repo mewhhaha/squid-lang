@@ -1,5 +1,5 @@
 //! In-place pattern-defeating quicksort, stable merge sort, selection,
-//! binary search, and slice order checks.
+//! stable U32 index ordering, binary search, and slice order checks.
 //! Sorting consumes the array and preserves its length proof.
 //! Uses `std/ord.Ord` so all standard types and `@[derive(Ord)]` work directly.
 
@@ -694,6 +694,69 @@ pub func sort_desc (xs: own #[?n; a]): #[?n; a] where { Ord a } =>
 /// Sort ascending by an extracted key (computed on comparisons).
 pub func sort_by_key (key: a -> b) -> (xs: own #[?n; a]): #[?n; a] where { Ord b } =>
   return sort_by (func l -> r => (compare (key l) (key r)).to_i32) xs
+
+/// Positions of U32 keys in ascending order, stable on ties.
+/// The input stays in place. Each result indexes any array of length n.
+/// Use @storage.with_indices to bind the length of a dynamic array.
+pub func order_u32 (keys: #[n; U32]): #[Index n] =>
+  let ids = @storage.indices keys
+  let size = keys.length
+  let start = size
+  for i in 1..size:
+    if keys[i] < keys[i - 1]:
+      start := i
+      break
+  if start == size:
+    return ids
+  // Extend the sorted prefix in place for small inputs.
+  if size <= 64:
+    for i in start..ids.length:
+      let id = ids[i]
+      let k = keys[id]
+      let j = i
+      for _ in 0..i:
+        let prev = ids[j - 1]
+        if keys[prev] <= k:
+          break
+        ids[j] := prev
+        j := self - 1
+      ids[j] := id
+    return ids
+
+  // Count all four bytes in one traversal. Reordering the indices
+  // preserves these totals for every later digit.
+  let counts = @array.fill 1024 0u32
+  for k in keys:
+    counts[k & 255] := self + 1
+    counts[256 + ((k >> 8) & 255)] := self + 1
+    counts[512 + ((k >> 16) & 255)] := self + 1
+    counts[768 + (k >> 24)] := self + 1
+  let next = @copy ids
+  let first = keys[0]
+  for digit in 0..4:
+    let bits = digit * 8
+    let base = digit * 256
+    if counts[base + ((first >> bits) & 255)] == size:
+      continue
+    // Exclusive offsets give each bucket a disjoint range. Visit the
+    // current order from left to right to keep equal digits stable.
+    let pos = 0u32
+    for bucket in 0..256:
+      let b = base + bucket
+      let count = counts[b]
+      counts[b] := pos
+      pos := self + count
+    for id in ids:
+      let b = base + ((keys[id] >> bits) & 255)
+      let at = counts[b]
+      if at >= next.length:
+        @panic "sort.order_u32 bucket overflow"
+      next[at] := id
+      counts[b] := at + 1
+    let tmp = ids
+    ids := next
+    next := tmp
+  return ids
 
 /// Stable bottom-up merge sort using a three-way comparator.
 /// Preserves the relative order of elements for which `cmp a b == 0`.

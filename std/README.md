@@ -679,7 +679,7 @@ still apply.
 
 | Module | Highlights |
 | --- | --- |
-| [sort.sq](sort.sq) | In-place introsort (`sort` via `std/ord.Ord`, `sort_by`, `sort_by_key`), `top_k`, `reverse`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `binary_search_by` |
+| [sort.sq](sort.sq) | In-place introsort (`sort` via `std/ord.Ord`, `sort_by`, `sort_by_key`), stable index ordering (`order_u32`), `top_k`, `reverse`, `is_sorted`, `lower_bound`, `upper_bound`, `binary_search`, `binary_search_by` |
 | [graph.sq](graph.sq) | `bfs`, `bfs_01`, `dfs_preorder`, `dfs_postorder`, `has_cycle`, `topo_sort` (Kahn), `dijkstra`, `astar`, `bellman_ford`, `floyd_warshall`, `scc` (Kosaraju), `connected_components`, `mst_kruskal`, `is_bipartite` |
 | [grid.sq](grid.sq) | 2D `Point`, `Dir` (4-way), `Dir8` (8-way), flat `Grid a` (`from_fn`, `row`/`col`, `flip_h`/`flip_v`, `subgrid`, `flood_fill`, `connected_region`, `iter`/`coords`, `Eq`/`Format`) |
 
@@ -780,6 +780,24 @@ Define `Type.Ord` for a custom type with a total `cmp` function returning
 `Ordering` (or compose fields with `std/ord.cmp_struct`). Use `sort_by` or
 `sort_by_key` to supply a custom comparator/key for a particular call. Sorting
 takes ownership of the array and sorts it in place.
+
+Use `sort.order_u32` to leave the keys in place and visit their positions
+in ascending key order. Ties keep their input order. For keys of type
+`#[n; U32]` it returns `#[Index n]`. Every position can also select a
+row from a separate array of the same length.
+
+```squid
+import * as sort from "std/sort"
+
+func ordered_labels (keys: #[n; U32]) -> (labels: #[n; U32]): #[U32] =>
+  let order = sort.order_u32 keys
+  return #[labels[i] | i <- order]
+```
+
+For dynamic keys, use [a scoped length](../docs/language/guide.md#ordering-positions)
+to keep the indices tied to the input. The helper allocates one array
+of positions. On unsorted inputs above 64 keys, radix sorting uses a
+second array of positions and 1,024 counters.
 
 ### Hashable keys
 

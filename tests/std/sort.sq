@@ -193,3 +193,31 @@ func top_k_checks (): Unit ! { test.Test } =>
   return ()
 
 io test_top_k (): test.Report => test.run top_k_checks
+
+// Returning plain positions here also exercises a dynamic length domain.
+func positions (keys: #[U32]): #[U32] =>
+  return @storage.with_indices keys (func domain => return do:
+    let order = sort.order_u32 domain
+    break #[@storage.index_value i | i <- order]
+  )
+
+func order_checks (): Unit ! { test.Test } =>
+  let keys: #[5; U32] = #[7, 0, 7, 0xFFFFFFFF, 0]
+  let labels: #[5; U32] = #[1, 2, 3, 4, 5]
+  let ids = sort.order_u32 keys
+  use test.eq "typed positions select matching labels" #[2u32, 5, 1, 3, 4] #[labels[i] | i <- ids]
+  use test.eq "empty" #[] (positions #[])
+  use test.eq "one" #[0u32] (positions #[42])
+  let asc = @array.generate 257 (func (i: U32) => i / 3)
+  use test.eq "already ordered" (@array.generate 257 (func (i: U32) => i)) (positions asc)
+  for size in #[64u32, 65, 257]:
+    let reversed = @array.generate size (func (i: U32) => (size - i) << 16)
+    use test.eq "skip constant digits" (@array.generate size (func (i: U32) => size - 1 - i)) (positions reversed)
+    let mixed = @array.generate size (func (i: U32) => (i % 23) * 2654435761)
+    let pairs = @array.generate size (func (i: U32) => (mixed[i], i))
+    let expected = sort.sort_stable_by (func (a, _) -> (b, _) => (sort.compare a b).to_i32) pairs
+    let position = func (_, i) => i
+    use test.eq "stable full-width order" #[position pair | pair <- expected] (positions mixed)
+  return ()
+
+io test_order_u32 (): test.Report => test.run order_checks

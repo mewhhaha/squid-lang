@@ -8,6 +8,8 @@ Ink's navigation mesh.
 For indices created inside the program, see [generated IDs and swaps](generated/),
 [indices returned by a helper](returned/), [stable insertion sort](insertion/)
 and [the complete short sort](merging/).
+For a standard library API that returns typed positions, see
+[stable U32 ordering](ordering/).
 
 ![CPU by validation strategy in Node](vertices.png)
 
