@@ -347,6 +347,54 @@ fn declaration_batches_preserve_late_errors_and_executed_code() {
 }
 
 #[test]
+fn shared_prelude_and_local_methods_stay_distinct_across_edits() {
+    let project = TempProject::new().unwrap();
+    let library = std::fs::read_to_string(std_root().join("prelude.sq")).unwrap();
+    let prelude = project.write("prelude.sq", &library).unwrap();
+    let mut main = String::new();
+    for index in 0..18 {
+        let source = if index % 2 == 0 {
+            "type Local is data = $Local U32\nfunc Local.step (x: Local) => return 7\nfunc apply (x: U32): U32 => return ($Local x).step + 1\n"
+        } else {
+            "func apply (x: U32): U32 => return x.step + 1\n"
+        };
+        project.write(format!("side{index}.sq"), source).unwrap();
+        writeln!(main, "import * as s{index} from \"./side{index}\"").unwrap();
+    }
+    main.push_str("io answer (n: U32): U32 => return @u32.add (s0.apply n) (s1.apply n)\n");
+    project.write("main.sq", main).unwrap();
+    let [mut serial, mut parallel] = [1, 4].map(|workers| {
+        project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    prelude: Some(prelude.clone()),
+                    profile_backend: true,
+                    ..BuildOptions::default()
+                },
+            )
+            .unwrap()
+    });
+    let original = format!("{library}\npub func U32.step (x: U32) => return @u32.add x 2\n");
+    // Shift the method positions as well as changing the implementation.
+    let edited = format!(
+        "pub func U32.extra (x: U32) => return x\n{library}\npub func U32.step (x: U32) => return @u32.add x 5\n"
+    );
+    for (version, expected) in [(&original, 11), (&edited, 14), (&original, 11)] {
+        let files = [("prelude.sq", version.as_str())];
+        let one = overlay(&mut serial, &files);
+        let many = overlay(&mut parallel, &files);
+        many.assert_ok();
+        assert_same_build(&one, &many);
+        if cfg!(target_os = "linux") {
+            assert_eq!(checking_stat(&many, "parallel_retries"), 0);
+        }
+        assert_eq!(call(&mut guest(&many), "answer", U32(0)), U32(expected));
+    }
+}
+
+#[test]
 fn shared_imports_preserve_aliases_and_module_local_prelude_shadowing() {
     let project = TempProject::new().unwrap();
     project

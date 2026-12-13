@@ -17,6 +17,7 @@ struct PersistentProducer {
 }
 reusable[] var persistent_producers:PersistentProducer[>..]=[];
 struct PersistentCache {
+    prelude_methods:squid_support::Option<squid_check_check::PreludeMethods> =squid_support::none<squid_check_check::PreludeMethods>(),
     // A consumer can borrow both views during one check. Keep both
     // immutable and alive until this lane releases all producer references.
     batches:PersistentProducer[:]=default<PersistentProducer[:]>(),
@@ -64,6 +65,7 @@ fn deinitPersistentProducer(self_:PersistentProducer&) {
 fn deinitPersistentProducers(self_:Engine&) {
     if self_.persistent_cache==0 {return;}
     let cache:PersistentCache& =self_.persistentCache();
+    if cache.prelude_methods.present {squid_check_check::releasePreludeMethods(cache.prelude_methods.value);}
     for &producer in cache.producers {
         if producer.owner.slot!=0 {deinitPersistentProducer(producer);}
     }
