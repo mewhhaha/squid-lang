@@ -352,6 +352,16 @@ def main():
             f'match link.value {{run_{tag} run=>{{if squid_support::same_slice_identity(run.values,values) {{return pool_{tag}.realloc_slice(run.values,run.values.len);}}}},_=>{{}}}}}}'
             f'abort("{abort_msg}");}}'
         )
+        if ty == 'squid_reuse_frozen_dependency::Module':
+            # Use the registered run as the lifetime root even when multiple
+            # revisions have retained the same frozen library.
+            lines.append(
+                f'fn sharedModules(self_:const Owner&,values:const {ty}[:])->const {ty}[:] {{'
+                f'assert(valid(self_));if values.len==0 {{return default<const {ty}[:]>();}}'
+                f'var next=leases[self_.lease-1].head;while next!=0 {{let link=links[next-1];next=link.next;'
+                f'match link.value {{run_{tag} run=>{{if squid_support::same_slice_identity(run.values,values) {{return run.values;}}}},_=>{{}}}}}}'
+                f'abort("shared modules must name the retained owner’s exact live run");}}'
+            )
         if tag not in header_tags and ty in slice_set:
             lines.append(
                 f'fn detach(self_:Owner&,destination:Owner&,values:const {ty}[:]) {{'

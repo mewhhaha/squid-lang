@@ -11,7 +11,7 @@ import inference_limits;
 import work_counters;
 import phase_profile;
 
-fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
+fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Preparation,Error {
  // Plain #run reads checked Core at emission. Quoted code still uses the live
  // source checker; numeric validation is checked per-unit in parallel workers.
  for unit in source.units.items {
@@ -20,7 +20,7 @@ fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
  let handle=squid_native::persist_open(source.units.len as u32);
  if handle==0 {return Preparation.inactive,Error.none;}
  if !retained {
-  let prepared,failure=runPersistent(source,handle,default<const u8[:][:]>(),default<ModuleDebit[:]>());
+  let prepared,failure=runPersistent(source,handle,default<const u8[:][:]>(),default<ModuleDebit[:]>(),seed);
   squid_native::persist_close(handle);
   return prepared,failure;
  }
@@ -33,7 +33,7 @@ fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
  input.symbols=squid_parse_symbols::canonical(symbols);
  var packets=allocateRetainedPackets(source.units.len);
  var debits=project_check::allocateModuleDebits(source.units.len);
- let prepared,failure=runPersistent(input,handle,packets,debits);
+ let prepared,failure=runPersistent(input,handle,packets,debits,seed);
  squid_native::persist_close(handle);
  match prepared {
   ready=>{retained.adoptPersistent(source,symbols,parsed,debits,packets);},
@@ -78,7 +78,7 @@ fn registerGraph(source:const Project&,handle:u64)->bool {
  return true;
 }
 
-fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:ModuleDebit[:])->Preparation,Error {
+fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:ModuleDebit[:],seed:Owner)->Preparation,Error {
  if !registerGraph(source,handle) {return Preparation.inactive,Error.none;}
  let names,error=project_check::preparePersistentNames(source);
  if error!=Error.none || !names {return Preparation.inactive,error;}
@@ -87,6 +87,12 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  let owner,error=squid_reuse_dependency_payload::init();
  if error!=Error.none {return Preparation.inactive,error;}
  var ready=Prepared{entry:source.entry,source_bytes:source.source_bytes,catalog_owner:owner,..};
+ // Resolve display paths and index the verified exports once. The forked
+ // lanes share those pages and write their own checker state on first use.
+ let origins=project_check::moduleOrigins(source);
+ if origins.failure!=Error.none {ready.deinit();return Preparation.inactive,origins.failure;}
+ var engine,error=project_check::initPersistentWorker(source);
+ if error!=Error.none {ready.deinit();return Preparation.inactive,error;}
  var pids:i64[16]=[0;16];
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var children:u64=0;
@@ -94,16 +100,17 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
   let pid=squid_native::fork_process();
   if pid==0 {
    squid_phase_profile::installTrace(null);
-   let error=runPersistentLane(source,handle,need_interface);
+   let error=runPersistentLane(engine,handle,need_interface);
    if error!=Error.none {squid_native::persist_fail(handle);squid_native::job_exit(1);}
    squid_native::job_exit(0);
   }
   if pid>0 {pids[index]=pid;children++;}
  }
+ engine.deinit();
  if children==0 {timing.exit();ready.deinit();return Preparation.inactive,Error.none;}
  // Decode in source order as workers publish Core. Budget checks and
  // publication still follow the same order and require a successful join.
- let failure=gatherPersistent(source,handle,ready,children,packets,debits);
+ let failure=gatherPersistent(source,handle,ready,children,packets,debits,seed);
  if failure!=Error.none {
   squid_native::persist_fail(handle);
   for pid in pids {if pid>0 {squid_native::persist_kill_child(pid as u32);}}
@@ -118,9 +125,7 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  return Preparation.ready{publishPrepared(ready)},Error.none;
 }
 
-fn runPersistentLane(source:Project,handle:u64,need_interface:bool=true)->Error {
- var engine,error=project_check::initPersistentWorker(source);
- if error!=Error.none {return error;}
+fn runPersistentLane(engine:project_check::Engine&,handle:u64,need_interface:bool)->Error {
  var packet:u8[>..<]=[];
  var result=Error.none;
  loop {
@@ -130,12 +135,12 @@ fn runPersistentLane(source:Project,handle:u64,need_interface:bool=true)->Error 
   result=project_check::persistentUnit(engine,claimed as u32,handle,packet,need_interface);
   if result!=Error.none {squid_native::persist_fail(handle);break;}
  }
- engine.deinit();
+ // The child exits immediately. Only the parent releases the original state.
  return result;
 }
 
-fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u64,packets:const u8[:][:],debits:ModuleDebit[:])->Error {
- let allocated=allocateCatalog(ready,source.units.len);
+fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u64,packets:const u8[:][:],debits:ModuleDebit[:],seed:Owner)->Error {
+ let allocated=allocateProjectCatalog(ready,source,seed);
  if allocated!=Error.none {return allocated;}
  let wire,error=squid_project_packet::initOwner();
  if error!=Error.none {return error;}
@@ -165,8 +170,6 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   let path,error=ready.catalog_owner.copy(source.filename(id));
   if error!=Error.none {return error;}
   ready.paths[index]=path;
-  let error=ready.installCompiled(source,id,module.core);
-  if error!=Error.none {return error;}
   unit_seen[index]=1;
  }
  for _ in 0..source.order.items.len {

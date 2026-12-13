@@ -1,0 +1,19 @@
+{
+  "compiler": "acb2d69ab9507affbc70e58acd01b39b7f93ce3cbcdc4d64b675c057ccb39ade",
+  "phases_us": {
+    "other": 103904,
+    "assets": 98745,
+    "load": 538097,
+    "check": 2355692,
+    "backend": 1939493
+  },
+  "checking": {
+    "parallel_worker_jobs": 226,
+    "parallel_worker_reply_bytes": 76423643,
+    "parallel_worker_cpu_us": 2040893,
+    "import_requests": 188023,
+    "imported_schemes": 13137,
+    "type_nodes": 1485430
+  },
+  "import_nodes_added": 607323
+}

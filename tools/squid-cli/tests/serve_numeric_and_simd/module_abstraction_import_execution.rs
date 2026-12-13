@@ -442,6 +442,10 @@ fn verified_string_library_serves_fresh_readers_and_invalidates_changed_bytes() 
         let modified = overlay(&mut client, &[("lib.sq", &changed)]);
         modified.assert_ok();
         assert_eq!(call(&mut guest(&modified), "answer", U32(0)), U32(16));
+        let restored = overlay(&mut client, &[("lib.sq", library)]);
+        restored.assert_ok();
+        assert_eq!(stat(&restored, "cachedModules"), 2);
+        assert_eq!(call(&mut guest(&restored), "answer", U32(0)), U32(96));
     }
 }
 
@@ -560,5 +564,18 @@ func read (n: U32): U32 =>
         }
         let hash = call(&mut guest(&result), "answer", U32(0));
         assert_eq!(reference.get_or_insert(hash.clone()), &hash);
+        if seeded {
+            // Replace the committed revision while its rebased paths are live,
+            // reject an edit, then read the same seed through a new revision.
+            let edit = "func read (n: U32): U32 => return n\n";
+            let changed = overlay(&mut client, &[("r0.sq", edit)]);
+            changed.assert_ok();
+            assert_eq!(stat(&changed, "cachedModules"), 2);
+            assert!(!overlay(&mut client, &[("r0.sq", "func read (")]).ok);
+            let restored = overlay(&mut client, &[]);
+            restored.assert_ok();
+            assert_eq!(stat(&restored, "cachedModules"), 2);
+            assert_eq!(call(&mut guest(&restored), "answer", U32(0)), hash);
+        }
     }
 }

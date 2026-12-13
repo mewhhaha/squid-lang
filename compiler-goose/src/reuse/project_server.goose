@@ -155,7 +155,7 @@ fn prepare(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,ca
     var provider=snapshot.provider();let loaded,error=project::loadWithParseWorkers(self_.entry,snapshot.options(),provider,self_.policy.frontend_workers,previous);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}var source=loaded;self_.configure(source);
     reused_syntax=source.reused_syntax;
     if self_.seed.present {
-        let empty=Frozen{..};let value,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),empty);source.deinit();return value,failure;
+        let value,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>());source.deinit();return value,failure;
     }
     if allow_reuse && self_.core.units.len!=0 {
         let retained,failure=squid_reuse_partial_dependency::prepareRetainedProject(source,self_.checked,self_.core,candidate);
@@ -184,7 +184,7 @@ fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapsh
     var result=Preparation.inactive;
     var failure=Error.none;
     if source.diagnostics.len==0 {
-        result,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value.value);
+        result,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value);
     }
     source.deinit();
     squid_reuse_revision_inputs::releaseMask(reuse.value);

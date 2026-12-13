@@ -51,17 +51,34 @@ fn copyResultBytes(bytes:const u8[:])->u8[:] {let result=result_bytes.alloc_slic
 fn releaseResultBytes(bytes:u8[:]) {if bytes.len!=0 {result_bytes.free_slice(bytes);}}
 struct Result {result:ConsumerResult=default<ConsumerResult>(),diagnostic_filename:opt::Option<u8[:]> =opt::none<u8[:]>(),source_bytes:i64=0,fresh_modules:i64=0,cached_modules:i64=0}
 fn deinit(self_:Result&) {self_.result.deinit();if self_.diagnostic_filename.present {releaseResultBytes(self_.diagnostic_filename.value);}self_=Result{};}
-// Source-free owned frontend result for one project build. catalog_owner owns
-// the unit vector, the paths and the flags; unit_owners owns each Core. A
-// cached Core is a copy of the admitted seed's (raw frozen input carries no
-// lifetime authority in this port); `borrowed` marks those positions.
-struct Prepared {spliced_unit:u32=0,units:Core[:]=default<Core[:]>(),paths:const u8[:][:]=default<const u8[:][:]>(),borrowed:bool[:]=default<bool[:]>(),unit_has_fork:u8[:]=default<u8[:]>(),entry:u32=0,source_bytes:i64=0,stats:Stats=default<Stats>(),catalog_owner:Owner=Owner{},unit_owners:CoreOwners[:]=default<CoreOwners[:]>(),wire_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>()}
+// The catalog owns headers, paths, flags and any consumer-specific origin
+// tables. Fresh Core lives in unit_owners or wire_owner. One retained seed
+// covers all unchanged library tables, including across revision replacement.
+struct Prepared {
+ spliced_unit:u32=0,
+ units:Core[:]=default<Core[:]>(),
+ paths:const u8[:][:]=default<const u8[:][:]>(),
+ borrowed:bool[:]=default<bool[:]>(),
+ unit_has_fork:u8[:]=default<u8[:]>(),
+ entry:u32=0,source_bytes:i64=0,stats:Stats=default<Stats>(),
+ seed_owner:Owner=Owner{},
+ catalog_owner:Owner=Owner{},
+ unit_owners:CoreOwners[:]=default<CoreOwners[:]>(),
+ wire_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>(),
+}
 // Re-publish the owned runs without retaining the temporary header.
 fn publishPrepared(value:Prepared)->Prepared {
- assert(value.catalog_owner.unique());
- let units=value.catalog_owner.mutable(value.units);let paths=value.catalog_owner.mutable(value.paths);let borrowed=value.catalog_owner.mutable(value.borrowed);let unit_has_fork=value.catalog_owner.mutable(value.unit_has_fork);
- let unit_owners=core_owners.realloc_slice(value.unit_owners,value.unit_owners.len);assert(opt::same_slice_identity(unit_owners,value.unit_owners));
- return Prepared{spliced_unit:value.spliced_unit,units:units,paths:paths,borrowed:borrowed,unit_has_fork:unit_has_fork,entry:value.entry,source_bytes:value.source_bytes,stats:value.stats,catalog_owner:value.catalog_owner,unit_owners:unit_owners,wire_owner:value.wire_owner};
+ let catalog=value.catalog_owner;
+ assert(catalog.unique());
+ let owners=core_owners.realloc_slice(value.unit_owners,value.unit_owners.len);
+ assert(opt::same_slice_identity(owners,value.unit_owners));
+ return Prepared{
+  spliced_unit:value.spliced_unit,
+  units:catalog.mutable(value.units),paths:catalog.mutable(value.paths),
+  borrowed:catalog.mutable(value.borrowed),unit_has_fork:catalog.mutable(value.unit_has_fork),
+  entry:value.entry,source_bytes:value.source_bytes,stats:value.stats,
+  seed_owner:value.seed_owner,catalog_owner:catalog,unit_owners:owners,wire_owner:value.wire_owner,
+ };
 }
 fn scanUnitFork(m:const Core&)->u8 {
  for node in m.nodes { if node.tag==squid_check_core::Tag.fork_ { return 2; } }
@@ -70,7 +87,7 @@ fn scanUnitFork(m:const Core&)->u8 {
 fn deinit(self_:Prepared&) {
  for &owners in self_.unit_owners {owners.nodes.release();owners.tables.release();}if self_.unit_owners.len!=0 {core_owners.free_slice(self_.unit_owners);}
  if self_.wire_owner.slot!=0 {self_.wire_owner.deinit();}
- self_.catalog_owner.release();self_=Prepared{};
+ self_.catalog_owner.release();self_.seed_owner.release();self_=Prepared{};
 }
 fn cachedCount(self_:const Prepared&)->i64 {var count:i64=0;for borrowed in self_.borrowed {if borrowed {count++;}}return count;}
 // Borrows Prepared. Every returned byte and diagnostic filename belongs to
@@ -109,16 +126,17 @@ fn reject(source:const Project&,entry_path:const u8[:],diagnostic:ConsumerDiagno
 // Project, source, syntax and solver owners are destroyed before returning.
 // The caller must validate seed wire/compiler/settings/source/import identity.
 fn prepare(entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,options:project::Options,dependency:OwnedFrozen&)->Preparation,Error {
- let loaded,error=project::loadCompiled(entry_path,options,dependency);if error!=Error.none {return Preparation.inactive,error;}var source=loaded;let value,failure=prepareProject(source,entry_path,output_identity,dependency.value);source.deinit();return value,failure;
+ let loaded,error=project::loadCompiled(entry_path,options,dependency);if error!=Error.none {return Preparation.inactive,error;}var source=loaded;let value,failure=prepareProject(source,entry_path,output_identity,dependency);source.deinit();return value,failure;
 }
-// Consumes no Project storage. Passing an empty dependency prepares an
-// entirely fresh checked Project. A rejection publishes only the first
-// diagnostic.
-fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,dependency:const Frozen&)->Preparation,Error {
- return prepareProjectMode(source,entry_path,output_identity,dependency,null);
-}
-fn prepareProjectMode(source:Project&,entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,dependency:const Frozen&,retained:Retained?)->Preparation,Error {
- if source.compiled_modules.len!=dependency.modules.len {return Preparation.inactive,Error.invalid_artifact;}
+// A borrowed module view cannot authorize publication. Check that the loader
+// used this exact seed before retaining any of its tables.
+fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,
+                  dependency:const OwnedFrozen?=null,retained:Retained?=null)->Preparation,Error {
+ var seed=Owner{};
+ if dependency {
+  if !opt::same_slice_identity(source.compiled_modules,dependency.value.modules) {return Preparation.inactive,Error.invalid_artifact;}
+  seed=dependency.owner;
+ } else if source.compiled_modules.len!=0 {return Preparation.inactive,Error.invalid_artifact;}
  if source.diagnostics.len!=0 {
   let issue=source.diagnostics.items[0];
   if issue.publication.present {
@@ -131,7 +149,7 @@ fn prepareProjectMode(source:Project&,entry_path:const u8[:],output_identity:opt
  }
  if output_identity.present {for unit in source.units.items {if output_identity.value==source.symbols.get(unit.filename) {return Preparation.inactive,Error.output_is_source;}}}
  if source.checking.workers>1 && source.checking.io && source.order.items.len>=16 && (source.compiled_modules.len==0 || retained==null) && source.input_mode==project::InputMode.project {
-  let prepared,error=preparePersistent(source,retained);
+  let prepared,error=preparePersistent(source,retained,seed);
   if error==Error.out_of_memory {return Preparation.inactive,error;}
   match prepared {ready=>{return prepared,Error.none;},_=>{}}
  }
@@ -149,7 +167,7 @@ fn prepareProjectMode(source:Project&,entry_path:const u8[:],output_identity:opt
   checked,error=project_check::checkProjectToFirstDiagnosticWithWorkers(source);
  }
  if error!=Error.none {project_check::releaseModuleDebits(debits);return Preparation.inactive,error;}
- let value,failure=prepareChecked(source,entry_path,checked);
+ let value,failure=prepareChecked(source,entry_path,checked,seed);
  if retained {
   match value {
    ready payload=>{retained.adopt(source,checked,parsed_symbols,debits);debits=default<ModuleDebit[:]>();},
@@ -159,11 +177,11 @@ fn prepareProjectMode(source:Project&,entry_path:const u8[:],output_identity:opt
  project_check::releaseModuleDebits(debits);
  checked.deinit();return value,failure;
 }
-fn prepareChecked(source:Project&,entry_path:const u8[:],checked:CheckedProject&)->Preparation,Error {
+fn prepareChecked(source:Project&,entry_path:const u8[:],checked:CheckedProject&,seed:Owner)->Preparation,Error {
  if checked.diagnostics.len!=0 {return rejectChecked(source,entry_path,checked.diagnostics[0]);}
  let owner,error=payload::init();if error!=Error.none {return Preparation.inactive,error;}
  var ready=Prepared{entry:source.entry,source_bytes:source.source_bytes,stats:Stats{body_elaborations:checked.body_elaborations,imported_schemes:checked.imported_schemes,normalization:checked.normalization},catalog_owner:owner};
- let issue,failure=lowerUnits(source,checked,ready);if failure!=Error.none {ready.deinit();return Preparation.inactive,failure;}
+ let issue,failure=lowerUnits(source,checked,ready,seed);if failure!=Error.none {ready.deinit();return Preparation.inactive,failure;}
  if issue.present {ready.deinit();return reject(source,entry_path,issue.value);}
  return Preparation.ready{publishPrepared(ready)},Error.none;
 }
@@ -198,67 +216,84 @@ fn lowerCheckedUnit(source: const Project&, checked: const squid_check_check::Ch
     return Error.none;
 }
 
-// Fills `ready` in unit order. A lowering diagnostic stops at its unit.
-// A module's display path is relative to the application entry. Nominal
-// schema hashes include that path. Rebind the clone, leaving the shared
-// bundle and all its other name ranges intact.
-fn rebaseOrigin(m:const Core&,origins:const squid_check_check::ModuleOrigins&,unit:u32,
-                span:squid_check_core::Name&,mapped:squid_check_core::Name[:],names:u8[>..]&)->Error {
- if span.len==0 {return Error.none;}
- if unit==0 || unit>mapped.len || origins.entries[unit-1].unit!=unit {return Error.invalid_artifact;}
- if mapped[unit-1].len==0 {
-  let name=origins.entries[unit-1].name;
-  if name==m.name(span) {mapped[unit-1]=span;}
-  else {
-   if names.len==0 {names.append(m.names);}
+// Nominal schema hashes include entry-relative display paths. Copy an
+// affected table on its first changed span. All other slices stay immutable.
+fn projectOrigins<T>(owner:Owner&,items:T[:]&,core:const Core&,
+                     origins:const squid_check_check::ModuleOrigins&,
+                     mapped:squid_check_core::Name[:],names:u8[>..]&)->Error {
+ var copied=false;
+ for item,index in items {
+  let span=item.diagnostic_origin;
+  if span.len==0 {continue;}
+  let unit=item.identity.unit;
+  if unit==0 || unit>mapped.len || origins.entries[unit-1].unit!=unit {return Error.invalid_artifact;}
+  if mapped[unit-1].len==0 {
+   let name=origins.entries[unit-1].name;
+   if name==core.name(span) {continue;}
+   if names.len==0 {names.append(core.names);}
    if name.len>0xffffffff-names.len {return Error.symbol_limit;}
    mapped[unit-1]=squid_check_core::Name{names.len as u32,name.len as u32};
    names.append(name);
   }
+  if !copied {
+   let records,error=payload::copy<T>(owner,items);
+   if error!=Error.none {return error;}
+   items=records;
+   copied=true;
+  }
+  items[index].diagnostic_origin=mapped[unit-1];
  }
- span=mapped[unit-1];
  return Error.none;
 }
 
 fn installCompiled(ready:Prepared&,source:const Project&,id:u32,core:const Core&)->Error {
  let origins=project_check::moduleOrigins(source);
  if origins.failure!=Error.none {return origins.failure;}
- var ir,error=payload::clone(core);
- if error!=Error.none {return error;}
+ var ir=core;
  var mapped:squid_check_core::Name[>..]=[];
  mapped.resize(origins.entries.len,squid_check_core::Name{..});
  var names:u8[>..]=[];
- for &nominal in ir.value.nominals {
-  let error=rebaseOrigin(core,origins,nominal.identity.unit,nominal.diagnostic_origin,mapped[..],names);
-  if error!=Error.none {ir.deinit();return error;}
- }
- for &op in ir.value.operation_names {
-  let error=rebaseOrigin(core,origins,op.identity.unit,op.diagnostic_origin,mapped[..],names);
-  if error!=Error.none {ir.deinit();return error;}
- }
+ let nominal_error=projectOrigins(ready.catalog_owner,ir.nominals,core,origins,mapped[..],names);
+ if nominal_error!=Error.none {return nominal_error;}
+ let operation_error=projectOrigins(ready.catalog_owner,ir.operation_names,core,origins,mapped[..],names);
+ if operation_error!=Error.none {return operation_error;}
  if names.len!=0 {
-  let bytes,error=ir.owner.copy(names[..]);
-  if error!=Error.none {ir.deinit();return error;}
-  ir.value.names=bytes;
+  let bytes,error=ready.catalog_owner.copy(names[..]);
+  if error!=Error.none {return error;}
+  ir.names=bytes;
+  ir.owner_id=squid_native::fresh_owner_id();
  }
+ ready.units[id-1]=ir;
  ready.borrowed[id-1]=true;
- ready.installUnit(id,ir,0);
+ ready.unit_has_fork[id-1]=scanUnitFork(ir);
  return Error.none;
 }
 
-fn lowerUnits(source:Project&,checked:CheckedProject&,ready:Prepared&)->opt::Option<ConsumerDiagnostic>,Error {
- let count=source.units.len;
- let error=allocateCatalog(ready,count);if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
+// Both serial lowering and the parallel coordinator install the same headers.
+// The latter does this while the workers are checking fresh modules.
+fn allocateProjectCatalog(ready:Prepared&,source:const Project&,seed:Owner)->Error {
+ let error=allocateCatalog(ready,source.units.len);
+ if error!=Error.none || source.compiled_modules.len==0 {return error;}
+ let owner,error=seed.retain();
+ if error!=Error.none {return error;}
+ ready.seed_owner=owner;
+ let modules=owner.sharedModules(source.compiled_modules);
+ for module,index in modules {
+  let id=(index+1) as u32;
+  if source.compiledModule(id)==null {continue;}
+  let error=ready.installCompiled(source,id,module.core);
+  if error!=Error.none {return error;}
+ }
+ return Error.none;
+}
+
+fn lowerUnits(source:Project&,checked:CheckedProject&,ready:Prepared&,seed:Owner)->opt::Option<ConsumerDiagnostic>,Error {
+ let error=allocateProjectCatalog(ready,source,seed);if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
  for unit,index in source.units.items {
   let id=(index+1) as u32;let path,error=ready.catalog_owner.copy(source.filename(id));if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}ready.paths[index]=path;
-  let compiled .= source.compiledModule(id);
-  if compiled {
-   let error=ready.installCompiled(source,id,compiled.core);
-   if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
-  } else {
-   let error=lowerCheckedUnit(source,checked.module(id).checked,id,ready,false);
-   if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
-  }
+  if source.compiledModule(id)!=null {continue;}
+  let error=lowerCheckedUnit(source,checked.module(id).checked,id,ready,false);
+  if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
   let ir .= ready.units[index];
   if ir.diagnostics.len!=0 {return loweringDiagnostic(ir,id,unit.source);}
  }
@@ -324,11 +359,16 @@ fn compileMode(entry_path:const u8[:],output_identity:opt::Option<const u8[:]>,o
   inactive=>{abort("inactive dependency preparation observed");},
   rejected payload=>{let result=payload.value;owned=Preparation.inactive;return result,Error.none;},
   ready payload=>{
+   // This one-shot caller holds the seed through emission. Drop the
+   // revision's extra reference before detaching unused interfaces.
+   var ready=payload.value;
+   owned=Preparation.inactive;
+   ready.seed_owner.release();
    if consume_interfaces {
-    if !dependency.owner.unique() {owned.deinit();return Result{},Error.invalid_artifact;}
-    for &module in dependency.value.modules {let owner,error=payload::init();if error!=Error.none {owned.deinit();return Result{},error;}var discarded=owner;dependency.owner.partitionInto(discarded,module.interface);discarded.deinit();module.interface=default<squid_reuse_principal_interface::Interface>();}
+    if !dependency.owner.unique() {ready.deinit();return Result{},Error.invalid_artifact;}
+    for &module in dependency.value.modules {let owner,error=payload::init();if error!=Error.none {ready.deinit();return Result{},error;}var discarded=owner;dependency.owner.partitionInto(discarded,module.interface);discarded.deinit();module.interface=default<squid_reuse_principal_interface::Interface>();}
    }
-   let result,failure=payload.value.emit();owned.deinit();return result,failure;
+   let result,failure=ready.emit();ready.deinit();return result,failure;
   },
  }
 }

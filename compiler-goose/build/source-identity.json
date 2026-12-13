@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/stdlib"
   },
-  "digest": "301f859a68795a825fce416828269da377f95587b7aa3204c02c2c5e88f440d1",
+  "digest": "214cd03921fa27f760383ad3c48a8ad7d3de0113a38895305b15da6723a41129",
   "goose": "/home/mewhhaha/src/squid-lang/build/bench/shrink-half/v2026.5-4/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -700,9 +700,9 @@
       "sha256": "ce16b52b15d170998ce80f20b1a2adcece076dbab81709b07af0177e45e95f34"
     },
     {
-      "bytes": 180713,
+      "bytes": 181273,
       "path": "src/reuse/dependency_payload.goose",
-      "sha256": "ac97a1846c1d36ce5ae5d3007a9fd381d1b9f35210409d7df433bc9a97e518ef"
+      "sha256": "6d911a784e5824e84e659822644e03c828d7d2149c468037f021aaba25e60441"
     },
     {
       "bytes": 4747,
@@ -780,9 +780,9 @@
       "sha256": "8321fa759378f299ad3a18693de5cba831709cd1bc73b3ceb38b09ce0a405d8c"
     },
     {
-      "bytes": 25025,
+      "bytes": 25835,
       "path": "src/reuse/partial_dependency.goose",
-      "sha256": "2cb2970e945315d7ae8aca3c03d0140ac943c377390f07dce5b836f88c9c8992"
+      "sha256": "9ad51e0efdebb8d159213f00fb73069e15573a83f8cdea7afe4c6bf485812e96"
     },
     {
       "bytes": 2445,
@@ -795,9 +795,9 @@
       "sha256": "1b8f0f40262e1ad8417087c2c25d1c83904d7c1aac8d88c2964ac52dc8f1ed3a"
     },
     {
-      "bytes": 12506,
+      "bytes": 12886,
       "path": "src/reuse/persistent_project.goose",
-      "sha256": "8b59aa43d050ae56749a78abb73c3d6e001b3b0aa23b3fac87a1c41ed72ebb9e"
+      "sha256": "700f5f7b1f3f20e11351507e184acb9725b44d017341e3298ed41e98b1aa0348"
     },
     {
       "bytes": 21735,
@@ -875,9 +875,9 @@
       "sha256": "28dcb68cbcc9e53a1fd8d0ddab2dd7091b21fa1ebb7482a5b2cf47160d5c4390"
     },
     {
-      "bytes": 17180,
+      "bytes": 17147,
       "path": "src/reuse/project_server.goose",
-      "sha256": "7bbb118fbf71e32c3df88b8457c571dab2491cb517192c28447f1e1b32ae0319"
+      "sha256": "bcbb9a59a5128ba422b9309f3e68b8c6b5a82cfe94be1e1b2d63a044eb8834f8"
     },
     {
       "bytes": 25138,
@@ -910,9 +910,9 @@
       "sha256": "ad64dca33c0023b49ae09303baac5cc716c1991036948de8a8c622f67f58102e"
     },
     {
-      "bytes": 40594,
+      "bytes": 40566,
       "path": "src/reuse/retained_project.goose",
-      "sha256": "28c0d6843de92e72edf455e9c894ddf56652119f600b81656931b518e943635b"
+      "sha256": "443b714e87aea2b99113a36eb3de102e11782c0cb005ac29108bf5b38ded5e66"
     },
     {
       "bytes": 33641,

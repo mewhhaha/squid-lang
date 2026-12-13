@@ -234,6 +234,15 @@ in parallel using the verified interfaces. If settings or reachability
 change, or the mixed build fails during loading, checking or lowering, the
 server retries from source and returns that result.
 
+The open project owns the verified tables after the file mapping closes.
+Each successful mixed build keeps one reference to those tables until its
+revision is released. It copies a nominal or operation table only when a
+display path changes relative to the application entry. The new paths and
+the affected name ranges belong to that revision, so schema hashes and
+diagnostics use the consumer's paths. On Linux the coordinator resolves
+module paths and indexes library exports before forking. Workers inherit
+these read-only tables and keep their own inference state.
+
 On Unix a session without a bundle can reuse a previous process's Wasm
 before it has retained Core. The compiler stores up to 16 builds of at least
 256 KiB of source under `$SQUID_CACHE_DIR/squid-project`. Each slot holds

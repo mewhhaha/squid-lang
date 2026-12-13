@@ -90,8 +90,7 @@ fn adoptPersistent(self_:Retained&,source:Project&,symbols:squid_parse_symbols::
 }
 
 fn prepareRetainableProject(source:Project&,entry_path:const u8[:],candidate:Retained&)->Preparation,Error {
- let empty=Frozen{..};
- return prepareProjectMode(source,entry_path,squid_support::none<const u8[:]>(),empty,candidate);
+ return prepareProject(source,entry_path,squid_support::none<const u8[:]>(),null,candidate);
 }
 
 fn sameWords(left:const u32[:],right:const u32[:])->bool {
