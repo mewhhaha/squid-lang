@@ -1,6 +1,7 @@
 """Recompute paired CPU savings and plot the three Wasm builds."""
 import json
 from pathlib import Path
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -8,7 +9,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-root = Path(__file__).parent
+callers = sys.argv[1:] == ["callers"]
+root = Path(__file__).parent / ("callers" if callers else ".")
 metrics, engine, *rows = map(json.loads, (root / "results.jsonl").read_text().splitlines())
 print(engine)
 samples = {(row["round"], row["tag"]): row["cpu_us"] / 1000 for row in rows}
@@ -25,7 +27,8 @@ for tag, baseline in times.items():
 ink, muted, green = "#152C40", "#516581", "#007667"
 fig, ax = plt.subplots(figsize=(9, 4))
 fig.subplots_adjust(left=.30, right=.86, top=.7, bottom=.2)
-fig.text(.065, .855, "Validate the vertex IDs once", fontsize=20, weight="bold", color=ink)
+title = "Validate IDs before calling the helper" if callers else "Validate the vertex IDs once"
+fig.text(.065, .855, title, fontsize=20, weight="bold", color=ink)
 fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
          fontsize=12, color=muted)
 labels = ["Runtime bounds checks", "Strict, repeated guard", "Strict, validated IDs"]

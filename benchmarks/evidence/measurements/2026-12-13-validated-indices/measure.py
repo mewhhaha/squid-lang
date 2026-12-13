@@ -16,9 +16,9 @@ def build(binary, source, checked=False):
         return client.build(timeout_ms=60000)
 
 
-def measure(before, after):
+def measure(before, after, variant="."):
     root = Path(__file__).resolve().parent
-    mesh = root / "mesh.sq"
+    mesh = root / variant / "mesh.sq"
     rejected = build(before, mesh)
     assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
     with tempfile.TemporaryDirectory() as tmp:
@@ -26,7 +26,8 @@ def measure(before, after):
         source = mesh.read_text()
         read = "    let j = ids[k]\n"
         assert source.count(read) == 1
-        guarded.write_text(source.replace(read, read + "    if j >= count:\n      return 0\n"))
+        limit = "positions.length / 3" if variant == "callers" else "count"
+        guarded.write_text(source.replace(read, read + f"    if j >= {limit}:\n      return 0\n"))
         metrics = {}
         for tag, binary, entry, checked in [
             ("guarded", before, guarded, False),

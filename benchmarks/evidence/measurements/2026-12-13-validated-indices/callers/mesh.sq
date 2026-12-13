@@ -1,0 +1,25 @@
+func valid (ids: &[U32]) -> (count: U32): Bool =>
+  for id in ids:
+    if id >= count:
+      return false
+  return true
+
+func sum (positions: &[U32]) -> (ids: &[U32]): U32 =>
+  let total = 0u32
+  for k in 0 .. ids.length:
+    let j = ids[k]
+    total := total + positions[j * 3] + positions[j * 3 + 1] + positions[j * 3 + 2]
+  return total
+
+io answer (last: U32): U32 =>
+  let points = Array.create 3072 1u32
+  let ids = @array.generate 65536 (func (i: U32) => return (i * 13) % 1024)
+  ids := self.push last
+  let positions = &points[0..points.length]
+  let indices = &ids[0..ids.length]
+  if not (valid indices (positions.length / 3)):
+    return 0
+  let total = 0u32
+  for pass in 0 .. 16:
+    total := total + sum positions indices
+  return total

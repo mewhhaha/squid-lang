@@ -2188,3 +2188,88 @@ fn validation_of_vertex_ids_survives_only_guaranteed_returns_and_matching_argume
         update(&mut client, &bad).assert_fails_with_code("index_proof_required");
     }
 }
+
+#[test]
+fn caller_proves_vertex_rows_through_a_reordered_wrapper() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/caller_validated_indices.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (id, expected) in [(0, 48), (1, 66), (2, 0), (u32::MAX, 0)] {
+        assert_eq!(word(&mut guest, "run", id), expected);
+    }
+    for bad in [
+        source.replace(" / 3", " / 2"),
+        source.replace("id >=", "id >"),
+        source.replace("ids[k]", "ids[k + 1]"),
+        source.replace("j * 3 + 2", "j * 3 + 3"),
+        source.replace("coordinates points ids", "coordinates ids points"),
+        source.replace(
+            "  return selected",
+            "  if count == 0:\n    return coordinates ids points\n  return selected",
+        ),
+        source.replace(
+            "  return selected ids points",
+            "  let f = selected ids\n  return f points",
+        ),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn callers_recheck_both_arrays_when_a_consumer_changes() {
+    let project = TempProject::new().unwrap();
+    let helper = r#"pub func sum (values: #[U32]) -> (ids: #[U32]): U32 =>
+  let total = 0u32
+  for i in ids:
+    total := total + values[i]
+  return total
+"#;
+    let path = project.write("table.sq", helper).unwrap();
+    let source = r#"import { sum } from "./table"
+func gather (values: own #[U32]) -> (ids: own #[U32]): U32 =>
+  for i in ids:
+    if i >= values.length:
+      return 0
+  return sum values ids
+io run (v: U32): U32 => return gather #[7u32, 11] #[1u32, v]
+"#;
+    let entry = project.write("main.sq", source).unwrap();
+    let mut client = session(
+        &entry,
+        BuildOptions {
+            emit_test_metadata: true,
+            ..BuildOptions::default()
+        },
+        30,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(word(&mut guest, "run", 0), 18);
+    assert_eq!(word(&mut guest, "run", 2), 0);
+    for bad in [
+        source.replace("  return sum", "  values := self.truncate 0\n  return sum"),
+        source.replace(
+            "  return sum",
+            "  if ids.length > 0:\n    ids[0] := 42\n  return sum",
+        ),
+        source.replace("  return sum", "  ids := self.push 42\n  return sum"),
+    ] {
+        update(&mut client, &bad).assert_fails_with_code("index_proof_required");
+    }
+    update(&mut client, source).assert_ok();
+    client.update(&path, helper.replace("values[i]", "values[i * 3 + 2]"));
+    client
+        .build()
+        .unwrap()
+        .assert_fails_with_code("index_proof_required");
+    update(
+        &mut client,
+        &source.replace("values.length", "values.length / 3"),
+    )
+    .assert_ok();
+}

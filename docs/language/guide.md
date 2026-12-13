@@ -490,26 +490,33 @@ width, handle zero before dividing and loop over `0 .. width` for the
 columns. Using a value from the row to index another array still needs
 its own proof.
 
-When separate arrays hold indices and values, check the indices before
-using them. In strict mode the following lookup needs no repeated guard.
+When separate arrays hold indices and values, check the indices once.
+In strict mode you can put the lookup in a helper and decide how to
+handle invalid input in the caller.
 
 ```squid
 func gather_sum (values: &[U32]) -> (ids: &[U32]): U32 =>
-  for id in ids:
-    if id >= values.length:
-      return 0
   let total = 0u32
   for id in ids:
     total := total + values[id]
   return total
+
+func checked_sum (values: &[U32]) -> (ids: &[U32]): U32 =>
+  for id in ids:
+    if id >= values.length:
+      return 0
+  return gather_sum values ids
 ```
 
-The first loop must check every index. A `break` or `continue` on an
-invalid value would still reach the second loop. If you change the index
-list, validate it again. The same proof works with `values[ids[k]]` when
-the loop over `k` covers `0 .. ids.length`. To index triples, validate
-against `values.length / 3` and use `values[id * 3 + 2]` for the last
-column. See the [complete validator example](../../compiler-goose/tests/fixtures/validated_indices.sq).
+Every call to `gather_sum` needs the same guarantee. A `break` or
+`continue` on an invalid index would still reach the call. If you
+change the list, validate it again. The same proof works with
+`values[ids[k]]` when `k` runs over `0 .. ids.length`.
+
+For triples, validate against `values.length / 3` and use
+`values[id * 3 + 2]` for the last column. You can put the check in
+a [Boolean validator](../../compiler-goose/tests/fixtures/validated_indices.sq)
+or pass the two collections through a [wrapper](../../compiler-goose/tests/fixtures/caller_validated_indices.sq).
 
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.

@@ -503,6 +503,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   invalidates the collection guarantee. Reading `ids[k]` still requires
   a proof for `k`. Using the result to index a second collection also
   requires the validated limit to match its current length or row capacity.
+  A direct helper can require that the indices in one parameter select
+  elements of another parameter, or complete rows with a constant width
+  from 1 through 64. Every direct call must establish the relationship
+  or forward it using its own parameters. Parameter order may change.
+  A function used as a callback, an exported host entry or a function
+  with no callers cannot rely on this inferred relationship.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

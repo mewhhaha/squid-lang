@@ -54,8 +54,8 @@ struct Fact {
     checked_sum_b: u32 = 0,
     simd_u8_bound_binding: u32 = 0,
     simd_u8_bound_const: u32 = 0,
-    // Every value in this exact collection is below element_limit. A
-    // second traversal can also attach that bound to its iteration value.
+    // A scan associates a collection version with a strict limit.
+    // An iteration links its binding to the same collection version.
     element_source: u32 = 0,
     element_limit: u32 = 0,
     element_binding: u32 = 0,
@@ -94,6 +94,8 @@ struct Failure {
     nested: FieldRef = FieldRef {..},
     declared_only: bool = false,
     callback_parameter: u32 = 0,
+    table_argument: u32 = 0,
+    row_width: u32 = 0,
 }
 
 struct OwnerPath {
@@ -3029,35 +3031,61 @@ fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: c
 // A strict row bound of floor(length / stride) leaves room for every
 // column below stride, even when the last row is incomplete. In particular
 // (row + 1) * stride <= length, so neither the product nor the offset wraps.
-fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u32[:],
-                 owner: u32, bound: u32, stride: u32) -> bool {
+fn rowCapacity(units: const Module[:], m: const Module&, definitions: const u32[:], bound: u32) -> u32, u32 {
     let source = origin(m, definitions, bound);
-    if source == 0 { return false; }
+    if source == 0 { return 0, 0; }
     let n = m.node(source);
     if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) ||
-        scalarOperator(units, m, n) != core::Op.div || !sameTerm(units, m, definitions, n.b, stride) {
-        return false;
-    }
-    let measured = lengthOwner(units, m, origin(m, definitions, n.a));
-    return measured != 0 && keepsLength(m, definitions, owner, measured);
+        scalarOperator(units, m, n) != core::Op.div { return 0, 0; }
+    return lengthOwner(units, m, origin(m, definitions, n.a)), n.b;
+}
+
+fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u32[:],
+                 owner: u32, bound: u32, stride: u32) -> bool {
+    let measured, width = rowCapacity(units, m, definitions, bound);
+    return measured != 0 && sameTerm(units, m, definitions, width, stride) &&
+        keepsLength(m, definitions, owner, measured);
 }
 
 // Follow scalar lets, but never look through a length-preserving change
 // to the indices themselves. Even one element write can invalidate the scan.
-fn elementLimit(m: const Module&, definitions: const u32[:], value: u32, fact: const Fact&) -> u32 {
-    if fact.element_source == 0 { return 0; }
-    if fact.element_binding != 0 {
-        return if local(m, value) == fact.element_binding { fact.element_limit } else { 0 };
-    }
+fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts: const Fact[:]) -> u32 {
     let source = origin(m, definitions, value);
     if source == 0 { return 0; }
     let n = m.node(source);
     if (n.tag == core::Tag.array_op && m.arrayOperation(source) == collections::Op.get) ||
         (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
         let args = m.children(source);
-        if args.len == 2 && local(m, args[0]) == fact.element_source { return fact.element_limit; }
+        if args.len == 2 { return local(m, args[0]); }
+    }
+    let binding = local(m, source);
+    if binding != 0 {
+        for &fact in facts {
+            if fact.element_binding == binding { return fact.element_source; }
+        }
     }
     return 0;
+}
+
+// A value read from the validated list indexes either individual elements
+// or complete rows. The destination may change if it keeps its length.
+fn validatedIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
+                    owner: u32, indices: u32, stride: u32, facts: const Fact[:]) -> bool {
+    if indices == 0 || owner == 0 { return false; }
+    for &fact in facts {
+        if fact.element_source != indices || fact.element_limit == 0 { continue; }
+        var measured: u32 = 0;
+        if stride == 1 {
+            measured = lengthOwner(units, m, origin(m, definitions, fact.element_limit));
+        } else {
+            let table, divisor = rowCapacity(units, m, definitions, fact.element_limit);
+            let width, known = sameConstU32(m, definitions, divisor);
+            if !known || width != stride { continue; }
+            measured = table;
+        }
+        if keepsLength(m, definitions, owner, measured) { return true; }
+    }
+    return false;
 }
 
 fn checkProductFitsOwner(
@@ -3090,6 +3118,7 @@ fn checkProductFitsOwner(
 
     // 2. Find strict upper bound `rows` for `r` (`r < rows`)
     let r_b = local(m, r);
+    let indices = elementSource(m, definitions, r, facts);
     let exact_owner_len = ownerExactLengthNode(units, m, definitions, owner_node);
     var fi: i64 = facts.len;
     while fi > 0 {
@@ -3103,7 +3132,7 @@ fn checkProductFitsOwner(
         } else if cf.comparison == core::Op.greater && sameTerm(units, m, definitions, cf.right, r) {
             rows = cf.left;
         }
-        if rows == 0 { rows = elementLimit(m, definitions, r, cf); }
+        if rows == 0 && indices != 0 && cf.element_source == indices { rows = cf.element_limit; }
         if rows == 0 { continue; }
 
         // A loop may use the capacity directly or guard a smaller row count.
@@ -3336,12 +3365,8 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
-            for &fact in facts {
-                let limit = elementLimit(m, definitions, index, fact);
-                if limit == 0 { continue; }
-                let measured = lengthOwner(units, m, origin(m, definitions, limit));
-                if keepsLength(m, definitions, owner_binding, measured) { return Failure {..}; }
-            }
+            let indices = elementSource(m, definitions, index, facts);
+            if validatedIndices(units, m, definitions, owner_binding, indices, 1, facts) { return Failure {..}; }
             if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
             let exact_len = ownerExactLengthNode(units, m, definitions, owner);
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
@@ -5264,13 +5289,18 @@ recursive fn collectPatternLengthFacts(units: const Module[:], m: const Module&,
 // The strict part of a function signature is a list of parameter bounds.
 // Rebuild it on every changed project, including for reused Core bodies.
 // Each round checks the new requirements or forwards them to callers.
-struct Minimum {
+struct Requirement {
     function: BindingRef,
     parameter: u32,
     field: FieldRef = FieldRef {..},
     nested: FieldRef = FieldRef {..},
     declared_only: bool = false,
-    count: u32,
+    // A nonzero stride requires every element of the indices parameter
+    // to select a complete row of the destination parameter. Otherwise
+    // count is the minimum length of the destination or its field.
+    stride: u32 = 0,
+    indices: u32 = 0,
+    count: u32 = 0,
     source_unit: u32,
     source: u32,
     previous: i64 = -1,
@@ -5280,7 +5310,7 @@ struct Minimum {
 
 struct ProofPass {
     units: const Module[:],
-    needs: Minimum[>..<]&,
+    needs: Requirement[>..<]&,
     heads: dictionary<BindingRef, i64>&,
     visited: bool[>..<]&,
     caller: u32 = 0,
@@ -5294,7 +5324,11 @@ fn firstNeed(pass: const ProofPass&, target: BindingRef) -> i64 {
     return -1;
 }
 
-fn recordMinimum(pass: ProofPass&, m: const Module&, ordinal: i64, item: Minimum) -> bool {
+fn acceptsRequirements(body: const core::Body&) -> bool {
+    return body.is_function && !body.exported && !body.runtime && !body.is_kernel && body.test_kind == 0;
+}
+
+fn recordRequirement(pass: ProofPass&, m: const Module&, ordinal: i64, item: Requirement) -> bool {
     var next = item;
     next.function = BindingRef {m.unit, pass.caller};
     next.parameter = ordinal as u32;
@@ -5308,6 +5342,7 @@ fn recordMinimum(pass: ProofPass&, m: const Module&, ordinal: i64, item: Minimum
         // A type guarantee implies a value guarantee, but a value
         // guarantee alone cannot cover a later replacement.
         if old.parameter == next.parameter && (old.declared_only || !next.declared_only) &&
+            old.indices == next.indices && old.stride == next.stride &&
             old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
     }
     pass.heads.insert(next.function, pass.needs.len);
@@ -5372,10 +5407,10 @@ recursive fn traceFieldType(m: const Module&, span: types::List, root: u32, name
 
 // A callback may replace any field. Only a guarantee on every value of
 // the instantiated record type survives, never a guard on the old value.
-fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Minimum) -> bool {
+fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Requirement) -> bool {
     if need.field.symbol == 0 { return false; }
     let body .= m.body(pass.caller);
-    if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
+    if !body || !acceptsRequirements(body) { return false; }
     let name = fieldName(pass.units, need.field);
     let inner = fieldName(pass.units, need.nested);
     var root = withoutUsage(m, ty);
@@ -5386,7 +5421,7 @@ fn requireDeclaredMinimum(pass: ProofPass&, m: const Module&, ty: u32, need: Min
             if p.binding == 0 || withoutUsage(m, p.ty) != root { continue; }
             var next = need;
             next.declared_only = true;
-            return recordMinimum(pass, m, pi, next);
+            return recordRequirement(pass, m, pi, next);
         }
         let prior, proven = traceFieldType(m, body.scheme.obligations, root, name, inner, need.count, 0, budget);
         if proven { return true; }
@@ -5408,7 +5443,7 @@ fn instantiatedParameter(m: const Module&, signature: u32, ordinal: u32) -> u32 
     return 0;
 }
 
-fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], target: OwnerPath, facts: const Fact[:], need: Minimum) -> bool {
+fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], target: OwnerPath, facts: const Fact[:], need: Requirement) -> bool {
     var path = target;
     // A local alias can name the collection or an enclosing record.
     // Compose only complete paths, never a truncated prefix.
@@ -5430,7 +5465,7 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
     if path.binding == 0 || path.idx_binding != 0 || path.has_idx_const { return false; }
     if lastOwnerInvalidation(m, definitions, path.binding, facts) >= 0 { return false; }
     let body .= m.body(pass.caller);
-    if !body || !body.is_function || body.exported || body.runtime || body.is_kernel || body.test_kind != 0 { return false; }
+    if !body || !acceptsRequirements(body) { return false; }
     var next = need;
     if path.field1 != 0 {
         let first = m.fieldSpelling(path.field1);
@@ -5452,7 +5487,7 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
             if path.binding != p.binding { continue; }
         } else if !keepsLength(m, definitions, path.binding, p.binding) { continue; }
         if lastOwnerInvalidation(m, definitions, p.binding, facts) >= 0 { return false; }
-        return recordMinimum(pass, m, pi, next);
+        return recordRequirement(pass, m, pi, next);
     }
     return requireDeclaredMinimum(pass, m, m.binding(path.binding).ty, next);
 }
@@ -5460,9 +5495,38 @@ fn requireMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:],
 fn inferMinimum(pass: ProofPass&, m: const Module&, definitions: const u32[:], path: OwnerPath, index: u32, facts: const Fact[:], site: u32) -> bool {
     let k, known = sameConstU32(m, definitions, index);
     if !known || k == 0xffffffff { return false; }
-    return requireMinimum(pass, m, definitions, path, facts, Minimum {
+    return requireMinimum(pass, m, definitions, path, facts, Requirement {
         function: BindingRef {binding: 0, ..}, parameter: 0,
         count: k + 1, source_unit: m.unit, source: site, ..});
+}
+
+// A forwarded relationship needs both actual bindings. Never transfer an
+// index list by equal length, or infer a requirement for a host entry.
+fn requireIndices(pass: ProofPass&, m: const Module&, owner: u32, indices: u32, need: Requirement) -> bool {
+    if owner == 0 || indices == 0 { return false; }
+    let body .= m.body(pass.caller);
+    if !body || !acceptsRequirements(body) { return false; }
+    let params = m.bodyParameters(body);
+    let table = findParamOrdinal(params, owner);
+    let ids = findParamOrdinal(params, indices);
+    if table < 0 || ids < 0 { return false; }
+    var next = need;
+    next.indices = ids as u32;
+    return recordRequirement(pass, m, table, next);
+}
+
+fn inferAccess(pass: ProofPass&, m: const Module&, definitions: const u32[:], owner: u32,
+               index: u32, facts: const Fact[:], site: u32) -> bool {
+    if inferMinimum(pass, m, definitions, extractOwnerPath(m, definitions, owner), index, facts, site) { return true; }
+    let table = local(m, owner);
+    if table == 0 || lastOwnerInvalidation(m, definitions, table, facts) >= 0 { return false; }
+    let product, column, offset = matchAddConst(pass.units, m, definitions, index);
+    let row, stride, known = matchSmallMultiple(pass.units, m, definitions, if offset { product } else { index });
+    if !known || column >= stride { return false; }
+    let ids = elementSource(m, definitions, row, facts);
+    return requireIndices(pass, m, table, ids, Requirement {
+        function: BindingRef {binding: 0, ..}, parameter: 0,
+        stride: stride, source_unit: m.unit, source: site, ..});
 }
 
 fn declaredMemberType(m: const Module&, ty: u32, member: const u8[:]) -> u32 {
@@ -5550,7 +5614,7 @@ fn forwardedRecord(units: const Module[:], m: const Module&, definitions: const 
     return params[summary.param_idx];
 }
 
-fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> Failure {
+fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> Failure {
     let reference = m.node(id).tag == core::Tag.reference;
     let ref = if reference { m.reference(id) } else { m.call(id).target };
     let target = referenceTarget(units, m, ref);
@@ -5565,6 +5629,17 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
         if !repeated { pass.needs[ni].seen++; }
         if !reference && need.parameter >= m.children(id).len { return Failure {node: id, ..}; }
         let arg = if reference { id } else { m.children(id)[need.parameter] };
+        if need.stride != 0 {
+            if reference || need.indices >= m.children(id).len { return Failure {node: id, ..}; }
+            let list = m.children(id)[need.indices];
+            let owner = local(m, arg);
+            let indices = local(m, list);
+            if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
+                (validatedIndices(units, m, definitions, owner, indices, need.stride, facts) ||
+                 requireIndices(pass, m, owner, indices, need)) { continue; }
+            return Failure {node: list, source: need.source, source_unit: need.source_unit,
+                table_argument: need.parameter + 1, row_width: need.stride, ..};
+        }
         var budget: i64 = 192;
         var range = Interval {0, 0xffffffff};
         // A function reference can be invoked with any value allowed by
@@ -5615,7 +5690,7 @@ fn checkMinimums(pass: ProofPass&, units: const Module[:], m: const Module&, def
     return Failure {..};
 }
 
-fn unproven(need: Minimum) -> Failure {
+fn unproven(need: Requirement) -> Failure {
     return Failure {node: need.source, unit: need.source_unit, ..};
 }
 
@@ -5624,7 +5699,8 @@ fn unproven(need: Minimum) -> Failure {
 // forwarding can specialize a generic record or wrap it in another record.
 // An unrelated type parameter (including the element type of #[a]) cannot
 // supply the missing length.
-fn generalizesMinimum(units: const Module[:], need: Minimum) -> bool {
+fn generalizesMinimum(units: const Module[:], need: Requirement) -> bool {
+    if need.stride != 0 { return false; }
     let m .= units[need.function.unit - 1];
     let body .= m.body(need.function.binding);
     if !body || body.scheme.variables.len == 0 { return false; }
@@ -5691,6 +5767,16 @@ fn checkUses(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
 }
 
 fn describeFailure(units: const Module[:], failure: Failure, origin_path: const u8[:], message: u8[>..]&) {
+    if failure.table_argument != 0 {
+        message.append("Check that every index in this argument is below the length of argument ");
+        squid_direct_function::appendU32Dec(message, failure.table_argument);
+        if failure.row_width != 1 {
+            message.append(" divided by ");
+            squid_direct_function::appendU32Dec(message, failure.row_width);
+        }
+        message.append(" before calling this function.");
+        return;
+    }
     if failure.minimum == 0 {
         if failure.impossible { message.append("Index is outside the collection's bounds"); }
         else { message.append("Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."); }
@@ -5728,7 +5814,7 @@ fn check(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
 }
 
 fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
-    var needs: Minimum[>..<] = [];
+    var needs: Requirement[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
     var pass = ProofPass {units: units, needs: needs, heads: heads, visited: visited, ..};
@@ -6224,7 +6310,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             return visitSuite(pass, units, graph, definitions, m.children(id), facts, depth, n.tag != core::Tag.use_batch);
         }
         if pass.end != 0 && (n.tag == core::Tag.call || n.tag == core::Tag.reference) {
-            let failed = checkMinimums(pass, units, m, definitions, id, facts[..]);
+            let failed = checkRequirements(pass, units, m, definitions, id, facts[..]);
             if failed.node != 0 { return failed; }
         }
         if pass.end == 0 && n.tag == core::Tag.array_op {
@@ -6232,7 +6318,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             if op == collections::Op.get || op == collections::Op.set {
                 let args = m.children(id);
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
-                if failed.node != 0 && (failed.impossible || !inferMinimum(pass, m, definitions, extractOwnerPath(m, definitions, args[0]), args[1], facts[..], id)) { return failed; }
+                if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) { return failed; }
                 squid_direct_proven::markProven(m.unit, id);
             } else {
                 let lc = simdOpLaneCount(op);
@@ -6314,7 +6400,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 operation == ops::Op.at || operation == ops::Op.link) {
                 let args = m.children(id);
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
-                if failed.node != 0 && (failed.impossible || !inferMinimum(pass, m, definitions, extractOwnerPath(m, definitions, args[0]), args[1], facts[..], id)) { return failed; }
+                if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) { return failed; }
                 squid_direct_proven::markProven(m.unit, id);
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.view {
@@ -6365,7 +6451,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 if step.kind == core::UpdateKind.index {
                     if ordinal == 0 {
                         let failed = access(units, m, definitions, id, root, step.index, facts[..]);
-                        if failed.node != 0 && (failed.impossible || !inferMinimum(pass, m, definitions, extractOwnerPath(m, definitions, root), step.index, facts[..], id)) { return failed; }
+                        if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, root, step.index, facts[..], id)) { return failed; }
                     } else {
                         var step_ok = false;
                         let typed_idx = storage::indexLength(m.types, m.typeOf(step.index));
@@ -6549,13 +6635,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 let pattern = m.pattern(loop_.pattern);
                 let source = local(m, loop_.first);
                 if pattern.tag == core::PatternTag.bind && source != 0 {
-                    for fi in 0..saved {
-                        var fact = facts[fi];
-                        if fact.element_source == source && fact.element_binding == 0 {
-                            fact.element_binding = pattern.a;
-                            facts.push(fact);
-                        }
-                    }
+                    facts.push(Fact {owner: 0, index: 0, element_source: source, element_binding: pattern.a, ..});
                 }
             }
             var added: Fact[32] = [Fact {0, 0, ..}; 32];

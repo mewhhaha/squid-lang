@@ -69,9 +69,26 @@ ordinary bounds check on the inner access still runs independently.
 The [fixture](../../compiler-goose/tests/fixtures/validated_indices.sq)
 uses an incomplete final vertex. [The site survey and paired Wasm
 measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/)
-cover the corresponding navigation mesh pattern. Propagating the
-guarantee into a separate consumer function would require checking
-its other callers, including indirect uses.
+cover the corresponding navigation mesh pattern. The original survey
+predates propagation into consumer functions.
+
+### Direct consumers of validated indices
+
+When a helper reads `table[ids[k]]` or iterates over `ids` and reads
+`table[id]`, the caller can establish the bound. The strict pass records
+the positions of the two parameters and the row width. It also recognizes
+`table[id * width + column]` for small constant widths and a constant
+column strictly below the width. The proof of `k` remains independent.
+
+The same rounds that check minimum lengths verify each direct call.
+A forwarding wrapper maps both parameters by binding, so a change
+of argument order preserves their roles. A second call without matching
+validation, a partial application, or an indirect use blocks the proof.
+When a helper changes, the compiler rechecks its callers, including
+reused bodies. No proof metadata crosses the session protocol.
+
+See the [wrapper fixture](../../compiler-goose/tests/fixtures/caller_validated_indices.sq)
+and [caller benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/callers/).
 
 ## December 12, 2026 survey
 

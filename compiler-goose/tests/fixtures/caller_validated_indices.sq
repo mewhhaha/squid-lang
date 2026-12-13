@@ -1,0 +1,21 @@
+func coordinates (points: &[U32]) -> (ids: &[U32]): U32 =>
+  let total = 0u32
+  for k in 0 .. ids.length:
+    let j = ids[k]
+    total := total + points[j * 3] + points[j * 3 + 2]
+  return total
+
+func selected (ids: &[U32]) -> (points: &[U32]): U32 =>
+  return coordinates points ids
+
+func checked (points: &[U32]) -> (ids: &[U32]): U32 =>
+  let count = points.length / 3
+  for id in ids:
+    if id >= count:
+      return 0
+  return selected ids points
+
+io run (v: U32): U32 =>
+  let points = #[3u32, 5, 7, 11, 13, 17, 19]
+  let ids = #[1u32, v, 0]
+  return checked &points[0..7] &ids[0..3]
