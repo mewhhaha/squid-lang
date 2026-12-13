@@ -3021,6 +3021,22 @@ fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: c
     return 0;
 }
 
+// A strict row bound of floor(length / stride) leaves room for every
+// column below stride, even when the last row is incomplete. In particular
+// (row + 1) * stride <= length, so neither the product nor the offset wraps.
+fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u32[:],
+                 owner: u32, bound: u32, stride: u32) -> bool {
+    let source = origin(m, definitions, bound);
+    if source == 0 { return false; }
+    let n = m.node(source);
+    if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) ||
+        scalarOperator(units, m, n) != core::Op.div || !sameTerm(units, m, definitions, n.b, stride) {
+        return false;
+    }
+    let measured = lengthOwner(units, m, origin(m, definitions, n.a));
+    return measured != 0 && keepsLength(m, definitions, owner, measured);
+}
+
 fn checkProductFitsOwner(
     units: const Module[:],
     m: const Module&,
@@ -3057,7 +3073,7 @@ fn checkProductFitsOwner(
         fi--;
         let cf = facts[fi];
         var rows: u32 = 0;
-        if cf.loop_end != 0 && cf.index != 0 && r_b != 0 && cf.index == r_b {
+        if cf.loop_end != 0 && !cf.upper_only && cf.index != 0 && r_b != 0 && cf.index == r_b {
             rows = cf.loop_end;
         } else if cf.comparison == core::Op.less && sameTerm(units, m, definitions, cf.left, r) {
             rows = cf.right;
@@ -3066,7 +3082,8 @@ fn checkProductFitsOwner(
         }
         if rows == 0 { continue; }
 
-        // Path A: division guard `rows <= owner.length / stride` (guaranteed non-overflowing!)
+        // A loop may use the capacity directly or guard a smaller row count.
+        if isRowCapacity(units, m, definitions, owner_binding, rows, stride) { return true; }
         var gi: i64 = facts.len;
         while gi > 0 {
             gi--;
@@ -3080,14 +3097,7 @@ fn checkProductFitsOwner(
                 lo_n = gf.right; hi_n = gf.left;
             }
             if lo_n != 0 && (sameTerm(units, m, definitions, lo_n, rows) || hasLeFact(units, m, definitions, rows, lo_n, facts)) {
-                let hsrc = origin(m, definitions, hi_n);
-                let hn = m.node(hsrc);
-                if hn.ty == types::u32_type && (hn.tag == core::Tag.scalar || hn.tag == core::Tag.associated) &&
-                    scalarOperator(units, m, hn) == core::Op.div &&
-                    sameTerm(units, m, definitions, hn.b, stride) {
-                    let div_o = lengthOwner(units, m, origin(m, definitions, hn.a));
-                    if div_o != 0 && keepsLength(m, definitions, owner_binding, div_o) { return true; }
-                }
+                if isRowCapacity(units, m, definitions, owner_binding, hi_n, stride) { return true; }
             }
         }
 

@@ -452,6 +452,12 @@ unique ownership (`own`) rather than separate grow/resize types:
   preserve the receiver type, including a fixed length supplied by the
   caller. Explicit owned array annotations still constrain the argument.
   An indexing requirement alone establishes no minimum length.
+- **Complete rows** in strict index mode use the current array or view
+  length. For a positive `U32` width `w`, the strict bounds
+  `i < a.length / w` and `j < w` prove `a[i * w + j]` is in bounds.
+  The product and sum cannot wrap. The same rule covers `a[i * w]`.
+  Reusing a row count requires the measured length and width to remain
+  valid. This rule makes no claim that `a.length` is divisible by `w`.
 - **Caller-proved bounds** apply in strict index mode. A constant index
   `k` into a parameter or a collection reached through up to two named
   fields can require at least `k + 1` elements at each direct call. A

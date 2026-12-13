@@ -2017,3 +2017,86 @@ io run (n: U32): U32 =>
         assert_eq!(word(&mut guest(&restored), "run", 3), 9);
     }
 }
+
+#[test]
+fn complete_rows_prove_columns_but_not_the_remainder() {
+    let source = r#"func sum (a: &[U32]): U32 =>
+  let total = 0u32
+  for i in 0 .. a.length / 12:
+    let start = i * 12
+    total := total + a[start] + a[start + 11]
+  return total
+
+io read (n: U32): U32 =>
+  let a = Array.create n 1u32
+  return sum &a[0..n]
+"#;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |trap| {
+        source_span(source, trap).starts_with("a[start")
+    });
+    let mut instance = guest(&result);
+    for n in [0, 1, 11, 12, 13, 23, 24, 35, 36] {
+        assert_eq!(word(&mut instance, "read", n), 2 * (n / 12));
+    }
+    for bad in [
+        source.replace("start + 11", "start + 12"),
+        source.replace("i * 12", "i * 13"),
+        source.replace("a.length / 12", "a.length / 12 + 1"),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+    reject_index_proof(
+        r#"io stale (a: own #[U32]): U32 =>
+  let rows = a.length / 8
+  a := self.truncate 0
+  let total = 0u32
+  for i in 0 .. rows:
+    total := total + a[i * 8 + 7]
+  return total
+"#,
+        "index_proof_required",
+    );
+}
+
+#[test]
+fn dynamic_rows_track_the_stride_and_the_measured_array() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/complete_rows.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut instance = guest(&result);
+    for (width, expected) in [
+        (0, 0),
+        (1, 28),
+        (2, 21),
+        (3, 21),
+        (4, 10),
+        (7, 28),
+        (8, 0),
+        (u32::MAX, 0),
+    ] {
+        assert_eq!(word(&mut instance, "run", width), expected);
+    }
+    reject_index_proof(
+        &source.replace("    for j", "    width := width + 1\n    for j"),
+        "index_proof_required",
+    );
+
+    let guarded = r#"func pick (a: #[U32]) -> (b: #[U32]) -> (i: U32): U32 =>
+  if i < a.length / 3:
+    return a[i * 3 + 2]
+  return 0
+io run (i: U32): U32 => pick #[1u32, 2, 3] #[] i
+"#;
+    let result = strict_compile(guarded, false);
+    assert_no_bounds(&result, |_| true);
+    let mut instance = guest(&result);
+    assert_eq!(word(&mut instance, "run", 0), 3);
+    assert_eq!(word(&mut instance, "run", 1), 0);
+    for bad in [
+        guarded.replace("i <", "i <="),
+        guarded.replace("return a[", "return b["),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}

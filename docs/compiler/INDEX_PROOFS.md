@@ -32,6 +32,24 @@ ordinary ownership checks still apply to the updated siblings.
 See the [executed and rejected cases](../../tools/squid-cli/tests/serve_soundness_and_misc/index_proofs.rs)
 and the [user guide](../language/guide.md#named-owners-and-explicit-copies).
 
+### Complete rows in flat arrays and views
+
+Given a positive stride `s`, `r < floor(length / s)` implies
+`(r + 1) * s <= length` in mathematical integers. With `c < s`,
+both `r * s` and `r * s + c` are representable and below the same
+collection's current length. The prover recognizes the quotient
+itself as a strict upper bound, or a smaller count guarded by that
+quotient. Inclusive bounds cannot stand in for strict ones.
+
+The examples behind this rule are Gdev's eight-value fall records,
+Wchair's twelve-value props and Ink's three-index triangles. Before
+the change, strict mode rejected the first and last column in all
+16 reduced cases (array and view, widths 3, 4, 8 and 12). It now accepts
+those reads and still rejects all eight one-past-the-row cases.
+[Measurements](../../benchmarks/evidence/measurements/2026-12-13-complete-rows/)
+cover a loop and a reduced prop decoder. The executed tests also cover
+variable strides, changed bindings and incomplete rows.
+
 ## December 12, 2026 survey
 
 The baseline was Squid `10781504`. For each compiler, a diagnostic build

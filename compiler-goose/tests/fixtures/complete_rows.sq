@@ -1,0 +1,9 @@
+func sum (a: #[U32]) -> (width: U32): U32 =>
+  if width == 0:
+    return 0
+  let total = 0u32
+  for i in 0 .. a.length / width:
+    for j in 0 .. width:
+      total := total + a[i * width + j]
+  return total
+io run (n: U32): U32 => return sum #[1u32, 2, 3, 4, 5, 6, 7] n

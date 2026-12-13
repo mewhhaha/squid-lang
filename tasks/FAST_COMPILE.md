@@ -3,6 +3,21 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Wasm compaction and combined result, 13 December 2026
+
+[Compared directly with PR #60](../benchmarks/evidence/measurements/2026-12-13-gdev-compaction/),
+the shared prelude and bulk Wasm moves saved a median 48.9 ms
+of total CPU (1.30%). The elapsed saving of 2.3 ms was inconclusive
+over 32 cold Gdev pairs. The candidate median was 1,151 ms on this
+busy host, 1,087 ms above the target. Timing noise exceeds the
+expected gains from more small copy optimizations.
+
+[Complete rows](../benchmarks/evidence/measurements/2026-12-13-complete-rows/)
+now compile in strict mode with fewer checks inside the loop.
+The reduced Wchair decoder used 3.5% less Wasm CPU in Node.
+This is a guest execution result. Gdev's compile benchmark keeps
+runtime index checks enabled.
+
 ## Shared prelude index, 13 December 2026
 
 [Cold Gdev](../benchmarks/evidence/measurements/2026-12-13-gdev-prelude/) retired

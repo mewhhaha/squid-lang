@@ -1,0 +1,13 @@
+func sum (a: #[U32]): U32 =>
+  let total = 0u32
+  for i in 0 .. a.length / 12:
+    let start = i * 12
+    total := total + a[start] + a[start + 11]
+  return total
+
+io answer (n: U32): U32 =>
+  let items = Array.create n 1u32
+  let total = 0u32
+  for pass in 0 .. 64:
+    total := total + sum items
+  return total

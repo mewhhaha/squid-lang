@@ -471,6 +471,25 @@ or `while pos <= lim:`) and inductive constant upper bounds on carried `U32`
 locals (such as `max_w` clamped by `<= 157`), eliminating bounds checks inside
 `while` loops just as in `for i in 0..n:` loops.
 
+For flat data, loop over the number of complete rows. For example, each
+triangle uses three indices. In strict mode the loop bound proves all
+three reads, including the last one.
+
+```squid
+func triangle_sum (indices: &[U32]): U32 =>
+  let total = 0u32
+  for i in 0 .. indices.length / 3:
+    let start = i * 3
+    total := total + indices[start] + indices[start + 1] + indices[start + 2]
+  return total
+```
+
+This skips one or two trailing indices. Check `indices.length % 3 == 0`
+separately if your format requires complete triangles. For a variable
+width, handle zero before dividing and loop over `0 .. width` for the
+columns. Using a value from the row to index another array still needs
+its own proof.
+
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 

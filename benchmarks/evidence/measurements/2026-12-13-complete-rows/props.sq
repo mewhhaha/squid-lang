@@ -1,0 +1,18 @@
+type LevelProp is data = $LevelProp { x: F32, y: F32, z: F32, yaw: F32, mesh_kind: U32, mat_kind: U32, half_x: F32, half_y: F32, half_z: F32, off_x: F32, off_y: F32, off_z: F32, alive: Bool }
+func append_prop_rows (rows: &[F32]) -> (props: own #[LevelProp]) : #[LevelProp] =>
+  for i in 0 .. rows.length / 12:
+    let o = i * 12
+    props := @storage.push self ($LevelProp {
+      x: rows[o], y: rows[o + 1], z: rows[o + 2], yaw: rows[o + 3],
+      mesh_kind: F32.to_u32 (max 0.0 rows[o + 4]), mat_kind: F32.to_u32 (max 0.0 rows[o + 5]),
+      half_x: rows[o + 6], half_y: rows[o + 7], half_z: rows[o + 8],
+      off_x: rows[o + 9], off_y: rows[o + 10], off_z: rows[o + 11], alive: true,
+    })
+  return props
+io answer (n: U32): U32 =>
+  let a = Array.create n 1.0
+  let props = append_prop_rows &a[0..n] #[]
+  let total = 0u32
+  for p in props:
+    total := total + p.mat_kind + p.mesh_kind + F32.to_u32 (p.x + p.y + p.z + p.yaw + p.half_x + p.half_y + p.half_z + p.off_x + p.off_y + p.off_z)
+  return total

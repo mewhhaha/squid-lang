@@ -4166,15 +4166,11 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
         let index = fwd_cand_locals[ci];
         if fwd_reads[index] != (ep_base | 1) { continue; }
         let candidate = fwd_candidates[ci];
-        if read != write {
-            while read < candidate.start {
-                code[write] = code[read];
-                write += 1;
-                read += 1;
-            }
-        } else {
-            write = candidate.start;
+        let kept = candidate.start - read;
+        if read != write && kept != 0 {
+            code[write..write + kept].move_from(code[read..candidate.start]);
         }
+        write += kept;
         read = candidate.start + candidate.len;
         if rem_len < fwd_ends.len {
             fwd_ends[rem_len] = read;
@@ -4186,12 +4182,9 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
         rem_len += 1;
     }
     if rem_len == 0 { return; }
-    while read < end {
-        code[write] = code[read];
-        write += 1;
-        read += 1;
-    }
-    g.s.code.resize(write);
+    let tail = end - read;
+    if tail != 0 { code[write..write + tail].move_from(code[read..end]); }
+    g.s.code.resize(write + tail);
     reloc::compactPending(f.sites_base, fwd_ends[..rem_len], fwd_removed[..rem_len]);
     if g.s.parallel_readonly {
         emit::compactParallelPatches(fwd_ends[..rem_len], fwd_removed[..rem_len]);
