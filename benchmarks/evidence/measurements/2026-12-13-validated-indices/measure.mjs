@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { cpuUsage, versions } from 'node:process'
 
 const directory = process.argv[2]
+const generated = process.argv[3] === 'generated'
+const input = generated ? 65537 : 1023
 const totals = 65537 * 3 * 16
 const runs = {}
 for (const name of ['guarded', 'runtime', 'proven']) {
@@ -13,15 +15,17 @@ for (const name of ['guarded', 'runtime', 'proven']) {
         exports['squid:finish_invocation']()
         return value
     }
-    for (const id of [0, 1, 1023, 1024, 0xffffffff]) {
-        strictEqual(runs[name](id), id < 1024 ? totals : 0)
+    const inputs = generated ? [0, 1, 2, 1023, input] : [0, 1, 1023, 1024, 0xffffffff]
+    for (const id of inputs) {
+        const expected = generated ? id * 3 * 16 : (id < 1024 ? totals : 0)
+        strictEqual(runs[name](id), expected)
     }
 }
 
 function sample(run) {
     const start = cpuUsage()
     let sum = 0
-    for (let i = 0; i < 8; i++) sum += run(1023)
+    for (let i = 0; i < 8; i++) sum += run(input)
     const { user, system } = cpuUsage(start)
     strictEqual(sum, 8 * totals)
     return user + system

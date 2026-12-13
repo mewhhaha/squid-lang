@@ -1,0 +1,17 @@
+func reorder (values: #[U32]): U32 =>
+  let n = values.length
+  let forward = @array.generate n (func (i: U32) => i)
+  let backward = @array.generate n (func (i: U32) => n - 1 - i)
+  let ids = @array.generate n (func (k: U32) => forward[backward[k]])
+  for j in 1..n:
+    let saved = ids[j]
+    ids[j] := ids[j - 1]
+    ids[j - 1] := saved
+  let hash = 0u32
+  for i in ids:
+    hash := hash * 10 + values[i]
+  return hash
+
+io run (n: U32): U32 =>
+  let values = @array.generate n (func (i: U32) => i + 1)
+  return reorder values

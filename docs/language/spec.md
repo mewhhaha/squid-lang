@@ -499,8 +499,8 @@ unique ownership (`own`) rather than separate grow/resize types:
   by returning or trapping, subsequent reads from that same collection
   are strictly below the limit. The checker recognizes a single rejecting
   guard per iteration and can carry the result through a direct Boolean
-  validator taking the collection and limit. Changing even one index
-  invalidates the collection guarantee. Reading `ids[k]` still requires
+  validator taking the collection and limit. Writing an index requires
+  fresh evidence for the resulting collection. Reading `ids[k]` still requires
   a proof for `k`. Using the result to index a second collection also
   requires the validated limit to match its current length or row capacity.
   A direct helper can require that the indices in one parameter select
@@ -509,6 +509,16 @@ unique ownership (`own`) rather than separate grow/resize types:
   or forward it using its own parameters. Parameter order may change.
   A function used as a callback, an exported host entry or a function
   with no callers cannot rely on this inferred relationship.
+- **Generated indices** in strict mode use the range `0 .. n` for the
+  parameter of an inline callback to `@array.generate n`. The same rule
+  applies to a direct wrapper that forwards the count and callback
+  unchanged as its entire body. Returning `i` or `n - 1 - i` establishes
+  that every result is below `n`. A direct read such as `a[b[i]]`
+  inherits the element bound of `a` when each read is proved in range.
+  A loop of indexed writes can preserve a bound if each value comes
+  from the same list at iteration entry or immediately before its write,
+  and no `break` or `continue` bypasses the sequence. These rules prove
+  bounds only. They allow duplicate indices.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

@@ -72,6 +72,32 @@ measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indice
 cover the corresponding navigation mesh pattern. The original survey
 predates propagation into consumer functions.
 
+### Generating and reordering indices
+
+The checker visits the count first and gives the inline callback
+parameter a range fact for the duration of that callback. The checker
+and Wasm inliner share the structural test for a wrapper such as
+`array.generate`. A function that calls the callback on an extra value,
+adjusts the count or stores the callback fails that test.
+
+The returned array gets an element bound only for a recognized single
+expression. For `n - 1 - i`, every invocation has `0 <= i < n`, so both
+subtractions fit. An empty array requires no invocations. For
+`a[b[i]]` the bound comes from `a`, even when `b` has a different length.
+The checker must prove both reads. It follows at most eight nested reads.
+
+To carry an element bound through a loop, the checker walks back through
+at most 16 indexed writes to the array at iteration entry. Each write
+must copy an element from that starting array or the version immediately
+before the write. This covers saving a value and swapping two entries.
+The walk requires actual initializers because a length summary can
+survive an arbitrary change of contents. A `break` or `continue` targeting
+the loop stops this proof. No sorting property or uniqueness follows.
+
+The [executed fixture](../../compiler-goose/tests/fixtures/generated_indices.sq)
+checks composition and swaps. The [Wasm measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/generated/)
+compare generated indices with a separate validation scan.
+
 ### Direct consumers of validated indices
 
 When a helper reads `table[ids[k]]` or iterates over `ids` and reads

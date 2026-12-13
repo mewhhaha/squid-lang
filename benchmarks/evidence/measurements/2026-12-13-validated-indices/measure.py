@@ -1,4 +1,4 @@
-"""Measure validation once versus a repeated guard or runtime-checked indexing."""
+"""Measure the cost of checking vertex IDs for a Wasm gather loop."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -24,10 +24,16 @@ def measure(before, after, variant="."):
     with tempfile.TemporaryDirectory() as tmp:
         guarded = Path(tmp) / "guarded.sq"
         source = mesh.read_text()
-        read = "    let j = ids[k]\n"
-        assert source.count(read) == 1
-        limit = "positions.length / 3" if variant == "callers" else "count"
-        guarded.write_text(source.replace(read, read + f"    if j >= {limit}:\n      return 0\n"))
+        if variant == "generated":
+            start = "  let total = 0u32"
+            assert source.count(start) == 1
+            guard = "  for j in ids:\n    if j >= count:\n      return 0\n"
+            guarded.write_text(source.replace(start, guard + start))
+        else:
+            read = "    let j = ids[k]\n"
+            assert source.count(read) == 1
+            limit = "positions.length / 3" if variant == "callers" else "count"
+            guarded.write_text(source.replace(read, read + f"    if j >= {limit}:\n      return 0\n"))
         metrics = {}
         for tag, binary, entry, checked in [
             ("guarded", before, guarded, False),
@@ -45,7 +51,7 @@ def measure(before, after, variant="."):
             metrics[tag] = dict(bytes=len(result.wasm), sha256=sha256(result.wasm).hexdigest(),
                                 ge_u=wat.count(b"i32.ge_u"), traps=wat.count(b"unreachable"))
         print(json.dumps(metrics), flush=True)
-        subprocess.run(["node", root / "measure.mjs", tmp], check=True)
+        subprocess.run(["node", root / "measure.mjs", tmp, variant], check=True)
 
 
 if __name__ == "__main__":

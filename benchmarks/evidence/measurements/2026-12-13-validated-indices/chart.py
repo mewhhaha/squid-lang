@@ -9,8 +9,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-callers = sys.argv[1:] == ["callers"]
-root = Path(__file__).parent / ("callers" if callers else ".")
+variant = sys.argv[1] if len(sys.argv) > 1 else "."
+root = Path(__file__).parent / variant
 metrics, engine, *rows = map(json.loads, (root / "results.jsonl").read_text().splitlines())
 print(engine)
 samples = {(row["round"], row["tag"]): row["cpu_us"] / 1000 for row in rows}
@@ -27,11 +27,17 @@ for tag, baseline in times.items():
 ink, muted, green = "#152C40", "#516581", "#007667"
 fig, ax = plt.subplots(figsize=(9, 4))
 fig.subplots_adjust(left=.30, right=.86, top=.7, bottom=.2)
-title = "Validate IDs before calling the helper" if callers else "Validate the vertex IDs once"
+title = "Validate IDs before calling the helper" if variant == "callers" else "Validate the vertex IDs once"
+if variant == "generated":
+    title = "Prove the bounds while generating vertex IDs"
 fig.text(.065, .855, title, fontsize=20, weight="bold", color=ink)
 fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
          fontsize=12, color=muted)
 labels = ["Runtime bounds checks", "Strict, repeated guard", "Strict, validated IDs"]
+caption = "Each sample includes validation and eight calls. Vertical marks show medians."
+if variant == "generated":
+    labels = ["Runtime bounds checks", "Strict, one validation scan", "Strict, inferred bounds"]
+    caption = "Each sample includes eight calls with generation and swaps. Vertical marks show medians."
 for y, tag in enumerate(["runtime", "guarded", "proven"]):
     values = times[tag]
     median = np.median(values)
@@ -46,6 +52,6 @@ ax.spines[:].set_visible(False)
 ax.tick_params(length=0, pad=6, colors=ink)
 ax.set_axisbelow(True)
 ax.grid(axis="x", color="#DCE5ED")
-fig.text(.065, .045, "Each sample includes validation and eight calls. Vertical marks show medians.",
+fig.text(.065, .045, caption,
          fontsize=10, color=muted)
 fig.savefig(root / "vertices.png", dpi=180)

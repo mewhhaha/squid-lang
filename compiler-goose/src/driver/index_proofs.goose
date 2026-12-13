@@ -54,7 +54,7 @@ struct Fact {
     checked_sum_b: u32 = 0,
     simd_u8_bound_binding: u32 = 0,
     simd_u8_bound_const: u32 = 0,
-    // A scan associates a collection version with a strict limit.
+    // A scan or generator associates a collection version with a strict limit.
     // An iteration links its binding to the same collection version.
     element_source: u32 = 0,
     element_limit: u32 = 0,
@@ -3047,17 +3047,23 @@ fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u3
         keepsLength(m, definitions, owner, measured);
 }
 
+fn elementRead(m: const Module&, id: u32) -> u32, u32 {
+    let n = m.node(id);
+    if (n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.get) ||
+        (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
+        let args = m.children(id);
+        if args.len == 2 { return local(m, args[0]), args[1]; }
+    }
+    return 0, 0;
+}
+
 // Follow scalar lets, but never look through a length-preserving change
 // to the indices themselves. Even one element write can invalidate the scan.
 fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts: const Fact[:]) -> u32 {
     let source = origin(m, definitions, value);
     if source == 0 { return 0; }
-    let n = m.node(source);
-    if (n.tag == core::Tag.array_op && m.arrayOperation(source) == collections::Op.get) ||
-        (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
-        let args = m.children(source);
-        if args.len == 2 { return local(m, args[0]); }
-    }
+    let indices, _ = elementRead(m, source);
+    if indices != 0 { return indices; }
     let binding = local(m, source);
     if binding != 0 {
         for &fact in facts {
@@ -3070,20 +3076,22 @@ fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts:
 // A value read from the validated list indexes either individual elements
 // or complete rows. The destination may change if it keeps its length.
 fn validatedIndices(units: const Module[:], m: const Module&, definitions: const u32[:],
-                    owner: u32, indices: u32, stride: u32, facts: const Fact[:]) -> bool {
+                    owner_node: u32, indices: u32, stride: u32, facts: const Fact[:]) -> bool {
+    let owner = local(m, owner_node);
     if indices == 0 || owner == 0 { return false; }
     for &fact in facts {
         if fact.element_source != indices || fact.element_limit == 0 { continue; }
-        var measured: u32 = 0;
         if stride == 1 {
-            measured = lengthOwner(units, m, origin(m, definitions, fact.element_limit));
+            let measured = lengthOwner(units, m, origin(m, definitions, fact.element_limit));
+            if keepsLength(m, definitions, owner, measured) { return true; }
+            let exact = ownerExactLengthNode(units, m, definitions, owner_node);
+            if sameTerm(units, m, definitions, fact.element_limit, exact) { return true; }
         } else {
             let table, divisor = rowCapacity(units, m, definitions, fact.element_limit);
             let width, known = sameConstU32(m, definitions, divisor);
             if !known || width != stride { continue; }
-            measured = table;
+            if keepsLength(m, definitions, owner, table) { return true; }
         }
-        if keepsLength(m, definitions, owner, measured) { return true; }
     }
     return false;
 }
@@ -3366,7 +3374,7 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
             let indices = elementSource(m, definitions, index, facts);
-            if validatedIndices(units, m, definitions, owner_binding, indices, 1, facts) { return Failure {..}; }
+            if validatedIndices(units, m, definitions, owner, indices, 1, facts) { return Failure {..}; }
             if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
             let exact_len = ownerExactLengthNode(units, m, definitions, owner);
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
@@ -4947,6 +4955,31 @@ recursive fn bindingAtMostConst(
     return false;
 }
 
+// A swap can write a saved value from the start of this iteration or
+// read from the array just before the write. Walk only real definitions,
+// never the length summaries synthesized for merges and nested loops.
+fn rearrangesElements(m: const Module&, definitions: const u32[:], loop_id: u32, carry: core::LoopCarry) -> bool {
+    var current = carry.backedge;
+    for _ in 0..16 {
+        if current == carry.iteration { break; }
+        if current == 0 { return false; }
+        let init = m.binding(current).initializer;
+        if init == 0 || definitions[current] != init || m.node(init).tag != core::Tag.update { return false; }
+        let path = m.updateSelectors(init);
+        if path.len != 1 || path[0].kind != core::UpdateKind.index { return false; }
+        let update = m.updateInfo(init);
+        let source = elementSource(m, definitions, update.value, []);
+        current = local(m, update.root);
+        if source == 0 || (source != carry.iteration && source != current) { return false; }
+    }
+    if current != carry.iteration { return false; }
+    // A continue can bypass the normal backedge even in a loop without breaks.
+    for node in m.nodes {
+        if node.tag == core::Tag.break_ && node.a == loop_id { return false; }
+    }
+    return true;
+}
+
 fn collectLoopCarryFacts(
     units: const Module[:],
     m: const Module&,
@@ -4970,6 +5003,16 @@ fn collectLoopCarryFacts(
     collectDominatingBodyGuards(units, m, definitions, loop_.body, dom_buf[..], dom_count);
     let carries = m.loopCarries(loop_id);
     for carry, ordinal in carries {
+        if count >= out.len { break; }
+        for &fact in facts[..] {
+            if fact.element_limit == 0 || fact.element_source != carry.incoming { continue; }
+            if rearrangesElements(m, definitions, loop_id, carry) {
+                let binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+                out[count] = Fact {owner: 0, index: 0, element_source: binding, element_limit: fact.element_limit, ..};
+                count++;
+            }
+            break;
+        }
         if count >= out.len { break; }
         var found, is_strict, limit_node, limit_owner = findForeverCarryCandidate(units, m, definitions, carry.incoming, facts[..]);
         // Base-case fallback: if `carry.incoming` is constant 0 (`0 <= big` always holds for u32),
@@ -5635,7 +5678,7 @@ fn checkRequirements(pass: ProofPass&, units: const Module[:], m: const Module&,
             let owner = local(m, arg);
             let indices = local(m, list);
             if lastOwnerInvalidation(m, definitions, owner, facts) < 0 &&
-                (validatedIndices(units, m, definitions, owner, indices, need.stride, facts) ||
+                (validatedIndices(units, m, definitions, arg, indices, need.stride, facts) ||
                  requireIndices(pass, m, owner, indices, need)) { continue; }
             return Failure {node: list, source: need.source, source_unit: need.source_unit,
                 table_argument: need.parameter + 1, row_width: need.stride, ..};
@@ -6059,6 +6102,70 @@ fn singleStatement(m: const Module&, input: u32) -> u32 {
     return 0;
 }
 
+// An inline callback cannot escape the generator. A named function might
+// also be invoked with arbitrary arguments, so it gets no range assumption.
+fn generator(units: const Module[:], m: const Module&, id: u32) -> u32, u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.generate {
+        let args = m.children(id);
+        if args.len == 2 && m.node(args[1]).tag == core::Tag.closure { return args[0], args[1]; }
+    } else if n.tag == core::Tag.call {
+        let info = m.call(id);
+        let args = info.arguments;
+        if args.len != 2 || m.node(args[1]).tag != core::Tag.closure { return 0, 0; }
+        let target = referenceTarget(units, m, info.target);
+        if target.binding == 0 { return 0, 0; }
+        let defining .= units[target.unit - 1];
+        let body .= defining.body(target.binding);
+        if body && squid_direct_function::forwardsGenerate(defining, body) { return args[0], args[1]; }
+    }
+    return 0, 0;
+}
+
+// A one-expression generator returns either a position in its own range
+// or a value from a previously bounded list. The inner read is checked
+// separately when visiting the callback, including on composed gathers.
+fn generatedLimit(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> u32 {
+    let count, callback = generator(units, m, id);
+    if callback == 0 { return 0; }
+    let closure = m.closure(callback);
+    var result = singleStatement(m, closure.body);
+    if result == 0 { return 0; }
+    if m.node(result).tag == core::Tag.return_ { result = m.node(result).a; }
+    if result == 0 || m.typeOf(result) != types::u32_type { return 0; }
+    let index = closure.parameter.binding;
+    if index == 0 { return 0; }
+    if local(m, result) == index { return count; }
+    let n = m.node(result);
+    // For every invocation i < count, so neither subtraction can wrap.
+    if (n.tag == core::Tag.scalar || n.tag == core::Tag.associated) &&
+        scalarOperator(units, m, n) == core::Op.sub && local(m, n.b) == index {
+        let last = m.node(n.a);
+        if (last.tag == core::Tag.scalar || last.tag == core::Tag.associated) &&
+            scalarOperator(units, m, last) == core::Op.sub && sameTerm(units, m, definitions, last.a, count) {
+            let one, known = sameConstU32(m, definitions, last.b);
+            if known && one == 1 { return count; }
+        }
+    }
+    // Require a straight chain such as a[b[i]]. An arbitrary index
+    // expression could itself contain an early return from the callback.
+    let source, position = elementRead(m, result);
+    if source == 0 { return 0; }
+    var cursor = position;
+    for _ in 0..8 {
+        if local(m, cursor) == index {
+            for &fact in facts {
+                if fact.element_source == source && fact.element_limit != 0 { return fact.element_limit; }
+            }
+            break;
+        }
+        let inner, next = elementRead(m, cursor);
+        if inner == 0 { break; }
+        cursor = next;
+    }
+    return 0;
+}
+
 // A completed scan proves a universal bound only when every iteration
 // checks its own value. Partial scans, filters and loop exits prove nothing.
 fn checkedElements(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact, u32 {
@@ -6209,6 +6316,10 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, id), facts, depth+1);
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
+        if ordered && n.tag == core::Tag.bind && definitions[n.a] == n.b {
+            let limit = generatedLimit(units, m, definitions, n.b, facts[..]);
+            if limit != 0 { facts.push(Fact {owner: 0, index: 0, element_source: n.a, element_limit: limit, ..}); }
+        }
         // Independent batch items may execute in parallel. Only subsequent
         // statements in a sequential suite can rely on normal return.
         if ordered && n.tag == core::Tag.call {
@@ -6312,6 +6423,19 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         if pass.end != 0 && (n.tag == core::Tag.call || n.tag == core::Tag.reference) {
             let failed = checkRequirements(pass, units, m, definitions, id, facts[..]);
             if failed.node != 0 { return failed; }
+        }
+        if n.tag == core::Tag.array_op || n.tag == core::Tag.call {
+            let count, callback = generator(units, m, id);
+            if callback != 0 {
+                let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, count), facts, depth + 1);
+                if failed.node != 0 { return failed; }
+                let saved = facts.len;
+                facts.push(Fact {owner: lengthOwner(units, m, origin(m, definitions, count)),
+                    index: m.closure(callback).parameter.binding, range_end: local(m, count), loop_end: count, ..});
+                let result = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, callback), facts, depth + 1);
+                facts.resize(saved, Fact {0, 0, ..});
+                return result;
+            }
         }
         if pass.end == 0 && n.tag == core::Tag.array_op {
             let op = m.arrayOperation(id);

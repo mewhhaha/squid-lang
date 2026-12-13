@@ -1,0 +1,16 @@
+func gather (positions: #[U32]): U32 =>
+  let count = positions.length / 3
+  let ids = @array.generate count (func (i: U32) => count - 1 - i)
+  for i in 1 .. count:
+    let saved = ids[i]
+    ids[i] := ids[i - 1]
+    ids[i - 1] := saved
+  let total = 0u32
+  for pass in 0 .. 16:
+    for k in 0 .. ids.length:
+      let j = ids[k]
+      total := total + positions[j * 3] + positions[j * 3 + 1] + positions[j * 3 + 2]
+  return total
+
+io answer (rows: U32): U32 =>
+  return gather (Array.create (rows * 3) 1u32)

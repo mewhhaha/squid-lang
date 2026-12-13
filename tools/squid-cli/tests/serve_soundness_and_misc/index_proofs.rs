@@ -2273,3 +2273,75 @@ io run (v: U32): U32 => return gather #[7u32, 11] #[1u32, v]
     )
     .assert_ok();
 }
+
+#[test]
+fn generated_indices_keep_their_bounds_through_composition_and_swaps() {
+    let source = include_str!("../../../../compiler-goose/tests/fixtures/generated_indices.sq");
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (count, expected) in [(0, 0), (1, 1), (2, 12), (4, 3214), (7, 6543217)] {
+        assert_eq!(word(&mut guest, "run", count), expected);
+    }
+    for bad in [
+        source.replace("=> i)", "=> i + 1)"),
+        source.replace("n - 1 - i", "n - i"),
+        source.replace("n - 1 - i", "n - 2 - i"),
+        source.replace("backward[k]", "backward[k + 1]"),
+        source.replace("forward[backward[k]]", "values[backward[k]]"),
+        source.replace(":= saved", ":= n"),
+        source.replace(":= ids[j - 1]", ":= n"),
+        source.replace(
+            "    let saved",
+            "    if j == 1:\n      ids[j] := n\n      continue\n    let saved",
+        ),
+        source.replace(
+            "    let saved",
+            "    if j == 1:\n      ids[j] := n\n      break\n    let saved",
+        ),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn only_an_exact_generator_forwarder_constrains_callback_arguments() {
+    let source = r#"import * as array from "std/array"
+
+func sum (values: #[U32]): U32 =>
+  let ids = array.generate values.length (func (i: U32) => i)
+  let copy = array.generate values.length (func (i: U32) => values[ids[i]])
+  let total = 0u32
+  for x in copy:
+    total := total + x
+  return total
+
+io run (v: U32): U32 => return sum #[2u32, v, 7]
+"#;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    assert_eq!(word(&mut guest(&result), "run", 9), 18);
+
+    let project = TempProject::new().unwrap();
+    let wrapper = "pub func make (n: U32) -> (f: U32 -> U32): #[U32] => @array.generate n f\n";
+    let path = project.write("wrapper.sq", wrapper).unwrap();
+    let main = source
+        .replacen("array.generate", "@array.generate", 1)
+        .replace("std/array", "./wrapper")
+        .replace("copy = array.generate", "copy = array.make");
+    let entry = project.write("main.sq", main).unwrap();
+    let mut client = session(&entry, BuildOptions::default(), 30);
+    client.build().unwrap().assert_ok();
+    for bad in [
+        wrapper.replace("generate n", "generate (n + 1)"),
+        wrapper.replace("=> @", "=>\n  let other = f n\n  return @"),
+    ] {
+        client.update(&path, bad);
+        client
+            .build()
+            .unwrap()
+            .assert_fails_with_code("index_proof_required");
+    }
+    client.update(&path, wrapper);
+    client.build().unwrap().assert_ok();
+}

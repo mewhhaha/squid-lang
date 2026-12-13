@@ -510,13 +510,32 @@ func checked_sum (values: &[U32]) -> (ids: &[U32]): U32 =>
 
 Every call to `gather_sum` needs the same guarantee. A `break` or
 `continue` on an invalid index would still reach the call. If you
-change the list, validate it again. The same proof works with
+insert unchecked values, validate the list again. The same proof works with
 `values[ids[k]]` when `k` runs over `0 .. ids.length`.
 
 For triples, validate against `values.length / 3` and use
 `values[id * 3 + 2]` for the last column. You can put the check in
 a [Boolean validator](../../compiler-goose/tests/fixtures/validated_indices.sq)
 or pass the two collections through a [wrapper](../../compiler-goose/tests/fixtures/caller_validated_indices.sq).
+
+When you generate the indices yourself, Squid can often skip the scan.
+This example reads the last coordinate of each complete triple in
+reverse order. It ignores any incomplete triple at the end.
+
+```squid
+import * as array from "std/array"
+
+func last_column (values: #[U32]): #[U32] =>
+  let rows = values.length / 3
+  let order = array.generate rows (func (i: U32) => rows - 1 - i)
+  return array.generate rows (func (k: U32) => values[order[k] * 3 + 2])
+```
+
+Both callbacks run only for positions below `rows`. If there are no
+complete triples, neither callback runs. The checker also follows
+[nested reads and swaps](../../compiler-goose/tests/fixtures/generated_indices.sq)
+that use only existing indices. The guarantee says each index is in
+range. It allows duplicates.
 
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.

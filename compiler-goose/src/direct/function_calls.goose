@@ -2061,23 +2061,14 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
         if g.hasUnit(resolved_g.unit) {
             let tm .= g.units[resolved_g.unit - 1];
             let tbody .= tm.body(resolved_g.binding);
-            if tbody && tbody.is_function {
-                let tparams = tm.bodyParameters(tbody);
-                if tparams.len == 2 {
-                    let inner = unwrapSingleBody(tm, tbody.root);
-                    if inner != 0 && tm.node(inner).tag == core::Tag.array_op && tm.arrayOperation(inner) == collections::Op.generate {
-                        let ch = tm.children(inner);
-                        if ch.len == 2 && localRef(tm, ch[0]) == tparams[0].binding && localRef(tm, ch[1]) == tparams[1].binding {
-                            let out_ty, ok_out = lowerInEnv(g, m, m.typeOf(id), f.env);
-                            if ok_out && tagOf(g, out_ty) == wasmty::Tag.array {
-                                gen_wrap = true;
-                                gen_arg0 = arguments[0];
-                                gen_arg1 = arguments[1];
-                                gen_out_ty = out_ty;
-                                gen_resolved = resolved_g;
-                            }
-                        }
-                    }
+            if tbody && forwardsGenerate(tm, tbody) {
+                let out_ty, ok_out = lowerInEnv(g, m, m.typeOf(id), f.env);
+                if ok_out && tagOf(g, out_ty) == wasmty::Tag.array {
+                    gen_wrap = true;
+                    gen_arg0 = arguments[0];
+                    gen_arg1 = arguments[1];
+                    gen_out_ty = out_ty;
+                    gen_resolved = resolved_g;
                 }
             }
         }

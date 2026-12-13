@@ -9731,6 +9731,18 @@ fn unwrapSingleBody(m: const Module&, id: u32) -> u32 {
     return cur;
 }
 
+// Both inlining and index proofs require the count and callback to be
+// forwarded unchanged, with no other uses of the callback.
+fn forwardsGenerate(m: const Module&, body: const core::Body&) -> bool {
+    if !body.is_function { return false; }
+    let params = m.bodyParameters(body);
+    if params.len != 2 { return false; }
+    let inner = unwrapSingleBody(m, body.root);
+    if inner == 0 || m.node(inner).tag != core::Tag.array_op || m.arrayOperation(inner) != collections::Op.generate { return false; }
+    let args = m.children(inner);
+    return args.len == 2 && localRef(m, args[0]) == params[0].binding && localRef(m, args[1]) == params[1].binding;
+}
+
 fn isTwoParamPushForwarder(tm: const Module&, body: const core::Body&) -> bool {
     if !body.is_function { return false; }
     let params = tm.bodyParameters(body);
