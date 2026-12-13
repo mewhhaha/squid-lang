@@ -3,6 +3,29 @@
 The long-term goal is one million source lines per second. The Gdev milestone
 measures a fresh process from project session open to receipt of complete Wasm.
 
+## Shared method imports and simple function types, 13 December 2026
+
+**Cold Gdev retired 1.10% fewer instructions** in the [release comparison](../benchmarks/evidence/measurements/2026-12-13-gdev-methods/README.md).
+The new checker skipped hash lookups for 1.67 million repeated
+methods and avoided temporary tables for simple function types.
+All 16 instruction pairs improved. A 130-module test with 64 shared
+imports per consumer cut median checker CPU from 81.0 to 70.3 ms.
+
+The Gdev timing windows remain inconclusive. The median paired
+elapsed savings were 1.4 ms (95% interval −28.1 to 33.6) during
+testing and −9.9 ms (−25.9 to 16.9) afterward. The second candidate
+median of 605.5 ms leaves about 542 ms to the 64 ms target.
+
+The next small experiment is to count repeated trait implementations
+by producer. Only 43,938 of 361,281 incoming implementations were
+added. A local index could save a few milliseconds of worker CPU
+if repeated entries are cheap to identify, at the cost of another
+table and checks for visibility. A larger redesign would share
+immutable producer catalogs across consumers and resolve bindings
+on first use. That could remove most of the remaining 248,463 method
+insertions, but would require new handling for import order, worker
+transfer and invalidation on edits. Both estimates need measurement.
+
 ## One syntax tree per dependency, 13 December 2026
 
 **Cold Gdev loading saved 28.1 MiB of resident memory growth and
