@@ -1,0 +1,19 @@
+site,file,line,start,end,expression
+scan,lib/ai/bt.sq,128,3476,3531,for c in children: if c >= n
+scan,lib/mesh.sq,356,14910,15006,for i in soup: if i >= n
+scan,lib/spatial.sq,832,30753,30859,for i in dirty: if i >= n
+scan,lib/graph.sq,101,3848,3960,for target in list: if target >= lists.length
+scan,lib/navigation/mesh.sq,155,5980,6072,for vertex in indices: if vertex >= vertex_count
+lookup,lib/navigation/mesh.sq,199,7516,7532,positions[a * 3]
+lookup,lib/navigation/mesh.sq,200,7548,7568,positions[a * 3 + 1]
+lookup,lib/navigation/mesh.sq,201,7584,7604,positions[a * 3 + 2]
+lookup,lib/navigation/mesh.sq,209,7823,7839,positions[b * 3]
+lookup,lib/navigation/mesh.sq,209,7840,7860,positions[b * 3 + 2]
+lookup,lib/navigation/mesh.sq,209,7861,7877,positions[c * 3]
+lookup,lib/navigation/mesh.sq,209,7878,7898,positions[c * 3 + 2]
+lookup,lib/navigation/mesh.sq,211,7965,7981,positions[b * 3]
+lookup,lib/navigation/mesh.sq,211,7984,8000,positions[c * 3]
+lookup,lib/navigation/mesh.sq,212,8038,8058,positions[b * 3 + 1]
+lookup,lib/navigation/mesh.sq,212,8061,8081,positions[c * 3 + 1]
+lookup,lib/navigation/mesh.sq,213,8119,8139,positions[b * 3 + 2]
+lookup,lib/navigation/mesh.sq,213,8142,8162,positions[c * 3 + 2]

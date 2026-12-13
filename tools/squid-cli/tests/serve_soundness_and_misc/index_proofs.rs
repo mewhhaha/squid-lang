@@ -2100,3 +2100,91 @@ io run (i: U32): U32 => pick #[1u32, 2, 3] #[] i
         reject_index_proof(&bad, "index_proof_required");
     }
 }
+
+#[test]
+fn validated_indices_cover_nested_reads_and_iteration_only_until_an_edit() {
+    let source = r#"func gather (xs: own #[U32]) -> (ids: own #[U32]): U32 =>
+  for id in ids:
+    if id >= xs.length:
+      return 0
+  let sum = 0u32
+  for k in 0 .. ids.length:
+    sum := sum + xs[ids[k]]
+  for id in ids:
+    sum := sum + xs[id]
+  return sum
+io run (ids: own #[U32]): U32 => return gather #[7u32, 11, 13] ids
+"#;
+    let result = strict_compile(source, false);
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "run", array([])), U32(0));
+    assert_eq!(call(&mut guest, "run", array([2, 0, 2])), U32(66));
+    assert_eq!(call(&mut guest, "run", array([2, 0, 3])), U32(0));
+    assert_eq!(call(&mut guest, "run", array([u32::MAX, 1])), U32(0));
+    for bad in [
+        source.replace("id >=", "id >"),
+        source.replace("      return 0", "      break"),
+        source.replace("      return 0", "      continue"),
+        source.replace("ids[k]", "ids[k + 1]"),
+        source.replace("if id >=", "if id == 0:\n      break\n    if id >="),
+        source.replace(
+            "  let sum",
+            "  if ids.length > 0:\n    ids[0] := 42\n  let sum",
+        ),
+        source.replace(
+            "  let sum",
+            "  for i in 0 .. ids.length:\n    ids[i] := 42\n  let sum",
+        ),
+        source.replace("  let sum", "  xs := self.truncate 0\n  let sum"),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn validation_of_vertex_ids_survives_only_guaranteed_returns_and_matching_arguments() {
+    let fixture = include_str!("../../../../compiler-goose/tests/fixtures/validated_indices.sq");
+    let (validator, caller) = fixture.split_once("\n\n").unwrap();
+    let validator = format!("pub {validator}\n");
+    let source = format!("import {{ valid }} from \"./validation\"\n{caller}");
+    let project = TempProject::new().unwrap();
+    let path = project.write("validation.sq", &validator).unwrap();
+    let entry = project.write("main.sq", &source).unwrap();
+    let mut client = session(
+        &entry,
+        BuildOptions {
+            emit_test_metadata: true,
+            ..BuildOptions::default()
+        },
+        30,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    assert_no_bounds(&result, |_| true);
+    let mut guest = guest(&result);
+    for (id, expected) in [(0, 71), (1, 97), (2, 0), (u32::MAX, 0)] {
+        assert_eq!(word(&mut guest, "run", id), expected);
+    }
+    for bad in [
+        validator.replace("return false", "return true"),
+        validator.replace("  for id", "  if count == 0:\n    return true\n  for id"),
+        validator.replace("id >=", "id >"),
+    ] {
+        client.update(&path, bad);
+        client
+            .build()
+            .unwrap()
+            .assert_fails_with_code("index_proof_required");
+    }
+    client.update(&path, validator);
+    client.build().unwrap().assert_ok();
+    for bad in [
+        source.replace("not (valid", "(valid"),
+        source.replace("valid ids", "valid positions"),
+        source.replace("positions.length / 3", "positions.length / 2"),
+        source.replace("j * 3 + 2", "j * 3 + 3"),
+    ] {
+        update(&mut client, &bad).assert_fails_with_code("index_proof_required");
+    }
+}

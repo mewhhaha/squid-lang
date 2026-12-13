@@ -494,6 +494,15 @@ unique ownership (`own`) rather than separate grow/resize types:
   return. The proof applies to the checked arguments. It does not
   survive replacement by a shorter collection or pass between
   independent items of a deferred batch.
+- **Validated indices** in strict mode can come from an array or view
+  of `U32`. If a complete traversal rejects each value `i >= limit`
+  by returning or trapping, subsequent reads from that same collection
+  are strictly below the limit. The checker recognizes a single rejecting
+  guard per iteration and can carry the result through a direct Boolean
+  validator taking the collection and limit. Changing even one index
+  invalidates the collection guarantee. Reading `ids[k]` still requires
+  a proof for `k`. Using the result to index a second collection also
+  requires the validated limit to match its current length or row capacity.
 - **Zero-copy freezing:** `@freeze`: `own T -> *T` converts any linear value
   (including `#[T]` or `#[n; T]`) into an immutable, `O(1)`-shareable `*T` in
   place with zero copy.

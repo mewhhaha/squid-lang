@@ -1,0 +1,48 @@
+"""Recompute paired CPU savings and plot the three Wasm builds."""
+import json
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+
+root = Path(__file__).parent
+metrics, engine, *rows = map(json.loads, (root / "results.jsonl").read_text().splitlines())
+print(engine)
+samples = {(row["round"], row["tag"]): row["cpu_us"] / 1000 for row in rows}
+assert len(samples) == len(rows) == 108
+times = {tag: np.array([samples[i, tag] for i in range(36)]) for tag in metrics}
+for tag, baseline in times.items():
+    saved = 100 * (baseline - times["proven"]) / baseline
+    rng = np.random.default_rng(20261213)
+    draws = rng.choice(saved, (20000, len(saved)))
+    lo, hi = np.percentile(np.median(draws, axis=1), [2.5, 97.5])
+    print(f"{tag:8} {np.median(baseline):.3f} ms  {np.median(saved):+.2f}%  "
+          f"[{lo:+.2f}, {hi:+.2f}]  {(saved > 0).sum()}/36")
+
+ink, muted, green = "#152C40", "#516581", "#007667"
+fig, ax = plt.subplots(figsize=(9, 4))
+fig.subplots_adjust(left=.30, right=.86, top=.7, bottom=.2)
+fig.text(.065, .855, "Validate the vertex IDs once", fontsize=20, weight="bold", color=ink)
+fig.text(.065, .76, "Wasm CPU per sample in Node / V8    ·    36 rounds    ·    Lower is faster",
+         fontsize=12, color=muted)
+labels = ["Runtime bounds checks", "Strict, repeated guard", "Strict, validated IDs"]
+for y, tag in enumerate(["runtime", "guarded", "proven"]):
+    values = times[tag]
+    median = np.median(values)
+    color = green if tag == "proven" else muted
+    ax.scatter(values, y + np.linspace(-.24, .24, len(values)), color=color, alpha=.5, s=22)
+    ax.vlines(median, y - .35, y + .35, color=color, linewidth=3)
+    ax.text(1.02, y, f"{median:.2f} ms", transform=ax.get_yaxis_transform(),
+            va="center", color=color, weight="bold")
+ax.set_ylim(2.55, -.55)
+ax.set_yticks(range(3), labels)
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=6, colors=ink)
+ax.set_axisbelow(True)
+ax.grid(axis="x", color="#DCE5ED")
+fig.text(.065, .045, "Each sample includes validation and eight calls. Vertical marks show medians.",
+         fontsize=10, color=muted)
+fig.savefig(root / "vertices.png", dpi=180)

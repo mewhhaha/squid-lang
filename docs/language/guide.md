@@ -490,6 +490,27 @@ width, handle zero before dividing and loop over `0 .. width` for the
 columns. Using a value from the row to index another array still needs
 its own proof.
 
+When separate arrays hold indices and values, check the indices before
+using them. In strict mode the following lookup needs no repeated guard.
+
+```squid
+func gather_sum (values: &[U32]) -> (ids: &[U32]): U32 =>
+  for id in ids:
+    if id >= values.length:
+      return 0
+  let total = 0u32
+  for id in ids:
+    total := total + values[id]
+  return total
+```
+
+The first loop must check every index. A `break` or `continue` on an
+invalid value would still reach the second loop. If you change the index
+list, validate it again. The same proof works with `values[ids[k]]` when
+the loop over `k` covers `0 .. ids.length`. To index triples, validate
+against `values.length / 3` and use `values[id * 3 + 2]` for the last
+column. See the [complete validator example](../../compiler-goose/tests/fixtures/validated_indices.sq).
+
 To match each element directly, put the pattern in the loop header. To match a
 value computed inside the body, use `let pattern = value else: continue`.
 

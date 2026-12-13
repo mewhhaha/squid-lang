@@ -1,0 +1,51 @@
+"""Measure validation once versus a repeated guard or runtime-checked indexing."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from scripts.integration.project_client import ProjectClient
+
+
+def build(binary, source, checked=False):
+    with ProjectClient(executable=str(Path(binary).resolve()), entry=str(source),
+                       std_root="std", prelude="std/prelude.sq",
+                       runtime_index_checks=checked) as client:
+        return client.build(timeout_ms=60000)
+
+
+def measure(before, after):
+    root = Path(__file__).resolve().parent
+    mesh = root / "mesh.sq"
+    rejected = build(before, mesh)
+    assert not rejected.success and rejected.diagnostics[0]["code"] == "index_proof_required"
+    with tempfile.TemporaryDirectory() as tmp:
+        guarded = Path(tmp) / "guarded.sq"
+        source = mesh.read_text()
+        read = "    let j = ids[k]\n"
+        assert source.count(read) == 1
+        guarded.write_text(source.replace(read, read + "    if j >= count:\n      return 0\n"))
+        metrics = {}
+        for tag, binary, entry, checked in [
+            ("guarded", before, guarded, False),
+            ("runtime", before, mesh, True),
+            ("proven", after, mesh, False),
+        ]:
+            result = build(binary, entry, checked)
+            assert result.success, result.diagnostics
+            if tag != "proven":
+                control = build(after, entry, checked)
+                assert control.success and result.wasm == control.wasm
+            path = Path(tmp) / (tag + ".wasm")
+            path.write_bytes(result.wasm)
+            wat = subprocess.check_output(["wasm2wat", "--enable-all", path])
+            metrics[tag] = dict(bytes=len(result.wasm), sha256=sha256(result.wasm).hexdigest(),
+                                ge_u=wat.count(b"i32.ge_u"), traps=wat.count(b"unreachable"))
+        print(json.dumps(metrics), flush=True)
+        subprocess.run(["node", root / "measure.mjs", tmp], check=True)
+
+
+if __name__ == "__main__":
+    measure(*sys.argv[1:])

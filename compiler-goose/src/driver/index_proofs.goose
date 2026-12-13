@@ -54,6 +54,11 @@ struct Fact {
     checked_sum_b: u32 = 0,
     simd_u8_bound_binding: u32 = 0,
     simd_u8_bound_const: u32 = 0,
+    // Every value in this exact collection is below element_limit. A
+    // second traversal can also attach that bound to its iteration value.
+    element_source: u32 = 0,
+    element_limit: u32 = 0,
+    element_binding: u32 = 0,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -3037,6 +3042,24 @@ fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u3
     return measured != 0 && keepsLength(m, definitions, owner, measured);
 }
 
+// Follow scalar lets, but never look through a length-preserving change
+// to the indices themselves. Even one element write can invalidate the scan.
+fn elementLimit(m: const Module&, definitions: const u32[:], value: u32, fact: const Fact&) -> u32 {
+    if fact.element_source == 0 { return 0; }
+    if fact.element_binding != 0 {
+        return if local(m, value) == fact.element_binding { fact.element_limit } else { 0 };
+    }
+    let source = origin(m, definitions, value);
+    if source == 0 { return 0; }
+    let n = m.node(source);
+    if (n.tag == core::Tag.array_op && m.arrayOperation(source) == collections::Op.get) ||
+        (n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.read)) {
+        let args = m.children(source);
+        if args.len == 2 && local(m, args[0]) == fact.element_source { return fact.element_limit; }
+    }
+    return 0;
+}
+
 fn checkProductFitsOwner(
     units: const Module[:],
     m: const Module&,
@@ -3080,6 +3103,7 @@ fn checkProductFitsOwner(
         } else if cf.comparison == core::Op.greater && sameTerm(units, m, definitions, cf.right, r) {
             rows = cf.left;
         }
+        if rows == 0 { rows = elementLimit(m, definitions, r, cf); }
         if rows == 0 { continue; }
 
         // A loop may use the capacity directly or guard a smaller row count.
@@ -3312,6 +3336,12 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
+            for &fact in facts {
+                let limit = elementLimit(m, definitions, index, fact);
+                if limit == 0 { continue; }
+                let measured = lengthOwner(units, m, origin(m, definitions, limit));
+                if keepsLength(m, definitions, owner_binding, measured) { return Failure {..}; }
+            }
             if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
             let exact_len = ownerExactLengthNode(units, m, definitions, owner);
             if exact_len != 0 && isStrictlyLessThanNode(units, m, definitions, index, exact_len, facts[start_fi..]) {
@@ -5735,6 +5765,7 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
 // A validator's result is a fact about its arguments on normal return.
 // Keep parameter positions here. Core node ids belong to one module only.
 struct Validation {
+    elements: bool = false,
     predicate: i64 = -1,
     truth: bool = true,
     collection: i64 = -1,
@@ -5757,7 +5788,7 @@ struct Guarantees {
 
 fn containsValidation(path: const Guarantees&, item: Validation) -> bool {
     for old in path.items[..path.len] {
-        if old.predicate == item.predicate && old.truth == item.truth &&
+        if old.elements == item.elements && old.predicate == item.predicate && old.truth == item.truth &&
             old.collection == item.collection && old.count == item.count && old.start == item.start &&
             old.field_unit == item.field_unit && old.start_field == item.start_field && old.count_field == item.count_field { return true; }
     }
@@ -5929,6 +5960,48 @@ recursive fn inheritValidations(units: const Module[:], m: const Module&, params
     }
 }
 
+fn singleStatement(m: const Module&, input: u32) -> u32 {
+    var id = input;
+    for _ in 0..4 {
+        if id == 0 { return 0; }
+        let tag = m.node(id).tag;
+        if tag != core::Tag.suite && tag != core::Tag.block_ { return id; }
+        let children = m.children(id);
+        if children.len != 1 { return 0; }
+        id = children[0];
+    }
+    return 0;
+}
+
+// A completed scan proves a universal bound only when every iteration
+// checks its own value. Partial scans, filters and loop exits prove nothing.
+fn checkedElements(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact, u32 {
+    let empty = Fact {0, 0, ..};
+    let scan = m.loopInfo(id);
+    if scan.kind != core::LoopKind.array || scan.pattern == 0 || scan.can_exit ||
+        m.loopCarries(id).len != 0 { return empty, 0; }
+    let source = local(m, scan.first);
+    let pattern = m.pattern(scan.pattern);
+    if source == 0 || pattern.tag != core::PatternTag.bind || pattern.a == 0 { return empty, 0; }
+    let element = storage::readableElement(m.types, m.typeOf(scan.first));
+    if !element.present || element.value != types::u32_type { return empty, 0; }
+    let stmt = singleStatement(m, scan.body);
+    if stmt == 0 { return empty, 0; }
+    let branch = m.node(stmt);
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return empty, 0; }
+    let failed = singleStatement(m, branch.b);
+    if failed == 0 { return empty, 0; }
+    let reject = m.node(failed);
+    if reject.tag != core::Tag.panic &&
+        (reject.tag != core::Tag.return_ || reject.c != 0 || reject.b != root) {
+        return empty, 0;
+    }
+    let fact = guardFact(units, m, [], branch.a, false);
+    if fact.index != pattern.a || fact.upper_only { return empty, 0; }
+    let limit = if fact.comparison == core::Op.less { fact.right } else { fact.left };
+    return Fact {owner: 0, index: 0, element_source: source, element_limit: limit, ..}, failed;
+}
+
 // Track fallthrough separately from completed returns. Once a path returns,
 // a later check in the enclosing suite cannot strengthen that path.
 recursive fn validationPaths(units: const Module[:], m: const Module&, body: const core::Body&, id: u32,
@@ -5966,6 +6039,22 @@ recursive fn validationPaths(units: const Module[:], m: const Module&, body: con
         validationPaths(units, m, body, n.c, value, outcome, other, exits, budget, depth + 1);
         joinValidations(path, other);
         return;
+    }
+    if n.tag == core::Tag.loop_ {
+        let fact, failed = checkedElements(units, m, id, body.root);
+        if failed != 0 {
+            let collection = findParamOrdinal(params, fact.element_source);
+            let count = findParamOrdinal(params, validationBinding(m, fact.element_limit));
+            if collection >= 0 && count >= 0 {
+                // A rejecting return participates in the same path join as
+                // any other return. Only fallthrough gains the new bound.
+                var rejected = path;
+                validationPaths(units, m, body, failed, false, outcome, rejected, exits, budget, depth + 1);
+                joinValidations(exits, rejected);
+                establish(path, Validation {elements: true, collection: collection, count: count, ..});
+                return;
+            }
+        }
     }
     let expr = if n.tag == core::Tag.bind { n.b } else { id };
     if !simpleOperand(m, expr, budget) {
@@ -6013,7 +6102,9 @@ recursive fn collectValidationFacts(units: const Module[:], m: const Module&, de
         }
         let owner = local(m, args[check.collection]);
         if owner == 0 { continue; }
-        if check.start >= 0 {
+        if check.elements {
+            out[count] = Fact {owner: 0, index: 0, element_source: owner, element_limit: args[check.count], ..};
+        } else if check.start >= 0 {
             let start = boundArgument(units, m, args[check.start], check.field_unit, check.start_field);
             let length = boundArgument(units, m, args[check.count], check.field_unit, check.count_field);
             if start == 0 || length == 0 { continue; }
@@ -6041,6 +6132,13 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             for i in 0..count { facts.push(added[i]); }
         }
         if n.tag == core::Tag.loop_ {
+            if ordered && m.loopInfo(id).kind == core::LoopKind.array {
+                let body .= m.body(pass.caller);
+                if body {
+                    let scan, failed = checkedElements(units, m, id, body.root);
+                    if failed != 0 { facts.push(scan); }
+                }
+            }
             var out_added: Fact[32] = [Fact {0, 0, ..}; 32];
             var out_count: i64 = 0;
             collectLoopCarryFacts(units, m, definitions, id, facts, true, out_added[..], out_count);
@@ -6447,6 +6545,18 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             let saved = facts.len;
             if loop_.kind == core::LoopKind.range {
                 pushRangeLoopFacts(units, m, definitions, id, facts);
+            } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
+                let pattern = m.pattern(loop_.pattern);
+                let source = local(m, loop_.first);
+                if pattern.tag == core::PatternTag.bind && source != 0 {
+                    for fi in 0..saved {
+                        var fact = facts[fi];
+                        if fact.element_source == source && fact.element_binding == 0 {
+                            fact.element_binding = pattern.a;
+                            facts.push(fact);
+                        }
+                    }
+                }
             }
             var added: Fact[32] = [Fact {0, 0, ..}; 32];
             var count: i64 = 0;

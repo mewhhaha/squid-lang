@@ -50,6 +50,29 @@ those reads and still rejects all eight one-past-the-row cases.
 cover a loop and a reduced prop decoder. The executed tests also cover
 variable strides, changed bindings and incomplete rows.
 
+### Index lists checked before use
+
+A normal exit from a loop of the form `for i in ids: if i >= n: return ...`
+establishes that every element of that version of `ids` is below `n`.
+The scan must have a simple binding, a single rejecting guard and no
+carried state or loop exit. A return must target the enclosing function.
+Boolean validators use the existing return-path analysis. A path that
+returns success before the scan prevents the caller from relying on it.
+
+The fact belongs to the exact index list. Following a length-preserving
+update to that list could silently substitute an unvalidated value.
+For the destination only its length matters. An array or view read can
+use the bound for a direct index or for a complete row. A separate
+iteration can use it for the value bound in its loop header. The
+ordinary bounds check on the inner access still runs independently.
+
+The [fixture](../../compiler-goose/tests/fixtures/validated_indices.sq)
+uses an incomplete final vertex. [The site survey and paired Wasm
+measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/)
+cover the corresponding navigation mesh pattern. Propagating the
+guarantee into a separate consumer function would require checking
+its other callers, including indirect uses.
+
 ## December 12, 2026 survey
 
 The baseline was Squid `10781504`. For each compiler, a diagnostic build
