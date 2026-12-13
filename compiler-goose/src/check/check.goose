@@ -9910,7 +9910,9 @@ fn preludeStringNominal(self_:const Engine&)->opt::Option<u32> {
  if found {
   let idx:u32=found;
   let nom=self_.nominals[idx];
-  if nom.is_opaque && nom.variables.len==0 {
+  var prelude=self_.prelude_unit;
+  if self_.builtin_catalog {prelude=self_.unit;}
+  if nom.identity.unit==prelude && nom.is_opaque && nom.variables.len==0 {
    if nom.identity.unit!=self_.unit {
     return opt::some(idx);
    }

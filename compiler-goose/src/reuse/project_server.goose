@@ -170,9 +170,27 @@ fn prepareSeeded(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapsh
     var canonical,error=squid_reuse_dependency_cli::initCanonical(snapshot.options());if error!=Error.none {if error==Error.out_of_memory {return squid_reuse_partial_dependency::Preparation.inactive,error;}return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
     let same=self_.seed_settings==squid_reuse_dependency_cli::settings(canonical.view(snapshot.options()));canonical.deinit();if !same {return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
     let reuse,error=snapshot.reusableModules(self_.seed.value.value);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}if !reuse.present {return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
-    var provider=snapshot.provider();let loaded,error=project::loadCompiledMixedReadOnly(self_.entry,snapshot.options(),self_.seed.value.value,provider,reuse.value);squid_reuse_revision_inputs::releaseMask(reuse.value);if error!=Error.none {if error==Error.out_of_memory {return squid_reuse_partial_dependency::Preparation.inactive,error;}return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
-    var source=loaded;self_.configure(source);if source.diagnostics.len!=0 {source.deinit();return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}
-    let value,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value.value);source.deinit();if failure!=Error.none {if failure==Error.out_of_memory {return squid_reuse_partial_dependency::Preparation.inactive,failure;}return squid_reuse_partial_dependency::Preparation.inactive,Error.none;}return value,Error.none;
+    var provider=snapshot.provider();
+    let loaded,error=project::loadCompiledMixedReadOnly(self_.entry,snapshot.options(),self_.seed.value.value,
+        provider,reuse.value,self_.policy.frontend_workers);
+    if error!=Error.none {
+        squid_reuse_revision_inputs::releaseMask(reuse.value);
+        if error==Error.out_of_memory {return Preparation.inactive,error;}
+        return Preparation.inactive,Error.none;
+    }
+    // The loaded project borrows the reuse mask through checking and lowering.
+    var source=loaded;
+    self_.configure(source);
+    var result=Preparation.inactive;
+    var failure=Error.none;
+    if source.diagnostics.len==0 {
+        result,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>(),self_.seed.value.value);
+    }
+    source.deinit();
+    squid_reuse_revision_inputs::releaseMask(reuse.value);
+    if failure==Error.out_of_memory {return Preparation.inactive,failure;}
+    if failure!=Error.none {return Preparation.inactive,Error.none;}
+    return result,Error.none;
 }
 // `details` is a frontend publication's forwarded JSON.
 struct Diagnostic {filename:const u8[:],stage:const u8[:],code:const u8[:],start:u32=0,end:u32=0,message:const u8[:],offset_encoding:const u8[:]="utf8_bytes",utf16:opt::Option<squid_parse_ast::Span> =opt::none<squid_parse_ast::Span>(),details:opt::Option<squid_reuse_dependency_consumer::Details> =opt::none<squid_reuse_dependency_consumer::Details>()}

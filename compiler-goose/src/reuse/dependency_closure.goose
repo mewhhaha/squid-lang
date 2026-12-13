@@ -6,6 +6,8 @@ namespace iface = squid_reuse_principal_interface;
 import std;
 import dictionary;
 import reuse.project;
+import reuse.partial_dependency;
+import reuse.dependency_consumer;
 import reuse.project_check;
 import reuse.principal_interface;
 import reuse.frozen_dependency;
@@ -67,13 +69,37 @@ fn external(value: const Frozen&,current: i64,target: iface::ExternalTarget) -> 
 // Complete owner validation of a decoded closure before numeric relocation.
 // Provenance/key verification is performed by dependency_format.decode first.
 struct ValidationRun { value: const Frozen&,views: const ModuleRef[:] }
+// Lookup precedes the full bounds pass. Do not follow unchecked table
+// indices. Only the prelude can supply the opaque UTF-8 literal type.
+fn stringType(value:const Frozen&)->squid_check_types::NominalIdentity {
+    let absent=squid_check_types::NominalIdentity{0,0};
+    for &owner in value.modules {
+        if !owner.identity.prelude {continue;}
+        let m .= owner.core;
+        for nominal,index in m.nominals {
+            let id=nominal.identity;
+            if !nominal.is_opaque || id.unit!=m.unit || nominal.private || nominal.parameters.len!=0 {continue;}
+            let name=id.decl & ~squid_check_types::opaque_name_bit;
+            if name>=value.symbols.len || value.symbols[name].text!="String" {continue;}
+            if nominal.constructors.len!=1 || nominal.constructors.start>=m.extra.len {return absent;}
+            let slot=m.extra[nominal.constructors.start];
+            if slot>=m.constructors.len {return absent;}
+            let ctor=m.constructors[slot];
+            if ctor.nominal!=index || ctor.payload>=m.types.nodes.len {return absent;}
+            let payload=m.types.node(ctor.payload);
+            if payload.tag!=squid_check_types::Tag.array || payload.a!=squid_check_types::u8_type {return absent;}
+            return id;
+        }
+    }
+    return absent;
+}
 fn validate(value: const Frozen&) -> Error {
  let space=squid_phase_profile::enterSpace(squid_phase_profile::Space.core);
  if squid_phase_profile::currentTrace()!=null { for module in value.modules { squid_phase_profile::traceModule(module.core.unit,module.identity.normalized_path,module.identity.source_bytes); } }
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.validation);
  if value.symbols.len==0||value.symbols[0].text.len!=0 { timing.exit(); space.restore(); return Error.invalid_artifact; }
  var views: ModuleRef[>..]=[]; for &module,index in value.modules { if module.core.unit!=index+1||module.interface.unit!=index+1 { timing.exit(); space.restore(); return Error.invalid_artifact; } views.push(ModuleRef {module.core}); }
- var run=ValidationRun {value,views}; let error=squid_check_frozen_core_validation::withBatch<ValidationRun&>(squid_check_frozen_core_validation::Context {units:views,symbol_count:squid_support::some(value.symbols.len),source_length:squid_support::none<u32>(),forbidden_owner:squid_support::none<u32>()},run,runValidation); timing.exit(); space.restore(); return error;
+ var run=ValidationRun {value,views}; let error=squid_check_frozen_core_validation::withBatch<ValidationRun&>(squid_check_frozen_core_validation::Context {string_type:stringType(value),units:views,symbol_count:squid_support::some(value.symbols.len),source_length:squid_support::none<u32>(),forbidden_owner:squid_support::none<u32>()},run,runValidation); timing.exit(); space.restore(); return error;
 }
 fn runValidation(run: ValidationRun&,batch: const squid_check_frozen_core_validation::Batch&) -> Error { return validateModules(run.value,run.views,batch); }
 fn utf8Path(value: const u8[:]) -> bool { var at=0; while at<value.len { if value[at]==0 { return false; } let width=squid_parse_lexer::utf8_width(value[at]); if width==0||width>value.len-at { return false; } let ignored,error=squid_parse_lexer::decode_point(value[at..at+width]); if error!=Error.none { return false; } at+=width; } return true; }
@@ -125,10 +151,16 @@ fn validateProducer(owner: const Module&,canonical_path: const u8[:],source: con
 fn validateProducerDigest(owner: const Module&,canonical_path: const u8[:],source_bytes: i64,digest: u8[32]) -> Error { if owner.identity.normalized_path!=canonical_path||owner.identity.source_bytes!=source_bytes||owner.identity.source_digest!=digest { return Error.invalid_artifact; } return Error.none; }
 fn payloadKey(compiler: u8[32],settings: u8[32],value: const Frozen&) -> squid_reuse_dependency_format::Key { var content=squid_support_goosehash::init256(); var edges=squid_support_goosehash::init256(); text(content,"dependency-closure-v1"); text(edges,"dependency-closure-edges-v2"); word(content,value.modules.len as u64); word(edges,value.modules.len as u64); for owner,index in value.modules { let id=(index+1) as u32; word(content,id); text(content,owner.identity.normalized_path); word(content,owner.identity.source_bytes); content.update(owner.identity.source_digest); var prelude: u64=0; if owner.identity.prelude { prelude=1; } word(content,prelude); word(edges,id); var implicit: u64=0; if owner.implicit_prelude { implicit=1; } word(edges,implicit); word(edges,owner.imports.len as u64); if owner.implicit_prelude { word(edges,owner.imports[0]); } for request in owner.source_imports { text(edges,request.path); word(edges,request.target); } } return squid_reuse_dependency_format::Key {compiler,settings,squid_support_goosehash::final(content),squid_support_goosehash::final(edges)}; }
 // Lowering is serial in this port: every fresh module is lowered here.
-fn freezeOne(source: const Project&,checked: const CheckedProject&,unit: u32,units: const u32[:]) -> OwnedModule,Error {
+fn freezeOne(source: const Project&,checked: const CheckedProject&,unit: u32,units: const u32[:],rejection:Rejection&) -> OwnedModule,Error {
  let src=source.unit(unit); let typed=checked.module(unit); if !typed.valid||typed.checked.diagnostics.len!=0||typed.checked.unit!=unit { return default<OwnedModule>(),Error.invalid_artifact; }
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.lower); var executable,lower_error=squid_check_core_builder::lowerWithOrigins(src.tree,source.symbols,typed.checked,squid_reuse_project_check::moduleOrigins(source)); timing.exit(); if lower_error!=Error.none { return default<OwnedModule>(),lower_error; }
-  executable.value.unit=unit; if executable.value.diagnostics.len!=0 { let __cleanup_result_43_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_43_1: Error = Error.invalid_artifact; { executable.deinit(); } return __cleanup_result_43_0, __cleanup_result_43_1; } for body in executable.value.bodies { if body.exported { let __cleanup_result_44_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_44_1: Error = Error.invalid_artifact; { executable.deinit(); } return __cleanup_result_44_0, __cleanup_result_44_1; } }
+ executable.value.unit=unit;
+ if executable.value.diagnostics.len!=0 {
+  let issue,error=squid_reuse_partial_dependency::loweringDiagnostic(executable.value,unit,src.source);
+  executable.deinit();
+  rejection=issue;
+  return default<OwnedModule>(),error;
+ }
  let nodes=executable.owner.mutable(executable.value.types.nodes); for &node in nodes { node=squid_check_types::Node {tag:node.tag,a:node.a,b:node.b,c:node.c}; }
  var principal,error=squid_reuse_dependency_snapshot::freezePrincipal(src.tree,typed.checked); if error!=Error.none { let __cleanup_result_45_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_45_1: Error = error; { executable.deinit(); } return __cleanup_result_45_0, __cleanup_result_45_1; }  let valid=checkInterfaceUnits(principal.value,units); if valid!=Error.none { let __cleanup_result_46_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_46_1: Error = valid; { principal.deinit(); } { executable.deinit(); } return __cleanup_result_46_0, __cleanup_result_46_1; }
  var owner,owner_error=payload::init(); if owner_error!=Error.none { let __cleanup_result_47_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_47_1: Error = owner_error; { principal.deinit(); } { executable.deinit(); } return __cleanup_result_47_0, __cleanup_result_47_1; } var alive=true;
@@ -137,21 +169,40 @@ fn freezeOne(source: const Project&,checked: const CheckedProject&,unit: u32,uni
  let source_imports,imports_error=payload::alloc<squid_reuse_frozen_dependency::ImportResolution>(owner,edges.len); if imports_error!=Error.none { let __cleanup_result_55_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_55_1: Error = imports_error; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_55_0, __cleanup_result_55_1; } for imported,index in edges { let target,e=mapped(units,imported.target); if e!=Error.none { let __cleanup_result_56_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_56_1: Error = e; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_56_0, __cleanup_result_56_1; } let path,path_error=owner.copy(source.symbols.get(imported.path)); if path_error!=Error.none { let __cleanup_result_57_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_57_1: Error = path_error; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_57_0, __cleanup_result_57_1; } source_imports[index]=squid_reuse_frozen_dependency::ImportResolution {path,target}; }
  let path,path_error=owner.copy(source.filename(unit)); if path_error!=Error.none { let __cleanup_result_58_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_58_1: Error = path_error; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_58_0, __cleanup_result_58_1; } if src.source.len>0xffffffff { let __cleanup_result_59_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_59_1: Error = Error.invalid_artifact; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_59_0, __cleanup_result_59_1; } let own_imports,e=owner.copy(imports); if e!=Error.none { let __cleanup_result_60_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_60_1: Error = e; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_60_0, __cleanup_result_60_1; }
  let adopted=owner.adopt(executable.owner); if adopted!=Error.none { let __cleanup_result_62_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_62_1: Error = adopted; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_62_0, __cleanup_result_62_1; } let adopted_principal=owner.adopt(principal.owner); if adopted_principal!=Error.none { let __cleanup_result_63_0: OwnedModule = default<OwnedModule>(); let __cleanup_result_63_1: Error = adopted_principal; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_63_0, __cleanup_result_63_1; }
- let module=Module {identity:squid_reuse_frozen_dependency::Identity {path,squid_support_goosehash::hash256(src.source),src.source.len as u32,unit==source.prelude_unit},imports:own_imports,implicit_prelude:src.implicit_prelude,source_imports:source_imports,core:executable.value,interface:principal.value,exports:exports}; alive=false; let __cleanup_result_64_0: OwnedModule = OwnedModule {module,owner}; let __cleanup_result_64_1: Error = Error.none; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_64_0, __cleanup_result_64_1;
+ let module=Module {identity:squid_reuse_frozen_dependency::Identity {path,squid_support_goosehash::hash256(src.source),src.source.len as u32,unit==source.prelude_unit},imports:own_imports,implicit_prelude:src.implicit_prelude,source_imports:source_imports,core:executable.value,interface:principal.value,exports:exports,..}; alive=false; let __cleanup_result_64_0: OwnedModule = OwnedModule {module,owner}; let __cleanup_result_64_1: Error = Error.none; { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } return __cleanup_result_64_0, __cleanup_result_64_1;
  { if alive { owner.deinit(); } } { principal.deinit(); } { executable.deinit(); } }
 fn checkChecked(source: const Project&,checked: const CheckedProject&) -> Error { if source.diagnostics.len!=0||checked.diagnostics.len!=0||source.entry==0||source.entry>source.units.len||checked.modules.len!=source.units.len||source.units.len>0xffffffff { return Error.invalid_artifact; } for module,index in checked.modules { let unit=(index+1) as u32; if source.compiledModule(unit)!=null { continue; } if !module.present||!module.value.valid { return Error.invalid_artifact; } } return Error.none; }
 // Freshly lower/freeze every successfully checked nonentry source module.
 // The result exclusively owns its storage and uses artifact unit IDs.
-fn freeze(source: const Project&,checked: const CheckedProject&) -> OwnedFrozen,Error { return freezeMode(source,checked); }
+type Rejection=squid_support::Option<squid_reuse_dependency_consumer::Diagnostic>;
 fn publishOwnedModule(owner:Owner&,modules:Module[:],index:i64,module:OwnedModule&)->Error {
  let error=owner.adopt(module.owner);if error!=Error.none {return error;}
  modules[index]=squid_reuse_dependency_owned_headers::canonical(owner,module.value);
  return Error.none;
 }
-fn freezeMode(source: const Project&,checked: const CheckedProject&) -> OwnedFrozen,Error {
+fn freeze(source: const Project&,checked: const CheckedProject&,debits:const squid_reuse_project_check::ModuleDebit[:],rejection:Rejection&) -> OwnedFrozen,Error {
  let checked_error=checkChecked(source,checked); if checked_error!=Error.none { return default<OwnedFrozen>(),checked_error; } var units: u32[>..]=[]; var count: u32=0; for index in source.units.len { if index+1==source.entry { units.push(0); } else { count++; units.push(count); } }
  var owner,error=payload::init(); if error!=Error.none { return default<OwnedFrozen>(),error; } var alive=true;  let symbols,e=copySymbols(owner,source); if e!=Error.none { let __cleanup_result_74_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_74_1: Error = e; { if alive { owner.deinit(); } } return __cleanup_result_74_0,__cleanup_result_74_1; } let modules,e2=payload::alloc<Module>(owner,count); if e2!=Error.none { let __cleanup_result_75_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_75_1: Error = e2; { if alive { owner.deinit(); } } return __cleanup_result_75_0,__cleanup_result_75_1; } var initialized=0;
- for id,index in units { if id==0 { continue; } let source_id=(index+1) as u32; let previous .= source.compiledModule(source_id); var module: OwnedModule; if previous { let value,e=copyModule(previous); if e!=Error.none { let __cleanup_result_77_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_77_1: Error = e; { if alive { owner.deinit(); } } return __cleanup_result_77_0,__cleanup_result_77_1; } module=value; } else { let value,e=freezeOne(source,checked,source_id,units); if e!=Error.none { let __cleanup_result_78_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_78_1: Error = e; { if alive { owner.deinit(); } } return __cleanup_result_78_0,__cleanup_result_78_1; } module=value; } let adopted=publishOwnedModule(owner,modules,initialized,module); if adopted!=Error.none { module.deinit(); let __cleanup_result_79_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_79_1: Error = adopted; { if alive { owner.deinit(); } } return __cleanup_result_79_0,__cleanup_result_79_1; } initialized++; }
+ for id,index in units {
+  if id==0 {continue;}
+  let source_id=(index+1) as u32;
+  let previous .= source.compiledModule(source_id);
+  var module: OwnedModule;
+  if previous {
+   let value,e=copyModule(previous);
+   if e!=Error.none {owner.deinit();return default<OwnedFrozen>(),e;}
+   module=value;
+  } else {
+   let value,e=freezeOne(source,checked,source_id,units,rejection);
+   if e!=Error.none || rejection.present {owner.deinit();return default<OwnedFrozen>(),e;}
+   module=value;
+   module.value.resolution_used=debits[index].resolution as u64;
+   module.value.associated_used=debits[index].associated as u64;
+  }
+  let adopted=publishOwnedModule(owner,modules,initialized,module);
+  if adopted!=Error.none {module.deinit();owner.deinit();return default<OwnedFrozen>(),adopted;}
+  initialized++;
+ }
  if source.entry!=source.units.len { for &module in modules { let error=relocateModule(owner,module,units,false); if error!=Error.none { let __cleanup_result_80_0: OwnedFrozen = default<OwnedFrozen>(); let __cleanup_result_80_1: Error = error; { if alive { owner.deinit(); } } return __cleanup_result_80_0,__cleanup_result_80_1; } } }
  let value=Frozen {symbols,modules}; let e=validate(value); if e!=Error.none { owner.deinit(); return default<OwnedFrozen>(),e; } let source_error=validateSources(value,source); if source_error!=Error.none { owner.deinit(); return default<OwnedFrozen>(),source_error; }
  return OwnedFrozen {value,owner},Error.none;

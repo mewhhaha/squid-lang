@@ -1129,9 +1129,9 @@ fn loadCompiledReadOnly(entrypath:const u8[:],options:Options,dependency:const s
     var inputs=FileInputs {..};var context=LoadContext {entrypath:entrypath,dependency:dependency, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.modules,default<const bool[:]>()),Error.none;
 }
-fn loadCompiledMixedReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,reuse:const bool[:])->Project,Error {
+fn loadCompiledMixedReadOnly<P>(entrypath:const u8[:],options:Options,dependency:const squid_reuse_frozen_dependency::FrozenDependency&,inputs:P&,reuse:const bool[:],workers:u8)->Project,Error {
     let valid=validateReuseMask(dependency,reuse);if valid!=Error.none {return Project {..},valid;}
-    var context=LoadContext {entrypath:entrypath,dependency:dependency,reuse:opt::some<const bool[:]>(reuse),provided:true, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
+    var context=LoadContext {entrypath:entrypath,dependency:dependency,reuse:opt::some<const bool[:]>(reuse),parse_workers:workers,provided:true, ..};let error=withLoader(options,inputs,context,loadCompiledMode);
     if error!=Error.none {return Project {..},error;}return canonicalLoaded(context.result.value,dependency.modules,reuse),Error.none;
 }
 
@@ -1180,12 +1180,12 @@ fn loadCompiledMode<P>(context:LoadContext&,loader:Loader<P>&)->Error {
     }
     if (loader.project.prelude_unit!=0)!=options.prelude_path.present {return Error.stale_artifact;}
     loader.prelude_ready=loader.project.prelude_unit!=0;
+    if context.parse_workers!=1 {prepareParseBatch(loader,context.entrypath,context.parse_workers);}
     let entry,failure=loader.read(context.entrypath,Origin {..});if failure!=Error.none {return failure;}if !entry.present {return Error.none;}
     if context.single_entry_only && loader.project.unitImports(entry.value).len!=0 {return Error.dependency_set_changed;}
     if entry.value<=dependency.modules.len {return Error.dependency_set_changed;}
     loader.project.entry=entry.value;{ let propagated_error = loader.walk(entry.value); if propagated_error != Error.none { return propagated_error; } }
     if context.library {return Error.none;}
-    if context.reuse.present&&loader.project.units.len!=dependency.modules.len+1 {return Error.dependency_set_changed;}
     if loader.project.diagnostics.len==0 {
         var seen:bool[>..<]=[];seen.resize(loader.project.units.len,false);var stack:UnitId[>..<]=[];stack.push(entry.value);
         while stack.len!=0 {

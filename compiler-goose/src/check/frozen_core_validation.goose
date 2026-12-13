@@ -19,6 +19,7 @@ type Module = squid_check_core::Module;
 var inactive_module:Module=default<Module>();
 struct ModuleRef { value: const Module& =inactive_module }
 struct Context {
+    string_type: squid_check_types::NominalIdentity = squid_check_types::NominalIdentity {0,0},
     units: const ModuleRef[:] = default<const ModuleRef[:]>(), symbol_count: squid_support::Option<i64>,
     source_length: squid_support::Option<u32>, forbidden_owner: squid_support::Option<u32>,
 }

@@ -1,0 +1,12 @@
+{"prepare_ms": 772.984, "bundle_bytes": 3565496, "modules": 21, "elaborated": 2519, "lowered": 2565}
+{"run": 0, "cached": 21, "decode_us": 187301, "validation_us": 37100, "source_us": 1624}
+{"run": 1, "cached": 21, "decode_us": 117510, "validation_us": 18520, "source_us": 3286}
+{"run": 2, "cached": 21, "decode_us": 110129, "validation_us": 52713, "source_us": 2424}
+{"run": 3, "cached": 21, "decode_us": 139926, "validation_us": 31336, "source_us": 4110}
+{"run": 4, "cached": 21, "decode_us": 194096, "validation_us": 50413, "source_us": 6017}
+{"prepare_ms": 3512.947, "bundle_bytes": 19310753, "modules": 115, "elaborated": 5995, "lowered": 6115}
+{"run": 0, "cached": 115, "decode_us": 775248, "validation_us": 216094, "source_us": 10517}
+{"run": 1, "cached": 115, "decode_us": 718614, "validation_us": 255776, "source_us": 54105}
+{"run": 2, "cached": 115, "decode_us": 740896, "validation_us": 171140, "source_us": 15125}
+{"run": 3, "cached": 115, "decode_us": 749278, "validation_us": 164304, "source_us": 27864}
+{"run": 4, "cached": 115, "decode_us": 473910, "validation_us": 236339, "source_us": 17876}

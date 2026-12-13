@@ -66,9 +66,22 @@ fn checkDiagnostic<S>(writer:S&,source:Project&,entry:const u8[:],issue:squid_re
 enum Creation {inactive,rejected,ready{frozen:OwnedFrozen,key:squid_reuse_dependency_format::Key}}
 fn createFrontend<S>(writer:S&,entry:const u8[:],output:const u8[:],options:Options,compiler:Digest,metrics:Metrics&)->Creation,Error {
     let at=squid_native::clock_ns();var source,error=project::load(entry,options);if error!=Error.none {return Creation.inactive,error;}if source.diagnostics.len!=0 {let error=sourceDiagnostic(writer,source,entry);source.deinit();return Creation.rejected,error;}
-    var checked,error=squid_reuse_project_check::checkProjectWithWorkers(source);if error!=Error.none {source.deinit();return Creation.inactive,error;}if checked.diagnostics.len!=0 {let error=checkDiagnostic(writer,source,entry,checked.diagnostics[0]);checked.deinit();source.deinit();return Creation.rejected,error;}
+    var debits:squid_reuse_project_check::ModuleDebit[>..]=[];
+    debits.resize(source.units.len,squid_reuse_project_check::ModuleDebit{});
+    var checked,error=squid_reuse_project_check::checkProjectToFirstDiagnosticTracked(source,debits[..]);if error!=Error.none {source.deinit();return Creation.inactive,error;}if checked.diagnostics.len!=0 {let error=checkDiagnostic(writer,source,entry,checked.diagnostics[0]);checked.deinit();source.deinit();return Creation.rejected,error;}
     metrics.frontend_us=elapsed(at);metrics.source_bytes=source.source_bytes;for unit in source.units.items {metrics.syntax_nodes+=unit.tree.nodes.len-1;}for module in checked.modules {assert(module.present);metrics.body_elaborations+=module.value.checked.body_elaborations;}
-    let freeze_start=squid_native::clock_ns();var frozen,error=squid_reuse_dependency_closure::freeze(source,checked);if error!=Error.none {checked.deinit();source.deinit();return Creation.inactive,error;}metrics.freeze_us=elapsed(freeze_start);payloadMetrics(frozen.value,metrics);for module in frozen.value.modules {metrics.body_lowerings+=module.core.body_lowerings;}
+    let freeze_start=squid_native::clock_ns();
+    var issue=opt::none<squid_reuse_dependency_consumer::Diagnostic>();
+    var frozen,error=squid_reuse_dependency_closure::freeze(source,checked,debits[..],issue);
+    if error!=Error.none {checked.deinit();source.deinit();return Creation.inactive,error;}
+    if issue.present {
+        let filename=squid_reuse_partial_dependency::diagnosticFilename(source,entry,issue.value.unit);
+        let failure=issue.value.write(writer,filename);
+        issue.value.deinit();
+        checked.deinit();source.deinit();
+        return Creation.rejected,failure;
+    }
+    metrics.freeze_us=elapsed(freeze_start);payloadMetrics(frozen.value,metrics);for module in frozen.value.modules {metrics.body_lowerings+=module.core.body_lowerings;}
     let key,error=squid_reuse_dependency_closure::sourceKey(compiler,settings(options),source);if error!=Error.none {frozen.deinit();checked.deinit();source.deinit();return Creation.inactive,error;}var destination:u8[>..<]=[];let exists,error=existingOutput(output,destination);if error!=Error.none {frozen.deinit();checked.deinit();source.deinit();return Creation.inactive,error;}if exists {for unit in source.units.items {if destination==source.symbols.get(unit.filename) {frozen.deinit();checked.deinit();source.deinit();return Creation.inactive,Error.output_is_source;}}}
     let teardown=squid_native::clock_ns();checked.deinit();source.deinit();metrics.frontend_teardown_us=elapsed(teardown);return Creation.ready{frozen,key},Error.none;
 }

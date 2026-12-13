@@ -116,6 +116,16 @@
       "goose": "squid_reuse_frozen_dependency::Module",
       "fields": [
         [
+          "resolution_used",
+          "u64",
+          "resolution_used"
+        ],
+        [
+          "associated_used",
+          "u64",
+          "associated_used"
+        ],
+        [
           "identity",
           "reuse.frozen_dependency.Identity",
           "identity"

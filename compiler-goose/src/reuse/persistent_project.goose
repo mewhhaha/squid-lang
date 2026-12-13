@@ -44,6 +44,10 @@ fn preparePersistent(source:Project&,retained:Retained?)->Preparation,Error {
 }
 
 fn registerGraph(source:const Project&,handle:u64)->bool {
+ // Verified producers are available in every worker before the first claim.
+ for module,index in source.compiled_modules {
+  if source.compiledModule(index+1)!=null && !squid_native::persist_cached(handle,(index+1) as u32) {return false;}
+ }
  // Longest remaining downstream path, estimated by syntax node count.
  var weight:u32[>..]=[];
  weight.resize(source.units.len,0);
@@ -152,7 +156,20 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
  // Decode completed Core packets in completion order so the coordinator overlaps
  // deserialization with worker execution, then apply deterministic source-order
  // budget checks and retained-packet publication.
- for _ in 0..unit_count {
+ for module,index in source.compiled_modules {
+  let id=(index+1) as u32;
+  if source.compiledModule(id)==null {continue;}
+  if module.resolution_used>(resolution as u64) || module.associated_used>(associated as u64) {return Error.invalid_artifact;}
+  resolution-=module.resolution_used as i64;
+  associated-=module.associated_used as i64;
+  let path,error=ready.catalog_owner.copy(source.filename(id));
+  if error!=Error.none {return error;}
+  ready.paths[index]=path;
+  let error=ready.installCompiled(source,id,module.core);
+  if error!=Error.none {return error;}
+  unit_seen[index]=1;
+ }
+ for _ in 0..source.order.items.len {
   var unit:u32=0;
   let size=squid_native::persist_wait_any_core(handle,unit);
   if size<squid_project_packet::execution_core_header_bytes || unit==0 || (unit as i64)>unit_count || unit_seen[unit-1]!=0 {return Error.invalid_artifact;}

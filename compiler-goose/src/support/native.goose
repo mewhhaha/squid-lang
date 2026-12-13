@@ -47,6 +47,7 @@ extern fn environment_size(name:const u8&)->i64="squid_environment_size";
 extern fn truncate(fd:i32,length:u64)->i32="squid_truncate";
 extern fn available_workers()->u8="squid_available_workers";
 extern fn persist_open(count:u32)->u64="squid_persist_open";
+extern fn persist_cached(handle:u64,unit:u32)->bool="squid_persist_cached";
 extern fn persist_node(handle:u64,unit:u32,priority:u32)->bool="squid_persist_node";
 extern fn persist_edge(handle:u64,consumer:u32,producer:u32)->bool="squid_persist_edge";
 extern fn persist_claim(handle:u64)->i64="squid_persist_claim";

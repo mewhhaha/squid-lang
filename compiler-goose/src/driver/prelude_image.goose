@@ -40,45 +40,40 @@ fn fieldCount<T>()->i64 {
     const for <N,A> in fields<T> {count+=1;}
     return count;
 }
-fn elemSize<T>(witness:T)->u64 {
-    var sample:T[1]=[witness];
-    return bytes_of(sample[..]).len as u64;
+// Writing and verifying must traverse the same tables in exactly the same order.
+// A nonempty input image selects verification. Only the writer touches packet.
+struct Tables {
+    image:const u8[:],
+    index:i64=0,
+    valid:bool=true,
 }
-fn putU32At(out:u8[:]&,at:i64,v:u32) {
-    out[at]=v as! u8;
-    out[at+1]=(v>>8) as! u8;
-    out[at+2]=(v>>16) as! u8;
-    out[at+3]=(v>>24) as! u8;
+fn table<T>(self_:Tables&,packet:u8[>..<]&,values:const T[:]) {
+    var sample:T[1]=[default<T>()];
+    self_.visit(packet,bytes_of(values),values.len,bytes_of(sample[..]).len);
 }
-fn putU64At(out:u8[:]&,at:i64,v:u64) {
-    out[at]=v as! u8;
-    out[at+1]=(v>>8) as! u8;
-    out[at+2]=(v>>16) as! u8;
-    out[at+3]=(v>>24) as! u8;
-    out[at+4]=(v>>32) as! u8;
-    out[at+5]=(v>>40) as! u8;
-    out[at+6]=(v>>48) as! u8;
-    out[at+7]=(v>>56) as! u8;
-}
-fn appendTable<T>(packet:u8[>..<]&,index:i64&,values:const T[:]) {
-    assert(index>=0 && index<table_count);
-    let elem_size=elemSize(default<T>());
+fn visit(self_:Tables&,packet:u8[>..<]&,raw:const u8[:],count:i64,stride:i64) {
+    assert(self_.index>=0 && self_.index<table_count);
+    let entry=dir_offset+self_.index*24;
+    self_.index++;
+    if self_.image.len!=0 {
+        if squid_bytes::get_u64(self_.image,entry+8)!=(count as u64) ||
+           squid_bytes::get_u64(self_.image,entry+16)!=(stride as u64) {self_.valid=false;}
+        return;
+    }
+    assert(raw.len==count*stride);
     var off:u64=0;
-    if values.len!=0 {
+    if count!=0 {
         while (packet.len&7)!=0 {packet.push(0);}
         off=packet.len as u64;
-        let raw=bytes_of(values);
-        assert(raw.len==values.len*(elem_size as i64));
         packet.append(raw);
     }
-    let entry=dir_offset+index*24;
     var slice=packet[..];
-    putU64At(slice,entry,off);
-    putU64At(slice,entry+8,values.len as u64);
-    putU64At(slice,entry+16,elem_size);
-    index+=1;
+    squid_bytes::put_u64(slice,entry,off);
+    squid_bytes::put_u64(slice,entry+8,count as u64);
+    squid_bytes::put_u64(slice,entry+16,stride as u64);
 }
-fn appendRows(packet:u8[>..<]&,index:i64&,values:const effects::Row[:]) {
+fn rows(self_:Tables&,packet:u8[>..<]&,values:const effects::Row[:]) {
+    if self_.image.len!=0 {self_.table(packet,values);return;}
     var clean:effects::Row[>..]=[];
     clean.resize(values.len,effects::Row{..});
     for row,idx in values {
@@ -91,14 +86,91 @@ fn appendRows(packet:u8[>..<]&,index:i64&,values:const effects::Row[:]) {
             formal f=>{clean[idx].tail=effects::Tail.formal{value:f.value};},
         }
     }
-    appendTable(packet,index,clean[..]);
+    self_.table(packet,clean[..]);
 }
-fn checkTable<T>(raw:const u8[:],index:i64&,values:const T[:])->bool {
-    let entry=dir_offset+index*24;
-    index+=1;
-    let count=squid_bytes::get_u64(raw,entry+8);
-    let wire_size=squid_bytes::get_u64(raw,entry+16);
-    return count==(values.len as u64) && wire_size==elemSize(default<T>());
+fn tables(packet:u8[>..<]&,image:const u8[:],lengths:const u32[:],text:const u8[:],
+          exports:const squid_reuse_frozen_dependency::Export[:],
+          iv:const squid_reuse_principal_interface::Interface&,cv:const squid_check_core::Module&)->bool {
+    var cursor=Tables{image:image,..};
+    cursor.table(packet,lengths);
+    cursor.table(packet,text);
+    cursor.table(packet,exports);
+    cursor.table(packet,iv.graph.nodes);
+    cursor.table(packet,iv.graph.extra);
+    cursor.rows(packet,iv.graph.rows);
+    cursor.table(packet,iv.graph.labels);
+    cursor.table(packet,iv.graph.operations);
+    cursor.table(packet,iv.patterns.nodes);
+    cursor.table(packet,iv.patterns.extra);
+    cursor.table(packet,iv.bindings);
+    cursor.table(packet,iv.obligations);
+    cursor.table(packet,iv.nominals);
+    cursor.table(packet,iv.constructors);
+    cursor.table(packet,iv.effect_families);
+    cursor.table(packet,iv.effect_templates);
+    cursor.table(packet,iv.associated);
+    cursor.table(packet,iv.contracts);
+    cursor.table(packet,iv.contract_predicates);
+    cursor.table(packet,iv.contract_members);
+    cursor.table(packet,iv.implementations);
+    cursor.table(packet,iv.implementation_predicates);
+    cursor.table(packet,iv.implementation_members);
+    cursor.table(packet,iv.member_templates);
+    cursor.table(packet,cv.types.nodes);
+    cursor.table(packet,cv.types.extra);
+    cursor.rows(packet,cv.types.effects.rows);
+    cursor.table(packet,cv.types.effects.labels);
+    cursor.table(packet,cv.types.operations);
+    cursor.table(packet,cv.field_names);
+    cursor.table(packet,cv.runtime_names);
+    cursor.table(packet,cv.source_names);
+    cursor.table(packet,cv.declaration_dependencies);
+    cursor.table(packet,cv.dependency_references);
+    cursor.table(packet,cv.dependency_members);
+    cursor.table(packet,cv.erased_declaration_references);
+    cursor.table(packet,cv.tag_calls);
+    cursor.table(packet,cv.nodes);
+    cursor.table(packet,cv.spans);
+    cursor.table(packet,cv.extra);
+    cursor.table(packet,cv.bindings);
+    cursor.table(packet,cv.bodies);
+    cursor.table(packet,cv.parameters);
+    cursor.table(packet,cv.references);
+    cursor.table(packet,cv.calls);
+    cursor.table(packet,cv.merges);
+    cursor.table(packet,cv.merge_ranges);
+    cursor.table(packet,cv.names);
+    cursor.table(packet,cv.obligations);
+    cursor.table(packet,cv.nominals);
+    cursor.table(packet,cv.operation_names);
+    cursor.table(packet,cv.constructors);
+    cursor.table(packet,cv.projections);
+    cursor.table(packet,cv.projection_variants);
+    cursor.table(packet,cv.patterns);
+    cursor.table(packet,cv.pattern_rows);
+    cursor.table(packet,cv.match_arms);
+    cursor.table(packet,cv.matches);
+    cursor.table(packet,cv.updates);
+    cursor.table(packet,cv.update_steps);
+    cursor.table(packet,cv.closures);
+    cursor.table(packet,cv.associated);
+    cursor.table(packet,cv.contracts);
+    cursor.table(packet,cv.contract_members);
+    cursor.table(packet,cv.implementations);
+    cursor.table(packet,cv.implementation_members);
+    cursor.table(packet,cv.member_templates);
+    cursor.table(packet,cv.primitives);
+    cursor.table(packet,cv.loops);
+    cursor.table(packet,cv.loop_carries);
+    cursor.table(packet,cv.operation_values);
+    cursor.table(packet,cv.handle_effects);
+    cursor.table(packet,cv.dispatch_signatures);
+    cursor.table(packet,cv.type_tags);
+    cursor.table(packet,cv.sparks);
+    cursor.table(packet,cv.kernels);
+    cursor.table(packet,cv.processes);
+    cursor.table(packet,cv.diagnostics);
+    return cursor.valid && cursor.index==table_count;
 }
 
 fn prepare(path:const u8[:],output:const u8[:],worker:const u8[:])->bool,Error {
@@ -141,17 +213,17 @@ fn prepareLoaded(source:project::Project&,output:const u8[:],worker:const u8[:])
     var hdr=packet[..];
     hdr[..8].move_from(magic);
     hdr[8..40].move_from(squid_source_identity::digest[..]);
-    putU64At(hdr,40,table_count as u64);
-    putU64At(hdr,48,debit[0].resolution as! u64);
-    putU64At(hdr,56,debit[0].associated as! u64);
-    putU32At(hdr,64,source.unit(1).filename);
-    putU32At(hdr,68,iface.value.unit);
-    putU32At(hdr,72,iface.value.graph.row_variable_count);
-    putU32At(hdr,76,core.value.unit);
-    putU32At(hdr,80,core.value.types.effects.variable_count);
-    putU32At(hdr,84,0);
-    putU64At(hdr,88,core.value.body_lowerings as! u64);
-    putU64At(hdr,96,0);
+    squid_bytes::put_u64(hdr,40,table_count as u64);
+    squid_bytes::put_u64(hdr,48,debit[0].resolution as! u64);
+    squid_bytes::put_u64(hdr,56,debit[0].associated as! u64);
+    squid_bytes::put_u32(hdr,64,source.unit(1).filename);
+    squid_bytes::put_u32(hdr,68,iface.value.unit);
+    squid_bytes::put_u32(hdr,72,iface.value.graph.row_variable_count);
+    squid_bytes::put_u32(hdr,76,core.value.unit);
+    squid_bytes::put_u32(hdr,80,core.value.types.effects.variable_count);
+    squid_bytes::put_u32(hdr,84,0);
+    squid_bytes::put_u64(hdr,88,core.value.body_lowerings as! u64);
+    squid_bytes::put_u64(hdr,96,0);
     var lengths:u32[>..]=[];
     var text:u8[>..]=[];
     for id in source.symbols.entries.len {
@@ -162,88 +234,8 @@ fn prepareLoaded(source:project::Project&,output:const u8[:],worker:const u8[:])
     }
     var exports:squid_reuse_frozen_dependency::Export[>..]=[];
     for e in module.exports {exports.push(squid_reuse_frozen_dependency::Export{e.name,e.target,e.kind,e.catalog});}
-    var ti:i64=0;
-    appendTable(packet,ti,lengths[..]);
-    appendTable(packet,ti,text[..]);
-    appendTable(packet,ti,exports[..]);
-    let iv=iface.value;
-    appendTable(packet,ti,iv.graph.nodes);
-    appendTable(packet,ti,iv.graph.extra);
-    appendRows(packet,ti,iv.graph.rows);
-    appendTable(packet,ti,iv.graph.labels);
-    appendTable(packet,ti,iv.graph.operations);
-    appendTable(packet,ti,iv.patterns.nodes);
-    appendTable(packet,ti,iv.patterns.extra);
-    appendTable(packet,ti,iv.bindings);
-    appendTable(packet,ti,iv.obligations);
-    appendTable(packet,ti,iv.nominals);
-    appendTable(packet,ti,iv.constructors);
-    appendTable(packet,ti,iv.effect_families);
-    appendTable(packet,ti,iv.effect_templates);
-    appendTable(packet,ti,iv.associated);
-    appendTable(packet,ti,iv.contracts);
-    appendTable(packet,ti,iv.contract_predicates);
-    appendTable(packet,ti,iv.contract_members);
-    appendTable(packet,ti,iv.implementations);
-    appendTable(packet,ti,iv.implementation_predicates);
-    appendTable(packet,ti,iv.implementation_members);
-    appendTable(packet,ti,iv.member_templates);
-    let cv=core.value;
-    appendTable(packet,ti,cv.types.nodes);
-    appendTable(packet,ti,cv.types.extra);
-    appendRows(packet,ti,cv.types.effects.rows);
-    appendTable(packet,ti,cv.types.effects.labels);
-    appendTable(packet,ti,cv.types.operations);
-    appendTable(packet,ti,cv.field_names);
-    appendTable(packet,ti,cv.runtime_names);
-    appendTable(packet,ti,cv.source_names);
-    appendTable(packet,ti,cv.declaration_dependencies);
-    appendTable(packet,ti,cv.dependency_references);
-    appendTable(packet,ti,cv.dependency_members);
-    appendTable(packet,ti,cv.erased_declaration_references);
-    appendTable(packet,ti,cv.tag_calls);
-    appendTable(packet,ti,cv.nodes);
-    appendTable(packet,ti,cv.spans);
-    appendTable(packet,ti,cv.extra);
-    appendTable(packet,ti,cv.bindings);
-    appendTable(packet,ti,cv.bodies);
-    appendTable(packet,ti,cv.parameters);
-    appendTable(packet,ti,cv.references);
-    appendTable(packet,ti,cv.calls);
-    appendTable(packet,ti,cv.merges);
-    appendTable(packet,ti,cv.merge_ranges);
-    appendTable(packet,ti,cv.names);
-    appendTable(packet,ti,cv.obligations);
-    appendTable(packet,ti,cv.nominals);
-    appendTable(packet,ti,cv.operation_names);
-    appendTable(packet,ti,cv.constructors);
-    appendTable(packet,ti,cv.projections);
-    appendTable(packet,ti,cv.projection_variants);
-    appendTable(packet,ti,cv.patterns);
-    appendTable(packet,ti,cv.pattern_rows);
-    appendTable(packet,ti,cv.match_arms);
-    appendTable(packet,ti,cv.matches);
-    appendTable(packet,ti,cv.updates);
-    appendTable(packet,ti,cv.update_steps);
-    appendTable(packet,ti,cv.closures);
-    appendTable(packet,ti,cv.associated);
-    appendTable(packet,ti,cv.contracts);
-    appendTable(packet,ti,cv.contract_members);
-    appendTable(packet,ti,cv.implementations);
-    appendTable(packet,ti,cv.implementation_members);
-    appendTable(packet,ti,cv.member_templates);
-    appendTable(packet,ti,cv.primitives);
-    appendTable(packet,ti,cv.loops);
-    appendTable(packet,ti,cv.loop_carries);
-    appendTable(packet,ti,cv.operation_values);
-    appendTable(packet,ti,cv.handle_effects);
-    appendTable(packet,ti,cv.dispatch_signatures);
-    appendTable(packet,ti,cv.type_tags);
-    appendTable(packet,ti,cv.sparks);
-    appendTable(packet,ti,cv.kernels);
-    appendTable(packet,ti,cv.processes);
-    appendTable(packet,ti,cv.diagnostics);
-    assert(ti==table_count);
+    let complete=tables(packet,default<const u8[:]>(),lengths[..],text[..],exports[..],iface.value,core.value);
+    assert(complete);
     let failure=squid_io::write_file(output,packet[..]);
     core.deinit();iface.deinit();checked.deinit();
     return failure==ok,failure;
@@ -266,9 +258,9 @@ fn writeWorkerPrelude(source:project::Project&,module:const squid_reuse_project_
     if failure!=ok {return failure;}
     packet.append(payload[..]);
     var header=packet[..24];
-    putU64At(header,0,count as u64);
-    putU64At(header,8,names_end as u64);
-    putU64At(header,16,interface_end as u64);
+    squid_bytes::put_u64(header,0,count as u64);
+    squid_bytes::put_u64(header,8,names_end as u64);
+    squid_bytes::put_u64(header,16,interface_end as u64);
     return squid_io::write_file(path,packet[..]);
 }
 
@@ -276,88 +268,8 @@ fn verifySeed(raw:const u8[:],lengths:const u32[:],text:const u8[:],m:const Modu
     if raw.len<header_end {return false;}
     if raw[..8]!=magic || raw[8..40]!=squid_source_identity::digest[..] {return false;}
     if squid_bytes::get_u64(raw,40)!=(table_count as u64) {return false;}
-    var ti:i64=0;
-    if !checkTable(raw,ti,lengths) {return false;}
-    if !checkTable(raw,ti,text) {return false;}
-    if !checkTable(raw,ti,m.exports) {return false;}
-    let iv=m.interface;
-    if !checkTable(raw,ti,iv.graph.nodes) {return false;}
-    if !checkTable(raw,ti,iv.graph.extra) {return false;}
-    if !checkTable(raw,ti,iv.graph.rows) {return false;}
-    if !checkTable(raw,ti,iv.graph.labels) {return false;}
-    if !checkTable(raw,ti,iv.graph.operations) {return false;}
-    if !checkTable(raw,ti,iv.patterns.nodes) {return false;}
-    if !checkTable(raw,ti,iv.patterns.extra) {return false;}
-    if !checkTable(raw,ti,iv.bindings) {return false;}
-    if !checkTable(raw,ti,iv.obligations) {return false;}
-    if !checkTable(raw,ti,iv.nominals) {return false;}
-    if !checkTable(raw,ti,iv.constructors) {return false;}
-    if !checkTable(raw,ti,iv.effect_families) {return false;}
-    if !checkTable(raw,ti,iv.effect_templates) {return false;}
-    if !checkTable(raw,ti,iv.associated) {return false;}
-    if !checkTable(raw,ti,iv.contracts) {return false;}
-    if !checkTable(raw,ti,iv.contract_predicates) {return false;}
-    if !checkTable(raw,ti,iv.contract_members) {return false;}
-    if !checkTable(raw,ti,iv.implementations) {return false;}
-    if !checkTable(raw,ti,iv.implementation_predicates) {return false;}
-    if !checkTable(raw,ti,iv.implementation_members) {return false;}
-    if !checkTable(raw,ti,iv.member_templates) {return false;}
-    let cv=m.core;
-    if !checkTable(raw,ti,cv.types.nodes) {return false;}
-    if !checkTable(raw,ti,cv.types.extra) {return false;}
-    if !checkTable(raw,ti,cv.types.effects.rows) {return false;}
-    if !checkTable(raw,ti,cv.types.effects.labels) {return false;}
-    if !checkTable(raw,ti,cv.types.operations) {return false;}
-    if !checkTable(raw,ti,cv.field_names) {return false;}
-    if !checkTable(raw,ti,cv.runtime_names) {return false;}
-    if !checkTable(raw,ti,cv.source_names) {return false;}
-    if !checkTable(raw,ti,cv.declaration_dependencies) {return false;}
-    if !checkTable(raw,ti,cv.dependency_references) {return false;}
-    if !checkTable(raw,ti,cv.dependency_members) {return false;}
-    if !checkTable(raw,ti,cv.erased_declaration_references) {return false;}
-    if !checkTable(raw,ti,cv.tag_calls) {return false;}
-    if !checkTable(raw,ti,cv.nodes) {return false;}
-    if !checkTable(raw,ti,cv.spans) {return false;}
-    if !checkTable(raw,ti,cv.extra) {return false;}
-    if !checkTable(raw,ti,cv.bindings) {return false;}
-    if !checkTable(raw,ti,cv.bodies) {return false;}
-    if !checkTable(raw,ti,cv.parameters) {return false;}
-    if !checkTable(raw,ti,cv.references) {return false;}
-    if !checkTable(raw,ti,cv.calls) {return false;}
-    if !checkTable(raw,ti,cv.merges) {return false;}
-    if !checkTable(raw,ti,cv.merge_ranges) {return false;}
-    if !checkTable(raw,ti,cv.names) {return false;}
-    if !checkTable(raw,ti,cv.obligations) {return false;}
-    if !checkTable(raw,ti,cv.nominals) {return false;}
-    if !checkTable(raw,ti,cv.operation_names) {return false;}
-    if !checkTable(raw,ti,cv.constructors) {return false;}
-    if !checkTable(raw,ti,cv.projections) {return false;}
-    if !checkTable(raw,ti,cv.projection_variants) {return false;}
-    if !checkTable(raw,ti,cv.patterns) {return false;}
-    if !checkTable(raw,ti,cv.pattern_rows) {return false;}
-    if !checkTable(raw,ti,cv.match_arms) {return false;}
-    if !checkTable(raw,ti,cv.matches) {return false;}
-    if !checkTable(raw,ti,cv.updates) {return false;}
-    if !checkTable(raw,ti,cv.update_steps) {return false;}
-    if !checkTable(raw,ti,cv.closures) {return false;}
-    if !checkTable(raw,ti,cv.associated) {return false;}
-    if !checkTable(raw,ti,cv.contracts) {return false;}
-    if !checkTable(raw,ti,cv.contract_members) {return false;}
-    if !checkTable(raw,ti,cv.implementations) {return false;}
-    if !checkTable(raw,ti,cv.implementation_members) {return false;}
-    if !checkTable(raw,ti,cv.member_templates) {return false;}
-    if !checkTable(raw,ti,cv.primitives) {return false;}
-    if !checkTable(raw,ti,cv.loops) {return false;}
-    if !checkTable(raw,ti,cv.loop_carries) {return false;}
-    if !checkTable(raw,ti,cv.operation_values) {return false;}
-    if !checkTable(raw,ti,cv.handle_effects) {return false;}
-    if !checkTable(raw,ti,cv.dispatch_signatures) {return false;}
-    if !checkTable(raw,ti,cv.type_tags) {return false;}
-    if !checkTable(raw,ti,cv.sparks) {return false;}
-    if !checkTable(raw,ti,cv.kernels) {return false;}
-    if !checkTable(raw,ti,cv.processes) {return false;}
-    if !checkTable(raw,ti,cv.diagnostics) {return false;}
-    return ti==table_count;
+    var unused:u8[>..<]=[];
+    return tables(unused,raw,lengths,text,m.exports,m.interface,m.core);
 }
 
 // Modifications to the shipped source, custom preludes and projects with

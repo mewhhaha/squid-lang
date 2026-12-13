@@ -41,6 +41,13 @@ fn initPersistentWorker(source:Project)->Engine,Error {
     if error!=Error.none {return Engine{..},error;}
     let error=engine.result.allocateModules(source.units.len);
     if error!=Error.none {engine.deinit();return Engine{..},error;}
+    if source.compiled_modules.len!=0 {
+        let error=engine.initCompiledCatalogs();
+        if error!=Error.none {engine.deinit();return Engine{..},error;}
+        for &catalog,index in engine.compiled_catalogs {
+            catalog.values=indexValues((index+1) as u32,catalog.exports);
+        }
+    }
     if persistent_caches.len>=0xffffffff {engine.deinit();return Engine{..},Error.out_of_memory;}
     let producers=persistent_producers.alloc_slice(source.units.len);
     for &producer in producers {producer=PersistentProducer{..};}

@@ -8,6 +8,7 @@ enum ExportKind { value, nominal, constructor, effect_family, contract, implemen
 struct Export { name: u32, target: squid_reuse_principal_interface::ExternalTarget, kind: ExportKind, catalog: u32 }
 struct ImportResolution { path: u8[:], target: u32 }
 struct Module {
+    resolution_used: u64 = 0, associated_used: u64 = 0,
     identity: Identity, imports: u32[:], implicit_prelude: bool = false, source_imports: ImportResolution[:] = default<ImportResolution[:]>(),
     core: squid_check_core::Module, interface: squid_reuse_principal_interface::Interface, exports: Export[:],
 }

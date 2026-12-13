@@ -6,7 +6,7 @@ import .project_check;
 import inference_limits;
 import phase_profile;
 struct SourceModule {validation:check::SourceValidation,exports:Export[:],valid:bool}
-struct CompiledCatalog {exports:Export[:]=default<Export[:]>(),declarations:check::SourceDeclaration[:]=default<check::SourceDeclaration[:]>()}
+struct CompiledCatalog {values:ValueCatalog=ValueCatalog{..},exports:Export[:]=default<Export[:]>(),declarations:check::SourceDeclaration[:]=default<check::SourceDeclaration[:]>()}
 enum CatalogOwner {inactive,typed{value:const Checked&},source{value:const check::SourceValidation&},frozen{value:const squid_reuse_principal_interface::Interface&}}
 struct CatalogModule {owner:CatalogOwner=CatalogOwner.inactive,exports:const Export[:]=default<const Export[:]>(),valid:bool=false,summaries:const check::SchemeSummary[:]=default<const check::SchemeSummary[:]>(),values:const ValueCatalog?=null}
 fn catalog(self_:CatalogModule)->check::DeclarationCatalog {match self_.owner {
@@ -47,7 +47,7 @@ fn initEngine(source:Project,editor:Editor)->Engine,Error {
 fn deinitSourceModules(self_:Engine&) {
  for &item in self_.source_modules {if item.present {item.value.validation.deinit();releaseOwned(item.value.exports);}}
  if self_.source_modules.len!=0 {source_module_runs.free_slice(self_.source_modules);}self_.source_modules=default<opt::Option<SourceModule>[:]>();
- for catalog in self_.compiled_catalogs {releaseOwned(catalog.exports);if catalog.declarations.len!=0 {source_declaration_runs.free_slice(catalog.declarations);}}
+ for catalog in self_.compiled_catalogs {releaseOwned(catalog.values.slots);releaseOwned(catalog.exports);if catalog.declarations.len!=0 {source_declaration_runs.free_slice(catalog.declarations);}}
  if self_.compiled_catalogs.len!=0 {compiled_catalog_runs.free_slice(self_.compiled_catalogs);}self_.compiled_catalogs=default<CompiledCatalog[:]>();
 }
 fn deinitDiagnostics(self_:Engine&) {for &item in self_.diagnostics.items {item.deinit();}squid_support_pooled_buffer::deinit(self_.diagnostics,owned_Diagnostic);}
@@ -59,7 +59,7 @@ fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
  return null;
 }
 fn catalogModule(self_:const Engine&,unit:u32,binding:u32=0)->opt::Option<CatalogModule> {
- if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true, ..});}
+ if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true,default<const check::SchemeSummary[:]>(),self_.compiled_catalogs[unit-1].values, ..});}
  let producer .= self_.persistentProducer(unit,binding);
  if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries,producer.values, ..});}
  if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return opt::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}

@@ -56,5 +56,5 @@ fn validateBatchWithBudget(module: const Module&,context: Context,remaining: i64
 }
 fn validateAllocated(graph: Graph,context: Context,scratch: Scratch,remaining: i64&,batch: const Batch?) -> Error {
     let module .= graph.m; let start=graph.count(); { let propagated_error = listRoles(module,scratch.colors[start..start+module.types.extra.len],scratch.colors[start+module.types.extra.len..start+module.types.extra.len+module.extra.len]); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = cycles(graph,scratch); if propagated_error != Error.none { return propagated_error; } }
-    { let propagated_error = squid_check_storage_core::validate(module); if propagated_error != Error.none { return propagated_error; } } return associatedScopes(graph,scratch,remaining);
+    { let propagated_error = squid_check_storage_core::validate(module,context.string_type); if propagated_error != Error.none { return propagated_error; } } return associatedScopes(graph,scratch,remaining);
 }

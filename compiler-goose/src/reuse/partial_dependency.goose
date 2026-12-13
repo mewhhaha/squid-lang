@@ -130,7 +130,7 @@ fn prepareProjectMode(source:Project&,entry_path:const u8[:],output_identity:opt
   let diagnostic,error=squid_reuse_dependency_consumer::init(issue.unit,"load",issue.codeName(),issue.span,issue.message());if error!=Error.none {return Preparation.inactive,error;}return reject(source,entry_path,diagnostic);
  }
  if output_identity.present {for unit in source.units.items {if output_identity.value==source.symbols.get(unit.filename) {return Preparation.inactive,Error.output_is_source;}}}
- if source.checking.workers>1 && source.checking.io && source.units.len>=16 && source.compiled_modules.len==0 && source.input_mode==project::InputMode.project {
+ if source.checking.workers>1 && source.checking.io && source.order.items.len>=16 && (source.compiled_modules.len==0 || retained==null) && source.input_mode==project::InputMode.project {
   let prepared,error=preparePersistent(source,retained);
   if error==Error.out_of_memory {return Preparation.inactive,error;}
   match prepared {ready=>{return prepared,Error.none;},_=>{}}
@@ -199,6 +199,53 @@ fn lowerCheckedUnit(source: const Project&, checked: const squid_check_check::Ch
 }
 
 // Fills `ready` in unit order. A lowering diagnostic stops at its unit.
+// A module's display path is relative to the application entry. Nominal
+// schema hashes include that path. Rebind the clone, leaving the shared
+// bundle and all its other name ranges intact.
+fn rebaseOrigin(m:const Core&,origins:const squid_check_check::ModuleOrigins&,unit:u32,
+                span:squid_check_core::Name&,mapped:squid_check_core::Name[:],names:u8[>..]&)->Error {
+ if span.len==0 {return Error.none;}
+ if unit==0 || unit>mapped.len || origins.entries[unit-1].unit!=unit {return Error.invalid_artifact;}
+ if mapped[unit-1].len==0 {
+  let name=origins.entries[unit-1].name;
+  if name==m.name(span) {mapped[unit-1]=span;}
+  else {
+   if names.len==0 {names.append(m.names);}
+   if name.len>0xffffffff-names.len {return Error.symbol_limit;}
+   mapped[unit-1]=squid_check_core::Name{names.len as u32,name.len as u32};
+   names.append(name);
+  }
+ }
+ span=mapped[unit-1];
+ return Error.none;
+}
+
+fn installCompiled(ready:Prepared&,source:const Project&,id:u32,core:const Core&)->Error {
+ let origins=project_check::moduleOrigins(source);
+ if origins.failure!=Error.none {return origins.failure;}
+ var ir,error=payload::clone(core);
+ if error!=Error.none {return error;}
+ var mapped:squid_check_core::Name[>..]=[];
+ mapped.resize(origins.entries.len,squid_check_core::Name{..});
+ var names:u8[>..]=[];
+ for &nominal in ir.value.nominals {
+  let error=rebaseOrigin(core,origins,nominal.identity.unit,nominal.diagnostic_origin,mapped[..],names);
+  if error!=Error.none {ir.deinit();return error;}
+ }
+ for &op in ir.value.operation_names {
+  let error=rebaseOrigin(core,origins,op.identity.unit,op.diagnostic_origin,mapped[..],names);
+  if error!=Error.none {ir.deinit();return error;}
+ }
+ if names.len!=0 {
+  let bytes,error=ir.owner.copy(names[..]);
+  if error!=Error.none {ir.deinit();return error;}
+  ir.value.names=bytes;
+ }
+ ready.borrowed[id-1]=true;
+ ready.installUnit(id,ir,0);
+ return Error.none;
+}
+
 fn lowerUnits(source:Project&,checked:CheckedProject&,ready:Prepared&)->opt::Option<ConsumerDiagnostic>,Error {
  let count=source.units.len;
  let error=allocateCatalog(ready,count);if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
@@ -206,36 +253,36 @@ fn lowerUnits(source:Project&,checked:CheckedProject&,ready:Prepared&)->opt::Opt
   let id=(index+1) as u32;let path,error=ready.catalog_owner.copy(source.filename(id));if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}ready.paths[index]=path;
   let compiled .= source.compiledModule(id);
   if compiled {
-   let ir,error=payload::clone(compiled.core);
+   let error=ready.installCompiled(source,id,compiled.core);
    if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
-   ready.borrowed[index]=true;
-   ready.installUnit(id,ir,0);
   } else {
    let error=lowerCheckedUnit(source,checked.module(id).checked,id,ready,false);
    if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
   }
   let ir .= ready.units[index];
-  if ir.diagnostics.len!=0 {
-   let issue=ir.diagnostics[0];
-   var origins:squid_check_uniqueness::OriginInfo[>..<]=[];
-   squid_check_uniqueness::explain(ir,origins);
-   var matched=false;
-   var origin=squid_check_uniqueness::OriginInfo{..};
-   for candidate in origins {
-    if candidate.code==issue.code&&candidate.span.start==issue.span.start&&candidate.span.end==issue.span.end&&(candidate.has_origin||candidate.subject_end>candidate.subject_start) {
-     origin=candidate;matched=true;break;
-    }
-   }
-   if matched {
-    let publication=squid_parse_syntax_diagnostics::Publication{cause:squid_parse_syntax_diagnostics::native_detail,code:coreCodeName(issue.code),span:issue.span,message:issue.message()};
-    let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(id,"lower",unit.source,publication,OriginDetails{origin_kind:origin.origin_kind,origin_start:origin.origin_start,origin_end:origin.origin_end,subject_start:origin.subject_start,subject_end:origin.subject_end,holder_start:origin.holder_start,holder_end:origin.holder_end});
-    if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
-    return opt::some(diagnostic),Error.none;
-   }
-   let diagnostic,error=squid_reuse_dependency_consumer::init(id,"lower",coreCodeName(issue.code),issue.span,issue.message());if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}return opt::some(diagnostic),Error.none;
-  }
+  if ir.diagnostics.len!=0 {return loweringDiagnostic(ir,id,unit.source);}
  }
  return opt::none<ConsumerDiagnostic>(),Error.none;
+}
+
+fn loweringDiagnostic(ir:const Core&,id:u32,source:const u8[:])->opt::Option<ConsumerDiagnostic>,Error {
+ let issue=ir.diagnostics[0];
+ var origins:squid_check_uniqueness::OriginInfo[>..<]=[];
+ squid_check_uniqueness::explain(ir,origins);
+ var matched=false;
+ var origin=squid_check_uniqueness::OriginInfo{..};
+ for candidate in origins {
+  if candidate.code==issue.code&&candidate.span.start==issue.span.start&&candidate.span.end==issue.span.end&&(candidate.has_origin||candidate.subject_end>candidate.subject_start) {
+   origin=candidate;matched=true;break;
+  }
+ }
+ if matched {
+  let publication=squid_parse_syntax_diagnostics::Publication{cause:squid_parse_syntax_diagnostics::native_detail,code:coreCodeName(issue.code),span:issue.span,message:issue.message()};
+  let diagnostic,error=squid_reuse_dependency_consumer::publishedDiagnostic(id,"lower",source,publication,OriginDetails{origin_kind:origin.origin_kind,origin_start:origin.origin_start,origin_end:origin.origin_end,subject_start:origin.subject_start,subject_end:origin.subject_end,holder_start:origin.holder_start,holder_end:origin.holder_end});
+  if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
+  return opt::some(diagnostic),Error.none;
+ }
+ let diagnostic,error=squid_reuse_dependency_consumer::init(id,"lower",coreCodeName(issue.code),issue.span,issue.message());if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}return opt::some(diagnostic),Error.none;
 }
 fn allocateCatalog(ready:Prepared&,count:i64)->Error {
  let units,error=payload::alloc<Core>(ready.catalog_owner,count);if error!=Error.none {return error;}ready.units=units;for &unit in ready.units {unit=default<Core>();}

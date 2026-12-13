@@ -188,10 +188,13 @@ impl BuildOptions {
     pub(crate) fn cli_args(&self, command: &str) -> Result<Vec<String>, String> {
         self.validate_target()?;
         let build = matches!(command, "build" | "build-project");
-        if build && self.runtime_index_checks {
-            return Err("--runtime-index-checks requires serve-project".into());
-        }
         let mut args = self.flags(build, command.ends_with("-project"));
+        if self.runtime_index_checks && (build || command == "dependencies") {
+            if self.require_index_proofs || (build && self.dependencies.is_none()) {
+                return Err("--runtime-index-checks requires a bundle or serve-project and conflicts with --require-index-proofs".into());
+            }
+            args.push("--runtime-index-checks".into());
+        }
         if self.check_only && command.starts_with("check") {
             args.push("--check-only".into());
         }

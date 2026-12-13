@@ -55,7 +55,8 @@ Project options:
   --prelude PATH|none       Prelude module path (defaults to bundled std/prelude.sq)
   --std-root DIR            Standard library directory (defaults to bundled std/)
   --alias PREFIX/=DIR       Import path alias (repeatable)
-  --dependencies FILE       Dependency lockfile
+  --dependencies FILE       Use a checked .sqdep bundle
+  --runtime-index-checks    Match a runtime-checked session when creating or using a bundle
   --require-index-proofs    Require bounds proofs for direct indexing in project source
   --input-mode project|source
   --stack-mb 1..1024        Wasm stack memory budget in MiB (default: 128)
@@ -645,7 +646,9 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             aot = true;
             aot_opts.c_opt = Some(val.clone());
             i += 2;
-        } else if is_compiler_flag_without_value(arg) {
+        } else if is_compiler_flag_without_value(arg)
+            || (command != "check" && arg == "--runtime-index-checks")
+        {
             options.push(arg.to_string());
             i += 1;
         } else if is_compiler_flag_with_value(arg) {
@@ -665,6 +668,13 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         }
     }
 
+    if options.iter().any(|arg| arg == "--runtime-index-checks")
+        && (options.iter().any(|arg| arg == "--require-index-proofs")
+            || (command != "dependencies" && !options.iter().any(|arg| arg == "--dependencies")))
+    {
+        eprintln!("--runtime-index-checks requires a dependency bundle and conflicts with --require-index-proofs");
+        return 2;
+    }
     if command == "dependencies" && destination.is_none() {
         eprintln!("Usage: squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]");
         return 2;

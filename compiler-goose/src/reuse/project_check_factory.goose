@@ -18,6 +18,15 @@ fn finishProject(engine:Engine&)->CheckedProject {engine.result.diagnostics=copy
 fn checkProjectMode<E>(executor:E&,source:Project,editor:Editor,first_diagnostic:bool,debits:ModuleDebit[:],spent:ModuleDebit=ModuleDebit{},compact_associated:bool=false)->CheckedProject,Error {
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);var engine,error=initEngine(source,editor);if error!=Error.none {timing.exit();return CheckedProject{..},error;}
  engine.compact_associated=compact_associated;
+ // A dependency bundle changes the work performed, never the project budget.
+ for module,index in source.compiled_modules {
+  if source.compiledModule(index+1)==null {continue;}
+  if module.resolution_used>(engine.resolution_remaining as u64) || module.associated_used>(engine.associated_remaining as u64) {
+   engine.deinit();timing.exit();return CheckedProject{..},Error.invalid_artifact;
+  }
+  engine.resolution_remaining-=module.resolution_used as i64;
+  engine.associated_remaining-=module.associated_used as i64;
+ }
  engine.resolution_remaining-=spent.resolution;engine.associated_remaining-=spent.associated;
  let error=checkProjectInto(engine,executor,first_diagnostic,debits);if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}let result=finishProject(engine);engine.deinit();timing.exit();return result,Error.none;
 }

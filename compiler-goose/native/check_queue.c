@@ -269,7 +269,7 @@ uint64_t squid_persist_open(uint32_t count) {
     return (uint64_t)(uintptr_t)queue;
 }
 
-bool squid_persist_node(uint64_t h, uint32_t id, uint32_t priority) {
+static bool configure_node(uint64_t h, uint32_t id, uint32_t priority, bool cached) {
     struct persist_queue *queue = persist_queue(h);
     if (!queue || id == 0 || id > queue->count || persist_lock(queue) != 0) return false;
     bool valid = !queue->sealed && atomic_load_explicit(&queue->failure, memory_order_relaxed) == 0 && !queue->nodes[id - 1].configured;
@@ -278,9 +278,19 @@ bool squid_persist_node(uint64_t h, uint32_t id, uint32_t priority) {
         node->configured = true;
         node->priority = priority;
         queue->configured++;
+        node->finished = cached;
+        if (cached) queue->finished++;
     }
     pthread_mutex_unlock(&queue->mutex);
     return valid;
+}
+
+bool squid_persist_node(uint64_t h, uint32_t id, uint32_t priority) {
+    return configure_node(h, id, priority, false);
+}
+
+bool squid_persist_cached(uint64_t h, uint32_t id) {
+    return configure_node(h, id, 0, true);
 }
 
 bool squid_persist_edge(uint64_t h, uint32_t consumer, uint32_t producer) {
@@ -292,8 +302,8 @@ bool squid_persist_edge(uint64_t h, uint32_t consumer, uint32_t producer) {
     --consumer;
     --producer;
     bool valid = !queue->sealed && atomic_load_explicit(&queue->failure, memory_order_relaxed) == 0 &&
-                 queue->nodes[consumer].configured && queue->nodes[producer].configured;
-    if (valid) {
+                 queue->nodes[consumer].configured && !queue->nodes[consumer].finished && queue->nodes[producer].configured;
+    if (valid && !queue->nodes[producer].finished) {
         uint64_t *words = persist_edges(queue) + producer * queue->edge_words;
         uint64_t bit = UINT64_C(1) << (consumer % 64);
         if ((words[consumer / 64] & bit) == 0) {
@@ -330,7 +340,7 @@ int64_t squid_persist_claim(uint64_t h) {
             } else {
                 queue->ready_len = 0;
                 for (uint32_t i = 0; i < queue->count; ++i) {
-                    if (queue->nodes[i].pending == 0) persist_heap_push(queue, i);
+                    if (!queue->nodes[i].finished && queue->nodes[i].pending == 0) persist_heap_push(queue, i);
                 }
             }
         }
@@ -834,6 +844,7 @@ void squid_emit_pool_worker_done(uint64_t h, bool ok) {
 uint8_t squid_available_workers(void) { return 1; }
 void squid_persist_kill_child(uint32_t pid) { (void)pid; }
 uint64_t squid_persist_open(uint32_t count) { (void)count; return 0; }
+bool squid_persist_cached(uint64_t h, uint32_t id) { (void)h; (void)id; return false; }
 bool squid_persist_node(uint64_t h, uint32_t id, uint32_t priority) {
     (void)h; (void)id; (void)priority; return false;
 }

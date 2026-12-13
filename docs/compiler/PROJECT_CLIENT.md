@@ -30,6 +30,20 @@ Set `prelude` to `None` for a freestanding project. `dependencies` accepts a
 compatible `.sqdep` bundle created by `squid dependencies`.
 `expected_compiler_identity` can pin the compiler fingerprint.
 
+To share a library across several applications, create a small entry file that
+imports the library. Run `squid dependencies library.sq library.sqdep` and
+pass the resulting path in `BuildOptions::dependencies`. The bundle includes
+the imports and their dependencies. The entry file itself stays out of the
+bundle. Each application must reach all the bundled modules and can import
+additional source files. Match the compiler, prelude, standard-library root,
+aliases and inference budget used to create the bundle. For a session with
+`runtime_index_checks` enabled, also pass `--runtime-index-checks` when
+creating the bundle.
+
+Read `cachedModules` and `freshModules` on the build reply to confirm reuse.
+Opening a session includes decoding and validating the bundle. Include that
+cost when timing a fresh process. See the [reuse rules](PROJECT_PROTOCOL.md).
+
 `frontend_workers` and `semantic_workers` configure independent checking and
 lowering pools. Their CLI equivalents are `--frontend-workers` and
 `--semantic-workers`. `profile_backend` adds phase timings and allocation

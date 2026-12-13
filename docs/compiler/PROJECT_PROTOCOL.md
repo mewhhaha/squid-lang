@@ -202,14 +202,19 @@ It allows 30 s by default (1 to 300 s) for the hello and the open together.
 - **Reply:** `{"kind": "open", "id": 1, "epoch": "1", "revision": 0}`, with no
   payload.
 
-`dependencies` is read once at open, with its canonical settings; a bundle that
-cannot be read, decoded for this compiler and these settings, or validated stops
-the process. Every build resolves paths again. A build whose canonical settings
-still match takes as checked every bundle module whose source and imports are
-unchanged, and checks the rest (`cachedModules` and `freshModules`). If the
-bundle cannot be used for a build, or loading, checking or lowering with it
-rejects, the build loads and checks every module from source, and that result is
-the reply.
+The server reads `dependencies` once at open. An unreadable bundle, a compiler
+or settings mismatch, or failed validation stops the process. Every build
+resolves paths again. A bundle can cover only part of the project. Every
+bundled module must still be reachable from the entry through imports or the
+implicit prelude. The loader can discover additional application modules.
+
+The server reuses modules whose source and dependencies are unchanged
+(`cachedModules`) and checks the rest (`freshModules`). A reused module still
+counts toward the source limits and consumes its recorded resolution and
+associated-type inference steps. On Linux, workers can check fresh modules
+in parallel using the verified interfaces. If settings or reachability
+change, or the mixed build fails during loading, checking or lowering, the
+server retries from source and returns that result.
 
 On Unix a session without a bundle can reuse a previous process's Wasm
 before it has retained Core. The compiler stores up to 16 builds of at least

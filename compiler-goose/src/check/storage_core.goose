@@ -7,6 +7,7 @@ namespace types = squid_check_types;
 namespace err = squid_error;
 import backend.collection_ops;
 import parse.ast;
+import parse.lexer;
 import check.core;
 import check.effects;
 import check.storage_ops;
@@ -493,7 +494,38 @@ fn constructorSize(m: const core::Module&, id: u32, remaining: i64&) -> err::Err
     return err::Error.none;
 }
 
-fn validate(m: const core::Module&) -> err::Error {
+// stringExpressionValues stores UTF-8 literal bytes in an array node
+// whose public type is opaque. Only accept that exact lowering.
+fn stringLiteral(m: const core::Module&, id: u32, string_type: types::NominalIdentity, available: i64&) -> bool {
+    let node = m.node(id);
+    if string_type.unit == 0 || node.op != core::Op.none || node.c != 0 { return false; }
+    var ty = m.types.node(m.typeOf(id));
+    if ty.tag == types::Tag.usage { ty = m.types.node(ty.a); }
+    if ty.tag != types::Tag.nominal || ty.a != string_type.unit || ty.b != string_type.decl ||
+       m.types.nominalArguments(ty).len != 0 { return false; }
+    // Bound repeated visits even if lists share ranges in an artifact.
+    if m.children(id).len > available { return false; }
+    available -= m.children(id).len;
+    var point: u8[4] = [0;4];
+    var used: i64 = 0;
+    for child in m.children(id) {
+        let byte = m.node(child);
+        if byte.tag != core::Tag.constant || byte.ty != types::u8_type || byte.op != core::Op.none ||
+           byte.a > 255 || byte.b != 0 || byte.c != 0 { return false; }
+        point[used] = byte.a as u8;
+        used++;
+        let width = squid_parse_lexer::utf8_width(point[0]);
+        if width == 0 { return false; }
+        if used == width {
+            let scalar, error = squid_parse_lexer::decode_point(point[..used]);
+            if error != err::Error.none { return false; }
+            used = 0;
+        }
+    }
+    return used == 0;
+}
+
+fn validate(m: const core::Module&, string_type: types::NominalIdentity) -> err::Error {
     var present = false;
     for node in m.types.nodes {
         if node.tag != types::Tag.nominal && node.tag != types::Tag.projection && node.tag != types::Tag.type_constructor { continue; }
@@ -501,8 +533,10 @@ fn validate(m: const core::Module&) -> err::Error {
         if !kind.present { continue; }
         if node.tag != types::Tag.nominal || m.types.nominalArguments(node).len != storage::arity(kind.value) { return err::Error.invalid_artifact; } present = true;
     }
-    for node in m.nodes { if node.tag == core::Tag.storage || storage::info(m.types, node.ty).present { present = true; break; } }
-    if !present { return err::Error.none; } var remaining: i64 = 1000000;
+    for node in m.nodes { if node.tag == core::Tag.storage || node.tag == core::Tag.array || storage::info(m.types, node.ty).present { present = true; break; } }
+    if !present { return err::Error.none; }
+    var remaining: i64 = 1000000;
+    var literal_bytes = m.extra.len;
     for node, index in m.nodes {
         if node.tag == core::Tag.storage {
             let evidence, error = contract(m, index as u32); if error != err::Error.none { return error; }
@@ -517,7 +551,10 @@ fn validate(m: const core::Module&) -> err::Error {
             var element = storage::arrayElement(m.types, node.ty);
             if !element.present { element = storage::packedElement(m.types, node.ty); }
             if !element.present { element = storage::seqElement(m.types, node.ty); }
-            if !element.present { return err::Error.invalid_artifact; }
+            if !element.present {
+                if stringLiteral(m, index as u32, string_type, literal_bytes) { continue; }
+                return err::Error.invalid_artifact;
+            }
             for child in m.children(index as u32) { if m.typeOf(child) == types::never { continue; } let same, error = equalStorageType(m.types, element.value, m.typeOf(child), remaining, 0); if error != err::Error.none || !same { return err::Error.invalid_artifact; } }
         }
     }

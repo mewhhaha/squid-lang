@@ -5,6 +5,8 @@ namespace project = squid_reuse_project;
 import .project_check;
 import support.bytes;
 import support.native;
+import reuse.principal_interface;
+import reuse.frozen_dependency;
 
 fn standardPrelude(source:const Project&)->bool {
     if source.prelude_unit!=1 || source.unit(1).filename!=1 || source.unitImports(1).len!=0 {return false;}
@@ -36,6 +38,16 @@ struct ContractName {
 }
 
 fn seedContractName(source: Project&, contract: ContractName, namespace_: u32, alias: u32) -> Error {
+    let compiled .= source.compiledModule(contract.unit);
+    if compiled {
+        let members=compiled.interface.contracts[contract.declaration].members;
+        for member in compiled.interface.contract_members[members.start..members.start+members.len] {
+            if member.kind!=squid_reuse_principal_interface::ContractMemberKind.value {continue;}
+            let error=squid_check_check::prepareQualifiedName(source.symbols,namespace_,alias,member.name);
+            if error!=Error.none {return error;}
+        }
+        return Error.none;
+    }
     let tree: const ast::Tree& = source.unit(contract.unit).tree;
     let header = tree.node(contract.declaration);
     let body = tree.node(header.b);
@@ -49,13 +61,24 @@ fn seedContractName(source: Project&, contract: ContractName, namespace_: u32, a
 }
 
 fn preparePersistentNames(source: Project&, skip:u32=0) -> bool, Error {
-    // Mixed projects currently use their checked producer catalogs.
-    if source.input_mode != project::InputMode.project || source.compiledCount() != 0 {
+    if source.input_mode != project::InputMode.project {
         return false, Error.none;
     }
     var ranges: project::Range[>..] = [];
     ranges.resize(source.units.len, project::Range{..});
     var contracts: ContractName[>..] = [];
+    for module,index in source.compiled_modules {
+        if source.compiledModule(index+1)==null {continue;}
+        let start=contracts.len;
+        for item in module.exports {
+            if item.kind!=squid_reuse_frozen_dependency::ExportKind.contract {continue;}
+            var owner=item.target.unit;
+            if owner==0 {owner=(index+1) as u32;}
+            contracts.push(ContractName{item.name,owner,item.catalog});
+        }
+        if contracts.len>0xffffffff {return false,Error.symbol_limit;}
+        ranges[index]=project::Range{start as u32,(contracts.len-start) as u32,..};
+    }
     for unit in source.order.items {
         if unit==skip {continue;}
         if source.unit(unit).visible_names!=0 {

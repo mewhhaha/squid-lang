@@ -59,7 +59,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  { let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,imported.declaration.node); if propagated_error != Error.none { return propagated_error; } }
  if info.namespace_!=0 {
   let values .= producer.values;
-  let indexed=values!=null && values.slots.len!=0 && self_.source.compiled_modules.len==0;
+  let indexed=values!=null && values.slots.len!=0;
   if values && indexed {namespaces.push(NamespaceImport{info.namespace_,imported.declaration.node,imports.len,values});}
   for exported in producer.exports {
    if indexed && exported.kind==squid_reuse_frozen_dependency::ExportKind.value {continue;}
@@ -101,7 +101,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  let prelude=self_.source.prelude_unit;let found=self_.catalogModule(prelude);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,Span{0,0, ..},Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }}
  else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }
  let values .= producer.values;
- if values && values.direct && self_.source.compiled_modules.len==0 {
+ if values && values.direct {
   namespaces.push(NamespaceImport{0,0,imports.len,values});
  }
  for exported in producer.exports {if exported.kind==squid_reuse_frozen_dependency::ExportKind.constructor {if occupied_ctors.contains(exported.name) || occupied.contains(exported.name) {continue;}} else {if occupied.contains(exported.name) {continue;}}{ let propagated_error = self_.importExport(imports,headers,catalogs,source_catalogs,producer,exported,exported.name,0,0); if propagated_error != Error.none { return propagated_error; } }}
@@ -110,7 +110,7 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  var ready:u8[>..]=[];
  var batch=DeclarationBatch{0,0,forwarded[..],ready,..};
  var context=BodyNameContext{engine:self_,namespaces:namespaces[..],..};
- if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation && self_.source.compiled_modules.len==0 {
+ if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation {
   let shared=self_.persistentCache().shared;
   // Amortize the two projections over large producers with multiple
   // consumers. Coalesce completed groups at the source midpoint.

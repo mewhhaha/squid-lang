@@ -283,15 +283,34 @@ func make (n: U32): Point => return $Point { other: 90, x: n }
         &project,
         "import * as bridge from \"./bridge\"\ntype Marker = bridge.Identity.item U32\nfunc read (n: U32): U32 => return (bridge.carry n).x\n",
     );
+    let entry = project
+        .write(
+            "bundle.sq",
+            "import * as bridge from \"./bridge\"\nio run (): U32 => return 0\n",
+        )
+        .unwrap();
+    let bundle = project.path().join("contracts.sqdep");
     for budget in [3557, 3558] {
+        dependency_bundle(
+            &entry,
+            &bundle,
+            &[
+                "--prelude",
+                "none",
+                "--inference-budget",
+                &budget.to_string(),
+            ],
+        );
         let mut outputs = Vec::new();
-        for workers in [1, 8] {
+        for (workers, seeded) in [(1, false), (8, false), (1, true), (8, true)] {
             let mut client = project
                 .open(
                     "main.sq",
                     BuildOptions {
                         frontend_workers: Some(workers),
+                        dependencies: seeded.then(|| bundle.clone()),
                         inference_budget: Some(budget),
+                        profile_backend: true,
                         ..no_prelude()
                     },
                 )
@@ -299,6 +318,13 @@ func make (n: U32): Point => return $Point { other: 90, x: n }
             let result = client.build().unwrap();
             assert_eq!(result.ok, budget == 3558, "{:?}", result.diagnostics);
             if result.ok {
+                if seeded {
+                    assert_eq!(stat(&result, "cachedModules"), 2);
+                    if workers > 1 && cfg!(target_os = "linux") {
+                        assert_eq!(checking_stat(&result, "parallel_worker_jobs"), 17);
+                        assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+                    }
+                }
                 assert_eq!(call(&mut guest(&result), "answer", U32(7)), U32(112));
             } else {
                 assert_eq!(result.diagnostics[0].code, "associated_limit");
@@ -306,6 +332,13 @@ func make (n: U32): Point => return $Point { other: 90, x: n }
             outputs.push(result);
         }
         assert_same_build(&outputs[0], &outputs[1]);
+        assert_same_build(&outputs[2], &outputs[3]);
+        if budget == 3557 {
+            assert_eq!(
+                diagnostic_records(&outputs[0]),
+                diagnostic_records(&outputs[2])
+            );
+        }
     }
 }
 
@@ -347,4 +380,183 @@ func read (n: U32): U32 => return @u32.add (boxed ($Box {value: true})) (@u32.ad
         outputs.push(result);
     }
     assert_eq!(outputs[0].wasm(), outputs[1].wasm());
+}
+
+#[test]
+fn verified_string_library_serves_fresh_readers_and_invalidates_changed_bytes() {
+    let project = TempProject::new().unwrap();
+    let library = "pub func greeting (): String => return \"π🦑\"\npub func empty (): String => return \"\"\n";
+    project.write("lib.sq", library).unwrap();
+    let entry = project
+        .write(
+            "bundle.sq",
+            "import * as lib from \"./lib\"\nio run (): U32 => return 0\n",
+        )
+        .unwrap();
+    let bundle = project.path().join("lib.sqdep");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_squid"))
+        .env("SQUID_HOME", repo_root())
+        .env("SQUIDC_BIN", squidc_bin())
+        .arg("dependencies")
+        .arg(&entry)
+        .arg(&bundle)
+        .arg("--runtime-index-checks")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    write_forwarded_readers(
+        &project,
+        "import { greeting, empty } from \"./lib\"\nfunc read (n: U32): U32 => return @u32.add (greeting ()).length (empty ()).length\n",
+    );
+    for workers in [1, 4] {
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    dependencies: Some(bundle.clone()),
+                    profile_backend: true,
+                    runtime_index_checks: true,
+                    ..BuildOptions::default()
+                },
+            )
+            .unwrap();
+        let result = client.build().unwrap();
+        result.assert_ok();
+        assert_eq!(stat(&result, "cachedModules"), 2);
+        assert_eq!(stat(&result, "freshModules"), 17);
+        if cfg!(target_os = "linux") && workers > 1 {
+            assert_eq!(checking_stat(&result, "parallel_worker_jobs"), 17);
+            assert_eq!(checking_stat(&result, "parallel_retries"), 0);
+        }
+        assert_eq!(call(&mut guest(&result), "answer", U32(0)), U32(96));
+        let changed = library.replace("π🦑\"", "x\"     ");
+        assert_eq!(changed.len(), library.len());
+        let modified = overlay(&mut client, &[("lib.sq", &changed)]);
+        modified.assert_ok();
+        assert_eq!(call(&mut guest(&modified), "answer", U32(0)), U32(16));
+    }
+}
+
+#[test]
+fn dependency_creation_preserves_the_producers_ownership_diagnostic() {
+    let project = TempProject::new().unwrap();
+    let producer = project
+        .write(
+            "lib.sq",
+            "pub func example (x: String): String => return x\n",
+        )
+        .unwrap();
+    let entry = project
+        .write(
+            "main.sq",
+            "import * as lib from \"./lib\"\nio run (): U32 => return 0\n",
+        )
+        .unwrap();
+    let bundle = project.path().join("deps.sqdep");
+    let output = std::process::Command::new(squidc_bin())
+        .arg("dependencies")
+        .arg(entry)
+        .arg(&bundle)
+        .arg("--prelude")
+        .arg(std_root().join("prelude.sq"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!bundle.exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let issue = parse_json(stdout.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        issue.get("filename").and_then(JsonValue::as_str),
+        producer.to_str()
+    );
+    assert_eq!(
+        issue.get("stage").and_then(JsonValue::as_str),
+        Some("lower")
+    );
+    assert_eq!(
+        issue.get("code").and_then(JsonValue::as_str),
+        Some("result_not_owned")
+    );
+}
+
+#[test]
+fn naming_an_opaque_import_string_does_not_grant_literal_construction() {
+    let (_project, mut client) = open_project(
+        [
+            ("fake.sq", "pub type String is opaque = #[U8]\n"),
+            (
+                "main.sq",
+                "import { String } from \"./fake\"\npub func greeting (): String => return \"π\"\n",
+            ),
+        ],
+        no_prelude(),
+    );
+    let result = client.build().unwrap();
+    assert!(!result.ok);
+    assert_eq!(result.diagnostics[0].code, "type_mismatch");
+}
+
+#[test]
+fn shared_library_schema_hash_uses_each_consumers_entry_directory() {
+    let project = TempProject::new().unwrap();
+    project
+        .write(
+            "package/point.sq",
+            "pub type Point is data = $Point { x: U32, y: U32 }\n",
+        )
+        .unwrap();
+    let seed = project
+        .write(
+            "package/seed.sq",
+            "import * as p from \"./point\"\nio run (): U32 => return 0\n",
+        )
+        .unwrap();
+    let bundle = project.path().join("point.sqdep");
+    let std = std_root();
+    dependency_bundle(
+        &seed,
+        &bundle,
+        &[
+            "--prelude",
+            std.join("prelude.sq").to_str().unwrap(),
+            "--std-root",
+            std.to_str().unwrap(),
+        ],
+    );
+    write_forwarded_readers(
+        &project,
+        r#"import { Point } from "./package/point"
+import { schema_hash } from "std/flat"
+func read (n: U32): U32 =>
+  let (lo, hi) = schema_hash ($Point { x: n, y: n })
+  return lo
+"#,
+    );
+    let mut reference = None;
+    for (workers, dependencies) in [(1, None), (1, Some(bundle.clone())), (4, Some(bundle))] {
+        let seeded = dependencies.is_some();
+        let mut client = project
+            .open(
+                "main.sq",
+                BuildOptions {
+                    frontend_workers: Some(workers),
+                    dependencies,
+                    ..BuildOptions::default()
+                },
+            )
+            .unwrap();
+        let result = client.build().unwrap();
+        result.assert_ok();
+        if seeded {
+            assert_eq!(stat(&result, "cachedModules"), 2);
+        }
+        let hash = call(&mut guest(&result), "answer", U32(0));
+        assert_eq!(reference.get_or_insert(hash.clone()), &hash);
+    }
 }
