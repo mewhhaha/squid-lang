@@ -788,6 +788,13 @@ fn loadSourceUsing<P,F>(context:LoadContext&,loader:Loader<P>&)->Error {
         if previous && (!loader.stable_prefix || previous.prelude_unit!=prelude.value ||
             previous.unit(prelude.value).source!=loader.project.unit(prelude.value).source ||
             previous.filename(prelude.value)!=loader.project.filename(prelude.value)) {loader.previous .= null;}
+        // Keep generated prelude names in the same prefix as parsed names.
+        // Otherwise their IDs depend on every subsequent project import.
+        if context.parse_workers!=1 && loader.project.input_mode==InputMode.project &&
+           loader.project.diagnostics.len==0 && project_check::standardPrelude(loader.project) {
+            let error=project_check::seedPreludeNames(loader.project);
+            if error!=Error.none {return error;}
+        }
         loader.prelude_ready=true;
     }
     loader.parser_seed=loader.project.symbols.entries.len;

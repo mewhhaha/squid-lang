@@ -189,7 +189,7 @@ fn checkExportFile(writer:squid_io::Writer,filename:const u8[:],error_detail:u8[
 }
 fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<const u8[:]>(),prelude_lengths:const u32[:]=default<const u32[:]>(),prelude_text:u8[:]=default<u8[:]>(),prelude_module:const squid_reuse_frozen_dependency::Module?=null)->bool,Error {
  let stdout=squid_io::Writer{1};let stderr=squid_io::Writer{2};if args.len<=1||args[1]=="--help" {return true,squid_io::write_all(stdout,usage);}
- if args[1]=="prepare-prelude" && args.len==4 {return squid_prelude_image::prepare(args[2],args[3]);}
+ if args[1]=="prepare-prelude" && args.len==5 {return squid_prelude_image::prepare(args[2],args[3],args[4]);}
  if args[1]=="check-exports" {
   var start:i64=2;
   let all=args.len>2 && args[2]=="--all";

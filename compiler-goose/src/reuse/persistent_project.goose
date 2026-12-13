@@ -247,7 +247,7 @@ fn readPersistentCoreFromPersist(handle:u64,unit:u32,total_size:i64,prefix_scrat
  ready.stats.normalization.merge(norm);
  counts.merge(work);
  counts.parallel_worker_jobs++;
- counts.parallel_worker_cpu_samples++;
+ if work.verified_preludes==0 {counts.parallel_worker_cpu_samples++;}
  counts.parallel_worker_cpu_us+=check_cpu+freeze_cpu+lower_cpu;
  out_debit=debit;
  out_candidates=candidates;

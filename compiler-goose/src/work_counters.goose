@@ -10,6 +10,7 @@ fn saturating_add(left: u64, right: u64) -> u64 {
 struct Frontend {
     parallel_batches: u64 = 0,
     parallel_jobs: u64 = 0,
+    verified_preludes: u64 = 0,
     parallel_retries: u64 = 0,
     parallel_prepare_us: u64 = 0,
     parallel_batch_us: u64 = 0,
@@ -42,6 +43,7 @@ struct Frontend {
 }
 fn merge(self_: Frontend&, other: Frontend) {
     self_.parallel_batches = saturating_add(self_.parallel_batches, other.parallel_batches);
+    self_.verified_preludes = saturating_add(self_.verified_preludes, other.verified_preludes);
     self_.parallel_jobs = saturating_add(self_.parallel_jobs, other.parallel_jobs);
     self_.parallel_retries = saturating_add(self_.parallel_retries, other.parallel_retries);
     self_.parallel_prepare_us = saturating_add(self_.parallel_prepare_us, other.parallel_prepare_us);

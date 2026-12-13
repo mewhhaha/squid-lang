@@ -3,6 +3,31 @@ namespace squid_reuse_project_check;
 namespace ast = squid_parse_ast;
 namespace project = squid_reuse_project;
 import .project_check;
+import support.bytes;
+import support.native;
+
+fn standardPrelude(source:const Project&)->bool {
+    if source.prelude_unit!=1 || source.unit(1).filename!=1 || source.unitImports(1).len!=0 {return false;}
+    let bytes=source.unit(1).source;
+    return bytes.len!=0 && squid_native::standard_prelude_source(bytes[0],bytes.len as u64);
+}
+
+fn seedPreludeNames(source:Project&)->Error {
+    return squid_check_check::prepareGeneratedNames(source.symbols,source.unit(1).tree,
+        default<const squid_check_check::ImportedCatalog[:]>());
+}
+
+// Unit 1 always has the canonical origin std/prelude. Its path may differ
+// between installations. Compare every other ID by length and spelling.
+fn preludeNames(source:const Project&,count:i64,out:u8[>..<]&) {
+    for id in 2..count+1 {
+        let name=source.symbols.get(id as u32);
+        var length:u8[4]=[0;4];
+        squid_bytes::put_u32(length[..],0,name.len as u32);
+        out.append(length[..]);
+        out.append(name);
+    }
+}
 
 struct ContractName {
     exported: u32,

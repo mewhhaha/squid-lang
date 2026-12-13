@@ -97,4 +97,8 @@ extern fn runtime_observation(field:u32)->u64="squid_runtime_observation";
 extern fn runtime_memory_mark()="squid_runtime_memory_mark";
 
 extern fn standard_prelude_file(path: const u8&, path_len: u64, maximum: u64, size_out: u32&) -> bool = "squid_standard_prelude_file";
+extern fn standard_prelude_source(first:const u8&,length:u64)->bool="squid_standard_prelude_source";
+extern fn worker_prelude_names()->u64="squid_worker_prelude_names";
+extern fn worker_prelude_matches(first:const u8&,length:u64)->bool="squid_worker_prelude_matches";
+extern fn publish_worker_prelude(handle:u64)->bool="squid_publish_worker_prelude";
 extern fn prelude_image_size() -> i64 = "squid_prelude_image_size";

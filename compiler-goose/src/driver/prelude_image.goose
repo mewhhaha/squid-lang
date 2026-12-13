@@ -7,6 +7,9 @@ namespace project = squid_reuse_project;
 import source_identity;
 import reuse.project;
 import reuse.project_check;
+import reuse.persistent_names;
+import reuse.persistent_unit;
+import work_counters;
 import reuse.dependency_snapshot;
 import reuse.frozen_dependency;
 import reuse.principal_interface;
@@ -98,15 +101,15 @@ fn checkTable<T>(raw:const u8[:],index:i64&,values:const T[:])->bool {
     return count==(values.len as u64) && wire_size==elemSize(default<T>());
 }
 
-fn prepare(path:const u8[:],output:const u8[:])->bool,Error {
+fn prepare(path:const u8[:],output:const u8[:],worker:const u8[:])->bool,Error {
     let options=project::Options{prelude_path:squid_support::some(path),..};
     var source,error=project::load(path,options);
     if error!=ok {return false,error;}
-    let accepted,failure=prepareLoaded(source,output);
+    let accepted,failure=prepareLoaded(source,output,worker);
     source.deinit();
     return accepted,failure;
 }
-fn prepareLoaded(source:project::Project&,output:const u8[:])->bool,Error {
+fn prepareLoaded(source:project::Project&,output:const u8[:],worker:const u8[:])->bool,Error {
     assert(fieldCount<squid_reuse_principal_interface::Interface>()==17);
     assert(fieldCount<squid_check_frozen_types::Graph>()==6);
     assert(fieldCount<squid_check_frozen_types::PatternGraph>()==2);
@@ -114,12 +117,18 @@ fn prepareLoaded(source:project::Project&,output:const u8[:])->bool,Error {
     assert(fieldCount<squid_check_core::Types>()==5);
     assert(fieldCount<squid_check_core::EffectRows>()==3);
     if source.diagnostics.len!=0 || source.units.len!=1 || source.prelude_unit!=1 {return false,ok;}
+    // Check as a library, including the prohibition on entry-only exports.
+    source.entry=0;
+    let seed=squid_reuse_project_check::seedPreludeNames(source);
+    if seed!=ok {return false,seed;}
     var debit:squid_reuse_project_check::ModuleDebit[1]=[squid_reuse_project_check::ModuleDebit{}];
     var checked,error=squid_reuse_project_check::checkProjectToFirstDiagnosticTracked(source,debit[..]);
     if error!=ok {return false,error;}
     if checked.diagnostics.len!=0 {checked.deinit();return false,ok;}
     let module=checked.module(1);
     let tree=source.unit(1).tree;
+    let prepared=writeWorkerPrelude(source,module,debit[0],worker);
+    if prepared!=ok {checked.deinit();return false,prepared;}
     var iface,error=squid_reuse_dependency_snapshot::freeze(tree,module.checked);
     if error!=ok {checked.deinit();return false,error;}
     var core,error=squid_check_core_builder::lowerWithOrigins(tree,source.symbols,module.checked,squid_reuse_project_check::moduleOrigins(source));
@@ -238,6 +247,29 @@ fn prepareLoaded(source:project::Project&,output:const u8[:])->bool,Error {
     let failure=squid_io::write_file(output,packet[..]);
     core.deinit();iface.deinit();checked.deinit();
     return failure==ok,failure;
+}
+
+fn writeWorkerPrelude(source:project::Project&,module:const squid_reuse_project_check::Module&,
+                      debit:squid_reuse_project_check::ModuleDebit,path:const u8[:])->Error {
+    var packet:u8[>..<]=[];
+    packet.resize(24,0);
+    let count=source.symbols.entries.len;
+    squid_reuse_project_check::preludeNames(source,count,packet);
+    let names_end=packet.len;
+    var payload:u8[>..<]=[];
+    let error=squid_reuse_project_check::encodePersistentInterface(source.unit(1).tree,module.checked,module.exports,payload);
+    if error!=ok {return error;}
+    packet.append(payload[..]);
+    let interface_end=packet.len;
+    let work=squid_work_counters::Frontend{verified_preludes:1,parallel_jobs:1,..};
+    let failure=squid_reuse_project_check::publishPersistentUnit(source,module,1,0,work,debit.resolution,debit.associated,0,payload);
+    if failure!=ok {return failure;}
+    packet.append(payload[..]);
+    var header=packet[..24];
+    putU64At(header,0,count as u64);
+    putU64At(header,8,names_end as u64);
+    putU64At(header,16,interface_end as u64);
+    return squid_io::write_file(path,packet[..]);
 }
 
 fn verifySeed(raw:const u8[:],lengths:const u32[:],text:const u8[:],m:const Module&)->bool {

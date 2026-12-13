@@ -351,13 +351,22 @@ def link_with_prelude(compiler, flags, program, runtime, native_objects, link_fl
         prelude = tmp / "prelude.sq"
         prelude.write_bytes(source)
         packet = tmp / "prelude.bin"
-        call("prepare prelude", [str(bootstrap), "prepare-prelude", str(prelude), str(packet)], timeout)
+        worker = tmp / "worker.bin"
+        call("prepare prelude", [str(bootstrap), "prepare-prelude", str(prelude), str(packet), str(worker)], timeout)
+        data = worker.read_bytes()
+        names, end_names, end_interface = struct.unpack_from("<QQQ", data)
+        if names < 2 or not 24 < end_names < end_interface < len(data):
+            raise ValueError("invalid prepared worker prelude")
         image = packet.read_bytes()
         with (tmp / "prelude_call.inc").open("w") as header:
             write_prelude_call(header, image)
         with (tmp / "prelude_data.h").open("w") as header:
             write_embedded_bytes(header, "source", source)
             write_embedded_bytes(header, "image", image)
+            header.write(f"static const uint64_t worker_names = {names};\n")
+            write_embedded_bytes(header, "worker_symbols", data[24:end_names])
+            write_embedded_bytes(header, "worker_interface", data[end_names:end_interface])
+            write_embedded_bytes(header, "worker_core", data[end_interface:])
 
         embedded = tmp / "prelude.o"
         call("embed prelude", compiler + flags + ["-DSQUID_PRELUDE_DATA", "-I", str(tmp), "-I", str(build),

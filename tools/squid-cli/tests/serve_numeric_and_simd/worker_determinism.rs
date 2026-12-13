@@ -347,6 +347,61 @@ fn declaration_batches_preserve_late_errors_and_executed_code() {
 }
 
 #[test]
+fn verified_prelude_obeys_source_overlays_and_inference_limits() {
+    let project = TempProject::new().unwrap();
+    let library = std::fs::read_to_string(std_root().join("prelude.sq")).unwrap();
+    let prelude = project.write("prelude.sq", &library).unwrap();
+    let mut main = String::new();
+    for index in 0..16 {
+        project
+            .write(
+                format!("side{index}.sq"),
+                "func apply (x: U32): U32 => return x.count_ones + 1\n",
+            )
+            .unwrap();
+        writeln!(main, "import * as s{index} from \"./side{index}\"").unwrap();
+    }
+    main.push_str("io answer (n: U32): U32 => return s1.apply n\n");
+    project.write("main.sq", main).unwrap();
+    let clients = |budget| {
+        [1, 4].map(|workers| {
+            project
+                .open(
+                    "main.sq",
+                    BuildOptions {
+                        frontend_workers: Some(workers),
+                        prelude: Some(prelude.clone()),
+                        inference_budget: Some(budget),
+                        profile_backend: true,
+                        ..BuildOptions::default()
+                    },
+                )
+                .unwrap()
+        })
+    };
+    let edited = library.replace("=> @u32.popcnt value", "=> @u32.add value 3");
+    let [mut serial, mut parallel] = clients(1_000_000);
+    for (source, expected) in [(&library, 3), (&edited, 9), (&library, 3)] {
+        let files = [("prelude.sq", source.as_str())];
+        let one = overlay(&mut serial, &files);
+        let many = overlay(&mut parallel, &files);
+        many.assert_ok();
+        assert_same_build(&one, &many);
+        if cfg!(target_os = "linux") {
+            assert_eq!(checking_stat(&many, "parallel_retries"), 0);
+            assert_eq!(
+                checking_stat(&many, "verified_preludes"),
+                u64::from(source == &library)
+            );
+        }
+        assert_eq!(call(&mut guest(&many), "answer", U32(5)), U32(expected));
+    }
+    let [one, many] = clients(100).map(|mut client| client.build().unwrap());
+    assert!(!many.ok);
+    assert_same_build(&one, &many);
+}
+
+#[test]
 fn shared_prelude_and_local_methods_stay_distinct_across_edits() {
     let project = TempProject::new().unwrap();
     let library = std::fs::read_to_string(std_root().join("prelude.sq")).unwrap();

@@ -5,6 +5,8 @@ import check.core_builder;
 import reuse.dependency_snapshot;
 import support.project_packet;
 import phase_profile;
+import reuse.persistent_names;
+import inference_limits;
 
 type PersistentSummary=squid_check_check::SchemeSummary;
 reusable[] var persistent_summaries:PersistentSummary[>..]=[];
@@ -269,6 +271,20 @@ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interf
     if cache.shared!=0 && cache.shared!=shared {return Error.invalid_artifact;}
     cache.shared=shared;
     cache.current=unit;
+    // A prepared producer uses exactly the same queue and retained packets
+    // as a checked one. Smaller inference limits require the live checker.
+    if unit==1 && unit!=self_.source.entry && standardPrelude(self_.source) &&
+       squid_inference_limits::configured()>=1000000 {
+        let count=squid_native::worker_prelude_names() as i64;
+        if count>1 && count<=min(self_.source.symbols.entries.len,self_.source.symbols.visible) {
+            packet.clear();
+            preludeNames(self_.source,count,packet);
+            if squid_native::worker_prelude_matches(packet[0],packet.len as u64) {
+                if !squid_native::publish_worker_prelude(shared) {return Error.invalid_artifact;}
+                return Error.none;
+            }
+        }
+    }
     // Each ready unit gets the normal project bounds. The parent charges the
     // actual debits in source order before it can use any results.
     let resolution=self_.resolution_remaining;
@@ -301,10 +317,12 @@ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interf
     return error;
 }
 
+// A zero queue handle returns the Core packet to the compiler bootstrap.
+// It stores the separately encoded interface alongside this packet.
 fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u64,work:squid_work_counters::Frontend,resolution_used:i64,associated_used:i64,check_cpu_us:u64,packet:u8[>..<]&,need_interface:bool=true)->Error {
     let current=source.unit(unit);
     var freeze_elapsed:u64=0;
-    if need_interface || squid_native::persist_consumers(shared,unit)!=0 {
+    if shared!=0 && (need_interface || squid_native::persist_consumers(shared,unit)!=0) {
         let freeze_cpu=squid_native::thread_cpu_ns();
         let error=publishPersistentInterface(current.tree,module,unit,shared,packet);
         freeze_elapsed=cpuMicros(freeze_cpu);
@@ -312,13 +330,27 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     }
     let lower_cpu=squid_native::thread_cpu_ns();
     var core,error=squid_check_core_builder::lowerWithOrigins(current.tree,source.symbols,module.checked,moduleOrigins(source),true);
-    let lower_elapsed=cpuMicros(lower_cpu);
+    var lower_elapsed=cpuMicros(lower_cpu);
     if error!=Error.none {return error;}
     if source.symbols.missing_name || core.value.diagnostics.len!=0 {
         core.deinit();
         return Error.invalid_artifact;
     }
     core.value.unit=unit;
+    var bodies=module.checked.body_elaborations;
+    var schemes=module.checked.imported_schemes;
+    var normalization=module.checked.types.normalization;
+    if work.verified_preludes!=0 {
+        // Preserve the actual budget debits. Build-time work and process
+        // identities do not belong to the consumer's profile.
+        bodies=0;
+        schemes=0;
+        normalization=squid_work_counters::Normalization{};
+        lower_elapsed=0;
+        core.value.body_lowerings=0;
+        core.value.owner_id=0;
+        core.value.types.owner_id=0;
+    }
     var has_fork_byte:u8=1;
     for node in core.value.nodes {
         if node.tag==squid_check_core::Tag.fork_ {has_fork_byte=2;break;}
@@ -329,9 +361,9 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     var writer=squid_project_packet::Writer{packet};
     squid_project_packet::put(writer,unit);
     squid_project_packet::putExecutionCoreHeader(writer,core.value);
-    squid_project_packet::put(writer,module.checked.body_elaborations);
-    squid_project_packet::put(writer,module.checked.imported_schemes);
-    squid_project_packet::put(writer,module.checked.types.normalization);
+    squid_project_packet::put(writer,bodies);
+    squid_project_packet::put(writer,schemes);
+    squid_project_packet::put(writer,normalization);
     squid_project_packet::put(writer,work);
     squid_project_packet::put(writer,resolution_used);
     squid_project_packet::put(writer,associated_used);
@@ -342,7 +374,7 @@ fn publishPersistentUnit(source:Project&,module:const Module&,unit:u32,shared:u6
     squid_project_packet::putExecutionCoreTables(writer,core.value);
     core.deinit();
     if writer.failure!=Error.none {return writer.failure;}
-    if !squid_native::persist_publish(shared,unit,2,packet[0],packet.len as u64) {return Error.invalid_artifact;}
+    if shared!=0 && !squid_native::persist_publish(shared,unit,2,packet[0],packet.len as u64) {return Error.invalid_artifact;}
     return Error.none;
 }
 

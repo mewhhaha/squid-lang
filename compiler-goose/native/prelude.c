@@ -13,7 +13,28 @@ extern int32_t squid_close(int32_t);
 #else
 static const unsigned char source[] = "";
 static const unsigned char image[] = "";
+static const uint64_t worker_names = 0;
+static const unsigned char worker_symbols[] = "";
+static const unsigned char worker_interface[] = "";
+static const unsigned char worker_core[] = "";
 #endif
+
+bool squid_standard_prelude_source(const uint8_t *bytes, uint64_t len) {
+    return len && len == sizeof(source) - 1 && !memcmp(bytes, source, len);
+}
+
+uint64_t squid_worker_prelude_names(void) { return worker_names; }
+
+bool squid_worker_prelude_matches(const uint8_t *bytes, uint64_t len) {
+    return len && len == sizeof(worker_symbols) - 1 && !memcmp(bytes, worker_symbols, len);
+}
+
+extern bool squid_persist_publish(uint64_t, uint32_t, uint32_t, const uint8_t *, uint64_t);
+bool squid_publish_worker_prelude(uint64_t handle) {
+    return worker_names &&
+           squid_persist_publish(handle, 1, 1, worker_interface, sizeof(worker_interface) - 1) &&
+           squid_persist_publish(handle, 1, 2, worker_core, sizeof(worker_core) - 1);
+}
 
 bool squid_standard_prelude_file(const uint8_t *path, uint64_t path_len,
                                  uint64_t maximum, uint32_t *size_out) {

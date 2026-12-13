@@ -5142,8 +5142,8 @@
    "exit": 0,
    "records": [
     {
-     "body_elaborations": 2032,
-     "body_lowerings": 2064,
+     "body_elaborations": 1363,
+     "body_lowerings": 1394,
      "check_occurs_steps": 0,
      "checker": {
       "associated_steps": 0,
