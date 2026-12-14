@@ -3321,22 +3321,12 @@ fn kindFromCode(code: u8) -> InstanceKind, bool {
     return InstanceKind.named, false;
 }
 
-fn emitWaveSerial(g: Generator&, wave_start: i64, wave_end: i64) -> Error {
-    for pos in wave_start..wave_end {
-        let id = g.s.queue[pos];
-        if g.s.instances[id].emitted { continue; }
-        g.s.instances[id].emitted = true;
-        let error = squid_direct_function::emitInstance(g, id);
-        if error != Error.none { return error; }
-    }
-    return Error.none;
-}
-
 struct EmitPool {
     handle: u64 = 0,
     width: i64 = 0,
     leader_count: i64 = 0,
     pids: u32[16] = [0; 16],
+    stream_base: i64 = 0,
     base_types: i64 = 0,
     base_spellings: i64 = 0,
     base_insts: i64 = 0,
@@ -3376,10 +3366,11 @@ fn closeEmitPool(pool: EmitPool&) {
     pool.handle = 0;
     pool.width = 0;
     pool.leader_count = 0;
+    pool.stream_base = 0;
     par_track_aux = false;
 }
 
-fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end: i64, out: u8[>..<]&) {
+fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
     out.clear();
     par_base_types = pool.base_types;
     par_base_spellings = pool.base_spellings;
@@ -3600,18 +3591,35 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         for pi in 0..8 { out.push(ws.param_modes[pi]); }
     }
     pool.synced_worker_specs = g.s.worker_specs.len;
-    // 9. Wave job (queue_offset, parent_inst_id) pairs: put q_off=0 first so one
-    // worker immediately wakes the parent's in-order replay loop, followed by up
-    // to (width - 1) heaviest outliers so background lanes start large bodies at
-    // t=0 without head-of-line blocking job 0, then the rest in queue order.
-    let wcount = wave_end - wave_start;
-    let heavy_cap = min(24, max(0, min(wcount - 1, pool.width - 1)));
+}
+
+fn pushStreamChunk(
+    g: const Generator&,
+    pool: EmitPool&,
+    chunk_start: i64,
+    chunk_end: i64,
+    need_head: bool,
+    sync_buf: u8[>..<]&,
+    q_slots: u32[>..<]&,
+    p_insts: u32[>..<]&,
+) -> bool {
+    let wcount = chunk_end - chunk_start;
+    if wcount <= 0 { return true; }
+    q_slots.clear();
+    p_insts.clear();
+    // When the coordinator is waiting on chunk_start, dispatch it first so one
+    // worker immediately unblocks the in-order replay loop, followed by up to
+    // (width - 1) heaviest outliers. Otherwise prioritize up to `width` heavy
+    // outliers first so large bodies start as early as possible.
+    let start_wi: i64 = if need_head { 1 } else { 0 };
+    let max_heavy = if need_head { pool.width - 1 } else { pool.width };
+    let heavy_cap = min(24, max(0, min(wcount - start_wi, max_heavy)));
     var heavy_q: u32[24] = [0; 24];
     var heavy_w: u32[24] = [0; 24];
     var heavy_n: i64 = 0;
     if heavy_cap > 0 && wcount > pool.width {
-        for wi in 1..wcount {
-            let w = bodyWeight(g, g.s.queue[wave_start + wi]);
+        for wi in start_wi..wcount {
+            let w = bodyWeight(g, g.s.queue[chunk_start + wi]);
             if w < 1024 { continue; }
             if heavy_n < heavy_cap || w > heavy_w[heavy_n - 1] {
                 var pos = if heavy_n < heavy_cap { heavy_n } else { heavy_n - 1 };
@@ -3631,22 +3639,26 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         is_heavy.resize(wcount, false);
         for hi in 0..heavy_n { is_heavy[heavy_q[hi] as i64] = true; }
     }
-    packU32(out, wcount as u32);
-    if wcount > 0 {
-        packU32(out, 0);
-        packU32(out, g.s.queue[wave_start]);
+    if need_head {
+        q_slots.push((chunk_start - pool.stream_base) as u32);
+        p_insts.push(g.s.queue[chunk_start]);
     }
     for hi in 0..heavy_n {
-        let q_off = heavy_q[hi];
-        packU32(out, q_off);
-        packU32(out, g.s.queue[wave_start + (q_off as i64)]);
+        let wi = heavy_q[hi] as i64;
+        q_slots.push((chunk_start + wi - pool.stream_base) as u32);
+        p_insts.push(g.s.queue[chunk_start + wi]);
     }
-    for wi in 1..wcount {
+    for wi in start_wi..wcount {
         if heavy_n > 0 && is_heavy[wi] { continue; }
-        let q_off = wi as u32;
-        packU32(out, q_off);
-        packU32(out, g.s.queue[wave_start + wi]);
+        q_slots.push((chunk_start + wi - pool.stream_base) as u32);
+        p_insts.push(g.s.queue[chunk_start + wi]);
     }
+    packSyncDelta(g, pool, sync_buf);
+    var empty_sync: u8[1] = [0];
+    if sync_buf.len != 0 {
+        return squid_native::emit_pool_push_chunk(pool.handle, sync_buf[0], sync_buf.len as u64, q_slots[0], p_insts[0], wcount as u32);
+    }
+    return squid_native::emit_pool_push_chunk(pool.handle, empty_sync[0], 0, q_slots[0], p_insts[0], wcount as u32);
 }
 
 fn bodyWeight(g: const Generator&, id: u32) -> u32 {
@@ -3666,8 +3678,6 @@ fn bodyWeight(g: const Generator&, id: u32) -> u32 {
 fn applySyncDelta(
     g: Generator&,
     sync: const u8[:],
-    wave_qidx: u32[>..<]&,
-    wave_ids: u32[>..<]&,
     u32_buf: u32[>..]&,
     fld_buf: wasmty::Field[>..]&,
     eu: u32[>..<]&,
@@ -4064,19 +4074,7 @@ fn applySyncDelta(
             g.s.worker_map.put(ws.scc_insts[si] as u64, (spec_idx + 1) as u32);
         }
     }
-    // 9. Wave job (queue_offset, parent_inst_id) pairs.
-    if pos + 4 > sync.len { return false; }
-    let wcount = squid_bytes::get_u32(sync, pos) as i64;
-    pos += 4;
-    if pos + wcount * 8 != sync.len { return false; }
-    wave_qidx.clear();
-    wave_ids.clear();
-    for wi in 0..wcount {
-        wave_qidx.push(squid_bytes::get_u32(sync, pos));
-        wave_ids.push(squid_bytes::get_u32(sync, pos + 4));
-        pos += 8;
-    }
-    return true;
+    return pos == sync.len;
 }
 
 fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
@@ -4088,192 +4086,193 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
     let recording = reloc::isRecording();
     let do_trace = emitTracing();
     var sync_buf: u8[>..<] = [];
-    var wave_qidx: u32[>..<] = [];
-    var wave_ids: u32[>..<] = [];
     var pkt: u8[>..<] = [];
     var u32_buf: u32[>..] = [];
     var fld_buf: wasmty::Field[>..] = [];
     var eu: u32[>..<] = [];
     var et: u32[>..<] = [];
     var ev: Ty[>..<] = [];
-    var last_gen: u32 = 0;
+    var applied_chunks: u32 = 0;
+    g.s.parallel_readonly = true;
+    g.module.readonly = true;
+    var base_snap = takeSnapshot(g);
+    let empty: u8[1] = [0];
     loop {
-        let next_gen = squid_native::emit_pool_worker_wait(handle, last_gen);
-        if next_gen <= 0 { return; }
-        last_gen = next_gen as u32;
-        let slen = squid_native::emit_pool_sync_len(handle) as i64;
-        if slen > sync_buf.len { sync_buf.resize(max(slen, sync_buf.len * 2), 0); }
-        if slen == 0 || !squid_native::emit_pool_sync_read(handle, sync_buf[0], slen as u64) {
-            squid_native::emit_pool_worker_done(handle, false);
-            return;
-        }
-        g.s.parallel_readonly = false;
-        g.module.readonly = false;
-        if !applySyncDelta(g, sync_buf[..slen], wave_qidx, wave_ids, u32_buf, fld_buf, eu, et, ev) {
-            squid_native::emit_pool_worker_done(handle, false);
-            return;
-        }
-        g.s.parallel_readonly = true;
-        g.module.readonly = true;
-        let base_snap = takeSnapshot(g);
-        var poisoned = false;
-        loop {
-            let idx = squid_native::emit_pool_claim_job(handle);
-            if idx < 0 { break; }
-            let q_idx = wave_qidx[idx];
-            let p_id = wave_ids[idx];
-            let w_id = parentToWorkerInst(p_id);
-            let empty:u8[1]=[0];
-            if g.s.instances[w_id].emitted || poisoned {
-                if do_trace {
-                    let tag_p: u8 = if poisoned { 16 } else { 17 };
-                    let fail_p: u8[2] = [0, tag_p];
-                    squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_p[0], 2);
-                } else {
-                    squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+        var q_idx: u32 = 0;
+        var p_id: u32 = 0;
+        var pub_chunks: u32 = 0;
+        let idx = squid_native::emit_pool_claim_stream(handle, q_idx, p_id, pub_chunks);
+        if idx < 0 { return; }
+        if applied_chunks < pub_chunks {
+            g.s.parallel_readonly = false;
+            g.module.readonly = false;
+            while applied_chunks < pub_chunks {
+                let slen = squid_native::emit_pool_chunk_len(handle, applied_chunks) as i64;
+                if slen > sync_buf.len { sync_buf.resize(max(slen, sync_buf.len * 2), 0); }
+                if slen == 0 || !squid_native::emit_pool_chunk_read(handle, applied_chunks, sync_buf[0], slen as u64) {
+                    squid_native::emit_pool_worker_fail(handle);
+                    return;
                 }
-                continue;
+                if !applySyncDelta(g, sync_buf[..slen], u32_buf, fld_buf, eu, et, ev) {
+                    squid_native::emit_pool_worker_fail(handle);
+                    return;
+                }
+                applied_chunks += 1;
             }
-            par_job_epoch += 1;
-            par_job_ev_count = 0;
-            par_stage_count = 0;
-            par_stage_deps.clear();
-            par_stage_read_count = 0;
-            par_table_base = par_tables.len;
-            par_infer = false;
-            par_body_start = par_body_buf.len;
-            par_body_len = 0;
-            par_last_header_len = 0;
-            let before_ev_bytes = par_ev_bytes.len;
-            par_job_patch_base = par_patches.len;
-            par_job_fn_base = par_fn_ev.len;
-            par_job_slot_base = par_slot_ev.len;
-            par_job_sig_base = par_prov_sigs.len;
-            let before_inl = parallel_inlined.len;
-            par_job_inl_base = before_inl;
-            g.s.parallel_aborted = false;
-            par_abort_reason = 0;
-            g.module.readonly_hit = false;
-            g.s.has_failure = false;
-            g.s.composing = false;
-            let before_vec = g.s.sparks_vectorized;
-            let before_fb = g.s.sparks_scalar_fallback;
-            let before_deps = g.s.dep_list.len;
-            let save_code = g.s.code.len;
-            let save_locals = g.s.locals.len;
-            let save_labels = g.s.labels.len;
-            let save_handles = g.s.handles.len;
-            let save_hcells = g.s.handle_cells_len;
-            let save_scratch = g.s.scratch.len;
-            let save_sbytes = g.s.scratch_bytes.len;
-            let save_stypes = g.s.scratch_types.len;
-            let save_depscratch = g.s.dep_scratch.len;
-            let save_reloc_mark = reloc::mark();
-            let before_bodies = reloc::bodyCount();
-            g.s.instances[w_id].emitted = true;
-            let err = squid_direct_function::emitInstance(g, w_id);
-            let unchanged = sameSnapshot(base_snap, takeSnapshot(g));
-            // Inference can itself emit a body and allocate unplanned data.
-            if par_infer && par_tables.len != par_table_base { abortParallel(g, 6); }
-            let clean = err == Error.none && !g.s.parallel_aborted && !g.module.readonly_hit && !g.s.has_failure && unchanged;
-            if clean {
-                pkt.clear();
-                let sv = (g.s.sparks_vectorized - before_vec) as! u64;
-                let sf = (g.s.sparks_scalar_fallback - before_fb) as! u64;
-                let body_len = par_body_len as u32;
-                let deps_len = if g.s.track_deps { (g.s.dep_list.len - before_deps) as u32 } else { 0 };
-                let inl_len = if g.s.track_deps { (parallel_inlined.len - before_inl) as u32 } else { 0 };
-                let sites_len = if recording { (reloc::bodyCount() - before_bodies) as u32 } else { 0 };
-                let ev_count = par_job_ev_count;
-                let ev_bytes_len = (par_ev_bytes.len - before_ev_bytes) as u32;
-                let patches_len = (par_patches.len - par_job_patch_base) as u32;
-                pkt.push(1);
-                packU64(pkt, sv);
-                packU64(pkt, sf);
-                packU32(pkt, body_len);
-                packU32(pkt, deps_len);
-                packU32(pkt, inl_len);
-                packU32(pkt, sites_len);
-                packU32(pkt, ev_count);
-                packU32(pkt, ev_bytes_len);
-                packU32(pkt, patches_len);
-                packU32(pkt, (par_tables.len - par_table_base) as u32);
-                for i in par_table_base..par_tables.len {
-                    packU64(pkt, par_table_keys[i]);
-                    packU32(pkt, par_tables[i].addr);
-                    packU32(pkt, par_tables[i].byte_len);
-                }
-                if par_body_len != 0 { pkt.append(par_body_buf[par_body_start..par_body_start + par_body_len]); }
-                if deps_len != 0 {
-                    for di in 0..(deps_len as i64) {
-                        var dep_id = g.s.dep_list[before_deps + di];
-                        if (dep_id as i64) >= par_base_insts {
-                            let rel = (dep_id as i64) - par_base_insts;
-                            if par_inst_epoch[rel] == 0xffffffff {
-                                dep_id = par_w2p[rel];
-                            } else {
-                                dep_id = 0x80000000 | par_inst_ev[rel];
-                            }
-                        }
-                        packU32(pkt, dep_id);
-                    }
-                }
-                if inl_len != 0 {
-                    for ii in 0..(inl_len as i64) { packU64(pkt, parallel_inlined[before_inl + ii]); }
-                }
-                if sites_len != 0 {
-                    for si in 0..(sites_len as i64) {
-                        let rec = reloc::bodyAt(before_bodies + si);
-                        packU32(pkt, rec.site.unit);
-                        packU32(pkt, rec.site.node);
-                        packU64(pkt, rec.site.offset as! u64);
-                    }
-                }
-                if ev_bytes_len != 0 {
-                    pkt.append(par_ev_bytes[before_ev_bytes..par_ev_bytes.len]);
-                }
-                if patches_len != 0 {
-                    let hdr = par_last_header_len as u32;
-                    for pi in 0..(patches_len as i64) {
-                        let p = par_patches[par_job_patch_base + pi];
-                        pkt.push(p.kind);
-                        packU32(pkt, hdr + p.code_off);
-                        packU32(pkt, p.ev_idx);
-                    }
-                }
-                squid_native::emit_pool_publish_job(handle, lane, q_idx, pkt[0], pkt.len as u64);
+            g.s.parallel_readonly = true;
+            g.module.readonly = true;
+            base_snap = takeSnapshot(g);
+        }
+        let w_id = parentToWorkerInst(p_id);
+        if g.s.instances[w_id].emitted {
+            if do_trace {
+                let fail_p: u8[2] = [0, 17];
+                squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_p[0], 2);
             } else {
-                if do_trace {
-                    var rcode: u8 = par_abort_reason;
-                    if rcode == 0 {
-                        if g.module.readonly_hit { rcode = 12; }
-                        else if !unchanged { rcode = 13; }
-                        else if g.s.parallel_aborted { rcode = 14; }
-                        else { rcode = 15; }
+                squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+            }
+            continue;
+        }
+        par_job_epoch += 1;
+        par_job_ev_count = 0;
+        par_stage_count = 0;
+        par_stage_deps.clear();
+        par_stage_read_count = 0;
+        par_table_base = par_tables.len;
+        par_infer = false;
+        par_body_start = par_body_buf.len;
+        par_body_len = 0;
+        par_last_header_len = 0;
+        let before_ev_bytes = par_ev_bytes.len;
+        par_job_patch_base = par_patches.len;
+        par_job_fn_base = par_fn_ev.len;
+        par_job_slot_base = par_slot_ev.len;
+        par_job_sig_base = par_prov_sigs.len;
+        let before_inl = parallel_inlined.len;
+        par_job_inl_base = before_inl;
+        g.s.parallel_aborted = false;
+        par_abort_reason = 0;
+        g.module.readonly_hit = false;
+        g.s.has_failure = false;
+        g.s.composing = false;
+        let before_vec = g.s.sparks_vectorized;
+        let before_fb = g.s.sparks_scalar_fallback;
+        let before_deps = g.s.dep_list.len;
+        let save_code = g.s.code.len;
+        let save_locals = g.s.locals.len;
+        let save_labels = g.s.labels.len;
+        let save_handles = g.s.handles.len;
+        let save_hcells = g.s.handle_cells_len;
+        let save_scratch = g.s.scratch.len;
+        let save_sbytes = g.s.scratch_bytes.len;
+        let save_stypes = g.s.scratch_types.len;
+        let save_depscratch = g.s.dep_scratch.len;
+        let save_reloc_mark = reloc::mark();
+        let before_bodies = reloc::bodyCount();
+        g.s.instances[w_id].emitted = true;
+        let err = squid_direct_function::emitInstance(g, w_id);
+        let unchanged = sameSnapshot(base_snap, takeSnapshot(g));
+        // Inference can itself emit a body and allocate unplanned data.
+        if par_infer && par_tables.len != par_table_base { abortParallel(g, 6); }
+        let clean = err == Error.none && !g.s.parallel_aborted && !g.module.readonly_hit && !g.s.has_failure && unchanged;
+        if clean {
+            pkt.clear();
+            let sv = (g.s.sparks_vectorized - before_vec) as! u64;
+            let sf = (g.s.sparks_scalar_fallback - before_fb) as! u64;
+            let body_len = par_body_len as u32;
+            let deps_len = if g.s.track_deps { (g.s.dep_list.len - before_deps) as u32 } else { 0 };
+            let inl_len = if g.s.track_deps { (parallel_inlined.len - before_inl) as u32 } else { 0 };
+            let sites_len = if recording { (reloc::bodyCount() - before_bodies) as u32 } else { 0 };
+            let ev_count = par_job_ev_count;
+            let ev_bytes_len = (par_ev_bytes.len - before_ev_bytes) as u32;
+            let patches_len = (par_patches.len - par_job_patch_base) as u32;
+            pkt.push(1);
+            packU64(pkt, sv);
+            packU64(pkt, sf);
+            packU32(pkt, body_len);
+            packU32(pkt, deps_len);
+            packU32(pkt, inl_len);
+            packU32(pkt, sites_len);
+            packU32(pkt, ev_count);
+            packU32(pkt, ev_bytes_len);
+            packU32(pkt, patches_len);
+            packU32(pkt, (par_tables.len - par_table_base) as u32);
+            for i in par_table_base..par_tables.len {
+                packU64(pkt, par_table_keys[i]);
+                packU32(pkt, par_tables[i].addr);
+                packU32(pkt, par_tables[i].byte_len);
+            }
+            if par_body_len != 0 { pkt.append(par_body_buf[par_body_start..par_body_start + par_body_len]); }
+            if deps_len != 0 {
+                for di in 0..(deps_len as i64) {
+                    var dep_id = g.s.dep_list[before_deps + di];
+                    if (dep_id as i64) >= par_base_insts {
+                        let rel = (dep_id as i64) - par_base_insts;
+                        if par_inst_epoch[rel] == 0xffffffff {
+                            dep_id = par_w2p[rel];
+                        } else {
+                            dep_id = 0x80000000 | par_inst_ev[rel];
+                        }
                     }
-                    let fail_pkt: u8[2] = [0, rcode];
-                    squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_pkt[0], 2);
-                } else {
-                    squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+                    packU32(pkt, dep_id);
                 }
             }
-            g.s.sparks_vectorized = before_vec;
-            g.s.sparks_scalar_fallback = before_fb;
-            g.s.code.resize(save_code);
-            g.s.locals.resize(save_locals);
-            g.s.labels.resize(save_labels);
-            g.s.handles.resize(save_handles);
-            g.s.handle_cells_len = save_hcells;
-            g.s.scratch.resize(save_scratch);
-            g.s.scratch_bytes.resize(save_sbytes);
-            g.s.scratch_types.resize(save_stypes);
-            g.s.dep_scratch.resize(save_depscratch);
-            reloc::rewind(save_reloc_mark);
-            reloc::rewindBodies(before_bodies);
-            if !sameSnapshot(base_snap, takeSnapshot(g)) { poisoned = true; }
+            if inl_len != 0 {
+                for ii in 0..(inl_len as i64) { packU64(pkt, parallel_inlined[before_inl + ii]); }
+            }
+            if sites_len != 0 {
+                for si in 0..(sites_len as i64) {
+                    let rec = reloc::bodyAt(before_bodies + si);
+                    packU32(pkt, rec.site.unit);
+                    packU32(pkt, rec.site.node);
+                    packU64(pkt, rec.site.offset as! u64);
+                }
+            }
+            if ev_bytes_len != 0 {
+                pkt.append(par_ev_bytes[before_ev_bytes..par_ev_bytes.len]);
+            }
+            if patches_len != 0 {
+                let hdr = par_last_header_len as u32;
+                for pi in 0..(patches_len as i64) {
+                    let p = par_patches[par_job_patch_base + pi];
+                    pkt.push(p.kind);
+                    packU32(pkt, hdr + p.code_off);
+                    packU32(pkt, p.ev_idx);
+                }
+            }
+            squid_native::emit_pool_publish_job(handle, lane, q_idx, pkt[0], pkt.len as u64);
+        } else {
+            if do_trace {
+                var rcode: u8 = par_abort_reason;
+                if rcode == 0 {
+                    if g.module.readonly_hit { rcode = 12; }
+                    else if !unchanged { rcode = 13; }
+                    else if g.s.parallel_aborted { rcode = 14; }
+                    else { rcode = 15; }
+                }
+                let fail_pkt: u8[2] = [0, rcode];
+                squid_native::emit_pool_publish_job(handle, lane, q_idx, fail_pkt[0], 2);
+            } else {
+                squid_native::emit_pool_publish_job(handle, lane, q_idx, empty[0], 0);
+            }
         }
-        squid_native::emit_pool_worker_done(handle, !poisoned);
-        if poisoned { return; }
+        g.s.sparks_vectorized = before_vec;
+        g.s.sparks_scalar_fallback = before_fb;
+        g.s.code.resize(save_code);
+        g.s.locals.resize(save_locals);
+        g.s.labels.resize(save_labels);
+        g.s.handles.resize(save_handles);
+        g.s.handle_cells_len = save_hcells;
+        g.s.scratch.resize(save_scratch);
+        g.s.scratch_bytes.resize(save_sbytes);
+        g.s.scratch_types.resize(save_stypes);
+        g.s.dep_scratch.resize(save_depscratch);
+        reloc::rewind(save_reloc_mark);
+        reloc::rewindBodies(before_bodies);
+        if !sameSnapshot(base_snap, takeSnapshot(g)) {
+            squid_native::emit_pool_worker_fail(handle);
+            return;
+        }
     }
 }
 
@@ -4283,6 +4282,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.handle = handle;
     pool.width = width;
     pool.leader_count = 0;
+    pool.stream_base = 0;
     pool.base_types = g.types.nodes.len;
     pool.base_spellings = g.types.spellings.len;
     pool.base_insts = g.s.instances.len;
@@ -4331,7 +4331,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
             if fork_ok {
                 runEmitPoolWorker(g, handle, start_lane as u32);
             } else {
-                squid_native::emit_pool_worker_done(handle, false);
+                squid_native::emit_pool_worker_fail(handle);
             }
             for si in 0..sub_n {
                 if !squid_native::wait_success(sub_pids[si]) {
@@ -4682,13 +4682,11 @@ fn replayParallelEvents(
     return pos == ev_slice.len && table_pos == plans.len, Error.none;
 }
 
-fn emitWavePool(
+fn applyStreamJob(
     g: Generator&,
-    pool: EmitPool&,
-    wave_start: i64,
-    wave_end: i64,
-    sync_buf: u8[>..<]&,
-    packet: u8[>..<]&,
+    id: u32,
+    pkt: const u8[:],
+    recording: bool,
     ev_vals: u32[>..<]&,
     ev_insts: u32[>..<]&,
     u32_buf: u32[>..]&,
@@ -4699,185 +4697,129 @@ fn emitWavePool(
     ptmp: Ty[>..<]&,
     patch_offs: i64[>..<]&,
     patch_deltas: i64[>..<]&,
-    tr_reasons: u64[:],
-) -> Error, i64 {
-    let count = wave_end - wave_start;
-    // Give the longest bodies to workers first. Replies retain their
-    // original queue offsets so the parent still commits in queue order.
-    packSyncDelta(g, pool, wave_start, wave_end, sync_buf);
-    if !squid_native::emit_pool_begin_wave(pool.handle, count as u32, sync_buf[0], sync_buf.len as u64) {
-        closeEmitPool(pool);
-        return emitWaveSerial(g, wave_start, wave_end), 0;
+) -> bool, Error {
+    if pkt.len < PAR_HEADER_BYTES || pkt[0] != 1 { return false, Error.none; }
+    let sv = squid_bytes::get_u64(pkt, 1) as! i64;
+    let sf = squid_bytes::get_u64(pkt, 9) as! i64;
+    let body_len = squid_bytes::get_u32(pkt, 17) as i64;
+    let deps_len = squid_bytes::get_u32(pkt, 21) as i64;
+    let inl_len = squid_bytes::get_u32(pkt, 25) as i64;
+    let sites_len = squid_bytes::get_u32(pkt, 29) as i64;
+    let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
+    let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
+    let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
+    let body_pos = PAR_HEADER_BYTES + (squid_bytes::get_u32(pkt, 45) as i64) * PAR_TABLE_BYTES;
+    let expected = body_pos + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
+    if expected != pkt.len || (body_pos != PAR_HEADER_BYTES && !tablesMatch(g, pkt[PAR_HEADER_BYTES..body_pos])) {
+        return false, Error.none;
     }
-    let recording = reloc::isRecording();
-    var wave_err = Error.none;
-    var applied_count: i64 = 0;
-    for idx in 0..count {
-        let id = g.s.queue[wave_start + idx];
-        if g.s.instances[id].emitted { continue; }
-        // A completed reply is immutable. The parent can install it in
-        // queue order while the remaining workers are still generating.
-        let job = idx as u32;
-        let size = squid_native::emit_pool_wait_job(pool.handle, job, pool.pids[0], pool.leader_count as u32);
-        if size < 0 {
-            closeEmitPool(pool);
-            return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
-        }
-        if size > 0 {
-            if size > packet.len { packet.resize(max(size, packet.len * 2), 0); }
-            if !squid_native::emit_pool_read_job(pool.handle, job, packet[0], size as u64) {
-                closeEmitPool(pool);
-                return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
-            }
-        }
-        var applied = false;
-        // A completed reply is valid for both ordinary instances and
-        // pre-prepared recursive worker SCC bodies.
-        if size >= PAR_HEADER_BYTES && packet[0] == 1 {
-            let pkt = packet[..size];
-            let sv = squid_bytes::get_u64(pkt, 1) as! i64;
-            let sf = squid_bytes::get_u64(pkt, 9) as! i64;
-            let body_len = squid_bytes::get_u32(pkt, 17) as i64;
-            let deps_len = squid_bytes::get_u32(pkt, 21) as i64;
-            let inl_len = squid_bytes::get_u32(pkt, 25) as i64;
-            let sites_len = squid_bytes::get_u32(pkt, 29) as i64;
-            let ev_count = squid_bytes::get_u32(pkt, 33) as i64;
-            let ev_bytes_len = squid_bytes::get_u32(pkt, 37) as i64;
-            let patches_len = squid_bytes::get_u32(pkt, 41) as i64;
-            let body_pos = PAR_HEADER_BYTES + (squid_bytes::get_u32(pkt, 45) as i64) * PAR_TABLE_BYTES;
-            let expected = body_pos + body_len + deps_len * 4 + inl_len * 8 + sites_len * 16 + ev_bytes_len + patches_len * 9;
-            if expected == size && (body_pos == PAR_HEADER_BYTES || tablesMatch(g, pkt[PAR_HEADER_BYTES..body_pos])) {
-                let deps_pos = body_pos + body_len;
-                let inl_pos = deps_pos + deps_len * 4;
-                let sites_pos = inl_pos + inl_len * 8;
-                let ev_pos = sites_pos + sites_len * 16;
-                let patches_pos = ev_pos + ev_bytes_len;
-                var ev_ok = true;
-                if ev_count != 0 {
-                    let rok, rerr = replayParallelEvents(g, id as u32, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
-                    if rerr != Error.none { wave_err = rerr; break; }
-                    ev_ok = rok;
-                } else {
-                    ev_vals.clear();
-                    ev_insts.clear();
-                }
-                if ev_ok {
-                    g.s.sparks_vectorized += sv;
-                    g.s.sparks_scalar_fallback += sf;
-                    let body_start = g.module.text.len;
-                    patch_offs.clear();
-                    patch_deltas.clear();
-                    if patches_len == 0 {
-                        if body_len != 0 { g.module.text.append(pkt[body_pos..body_pos + body_len]); }
-                    } else {
-                        var cursor: i64 = 0;
-                        for pi in 0..patches_len {
-                            let pbase = patches_pos + pi * 9;
-                            let pkind = pkt[pbase];
-                            let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
-                            let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
-                            if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
-                            let pval = ev_vals[pev];
-                            var ebuf: u8[8] = [0; 8];
-                            var elen: i64 = 0;
-                            if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {
-                                var v = pval as u64;
-                                while v >= 128 { ebuf[elen] = (v as! u8) | 128; elen += 1; v >>= 7; }
-                                ebuf[elen] = v as u8; elen += 1;
-                            } else {
-                                var rest = (pval as! i32) as i64;
-                                while rest < -64 || rest >= 64 { ebuf[elen] = (rest as! u8) | 128; elen += 1; rest >>= 7; }
-                                ebuf[elen] = (rest as! u8) & 127; elen += 1;
-                            }
-                            g.module.text.append(ebuf[..elen]);
-                            let d = elen - 1;
-                            if d != 0 {
-                                patch_offs.push(poff);
-                                patch_deltas.push(d);
-                            }
-                            cursor = poff + 1;
-                        }
-                        if cursor < body_len { g.module.text.append(pkt[body_pos + cursor..body_pos + body_len]); }
-                    }
-                    let final_body_len = g.module.text.len - body_start;
-                    var target_fn = g.s.instances[id].function;
-                    let existing_w, has_w = g.s.worker_map.get(id as u64);
-                    if has_w && existing_w != 0 {
-                        let sp = g.s.worker_specs[(existing_w - 1) as i64];
-                        for si in 0..(sp.scc_len as i64) {
-                            if sp.scc_insts[si] == id { target_fn = sp.scc_fns[si]; break; }
-                        }
-                    }
-                    let fn_idx = target_fn - (g.module.imports.len as u32);
-                    g.module.functions[fn_idx].body = wasm::Range { start: body_start, len: final_body_len };
-                    if g.s.track_deps {
-                        let dep_start = g.s.dep_list.len as u32;
-                        var dpos = deps_pos;
-                        for di in 0..deps_len {
-                            var dep_id = squid_bytes::get_u32(pkt, dpos);
-                            dpos += 4;
-                            if (dep_id & 0x80000000) != 0 {
-                                dep_id = ev_insts[(dep_id & 0x7fffffff) as i64];
-                            }
-                            g.s.dep_list.push(dep_id);
-                        }
-                        g.s.instances[id].deps_start = dep_start;
-                        g.s.instances[id].deps_len = deps_len as u32;
-                        var ipos = inl_pos;
-                        for ii in 0..inl_len {
-                            let ck = squid_bytes::get_u64(pkt, ipos);
-                            recordInlineEdge(g.s, ck, id as u32);
-                            ipos += 8;
-                        }
-                    }
-                    if recording {
-                        var spos = sites_pos;
-                        for si in 0..sites_len {
-                            let sunit = squid_bytes::get_u32(pkt, spos);
-                            let snode = squid_bytes::get_u32(pkt, spos + 4);
-                            var soff = squid_bytes::get_u64(pkt, spos + 8) as! i64;
-                            spos += 16;
-                            if soff >= 0 && patch_offs.len != 0 {
-                                var adj: i64 = 0;
-                                for pdi in 0..patch_offs.len {
-                                    if patch_offs[pdi] < soff { adj += patch_deltas[pdi]; }
-                                    else { break; }
-                                }
-                                soff += adj;
-                            }
-                            reloc::pushBodySite(reloc::Site { sunit, snode, soff }, fn_idx, body_start);
-                        }
-                    }
-                    g.s.instances[id].emitted = true;
-                    applied = true;
-                    applied_count += 1;
-                }
-            }
-        }
-        if !applied {
-            if size == 2 && packet[0] == 0 && (packet[1] as i64) < 20 {
-                tr_reasons[packet[1] as i64] += 1;
-            } else if g.s.worker_map.contains(id as u64) {
-                tr_reasons[1] += 1;
-            } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
-                tr_reasons[18] += 1;
+    let deps_pos = body_pos + body_len;
+    let inl_pos = deps_pos + deps_len * 4;
+    let sites_pos = inl_pos + inl_len * 8;
+    let ev_pos = sites_pos + sites_len * 16;
+    let patches_pos = ev_pos + ev_bytes_len;
+    if ev_count != 0 {
+        let rok, rerr = replayParallelEvents(g, id, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+        if rerr != Error.none { return false, rerr; }
+        if !rok { return false, Error.none; }
+    } else {
+        ev_vals.clear();
+        ev_insts.clear();
+    }
+    g.s.sparks_vectorized += sv;
+    g.s.sparks_scalar_fallback += sf;
+    let body_start = g.module.text.len;
+    patch_offs.clear();
+    patch_deltas.clear();
+    if patches_len == 0 {
+        if body_len != 0 { g.module.text.append(pkt[body_pos..body_pos + body_len]); }
+    } else {
+        var cursor: i64 = 0;
+        for pi in 0..patches_len {
+            let pbase = patches_pos + pi * 9;
+            let pkind = pkt[pbase];
+            let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
+            let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
+            if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
+            let pval = ev_vals[pev];
+            var ebuf: u8[8] = [0; 8];
+            var elen: i64 = 0;
+            if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {
+                var v = pval as u64;
+                while v >= 128 { ebuf[elen] = (v as! u8) | 128; elen += 1; v >>= 7; }
+                ebuf[elen] = v as u8; elen += 1;
             } else {
-                tr_reasons[0] += 1;
+                var rest = (pval as! i32) as i64;
+                while rest < -64 || rest >= 64 { ebuf[elen] = (rest as! u8) | 128; elen += 1; rest >>= 7; }
+                ebuf[elen] = (rest as! u8) & 127; elen += 1;
             }
-            g.s.instances[id].emitted = true;
-            let error = squid_direct_function::emitInstance(g, id);
-            if error != Error.none { wave_err = error; break; }
+            g.module.text.append(ebuf[..elen]);
+            let d = elen - 1;
+            if d != 0 {
+                patch_offs.push(poff);
+                patch_deltas.push(d);
+            }
+            cursor = poff + 1;
+        }
+        if cursor < body_len { g.module.text.append(pkt[body_pos + cursor..body_pos + body_len]); }
+    }
+    let final_body_len = g.module.text.len - body_start;
+    var target_fn = g.s.instances[id].function;
+    let existing_w, has_w = g.s.worker_map.get(id as u64);
+    if has_w && existing_w != 0 {
+        let sp = g.s.worker_specs[(existing_w - 1) as i64];
+        for si in 0..(sp.scc_len as i64) {
+            if sp.scc_insts[si] == id { target_fn = sp.scc_fns[si]; break; }
         }
     }
-    if wave_err != Error.none ||
-        !squid_native::emit_pool_wait_wave(pool.handle, pool.pids[0], pool.leader_count as u32) {
-        closeEmitPool(pool);
+    let fn_idx = target_fn - (g.module.imports.len as u32);
+    g.module.functions[fn_idx].body = wasm::Range { start: body_start, len: final_body_len };
+    if g.s.track_deps {
+        let dep_start = g.s.dep_list.len as u32;
+        var dpos = deps_pos;
+        for di in 0..deps_len {
+            var dep_id = squid_bytes::get_u32(pkt, dpos);
+            dpos += 4;
+            if (dep_id & 0x80000000) != 0 {
+                dep_id = ev_insts[(dep_id & 0x7fffffff) as i64];
+            }
+            g.s.dep_list.push(dep_id);
+        }
+        g.s.instances[id].deps_start = dep_start;
+        g.s.instances[id].deps_len = deps_len as u32;
+        var ipos = inl_pos;
+        for ii in 0..inl_len {
+            let ck = squid_bytes::get_u64(pkt, ipos);
+            recordInlineEdge(g.s, ck, id);
+            ipos += 8;
+        }
     }
-    return wave_err, applied_count;
+    if recording {
+        var spos = sites_pos;
+        for si in 0..sites_len {
+            let sunit = squid_bytes::get_u32(pkt, spos);
+            let snode = squid_bytes::get_u32(pkt, spos + 4);
+            var soff = squid_bytes::get_u64(pkt, spos + 8) as! i64;
+            spos += 16;
+            if soff >= 0 && patch_offs.len != 0 {
+                var adj: i64 = 0;
+                for pdi in 0..patch_offs.len {
+                    if patch_offs[pdi] < soff { adj += patch_deltas[pdi]; }
+                    else { break; }
+                }
+                soff += adj;
+            }
+            reloc::pushBodySite(reloc::Site { sunit, snode, soff }, fn_idx, body_start);
+        }
+    }
+    g.s.instances[id].emitted = true;
+    return true, Error.none;
 }
 
 fn emitAll(g: Generator&) -> Error {
     var next: i64 = 0;
+    var dispatched: i64 = 0;
+    var pool_draining = false;
     let workers = wasm::emitWorkers();
     var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying && g.s.par_dispatch_import == 0xffffffff;
     var pool_width: i64 = 0;
@@ -4901,9 +4843,11 @@ fn emitAll(g: Generator&) -> Error {
         g.s.polymorphic.reserve(1024);
     }
     var pool = EmitPool {};
-    var tr_wave_sizes: u32[>..] = [];
+    var tr_chunk_sizes: u32[>..] = [];
     var sync_buf: u8[>..<] = [];
     var packet: u8[>..<] = [];
+    var q_slots: u32[>..<] = [];
+    var p_insts: u32[>..<] = [];
     if allow_parallel {
         sync_buf.resize(262144, 0);
         sync_buf.clear();
@@ -4920,11 +4864,11 @@ fn emitAll(g: Generator&) -> Error {
     var ptmp: Ty[>..<] = [];
     var patch_offs: i64[>..<] = [];
     var patch_deltas: i64[>..<] = [];
-    var failed_waves: i64 = 0;
     var result_err = Error.none;
+    let recording = reloc::isRecording();
     var tr_serial_pre: u64 = 0;
     var tr_serial_between: u64 = 0;
-    var tr_waves: u64 = 0;
+    var tr_chunks: u64 = 0;
     var tr_pool_opens: u64 = 0;
     var tr_applied: u64 = 0;
     var tr_fallback: u64 = 0;
@@ -4955,56 +4899,130 @@ fn emitAll(g: Generator&) -> Error {
             if error != Error.none { result_err = error; break; }
             continue;
         }
+        if g.s.instances[g.s.queue[next]].emitted {
+            next += 1;
+            if next > dispatched { dispatched = next; }
+            if pool.handle != 0 && pool_draining && next == dispatched {
+                closeEmitPool(pool);
+                pool_draining = false;
+            }
+            continue;
+        }
         if allow_parallel {
-            let pending = g.s.queue.len - next;
-            let need = if pool.handle != 0 { 4 } else { 24 };
-            if pending >= need {
-                let take = min(pending, 16384);
-                let wave_start = next;
-                if pool.handle != 0 && (
-                    pool.has_rt != g.s.has_rt ||
-                    pool.has_memory != g.module.has_memory ||
-                    pool.host_slots != g.module.host_slots ||
-                    pool.exported_storage != g.s.exported_storage
-                ) {
-                    closeEmitPool(pool);
+            if pool.handle != 0 && (
+                pool.has_rt != g.s.has_rt ||
+                pool.has_memory != g.module.has_memory ||
+                pool.host_slots != g.module.host_slots ||
+                pool.exported_storage != g.s.exported_storage
+            ) {
+                closeEmitPool(pool);
+                dispatched = next;
+                pool_draining = false;
+            }
+            if pool.handle == 0 && (g.s.queue.len - next) >= 24 {
+                ensureAssociatedIndex(g);
+                if !openEmitPool(g, pool, pool_width) {
+                    allow_parallel = false;
+                } else {
+                    pool.stream_base = next;
+                    dispatched = next;
+                    pool_draining = false;
+                    tr_pool_opens += 1;
                 }
-                if pool.handle == 0 {
-                    ensureAssociatedIndex(g);
-                    if !openEmitPool(g, pool, pool_width) {
-                        allow_parallel = false;
+            }
+            if pool.handle != 0 {
+                if !pool_draining && dispatched < g.s.queue.len {
+                    let avail = g.s.queue.len - dispatched;
+                    let need_head = dispatched == next;
+                    var should_push = false;
+                    if need_head {
+                        should_push = avail >= 2;
+                    } else if avail >= 256 {
+                        should_push = true;
                     } else {
-                        tr_pool_opens += 1;
+                        let backlog = squid_native::emit_pool_backlog(pool.handle);
+                        if avail >= 16 && backlog <= (pool.width as u32) * 2 {
+                            should_push = true;
+                        } else if avail >= 4 && backlog == 0 && !squid_native::emit_pool_job_ready(pool.handle, (next - pool.stream_base) as u32) {
+                            should_push = true;
+                        }
+                    }
+                    if should_push {
+                        if pushStreamChunk(g, pool, dispatched, g.s.queue.len, need_head, sync_buf, q_slots, p_insts) {
+                            dispatched = g.s.queue.len;
+                            tr_chunks += 1;
+                            if do_trace { tr_chunk_sizes.push(avail as u32); }
+                        } else {
+                            pool_draining = true;
+                        }
                     }
                 }
-                if pool.handle != 0 {
-                    next += take;
-                    tr_waves += 1;
-                    if do_trace { tr_wave_sizes.push(take as u32); }
-                    let werr, applied = emitWavePool(
-                        g, pool, wave_start, next, sync_buf, packet,
-                        ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
-                        patch_offs, patch_deltas, tr_reasons
-                    );
-                    if werr != Error.none { result_err = werr; break; }
-                    tr_applied += applied as u64;
-                    tr_fallback += (take - applied) as u64;
-                    if applied == 0 {
-                        failed_waves += 1;
-                        if failed_waves >= 2 {
-                            closeEmitPool(pool);
-                            allow_parallel = false;
-                        }
+                if next < dispatched {
+                    let id = g.s.queue[next];
+                    let q_slot = (next - pool.stream_base) as u32;
+                    next += 1;
+                    let size = squid_native::emit_pool_wait_job(pool.handle, q_slot, pool.pids[0], pool.leader_count as u32);
+                    var applied = false;
+                    if size < 0 {
+                        closeEmitPool(pool);
+                        dispatched = next;
+                        pool_draining = false;
+                        tr_reasons[19] += 1;
                     } else {
-                        failed_waves = 0;
+                        var read_ok = true;
+                        if size > 0 {
+                            if size > packet.len { packet.resize(max(size, packet.len * 2), 0); }
+                            read_ok = squid_native::emit_pool_read_job(pool.handle, q_slot, packet[0], size as u64);
+                        }
+                        if !read_ok {
+                            closeEmitPool(pool);
+                            dispatched = next;
+                            pool_draining = false;
+                            tr_reasons[19] += 1;
+                        } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
+                            let ok, aerr = applyStreamJob(
+                                g, id, packet[..size], recording,
+                                ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
+                                patch_offs, patch_deltas
+                            );
+                            if aerr != Error.none { result_err = aerr; break; }
+                            applied = ok;
+                        }
+                        if !applied && read_ok {
+                            if size == 2 && packet[0] == 0 && (packet[1] as i64) < 20 {
+                                tr_reasons[packet[1] as i64] += 1;
+                            } else if g.s.worker_map.contains(id as u64) {
+                                tr_reasons[1] += 1;
+                            } else if size >= PAR_HEADER_BYTES && packet[0] == 1 {
+                                tr_reasons[18] += 1;
+                            } else {
+                                tr_reasons[0] += 1;
+                            }
+                        }
+                    }
+                    if applied {
+                        tr_applied += 1;
+                    } else {
+                        tr_fallback += 1;
+                        g.s.instances[id].emitted = true;
+                        let error = squid_direct_function::emitInstance(g, id);
+                        if error != Error.none { result_err = error; break; }
+                    }
+                    if pool.handle != 0 && pool_draining && next == dispatched {
+                        closeEmitPool(pool);
+                        pool_draining = false;
                     }
                     continue;
+                }
+                if pool_draining {
+                    closeEmitPool(pool);
+                    pool_draining = false;
                 }
             }
         }
         let id = g.s.queue[next];
         next += 1;
-        if g.s.instances[id].emitted { continue; }
+        if next > dispatched { dispatched = next; }
         if tr_pool_opens == 0 { tr_serial_pre += 1; } else { tr_serial_between += 1; }
         g.s.instances[id].emitted = true;
         let error = squid_direct_function::emitInstance(g, id);
@@ -5015,7 +5033,7 @@ fn emitAll(g: Generator&) -> Error {
         var line: u8[>..] = [];
         line.append("emit_trace: total_q="); putInt(line, g.s.queue.len as u64);
         line.append(" opens="); putInt(line, tr_pool_opens);
-        line.append(" waves="); putInt(line, tr_waves);
+        line.append(" chunks="); putInt(line, tr_chunks);
         line.append(" pre="); putInt(line, tr_serial_pre);
         line.append(" between="); putInt(line, tr_serial_between);
         line.append(" applied="); putInt(line, tr_applied);
@@ -5025,10 +5043,10 @@ fn emitAll(g: Generator&) -> Error {
             if ri != 0 { line.push(','); }
             putInt(line, tr_reasons[ri]);
         }
-        line.append("] ws=[");
-        for wi in 0..tr_wave_sizes.len {
+        line.append("] cs=[");
+        for wi in 0..tr_chunk_sizes.len {
             if wi != 0 { line.push(','); }
-            putInt(line, tr_wave_sizes[wi] as u64);
+            putInt(line, tr_chunk_sizes[wi] as u64);
         }
         line.append("]\n");
         squid_native::debug_write(line[..]);
