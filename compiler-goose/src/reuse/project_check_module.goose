@@ -151,7 +151,13 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
   releaseOwned(exports);
   return Error.invalid_artifact;
  }
- publishModule(self_.result,unit,Module{checked,exports,self_.diagnostics.items.len==before, ..});self_.result.body_elaborations+=checked.body_elaborations;self_.result.imported_schemes+=checked.imported_schemes;self_.result.normalization.merge(checked.types.normalization);return Error.none;
+ publishModule(self_.result,unit,Module{checked,exports,self_.diagnostics.items.len==before, ..});
+ if unit<=self_.typed_values.len && self_.diagnostics.items.len==before {
+  releaseOwned(self_.typed_values[unit-1].slots);
+  self_.typed_values[unit-1]=indexValues(unit,canonicalExports(self_.result.modules[unit-1].value.exports));
+ }
+ if unit==self_.source.prelude_unit && self_.prelude_methods_slot==0 {self_.populateSerialPreludeMethods();}
+ self_.result.body_elaborations+=checked.body_elaborations;self_.result.imported_schemes+=checked.imported_schemes;self_.result.normalization.merge(checked.types.normalization);return Error.none;
 }
 
 // The invocation borrows the caller's shared budget; no writeback or owned prefix is needed.

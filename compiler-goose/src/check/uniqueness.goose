@@ -142,28 +142,28 @@ struct Join {
 }
 
 root struct Analyzer {
-    facts: Fact[>..] = [],
+    facts: Fact[>..<] = [],
     // Per binding: the innermost loop around its definition, or 0, and the
     // root of the function or closure that defines it.
-    born: u32[>..] = [],
-    home: u32[>..] = [],
+    born: u32[>..<] = [],
+    home: u32[>..<] = [],
     // The dry run: every read of a local, as (binding, node) pairs in
     // evaluation order, and the nodes that are a local's last read.
     dry: bool = false,
     reads: u32[>..<] = [],
-    last_read: bool[>..] = [],
-    stamp: u32[>..] = [],
+    last_read: bool[>..<] = [],
+    stamp: u32[>..<] = [],
     generation: u32 = 0,
     trail: Change[>..<] = [],
-    touch: u32[>..] = [],
+    touch: u32[>..<] = [],
     // A name bound to something a local still holds borrows it until its
     // last read (`Loan`). How many live loans a name holds, whether its
     // last read has been seen, and how often each local came to be held
     // by something for good.
     loans: Loan[>..<] = [],
-    loan_holds: u32[>..] = [],
-    loan_ended: bool[>..] = [],
-    kills: u32[>..] = [],
+    loan_holds: u32[>..<] = [],
+    loan_ended: bool[>..<] = [],
+    kills: u32[>..<] = [],
     // The `let` whose value is being read, and the name it binds: a call
     // whose result borrows its arguments lends them to that name.
     let_node: u32 = 0,
@@ -193,19 +193,19 @@ root struct Analyzer {
     // facts is taken back when the arms are joined, so no loan ends there.
     tentative: i64 = 0,
     // The locals some reference reads.
-    ever_read: bool[>..] = [],
+    ever_read: bool[>..<] = [],
     // For a message that points at the cause: the first part of a record
     // literal that was not its own, and the literal a local was bound to.
     culprits: dictionary<u32, u32> = dictionary<u32, u32> {},
-    blame: u32[>..] = [],
+    blame: u32[>..<] = [],
     // The versions whose value goes on into another: a branch's into the
     // version after it, a loop's into the next round. They do not borrow.
-    flows: bool[>..] = [],
+    flows: bool[>..<] = [],
     captured: Captured[>..<] = [],
-    records: Record[>..] = [],
-    entries: Entry[>..] = [],
-    open_cache: u8[>..] = [],
-    holds_cache: u8[>..] = [],
+    records: Record[>..<] = [],
+    entries: Entry[>..<] = [],
+    open_cache: u8[>..<] = [],
+    holds_cache: u8[>..<] = [],
     nominal_index: dictionary<u64, u32> = dictionary<u64, u32> {},
     expanding: Expansion[>..<] = [],
     loops: LoopFrame[>..<] = [],
@@ -223,7 +223,7 @@ root struct Analyzer {
     // Per join: the bindings its arms changed, and for each binding the
     // index of its entry in the innermost join that has one, or -1.
     changed: Changed[>..<] = [],
-    changed_slot: i64[>..] = [],
+    changed_slot: i64[>..<] = [],
     // Per join: one fact per branch merge.
     merged: Fact[>..<] = [],
     // While positive, loop bodies are only probed: rejections are dropped.
@@ -234,45 +234,47 @@ root struct Analyzer {
     chained: u32[>..<] = [],
     chained_base: i64[>..<] = [],
     // Nodes in callee position, and applications that are another's callee.
-    heads: bool[>..] = [],
-    inner: bool[>..] = [],
+    heads: bool[>..<] = [],
+    inner: bool[>..<] = [],
     // References to a `lent` function given as an argument.
-    lent_arguments: bool[>..] = [],
+    lent_arguments: bool[>..<] = [],
     // Migration aid: with SQUID_EXPLAIN_SHARING set, a result that is not
     // its function's own is reported where the local came to be shared.
     explain: bool = false,
     collect_origins: bool = false,
     at: u32 = 0,
-    killer: u32[>..] = [],
-    weakened_at: u32[>..] = [],
-    borrow_site: u32[>..] = [],
-    borrow_holder: u32[>..] = [],
-    owns_cache: u8[>..] = [],
+    killer: u32[>..<] = [],
+    weakened_at: u32[>..<] = [],
+    borrow_site: u32[>..<] = [],
+    borrow_holder: u32[>..<] = [],
+    owns_cache: u8[>..<] = [],
     // Each binding by unit and number; whether it is a
     // generic function that returns what it was lent (0 unknown, 1 no,
     // 2 yes) and how many arguments its type takes; and each member of a
     // type by the type and the member's name.
-    local_binding_index: u32[>..] = [],
+    local_binding_index: u32[>..<] = [],
     binding_index: dictionary<u64, u32> = dictionary<u64, u32> {},
     // Per binding: 1 for a contract's member, which only passes on what
     // the chosen implementation returns; 2 for an implementation's
     // member, which is held to the result rule in every module, so that a
     // call through the contract can rely on it.
-    member_kind: u8[>..] = [],
-    reader_state: u8[>..] = [],
-    reader_arity: u8[>..] = [],
+    member_kind: u8[>..<] = [],
+    reader_state: u8[>..<] = [],
+    reader_arity: u8[>..<] = [],
     identity_ids: dictionary<u64, u32> = dictionary<u64, u32> {},
     in_fork: u32 = 0,
-    fork_taint: u32[>..] = [],
+    fork_taint: u32[>..<] = [],
     block_taint: dictionary<u32, u32> = dictionary<u32, u32> {},
-    non_freezable: bool[>..] = [],
+    non_freezable: bool[>..<] = [],
     loop_outer: LoopOuter[>..<] = [],
-    non_escaping_params: u32[>..] = [],
-    non_escaping_known: bool[>..] = [],
-    non_escaping_arity: u8[>..] = [],
+    non_escaping_params: u32[>..<] = [],
+    non_escaping_known: bool[>..<] = [],
+    non_escaping_arity: u8[>..<] = [],
     members: dictionary<u64, u32> = dictionary<u64, u32> {},
-    lends_cache: u8[>..] = [],
-    calls_cache: u8[>..] = [],
+    members_built: bool = false,
+    lent_cache: dictionary<u64, bool> = dictionary<u64, bool> {},
+    lends_cache: u8[>..<] = [],
+    calls_cache: u8[>..<] = [],
     // The root of the function being checked when its result must be owned,
     // and of a contract's member, whose result is its implementation's.
     owned_result: u32 = 0,
@@ -305,7 +307,133 @@ root struct Analyzer {
     join_loan_base: i64[>..<] = [],
     join_loan_changed_start: i64[>..<] = [],
     // Per binding: 0 unknown, 1 no comptime reflection, 2 has `#for` / `.(f)`.
-    comptime_reader: u8[>..] = []
+    comptime_reader: u8[>..<] = [],
+    prelude_units_ready: bool = false,
+    prelude_units: u32[>..<] = []
+}
+
+var reusable_analyzer: Analyzer = Analyzer { .. };
+var analyzer_in_use: bool = false;
+var cached_explain_checked: bool = false;
+var cached_explain_value: bool = false;
+fn explainSharingEnabled() -> bool {
+    if !cached_explain_checked {
+        let explaining = "SQUID_EXPLAIN_SHARING\0";
+        cached_explain_value = squid_native::environment_size(explaining[0]) >= 0;
+        cached_explain_checked = true;
+    }
+    return cached_explain_value;
+}
+fn resetUniqDict<K, V>(d: dictionary<K, V>&) {
+    if d.slots.len > 2048 { d = dictionary<K, V> {}; return; }
+    if d.count != 0 { d.clear(); }
+}
+fn resetAnalyzer(a: Analyzer&) {
+    a.facts.clear();
+    a.born.clear();
+    a.home.clear();
+    a.dry = false;
+    a.reads.clear();
+    a.last_read.clear();
+    a.stamp.clear();
+    a.generation = 0;
+    a.trail.clear();
+    a.touch.clear();
+    a.loans.clear();
+    a.loan_holds.clear();
+    a.loan_ended.clear();
+    a.kills.clear();
+    a.let_node = 0;
+    a.let_holder = 0;
+    a.brief_node = 0;
+    a.briefs.clear();
+    a.arguments_held.clear();
+    a.argument_places.clear();
+    a.base_node = 0;
+    a.statement_mark = -1;
+    a.statement_loops = 0;
+    a.statement_roots = 0;
+    a.statement_tentative = 0;
+    a.tentative = 0;
+    a.ever_read.clear();
+    resetUniqDict(a.culprits);
+    a.blame.clear();
+    a.flows.clear();
+    a.captured.clear();
+    a.records.clear();
+    a.entries.clear();
+    a.open_cache.clear();
+    a.holds_cache.clear();
+    resetUniqDict(a.nominal_index);
+    a.expanding.clear();
+    a.loops.clear();
+    a.carried.clear();
+    a.blocks.clear();
+    a.function_roots.clear();
+    a.rejections.clear();
+    a.children.clear();
+    a.scratch.clear();
+    a.fields.clear();
+    a.loop_facts.clear();
+    a.changed.clear();
+    a.changed_slot.clear();
+    a.merged.clear();
+    a.probing = 0;
+    a.chain = 0;
+    a.chained.clear();
+    a.chained_base.clear();
+    a.heads.clear();
+    a.inner.clear();
+    a.lent_arguments.clear();
+    a.explain = false;
+    a.collect_origins = false;
+    a.at = 0;
+    a.killer.clear();
+    a.weakened_at.clear();
+    a.borrow_site.clear();
+    a.borrow_holder.clear();
+    a.owns_cache.clear();
+    a.local_binding_index.clear();
+    resetUniqDict(a.binding_index);
+    a.member_kind.clear();
+    a.reader_state.clear();
+    a.reader_arity.clear();
+    resetUniqDict(a.identity_ids);
+    a.in_fork = 0;
+    a.fork_taint.clear();
+    resetUniqDict(a.block_taint);
+    a.non_freezable.clear();
+    a.loop_outer.clear();
+    a.non_escaping_params.clear();
+    a.non_escaping_known.clear();
+    a.non_escaping_arity.clear();
+    resetUniqDict(a.members);
+    a.members_built = false;
+    resetUniqDict(a.lent_cache);
+    a.lends_cache.clear();
+    a.calls_cache.clear();
+    a.owned_result = 0;
+    a.exempt_root = 0;
+    a.keeps_root = 0;
+    a.leaving_root = 0;
+    a.result_node = 0;
+    a.lent_constant = false;
+    a.tails.clear();
+    a.with_cells.clear();
+    a.with_cell_facts.clear();
+    a.with_cell_latest.clear();
+    a.with_cell_aliases.clear();
+    a.with_cell_alias_slots.clear();
+    a.rebinding_cell_slot = -1;
+    a.with_handler_node = 0;
+    a.loan_trail_binding.clear();
+    a.loan_trail_old.clear();
+    a.loan_ended_changed.clear();
+    a.join_loan_base.clear();
+    a.join_loan_changed_start.clear();
+    a.comptime_reader.clear();
+    a.prelude_units_ready = false;
+    a.prelude_units.clear();
 }
 
 // Appends one diagnostic per rejected `:=`, `own` argument and read of a
@@ -511,12 +639,19 @@ fn moduleIsPureScalar(module: const Module&) -> bool {
 }
 fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool) {
     if !selective && moduleIsPureScalar(module) { return; }
-    var analyzer = Analyzer { .. };
-    analyzer.collect_origins = collect_origins;
-    {
-        let explaining = "SQUID_EXPLAIN_SHARING\0";
-        analyzer.explain = squid_native::environment_size(explaining[0]) >= 0;
+    if !analyzer_in_use {
+        analyzer_in_use = true;
+        analyzeSelectedWith(reusable_analyzer, module, out, origins, collect_origins, check_body, needed_callee, selective);
+        resetAnalyzer(reusable_analyzer);
+        analyzer_in_use = false;
+        return;
     }
+    var local_analyzer = Analyzer { .. };
+    analyzeSelectedWith(local_analyzer, module, out, origins, collect_origins, check_body, needed_callee, selective);
+}
+fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, out: core::Diagnostic[>..<]&, origins: OriginInfo[>..<]&, collect_origins: bool, check_body: const bool[:], needed_callee: const bool[:], selective: bool) {
+    analyzer.collect_origins = collect_origins;
+    analyzer.explain = explainSharingEnabled();
     {
         let binding_count = module.bindings.len;
         analyzer.reader_state.resize(binding_count, 0);
@@ -534,16 +669,6 @@ fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins:
                 analyzer.binding_index.insert(((target.unit as u64) << 32) | target.binding, index as! u32);
             }
         }
-        for method in module.associated {
-            if method.member == 0 { continue; }
-            let index = bindingIndex(analyzer, method.target);
-            if index == 0 { continue; }
-            let key = ((method.identity.unit as u64) << 32) | method.identity.decl;
-            var identity_id = analyzer.identity_ids.count as u32 + 1;
-            let known .= analyzer.identity_ids.get(key);
-            if known { let existing: u32 = known; identity_id = existing; } else { analyzer.identity_ids.insert(key, identity_id); }
-            analyzer.members.insert(((identity_id as u64) << 32) | method.member, index);
-        }
     }
     for template in module.member_templates { if template.binding < analyzer.member_kind.len { analyzer.member_kind[template.binding] = 1; } }
     for member in module.implementation_members {
@@ -555,10 +680,14 @@ fn analyzeSelected(module: const Module&, out: core::Diagnostic[>..<]&, origins:
     let type_count = module.types.nodes.len;
     analyzer.facts.resize(binding_count, none);
     analyzer.touch.resize(binding_count, 0);
-    analyzer.killer.resize(binding_count, 0);
+    if analyzer.explain || analyzer.collect_origins {
+        analyzer.killer.resize(binding_count, 0);
+    }
     analyzer.weakened_at.resize(binding_count, 0);
-    analyzer.borrow_site.resize(binding_count, 0);
-    analyzer.borrow_holder.resize(binding_count, 0);
+    if analyzer.collect_origins {
+        analyzer.borrow_site.resize(binding_count, 0);
+        analyzer.borrow_holder.resize(binding_count, 0);
+    }
     analyzer.loan_holds.resize(binding_count, 0);
     analyzer.loan_ended.resize(binding_count, false);
     analyzer.ever_read.resize(binding_count, false);
@@ -1949,8 +2078,13 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 // An entry function may return what it shares, so it cannot
                 // stand for a function whose result is the caller's alone.
                 let named = calleeBinding(self_, m, id);
-                if named != 0 && !self_.heads[id] && m.bindings[named].kind != iface::Kind.local && m.bindings[named].kind != iface::Kind.parameter && !trusted(self_, m, named) {
-                    if finalOwns(self_, m, n.ty) { reject(self_, m, id, core::Code.lent_result_value); }
+                if named != 0 && !self_.heads[id] {
+                    match m.bindings[named].kind {
+                        local, parameter => {},
+                        _ => {
+                            if !trusted(self_, m, named) && finalOwns(self_, m, n.ty) { reject(self_, m, id, core::Code.lent_result_value); }
+                        },
+                    }
                 }
             }
         }
@@ -3287,7 +3421,21 @@ fn bindingIndex(self_: const Analyzer&, target: core::BindingRef) -> u32 {
     if found { return found; }
     return 0;
 }
-fn calleeBinding(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
+fn ensureMembers(self_: Analyzer&, m: const Module&) {
+    if self_.members_built { return; }
+    self_.members_built = true;
+    for method in m.associated {
+        if method.member == 0 { continue; }
+        let index = bindingIndex(self_, method.target);
+        if index == 0 { continue; }
+        let key = ((method.identity.unit as u64) << 32) | method.identity.decl;
+        var identity_id = self_.identity_ids.count as u32 + 1;
+        let known .= self_.identity_ids.get(key);
+        if known { let existing: u32 = known; identity_id = existing; } else { self_.identity_ids.insert(key, identity_id); }
+        self_.members.insert(((identity_id as u64) << 32) | method.member, index);
+    }
+}
+fn calleeBinding(self_: Analyzer&, m: const Module&, node: u32) -> u32 {
     let n = m.node(node);
     if n.tag == core::Tag.reference {
         let target = m.reference(node);
@@ -3296,6 +3444,7 @@ fn calleeBinding(self_: const Analyzer&, m: const Module&, node: u32) -> u32 {
     if n.tag != core::Tag.project || m.dispatchSignature(node) == 0 { return 0; }
     let identity, known = receiverIdentity(m, m.typeOf(n.a));
     if !known { return 0; }
+    ensureMembers(self_, m);
     let id .= self_.identity_ids.get(((identity.unit as u64) << 32) | identity.decl);
     if !id { return 0; }
     let identity_id: u32 = id;
@@ -3600,31 +3749,40 @@ recursive fn instanceOwnsNode(self_: Analyzer&, m: const Module&, pattern: u32, 
 // Whether this use of the generic function `binding`, at the function type
 // `actual`, may get back an array it lent: one of the type variables that
 // make it a reader stands for a type that owns an array here.
-fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
-    if !reader(self_, m, binding) { return false; }
+fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
     let scheme = m.bindings[binding].scheme;
     let own = m.bindings[binding].capability_parameters.own;
     let arity = self_.reader_arity[binding] as i64;
-    var result = scheme.root;
-    for position in 0..arity { result = m.types.node(result).b; }
+    let comptime = hasComptimeReflect(self_, m, binding);
     var lent_param_owns = false;
     var result_var_owns = false;
     for variable in m.types.list(scheme.variables) {
         let in_result = keeps(m, scheme.root, arity, variable);
+        if !in_result && !comptime { continue; }
         var lent = false;
         var parameter = scheme.root;
         for position in 0..arity {
             let taken_over = position < 32 && (own >> (position as! u32)) & 1 != 0;
-            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { lent = true; }
+            if !taken_over && occurs(m, variable, m.types.node(parameter).a, true, 0) { lent = true; break; }
             parameter = m.types.node(parameter).b;
         }
+        if !lent && !comptime { continue; }
         let var_owns = (in_result || lent) && instanceOwns(self_, m, scheme.root, actual, variable, 0);
         if in_result && lent && var_owns { return true; }
         if lent && var_owns { lent_param_owns = true; }
         if in_result && var_owns { result_var_owns = true; }
     }
-    if lent_param_owns && result_var_owns && hasComptimeReflect(self_, m, binding) { return true; }
+    if lent_param_owns && result_var_owns && comptime { return true; }
     return false;
+}
+fn lentHere(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
+    if !reader(self_, m, binding) { return false; }
+    let key = ((binding as u64) << 32) | (actual as u64);
+    let cached .= self_.lent_cache.get(key);
+    if cached { let answer: bool = cached; return answer; }
+    let answer = lentHereCompute(self_, m, binding, actual);
+    self_.lent_cache.insert(key, answer);
+    return answer;
 }
 // The function type a callee is used at: a reference's own type, or for
 // `value.member` the member's type with the value as its first parameter.
@@ -4074,22 +4232,29 @@ fn sameContainerShellSlot(self_: Analyzer&, m: const Module&, param_raw: u32, re
     }
     return false, -1;
 }
-fn isPreludeUnit(m: const Module&, target_unit: u32) -> bool {
-    for nom in m.nominals {
-        let origin = m.name(nom.diagnostic_origin);
-        let is_prelude_nom = isPreludeString(m, nom) ||
-            origin == "prelude" || origin == "std/prelude" || origin == "prelude.sq" || bytesEndsWith(origin, "/prelude.sq");
-        if is_prelude_nom && nom.identity.unit == target_unit {
-            return true;
+fn isPreludeUnit(self_: Analyzer&, m: const Module&, target_unit: u32) -> bool {
+    if !self_.prelude_units_ready {
+        self_.prelude_units_ready = true;
+        for nom in m.nominals {
+            var already = false;
+            for u in self_.prelude_units { if u == nom.identity.unit { already = true; break; } }
+            if already { continue; }
+            let origin = m.name(nom.diagnostic_origin);
+            let is_prelude_nom = isPreludeString(m, nom) ||
+                origin == "prelude" || origin == "std/prelude" || origin == "prelude.sq" || bytesEndsWith(origin, "/prelude.sq");
+            if is_prelude_nom {
+                self_.prelude_units.push(nom.identity.unit);
+            }
         }
     }
+    for u in self_.prelude_units { if u == target_unit { return true; } }
     return false;
 }
 fn isPreludeDeepCopyExtend(self_: Analyzer&, m: const Module&, binding: u32, own_mask: u32, param_tys: const u32[:], arity: i64, ret_raw: u32) -> bool {
     if binding == 0 || binding >= m.bindings.len || arity != 2 || own_mask != 1 { return false; }
     let target = m.bindings[binding].target;
     let target_unit = if target.unit == 0 { m.unit } else { target.unit };
-    if !isPreludeUnit(m, target_unit) { return false; }
+    if !isPreludeUnit(self_, m, target_unit) { return false; }
     let p0 = unwrapUsage(m, param_tys[0]);
     let p1 = unwrapUsage(m, param_tys[1]);
     let r = unwrapUsage(m, ret_raw);
@@ -4123,7 +4288,7 @@ fn isKnownSingleStore(self_: Analyzer&, m: const Module&, binding: u32, ret_raw:
     let target_unit = if target.unit == 0 { m.unit } else { target.unit };
     // Built-in storage containers (`#[a]`, `%[a]`, `~[a]`, `#[n; a]`, `#[1..; a]`) owned by prelude methods.
     if cn.tag == types::Tag.array || (cn.tag == types::Tag.nominal && storage::identity(cn.a, cn.b).present) {
-        return isPreludeUnit(m, target_unit);
+        return isPreludeUnit(self_, m, target_unit);
     }
     // Standard collection modules (`std/map`, `std/set`, `std/btree`, `std/pool`) operating on their own container nominal.
     if cn.tag == types::Tag.nominal && cn.a != 0xffffffff {

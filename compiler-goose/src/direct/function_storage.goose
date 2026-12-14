@@ -2778,9 +2778,12 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         if rt.has_fork {
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
-        // The small-copy path embeds actual bytes. Workers have the
-        // addresses and shapes, but may lack the coordinator's data segment.
-        if rd.byte_len <= 16 && g.s.parallel_readonly { emit::abortParallel(g, 6); }
+        // The small-copy path embeds actual bytes. Workers can emit it directly
+        // whenever the entry's bytes are present in their data segment.
+        if rd.byte_len <= 16 && g.s.parallel_readonly &&
+            (rd.data_start == 0xffffffff || (rd.data_start as i64) + (rd.byte_len as i64) > g.module.data.len) {
+            emit::abortParallel(g, 6);
+        }
         let data_start = rd.data_start as i64;
         if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
             var off: u32 = 0;

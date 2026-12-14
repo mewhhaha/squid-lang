@@ -36,6 +36,23 @@ bool squid_publish_worker_prelude(uint64_t handle) {
            squid_persist_publish(handle, 1, 2, worker_core, sizeof(worker_core) - 1);
 }
 
+int64_t squid_worker_prelude_interface_size(void) {
+    return worker_names ? (int64_t)(sizeof(worker_interface) - 1) : 0;
+}
+bool squid_worker_prelude_interface_copy(uint8_t *dst, uint64_t len) {
+    if (!worker_names || len != sizeof(worker_interface) - 1) return false;
+    memcpy(dst, worker_interface, (size_t)len);
+    return true;
+}
+int64_t squid_worker_prelude_core_size(void) {
+    return worker_names ? (int64_t)(sizeof(worker_core) - 1) : 0;
+}
+bool squid_worker_prelude_core_copy(uint8_t *dst, uint64_t len) {
+    if (!worker_names || len != sizeof(worker_core) - 1) return false;
+    memcpy(dst, worker_core, (size_t)len);
+    return true;
+}
+
 bool squid_standard_prelude_file(const uint8_t *path, uint64_t path_len,
                                  uint64_t maximum, uint32_t *size_out) {
     const size_t expected = sizeof(source) - 1;

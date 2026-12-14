@@ -69,6 +69,7 @@ fn message(self_:Diagnostic)->const u8[:] {
 struct CheckedProject {
  owner:ResultOwner=ResultOwner{..},modules:opt::Option<Module>[:]=default<opt::Option<Module>[:]>(),diagnostics:Diagnostic[:]=default<Diagnostic[:]>(),
  body_elaborations:i64=0,imported_schemes:i64=0,normalization:squid_work_counters::Normalization=squid_work_counters::Normalization{..},
+ used_embedded_prelude:bool=false,
 }
 fn module(self_:const CheckedProject&,unit:u32)->const Module& {assert(unit!=0 && unit<=self_.modules.len && self_.modules[unit-1].present);return self_.modules[unit-1].value;}
 fn interface(self_:const CheckedProject&,target:ExternalTarget)->check::SchemeInterface {

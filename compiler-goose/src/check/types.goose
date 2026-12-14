@@ -143,11 +143,70 @@ fn replaceListItem(self_: Store&, span: List, index: i64, value: Id) {
     if self_.extra.items[slot] == value { return; } self_.extra.items[slot] = value;
     invalidateClosedGraphs(self_); tick(self_);
 }
+inline fn isVar(tag: Tag) -> bool {
+    match tag { variable => { return true; }, _ => { return false; } }
+}
+inline fn isForall(tag: Tag) -> bool {
+    match tag { forall => { return true; }, _ => { return false; } }
+}
+inline fn isNominal(tag: Tag) -> bool {
+    match tag { nominal => { return true; }, _ => { return false; } }
+}
+inline fn isArray(tag: Tag) -> bool {
+    match tag { array => { return true; }, _ => { return false; } }
+}
 fn add(self_: Store&, value: Node) -> Id, Error {
     if self_.nodes.len == none { return 0, Error.type_limit; }
     let id = self_.nodes.len as u32; var owned = value;
-    if self_.use_closed_graphs { synchronizeClosedGraphs(self_); owned.closed_height = closedNodeHeight(self_, value); owned.closed_generation = self_.closed_generation; }
-    self_.nodes.push(owned);if self_.nodes.failure!=Error.none {return 0,self_.nodes.failure;} return id, Error.none;
+    if self_.use_closed_graphs {
+        match value.tag {
+            variable, absent, bound, rigid, forall, existential, projection => {
+                owned.closed_height = 0;
+                owned.closed_generation = self_.closed_generation;
+            },
+            function => {
+                synchronizeClosedGraphs(self_);
+                let gen = self_.closed_generation;
+                if value.c == 0 {
+                    let epoch = self_.effects.physical_epoch;
+                    let active = gen != 0xffff && epoch != 0xffffffffffffffff && self_.closed_effect_physical_epoch == epoch;
+                    let ha = childClosedHeight(self_.nodes.items, active, gen, value.a);
+                    var h: u8 = 0;
+                    if ha != 0 {
+                        let hb = childClosedHeight(self_.nodes.items, active, gen, value.b);
+                        if hb != 0 {
+                            let m = max(ha, hb);
+                            if m < 255 { h = m + 1; }
+                        }
+                    }
+                    owned.closed_height = h;
+                } else {
+                    owned.closed_height = closedNodeHeight(self_, value);
+                }
+                owned.closed_generation = gen;
+            },
+            array, list, cursor, resolver => {
+                synchronizeClosedGraphs(self_);
+                let gen = self_.closed_generation;
+                let epoch = self_.effects.physical_epoch;
+                let active = gen != 0xffff && epoch != 0xffffffffffffffff && self_.closed_effect_physical_epoch == epoch;
+                let ha = childClosedHeight(self_.nodes.items, active, gen, value.a);
+                owned.closed_height = if ha != 0 && ha < 255 { ha + 1 } else { 0 };
+                owned.closed_generation = gen;
+            },
+            type_constructor, instance_version, erased_proof => {
+                synchronizeClosedGraphs(self_);
+                owned.closed_height = 1;
+                owned.closed_generation = self_.closed_generation;
+            },
+            _ => {
+                synchronizeClosedGraphs(self_);
+                owned.closed_height = closedNodeHeight(self_, value);
+                owned.closed_generation = self_.closed_generation;
+            },
+        }
+    }
+    self_.nodes.push(owned);if err::failed(self_.nodes.failure) {return 0,self_.nodes.failure;} return id, Error.none;
 }
 fn formalRowKey(binder: Id) -> u32, Error {
     if binder == 0 || binder >= effects::formal_key_bit { return 0, Error.type_limit; }
@@ -177,7 +236,12 @@ fn isNumeric(tag: Tag) -> bool {
         _ => { return false; },
     }
 }
-fn isInteger(tag: Tag) -> bool { return isNumeric(tag) && tag != Tag.floating32 && tag != Tag.floating64; }
+fn isInteger(tag: Tag) -> bool {
+    match tag {
+        unsigned32, unsigned8, signed32, unsigned64, signed64, signed8, unsigned16, signed16 => { return true; },
+        _ => { return false; },
+    }
+}
 fn isNumericId(id: Id) -> bool { return id >= u32_type && id < never; }
 fn numericName(id: Id) -> const u8[:] {
     match id {
@@ -341,10 +405,20 @@ fn closedNodeHeight(self_: Store&, value: Node) -> u8 {
                 }
             }
             height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; } height = max(height, row_height);
-            if value.tag == Tag.function { let result = childClosedHeight(nodes, active, gen, value.b); if result == 0 { return 0; } height = max(height, result); }
+            match value.tag {
+                function => { let result = childClosedHeight(nodes, active, gen, value.b); if result == 0 { return 0; } height = max(height, result); },
+                _ => {},
+            }
         },
-        usage, scoped, array, list, cursor, resolver => {
-            if (value.tag == Tag.scoped && value.b == 0) || (value.tag == Tag.usage && value.c != 0) { return 0; }
+        usage => {
+            if value.c != 0 { return 0; }
+            height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; }
+        },
+        scoped => {
+            if value.b == 0 { return 0; }
+            height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; }
+        },
+        array, list, cursor, resolver => {
             height = childClosedHeight(nodes, active, gen, value.a); if height == 0 { return 0; }
         },
         state_provider => {
@@ -748,10 +822,24 @@ inline fn replacement(self_: const Store&, index: u32, at: Cursor) -> opt::Optio
     while version != none { let value = self_.versions.items[version]; if value.position >= at { return opt::Option<Version> { true, value , ..}; } version = value.next; }
     return opt::Option<Version> { false, default<Version>() , ..};
 }
-fn head(self_: const Store&, root: Id, at: Cursor) -> Id {
+inline fn head(self_: const Store&, root: Id, at: Cursor) -> Id {
+    if self_.associated_equations.count == 0 {
+        if root <= never { return root; }
+        let n = self_.nodes.items[root];
+        if !isVar(n.tag) { return root; }
+        if at == 0 && n.b == 0 {
+            let v = self_.variables.items[n.a];
+            if v.first == none { return v.principal; }
+            let next = self_.versions.items[v.first].replacement;
+            if !isVar(self_.nodes.items[next].tag) { return next; }
+        }
+    }
+    return headSlow(self_, root, at);
+}
+fn headSlow(self_: const Store&, root: Id, at: Cursor) -> Id {
     if root <= never && self_.associated_equations.count == 0 { return root; }
     var id = root; var position = at; var value = node(self_, root);
-    while value.tag == Tag.variable {
+    while isVar(value.tag) {
         position = max(position, value.b);
         let write = replacement(self_, value.a, position);
         if !write.present { break; }
@@ -762,7 +850,7 @@ fn head(self_: const Store&, root: Id, at: Cursor) -> Id {
         let equation = self_.associated_equations.get(id);
         if equation { id = equation; value = node(self_, id); }
     }
-    if value.tag == Tag.variable {
+    if isVar(value.tag) {
         if position == 0 { return self_.variables.items[value.a].principal; }
         let saved = self_.variable_views.get(((value.a as u64) << 32) | position); if saved { return saved; }
     }
@@ -985,14 +1073,38 @@ recursive fn resolve(self_: Store&, root: Id, at: Cursor) -> Id, Error {
         synchronizeClosedGraphs(self_);
         let raw = node(self_, root);
         if closedHeightForNode(self_, root, raw) != 0 { return root, Error.none; }
-        if at == 0 && raw.tag == Tag.variable && raw.b == 0 && self_.variables.items[raw.a].first == none &&
-            !self_.has_projections && self_.resolution_depth_limit > 0 { return root, Error.none; }
-        if self_.use_resolution_cache && at == 0 && raw.tag == Tag.variable && raw.b == 0 && raw.c != 0 && self_.effects.physical_epoch < 0xfffe && raw.closed_generation == ((self_.effects.physical_epoch + 1) as! u16) && self_.closed_generation != 0xffff {
-            let remaining = node(self_, raw.c); if closedHeightForNode(self_, raw.c, remaining) != 0 { return raw.c, Error.none; }
-            if remaining.tag == Tag.variable {
-                let last = self_.variables.items[remaining.a].last;
-                if last == none { if remaining.b == 0 || remaining.b > cursor(self_) { return raw.c, Error.none; } }
-                else if self_.versions.items[last].position < remaining.b { return raw.c, Error.none; }
+        if at == 0 && isVar(raw.tag) && raw.b == 0 {
+            let v0 = self_.variables.items[raw.a];
+            if v0.first == none && !self_.has_projections && self_.associated_equations.count == 0 && self_.resolution_depth_limit > 0 {
+                return root, Error.none;
+            }
+            if self_.use_resolution_cache && raw.c != 0 && self_.effects.physical_epoch < 0xfffe && raw.closed_generation == ((self_.effects.physical_epoch + 1) as! u16) && self_.closed_generation != 0xffff {
+                let remaining = node(self_, raw.c); if closedHeightForNode(self_, raw.c, remaining) != 0 { return raw.c, Error.none; }
+                if isVar(remaining.tag) {
+                    let last = self_.variables.items[remaining.a].last;
+                    if last == none { if remaining.b == 0 || remaining.b > cursor(self_) { return raw.c, Error.none; } }
+                    else if self_.versions.items[last].position < remaining.b { return raw.c, Error.none; }
+                }
+            }
+            if v0.first != none && !self_.has_projections && self_.associated_equations.count == 0 {
+                var id = root; var pos: Cursor = 0; var value = raw;
+                while isVar(value.tag) {
+                    pos = max(pos, value.b);
+                    let write = replacement(self_, value.a, pos);
+                    if !write.present { break; }
+                    id = write.value.replacement; pos = write.value.position + 1;
+                    value = self_.nodes.items[id];
+                }
+                if !isVar(value.tag) {
+                    let target_height = closedHeightForNode(self_, id, value);
+                    if target_height != 0 && (target_height as i64) <= self_.resolution_depth_limit {
+                        if self_.use_resolution_cache && self_.closed_generation != 0xffff && self_.effects.physical_epoch < 0xfffe {
+                            self_.nodes.items[root].c = id;
+                            self_.nodes.items[root].closed_generation = (self_.effects.physical_epoch + 1) as! u16;
+                        }
+                        return id, Error.none;
+                    }
+                }
             }
         }
     }
@@ -1011,14 +1123,14 @@ recursive fn resolveRoot(self_: Store&, root: Id, at: Cursor) -> Id, Error {
         if cached.value != root || root < self_.resolved.high_water { let error = self_.resolved.put(root, cached.value); if error != Error.none { return 0, error; } }
         return cached.value, Error.none;
     } }
-    let before_nodes = self_.nodes.len; let result, error = resolveDepth(self_, root, at, 0); if error != Error.none { return 0, error; }
-    if self_.use_closed_graphs && self_.closed_generation != 0xffff && self_.effects.physical_epoch < 0xfffe && (closedHeight(self_, result) != 0 || node(self_, result).tag == Tag.variable) && node(self_, root).tag == Tag.variable && node(self_, root).b == 0 {
+    let before_nodes = self_.nodes.len; let result, error = resolveDepth(self_, root, at, 0); if err::failed(error) { return 0, error; }
+    if self_.use_closed_graphs && self_.closed_generation != 0xffff && self_.effects.physical_epoch < 0xfffe && (closedHeight(self_, result) != 0 || isVar(node(self_, result).tag)) && isVar(node(self_, root).tag) && node(self_, root).b == 0 {
         self_.nodes.items[root].c = result; self_.nodes.items[root].closed_generation = (self_.effects.physical_epoch + 1) as! u16; return result, Error.none;
     }
     if result == root && root >= self_.resolved.high_water { return result, Error.none; }
-    let publication = self_.resolved.put(root, result); if publication != Error.none { return 0, publication; }
+    let publication = self_.resolved.put(root, result); if err::failed(publication) { return 0, publication; }
     if composite && self_.nodes.len - before_nodes >= self_.composite_min_growth && self_.composites.activate(self_.closed_generation, self_.effects.physical_epoch) {
-        let error = saveComposite(self_, root, at, result); if error != Error.none { return 0, error; }
+        let error = saveComposite(self_, root, at, result); if err::failed(error) { return 0, error; }
     }
     return result, Error.none;
 }
@@ -1043,13 +1155,16 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
     var chased_value = default<Node>();
     if !self_.has_projections && self_.associated_equations.count == 0 && root > never {
         var value = raw;
-        if value.tag == Tag.variable {
+        if isVar(value.tag) {
             if depth >= self_.resolution_depth_limit { return 0, Error.type_limit; }
             var id = root; var position = at;
-            while value.tag == Tag.variable {
+            while isVar(value.tag) {
                 position = max(position, value.b);
                 let write = replacement(self_, value.a, position);
-                if !write.present { return variableView(self_, value.a, position); }
+                if !write.present {
+                    if position == 0 { return self_.variables.items[value.a].principal, Error.none; }
+                    return variableView(self_, value.a, position);
+                }
                 id = write.value.replacement; position = write.value.position + 1;
                 value = node(self_, id);
             }
@@ -1089,10 +1204,19 @@ recursive fn resolveDepth(self_: Store&, root: Id, at: Cursor, depth: i64) -> Id
     if chased_non_var { return resolveChased(self_, resolved_id, chased_value, resolved_pos, depth); }
     return resolveNode(self_, root, at, depth, height);
 }
+inline fn canRefreshClosed(self_: const Store&, value: Node) -> bool {
+    if !self_.use_closed_graphs || self_.closed_generation == 0xffff { return false; }
+    match value.tag {
+        forall, existential, bound, rigid, projection, variable, absent => { return false; },
+        _ => {},
+    }
+    if self_.closed_generation == 1 && value.closed_generation == 1 && self_.effects.physical_epoch == 0 { return false; }
+    return true;
+}
 recursive fn resolveChased(self_: Store&, id: Id, value: Node, position: Cursor, depth: i64) -> Id, Error {
     if depth >= self_.resolution_depth_limit { return 0, Error.type_limit; }
     let result, error = resolveSelected(self_, id, value, position, depth);
-    if result == id && self_.use_closed_graphs && self_.closed_generation != 0xffff {
+    if result == id && canRefreshClosed(self_, value) {
         let refreshed = closedNodeHeight(self_, value); if refreshed != 0 { self_.nodes.items[id].closed_height = refreshed; self_.nodes.items[id].closed_generation = self_.closed_generation; }
     }
     return result, error;
@@ -1103,48 +1227,49 @@ recursive fn resolveNode(self_: Store&, root: Id, at: Cursor, depth: i64, height
     if depth >= self_.resolution_depth_limit { return 0, Error.type_limit; }
     if height != 0 { if depth + height > self_.resolution_depth_limit { return 0, Error.type_limit; } return root, Error.none; }
     var id = root; var position = at; var value = node(self_, id);
-    while value.tag == Tag.variable {
+    while isVar(value.tag) {
         position = max(position, value.b);
         let write = replacement(self_, value.a, position);
-        if !write.present { return variableView(self_, value.a, position); }
+        if !write.present {
+            if position == 0 { return self_.variables.items[value.a].principal, Error.none; }
+            return variableView(self_, value.a, position);
+        }
         id = write.value.replacement; position = write.value.position + 1;
         value = node(self_, id);
     }
     if id != root { let target_height = closedHeight(self_, id); if target_height != 0 { if depth + target_height > self_.resolution_depth_limit { return 0, Error.type_limit; } return id, Error.none; } }
     let result, error = resolveSelected(self_, id, value, position, depth);
-    if result == id && self_.use_closed_graphs && self_.closed_generation != 0xffff {
+    if result == id && canRefreshClosed(self_, value) {
         let refreshed = closedNodeHeight(self_, value); if refreshed != 0 { self_.nodes.items[id].closed_height = refreshed; self_.nodes.items[id].closed_generation = self_.closed_generation; }
     }
     return result, error;
+}
+inline fn resolveChild(self_: Store&, child: Id, position: Cursor, next_depth: i64) -> Id, Error {
+    if !self_.has_projections && self_.associated_equations.count == 0 {
+        let h = closedHeightForNode(self_, child, self_.nodes.items[child]);
+        if h != 0 {
+            if next_depth + (h as i64) > self_.resolution_depth_limit { return 0, Error.type_limit; }
+            return child, Error.none;
+        }
+    }
+    return resolveDepth(self_, child, position, next_depth);
 }
 recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Cursor, depth: i64) -> Id, Error {
     match value.tag {
         forall, existential => { return id, Error.none; },
         usage => {
-            let payload, pe = resolveDepth(self_, value.a, position, depth + 1); if pe != Error.none { return 0, pe; }
-            var region = value.c; if region != 0 { let next, error = resolveDepth(self_, region, position, depth + 1); if error != Error.none { return 0, error; } region = next; }
+            let payload, pe = resolveChild(self_, value.a, position, depth + 1); if err::failed(pe) { return 0, pe; }
+            var region = value.c; if region != 0 { let next, error = resolveChild(self_, region, position, depth + 1); if err::failed(error) { return 0, error; } region = next; }
             if payload == value.a && region == value.c { return id, Error.none; } return usage(self_, payload, value.b as UsageKind, region);
         },
         scoped => {
-            let child, ce = resolveDepth(self_, value.a, position, depth + 1); if ce != Error.none { return 0, ce; }
-            let instance, ie = resolveInstance(self_, NominalIdentity { value.b, value.c , ..}, position, depth + 1); if ie != Error.none { return 0, ie; }
+            let child, ce = resolveChild(self_, value.a, position, depth + 1); if err::failed(ce) { return 0, ce; }
+            let instance, ie = resolveInstance(self_, NominalIdentity { value.b, value.c , ..}, position, depth + 1); if err::failed(ie) { return 0, ie; }
             if child == value.a && instance.unit == value.b && instance.decl == value.c { return id, Error.none; } return scoped(self_, child, instance);
         },
         function => {
-            var parameter = value.a;
-            if parameter >= unit && parameter <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, parameter) != 0) {
-                if depth + 1 >= self_.resolution_depth_limit { return 0, Error.type_limit; }
-            } else {
-                let p, pe = resolveDepth(self_, parameter, position, depth + 1); if pe != Error.none { return 0, pe; }
-                parameter = p;
-            }
-            var result = value.b;
-            if result >= unit && result <= never && !self_.has_projections && (self_.associated_equations.count == 0 || closedHeight(self_, result) != 0) {
-                if depth + 1 >= self_.resolution_depth_limit { return 0, Error.type_limit; }
-            } else {
-                let r, re = resolveDepth(self_, result, position, depth + 1); if re != Error.none { return 0, re; }
-                result = r;
-            }
+            let parameter, pe = resolveChild(self_, value.a, position, depth + 1); if err::failed(pe) { return 0, pe; }
+            let result, re = resolveChild(self_, value.b, position, depth + 1); if err::failed(re) { return 0, re; }
             var effect_row = value.c;
             if effect_row != 0 {
                 var row_done = false;
@@ -1168,7 +1293,7 @@ recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Curso
                     }
                 }
                 if !row_done {
-                    let next_row, ee = resolveOperationRow(self_, effect_row, position, depth + 1); if ee != Error.none { return 0, ee; } effect_row = next_row;
+                    let next_row, ee = resolveOperationRow(self_, effect_row, position, depth + 1); if err::failed(ee) { return 0, ee; } effect_row = next_row;
                 }
             }
             if parameter == value.a && result == value.b && effect_row == value.c { return id, Error.none; }
@@ -1178,18 +1303,18 @@ recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Curso
             return resolveProductFields(self_,id,value,position,depth);
         },
         array, list, cursor, resolver => {
-            let child, error = resolveDepth(self_, value.a, position, depth + 1); if error != Error.none { return 0, error; }
+            let child, error = resolveChild(self_, value.a, position, depth + 1); if err::failed(error) { return 0, error; }
             if child == value.a { return id, Error.none; } if value.tag == Tag.resolver { return resolver(self_, child); } return sequence(self_, value.tag, child);
         },
         provider => {
-            let child, ce = resolveDepth(self_, value.a, position, depth + 1); if ce != Error.none { return 0, ce; }
-            let effect_row, ee = resolveOperationRow(self_, value.c, position, depth + 1); if ee != Error.none { return 0, ee; }
+            let child, ce = resolveChild(self_, value.a, position, depth + 1); if err::failed(ce) { return 0, ce; }
+            let effect_row, ee = resolveOperationRow(self_, value.c, position, depth + 1); if err::failed(ee) { return 0, ee; }
             if child == value.a && effect_row == value.c { return id, Error.none; } return provider(self_, child, effect_row);
         },
         state_provider => {
-            let read, re = resolveDepth(self_, value.a, position, depth + 1); if re != Error.none { return 0, re; }
-            let write, we = resolveDepth(self_, value.b, position, depth + 1); if we != Error.none { return 0, we; }
-            let state_type, se = resolveDepth(self_, value.c, position, depth + 1); if se != Error.none { return 0, se; }
+            let read, re = resolveChild(self_, value.a, position, depth + 1); if err::failed(re) { return 0, re; }
+            let write, we = resolveChild(self_, value.b, position, depth + 1); if err::failed(we) { return 0, we; }
+            let state_type, se = resolveChild(self_, value.c, position, depth + 1); if err::failed(se) { return 0, se; }
             if read == value.a && write == value.b && state_type == value.c { return id, Error.none; } return stateProvider(self_, read, write, state_type);
         },
         record => {
@@ -1207,8 +1332,8 @@ recursive fn resolveProductFields(self_:Store&,id:Id,value:Node,position:Cursor,
     var fields:Id[:] = default<Id[:]>();
     for i in value.b {
         let old=self_.extra.items[value.a+i];
-        let child,error=resolveDepth(self_,old,position,depth+1);
-        if error!=Error.none { if fields.len!=0 {resolution_arguments.free_slice(fields);} return 0,error; }
+        let child,error=resolveChild(self_,old,position,depth+1);
+        if err::failed(error) { if fields.len!=0 {resolution_arguments.free_slice(fields);} return 0,error; }
         if fields.len==0 {
             if child==old {continue;}
             fields=resolution_arguments.alloc_slice(value.b);
@@ -1223,8 +1348,8 @@ recursive fn resolveRecordFields(self_:Store&,id:Id,value:Node,position:Cursor,d
     var fields:Field[:] = default<Field[:]>();
     for i in value.b {
         let field=recordField(self_,value,i);
-        let child,error=resolveDepth(self_,field.ty,position,depth+1);
-        if error!=Error.none { if fields.len!=0 {resolution_fields.free_slice(fields);} return 0,error; }
+        let child,error=resolveChild(self_,field.ty,position,depth+1);
+        if err::failed(error) { if fields.len!=0 {resolution_fields.free_slice(fields);} return 0,error; }
         if fields.len==0 {
             if child==field.ty {continue;}
             fields=resolution_fields.alloc_slice(value.b);
@@ -1240,8 +1365,8 @@ recursive fn resolveNominalArguments(self_:Store&,id:Id,value:Node,position:Curs
     var args:Id[:] = default<Id[:]>();
     for i in count {
         let old=self_.extra.items[value.c+1+i];
-        let child,error=resolveDepth(self_,old,position,depth+1);
-        if error!=Error.none { if args.len!=0 {resolution_arguments.free_slice(args);} return 0,error; }
+        let child,error=resolveChild(self_,old,position,depth+1);
+        if err::failed(error) { if args.len!=0 {resolution_arguments.free_slice(args);} return 0,error; }
         if args.len==0 {
             if child==old {continue;}
             args=resolution_arguments.alloc_slice(count);
@@ -1489,10 +1614,10 @@ recursive fn resolveOperationLabel(self_:Store&,label:effects::Label,operation_:
         }
  return next,Error.none;
 }
-fn row(self_: const Store&, id: effects::Id) -> effects::Row { return self_.effects.node(id); }
-fn rowLabels(self_: const Store&, id: effects::Id) -> const effects::Label[:] { return self_.effects.list(row(self_, id).labels); }
-fn operation(self_: const Store&, label: effects::Label) -> Operation { return self_.operations.items[label]; }
-fn operationArguments(self_: const Store&, label: effects::Label) -> const Id[:] { return list(self_, operation(self_, label).arguments); }
+inline fn row(self_: const Store&, id: effects::Id) -> effects::Row { return self_.effects.node(id); }
+inline fn rowLabels(self_: const Store&, id: effects::Id) -> const effects::Label[:] { return self_.effects.list(row(self_, id).labels); }
+inline fn operation(self_: const Store&, label: effects::Label) -> Operation { return self_.operations.items[label]; }
+inline fn operationArguments(self_: const Store&, label: effects::Label) -> const Id[:] { return list(self_, operation(self_, label).arguments); }
 fn internOperation(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> effects::Label, Error { return internOperationMode(self_, identity, NominalIdentity { 0, 0 , ..}, arguments, false); }
 fn internSymbolicOperation(self_: Store&, identity: NominalIdentity, arguments: const Id[:]) -> effects::Label, Error { return internOperationMode(self_, identity, NominalIdentity { 0, 0 , ..}, arguments, true); }
 fn internScopedOperation(self_: Store&, identity: NominalIdentity, instance: NominalIdentity, arguments: const Id[:]) -> effects::Label, Error {
@@ -1880,10 +2005,11 @@ fn unifyHeadShallow(self_: Store&, root: Id, associated: bool) -> Id, bool, Erro
         var id = root;
         var pos: Cursor = 0;
         var n = node(self_, id);
-        while n.tag == Tag.variable {
+        while isVar(n.tag) {
             pos = max(pos, n.b);
             let write = replacement(self_, n.a, pos);
             if !write.present {
+                if pos == 0 { return self_.variables.items[n.a].principal, true, Error.none; }
                 let view, verr = variableView(self_, n.a, pos);
                 return view, true, verr;
             }
@@ -1949,8 +2075,8 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
                 let ar, are = rowType(self_, a); if are != Error.none { return are; } let br, bre = rowType(self_, b); if bre != Error.none { return bre; }
                 let error = unifyEffects(self_, ar, br); if error != Error.none { return error; } continue;
             }
-            if an.tag == Tag.variable && self_.variables.items[an.a].region && !regionIdentity(self_, b) { return mismatch(self_, reporter, a, b); }
-            if bn.tag == Tag.variable && self_.variables.items[bn.a].region && !regionIdentity(self_, a) { return mismatch(self_, reporter, a, b); }
+            if isVar(an.tag) && self_.variables.items[an.a].region && !regionIdentity(self_, b) { return mismatch(self_, reporter, a, b); }
+            if isVar(bn.tag) && self_.variables.items[bn.a].region && !regionIdentity(self_, a) { return mismatch(self_, reporter, a, b); }
         }
         if a == b { continue; }
         if a == never || b == never {
@@ -1960,38 +2086,38 @@ recursive fn unifyWalk<R>(self_: Store&, left: Id, right: Id, reporter:R, associ
         }
         if self_.has_rank_types && (isRank(an.tag) || isRank(bn.tag)) { rank_active = true; }
         if track_seen || rank_active || pairs_visited >= 64 { let key = Pair { a, b , ..}; if maps::contains(seen,key) { continue; } maps::insert(seen,key,true,unification_seen); }
-        if an.tag == Tag.variable && bn.tag == Tag.variable && an.a == bn.a { continue; }
-        if an.tag == Tag.variable {
+        if isVar(an.tag) && isVar(bn.tag) && an.a == bn.a { continue; }
+        if isVar(an.tag) {
             if !b_res {
                 let rb, rbe = resolveUnification(self_, b); if rbe != Error.none { return rbe; }
                 b = rb; b_res = true; bn = node(self_, b);
-                if a == b || b == never || (bn.tag == Tag.variable && an.a == bn.a) { continue; }
+                if a == b || b == never || (isVar(bn.tag) && an.a == bn.a) { continue; }
             }
-            if bn.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
+            if isForall(bn.tag) { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[an.a].region { let free, error = freeBound(self_, b); if error != Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
             let infinite, error = occursUnify(self_, an.a, b); if error != Error.none { return error; }
             if infinite {
-                if bn.tag == Tag.nominal && bn.a == 0xffffffff && bn.b >= len_add_decl && bn.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
+                if isNominal(bn.tag) && bn.a == 0xffffffff && bn.b >= len_add_decl && bn.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
                 return Error.infinite_type;
             }
             let error = appendVersion(self_, a, b); if error != Error.none { return error; } continue;
         }
-        if bn.tag == Tag.variable {
+        if isVar(bn.tag) {
             if !a_res {
                 let ra, rae = resolveUnification(self_, a); if rae != Error.none { return rae; }
                 a = ra; a_res = true; an = node(self_, a);
-                if a == b || a == never || (an.tag == Tag.variable && an.a == bn.a) { continue; }
+                if a == b || a == never || (isVar(an.tag) && an.a == bn.a) { continue; }
             }
-            if an.tag == Tag.forall { return mismatch(self_, reporter, a, b); }
+            if isForall(an.tag) { return mismatch(self_, reporter, a, b); }
             if !self_.variables.items[bn.a].region { let free, error = freeBound(self_, a); if error != Error.none { return error; } if free { return mismatch(self_, reporter, a, b); } }
             let infinite, error = occursUnify(self_, bn.a, a); if error != Error.none { return error; }
             if infinite {
-                if an.tag == Tag.nominal && an.a == 0xffffffff && an.b >= len_add_decl && an.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
+                if isNominal(an.tag) && an.a == 0xffffffff && an.b >= len_add_decl && an.b <= len_div_decl { return mismatch(self_, reporter, a, b); }
                 return Error.infinite_type;
             }
             let error = appendVersion(self_, b, a); if error != Error.none { return error; } continue;
         }
-        if an.tag == Tag.nominal && bn.tag == Tag.nominal && (an.a == 0xffffffff || bn.a == 0xffffffff) {
+        if isNominal(an.tag) && isNominal(bn.tag) && (an.a == 0xffffffff || bn.a == 0xffffffff) {
             let ca, oka = lengthConstOf(self_, a);
             let cb, okb = lengthConstOf(self_, b);
             if oka && okb {
@@ -2202,21 +2328,46 @@ fn freeVariablesMode(self_: Store&, root: Id, bounded: bool) -> Id[>..], Error {
     if bounded && (resolved <= never || closedHeight(self_, resolved) != 0) { return [], Error.none; }
     if bounded && node(self_, resolved).tag == Tag.variable { values.push(resolved); return values, Error.none; }
     self_.normalization.free_type_queries += 1;
-    var pending: Id[>..<] = []; pending.push(resolved);
-    var seen_few: Id[16] = [0; 16]; var seen_few_len: i64 = 0; var seen = dictionary<Id, bool> {};
-    while pending.len > 0 {
-        let id = pending.pop(); self_.normalization.free_type_visits += 1;
+    if self_.occurs_seen.len < self_.nodes.len {
+        self_.occurs_seen.resize(self_.nodes.len, 0);
+        if self_.occurs_seen.failure != Error.none { return [], self_.occurs_seen.failure; }
+    }
+    self_.occurs_generation += 1;
+    if self_.occurs_generation == 0 { for &v in self_.occurs_seen.items { v = 0; } self_.occurs_generation = 1; }
+    let gen = self_.occurs_generation;
+    var fast: Id[32] = [0; 32]; var fast_len: i64 = 1; fast[0] = resolved;
+    var pending: Id[>..<] = [];
+    while fast_len > 0 || pending.len > 0 {
+        var id: Id = 0;
+        if pending.len > 0 { id = pending.pop(); } else { fast_len -= 1; id = fast[fast_len]; }
+        self_.normalization.free_type_visits += 1;
         if self_.has_projections { let error = chargeProjection(self_); if error != Error.none { return [], error; } }
         if bounded && closedHeight(self_, id) != 0 { continue; }
-        if seen_few_len < 16 {
-            var dup = false; for k in 0..seen_few_len { if seen_few[k] == id { dup = true; break; } }
-            if dup { continue; } seen_few[seen_few_len] = id; seen_few_len += 1;
-        } else {
-            if seen.count == 0 { for prior in seen_few { ::insert(seen, prior, true); } }
-            if ::contains(seen,id) { continue; } ::insert(seen,id, true);
-        }
+        if self_.occurs_seen.items[id] == gen { continue; }
+        self_.occurs_seen.items[id] = gen;
         let value = node(self_, id);
-        if value.tag == Tag.variable { values.push(id); } else { appendFreeChildren(self_, pending, id, value); }
+        if value.tag == Tag.variable {
+            values.push(id);
+        } else if pending.len == 0 && fast_len <= 28 && (value.tag == Tag.function || value.tag == Tag.array || value.tag == Tag.list || value.tag == Tag.cursor || value.tag == Tag.resolver || value.tag == Tag.usage) {
+            if value.tag == Tag.function {
+                if value.c != 0 {
+                    for label in rowLabels(self_, value.c) {
+                        for arg in operationArguments(self_, label) { if pending.len == 0 && fast_len < 32 { fast[fast_len] = arg; fast_len += 1; } else { pending.push(arg); } }
+                        let inst = operation(self_, label).instance;
+                        if inst.unit == 0 && inst.decl != 0 { if pending.len == 0 && fast_len < 32 { fast[fast_len] = inst.decl; fast_len += 1; } else { pending.push(inst.decl); } }
+                    }
+                }
+                if pending.len == 0 && fast_len + 2 <= 32 { fast[fast_len] = value.a; fast[fast_len + 1] = value.b; fast_len += 2; }
+                else { pending.append([value.a, value.b]); }
+            } else if value.tag == Tag.usage {
+                fast[fast_len] = value.a; fast_len += 1;
+                if value.c != 0 { fast[fast_len] = value.c; fast_len += 1; }
+            } else {
+                fast[fast_len] = value.a; fast_len += 1;
+            }
+        } else {
+            appendFreeChildren(self_, pending, id, value);
+        }
     }
     return values, Error.none;
 }
@@ -2247,13 +2398,49 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
     let nodes = self_.nodes.items;
     if bounded {
         var selected = root;
-        if nodes[root].tag == Tag.variable || self_.associated_equations.count != 0 { selected = head(self_, root, 0); }
-        if selected <= never || nodes[selected].tag == Tag.variable || nodes[selected].tag == Tag.type_constructor { return [], Error.none; }
+        if isVar(nodes[root].tag) || self_.associated_equations.count != 0 { selected = head(self_, root, 0); }
+        if selected <= never { return [], Error.none; }
+        let sn = nodes[selected];
+        match sn.tag {
+            variable, type_constructor => { return [], Error.none; },
+            function => {
+                if !self_.has_projections {
+                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
+                    if sn.c == 0 &&
+                        (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) &&
+                        (sn.b <= never || closedHeightForNode(self_, sn.b, nodes[sn.b]) != 0) {
+                        return [], Error.none;
+                    }
+                }
+            },
+            array, list, cursor => {
+                if !self_.has_projections &&
+                    (closedHeightForNode(self_, selected, sn) != 0 || sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0) {
+                    return [], Error.none;
+                }
+            },
+            usage => {
+                if !self_.has_projections &&
+                    (closedHeightForNode(self_, selected, sn) != 0 || (sn.c == 0 && (sn.a <= never || closedHeightForNode(self_, sn.a, nodes[sn.a]) != 0))) {
+                    return [], Error.none;
+                }
+            },
+            _ => {
+                if !self_.has_projections && closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
+            },
+        }
     }
     self_.normalization.free_row_queries += 1; var result: u32[>..] = [];
+    if self_.occurs_seen.len < self_.nodes.len {
+        self_.occurs_seen.resize(self_.nodes.len, 0);
+        if self_.occurs_seen.failure != Error.none { return [], self_.occurs_seen.failure; }
+    }
+    self_.occurs_generation += 1;
+    if self_.occurs_generation == 0 { for &v in self_.occurs_seen.items { v = 0; } self_.occurs_generation = 1; }
+    let gen = self_.occurs_generation;
     var stack: RowWork[16] = [default<RowWork>(); 16]; var stack_len: i64 = 1; stack[0] = RowWork { root, 0 , ..};
     var overflow: RowWork[>..<] = [];
-    var seen_few: u64[16] = [0; 16]; var seen_few_len: i64 = 0; var seen = dictionary<u64, bool> {};
+    var seen = dictionary<u64, bool> {};
     while stack_len > 0 || overflow.len > 0 {
         var work = default<RowWork>();
         if overflow.len > 0 { work = overflow.pop(); } else { stack_len -= 1; work = stack[stack_len]; }
@@ -2262,24 +2449,28 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
         if work.depth >= 1024 { return [], Error.type_limit; } var id = work.id; var at = work.at;
         if bounded && id <= never { continue; }
         var value = nodes[id];
-        while value.tag == Tag.variable {
+        while isVar(value.tag) {
             at = max(at, value.b); let write = replacement(self_, value.a, at); if !write.present { break; }
             id = write.value.replacement; at = write.value.position + 1; value = nodes[id];
         }
         if bounded {
-            if id <= never || value.tag == Tag.variable || value.tag == Tag.type_constructor { continue; }
+            if id <= never { continue; }
+            match value.tag { variable, type_constructor => { continue; }, _ => {}, }
             let height = closedHeightForNode(self_, id, value); if height != 0 { if work.depth + height > 1024 { return [], Error.type_limit; } continue; }
         }
-        let key = ((id as u64) << 32) | at;
-        if seen_few_len < 16 {
-            var dup = false; for k in 0..seen_few_len { if seen_few[k] == key { dup = true; break; } }
-            if dup { continue; } seen_few[seen_few_len] = key; seen_few_len += 1;
+        if at == 0 {
+            if self_.occurs_seen.items[id] == gen { continue; }
+            self_.occurs_seen.items[id] = gen;
         } else {
-            if seen.count == 0 { for prior in seen_few { ::insert(seen, prior, true); } }
+            let key = ((id as u64) << 32) | at;
             if ::contains(seen,key) { continue; } ::insert(seen,key, true);
         }
         let next_depth = work.depth + 1;
-        if value.tag == Tag.function || value.tag == Tag.provider {
+        var has_row_field = false;
+        if value.c != 0 {
+            match value.tag { function, provider => { has_row_field = true; }, _ => {}, }
+        }
+        if has_row_field {
             var row_ = self_.effects.node(value.c); var row_at = max(at, row_.cursor);
             loop {
                 for label in self_.effects.list(row_.labels) {
@@ -2722,9 +2913,11 @@ recursive fn closeCovariantDepth(self_: Store&, root: Id, generalized: const u32
     if !any_unprotected { return root, Error.none; }
     if self_.has_projections || self_.use_closed_graphs {
         for entry in memo.entries { if entry.root == root && entry.depth == depth && memo.protected_values[entry.protected.start..entry.protected.start + entry.protected.len] == protected { return entry.result, Error.none; } }
-        let rows, error = freeRowVariables(self_, root); if error != Error.none { return 0, error; }
-        var changes = false; for row_id in rows { if has(generalized, row_id) && !has(protected, row_id) { changes = true; break; } }
-        if !changes { return root, Error.none; }
+        if self_.has_projections || root_tag != Tag.function {
+            let rows, error = freeRowVariables(self_, root); if error != Error.none { return 0, error; }
+            var changes = false; for row_id in rows { if has(generalized, row_id) && !has(protected, row_id) { changes = true; break; } }
+            if !changes { return root, Error.none; }
+        }
     }
     let result, error = closeCovariantNode(self_, root, generalized, protected, decisions, record_decisions, memo, depth); if error != Error.none { return 0, error; }
     if (self_.has_projections || self_.use_closed_graphs) && memo.entries.len < 65536 {
@@ -3210,10 +3403,23 @@ fn clear(self_:Table_closed_operation_index&) {self_.items=self_.storage[..0];se
 fn deinit(self_:Table_closed_operation_index&) {buffers::deinit(self_,pool_Table_closed_operation_index);self_.len=0;self_.failure=Error.none;}
 fn index_of(self_:const Table_closed_operation_index&,value:const RowCertificate&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_closed_operation_index&,values:const RowCertificate[:])->Error {self_.clear();self_.append(values);return self_.failure;}
+inline fn fastHashU64(key: u64) -> u64 {
+    let p = key * 0x9e3779b97f4a7c15;
+    return p ^ (p >> 32);
+}
+inline fn fastHashU32(key: u32) -> u64 {
+    let p = (key as u64) * 0x9e3779b97f4a7c15;
+    return p ^ (p >> 32);
+}
+inline fn fastHashProj(key: ProjectionResolution) -> u64 {
+    let a = ((key.root as u64) << 32) | (key.at as u64);
+    let b = (a ^ ((key.depth as u64) * 0x9e3779b97f4a7c15)) * 0xbf58476d1ce4e5b9;
+    return b ^ (b >> 31);
+}
 struct Map_variable_views { count: i64 = 0, failure:Error=Error.none, slots: dictionary_slot<u64,Id>[:] = default<dictionary_slot<u64,Id>[:]>() }
 fn probe(map: const Map_variable_views&,key: u64) -> i64 {
     if map.count == 0 { return -1; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    let hash = fastHashU64(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop { let present = map.slots[index].tag; if present == tag && map.slots[index].key == key { return index; } if present == 0 { return -1; } index = (index + 1) & mask; }
 }
 fn get(map: const Map_variable_views&,key: u64) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
@@ -3221,21 +3427,21 @@ fn contains(map: const Map_variable_views&,key: u64) -> bool { return probe(map,
 fn release(slots: dictionary_slot<u64,Id>[:]) { if slots.len != 0 { pool_Map_variable_views.free_slice(slots); } }
 fn grow(map: Map_variable_views&,capacity: i64) {
     if map.failure != Error.none { return; } if capacity < 8 || capacity > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return; }
-    let replacement = pool_Map_variable_views.alloc_slice(capacity); for &slot in replacement { slot = dictionary_slot<u64,Id> { default<u64>(),default<Id>(),0 }; }
-    for slot in map.slots { if slot.tag != 0 { var index = (slot.key.hash() & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; } }
+    let replacement = pool_Map_variable_views.alloc_slice(capacity); for &slot in replacement { slot.tag = 0; }
+    for slot in map.slots { if slot.tag != 0 { var index = (fastHashU64(slot.key) & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; } }
     release(map.slots); map.slots = replacement;
 }
 fn insert(map: Map_variable_views&,key: u64,value: Id) -> bool {
     if map.failure != Error.none { return false; } if map.count > 0x1ffffffffffffffe || map.slots.len > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return false; }
     if map.slots.len == 0 { grow(map,8); } else if (map.count + 1) * 3 > map.slots.len * 2 { grow(map,map.slots.len * 2); }
     if map.failure != Error.none { return false; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
-    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<u64,Id> { key,value,tag }; map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index] = dictionary_slot<u64,Id> { map.slots[index].key,value,tag }; return false; } index = (index + 1) & mask; }
+    let hash = fastHashU64(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<u64,Id> { key,value,tag }; map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index].val = value; return false; } index = (index + 1) & mask; }
 }
 fn remove(map: Map_variable_views&,key: u64) -> bool {
     var hole = probe(map,key); if hole < 0 { return false; } let mask = map.slots.len - 1; var index = hole;
-    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (map.slots[index].key.hash() & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
-    map.slots[hole] = dictionary_slot<u64,Id> { default<u64>(),default<Id>(),0 }; map.count--; return true;
+    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (fastHashU64(map.slots[index].key) & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
+    map.slots[hole].tag = 0; map.count--; return true;
 }
 fn clear(map: Map_variable_views&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: Map_variable_views&) { release(map.slots); map.slots = default<dictionary_slot<u64,Id>[:]>(); map.count = 0;map.failure=Error.none; }
@@ -3245,31 +3451,31 @@ fn each<F>(map: Map_variable_views&) { for &slot in map.slots { if slot.tag != 0
 reusable[] var pool_Map_variable_views:dictionary_slot<u64,Id>[>..];
 fn restore(map:Map_variable_views&,slots:const dictionary_slot<u64,Id>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_Map_variable_views.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return Error.none;}
 struct Map_associated_equations { count: i64 = 0, failure:Error=Error.none, slots: dictionary_slot<Id,Id>[:] = default<dictionary_slot<Id,Id>[:]>() }
-fn probe(map: const Map_associated_equations&,key: Id) -> i64 {
+inline fn probe(map: const Map_associated_equations&,key: Id) -> i64 {
     if map.count == 0 { return -1; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    let hash = fastHashU32(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop { let present = map.slots[index].tag; if present == tag && map.slots[index].key == key { return index; } if present == 0 { return -1; } index = (index + 1) & mask; }
 }
-fn get(map: const Map_associated_equations&,key: Id) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
+inline fn get(map: const Map_associated_equations&,key: Id) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
 fn contains(map: const Map_associated_equations&,key: Id) -> bool { return probe(map,key) >= 0; }
 fn release(slots: dictionary_slot<Id,Id>[:]) { if slots.len != 0 { pool_Map_associated_equations.free_slice(slots); } }
 fn grow(map: Map_associated_equations&,capacity: i64) {
     if map.failure != Error.none { return; } if capacity < 8 || capacity > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return; }
-    let replacement = pool_Map_associated_equations.alloc_slice(capacity); for &slot in replacement { slot = dictionary_slot<Id,Id> { default<Id>(),default<Id>(),0 }; }
-    for slot in map.slots { if slot.tag != 0 { var index = (slot.key.hash() & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; } }
+    let replacement = pool_Map_associated_equations.alloc_slice(capacity); for &slot in replacement { slot.tag = 0; }
+    for slot in map.slots { if slot.tag != 0 { var index = (fastHashU32(slot.key) & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; } }
     release(map.slots); map.slots = replacement;
 }
 fn insert(map: Map_associated_equations&,key: Id,value: Id) -> bool {
     if map.failure != Error.none { return false; } if map.count > 0x1ffffffffffffffe || map.slots.len > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return false; }
     if map.slots.len == 0 { grow(map,8); } else if (map.count + 1) * 3 > map.slots.len * 2 { grow(map,map.slots.len * 2); }
     if map.failure != Error.none { return false; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
-    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<Id,Id> { key,value,tag }; map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index] = dictionary_slot<Id,Id> { map.slots[index].key,value,tag }; return false; } index = (index + 1) & mask; }
+    let hash = fastHashU32(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<Id,Id> { key,value,tag }; map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index].val = value; return false; } index = (index + 1) & mask; }
 }
 fn remove(map: Map_associated_equations&,key: Id) -> bool {
     var hole = probe(map,key); if hole < 0 { return false; } let mask = map.slots.len - 1; var index = hole;
-    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (map.slots[index].key.hash() & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
-    map.slots[hole] = dictionary_slot<Id,Id> { default<Id>(),default<Id>(),0 }; map.count--; return true;
+    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (fastHashU32(map.slots[index].key) & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
+    map.slots[hole].tag = 0; map.count--; return true;
 }
 fn clear(map: Map_associated_equations&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: Map_associated_equations&) { release(map.slots); map.slots=default<dictionary_slot<Id,Id>[:]>(); map.count = 0;map.failure=Error.none; }
@@ -3284,23 +3490,23 @@ struct Map_projection_resolutions {
     // Small epochs clear just the occupied slots. Larger epochs scan the table.
     touched:i64[32]=[0;32],
 }
-fn probe(map: const Map_projection_resolutions&,key: ProjectionResolution) -> i64 {
+inline fn probe(map: const Map_projection_resolutions&,key: ProjectionResolution) -> i64 {
     if map.count == 0 { return -1; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    let hash = fastHashProj(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop { let present = map.slots[index].tag; if present == tag && map.slots[index].key == key { return index; } if present == 0 { return -1; } index = (index + 1) & mask; }
 }
-fn get(map: const Map_projection_resolutions&,key: ProjectionResolution) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
+inline fn get(map: const Map_projection_resolutions&,key: ProjectionResolution) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
 fn contains(map: const Map_projection_resolutions&,key: ProjectionResolution) -> bool { return probe(map,key) >= 0; }
 fn release(slots: dictionary_slot<ProjectionResolution,Id>[:]) { if slots.len != 0 { pool_Map_projection_resolutions.free_slice(slots); } }
 fn grow(map: Map_projection_resolutions&,capacity: i64) {
     if map.failure != Error.none { return; }
     if capacity < 8 || capacity > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return; }
     let replacement = pool_Map_projection_resolutions.alloc_slice(capacity);
-    for &slot in replacement { slot = dictionary_slot<ProjectionResolution,Id> { default<ProjectionResolution>(),default<Id>(),0 }; }
+    for &slot in replacement { slot.tag = 0; }
     var moved:i64=0;
     for slot in map.slots {
         if slot.tag==0 {continue;}
-        var index=(slot.key.hash() & ((capacity-1) as u64)) as i64;
+        var index=(fastHashProj(slot.key) & ((capacity-1) as u64)) as i64;
         while replacement[index].tag!=0 {index=(index+1) & (capacity-1);}
         replacement[index]=slot;
         if map.count<=map.touched.len {map.touched[moved]=index; moved+=1;}
@@ -3311,7 +3517,7 @@ fn insert(map: Map_projection_resolutions&,key: ProjectionResolution,value: Id) 
     if map.failure != Error.none { return false; } if map.count > 0x1ffffffffffffffe || map.slots.len > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return false; }
     if map.slots.len == 0 { grow(map,8); } else if (map.count + 1) * 3 > map.slots.len * 2 { grow(map,map.slots.len * 2); }
     if map.failure != Error.none { return false; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    let hash = fastHashProj(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop {
         let present=map.slots[index].tag;
         if present==0 {

@@ -128,11 +128,15 @@ recursive fn copyRowBody(self_:Copier&,source_row:effects::Id,row:effects::Row,d
 }
 recursive fn nominal(self_:Copier&,node:types::Node,depth:i64)->Id,Error {
  let src_args = self_.source.nominalArguments(node);
+ if src_args.len == 0 {
+  return nominalFinish(self_, node, []);
+ }
  if src_args.len <= 8 {
   var buf: Id[8] = [0; 8];
   for child, i in src_args {
+   if !self_.associated && child <= types::never { buf[i] = child; continue; }
    let value, error = copyDepth(self_, child, depth + 1);
-   if error != Error.none { return 0, error; }
+   if err::failed(error) { return 0, error; }
    buf[i] = value;
   }
   return nominalFinish(self_, node, buf[..src_args.len]);
@@ -176,17 +180,17 @@ recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
         instance_selection => {let original=self_.source.nominalArguments(node);if original.len!=2 && original.len!=3 {return 0,Error.type_limit;}
             var choices=IdBuffer{..};let value,error=copySelectionBody(self_,node,depth,original,choices);deinit(choices);result=value;failure=error;
         },
-        usage => { let payload, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } var region: Id = 0; if node.c != 0 { let value, error = copyDepth(self_, node.c, depth + 1); if error != Error.none { return 0, error; } region = value; } let kind, error = types::usageFromCode(node.b); if error != Error.none { return 0, error; } let value, error = self_.destination.usage(payload, kind, region); result = value; failure = error; },
+        usage => { var payload = node.a; if self_.associated || payload > types::never { let v, error = copyDepth(self_, payload, depth + 1); if err::failed(error) { return 0, error; } payload = v; } var region: Id = 0; if node.c != 0 { let value, error = copyDepth(self_, node.c, depth + 1); if err::failed(error) { return 0, error; } region = value; } let kind, error = types::usageFromCode(node.b); if err::failed(error) { return 0, error; } let value, error = self_.destination.usage(payload, kind, region); result = value; failure = error; },
         erased_proof => { let value, error = self_.destination.proofKind(); result = value; failure = error; },
-        scoped => { let payload, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } var identity = Identity { node.b, node.c , ..};
-            if node.b == 0 { let value, error = copyDepth(self_, node.c, depth + 1); if error != Error.none { return 0, error; } identity = Identity { 0, value , ..}; }
-            else { let value, error = copyPhysical(self_, identity); if error != Error.none { return 0, error; } identity = value; } let value, error = self_.destination.scoped(payload, identity); result = value; failure = error;
+        scoped => { let payload, error = copyDepth(self_, node.a, depth + 1); if err::failed(error) { return 0, error; } var identity = Identity { node.b, node.c , ..};
+            if node.b == 0 { let value, error = copyDepth(self_, node.c, depth + 1); if err::failed(error) { return 0, error; } identity = Identity { 0, value , ..}; }
+            else { let value, error = copyPhysical(self_, identity); if err::failed(error) { return 0, error; } identity = value; } let value, error = self_.destination.scoped(payload, identity); result = value; failure = error;
         },
         absent, unit, boolean, unsigned32, floating32, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, never => { result = id; },
-        array, list, cursor => { let payload, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } let value, error = self_.destination.sequence(node.tag, payload); result = value; failure = error; },
-        provider => { let payload, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } let row, error = copyRow(self_, node.c, depth + 1); if error != Error.none { return 0, error; } let value, error = self_.destination.provider(payload, row); result = value; failure = error; },
-        state_provider => { let a, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } let b, error = copyDepth(self_, node.b, depth + 1); if error != Error.none { return 0, error; } let c, error = copyDepth(self_, node.c, depth + 1); if error != Error.none { return 0, error; } let value, error = self_.destination.stateProvider(a, b, c); result = value; failure = error; },
-        resolver => { let a, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } let value, error = self_.destination.resolver(a); result = value; failure = error; },
+        array, list, cursor => { var payload = node.a; if self_.associated || payload > types::never { let v, error = copyDepth(self_, payload, depth + 1); if err::failed(error) { return 0, error; } payload = v; } let value, error = self_.destination.sequence(node.tag, payload); result = value; failure = error; },
+        provider => { let payload, error = copyDepth(self_, node.a, depth + 1); if err::failed(error) { return 0, error; } var row: effects::Id = 0; if node.c != 0 { let r, error = copyRow(self_, node.c, depth + 1); if err::failed(error) { return 0, error; } row = r; } let value, error = self_.destination.provider(payload, row); result = value; failure = error; },
+        state_provider => { let a, error = copyDepth(self_, node.a, depth + 1); if err::failed(error) { return 0, error; } let b, error = copyDepth(self_, node.b, depth + 1); if err::failed(error) { return 0, error; } let c, error = copyDepth(self_, node.c, depth + 1); if err::failed(error) { return 0, error; } let value, error = self_.destination.stateProvider(a, b, c); result = value; failure = error; },
+        resolver => { let a, error = copyDepth(self_, node.a, depth + 1); if err::failed(error) { return 0, error; } let value, error = self_.destination.resolver(a); result = value; failure = error; },
         type_constructor => { var identity = Identity { node.a, node.b , ..}; { let optional_binding_42 .= self_.nominal_mapping; if optional_binding_42 { let mapping .= optional_binding_42; { let optional_binding_41 .= mapping.get(identity); if optional_binding_41 { let value .= optional_binding_41; identity = value;  } else { return 0, Error.type_limit; } }  } } let value, error = self_.destination.typeConstructor(identity); result = value; failure = error; },
         record => {
             if node.b <= 8 {
@@ -195,8 +199,12 @@ recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
                     let field = self_.source.recordField(node, i);
                     var name = field.name;
                     if self_.has_field_mapping { name = self_.field_mapping[field.name]; }
-                    let ty, error = copyDepth(self_, field.ty, depth + 1);
-                    if error != Error.none { return 0, error; }
+                    var ty = field.ty;
+                    if self_.associated || ty > types::never {
+                        let copied, error = copyDepth(self_, ty, depth + 1);
+                        if err::failed(error) { return 0, error; }
+                        ty = copied;
+                    }
                     fbuf[i] = types::Field { name, ty, .. };
                 }
                 let value, error = self_.destination.record(fbuf[..node.b]);
@@ -207,13 +215,22 @@ recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
         },
         nominal, projection => { let value, error = nominal(self_, node, depth); result = value; failure = error; },
         variable => { if !self_.fresh_variables { return 0, Error.type_limit; } let value, error = self_.destination.fresh(); result = value; failure = error; },
-        function => { let a, error = copyDepth(self_, node.a, depth + 1); if error != Error.none { return 0, error; } let b, error = copyDepth(self_, node.b, depth + 1); if error != Error.none { return 0, error; } let c, error = copyRow(self_, node.c, depth + 1); if error != Error.none { return 0, error; } let value, error = self_.destination.functionWithEffects(a, b, c); result = value; failure = error; },
+        function => {
+            var a = node.a;
+            if self_.associated || a > types::never { let v, error = copyDepth(self_, a, depth + 1); if err::failed(error) { return 0, error; } a = v; }
+            var b = node.b;
+            if self_.associated || b > types::never { let v, error = copyDepth(self_, b, depth + 1); if err::failed(error) { return 0, error; } b = v; }
+            var c: effects::Id = 0;
+            if node.c != 0 { let v, error = copyRow(self_, node.c, depth + 1); if err::failed(error) { return 0, error; } c = v; }
+            let value, error = self_.destination.functionWithEffects(a, b, c); result = value; failure = error;
+        },
         product => {
             if node.b <= 8 {
                 var pbuf: Id[8] = [0; 8];
                 for child, i in self_.source.list(List { node.a, node.b, .. }) {
+                    if !self_.associated && child <= types::never { pbuf[i] = child; continue; }
                     let value, error = copyDepth(self_, child, depth + 1);
-                    if error != Error.none { return 0, error; }
+                    if err::failed(error) { return 0, error; }
                     pbuf[i] = value;
                 }
                 let value, error = self_.destination.product(pbuf[..node.b]);
@@ -223,7 +240,7 @@ recursive fn copyDepth(self_: Copier&, source_id: Id, depth: i64) -> Id, Error {
             }
         },
     }
-    if failure != Error.none { return 0, failure; }
+    if err::failed(failure) { return 0, failure; }
     self_.mapping.insert(id, result);
     return result, Error.none;
 }

@@ -134,6 +134,8 @@ root struct Analyzer {
     global_idx: u32[>..<] = [],
     unit_type_off: u32[>..] = [],
     type_memo_buf: u8[>..<] = [],
+    unit_proj_off: u32[>..] = [],
+    proj_is_field: u8[>..<] = [],
 
     nom_index: U64Map = U64Map {},
     nom_unit: u32[>..] = [],
@@ -717,7 +719,15 @@ fn projectionSel(a: const Analyzer&, g: Generator&, m: const Module&, index: u32
     }
     return 0;
 }
-fn isFieldProjection(a: const Analyzer&, g: const Generator&, m: const Module&, index: u32) -> bool {
+fn isFieldProjection(a: Analyzer&, g: const Generator&, m: const Module&, index: u32) -> bool {
+    let pidx = (a.unit_proj_off[(m.unit - 1) as i64] as i64) + (index as i64);
+    let cached = a.proj_is_field[pidx];
+    if cached != 0 { return cached == 2; }
+    let res = isFieldProjectionSlow(a, g, m, index);
+    a.proj_is_field[pidx] = if res { 2 } else { 1 };
+    return res;
+}
+fn isFieldProjectionSlow(a: const Analyzer&, g: const Generator&, m: const Module&, index: u32) -> bool {
     let projection = m.projection(index);
     let variants = m.projectionVariants(index);
     let source = stripped(m, projection.source_type);
@@ -893,7 +903,6 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
     if id == 0 || a.over_budget { return 0; }
     let m .= g.units[unit - 1];
     let n = m.node(id);
-    let want = holds(a, g, m, n.ty);
     match n.tag {
         invalid, constant, panic, type_constructor => { return 0; },
         trace => { visit(a, g, unit, n.a); return 0; },
@@ -904,12 +913,12 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
         },
         flat_op => {
             if core::flatOpHasOperand(n.c) { escape(a, visit(a, g, unit, n.a)); }
-            if want { return result(a, m, id, topVertex(a)); }
+            if holds(a, g, m, n.ty) { return result(a, m, id, topVertex(a)); }
             return 0;
         },
         logical, type_same => { escape(a, visit(a, g, unit, n.a)); escape(a, visit(a, g, unit, n.b)); return 0; },
         reference => {
-            if !want { return 0; }
+            if !holds(a, g, m, n.ty) { return 0; }
             return result(a, m, id, referenceValue(a, g, unit, id));
         },
         scalar => {
@@ -917,16 +926,16 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             let right = visit(a, g, unit, n.b);
             if n.c == 1 { a.all_associated_ops = true; }
             escape(a, left); escape(a, right);
-            if want { return result(a, m, id, topVertex(a)); }
+            if holds(a, g, m, n.ty) { return result(a, m, id, topVertex(a)); }
             return 0;
         },
-        call => { return callNode(a, g, unit, id, want); },
+        call => { return callNode(a, g, unit, id, holds(a, g, m, n.ty)); },
         if_value, comptime_if => {
             visit(a, g, unit, n.a);
             let then_v = visit(a, g, unit, n.b);
             let else_v = visit(a, g, unit, n.c);
             merges(a, g, unit, id);
-            if !want { escape(a, then_v); escape(a, else_v); return 0; }
+            if !holds(a, g, m, n.ty) { escape(a, then_v); escape(a, else_v); return 0; }
             let v = nodeVertex(a, unit, id);
             unify(a, v, then_v); unify(a, v, else_v);
             return v;
@@ -940,7 +949,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             if n.c == 2 { a.do_blocks.push(id); }
             for statement in m.children(id) { visit(a, g, unit, statement); }
             if n.c == 2 { a.do_blocks.pop(); }
-            if !want { return 0; }
+            if !holds(a, g, m, n.ty) { return 0; }
             return nodeVertex(a, unit, id);
         },
         suite, use_batch => {
@@ -1002,7 +1011,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             return 0;
         },
         product => {
-            let v = if want { nodeVertex(a, unit, id) } else { 0 };
+            let v = if holds(a, g, m, n.ty) { nodeVertex(a, unit, id) } else { 0 };
             for item, at in m.children(id) {
                 let value = visit(a, g, unit, item);
                 if v == 0 { escape(a, value); continue; }
@@ -1011,7 +1020,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             return v;
         },
         record => {
-            let v = if want { nodeVertex(a, unit, id) } else { 0 };
+            let v = if holds(a, g, m, n.ty) { nodeVertex(a, unit, id) } else { 0 };
             let destinations = m.recordDestinations(id);
             for item, at in m.children(id) {
                 let value = visit(a, g, unit, item);
@@ -1024,22 +1033,22 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
         },
         construct => {
             let payload = visit(a, g, unit, n.b);
-            if !want { escape(a, payload); return 0; }
+            if !holds(a, g, m, n.ty) { escape(a, payload); return 0; }
             let v = nodeVertex(a, unit, id);
             unify(a, v, payload);
             return v;
         },
-        project => { return projectNode(a, g, unit, id, want); },
-        match_ => { return matchNode(a, g, unit, id, want); },
+        project => { return projectNode(a, g, unit, id, holds(a, g, m, n.ty)); },
+        match_ => { return matchNode(a, g, unit, id, holds(a, g, m, n.ty)); },
         pattern_bind => {
             let value = visit(a, g, unit, n.b);
             bindPattern(a, g, unit, n.a, value);
             visit(a, g, unit, n.c);
             return 0;
         },
-        update => { return updateNode(a, g, unit, id, want); },
+        update => { return updateNode(a, g, unit, id, holds(a, g, m, n.ty)); },
         array => {
-            let v = if want { nodeVertex(a, unit, id) } else { 0 };
+            let v = if holds(a, g, m, n.ty) { nodeVertex(a, unit, id) } else { 0 };
             let element = child(a, v, SEL_ELEM);
             for item in m.children(id) {
                 let value = visit(a, g, unit, item);
@@ -1048,8 +1057,8 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             }
             return v;
         },
-        array_op => { return arrayOpNode(a, g, unit, id, want); },
-        storage => { return storageOpNode(a, g, unit, id, want); },
+        array_op => { return arrayOpNode(a, g, unit, id, holds(a, g, m, n.ty)); },
+        storage => { return storageOpNode(a, g, unit, id, holds(a, g, m, n.ty)); },
         closure => { return closureNode(a, g, unit, id); },
         apply => {
             var head = visit(a, g, unit, n.a);
@@ -1057,7 +1066,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             if head == 0 { head = topVertex(a); }
             unify(a, child(a, head, SEL_PARAM), argument);
             let value = child(a, head, SEL_RESULT);
-            if !want { return 0; }
+            if !holds(a, g, m, n.ty) { return 0; }
             return result(a, m, id, value);
         },
         constructor_function => {
@@ -1086,7 +1095,7 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
         },
         fork_ => {
             let value = visit(a, g, unit, n.a);
-            if !want { escape(a, value); return 0; }
+            if !holds(a, g, m, n.ty) { escape(a, value); return 0; }
             return result(a, m, id, value);
         },
         with_handle => {
@@ -1103,24 +1112,24 @@ recursive fn visit(a: Analyzer&, g: Generator&, unit: u32, id: u32) -> u32 {
             }
             let value = visit(a, g, unit, n.a);
             a.with_depth -= 1;
-            if !want { escape(a, value); return 0; }
+            if !holds(a, g, m, n.ty) { escape(a, value); return 0; }
             return result(a, m, id, value);
         },
         effect_provider, handle => {
             escape(a, visit(a, g, unit, n.a)); escape(a, visit(a, g, unit, n.b));
-            if want { return result(a, m, id, topVertex(a)); }
+            if holds(a, g, m, n.ty) { return result(a, m, id, topVertex(a)); }
             return 0;
         },
         state_provider => {
             escape(a, visit(a, g, unit, n.a)); escape(a, visit(a, g, unit, n.b)); escape(a, visit(a, g, unit, n.c));
-            if want { return result(a, m, id, topVertex(a)); }
+            if holds(a, g, m, n.ty) { return result(a, m, id, topVertex(a)); }
             return 0;
         },
         operation_value => {
-            if want { return result(a, m, id, topVertex(a)); }
+            if holds(a, g, m, n.ty) { return result(a, m, id, topVertex(a)); }
             return 0;
         },
-        _ => { return opaqueNode(a, g, unit, id, want); },
+        _ => { return opaqueNode(a, g, unit, id, holds(a, g, m, n.ty)); },
     }
 }
 
@@ -1729,12 +1738,12 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                             }
                         } else {
                             noteUnresolvedMember(a, g, m, field);
-                            if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+                            if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
                             expandMemberSymbol(a, g, m, field);
                         }
                     } else {
                         noteUnresolvedMember(a, g, m, field);
-                        if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+                        if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
                         expandMemberSymbol(a, g, m, field);
                     }
                 }
@@ -1751,7 +1760,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                 a.work.push(n.a); a.work.push(n.b);
             },
             fork_ => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 a.work.push(n.a);
             },
             with_handle => {
@@ -1770,13 +1779,13 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
             associated => {
                 if n.op != core::Op.none { a.all_associated_ops = true; expandAssocOps(a); }
                 if n.c != 0 { noteUnresolvedMember(a, g, m, n.c); expandMemberSymbol(a, g, m, n.c); }
-                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
                 a.work.push(n.a); a.work.push(n.b);
             },
             result_associated => {
                 noteUnresolvedMember(a, g, m, n.b);
                 expandMemberSymbol(a, g, m, n.b);
-                if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a))) { a.globals[owner_gi].has_higher_order = true; }
                 a.work.push(n.a);
             },
             contract_method => {
@@ -1788,7 +1797,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                     a.all_members_unresolved = true;
                     expandAllDispatch(a);
                 }
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 for item in m.children(id) {
                     if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, m.typeOf(item)) { a.globals[owner_gi].has_higher_order = true; }
                     a.work.push(item);
@@ -1798,7 +1807,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                 if n.c == 1 {
                     a.all_associated_ops = true;
                     expandAssocOps(a);
-                    if record_edges && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
+                    if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, n.ty) || holds(a, g, m, m.typeOf(n.a)) || (n.b != 0 && holds(a, g, m, m.typeOf(n.b)))) { a.globals[owner_gi].has_higher_order = true; }
                 }
                 a.work.push(n.a); a.work.push(n.b);
             },
@@ -1808,16 +1817,16 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                 a.work.push(n.b);
             },
             comptime_if => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 a.work.push(n.a); a.work.push(n.b); a.work.push(n.c);
             },
             if_value, if_stmt => { a.work.push(n.a); a.work.push(n.b); a.work.push(n.c); },
             comptime_meta => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 if n.c == 0 { a.work.push(n.a); } else if n.c == 8 || n.c == 9 { a.work.push(n.b); }
             },
             staging => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 a.work.push(n.a); a.work.push(n.b);
             },
             logical, type_same => { a.work.push(n.a); a.work.push(n.b); },
@@ -1848,19 +1857,19 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                 for selector in m.updateSelectors(id) { if selector.kind == core::UpdateKind.index { a.work.push(selector.index); } }
             },
             effect_reflection => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 if n.a == 2 || n.a == 3 || n.a == 4 { a.work.push(n.b); }
                 if n.c != 0 { a.work.push(n.c); }
             },
             spark => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 let info = m.sparkInfo(id);
                 a.work.push(info.source); a.work.push(info.end); a.work.push(info.init); a.work.push(info.combine); a.work.push(info.body);
                 let dims = m.sparkExtraDimCount(id);
                 for dim in 0..dims { a.work.push(m.sparkExtraDimStart(id, dim)); a.work.push(m.sparkExtraDimEnd(id, dim)); }
             },
             flat_op => {
-                if record_edges && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
+                if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, n.ty) { a.globals[owner_gi].has_higher_order = true; }
                 if core::flatOpHasOperand(n.c) { a.work.push(n.a); }
             },
             _ => {},
@@ -1961,6 +1970,8 @@ fn analyze(g: Generator&, entry: u32) {
     var total_nodes: i64 = 0;
     var total_binds: i64 = 0;
     var total_types: i64 = 0;
+    var total_projs: i64 = 0;
+    var total_noms: i64 = 0;
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
         a.unit_node_off.push(total_nodes as u32);
@@ -1970,11 +1981,19 @@ fn analyze(g: Generator&, entry: u32) {
         total_binds += m.bindings.len;
         a.unit_type_off.push(total_types as u32);
         total_types += m.types.nodes.len;
+        a.unit_proj_off.push(total_projs as u32);
+        total_projs += m.projections.len;
+        total_noms += m.nominals.len;
     }
     a.node_v.resize(total_nodes, 0);
     a.binding_v.resize(total_binds, 0);
     a.global_idx.resize(total_binds, 0);
     a.type_memo_buf.resize(total_types, 0);
+    a.proj_is_field.resize(total_projs, 0);
+    squid_direct_map::reserve(a.nom_index, min(total_noms, 4096));
+    squid_direct_map::reserve(a.assoc_name_heads, 512);
+    squid_direct_map::reserve(a.impl_contract_heads, 256);
+    squid_direct_map::reserve(a.impl_member_heads, 256);
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
         let boff = a.unit_bind_off[(unit - 1) as i64] as i64;
@@ -2230,10 +2249,14 @@ fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
         if body.exported || body.test_kind != 0 { setTop(a, a.globals[gi].root); }
     }
     let unit_count = g.units.len as u32;
+    let check_assoc = a.all_members_unresolved || a.all_associated_ops || a.unresolved_members.count != 0;
+    let check_impls = a.all_members_unresolved || a.unresolved_contracts.count != 0 || a.unresolved_members.count != 0;
     for unit in 1..(unit_count + 1) {
         let m .= g.units[unit - 1];
+        if check_assoc {
         for associated in m.associated {
             if associated.target.unit != 0 && associated.target.unit != unit && associated.target.unit <= unit_count { continue; }
+            var target = associated.target;
             var mark = a.all_members_unresolved;
             if !mark && a.all_associated_ops {
                 if associated.operator != types::Operator.none {
@@ -2248,10 +2271,11 @@ fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
                 if ok && squid_direct_map::contains(a.unresolved_members, fname as u64) { mark = true; }
             }
             if !mark { continue; }
-            var target = associated.target;
             if target.unit == 0 { target.unit = unit; }
             markTarget(a, g, m, target);
         }
+        }
+        if check_impls {
         for impl_ in m.implementations {
             if impl_.identity.unit != 0 && impl_.identity.unit != unit && impl_.identity.unit <= unit_count { continue; }
             let contract_hit = a.all_members_unresolved ||
@@ -2267,6 +2291,7 @@ fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
                 if target.unit == 0 { target.unit = unit; }
                 markTarget(a, g, m, target);
             }
+        }
         }
         for kernel in m.kernels {
             markTarget(a, g, m, kernel.prepare_target);

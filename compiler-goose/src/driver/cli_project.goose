@@ -99,7 +99,7 @@ fn projectLoad(writer:squid_io::Writer,command:Command,filename:const u8[:],opti
  var loaded=Project{};
  var reused=false;
  if command==Command.build_project && options.input_mode==project::InputMode.project &&
-    options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()==1000000 {
+    options.prelude_path.present && policy.frontend_workers<=1 && squid_inference_limits::configured()>=1000000 {
   let ready,failure=squid_prelude_image::loadEntry(filename,options,prelude,prelude_lengths,prelude_text,prelude_module,seed_path,seed_symbols,seed_modules[..],resolution,associated,loaded);
   if failure!=Error.none {return false,failure;}
   reused=ready;

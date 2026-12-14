@@ -943,7 +943,7 @@ fn recordFiniteF32(f: Fn&, binding: u32) {
 
 // Materialization is reusable within straight-line code. An extraction in
 // one arm of a branch (or in a possibly empty loop) does not dominate its exit.
-fn op(g: Generator&, value: u8) {
+inline fn op(g: Generator&, value: u8) {
     if value == OP_else_ || value == OP_end || value == OP_if_ || value == OP_block || value == OP_loop {
         g.s.shadow_epoch += 1;
     }
@@ -956,10 +956,12 @@ fn opIndex(g: Generator&, value: u8, index: u32) {
         if (value == OP_call || value == OP_return_call) && emit::tryPatchCall(g, index) { return; }
         if (value == OP_call_indirect || value == OP_return_call_indirect) && emit::tryPatchSig(g, index) { return; }
     }
-    wasm::uleb(g.s.code, index);
+    if index < 128 { g.s.code.push(index as u8); } else { wasm::uleb(g.s.code, index); }
 }
-fn uleb(g: Generator&, value: u32) { wasm::uleb(g.s.code, value); }
-fn opIndexRaw(g: Generator&, value: u8, index: u32) {
+inline fn uleb(g: Generator&, value: u32) {
+    if value < 128 { g.s.code.push(value as u8); } else { wasm::uleb(g.s.code, value); }
+}
+inline fn opIndexRaw(g: Generator&, value: u8, index: u32) {
     g.s.code.push(value);
     if index < 128 { g.s.code.push(index as u8); } else { wasm::uleb(g.s.code, index); }
 }
@@ -967,8 +969,8 @@ fn opIndexRaw(g: Generator&, value: u8, index: u32) {
 // immutable words. All scalar machine reads converge here, including reads
 // from only part of a tuple or from a larger product containing one.
 let shadow_word_bit: u32 = 0x80000000;
-fn isShadowWord(word: u32) -> bool { return (word & shadow_word_bit) != 0; }
-fn shadowIndex(word: u32) -> u32 { return (word & ~shadow_word_bit) >> 2; }
+inline fn isShadowWord(word: u32) -> bool { return (word & shadow_word_bit) != 0; }
+inline fn shadowIndex(word: u32) -> u32 { return (word & ~shadow_word_bit) >> 2; }
 fn lget(g: Generator&, id: u32) {
     if !isShadowWord(id) {
         opIndexRaw(g, OP_local_get, id);

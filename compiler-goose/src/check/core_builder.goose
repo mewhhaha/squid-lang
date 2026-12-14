@@ -51,56 +51,56 @@ type Module=core::Module;
 struct Source {tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins=check::ModuleOrigins{..}}
 struct Tables {
 field_names:core::FieldName[>..]&,
-tag_calls:core::Id[>..]&,
-nodes:core::Node[>..]&,
-spans:core::Span[>..]&,
-extra:core::Id[>..]&,
-type_nodes:types::Node[>..]&,
-type_extra:types::Id[>..]&,
-effect_rows:effects::Row[>..]&,
-effect_labels:effects::Label[>..]&,
-effect_operations:types::Operation[>..]&,
-bindings:core::Binding[>..]&,
-bodies:core::Body[>..]&,
-parameters:core::Parameter[>..]&,
-runtime_names:core::RuntimeName[>..]&,
-source_names:core::RuntimeName[>..]&,
-erased_declaration_references:core::ErasedDeclarationReference[>..]&,
-references:core::BindingRef[>..]&,
-calls:core::CallInfo[>..]&,
-merges:core::Merge[>..]&,
-merge_ranges:core::List[>..]&,
-name_bytes:u8[>..]&,
-obligations:core::Obligation[>..]&,
-diagnostics:core::Diagnostic[>..]&,
-nominals:core::Nominal[>..]&,
-operation_names:core::OperationName[>..]&,
-constructors:core::Constructor[>..]&,
-projections:core::Projection[>..]&,
-projection_variants:core::ProjectionVariant[>..]&,
-patterns:core::Pattern[>..]&,
-pattern_rows:core::PatternRow[>..]&,
-match_arms:core::MatchArm[>..]&,
-matches:core::MatchInfo[>..]&,
-updates:core::UpdateInfo[>..]&,
-update_steps:core::UpdateStep[>..]&,
-closures:core::ClosureInfo[>..]&,
-associated:core::Associated[>..]&,
-contracts:core::Contract[>..]&,
-contract_members:core::ContractMember[>..]&,
-implementations:core::Implementation[>..]&,
-implementation_members:core::ImplementationMember[>..]&,
-member_templates:core::MemberTemplate[>..]&,
-primitives:core::Primitive[>..]&,
-loops:core::LoopInfo[>..]&,
-loop_carries:core::LoopCarry[>..]&,
-operation_values:core::OperationValue[>..]&,
-handle_effects:core::HandleEffects[>..]&,
-dispatch_signatures:types::Id[>..]&,
-type_tags:core::TypeTag[>..]&,
-sparks:core::SparkInfo[>..]&,
-kernels:core::KernelDecl[>..]&,
-processes:core::ProcessDecl[>..]&,
+tag_calls:core::Id[>..<]&,
+nodes:core::Node[>..<]&,
+spans:core::Span[>..<]&,
+extra:core::Id[>..<]&,
+type_nodes:types::Node[>..<]&,
+type_extra:types::Id[>..<]&,
+effect_rows:effects::Row[>..<]&,
+effect_labels:effects::Label[>..<]&,
+effect_operations:types::Operation[>..<]&,
+bindings:core::Binding[>..<]&,
+bodies:core::Body[>..<]&,
+parameters:core::Parameter[>..<]&,
+runtime_names:core::RuntimeName[>..<]&,
+source_names:core::RuntimeName[>..<]&,
+erased_declaration_references:core::ErasedDeclarationReference[>..<]&,
+references:core::BindingRef[>..<]&,
+calls:core::CallInfo[>..<]&,
+merges:core::Merge[>..<]&,
+merge_ranges:core::List[>..<]&,
+name_bytes:u8[>..<]&,
+obligations:core::Obligation[>..<]&,
+diagnostics:core::Diagnostic[>..<]&,
+nominals:core::Nominal[>..<]&,
+operation_names:core::OperationName[>..<]&,
+constructors:core::Constructor[>..<]&,
+projections:core::Projection[>..<]&,
+projection_variants:core::ProjectionVariant[>..<]&,
+patterns:core::Pattern[>..<]&,
+pattern_rows:core::PatternRow[>..<]&,
+match_arms:core::MatchArm[>..<]&,
+matches:core::MatchInfo[>..<]&,
+updates:core::UpdateInfo[>..<]&,
+update_steps:core::UpdateStep[>..<]&,
+closures:core::ClosureInfo[>..<]&,
+associated:core::Associated[>..<]&,
+contracts:core::Contract[>..<]&,
+contract_members:core::ContractMember[>..<]&,
+implementations:core::Implementation[>..<]&,
+implementation_members:core::ImplementationMember[>..<]&,
+member_templates:core::MemberTemplate[>..<]&,
+primitives:core::Primitive[>..<]&,
+loops:core::LoopInfo[>..<]&,
+loop_carries:core::LoopCarry[>..<]&,
+operation_values:core::OperationValue[>..<]&,
+handle_effects:core::HandleEffects[>..<]&,
+dispatch_signatures:types::Id[>..<]&,
+type_tags:core::TypeTag[>..<]&,
+sparks:core::SparkInfo[>..<]&,
+kernels:core::KernelDecl[>..<]&,
+processes:core::ProcessDecl[>..<]&,
 }
 type NullaryNominals=maps::Map<Identity,u32>;
 struct Scratch {binding_map:u32[:]=default<u32[:]>(),saved_fields:u32[:]=default<u32[:]>(),nullary_nominals:NullaryNominals=NullaryNominals{..},effect_family_index:NullaryNominals=NullaryNominals{..},visit_epochs:WordBuffer=WordBuffer{..},closed_containers:u32[11][1]=[[0;11];1],
@@ -210,10 +210,10 @@ fn initialize(self_:Builder&,retained:bool=false)->Error {
  for index in 0..types::builtin_count {self_.scratch.type_map[index]=index as u32;}if retained {return Error.none;}self_.tables.type_nodes.append(checked.types.nodes.items[..types::builtin_count]);let ignored,error=self_.reserve(0);if error!=Error.none {return error;}self_.tables.bodies.push(core::Body{..});return Error.none;
 }
 fn diagnostic(self_:Builder&,code:core::Code,source:u32)->Error {self_.tables.diagnostics.push(core::Diagnostic{code:code,span:self_.source.checked.diagnosticSpan(self_.source.tree,source), ..});return Error.none;}
-fn addType(self_:Builder&,value:types::Node)->u32,Error {var container:i64=-1;if value.tag==types::Tag.array {container=0;}var canonical:u32?=null;if container>=0 && value.a!=0 && value.a<self_.scratch.closed_containers[0].len && value.b==0 && value.c==0 {canonical .= self_.scratch.closed_containers[container][value.a];if canonical && canonical!=0 {return canonical,Error.none;}}if self_.tables.type_nodes.len==0xffffffff {return 0,Error.core_limit;}let id=self_.tables.type_nodes.len as u32;let nullary=value.tag==types::Tag.nominal && self_.tables.type_extra[value.c]==0;self_.tables.type_nodes.push(value);if canonical {canonical=id;}if nullary {let identity=Identity{value.a,value.b, ..};if !maps::contains(self_.scratch.nullary_nominals,identity) {maps::insert(self_.scratch.nullary_nominals,identity,id,nullary_nominal_slots);}}return id,Error.none;}
+fn addType(self_:Builder&,value:types::Node)->u32,Error {var container:i64=-1;if types::isArray(value.tag) {container=0;}var canonical:u32?=null;if container>=0 && value.a!=0 && value.a<self_.scratch.closed_containers[0].len && value.b==0 && value.c==0 {canonical .= self_.scratch.closed_containers[container][value.a];if canonical && canonical!=0 {return canonical,Error.none;}}if self_.tables.type_nodes.len==0xffffffff {return 0,Error.core_limit;}let id=self_.tables.type_nodes.len as u32;let nullary=types::isNominal(value.tag) && self_.tables.type_extra[value.c]==0;self_.tables.type_nodes.push(value);if canonical {canonical=id;}if nullary {let identity=Identity{value.a,value.b, ..};if !maps::contains(self_.scratch.nullary_nominals,identity) {maps::insert(self_.scratch.nullary_nominals,identity,id,nullary_nominal_slots);}}return id,Error.none;}
 recursive fn projectType(self_:Builder&,source:u32,depth:i64)->u32,Error {if source==0 {return 0,Error.none;}if self_.scratch.type_map[source]!=0 {return self_.scratch.type_map[source],Error.none;}if depth>=1024 {return 0,Error.core_limit;}let original=self_.source.checked.types.node(source);var resolved=source;
- if original.tag==types::Tag.variable || self_.source.checked.types.associated_equations.count!=0 {resolved=self_.source.checked.types.head(source,0);}
- if resolved!=source {let id,error=self_.projectType(resolved,depth+1);if error!=Error.none {return 0,error;}self_.scratch.type_map[source]=id;return id,Error.none;}if original.tag==types::Tag.variable && self_.scratch.variable_map[original.a]!=0 {let id=self_.scratch.variable_map[original.a];self_.scratch.type_map[source]=id;return id,Error.none;}var ef_opt=opt::none<u32>();if original.tag==types::Tag.nominal {ef_opt=self_.effectFamilyForNominal(original.a,original.b);if !ef_opt.present && self_.source.checked.types.nominalArguments(original).len==0 {let known .= maps::get(self_.scratch.nullary_nominals,Identity{original.a,original.b, ..});if known {self_.scratch.type_map[source]=known;return known,Error.none;}}}let value,error=projectTypeShape(self_,source,original,depth,ef_opt);if error!=Error.none {return 0,error;}let id,error=self_.addType(value);if error!=Error.none {return 0,error;}self_.scratch.type_map[source]=id;if original.tag==types::Tag.variable {self_.scratch.variable_map[original.a]=id;}return id,Error.none;}
+ if types::isVar(original.tag) || self_.source.checked.types.associated_equations.count!=0 {resolved=self_.source.checked.types.head(source,0);}
+ if resolved!=source {let id,error=self_.projectType(resolved,depth+1);if squid_error::failed(error) {return 0,error;}self_.scratch.type_map[source]=id;return id,Error.none;}if types::isVar(original.tag) && self_.scratch.variable_map[original.a]!=0 {let id=self_.scratch.variable_map[original.a];self_.scratch.type_map[source]=id;return id,Error.none;}var ef_opt=opt::none<u32>();if types::isNominal(original.tag) {ef_opt=self_.effectFamilyForNominal(original.a,original.b);if !ef_opt.present && self_.source.checked.types.nominalArguments(original).len==0 {let known .= maps::get(self_.scratch.nullary_nominals,Identity{original.a,original.b, ..});if known {self_.scratch.type_map[source]=known;return known,Error.none;}}}let value,error=projectTypeShape(self_,source,original,depth,ef_opt);if squid_error::failed(error) {return 0,error;}let id,error=self_.addType(value);if squid_error::failed(error) {return 0,error;}self_.scratch.type_map[source]=id;if types::isVar(original.tag) {self_.scratch.variable_map[original.a]=id;}return id,Error.none;}
 recursive fn projectOperationNominal(self_:Builder&,source:u32,depth:i64)->u32,Error {
  if source==0 { return 0,Error.none; }
  if depth>=1024 { return 0,Error.core_limit; }
@@ -2553,67 +2553,139 @@ fn lowerWithOrigins(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&
 fn lowerRetainedUnitSelective(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,previous:const Module&,skip_root:const bool[:],shifts:const SourceShift[:])->payload::Owned<Module>,Error {
  return lowerTables(tree,names,checked,diagnostic_origins,true,previous,skip_root,shifts);
 }
+root struct BuilderTablesStorage {
+ tag_calls:core::Id[>..<]=[],
+ nodes:core::Node[>..<]=[],
+ spans:core::Span[>..<]=[],
+ extra:core::Id[>..<]=[],
+ type_nodes:types::Node[>..<]=[],
+ type_extra:types::Id[>..<]=[],
+ effect_rows:effects::Row[>..<]=[],
+ effect_labels:effects::Label[>..<]=[],
+ effect_operations:types::Operation[>..<]=[],
+ bindings:core::Binding[>..<]=[],
+ bodies:core::Body[>..<]=[],
+ parameters:core::Parameter[>..<]=[],
+ runtime_names:core::RuntimeName[>..<]=[],
+ source_names:core::RuntimeName[>..<]=[],
+ erased_declaration_references:core::ErasedDeclarationReference[>..<]=[],
+ references:core::BindingRef[>..<]=[],
+ calls:core::CallInfo[>..<]=[],
+ merges:core::Merge[>..<]=[],
+ merge_ranges:core::List[>..<]=[],
+ name_bytes:u8[>..<]=[],
+ obligations:core::Obligation[>..<]=[],
+ diagnostics:core::Diagnostic[>..<]=[],
+ nominals:core::Nominal[>..<]=[],
+ operation_names:core::OperationName[>..<]=[],
+ constructors:core::Constructor[>..<]=[],
+ projections:core::Projection[>..<]=[],
+ projection_variants:core::ProjectionVariant[>..<]=[],
+ patterns:core::Pattern[>..<]=[],
+ pattern_rows:core::PatternRow[>..<]=[],
+ match_arms:core::MatchArm[>..<]=[],
+ matches:core::MatchInfo[>..<]=[],
+ updates:core::UpdateInfo[>..<]=[],
+ update_steps:core::UpdateStep[>..<]=[],
+ closures:core::ClosureInfo[>..<]=[],
+ associated:core::Associated[>..<]=[],
+ contracts:core::Contract[>..<]=[],
+ contract_members:core::ContractMember[>..<]=[],
+ implementations:core::Implementation[>..<]=[],
+ implementation_members:core::ImplementationMember[>..<]=[],
+ member_templates:core::MemberTemplate[>..<]=[],
+ primitives:core::Primitive[>..<]=[],
+ loops:core::LoopInfo[>..<]=[],
+ loop_carries:core::LoopCarry[>..<]=[],
+ operation_values:core::OperationValue[>..<]=[],
+ handle_effects:core::HandleEffects[>..<]=[],
+ dispatch_signatures:types::Id[>..<]=[],
+ type_tags:core::TypeTag[>..<]=[],
+ sparks:core::SparkInfo[>..<]=[],
+ kernels:core::KernelDecl[>..<]=[],
+ processes:core::ProcessDecl[>..<]=[],
+ dep_declarations:squid_reuse_declaration_dependencies::Recipe[>..<]=[],
+ dep_references:core::BindingRef[>..<]=[],
+ dep_members:core::DependencyMember[>..<]=[],
+}
+var reusable_builder_tables:BuilderTablesStorage=BuilderTablesStorage{..};
+var builder_tables_in_use:bool=false;
+fn resetBuilderTables(s:BuilderTablesStorage&) {
+ s.tag_calls.clear();
+ s.nodes.clear();
+ s.spans.clear();
+ s.extra.clear();
+ s.type_nodes.clear();
+ s.type_extra.clear();
+ s.effect_rows.clear();
+ s.effect_labels.clear();
+ s.effect_operations.clear();
+ s.bindings.clear();
+ s.bodies.clear();
+ s.parameters.clear();
+ s.runtime_names.clear();
+ s.source_names.clear();
+ s.erased_declaration_references.clear();
+ s.references.clear();
+ s.calls.clear();
+ s.merges.clear();
+ s.merge_ranges.clear();
+ s.name_bytes.clear();
+ s.obligations.clear();
+ s.diagnostics.clear();
+ s.nominals.clear();
+ s.operation_names.clear();
+ s.constructors.clear();
+ s.projections.clear();
+ s.projection_variants.clear();
+ s.patterns.clear();
+ s.pattern_rows.clear();
+ s.match_arms.clear();
+ s.matches.clear();
+ s.updates.clear();
+ s.update_steps.clear();
+ s.closures.clear();
+ s.associated.clear();
+ s.contracts.clear();
+ s.contract_members.clear();
+ s.implementations.clear();
+ s.implementation_members.clear();
+ s.member_templates.clear();
+ s.primitives.clear();
+ s.loops.clear();
+ s.loop_carries.clear();
+ s.operation_values.clear();
+ s.handle_effects.clear();
+ s.dispatch_signatures.clear();
+ s.type_tags.clear();
+ s.sparks.clear();
+ s.kernels.clear();
+ s.processes.clear();
+ s.dep_declarations.clear();
+ s.dep_references.clear();
+ s.dep_members.clear();
+}
 fn lowerTables(tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,declared_signatures_only:bool,previous:const Module?,skip_root:const bool[:],shifts:const SourceShift[:])->payload::Owned<Module>,Error {
+ if !builder_tables_in_use {
+  builder_tables_in_use=true;
+  let owned,err=lowerTablesWithStorage(reusable_builder_tables,tree,names,checked,diagnostic_origins,declared_signatures_only,previous,skip_root,shifts);
+  resetBuilderTables(reusable_builder_tables);
+  builder_tables_in_use=false;
+  return owned,err;
+ }
+ var local_storage=BuilderTablesStorage{..};
+ return lowerTablesWithStorage(local_storage,tree,names,checked,diagnostic_origins,declared_signatures_only,previous,skip_root,shifts);
+}
+fn lowerTablesWithStorage(s:BuilderTablesStorage&,tree:const ast::Tree&,names:const squid_parse_symbols::Pool&,checked:const check::Checked&,diagnostic_origins:check::ModuleOrigins,declared_signatures_only:bool,previous:const Module?,skip_root:const bool[:],shifts:const SourceShift[:])->payload::Owned<Module>,Error {
  var table_field_names:core::FieldName[>..]=[];
- var table_tag_calls:core::Id[>..]=[];
- var table_nodes:core::Node[>..]=[];
- var table_spans:core::Span[>..]=[];
- var table_extra:core::Id[>..]=[];
- var table_type_nodes:types::Node[>..]=[];
- var table_type_extra:types::Id[>..]=[];
- var table_effect_rows:effects::Row[>..]=[];
- var table_effect_labels:effects::Label[>..]=[];
- var table_effect_operations:types::Operation[>..]=[];
- var table_bindings:core::Binding[>..]=[];
- var table_bodies:core::Body[>..]=[];
- var table_parameters:core::Parameter[>..]=[];
- var table_runtime_names:core::RuntimeName[>..]=[];
- var table_source_names:core::RuntimeName[>..]=[];
- var table_erased_declaration_references:core::ErasedDeclarationReference[>..]=[];
- var table_references:core::BindingRef[>..]=[];
- var table_calls:core::CallInfo[>..]=[];
- var table_merges:core::Merge[>..]=[];
- var table_merge_ranges:core::List[>..]=[];
- var table_name_bytes:u8[>..]=[];
- var table_obligations:core::Obligation[>..]=[];
- var table_diagnostics:core::Diagnostic[>..]=[];
- var table_nominals:core::Nominal[>..]=[];
- var table_operation_names:core::OperationName[>..]=[];
- var table_constructors:core::Constructor[>..]=[];
- var table_projections:core::Projection[>..]=[];
- var table_projection_variants:core::ProjectionVariant[>..]=[];
- var table_patterns:core::Pattern[>..]=[];
- var table_pattern_rows:core::PatternRow[>..]=[];
- var table_match_arms:core::MatchArm[>..]=[];
- var table_matches:core::MatchInfo[>..]=[];
- var table_updates:core::UpdateInfo[>..]=[];
- var table_update_steps:core::UpdateStep[>..]=[];
- var table_closures:core::ClosureInfo[>..]=[];
- var table_associated:core::Associated[>..]=[];
- var table_contracts:core::Contract[>..]=[];
- var table_contract_members:core::ContractMember[>..]=[];
- var table_implementations:core::Implementation[>..]=[];
- var table_implementation_members:core::ImplementationMember[>..]=[];
- var table_member_templates:core::MemberTemplate[>..]=[];
- var table_primitives:core::Primitive[>..]=[];
- var table_loops:core::LoopInfo[>..]=[];
- var table_loop_carries:core::LoopCarry[>..]=[];
- var table_operation_values:core::OperationValue[>..]=[];
- var table_handle_effects:core::HandleEffects[>..]=[];
- var table_dispatch_signatures:types::Id[>..]=[];
- var table_type_tags:core::TypeTag[>..]=[];
- var table_sparks:core::SparkInfo[>..]=[];
- var table_kernels:core::KernelDecl[>..]=[];
- var table_processes:core::ProcessDecl[>..]=[];
- var builder=Builder{source:Source{tree:tree,names:names,checked:checked,diagnostic_origins:diagnostic_origins, ..},tables:Tables{field_names:table_field_names,tag_calls:table_tag_calls,nodes:table_nodes,spans:table_spans,extra:table_extra,type_nodes:table_type_nodes,type_extra:table_type_extra,effect_rows:table_effect_rows,effect_labels:table_effect_labels,effect_operations:table_effect_operations,bindings:table_bindings,bodies:table_bodies,parameters:table_parameters,runtime_names:table_runtime_names,source_names:table_source_names,erased_declaration_references:table_erased_declaration_references,references:table_references,calls:table_calls,merges:table_merges,merge_ranges:table_merge_ranges,name_bytes:table_name_bytes,obligations:table_obligations,diagnostics:table_diagnostics,nominals:table_nominals,operation_names:table_operation_names,constructors:table_constructors,projections:table_projections,projection_variants:table_projection_variants,patterns:table_patterns,pattern_rows:table_pattern_rows,match_arms:table_match_arms,matches:table_matches,updates:table_updates,update_steps:table_update_steps,closures:table_closures,associated:table_associated,contracts:table_contracts,contract_members:table_contract_members,implementations:table_implementations,implementation_members:table_implementation_members,member_templates:table_member_templates,primitives:table_primitives,loops:table_loops,loop_carries:table_loop_carries,operation_values:table_operation_values,handle_effects:table_handle_effects,dispatch_signatures:table_dispatch_signatures,type_tags:table_type_tags,sparks:table_sparks,kernels:table_kernels,processes:table_processes, ..},scratch:Scratch{..}, ..};
+ var builder=Builder{source:Source{tree:tree,names:names,checked:checked,diagnostic_origins:diagnostic_origins, ..},tables:Tables{field_names:table_field_names,tag_calls:s.tag_calls,nodes:s.nodes,spans:s.spans,extra:s.extra,type_nodes:s.type_nodes,type_extra:s.type_extra,effect_rows:s.effect_rows,effect_labels:s.effect_labels,effect_operations:s.effect_operations,bindings:s.bindings,bodies:s.bodies,parameters:s.parameters,runtime_names:s.runtime_names,source_names:s.source_names,erased_declaration_references:s.erased_declaration_references,references:s.references,calls:s.calls,merges:s.merges,merge_ranges:s.merge_ranges,name_bytes:s.name_bytes,obligations:s.obligations,diagnostics:s.diagnostics,nominals:s.nominals,operation_names:s.operation_names,constructors:s.constructors,projections:s.projections,projection_variants:s.projection_variants,patterns:s.patterns,pattern_rows:s.pattern_rows,match_arms:s.match_arms,matches:s.matches,updates:s.updates,update_steps:s.update_steps,closures:s.closures,associated:s.associated,contracts:s.contracts,contract_members:s.contract_members,implementations:s.implementations,implementation_members:s.implementation_members,member_templates:s.member_templates,primitives:s.primitives,loops:s.loops,loop_carries:s.loop_carries,operation_values:s.operation_values,handle_effects:s.handle_effects,dispatch_signatures:s.dispatch_signatures,type_tags:s.type_tags,sparks:s.sparks,kernels:s.kernels,processes:s.processes, ..},scratch:Scratch{..}, ..};
 
  let initialized,error=payload::init();if error!=Error.none {return default<payload::Owned<Module>>(),error;}var owner=initialized;
- var declarations:squid_reuse_declaration_dependencies::Recipe[>..<]=[];var references:core::BindingRef[>..<]=[];var members:core::DependencyMember[>..<]=[];
  var module=default<Module>();
  var failure=Error.none;
  let retained .= previous;
  if retained {module,failure=builder.splice(owner,retained,skip_root,shifts);}
- else {module,failure=lowerOwned(builder,owner,declarations,references,members,declared_signatures_only);}
+ else {module,failure=lowerOwned(builder,owner,s.dep_declarations,s.dep_references,s.dep_members,declared_signatures_only);}
  builder.deinit();if failure!=Error.none {owner.deinit();return default<payload::Owned<Module>>(),failure;}return payload::Owned<Module>{value:module,owner:owner, ..},Error.none;
 }
 fn allTypeTags(self_:Builder&)->Error {

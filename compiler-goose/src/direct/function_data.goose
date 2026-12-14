@@ -1014,7 +1014,7 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
             let pos = g.types.findField(payload_ty, name);
             if pos < 0 { return neverVal(), g.fail(m, id, "updated field missing"); }
             let fty = g.types.recordField(payload_ty, pos).ty;
-            let bslot = g.types.packed_bit_slot[value.ty];
+            let bslot = g.types.meta[value.ty].packed_bit_slot;
             let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
             let cwide = pk_bytes == 8;
             let old_val, eerr = emitExtractBitField(g, f, w(g, value, 0), cwide, bf, fty, id);
@@ -1291,7 +1291,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     let payload_ty = g.types.variant_payloads[cases.payloads];
                     if g.types.node(payload_ty).tag == wasmty::Tag.record {
                         let cwide = pk_bytes == 8;
-                        let bslot = g.types.packed_bit_slot[direct_ty];
+                        let bslot = g.types.meta[direct_ty].packed_bit_slot;
                         let source = m.types.node(m.typeOf(n.b));
                         let children = m.children(n.b);
                         let destinations = m.recordDestinations(n.b);
@@ -1618,8 +1618,8 @@ fn emitUpdateBitFieldWord(
     return out_loc;
 }
 fn emitPackBitfieldPayload(g: Generator&, f: Fn&, ty: Ty, payload_ty: Ty, payload: Val, id: u32) -> Val, Error {
-    let cwide = g.types.packed_carrier_bytes[ty] == 8;
-    let bslot = g.types.packed_bit_slot[ty];
+    let cwide = g.types.meta[ty].packed_carrier_bytes == 8;
+    let bslot = g.types.meta[ty].packed_bit_slot;
     let pn = g.types.node(payload_ty);
     let pboxed, berr = isBoxed(g, f, payload_ty, id);
     if berr != Error.none { return neverVal(), berr; }
@@ -1704,8 +1704,8 @@ fn emitStoreBitFieldScalar(g: Generator&, f: const Fn&, blk: u32, offset: u32, f
     return Error.none;
 }
 fn emitUnpackBitfieldPayload(g: Generator&, f: const Fn&, value: Val, payload_ty: Ty, id: u32) -> Val, Error {
-    let cwide = g.types.packed_carrier_bytes[value.ty] == 8;
-    let bslot = g.types.packed_bit_slot[value.ty];
+    let cwide = g.types.meta[value.ty].packed_carrier_bytes == 8;
+    let bslot = g.types.meta[value.ty].packed_bit_slot;
     let pn = g.types.node(payload_ty);
     let pboxed, berr = isBoxed(g, f, payload_ty, id);
     if berr != Error.none { return neverVal(), berr; }
@@ -2249,7 +2249,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             let pos = g.types.findField(payload_ty, name);
             if pos >= 0 {
                 let fty = g.types.recordField(payload_ty, pos).ty;
-                let bslot = g.types.packed_bit_slot[value.ty];
+                let bslot = g.types.meta[value.ty].packed_bit_slot;
                 let bf = g.types.packed_bit_fields[(bslot.start as i64) + pos];
                 let fval, eerr = emitExtractBitField(g, f, w(g, value, 0), pk_bytes == 8, bf, fty, id);
                 return fval, BindingRef { 0, 0 }, false, eerr;

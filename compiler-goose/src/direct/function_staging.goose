@@ -80,37 +80,40 @@ fn stopStagePanic(s: Stage&, message: Chars) -> StageValue {
     return StageValue {};
 }
 
-recursive fn hashStageValue(g: Generator&, s: const Stage&, v: StageValue, depth: i64) {
-    g.mixStagedDigest(v.ty as u64);
-    if depth >= 64 { return; }
+inline fn mixStageHash(h: u64, v: u64) -> u64 {
+    return (h ^ v) * 0x100000001b3;
+}
+
+recursive fn hashStageValue(g: const Generator&, s: const Stage&, v: StageValue, depth: i64, h: u64) -> u64 {
+    var acc = mixStageHash(h, v.ty as u64);
+    if depth >= 64 { return acc; }
     if v.ty == stage_function {
         let fun = s.functions.items[v.bits];
-        g.mixStagedDigest(fun.unit as u64);
-        g.mixStagedDigest(fun.target as u64);
-        g.mixStagedDigest(fun.count as u64);
-        return;
+        acc = mixStageHash(acc, fun.unit as u64);
+        acc = mixStageHash(acc, fun.target as u64);
+        return mixStageHash(acc, fun.count as u64);
     }
     if v.ty != stage_aggregate {
-        g.mixStagedDigest(stageBits(v));
-        return;
+        return mixStageHash(acc, stageBits(v));
     }
     let agg = s.aggregates.items[v.bits];
-    g.mixStagedDigest(core::tagCode(agg.kind) as u64);
-    g.mixStagedDigest(agg.len as u64);
-    g.mixStagedDigest(agg.tag as u64);
+    acc = mixStageHash(acc, core::tagCode(agg.kind) as u64);
+    acc = mixStageHash(acc, agg.len as u64);
+    acc = mixStageHash(acc, agg.tag as u64);
     if agg.kind == core::Tag.array && agg.tag != 0 {
         let bytes, found = squid_backend_native_assets::readBuildInput(g.build_inputs, agg.tag);
         if found {
-            g.mixStagedDigest(bytes.len as u64);
-            for b in bytes { g.mixStagedDigest(b as u64); }
+            acc = mixStageHash(acc, bytes.len as u64);
+            for b in bytes { acc = mixStageHash(acc, b as u64); }
         }
-        return;
+        return acc;
     }
     for at in 0..(agg.len as i64) {
         let part = s.parts.items[agg.start + at];
-        g.mixStagedDigest(part.name as u64);
-        hashStageValue(g, s, part.value, depth + 1);
+        acc = mixStageHash(acc, part.name as u64);
+        acc = hashStageValue(g, s, part.value, depth + 1, acc);
     }
+    return acc;
 }
 
 fn releaseStage(s: Stage&) {
@@ -122,8 +125,8 @@ fn releaseStage(s: Stage&) {
 }
 
 fn recordStageValue(g: Generator&, s: const Stage&, unit: u32, id: u32, value: StageValue) {
-    g.mixStagedDigest(((unit as u64) << 32) | (id as u64));
-    hashStageValue(g, s, value, 0);
+    let h = hashStageValue(g, s, value, 0, mixStageHash(0xcbf29ce484222325, ((unit as u64) << 32) | (id as u64)));
+    g.mixStagedDigest(h);
 }
 
 fn stagedConstant(g: Generator&, f: Fn&, id: u32) -> Val, Error {

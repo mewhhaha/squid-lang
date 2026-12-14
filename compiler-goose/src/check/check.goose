@@ -1517,8 +1517,8 @@ recursive fn constrainEquationRoot(self_:Engine&,left:u32,right:u32,source:u32)-
     let lh=self_.types.head(left,0);let rh=self_.types.head(right,0);
     if lh==rh && (lh<=types::never || !self_.types.has_rank_types) {return Error.none;}
     let ln=self_.types.node(lh);let rn=self_.types.node(rh);
-    let l_simple=lh<=types::never || ln.tag==types::Tag.variable || types::closedHeight(self_.types,lh)!=0;
-    let r_simple=rh<=types::never || rn.tag==types::Tag.variable || types::closedHeight(self_.types,rh)!=0;
+    let l_simple=lh<=types::never || types::isVar(ln.tag) || types::closedHeight(self_.types,lh)!=0;
+    let r_simple=rh<=types::never || types::isVar(rn.tag) || types::closedHeight(self_.types,rh)!=0;
     if l_simple && r_simple && (self_.qualifications.len==0 || !self_.hasGivenTypeEquations()) {return self_.types.unify(lh,rh);}
     var pairs=EquationPairs{..};let err=self_.constrainEquation(left,right,source,0,pairs);maps::deinit(pairs,equation_pair_slots);return err;
 }
@@ -1553,22 +1553,33 @@ fn inList(values:const u32[:],wanted:u32)->bool {for value in values {if value==
 fn catalogKey(self_:const Engine&,name:u32)->Qualified {let qualified=self_.qualifiedKey(name);if qualified.present {return qualified.value;}return Qualified{0,name, ..};}
 fn memberOperator(name:const u8[:])->types::Operator {if name=="add" {return types::Operator.add;}if name=="sub" {return types::Operator.sub;}if name=="mul" {return types::Operator.mul;}if name=="div" {return types::Operator.div;}if name=="rem" {return types::Operator.rem;}if name=="eq" {return types::Operator.equal;}if name=="ne" {return types::Operator.not_equal;}if name=="lt" {return types::Operator.less;}if name=="le" {return types::Operator.less_equal;}if name=="gt" {return types::Operator.greater;}if name=="ge" {return types::Operator.greater_equal;}if name=="bit_and" {return types::Operator.bit_and;}if name=="bit_or" {return types::Operator.bit_or;}if name=="bit_xor" {return types::Operator.bit_xor;}if name=="shl" {return types::Operator.shift_left;}if name=="shr" {return types::Operator.shift_right;}return types::Operator.none;}
 fn identityOf(self_:const Engine&,ty:u32)->opt::Option<Identity> {return types::receiverIdentity(self_.types.node(self_.types.head(ty,0)));}
+var index_associated_roots: u32[>..] = [];
+var index_associated_gen: u32 = 0;
 fn indexAssociated(self_:Engine&)->Error {
     // Explicit references to Owner.method also participate in global discovery
     // and early alias resolution. Keep those names visible to both passes.
-    var named_roots: u8[>..<] = [];
-    named_roots.resize(self_.pool.entries.len + 1, 0);
+    if index_associated_gen == 0xffffffff {
+        index_associated_gen = 1;
+        for &slot in index_associated_roots { slot = 0; }
+    } else {
+        index_associated_gen += 1;
+    }
+    let gen = index_associated_gen;
+    let needed = self_.pool.entries.len + 1;
+    while index_associated_roots.len < needed {
+        index_associated_roots.push(0);
+    }
     for node in self_.tree.nodes.items {
         var symbol: u32 = 0;
         if node.tag == ast::tag_name { symbol = node.a; }
         if node.tag == ast::tag_function_return_stmt { symbol = node.b; }
-        if symbol == 0 { continue; }
-        named_roots[symbol] = 1;
+        if symbol == 0 || index_associated_roots[symbol] == gen { continue; }
+        index_associated_roots[symbol] = gen;
         let text = self_.pool.get(symbol);
         let dot = firstDot(text);
         if dot.present {
             let root, present = self_.pool.lookup(text[..dot.value]);
-            if present { named_roots[root] = 1; }
+            if present { index_associated_roots[root] = gen; }
         }
     }
     for slot in 0..(self_.imported_global_order.capacity as i64) {
@@ -1588,8 +1599,12 @@ fn indexAssociated(self_:Engine&)->Error {
                 // The defining module supplies the associated entry. Materialize
                 // the scheme here only when this module also uses its global name.
                 let first = firstDot(text);
-                let root, known = self_.pool.lookup(text[..first.value]);
-                if (!known || named_roots[root] == 0) && !self_.catalogs.globals.contains(key) { continue; }
+                var root: u32 = name;
+                var known = true;
+                if first.value != dot.value {
+                    root, known = self_.pool.lookup(text[..first.value]);
+                }
+                if (!known || index_associated_roots[root] != gen) && !self_.catalogs.globals.contains(key) { continue; }
             }
         }
         let target=self_.importTarget(key);
@@ -1601,7 +1616,7 @@ fn indexAssociated(self_:Engine&)->Error {
             intmap::put(self_.source_orders, self_.global_order, key, 0);
         }
     }
-    for slot in 0..(self_.global_order.capacity as i64) {if !intmap::used(self_.source_orders,self_.global_order,slot as u32) {continue;}let entry_key=intmap::keyAt(self_.source_orders,self_.global_order,slot as u32);if self_.catalogs.implementation_names.contains(Qualified{0,entry_key, ..}) {continue;}let entry_found .= self_.catalogs.globals.get(entry_key);assert(entry_found!=null);let entry_val:u32=entry_found;let text=self_.pool.get(entry_key);let dot=lastDot(text);if !dot.present {continue;}let head=text[..dot.value];let member,present=self_.pool.lookup(text[dot.value+1..]);if !present {continue;}var identity=opt::none<Identity>();let name,present=self_.pool.lookup(head);if present {let scalar_lookup_18 .= self_.catalogs.nominal_names.get(Qualified{0,name, ..});if scalar_lookup_18 && self_.nominals[scalar_lookup_18].alias==0 {let index:u32=scalar_lookup_18;identity=opt::some(self_.nominals[index].identity);}}
+    for slot in 0..(self_.global_order.capacity as i64) {if !intmap::used(self_.source_orders,self_.global_order,slot as u32) {continue;}let entry_key=intmap::keyAt(self_.source_orders,self_.global_order,slot as u32);let text=self_.pool.get(entry_key);let dot=lastDot(text);if !dot.present {continue;}if self_.catalogs.implementation_names.contains(Qualified{0,entry_key, ..}) {continue;}let entry_found .= self_.catalogs.globals.get(entry_key);assert(entry_found!=null);let entry_val:u32=entry_found;let head=text[..dot.value];let member,present=self_.pool.lookup(text[dot.value+1..]);if !present {continue;}var identity=opt::none<Identity>();let name,present=self_.pool.lookup(head);if present {let scalar_lookup_18 .= self_.catalogs.nominal_names.get(Qualified{0,name, ..});if scalar_lookup_18 && self_.nominals[scalar_lookup_18].alias==0 {let index:u32=scalar_lookup_18;identity=opt::some(self_.nominals[index].identity);}}
         if !identity.present && self_.builtin_catalog {let builtin=types::numericBuiltin(head);if builtin!=0 {identity=opt::some(Identity{0,builtin, ..});}else if head=="Bool" {identity=opt::some(Identity{0,types::boolean, ..});}else if head=="Unit" {identity=opt::some(Identity{0,types::unit, ..});}else if head=="Array" {identity=opt::some(Identity{0,0xffffffff, ..});}else if head=="Function" {identity=opt::some(Identity{0,0xfffffffc, ..});}else {let kind=storage::named(head);if kind.present {identity=opt::some(Identity{0xffffffff,kind.value, ..});}}}
         if identity.present {let owner=identity.value;if owner.unit!=0 && owner.unit!=self_.unit && !(self_.builtin_catalog && storage::identity(owner.unit,owner.decl).present) {continue;}let operator=memberOperator(text[dot.value+1..]);let index=self_.associated.len as u32;self_.associated.push(Associated{owner,member,operator,entry_val, ..});if operator!=types::Operator.none && self_.bindings[entry_val].capability_parameters.own!=0 {let err=self_.diagnostic(Code.own_parameter,self_.bindings[entry_val].declaration);if err!=Error.none {return err;}}self_.catalogs.associated_members.insert(AssociatedMember{owner,member, ..},index);if operator!=types::Operator.none {self_.catalogs.associated_ops.insert(AssociatedKey{owner,operator, ..},index);}}
     }return Error.none;
@@ -1703,10 +1718,11 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:types
         a=b;an=bn;
     }
     if an.tag==types::Tag.variable || (bn.tag==types::Tag.variable && !types::isNumeric(an.tag)) {
-        if an.tag!=types::Tag.variable && bn.tag==types::Tag.variable && self_.pendingLiteralKind(b)!=0 {
+        let lit_kb:u8=if an.tag!=types::Tag.variable && bn.tag==types::Tag.variable {self_.pendingLiteralKind(b)} else {0};
+        if lit_kb!=0 {
             let ident_a=self_.identityOf(a);
             if ident_a.present {
-                let lit_k=self_.pendingLiteralKind(b);
+                let lit_k=lit_kb;
                 let mark_p=self_.types.mark();
                 let pend_p=self_.pending.len;
                 let choice,err=self_.tryAssociated(ident_a.value,member,operator,a,b,source);
@@ -1730,7 +1746,9 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:types
                     },
                 }
             }
-        } else if an.tag==types::Tag.variable && bn.tag!=types::Tag.variable && self_.pendingLiteralKind(a)!=0 {
+        } else {
+        let lit_ka:u8=if an.tag==types::Tag.variable && bn.tag!=types::Tag.variable {self_.pendingLiteralKind(a)} else {0};
+        if lit_ka!=0 {
             let rident=self_.identityOf(b);
             if rident.present {
                 var eff_op=operator;
@@ -1739,7 +1757,7 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:types
                 if rname.len!=0 {
                     let rsym,rok=self_.pool.lookup(rname);
                     if rok {
-                        let lit_k=self_.pendingLiteralKind(a);
+                        let lit_k=lit_ka;
                         let mark_p=self_.types.mark();
                         let pend_p=self_.pending.len;
                         let rchoice,rerr=self_.tryAssociated(rident.value,rsym,types::Operator.none,a,b,source);
@@ -1765,6 +1783,7 @@ recursive fn dispatch(self_:Engine&,left:u32,right:u32,member:u32,operator:types
                     }
                 }
             }
+        }
         }
         if self_.member_templates.len!=0 {
             let tchoice,terr=self_.tryTraitBinaryDispatch(a,b,member,operator,source,true);
@@ -2125,12 +2144,43 @@ fn indexPrelude(base:PreludeMethods&,imported:const ImportedCatalog&) {
     }
 }
 
+fn buildPreludeMethodsFrozen(prelude:const squid_reuse_principal_interface::Interface&)->PreludeMethods {
+    var base=PreludeMethods{..};
+    let imported=ImportedCatalog{frozen:opt::some(frozenProducer(prelude)),kind:ImportedCatalog_kind.catalog, ..};
+    indexPrelude(base,imported);
+    return base;
+}
+fn buildPreludeMethodsLive(prelude:const Checked&)->PreludeMethods {
+    var base=PreludeMethods{..};
+    let imported=ImportedCatalog{producer:opt::some(liveProducer(prelude)),kind:ImportedCatalog_kind.catalog, ..};
+    indexPrelude(base,imported);
+    return base;
+}
+
 // Peek only at a complete prelude already decoded in this worker. Never
 // request another producer or borrow a partial declaration batch here.
 fn preludeMethods(self_:const Engine&)->PreludeMethods {
     if self_.prelude_unit==0 || !self_.defersAssociated() || !self_.canResolveAssociatedTargets() {return PreludeMethods{..};}
     let project .= self_.producer_storage.value.context.borrow();
-    if project==null || project.persistent_cache==0 {return PreludeMethods{..};}
+    if project==null {return PreludeMethods{..};}
+    if project.prelude_methods_slot!=0 {
+        var base=squid_reuse_project_check::serial_prelude_methods[project.prelude_methods_slot-1];
+        if self_.prelude_unit==1 && project.prelude_producer_slot!=0 {
+            base.source=squid_reuse_project_check::serial_prelude_producers[project.prelude_producer_slot-1].interface.associated;
+            return base;
+        }
+        let verified .= project.source.compiledModule(self_.prelude_unit);
+        if verified {
+            base.source=verified.interface.associated;
+            return base;
+        }
+        let live .= project.checkedModule(self_.prelude_unit);
+        if live && live.valid {
+            base.source=live.checked.associated;
+        }
+        return base;
+    }
+    if project.persistent_cache==0 {return PreludeMethods{..};}
     let cache .= project.persistentCache();
     // A verified library already owns a complete interface. Workers only
     // receive packets for fresh modules, including a replaced prelude.
@@ -3070,7 +3120,43 @@ reusable[] var equation_fields:types::Field[>..];
 fn deinit(self_:AssociatedMemo&) {self_.types.deinit(associated_map_slots);self_.rows.deinit(associated_map_slots);self_.projections.deinit(projection_memo_values);}
 recursive fn normalizeAssociated(self_:Engine&,root:u32,source:u32,requirements:bool)->u32,Error {let head_id=self_.types.head(root,0);let head_node=self_.types.node(head_id);if head_id<=types::never || head_node.tag==types::Tag.variable || head_node.tag==types::Tag.type_constructor || types::closedHeight(self_.types,head_id)!=0 {return head_id,Error.none;}var memo=AssociatedMemo{..};var active=IdBuffer{..};let result,err=self_.normalizeAssociatedNode(head_id,source,requirements,memo,active,0);active.deinit(equation_type_ids);memo.deinit();return result,err;}
 recursive fn normalizeAssociatedNode(self_:Engine&,root:u32,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {let id=self_.types.head(root,0);let node=self_.types.node(id);if id<=types::never || node.tag==types::Tag.variable || node.tag==types::Tag.type_constructor || types::closedHeight(self_.types,id)!=0 {return id,Error.none;}let scalar_lookup_42 .= memo.types.get(id);if scalar_lookup_42 {let known:u32=scalar_lookup_42;return known,Error.none;}if depth>=256 {let err=self_.diagnostic(Code.associated_limit,source);return id,err;}let allowed,err=self_.associatedStep(source);if err!=Error.none || !allowed {return id,err;}let result,err=normalizeAssociatedShape(self_,id,node,source,requirements,memo,active,depth);if err!=Error.none {return 0,err;}memo.types.insert(id,result,associated_map_slots);return result,Error.none;}
-recursive fn normalizeAssociatedShape(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {let tag=node.tag;if tag==types::Tag.projection || tag==types::Tag.nominal || tag==types::Tag.product {var span=types::List{node.a,node.b, ..};if tag!=types::Tag.product {span=types::List{start:node.c,len:self_.types.nominalArguments(node).len as u32, ..};}let prior=equation_type_ids.alloc_slice(span.len);let children=selectedTypeChildren(self_.types,node);for value,index in children {prior[index]=value;}let values=equation_type_ids.alloc_slice(prior.len);let result,err=normalizeAssociatedChildren(self_,id,node,source,requirements,memo,active,depth,prior,values);equation_type_ids.free_slice(values);equation_type_ids.free_slice(prior);return result,err;}if tag==types::Tag.function {let a,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let b,err=self_.normalizeAssociatedNode(node.b,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let row,err=self_.normalizeAssociatedRow(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if a==node.a && b==node.b && row==node.c {return id,Error.none;}return self_.types.functionWithEffects(a,b,row);}if tag==types::Tag.record {let fields=equation_fields.alloc_slice(node.b);let result,err=normalizeAssociatedRecord(self_,id,node,source,requirements,memo,active,depth,fields);equation_fields.free_slice(fields);return result,err;}if tag==types::Tag.array || tag==types::Tag.list || tag==types::Tag.cursor || tag==types::Tag.resolver || tag==types::Tag.provider {let child,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}var row=node.c;if tag==types::Tag.provider {let value,err=self_.normalizeAssociatedRow(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}row=value;}if child==node.a && row==node.c {return id,Error.none;}if tag==types::Tag.resolver {return self_.types.resolver(child);}if tag==types::Tag.provider {return self_.types.provider(child,row);}return self_.types.sequence(tag,child);}if tag==types::Tag.usage {let child,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if child==node.a {return id,Error.none;}let kind,valid=types::usageKindFromCode(node.b);assert(valid);return self_.types.usage(child,kind,node.c);}if tag==types::Tag.state_provider {let a,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let b,err=self_.normalizeAssociatedNode(node.b,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let c,err=self_.normalizeAssociatedNode(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if a==node.a && b==node.b && c==node.c {return id,Error.none;}return self_.types.stateProvider(a,b,c);}return id,Error.none;}
+recursive fn normalizeAssociatedShape(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {
+    let tag=node.tag;
+    if tag==types::Tag.projection || tag==types::Tag.nominal || tag==types::Tag.product {
+        let children=selectedTypeChildren(self_.types,node);
+        let count=children.len;
+        if tag==types::Tag.nominal && count==0 {return id,Error.none;}
+        if count<=8 {
+            var prior_buf:u32[8]=[0;8];
+            var values_buf:u32[8]=[0;8];
+            for value,index in children {prior_buf[index]=value;}
+            return normalizeAssociatedChildren(self_,id,node,source,requirements,memo,active,depth,prior_buf[..count],values_buf[..count]);
+        }
+        let prior=equation_type_ids.alloc_slice(count);
+        for value,index in children {prior[index]=value;}
+        let values=equation_type_ids.alloc_slice(count);
+        let result,err=normalizeAssociatedChildren(self_,id,node,source,requirements,memo,active,depth,prior,values);
+        equation_type_ids.free_slice(values);
+        equation_type_ids.free_slice(prior);
+        return result,err;
+    }
+    if tag==types::Tag.function {let a,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let b,err=self_.normalizeAssociatedNode(node.b,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let row,err=self_.normalizeAssociatedRow(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if a==node.a && b==node.b && row==node.c {return id,Error.none;}return self_.types.functionWithEffects(a,b,row);}
+    if tag==types::Tag.record {
+        if node.b==0 {return id,Error.none;}
+        if node.b<=8 {
+            var fields_buf:types::Field[8]=[types::Field{..};8];
+            return normalizeAssociatedRecord(self_,id,node,source,requirements,memo,active,depth,fields_buf[..node.b]);
+        }
+        let fields=equation_fields.alloc_slice(node.b);
+        let result,err=normalizeAssociatedRecord(self_,id,node,source,requirements,memo,active,depth,fields);
+        equation_fields.free_slice(fields);
+        return result,err;
+    }
+    if tag==types::Tag.array || tag==types::Tag.list || tag==types::Tag.cursor || tag==types::Tag.resolver || tag==types::Tag.provider {let child,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}var row=node.c;if tag==types::Tag.provider {let value,err=self_.normalizeAssociatedRow(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}row=value;}if child==node.a && row==node.c {return id,Error.none;}if tag==types::Tag.resolver {return self_.types.resolver(child);}if tag==types::Tag.provider {return self_.types.provider(child,row);}return self_.types.sequence(tag,child);}
+    if tag==types::Tag.usage {let child,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if child==node.a {return id,Error.none;}let kind,valid=types::usageKindFromCode(node.b);assert(valid);return self_.types.usage(child,kind,node.c);}
+    if tag==types::Tag.state_provider {let a,err=self_.normalizeAssociatedNode(node.a,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let b,err=self_.normalizeAssociatedNode(node.b,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let c,err=self_.normalizeAssociatedNode(node.c,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}if a==node.a && b==node.b && c==node.c {return id,Error.none;}return self_.types.stateProvider(a,b,c);}
+    return id,Error.none;
+}
 recursive fn normalizeAssociatedChildren(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,prior:const u32[:],values:u32[:])->u32,Error {var changed=false;for child,index in prior {let next,err=self_.normalizeAssociatedNode(child,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}changed=changed || next!=child;values[index]=next;}if node.tag==types::Tag.product {if !changed {return id,Error.none;}return self_.types.product(values);}if node.tag==types::Tag.nominal {if !changed {return id,Error.none;}return self_.types.nominal(Identity{node.a,node.b, ..},values);}return normalizeAssociatedProjection(self_,id,node,source,requirements,memo,active,depth,values,changed);}
 recursive fn normalizeAssociatedRecord(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,fields:types::Field[:])->u32,Error {var changed=false;for index in 0..node.b {let field=self_.types.recordField(node,index);let next,err=self_.normalizeAssociatedNode(field.ty,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}changed=changed || next!=field.ty;fields[index]=types::Field{name:field.name,ty:next, ..};}if !changed {return id,Error.none;}return self_.types.record(fields);}
 recursive fn normalizeAssociatedProjection(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:const u32[:],changed:bool)->u32,Error {
@@ -3133,8 +3219,61 @@ recursive fn normalizeTupleFields(self_:Engine&,id:u32,node:types::Node,source:u
 recursive fn normalizeAssociatedProjectionBound(self_:Engine&,id:u32,identity:Identity,name:u32,index:u32,contract:Contract,member_index:u32,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:const u32[:],changed:bool,old:const u32[:],fresh:u32[:],old_rows:const u32[:],fresh_rows:u32[:],shapes:const u32[:])->u32,Error {let member=self_.contract_members[member_index];for &variable in fresh {let root,err=self_.types.fresh();if err!=Error.none {return 0,err;}variable=root;}for &row in fresh_rows {let root,err=self_.types.freshEffects();if err!=Error.none {return 0,err;}row=root;}for shape,ordinal in shapes {let expected,err=self_.types.substituteWithRows(shape,old,fresh,old_rows,fresh_rows);if err!=Error.none {return 0,err;}let err=self_.constrain(expected,arguments[ordinal],source);if err!=Error.none {return 0,err;}}let equation,err=self_.implementationEquation(identity,name,arguments);if err!=Error.none {return 0,err;}if equation.present {return equation.value,Error.none;}let provisional,err=self_.provisionalEquation(identity,name,arguments);if err!=Error.none {return 0,err;}if provisional.present {let err=active.append(member_index);if err!=Error.none {return 0,err;}let result,error=self_.normalizeAssociatedNode(provisional.value,source,requirements,memo,active,depth+1);active.resize(active.items.len-1);return result,error;}let lexical,err=self_.contractGiven(identity,arguments);if err!=Error.none {return 0,err;}var selected_present=false;var selected_member_ty:u32=0;if contract.requires_implementation && !lexical {let matched,mty,err=self_.resolveTraitImpl(identity,arguments,name,source);if err!=Error.none {return 0,err;}selected_present=matched;selected_member_ty=mty;}if selected_present && member.kind!=iface::ContractMemberKind.defined_type && selected_member_ty!=0 {return selected_member_ty,Error.none;}if requirements {let err=normalizeAssociatedRequirements(self_,index,identity,source,arguments,old,fresh,old_rows,fresh_rows,selected_present,lexical);if err!=Error.none {return 0,err;}}if member.kind!=iface::ContractMemberKind.defined_type {if !changed {return id,Error.none;}return self_.types.projection(identity,name,arguments);}let err=active.append(member_index);if err!=Error.none {return 0,err;}let result,error=normalizeAssociatedExpansion(self_,member,source,requirements,memo,active,depth,arguments,old,fresh,old_rows,fresh_rows,member_index);active.resize(active.items.len-1);return result,error;}
 recursive fn normalizeAssociatedRequirements(self_:Engine&,index:u32,identity:Identity,source:u32,arguments:const u32[:],old:const u32[:],fresh:const u32[:],old_rows:const u32[:],fresh_rows:const u32[:],selected:bool,lexical:bool)->Error {let err=self_.resolveContract(index);if err!=Error.none {return err;}let contract=self_.contracts[index];for predicate in self_.contract_predicates[contract.predicates.start..contract.predicates.start+contract.predicates.len] {let instantiated,err=self_.substitutePredicate(predicate,old,fresh,old_rows,fresh_rows);if err!=Error.none {return err;}instantiated.source=source;instantiated.explicit=true;instantiated.qualification_unit=self_.unit;instantiated.qualification_span=opt::some(self_.tree.span(source));if instantiated.kind==types::ObligationKind.type_eq {let same,err=self_.types.equalSymbolic(instantiated.ty,instantiated.result);if err!=Error.none {return err;}if same {continue;}}if self_.closed_type_variables && !self_.implicit_row_parameters && self_.current==0 {let open,err=self_.requirementOpen(instantiated);if err!=Error.none {return err;}if open {let err=self_.diagnostic(Code.missing_predicate,source);if err!=Error.none {return err;}}}let err=self_.appendPending(PendingObligation{ value:instantiated, owner:self_.current, suspended:true, .. });if err!=Error.none {return err;}}if contract.requires_implementation && !selected && !lexical {let pack,err=self_.types.product(arguments);if err!=Error.none {return err;}let requirement=types::Obligation{ ty:pack, kind:types::ObligationKind.contract, source:source, identity:identity, explicit:true, .. };if self_.closed_type_variables && !self_.implicit_row_parameters && self_.current==0 && !self_.checking_implementation.present {var code=Code.missing_implementation;let open,err=self_.requirementOpen(requirement);if err!=Error.none {return err;}if open {code=Code.missing_predicate;}let err=self_.diagnostic(code,source);if err!=Error.none {return err;}}let err=self_.appendPending(PendingObligation{ value:requirement, owner:self_.current, suspended:true, .. });if err!=Error.none {return err;}}return Error.none;}
 recursive fn normalizeAssociatedExpansion(self_:Engine&,member:ContractMember,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:const u32[:],old:const u32[:],fresh:const u32[:],old_rows:const u32[:],fresh_rows:const u32[:],member_index:u32)->u32,Error {let expanded,err=self_.types.substituteWithRows(member.root,old,fresh,old_rows,fresh_rows);if err!=Error.none {return 0,err;}let normalized,err=self_.normalizeAssociatedNode(expanded,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}let span,err=self_.types.saveList(arguments);if err!=Error.none {return 0,err;}let err=buffers::push(memo.projections,ProjectionMemo{member:member_index,arguments:span,result:normalized, ..},projection_memo_values);return normalized,err;}
-recursive fn normalizeAssociatedRow(self_:Engine&,root:u32,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {let scalar_lookup_44 .= memo.rows.get(root);if scalar_lookup_44 {let known:u32=scalar_lookup_44;return known,Error.none;}if depth>=256 {return 0,Error.type_limit;}let id,err=self_.types.resolveEffects(root,0);if err!=Error.none {return 0,err;}let row=self_.types.row(id);let labels=equation_type_ids.alloc_slice(row.labels.len);let type_span_37=checkedRowLabels(self_.types,id);for index in 0..(type_span_37.len as i64) {let value=self_.types.effects.list(type_span_37)[index];labels[index]=value;}let result,error=normalizeAssociatedLabels(self_,id,row,source,requirements,memo,active,depth,labels);equation_type_ids.free_slice(labels);if error!=Error.none {return 0,error;}memo.rows.insert(root,result,associated_map_slots);return result,Error.none;}
-recursive fn normalizeAssociatedLabels(self_:Engine&,id:u32,row:effects::Row,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,labels:u32[:])->u32,Error {var changed=false;for &label in labels {let err=self_.types.chargeProjection();if err!=Error.none {return 0,err;}let operation=self_.types.operation(label);let arguments=equation_type_ids.alloc_slice(self_.types.operationArguments(label).len);let type_span_38=checkedOperationArguments(self_.types,label);for index in 0..(type_span_38.len as i64) {let value=self_.types.list(type_span_38)[index];arguments[index]=value;}let next,error=normalizeAssociatedOperation(self_,operation,source,requirements,memo,active,depth,arguments);equation_type_ids.free_slice(arguments);if error!=Error.none {return 0,error;}changed=changed || next!=label;label=next;}if !changed {return id,Error.none;}let result,err=self_.types.effects.rowAt(labels,row.tail,row.cursor);return result,types::effectError(err);}
+recursive fn normalizeAssociatedRow(self_:Engine&,root:u32,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {
+    if root==0 {return 0,Error.none;}
+    let scalar_lookup_44 .= memo.rows.get(root);
+    if scalar_lookup_44 {let known:u32=scalar_lookup_44;return known,Error.none;}
+    if depth>=256 {return 0,Error.type_limit;}
+    let id,err=self_.types.resolveEffects(root,0);
+    if err!=Error.none {return 0,err;}
+    let row=self_.types.row(id);
+    if row.labels.len==0 {memo.rows.insert(root,id,associated_map_slots);return id,Error.none;}
+    let type_span_37=checkedRowLabels(self_.types,id);
+    let label_count=type_span_37.len as i64;
+    if label_count<=8 {
+        var labels_buf:u32[8]=[0;8];
+        for index in 0..label_count {labels_buf[index]=self_.types.effects.list(type_span_37)[index];}
+        let result,error=normalizeAssociatedLabels(self_,id,row,source,requirements,memo,active,depth,labels_buf[..label_count]);
+        if error!=Error.none {return 0,error;}
+        memo.rows.insert(root,result,associated_map_slots);
+        return result,Error.none;
+    }
+    let labels=equation_type_ids.alloc_slice(label_count);
+    for index in 0..label_count {labels[index]=self_.types.effects.list(type_span_37)[index];}
+    let result,error=normalizeAssociatedLabels(self_,id,row,source,requirements,memo,active,depth,labels);
+    equation_type_ids.free_slice(labels);
+    if error!=Error.none {return 0,error;}
+    memo.rows.insert(root,result,associated_map_slots);
+    return result,Error.none;
+}
+recursive fn normalizeAssociatedLabels(self_:Engine&,id:u32,row:effects::Row,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,labels:u32[:])->u32,Error {
+    var changed=false;
+    for &label in labels {
+        let err=self_.types.chargeProjection();
+        if err!=Error.none {return 0,err;}
+        let operation=self_.types.operation(label);
+        let type_span_38=checkedOperationArguments(self_.types,label);
+        let arg_count=type_span_38.len as i64;
+        var next:u32=0;
+        var error=Error.none;
+        if arg_count<=8 {
+            var args_buf:u32[8]=[0;8];
+            for index in 0..arg_count {args_buf[index]=self_.types.list(type_span_38)[index];}
+            next,error=normalizeAssociatedOperation(self_,operation,source,requirements,memo,active,depth,args_buf[..arg_count]);
+        } else {
+            let arguments=equation_type_ids.alloc_slice(arg_count);
+            for index in 0..arg_count {arguments[index]=self_.types.list(type_span_38)[index];}
+            next,error=normalizeAssociatedOperation(self_,operation,source,requirements,memo,active,depth,arguments);
+            equation_type_ids.free_slice(arguments);
+        }
+        if error!=Error.none {return 0,error;}
+        changed=changed || next!=label;
+        label=next;
+    }
+    if !changed {return id,Error.none;}
+    let result,err=self_.types.effects.rowAt(labels,row.tail,row.cursor);
+    return result,types::effectError(err);
+}
 recursive fn normalizeAssociatedOperation(self_:Engine&,operation:types::Operation,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64,arguments:u32[:])->u32,Error {for &argument in arguments {let root,err=self_.normalizeAssociatedNode(argument,source,requirements,memo,active,depth+1);if err!=Error.none {return 0,err;}argument=root;}return self_.types.internScopedOperation(operation.identity,operation.instance,arguments);}
 fn validateMemberRequirements(self_:Engine&,index:u32)->Error {let member=self_.contract_members[index];if member.root==0 || member.contract.unit!=self_.unit {return Error.none;}let contract_index:u32={let scalar_lookup_45 .= self_.catalogs.contract_identities.get(member.contract);assert(scalar_lookup_45!=null);let scalar_value_45:u32=scalar_lookup_45;scalar_value_45};let contract=self_.contracts[contract_index];let source:u32={let scalar_lookup_46 .= self_.member_sources.get(index);assert(scalar_lookup_46!=null);let scalar_value_46:u32=scalar_lookup_46;scalar_value_46};let start=self_.pending.len;let err=validateMemberRequirementsBody(self_,member,contract,source,start);self_.pending.resize(start);return err;}
 fn validateMemberRequirementsBody(self_:Engine&,member:ContractMember,contract:Contract,source:u32,start:i64)->Error {let normalized,err=self_.normalizeAssociated(member.root,source,true);if err!=Error.none {return err;}var cursor=start;while cursor<self_.pending.len {let pending=self_.pending[cursor];let wanted=pending.value;if wanted.kind==types::ObligationKind.contract && wanted.identity==contract.identity {cursor+=1;continue;}var supplied=false;for given in self_.contract_predicates[contract.predicates.start..contract.predicates.start+contract.predicates.len] {let same,err=self_.unifyRequirement(wanted,given);if err!=Error.none {return err;}if same {supplied=true;break;}}if supplied {cursor+=1;continue;}let open,err=self_.requirementOpen(wanted);if err!=Error.none {return err;}if open || wanted.kind==types::ObligationKind.contract {let err=self_.diagnostic(Code.missing_predicate,source);if err!=Error.none {return err;}cursor+=1;continue;}self_.pending[cursor].suspended=false;let attempted,err=self_.attemptPending(cursor,self_.pending[cursor]);if err!=Error.none {return err;}if !self_.pending[cursor].solved {let err=self_.diagnostic(Code.missing_predicate,source);if err!=Error.none {return err;}}cursor+=1;}return Error.none;}
@@ -9983,18 +10122,83 @@ fn disambiguatePendingStringMember(self_:Engine&,var_id:u32,name:u32,source:u32)
  }
  return 0,Error.none;
 }
+var pending_lit_gen:u64=0;
+var pending_lit_epoch:u64=0;
+var pending_lit_len:i64=0;
+var pending_lit_count:i64=0;
+var pending_lit_stamp:u32=0;
+var pending_lit_stamps:u32[>..<]=[];
+var pending_lit_table:u64[>..<]=[];
 fn pendingLiteralKind(self_:const Engine&,id:u32)->u8 {
  if id==0 || self_.pending_literals.len==0 {return 0;}
  let root=self_.types.head(id,0);
- if self_.types.node(root).tag!=types::Tag.variable {return 0;}
- var i=self_.pending_literals.len;
- while i>0 {
-  i-=1;
-  let lit=self_.pending_literals[i];
-  if lit.validated {continue;}
-  if self_.types.head(lit.ty,0)==root {return if lit.is_string {3} else if lit.is_float {2} else {1};}
+ if !types::isVar(self_.types.node(root).tag) {return 0;}
+ let n=self_.pending_literals.len;
+ if n<12 || self_.types.owner_generation==0 || self_.types.associated_equations.count!=0 {
+  var i=n;
+  while i>0 {
+   i-=1;
+   let lit=self_.pending_literals[i];
+   if lit.validated {continue;}
+   if self_.types.head(lit.ty,0)==root {return if lit.is_string {3} else if lit.is_float {2} else {1};}
+  }
+  return 0;
  }
- return 0;
+ if pending_lit_gen!=self_.types.owner_generation || pending_lit_epoch!=self_.types.mutation_epoch || pending_lit_len!=n {
+  var cap:i64=64;
+  while cap<n*2+16 {cap*=2;}
+  if pending_lit_table.len<cap {
+   pending_lit_table.resize(cap,0);
+   pending_lit_stamps.resize(cap,0);
+  } else if pending_lit_table.len>cap {
+   pending_lit_table.resize(cap);
+   pending_lit_stamps.resize(cap);
+  }
+  pending_lit_stamp+=1;
+  if pending_lit_stamp==0 {
+   for i in 0..cap {pending_lit_stamps[i]=0;}
+   pending_lit_stamp=1;
+  }
+  let stamp=pending_lit_stamp;
+  let mask=(cap-1) as u64;
+  var active:i64=0;
+  for lit in self_.pending_literals {
+   if lit.validated {continue;}
+   let r=self_.types.head(lit.ty,0);
+   if !types::isVar(self_.types.node(r).tag) {continue;}
+   let k:u64=if lit.is_string {3} else if lit.is_float {2} else {1};
+   let p=(r as u64)*0x9e3779b97f4a7c15;
+   var slot=((p^(p>>32)) & mask) as i64;
+   loop {
+    if pending_lit_stamps[slot]!=stamp {
+     pending_lit_stamps[slot]=stamp;
+     pending_lit_table[slot]=((r as u64)<<8)|k;
+     active+=1;
+     break;
+    }
+    if (pending_lit_table[slot]>>8) as u32==r {
+     pending_lit_table[slot]=((r as u64)<<8)|k;
+     break;
+    }
+    slot=(slot+1) & (mask as i64);
+   }
+  }
+  pending_lit_gen=self_.types.owner_generation;
+  pending_lit_epoch=self_.types.mutation_epoch;
+  pending_lit_len=n;
+  pending_lit_count=active;
+ }
+ if pending_lit_count==0 {return 0;}
+ let stamp=pending_lit_stamp;
+ let mask=(pending_lit_table.len-1) as u64;
+ let p=(root as u64)*0x9e3779b97f4a7c15;
+ var slot=((p^(p>>32)) & mask) as i64;
+ loop {
+  if pending_lit_stamps[slot]!=stamp {return 0;}
+  let cur=pending_lit_table[slot];
+  if (cur>>8) as u32==root {return (cur & 0xff) as u8;}
+  slot=(slot+1) & (mask as i64);
+ }
 }
 fn canUnifyPendingWith(self_:const Engine&,var_id:u32,concrete_ty:u32)->bool {
  let kind=self_.pendingLiteralKind(var_id);
@@ -10512,6 +10716,7 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
   let root=self_.types.head(lit.ty,0);
   if self_.types.node(root).tag==types::Tag.variable {continue;}
   self_.pending_literals[i].validated=true;
+  pending_lit_gen=0;
   let verr=self_.validatePendingLiteral(lit,root);
   if verr!=Error.none {return changed,verr;}
  }
@@ -10525,6 +10730,7 @@ fn resolvePendingLiterals(self_:Engine&,group:const u32[:],all:bool=false)->bool
   remaining+=1;
  }
  self_.pending_literals.resize(remaining);
+ pending_lit_gen=0;
  return changed,Error.none;
 }
 fn integerLiteral(self_:Engine&,id:u32,node:ast::Node,expected:u32,negative:bool=false)->u32,Error {
@@ -12585,15 +12791,24 @@ recursive fn binaryMemberSignature(self_:Engine&,index:u32)->u32[2],u32,Error {
     return [self_.types.head(first.a,0),self_.types.head(second.a,0)],self_.types.head(second.b,0),Error.none;
 }
 recursive fn solveFields(self_:Engine&)->Error {return self_.solveFieldsFrom(0);}
-recursive fn solveFieldsFrom(self_:Engine&,start:i64)->Error {var progress=true;while progress {progress=false;var cursor=start;loop {if self_.selected_globals.len!=0 {return Error.none;}let err=self_.syncPendingQueue();if err!=Error.none {return err;}let selected=self_.pending_queue.take(cursor);if !selected.present {break;}let index=selected.value;cursor=index+1;let pending=self_.pending[index];if pending.solved {self_.pending_queue.complete(index);continue;}if pending.suspended {self_.pending_queue.requeue(index);continue;}if pending.wait_target!=0 {let state .= self_.global_states.get(pending.wait_target);assert(state);if state.state!=State.complete {self_.pending_queue.requeue(index);continue;}self_.pending[index].wait_target=0;}let made,err=self_.attemptPending(index,pending);if err!=Error.none {return err;}progress=progress || made;let err=self_.syncPendingQueue();if err!=Error.none {return err;}if index>=self_.pending.len {continue;}let after=self_.pending[index];if after.solved {self_.pending_queue.complete(index);}else if after.value.kind==types::ObligationKind.effect_operation && !after.suspended {let err=self_.pending_queue.watch(self_.types,index,[after.value.other,after.value.signature],false,false);if err!=Error.none {return err;}}else if after.value.kind==types::ObligationKind.callee_use && !after.suspended && self_.calleeSettled(after.value.identity.decl) {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty],false,false);if err!=Error.none {return err;}}else if after.value.kind==types::ObligationKind.dispatch && !after.suspended && (self_.pendingLiteralKind(after.value.ty)!=0 || self_.pendingLiteralKind(after.value.other)!=0) {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty,after.value.other,after.value.result],false,false);if err!=Error.none {return err;}}else {let input,err=self_.pendingSelectionInput(after);if err!=Error.none {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if err!=Error.none {return err;}}else {self_.pending_queue.requeue(index);}}}}return Error.none;}
-fn pendingSelectionInput(self_:Engine&,pending:PendingObligation)->opt::Option<u32>,Error {if pending.suspended {return opt::none<u32>(),Error.none;}var input:u32=0;match pending.value.kind {field,writable_field,dispatch=>{input=pending.value.ty;},result_dispatch=>{input=pending.value.result;},_=>{return opt::none<u32>(),Error.none;},}let root,err=self_.types.resolve(input,0);if err!=Error.none {return opt::none<u32>(),err;}if self_.types.node(root).tag!=types::Tag.variable {return opt::none<u32>(),Error.none;}return opt::some(input),Error.none;}
+recursive fn solveFieldsFrom(self_:Engine&,start:i64)->Error {var progress=true;while progress {progress=false;var cursor=start;loop {if self_.selected_globals.len!=0 {return Error.none;}let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}let selected=self_.pending_queue.take(cursor);if !selected.present {break;}let index=selected.value;cursor=index+1;let pending=self_.pending[index];if pending.solved {self_.pending_queue.complete(index);continue;}if pending.suspended {self_.pending_queue.requeue(index);continue;}if pending.wait_target!=0 {let state .= self_.global_states.get(pending.wait_target);assert(state);if state.state!=State.complete {self_.pending_queue.requeue(index);continue;}self_.pending[index].wait_target=0;}let made,err=self_.attemptPending(index,pending);if squid_error::failed(err) {return err;}progress=progress || made;let err=self_.syncPendingQueue();if squid_error::failed(err) {return err;}if index>=self_.pending.len {continue;}let after=self_.pending[index];if after.solved {self_.pending_queue.complete(index);}else if !after.suspended {
+    var watched=false;
+    match after.value.kind {
+        effect_operation=>{let err=self_.pending_queue.watch(self_.types,index,[after.value.other,after.value.signature],false,false);if squid_error::failed(err) {return err;}watched=true;},
+        callee_use=>{if self_.calleeSettled(after.value.identity.decl) {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty],false,false);if squid_error::failed(err) {return err;}watched=true;}},
+        dispatch=>{if self_.pendingLiteralKind(after.value.ty)!=0 || self_.pendingLiteralKind(after.value.other)!=0 {let err=self_.pending_queue.watch(self_.types,index,[after.value.ty,after.value.other,after.value.result],false,false);if squid_error::failed(err) {return err;}watched=true;}},
+        _=>{},
+    }
+    if !watched {let input,err=self_.pendingSelectionInput(after);if squid_error::failed(err) {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if squid_error::failed(err) {return err;}}else {self_.pending_queue.requeue(index);}}
+}else {let input,err=self_.pendingSelectionInput(after);if squid_error::failed(err) {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if squid_error::failed(err) {return err;}}else {self_.pending_queue.requeue(index);}}}}return Error.none;}
+fn pendingSelectionInput(self_:Engine&,pending:PendingObligation)->opt::Option<u32>,Error {if pending.suspended {return opt::none<u32>(),Error.none;}var input:u32=0;match pending.value.kind {field,writable_field,dispatch=>{input=pending.value.ty;},result_dispatch=>{input=pending.value.result;},_=>{return opt::none<u32>(),Error.none;},}let root,err=self_.types.resolve(input,0);if squid_error::failed(err) {return opt::none<u32>(),err;}if !types::isVar(self_.types.node(root).tag) {return opt::none<u32>(),Error.none;}return opt::some(input),Error.none;}
 fn calleeSettled(self_:const Engine&,binding:u32)->bool {if binding>=self_.bindings.len {return false;}if self_.bindings[binding].kind==iface::Kind.external {return true;}let state .= self_.global_states.get(binding);if !state {return false;}return state.state==State.complete && !state.on_stack;}
 inline fn syncPendingQueue(self_:Engine&)->Error {
     let queue .= self_.pending_queue;
     let length = self_.pending.len;
     if queue.entries.len > length { queue.truncate(length); }
     while queue.entries.len < length {
-        let err = queue.add(true); if err != Error.none { return err; }
+        let err = queue.add(true); if squid_error::failed(err) { return err; }
     }
     // With identical cursors and nonsaturated generations, observe has
     // neither a changed version nor a rollback to wake subscribers for.
@@ -12606,30 +12821,32 @@ inline fn syncPendingQueue(self_:Engine&)->Error {
     }
     return Error.none;
 }
-recursive fn attemptPending(self_:Engine&,index:i64,pending:PendingObligation)->bool,Error {let saved=self_.dependency_owner;self_.dependency_owner=opt::some(pending.owner);let err=self_.inferenceTransition();if err!=Error.none {self_.dependency_owner=saved;return false,err;}let result,error=attemptPendingBody(self_,index,pending);self_.dependency_owner=saved;return result,error;}
-recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligation)->bool,Error {let constraint=pending.value;let kind=constraint.kind;if kind==types::ObligationKind.callee_use {return self_.resolveUse(index);}
- if kind==types::ObligationKind.type_eq {let saved_cur=self_.current;let saved_impl=self_.checking_implementation;self_.current=pending.owner;{let il .= self_.implementation_bindings.get(pending.owner);if il {self_.checking_implementation=opt::some(il);}else {self_.checking_implementation=opt::none<u32>();}}let solved,err=self_.solveTypeEq(constraint);self_.current=saved_cur;self_.checking_implementation=saved_impl;if err!=Error.none {return false,err;}if solved {self_.pending[index].solved=true;}return solved,Error.none;}
- if kind==types::ObligationKind.contract {let root=self_.types.node(self_.types.head(constraint.ty,0));if root.tag!=types::Tag.product {return false,Error.none;}let matched,_,err=self_.resolveTraitImpl(constraint.identity,self_.types.list(types::List{root.a,root.b, ..}),0,constraint.source);if err!=Error.none {return false,err;}if matched {self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;}
- if kind==types::ObligationKind.collection {
-  var root,err=self_.types.resolve(constraint.ty,0);if err!=Error.none {return false,err;}
+recursive fn attemptPending(self_:Engine&,index:i64,pending:PendingObligation)->bool,Error {let saved=self_.dependency_owner;self_.dependency_owner=opt::some(pending.owner);let err=self_.inferenceTransition();if squid_error::failed(err) {self_.dependency_owner=saved;return false,err;}let result,error=attemptPendingBody(self_,index,pending);self_.dependency_owner=saved;return result,error;}
+recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligation)->bool,Error {let constraint=pending.value;match constraint.kind {
+ callee_use=>{return self_.resolveUse(index);},
+ type_eq=>{let saved_cur=self_.current;let saved_impl=self_.checking_implementation;self_.current=pending.owner;{let il .= self_.implementation_bindings.get(pending.owner);if il {self_.checking_implementation=opt::some(il);}else {self_.checking_implementation=opt::none<u32>();}}let solved,err=self_.solveTypeEq(constraint);self_.current=saved_cur;self_.checking_implementation=saved_impl;if squid_error::failed(err) {return false,err;}if solved {self_.pending[index].solved=true;}return solved,Error.none;},
+ contract=>{let root=self_.types.node(self_.types.head(constraint.ty,0));if root.tag!=types::Tag.product {return false,Error.none;}let matched,_,err=self_.resolveTraitImpl(constraint.identity,self_.types.list(types::List{root.a,root.b, ..}),0,constraint.source);if squid_error::failed(err) {return false,err;}if matched {self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;},
+ collection=>{
+  var root,err=self_.types.resolve(constraint.ty,0);if squid_error::failed(err) {return false,err;}
   if self_.pendingLiteralKind(root)==3 {
-   let text_ty,terr=self_.types.sequence(types::Tag.array,types::u32_type);if terr!=Error.none {return false,terr;}
-   let e1=self_.constrain(root,text_ty,constraint.source);if e1!=Error.none {return false,e1;}
-   let e2=self_.constrain(types::u32_type,constraint.result,constraint.source);if e2!=Error.none {return false,e2;}
+   let text_ty,terr=self_.types.sequence(types::Tag.array,types::u32_type);if squid_error::failed(terr) {return false,terr;}
+   let e1=self_.constrain(root,text_ty,constraint.source);if squid_error::failed(e1) {return false,e1;}
+   let e2=self_.constrain(types::u32_type,constraint.result,constraint.source);if squid_error::failed(e2) {return false,e2;}
    self_.pending[index].solved=true;return true,Error.none;
   }
-  let owner=self_.types.node(root);if owner.tag==types::Tag.variable || owner.tag==types::Tag.projection {return false,Error.none;}
+  let owner=self_.types.node(root);match owner.tag {variable,projection=>{return false,Error.none;},_=>{},}
   let element=storage::collectionElement(self_.types,self_.types.head(root,0),constraint.signature);
-  if element.present {let err=self_.constrain(element.value,constraint.result,constraint.source);if err!=Error.none {return false,err;}}
-  else {let err=self_.diagnostic(Code.type_mismatch,constraint.source);if err!=Error.none {return false,err;}}
+  if element.present {let err=self_.constrain(element.value,constraint.result,constraint.source);if squid_error::failed(err) {return false,err;}}
+  else {let err=self_.diagnostic(Code.type_mismatch,constraint.source);if squid_error::failed(err) {return false,err;}}
   self_.pending[index].solved=true;return true,Error.none;
- }
- if kind==types::ObligationKind.type_head {let head,err=self_.witnessResult(constraint.ty);if err!=Error.none {return false,err;}let root,err=self_.types.resolve(head,0);if err!=Error.none {return false,err;}if self_.types.node(root).tag==types::Tag.variable {return false,Error.none;}let err=self_.constrain(head,constraint.result,constraint.source);if err!=Error.none {return false,err;}self_.pending[index].solved=true;return true,Error.none;}
- if kind==types::ObligationKind.effect_handler {let a,err=self_.types.resolve(constraint.signature,0);if err!=Error.none {return false,err;}let b,err=self_.types.resolve(constraint.other,0);if err!=Error.none {return false,err;}let extended=self_.types.node(a);let residual=self_.types.node(b);if extended.tag!=types::Tag.function || residual.tag!=types::Tag.function {return false,Error.type_limit;}let solved,err=self_.handlerEquation(constraint.ty,extended.c,residual.c,constraint.source);if err!=Error.none {return false,err;}if solved {self_.pending[index].solved=true;}return solved,Error.none;}
- if kind==types::ObligationKind.effect_operation {let arguments,err=self_.types.resolve(constraint.other,0);if err!=Error.none {return false,err;}let closed,err=self_.types.equalClosed(arguments,arguments);if err!=Error.none {return false,err;}if !closed {return false,Error.none;}let pack=self_.types.node(arguments);if pack.tag!=types::Tag.product {return false,Error.type_limit;}let owned=equation_type_ids.alloc_slice(pack.b);let type_span_109=checkedTypeList(self_.types,types::List{pack.a,pack.b, ..});for position in 0..(type_span_109.len as i64) {let argument=self_.types.list(type_span_109)[position];owned[position]=argument;}let label,row,error=internPendingOperation(self_,constraint,owned);equation_type_ids.free_slice(owned);if error!=Error.none {return false,error;}let type_span_110=checkedRowLabels(self_.types,row);for type_index_110 in 0..(type_span_110.len as i64) {let known=self_.types.effects.list(type_span_110)[type_index_110];if known==label {self_.pending[index].solved=true;return true,Error.none;}}return false,Error.none;}
- if kind==types::ObligationKind.update {let updated,err=self_.updatedFieldType(constraint.ty,constraint.name,constraint.other,constraint.source);if err!=Error.none {return false,err;}if updated.present {let err=self_.constrain(constraint.result,updated.value,constraint.source);if err!=Error.none {return false,err;}self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;}
- if kind!=types::ObligationKind.field && kind!=types::ObligationKind.writable_field && kind!=types::ObligationKind.dispatch && kind!=types::ObligationKind.result_dispatch {return false,Error.none;}let saved=self_.ambient;if constraint.signature!=0 {let root,err=self_.types.resolve(constraint.signature,0);if err!=Error.none {return false,err;}self_.ambient=self_.types.node(root).c;}let selected,error=pendingMemberSelection(self_,index,pending);self_.ambient=saved;return selected,error;
-}
+ },
+ type_head=>{let head,err=self_.witnessResult(constraint.ty);if squid_error::failed(err) {return false,err;}let root,err=self_.types.resolve(head,0);if squid_error::failed(err) {return false,err;}if types::isVar(self_.types.node(root).tag) {return false,Error.none;}let err=self_.constrain(head,constraint.result,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;},
+ effect_handler=>{let a,err=self_.types.resolve(constraint.signature,0);if squid_error::failed(err) {return false,err;}let b,err=self_.types.resolve(constraint.other,0);if squid_error::failed(err) {return false,err;}let extended=self_.types.node(a);let residual=self_.types.node(b);if extended.tag!=types::Tag.function || residual.tag!=types::Tag.function {return false,Error.type_limit;}let solved,err=self_.handlerEquation(constraint.ty,extended.c,residual.c,constraint.source);if squid_error::failed(err) {return false,err;}if solved {self_.pending[index].solved=true;}return solved,Error.none;},
+ effect_operation=>{let arguments,err=self_.types.resolve(constraint.other,0);if squid_error::failed(err) {return false,err;}let closed,err=self_.types.equalClosed(arguments,arguments);if squid_error::failed(err) {return false,err;}if !closed {return false,Error.none;}let pack=self_.types.node(arguments);if pack.tag!=types::Tag.product {return false,Error.type_limit;}let owned=equation_type_ids.alloc_slice(pack.b);let type_span_109=checkedTypeList(self_.types,types::List{pack.a,pack.b, ..});for position in 0..(type_span_109.len as i64) {let argument=self_.types.list(type_span_109)[position];owned[position]=argument;}let label,row,error=internPendingOperation(self_,constraint,owned);equation_type_ids.free_slice(owned);if squid_error::failed(error) {return false,error;}let type_span_110=checkedRowLabels(self_.types,row);for type_index_110 in 0..(type_span_110.len as i64) {let known=self_.types.effects.list(type_span_110)[type_index_110];if known==label {self_.pending[index].solved=true;return true,Error.none;}}return false,Error.none;},
+ update=>{let updated,err=self_.updatedFieldType(constraint.ty,constraint.name,constraint.other,constraint.source);if squid_error::failed(err) {return false,err;}if updated.present {let err=self_.constrain(constraint.result,updated.value,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;},
+ field,writable_field,dispatch,result_dispatch=>{let saved=self_.ambient;if constraint.signature!=0 {let root,err=self_.types.resolve(constraint.signature,0);if squid_error::failed(err) {return false,err;}self_.ambient=self_.types.node(root).c;}let selected,error=pendingMemberSelection(self_,index,pending);self_.ambient=saved;return selected,error;},
+ _=>{return false,Error.none;},
+}}
 fn internPendingOperation(self_:Engine&,constraint:types::Obligation,arguments:const u32[:])->u32,u32,Error {let root,err=self_.types.resolve(constraint.signature,0);if err!=Error.none {return 0,0,err;}let signature=self_.types.node(root);if signature.tag!=types::Tag.function {return 0,0,Error.type_limit;}let label,error=self_.types.internOperation(constraint.identity,arguments);return label,signature.c,error;}
 recursive fn pendingMemberSelection(self_:Engine&,index:i64,pending:PendingObligation)->bool,Error {let constraint=pending.value;let kind=constraint.kind;var input=constraint.ty;if kind==types::ObligationKind.result_dispatch {input=constraint.result;}var owner,err=self_.types.resolve(input,0);if err!=Error.none {return false,err;}var tag=self_.types.node(owner).tag;
  if tag==types::Tag.variable && kind==types::ObligationKind.field && self_.pendingLiteralKind(owner)==3 {
@@ -12947,15 +13164,25 @@ fn finishUnsolved(self_:Engine&)->Error {
         }
         let kind=pending.value.kind;if kind==types::ObligationKind.callee_use {continue;}if kind==types::ObligationKind.type_eq {let open,oerr=self_.requirementOpen(pending.value);if oerr!=Error.none {return oerr;}var code=Code.ambiguous_qualified;if !open {code=Code.type_mismatch;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("Unresolved associated type equality constraint"));continue;}if kind==types::ObligationKind.effect_operation || kind==types::ObligationKind.effect_handler || kind==types::ObligationKind.type_head {continue;}if kind==types::ObligationKind.field || kind==types::ObligationKind.writable_field {var code=Code.missing_member;if kind==types::ObligationKind.writable_field {code=Code.missing_field;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainReceiver(pending.value.ty,pending.value.name);if err!=Error.none {return err;}continue;}if kind==types::ObligationKind.result_dispatch {let destination,err=self_.types.resolve(pending.value.result,0);if err!=Error.none {return err;}var code=Code.missing_associated;if self_.types.node(destination).tag==types::Tag.variable {code=Code.ambiguous_associated;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainResult(destination,pending.value.name);if err!=Error.none {return err;}continue;}if kind==types::ObligationKind.dispatch {var code=Code.missing_associated;if pending.value.name==0 {code=Code.ambiguous_operator;}let err=self_.diagnostic(code,pending.value.source);if err!=Error.none {return err;}let err=self_.explainDispatch(pending.value.ty,pending.value.name,pending.value.operator,false);if err!=Error.none {return err;}continue;}if tag==types::Tag.unsigned32 || (tag==types::Tag.floating32 && kind!=types::ObligationKind.integer) || (tag==types::Tag.boolean && kind==types::ObligationKind.equality) {continue;}let err=self_.diagnostic(Code.ambiguous_operator,pending.value.source);if err!=Error.none {return err;}var detail:u8[>..<]=[];let err=squid_reuse_type_display::text(self_,detail,"Unresolved ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,types::obligationKindName(kind));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," requirement for ");if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,resolved);if err!=Error.none {return err;}if kind==types::ObligationKind.update && pending.value.name!=0 {let err=squid_reuse_type_display::text(self_,detail," at field ");if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail,self_.pool.get(pending.value.name));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,detail," with replacement ");if err!=Error.none {return err;}let root,err=self_.types.resolve(pending.value.other,0);if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,detail,root);if err!=Error.none {return err;}}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(detail));}return Error.none;}
 
-// This batch reads final type roots at cursor zero. Discard the table before
-// normalization begins replacing elements in the store's lists.
+// This batch reads final type roots at cursor zero while union-find bindings
+// are immutable (no unification or rollback occurs until coverage/validation).
 fn settledType(self_:Engine&,root:u32,cache:u32[:])->u32,Error {
     if root>=cache.len {return self_.types.resolve(root,0);}
+    if root==0 {return 0,Error.none;}
     let known=cache[root];
     if known!=0 {return known,Error.none;}
     let result,error=self_.types.resolve(root,0);
     if error==Error.none {cache[root]=result;}
     return result,error;
+}
+fn normalizeListCached(self_:Engine&,list:types::List,cache:u32[:])->Error {
+    for index in 0..list.len {
+        let old=self_.types.list(list)[index];
+        let resolved,err=settledType(self_,old,cache);
+        if err!=Error.none {return err;}
+        if resolved!=old {self_.types.replaceListItem(list,index,resolved);}
+    }
+    return Error.none;
 }
 fn finishRootTypes(self_:Engine&,cache:u32[:])->Error {
 for &id in self_.expr_types {if id!=0 {
@@ -13074,18 +13301,11 @@ fn validateTestsAndEntries(self_:Engine&)->Error {
  }
  return Error.none;
 }
-fn finishNormalized(self_:Engine&)->Error {
-    var count:i64=0;
-    if !self_.types.has_projections {count=self_.types.nodes.len;}
-    let cache=equation_type_ids.alloc_slice(count);
-    for &slot in cache {slot=0;}
-    let error=finishRootTypes(self_,cache);
-    equation_type_ids.free_slice(cache);
-    if error!=Error.none {return error;}
-for list in self_.access_types {let err=self_.normalizeList(list);if err!=Error.none {return err;}}
+fn finishSecondaryTypes(self_:Engine&,cache:u32[:])->Error {
+for list in self_.access_types {let err=normalizeListCached(self_,list,cache);if err!=Error.none {return err;}}
 for &nominal in self_.nominals[1..] {
-{let err=self_.normalizeList(nominal.parameters);if err!=Error.none {return err;}}
-{let err=self_.normalizeList(nominal.variables);if err!=Error.none {return err;}}
+{let err=normalizeListCached(self_,nominal.parameters,cache);if err!=Error.none {return err;}}
+{let err=normalizeListCached(self_,nominal.variables,cache);if err!=Error.none {return err;}}
 }
 for &constructor,offset in self_.constructors[1..] {
 if constructor.deferred_result && self_.types.has_projections {
@@ -13103,76 +13323,87 @@ if index<self_.imported_constructor_heights.len {height=self_.imported_construct
 // cost whether the consumer loaded the definition or left it at its owner.
 // Nullary constructors still visit the absent payload in a projected store.
 if height==0 || height>self_.types.resolution_depth_limit || (self_.types.has_projections && constructor.payload==0) {
-{let value,err=self_.types.resolve(constructor.scheme.root,0);if err!=Error.none {return err;}constructor.scheme.root=value;}
-{let value,err=self_.types.resolve(constructor.payload,0);if err!=Error.none {return err;}constructor.payload=value;}
+{let value,err=settledType(self_,constructor.scheme.root,cache);if err!=Error.none {return err;}constructor.scheme.root=value;}
+{let value,err=settledType(self_,constructor.payload,cache);if err!=Error.none {return err;}constructor.payload=value;}
 }
-{let err=self_.normalizeList(constructor.scheme.variables);if err!=Error.none {return err;}}
+{let err=normalizeListCached(self_,constructor.scheme.variables,cache);if err!=Error.none {return err;}}
 }
 for &family in self_.effect_families[1..] {
-{let err=self_.normalizeList(family.parameters);if err!=Error.none {return err;}}
-{let err=self_.normalizeList(family.variables);if err!=Error.none {return err;}}
+{let err=normalizeListCached(self_,family.parameters,cache);if err!=Error.none {return err;}}
+{let err=normalizeListCached(self_,family.variables,cache);if err!=Error.none {return err;}}
 }
 for &template in self_.effect_templates[1..] {
-{let value,err=self_.types.resolve(template.parameter,0);if err!=Error.none {return err;}template.parameter=value;}
-{let value,err=self_.types.resolve(template.result,0);if err!=Error.none {return err;}template.result=value;}
+{let value,err=settledType(self_,template.parameter,cache);if err!=Error.none {return err;}template.parameter=value;}
+{let value,err=settledType(self_,template.result,cache);if err!=Error.none {return err;}template.result=value;}
 }
-for &use in self_.operation_uses {let err=self_.normalizeList(use.arguments);if err!=Error.none {return err;}
-{let value,err=self_.types.resolve(use.signature,0);if err!=Error.none {return err;}use.signature=value;}
+for &use in self_.operation_uses {let err=normalizeListCached(self_,use.arguments,cache);if err!=Error.none {return err;}
+{let value,err=settledType(self_,use.signature,cache);if err!=Error.none {return err;}use.signature=value;}
 }
 
 for &block_ in self_.provider_blocks {
-{let value,err=self_.types.resolve(block_.body_result,0);if err!=Error.none {return err;}block_.body_result=value;}
-{let value,err=self_.types.resolve(block_.result,0);if err!=Error.none {return err;}block_.result=value;}
+{let value,err=settledType(self_,block_.body_result,cache);if err!=Error.none {return err;}block_.body_result=value;}
+{let value,err=settledType(self_,block_.result,cache);if err!=Error.none {return err;}block_.result=value;}
 {let value,err=self_.types.resolveEffects(block_.body_effects,0);if err!=Error.none {return err;}block_.body_effects=value;}
 {let value,err=self_.types.resolveEffects(block_.outer_effects,0);if err!=Error.none {return err;}block_.outer_effects=value;}
 }
 for &runner in self_.effect_runners {
 if runner.read_token!=0 {
-{let value,err=self_.types.resolve(runner.read_token,0);if err!=Error.none {return err;}runner.read_token=value;}
+{let value,err=settledType(self_,runner.read_token,cache);if err!=Error.none {return err;}runner.read_token=value;}
 }
 if runner.write_token!=0 {
-{let value,err=self_.types.resolve(runner.write_token,0);if err!=Error.none {return err;}runner.write_token=value;}
+{let value,err=settledType(self_,runner.write_token,cache);if err!=Error.none {return err;}runner.write_token=value;}
 }
-{let value,err=self_.types.resolve(runner.state_type,0);if err!=Error.none {return err;}runner.state_type=value;}
-{let value,err=self_.types.resolve(runner.body_result,0);if err!=Error.none {return err;}runner.body_result=value;}
-{let value,err=self_.types.resolve(runner.result,0);if err!=Error.none {return err;}runner.result=value;}
+{let value,err=settledType(self_,runner.state_type,cache);if err!=Error.none {return err;}runner.state_type=value;}
+{let value,err=settledType(self_,runner.body_result,cache);if err!=Error.none {return err;}runner.body_result=value;}
+{let value,err=settledType(self_,runner.result,cache);if err!=Error.none {return err;}runner.result=value;}
 if runner.implementation_type!=0 {
-{let value,err=self_.types.resolve(runner.implementation_type,0);if err!=Error.none {return err;}runner.implementation_type=value;}
+{let value,err=settledType(self_,runner.implementation_type,cache);if err!=Error.none {return err;}runner.implementation_type=value;}
 }
-{let value,err=self_.types.resolve(runner.action_type,0);if err!=Error.none {return err;}runner.action_type=value;}
+{let value,err=settledType(self_,runner.action_type,cache);if err!=Error.none {return err;}runner.action_type=value;}
 {let value,err=self_.types.resolveEffects(runner.body_effects,0);if err!=Error.none {return err;}runner.body_effects=value;}
 {let value,err=self_.types.resolveEffects(runner.outer_effects,0);if err!=Error.none {return err;}runner.outer_effects=value;}
 }
 for &computation in self_.computations {
-{let value,err=self_.types.resolve(computation.ty,0);if err!=Error.none {return err;}computation.ty=value;}
-{let value,err=self_.types.resolve(computation.action_type,0);if err!=Error.none {return err;}computation.action_type=value;}
+{let value,err=settledType(self_,computation.ty,cache);if err!=Error.none {return err;}computation.ty=value;}
+{let value,err=settledType(self_,computation.action_type,cache);if err!=Error.none {return err;}computation.action_type=value;}
 }
 for &predicate in self_.obligations {
-{let value,err=self_.types.resolve(predicate.ty,0);if err!=Error.none {return err;}predicate.ty=value;}
+{let value,err=settledType(self_,predicate.ty,cache);if err!=Error.none {return err;}predicate.ty=value;}
 if predicate.result!=0 {
-{let value,err=self_.types.resolve(predicate.result,0);if err!=Error.none {return err;}predicate.result=value;}
+{let value,err=settledType(self_,predicate.result,cache);if err!=Error.none {return err;}predicate.result=value;}
 }
 if predicate.other!=0 {
-{let value,err=self_.types.resolve(predicate.other,0);if err!=Error.none {return err;}predicate.other=value;}
+{let value,err=settledType(self_,predicate.other,cache);if err!=Error.none {return err;}predicate.other=value;}
 }
 if predicate.signature!=0 {
-{let value,err=self_.types.resolve(predicate.signature,0);if err!=Error.none {return err;}predicate.signature=value;}
+{let value,err=settledType(self_,predicate.signature,cache);if err!=Error.none {return err;}predicate.signature=value;}
 }
 }
 for &requirement in self_.covered_requirements {
 if requirement.value.ty!=0 {
-{let value,err=self_.types.resolve(requirement.value.ty,0);if err!=Error.none {return err;}requirement.value.ty=value;}
+{let value,err=settledType(self_,requirement.value.ty,cache);if err!=Error.none {return err;}requirement.value.ty=value;}
 }
 if requirement.value.other!=0 {
-{let value,err=self_.types.resolve(requirement.value.other,0);if err!=Error.none {return err;}requirement.value.other=value;}
+{let value,err=settledType(self_,requirement.value.other,cache);if err!=Error.none {return err;}requirement.value.other=value;}
 }
 if requirement.value.result!=0 {
-{let value,err=self_.types.resolve(requirement.value.result,0);if err!=Error.none {return err;}requirement.value.result=value;}
+{let value,err=settledType(self_,requirement.value.result,cache);if err!=Error.none {return err;}requirement.value.result=value;}
 }
 if requirement.value.signature!=0 {
-{let value,err=self_.types.resolve(requirement.value.signature,0);if err!=Error.none {return err;}requirement.value.signature=value;}
+{let value,err=settledType(self_,requirement.value.signature,cache);if err!=Error.none {return err;}requirement.value.signature=value;}
 }
 }
+return Error.none;
+}
+fn finishNormalized(self_:Engine&)->Error {
+    var count:i64=0;
+    if !self_.types.has_projections {count=self_.types.nodes.len;}
+    let cache=equation_type_ids.alloc_slice(count);
+    for &slot in cache {slot=0;}
+    var error=finishRootTypes(self_,cache);
+    if error==Error.none {error=finishSecondaryTypes(self_,cache);}
+    equation_type_ids.free_slice(cache);
+    if error!=Error.none {return error;}
 if self_.diagnostics.len==0 {for id in self_.cases {let err=self_.checkCoverage(id);if err!=Error.none {return err;}}}if self_.diagnostics.len==0 {let verr=self_.validateTestsAndEntries();if verr!=Error.none {return verr;}}return Error.none;
 }
 fn wildcard(self_:const Engine&,id:u32)->bool {if id==0 {return true;}let tag=self_.tree.node(id).tag;return tag==ast::tag_pattern_name || tag==ast::tag_pattern_field;}

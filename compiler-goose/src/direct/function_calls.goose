@@ -3336,14 +3336,17 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     }
                 }
             }
+            let body_span = tm.span(body.root);
+            let body_span_bytes: u32 = if body_span.end > body_span.start { body_span.end - body_span.start } else { 0 };
             if !body.exported && evidence_context == 0 &&
                 (f.const_u32_len > 0 || (!caller_inferring && (g.module.has_host_ro || (f.call_spec_depth < 3 && f.known_closures_len > 0)))) {
                 var small_range = false;
                 let allow_cc = !caller_inferring && f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0);
+                let allow_view_spec = !caller_inferring && g.module.has_host_ro && body_span_bytes <= 4096;
                 for at in 0..(direct.len as i64) {
                     if at >= 32 { break; }
                     let arg_v = g.s.vals[direct.start + at];
-                    if !caller_inferring && g.module.has_host_ro && tagOf(g, arg_v.ty) == wasmty::Tag.view {
+                    if allow_view_spec && tagOf(g, arg_v.ty) == wasmty::Tag.view {
                         let vm = viewMemKind(g, f, arg_v);
                         if vm == 1 {
                             call_spec.host_ro_mask |= (1 as u32) << (at as u32);
@@ -3441,7 +3444,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if !reused_inst {
                         let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
                         let cnt, _ = g.s.call_spec_counts.get(fn_key);
-                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else { 16 };
+                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else if body_span_bytes > 4096 && !any_comptime_u32 { 2 } else { 8 };
                         if cnt < limit {
                             spec_id = g.internCallSpec(call_spec);
                             g.s.call_spec_counts.put(fn_key, cnt + 1);
@@ -4069,11 +4072,12 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
 }
 
 recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0, cold_caller: bool = false) -> Val, bool, Error {
-    if g.s.instances[f.instance_id].key.kind == emit::InstanceKind.partial {
-        return neverVal(), false, Error.none;
-    }
-    if tagOf(g, after) == wasmty::Tag.never {
-        return neverVal(), false, Error.none;
+    match g.s.instances[f.instance_id].key.kind { partial => { return neverVal(), false, Error.none; }, _ => {}, }
+    var fn_ret = false;
+    match tagOf(g, after) {
+        never => { return neverVal(), false, Error.none; },
+        function => { fn_ret = true; },
+        _ => {},
     }
     if f.inlining_targets_len >= 24 {
         return neverVal(), false, Error.none;
@@ -4093,11 +4097,18 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
         return neverVal(), false, Error.none;
     }
-    let fn_ret = tagOf(g, after) == wasmty::Tag.function;
     if !force_inline && fn_ret && !canInlineTarget(g, target, 2) {
         return neverVal(), false, Error.none;
     }
     if !g.types.concrete(callee, 0) || !g.types.concrete(after, 0) {
+        return neverVal(), false, Error.none;
+    }
+    let caller_bytes = g.s.code.len - f.code_base;
+    let caller_cap: i64 = if f.loop_depth > 0 { 8192 } else { 3072 };
+    if !force_inline && f.worker_spec < 0 && f.loop_depth == 0 && caller_bytes > 8192 {
+        return neverVal(), false, Error.none;
+    }
+    if !force_inline && f.worker_spec < 0 && caller_bytes > caller_cap && !canInlineTarget(g, target, 2) {
         return neverVal(), false, Error.none;
     }
     if !force_inline && !canInlineTarget(g, target, f.inline_depth, cold_caller) {
@@ -4106,11 +4117,11 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         // 12-field F32 transforms) pays heavy call-boundary spilling/moves, so
         // grant extra AST budget proportional to flat ABI word count.
         var wide_ok = false;
-        if f.inline_depth == 0 && !cold_caller {
+        if f.inline_depth == 0 && !cold_caller && caller_bytes <= caller_cap {
             var total_words: i64 = 0;
             for at in 0..(direct.len as i64) { total_words += g.s.vals[direct.start + at].len as i64; }
             let ret_layout, rlerr = g.types.layout(after);
-            if rlerr == Error.none { total_words += ret_layout.len; }
+            if !wasmty::isErr(rlerr) { total_words += ret_layout.len; }
             if total_words >= 8 {
                 let uid = (target.unit - 1) as i64;
                 let slot = (g.s.inline_ok_base[uid] as i64) + (target.binding as i64);
@@ -4153,7 +4164,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
     }
     let boxed_ret, berr = g.types.boxed(after);
-    if berr != Error.none {
+    if wasmty::isErr(berr) {
         return neverVal(), false, Error.none;
     }
     if !force_inline && boxed_ret && !canInlineTarget(g, target, 2) {
