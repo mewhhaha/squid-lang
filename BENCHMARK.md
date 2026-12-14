@@ -2,7 +2,7 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
-**[Sub-second Gdev cold builds, December 14 development build](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)** compare `0.11.1`, `0.12.1` (`44ff69a8`), and the December 14 candidate (`a2e0bdb5`) across 8-worker source builds, verified-library builds, end-to-end `wtime-aot` x64 builds, and 1-worker builds, alongside Suite 1 runtime and live Vulkan first-frame checks.
+**[Squid 0.13.0 cold builds, December 14](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)** compare `0.11.1`, `0.12.1` (`44ff69a8`), and `0.13.0` (`a2e0bdb5`) across 8-worker source builds, verified-library builds, end-to-end `wtime-aot` x64 builds, and 1-worker builds, alongside Suite 1 runtime and live Vulkan first-frame checks.
 
 **[Squid 0.12.1 cold builds, December 13–14](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)** compare five ways to build the same 341 Gdev modules. The [compiler results](#suite-5-compiler-cold-build-incremental-edit--scaling) separate a fresh source build from a new compiler process using a verified library.
 
@@ -381,21 +381,21 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 ## Suite 5: Compiler Cold Build, Incremental Edit & Scaling
 
-### December 14 development build on Gdev
+### Squid 0.13.0 on Gdev
 
-Across 24 adjacent alternating 8-worker pairs from source against the local `0.12.1` release build (`44ff69a8`), the December 14 candidate (`a2e0bdb5`) reached Wasm in **491 ms** (down from **499 ms**; median paired saving **4.0%**, 95% CI 2.2–7.1%, 18/24 faster), used **3.8% less CPU** (20/24), retired **8.4% fewer user instructions** (`24.49B` → `22.43B`, 24/24), and shrank Gdev Wasm by **13.8%** (`8.45 MB` → `7.29 MB`, −1.16 MB). End-to-end through `wtime-aot --blot-cdylib --backend x64` (10 alternating pairs), total build time fell from **1,035 ms** to **962 ms** (`617 ms` `squidc` + `329 ms` `wtime-aot`).
+Across 24 adjacent alternating 8-worker pairs from source against the local `0.12.1` release build (`44ff69a8`), Squid **0.13.0** (`a2e0bdb5`) reached Wasm in **491 ms** (down from **499 ms**; median paired saving **4.0%**, 95% CI 2.2–7.1%, 18/24 faster), used **3.8% less CPU** (20/24), retired **8.4% fewer user instructions** (`24.49B` → `22.43B`, 24/24), and shrank Gdev Wasm by **13.8%** (`8.45 MB` → `7.29 MB`, −1.16 MB). End-to-end through `wtime-aot --blot-cdylib --backend x64` (10 alternating pairs), total build time fell from **1,035 ms** to **962 ms** (`617 ms` `squidc` + `329 ms` `wtime-aot`).
 
-![Cold Gdev builds with 0.11.1 and the December 14 development build](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
+![Cold Gdev builds with Squid 0.11.1 and 0.13.0](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
 
 | Build (20 rotated rounds) | Fresh modules | Verified modules | Time to Wasm | Total CPU | User instructions | Wasm size |
 |---|---:|---:|---:|---:|---:|---:|
 | 0.11.1 | 341 | 0 | 698 ms | 3,565 ms | 27.17 billion | 8.45 MB |
 | 0.12.1 (`44ff69a8`) | 341 | 0 | 628 ms | 3,322 ms | 24.48 billion | 8.45 MB |
-| Dec 14 dev (`a2e0bdb5`) | 341 | 0 | 694 ms | 3,168 ms | 22.42 billion | 7.29 MB |
+| 0.13.0 (`a2e0bdb5`) | 341 | 0 | 694 ms | 3,168 ms | 22.42 billion | 7.29 MB |
 | 0.12.1 + std & Ink lib | 226 | 115 | 640 ms | 2,655 ms | 18.88 billion | 8.45 MB |
-| Dec 14 dev + std & Ink lib | 226 | 115 | 544 ms | 2,439 ms | 17.23 billion | 7.29 MB |
+| 0.13.0 + std & Ink lib | 226 | 115 | 544 ms | 2,439 ms | 17.23 billion | 7.29 MB |
 
-![Head-to-head Gdev comparisons against Squid 0.12.1](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/pipeline.svg)
+![Squid 0.13.0 vs 0.12.1 on Gdev](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/pipeline.svg)
 
 With 115 verified std and Ink modules prepared once (`0.82 s`, outside the table), the candidate beat `0.12.1 + lib` in 17/20 rounds (**−14.2%** paired wall time, **−7.0%** CPU, **−8.7%** instructions) and beat its own source build by **−12.6%** wall time, **−21.2%** CPU, and **−23.2%** instructions. Single-worker cold builds (5 alternating pairs) dropped from **2,075 ms** to **1,876 ms** (**−8.9%**, 5/5), cutting instructions by **14.8%** (`24.64B` → `20.98B`) and import requests by **96.7%** (`638,878` → `21,236`). On Suite 1 medium runtime (16 benchmarks, 5 reps), 15/16 programs emitted identical Wasm byte counts (`respond` `+337 B`) with a `1.0158` geomean ratio (`+1.58%` host noise). [Full tables, intervals and reproduction](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md) · [Raw 5-way / e2e / serial run](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/results.jsonl) · [Adjacent 24-pair run](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/adjacent.jsonl) · [Verification record](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/verification.json)
 

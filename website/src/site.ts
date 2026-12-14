@@ -1,10 +1,10 @@
 import measurements from "./measurements.json";
 
 /** The release the site advertises. Bump it when a new Squid ships. */
-export const VERSION = "0.12.1";
+export const VERSION = "0.13.0";
 
-// Use the median CPU time saved per cold Gdev build.
-export const CPU_SAVED_MS = measurements.cpuSavedMs;
+// Match the shake to the measured median cold Gdev build.
+export const GAME_BUILD_MS = measurements.coldMs;
 
 const REPO = "https://github.com/mewhhaha/squid-lang";
 const file = (path: string) => `${REPO}/blob/main/${path}`;

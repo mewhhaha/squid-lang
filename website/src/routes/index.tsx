@@ -37,7 +37,7 @@ function Home() {
         <SquidStage onPoke={() => jolt() && setShaken(true)} />
         <div className="hero-copy">
           <p className="lede">
-            A language that compiles a {measurements.modules}-module game straight to WebAssembly.
+            A language that builds a {measurements.modules}-module game in {measurements.coldMs} ms.
             No garbage collector. No lifetimes.
           </p>
           <div className="actions">
@@ -50,7 +50,7 @@ function Home() {
           </div>
           <p className="hero-hint" aria-live="polite">
             {shaken
-              ? `That shake lasted ${measurements.cpuSavedMs} ms. That’s how much CPU time one build saved.`
+              ? `That shake lasted ${measurements.coldMs} ms. So did the median build.`
               : "Drag the squid. Don’t poke it."}
           </p>
         </div>
@@ -60,11 +60,11 @@ function Home() {
       <div className="ink band">
         <section className="feature">
           <div className="feature-text">
-            <h2>Building a whole game.</h2>
+            <h2>Done before you look up.</h2>
             <p>
               Squid {VERSION} compiled all {measurements.modules} modules of Gdev from scratch in{" "}
-              {(measurements.coldMs / 1000).toFixed(2)} seconds on a busy Ryzen 7 7800X3D. It used{" "}
-              {measurements.cpuSavedPercent}% less CPU time than 0.11.1 across 20 paired builds.
+              {measurements.coldMs} ms on a Ryzen 7 7800X3D — {measurements.cpuSavedPercent}% less
+              CPU time than 0.11.1 and {measurements.wasmSavedPercent}% smaller Wasm than 0.12.1.
             </p>
             <p>
               In an earlier run with Squid 0.11.1, editing a lighting preset took{" "}

@@ -1,4 +1,4 @@
-"""Reproduce the December 14 Gdev charts and paired bootstrap confidence intervals."""
+"""Reproduce the Squid 0.13.0 Gdev charts and paired bootstrap confidence intervals."""
 import json
 from pathlib import Path
 
@@ -118,8 +118,8 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
         rows = []
         for tag, label, color in [
             ("v0111", "0.11.1", MUTED),
-            ("cand", "Dec 14 dev", TEAL),
-            ("cand_lib", "Dec 14 + lib", GREEN),
+            ("cand", "0.13.0", TEAL),
+            ("cand_lib", "0.13.0 + lib", GREEN),
         ]:
             v = np.median([p[tag][field] for p in pairs.values()]) / unit
             rows.append((label, v, fmt.format(v) + suffix, color))
@@ -135,9 +135,9 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
         "Medians on a shared Ryzen 7 7800X3D. Last row reuses 115 verified std and Ink modules (preparation 0.82 s excluded).",
     )
 
-    # Chart 2: pipeline.svg (head-to-head 0.12.1 vs Dec 14 dev across modes)
+    # Chart 2: pipeline.svg (head-to-head 0.12.1 vs 0.13.0 across modes)
     fig = panel(
-        "Head-to-head against Squid 0.12.1 on Gdev",
+        "Squid 0.13.0 vs 0.12.1 on Gdev",
         "341 modules   /   fresh process per build   /   same local toolchain   /   lower is better",
         height=5.5,
     )
@@ -151,9 +151,9 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
     lib_c = np.median([p["cand_lib"]["ms"] for p in pairs.values()])
     rows1 = [
         (0.0, "0.12.1 source (24p)", adj_b, f"{adj_b:.0f} ms", MUTED),
-        (1.0, "Dec 14 source (24p)", adj_c, f"{adj_c:.0f} ms", TEAL),
+        (1.0, "0.13.0 source (24p)", adj_c, f"{adj_c:.0f} ms", TEAL),
         (2.3, "0.12.1 + lib (20p)", lib_b, f"{lib_b:.0f} ms", MUTED),
-        (3.3, "Dec 14 + lib (20p)", lib_c, f"{lib_c:.0f} ms", GREEN),
+        (3.3, "0.13.0 + lib (20p)", lib_c, f"{lib_c:.0f} ms", GREEN),
     ]
     ax1.set_xlim(0, 1)
     ax1.set_ylim(3.9, -.55)
@@ -186,7 +186,7 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
     ax2.text(x_1s, -0.52, "1.0 s", size=8.8, color="#b85c38", ha="center", va="bottom", weight="bold")
     e2e_rows = [
         ("0.12.1", e2e_b_sq, e2e_b_ao, e2e_b_tot, MUTED, "#8ea4b0"),
-        ("Dec 14 dev", e2e_c_sq, e2e_c_ao, e2e_c_tot, TEAL, LIGHT),
+        ("0.13.0", e2e_c_sq, e2e_c_ao, e2e_c_tot, TEAL, LIGHT),
     ]
     for y, (label, sq, ao, tot, c1, c2) in enumerate(e2e_rows):
         ax2.text(0, y, label, size=10.0, va="center", color=c1, weight="bold")
@@ -215,9 +215,9 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
     ax3.axhline(1.65, color=RULE, lw=0.8)
     rows3 = [
         (0.0, "0.12.1 time", s_b, s_b, f"{s_b/1000:.2f} s", MUTED),
-        (1.0, "Dec 14 time", s_c, s_b, f"{s_c/1000:.2f} s", TEAL),
+        (1.0, "0.13.0 time", s_c, s_b, f"{s_c/1000:.2f} s", TEAL),
         (2.3, "0.12.1 imports", req_b, req_b, f"{req_b:,.0f}", MUTED),
-        (3.3, "Dec 14 imports", req_c, req_b, f"{req_c:,.0f}", GREEN),
+        (3.3, "0.13.0 imports", req_c, req_b, f"{req_c:,.0f}", GREEN),
     ]
     for y, label, val, sc, text, color in rows3:
         ax3.text(0, y, label, size=9.6, va="center", color=color, weight="bold")
@@ -239,9 +239,9 @@ def draw(pairs, adj, e2e, serial, profiles, sprof):
     bl4, len4 = .35, .45
     rows4 = [
         (0.0, "0.12.1 insns (8w)", i8_b, i8_b, f"{i8_b:.2f}B", MUTED),
-        (1.0, "Dec 14 insns (8w)", i8_c, i8_b, f"{i8_c:.2f}B", TEAL),
+        (1.0, "0.13.0 insns (8w)", i8_c, i8_b, f"{i8_c:.2f}B", TEAL),
         (2.3, "0.12.1 Wasm", w_b, w_b, f"{w_b:.2f} MB", MUTED),
-        (3.3, "Dec 14 Wasm", w_c, w_b, f"{w_c:.2f} MB", GREEN),
+        (3.3, "0.13.0 Wasm", w_c, w_b, f"{w_c:.2f} MB", GREEN),
     ]
     for y, label, val, sc, text, color in rows4:
         ax4.text(0, y, label, size=9.6, va="center", color=color, weight="bold")
