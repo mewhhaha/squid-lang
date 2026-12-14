@@ -67,6 +67,22 @@ fn rowVariable(self_: Copier&, source: u32) -> effects::Id, Error {
 }
 fn variableOf(self_: Copier&, row: effects::Id) -> u32, Error { match self_.destination.effects.node(row).tail { variable match_payload_26 => { let value = match_payload_26.value;  return value, Error.none; }, _ => { return 0, Error.type_limit; }, } }
 recursive fn relocatedRows(self_:Copier&,source:const u32[:])->List,Error {
+ if source.len==0 { return List{self_.destination.extra.len as u32, 0}, Error.none; }
+ if source.len<=8 {
+  var buf: Id[8] = [0; 8];
+  for old, i in source {
+   let formal = types::rowKeyFormal(old);
+   if formal.present {
+    let copied, error = copy(self_, formal.value, 0); if error != Error.none { return List{..}, error; }
+    let key, error = types::formalRowKey(copied); if error != Error.none { return List{..}, error; }
+    buf[i] = key; continue;
+   }
+   let fresh, error = rowVariable(self_, old); if error != Error.none { return List{..}, error; }
+   let variable, error = variableOf(self_, fresh); if error != Error.none { return List{..}, error; }
+   buf[i] = variable;
+  }
+  return self_.destination.saveList(buf[..source.len]);
+ }
  var rows=IdBuffer{..};let result,error=relocatedRowsBody(self_,source,rows);deinit(rows);return result,error;
 }
 recursive fn relocatedRowsBody(self_:Copier&,source:const u32[:],rows:IdBuffer&)->List,Error {
@@ -76,6 +92,18 @@ recursive fn relocatedRowsBody(self_:Copier&,source:const u32[:],rows:IdBuffer&)
     } return self_.destination.saveList(rows.items);
 }
 fn quantifiedRows(self_:Copier&,values:List)->List,Error {
+ let src = self_.source.list(values);
+ if src.len==0 { return List{self_.destination.extra.len as u32, 0}, Error.none; }
+ if src.len<=8 {
+  var buf: Id[8] = [0; 8];
+  for index, i in src {
+   let fresh, error = self_.destination.freshEffects(); if error != Error.none { return List{..}, error; }
+   self_.row_variables.insert(index, fresh);
+   let variable, error = variableOf(self_, fresh); if error != Error.none { return List{..}, error; }
+   buf[i] = variable;
+  }
+  return self_.destination.saveList(buf[..src.len]);
+ }
  var variables=IdBuffer{..};let result,error=quantifiedRowsBody(self_,values,variables);deinit(variables);return result,error;
 }
 fn quantifiedRowsBody(self_:Copier&,values:List,variables:IdBuffer&)->List,Error {
@@ -83,6 +111,15 @@ fn quantifiedRowsBody(self_:Copier&,values:List,variables:IdBuffer&)->List,Error
 }
 recursive fn copyGenerative(self_:Copier&,source:List)->List,Error {
  if source.len>32 || source.len%2!=0 {return List{..},Error.type_limit;}
+ if source.len==0 { return List{self_.destination.extra.len as u32, 0}, Error.none; }
+ if source.len<=8 {
+  var buf: Id[8] = [0; 8];
+  for child, i in self_.source.list(source) {
+   let value, error = copy(self_, child, 0); if error != Error.none { return List{..}, error; }
+   buf[i] = value;
+  }
+  return self_.destination.saveList(buf[..source.len]);
+ }
  var roots=IdBuffer{..};let result,error=copyGenerativeBody(self_,source,roots);deinit(roots);return result,error;
 }
 recursive fn copyGenerativeBody(self_:Copier&,source:List,roots:IdBuffer&)->List,Error {
@@ -91,21 +128,57 @@ recursive fn copyGenerativeBody(self_:Copier&,source:List,roots:IdBuffer&)->List
 recursive fn copyLabel(self_:Copier&,label:effects::Label,depth:i64)->effects::Label,Error {
     if depth >= 1024 || label == 0 || label >= self_.source.operationCount() { return 0, Error.type_limit; } { let scalar_lookup_3 .= self_.labels.get(label); if scalar_lookup_3 {let optional_binding_57:u32=scalar_lookup_3; let known .= optional_binding_57; return known, Error.none;  } }
     if self_.associated { let error = self_.destination.chargeProjection(); if error != Error.none { return 0, error; } }
-    let operation=self_.source.operation(label);var args=IdBuffer{..};
- let result,error=copyLabelBody(self_,label,operation,depth,args);deinit(args);return result,error;
+    let operation=self_.source.operation(label);
+    let src_args = self_.source.list(operation.arguments);
+    if src_args.len <= 8 {
+        var abuf: Id[8] = [0; 8];
+        for child, i in src_args {
+            if !self_.associated && child <= types::never { abuf[i] = child; continue; }
+            let value, error = copyDepth(self_, child, depth + 1);
+            if error != Error.none { return 0, error; }
+            abuf[i] = value;
+        }
+        return copyLabelFinish(self_, label, operation, depth, abuf[..src_args.len]);
+    }
+    var args=IdBuffer{..};
+    let result,error=copyLabelBody(self_,label,operation,depth,args);deinit(args);return result,error;
 }
-recursive fn copyLabelBody(self_:Copier&,label:effects::Label,operation:types::Operation,depth:i64,args:IdBuffer&)->effects::Label,Error {
-    let error=copyIds(self_,self_.source.list(operation.arguments),depth+1,args);if error!=Error.none {return 0,error;}
+recursive fn copyLabelFinish(self_:Copier&,label:effects::Label,operation:types::Operation,depth:i64,args:const Id[:])->effects::Label,Error {
     var instance = operation.instance; if instance.unit != 0 && self_.private_namespace != 0 { let copied, error = copyPhysical(self_, instance); if error != Error.none { return 0, error; } instance = copied; }
     else if instance.unit == 0 && instance.decl != 0 { let copied, error = copyDepth(self_, instance.decl, depth + 1); if error != Error.none { return 0, error; } instance.decl = copied; }
     var identity = operation.identity; { let optional_binding_56 .= self_.operation_mapping; if optional_binding_56 { let mapping .= optional_binding_56; if label != types::foreign_operation { { let optional_binding_55 .= mapping.get(identity); if optional_binding_55 { let copied .= optional_binding_55; identity = copied;  } else { return 0, Error.type_limit; } } }  } }
-    let result, error = self_.destination.internScopedOperation(identity, instance, args.items); if error != Error.none { return 0, error; } self_.labels.insert(label, result); return result, Error.none;
+    let result, error = self_.destination.internScopedOperation(identity, instance, args); if error != Error.none { return 0, error; } self_.labels.insert(label, result); return result, Error.none;
+}
+recursive fn copyLabelBody(self_:Copier&,label:effects::Label,operation:types::Operation,depth:i64,args:IdBuffer&)->effects::Label,Error {
+    let error=copyIds(self_,self_.source.list(operation.arguments),depth+1,args);if error!=Error.none {return 0,error;}
+    return copyLabelFinish(self_, label, operation, depth, args.items);
 }
 recursive fn copyRow(self_:Copier&,source_row:effects::Id,depth:i64)->effects::Id,Error {
     if depth >= 1024 { return 0, Error.type_limit; } if source_row == 0 { return 0, Error.none; } { let scalar_lookup_4 .= self_.rows.get(source_row); if scalar_lookup_4 {let optional_binding_54:u32=scalar_lookup_4; let known .= optional_binding_54; return known, Error.none;  } }
     if self_.associated { let error = self_.destination.chargeProjection(); if error != Error.none { return 0, error; } }
-    let row=self_.source.row(source_row);var labels=IdBuffer{..};
- let result,error=copyRowBody(self_,source_row,row,depth,labels);deinit(labels);return result,error;
+    let row=self_.source.row(source_row);
+    if row.labels.len == 0 {
+        match row.tail {
+            closed => { self_.rows.insert(source_row, 0); return 0, Error.none; },
+            variable v => {
+                var mapped = squid_support::none<u32>();
+                { let sl .= self_.row_variables.get(v.value); if sl { let known: u32 = sl; mapped = squid_support::some<u32>(known); } }
+                if !mapped.present && self_.fresh_rows {
+                    let fresh, error = self_.destination.freshEffects(); if error != Error.none { return 0, error; }
+                    self_.row_variables.insert(v.value, fresh); mapped = squid_support::some(fresh);
+                }
+                if !mapped.present { return 0, Error.type_limit; }
+                let replacement = self_.destination.effects.node(mapped.value);
+                if replacement.labels.len == 0 && replacement.cursor == 0 {
+                    self_.rows.insert(source_row, mapped.value);
+                    return mapped.value, Error.none;
+                }
+            },
+            _ => {},
+        }
+    }
+    var labels=IdBuffer{..};
+    let result,error=copyRowBody(self_,source_row,row,depth,labels);deinit(labels);return result,error;
 }
 recursive fn copyRowBody(self_:Copier&,source_row:effects::Id,row:effects::Row,depth:i64,labels:IdBuffer&)->effects::Id,Error {
     for label in self_.source.rowLabels(row.labels) { let copied, error = copyLabel(self_, label, depth + 1); if error != Error.none { return 0, error; } let error=push(labels,copied);if error!=Error.none {return 0,error;} }

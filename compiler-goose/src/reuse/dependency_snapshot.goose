@@ -109,9 +109,56 @@ recursive fn projectType<C>(self_: Projector<C>&,source: u32,depth: i64) -> u32,
   scoped=>{ var instance=Identity {0,0}; if original.b==0 { let id,error=self_.projectType(original.c,depth+1); if error!=Error.none { return 0,error; } instance.decl=id; } else { if !self_.private_enabled { return 0,Error.dependency_limit; } let identity,error=self_.private_ctx.physical(Identity {original.b,original.c},false); if error!=Error.none { return 0,error; } instance=identity; } let root,error=self_.projectType(original.a,depth+1); if error!=Error.none { return 0,error; } value=Node {tag:types::Tag.scoped,a:root,b:instance.unit,c:instance.decl}; },
   variable=>{ let index=self_.variable_count; self_.variable_count++; value=Node {tag:types::Tag.variable,a:index}; },
   function=>{ let a,error=self_.projectType(original.a,depth+1); if error!=Error.none { return 0,error; } let b,e=self_.projectType(original.b,depth+1); if e!=Error.none { return 0,e; } let row,e2=self_.projectRow(original.c,depth+1); if e2!=Error.none { return 0,e2; } value=Node {tag:types::Tag.function,a:a,b:b,c:row}; },
-  product=>{ var fields=Words {};  for child in self_.checked.types.list(List {original.a,original.b}) { let id,error=self_.projectType(child,depth+1); if error!=Error.none { let __cleanup_result_6_0: u32 = 0; let __cleanup_result_6_1: Error = error; { fields.deinit(); } return __cleanup_result_6_0, __cleanup_result_6_1; } let appended=fields.push(id); if appended!=Error.none { let __cleanup_result_7_0: u32 = 0; let __cleanup_result_7_1: Error = appended; { fields.deinit(); } return __cleanup_result_7_0, __cleanup_result_7_1; } } let span,error=self_.saveTypes(fields.items); if error!=Error.none { let __cleanup_result_8_0: u32 = 0; let __cleanup_result_8_1: Error = error; { fields.deinit(); } return __cleanup_result_8_0, __cleanup_result_8_1; } value=Node {tag:types::Tag.product,a:span.start,b:span.len};  { fields.deinit(); } },
-  record=>{ var fields=Words {};  for index in 0..original.b { let field=self_.checked.types.recordField(original,index); let id,error=self_.projectType(field.ty,depth+1); if error!=Error.none { let __cleanup_result_9_0: u32 = 0; let __cleanup_result_9_1: Error = error; { fields.deinit(); } return __cleanup_result_9_0, __cleanup_result_9_1; } let appended=fields.append([field.name,id]); if appended!=Error.none { let __cleanup_result_10_0: u32 = 0; let __cleanup_result_10_1: Error = appended; { fields.deinit(); } return __cleanup_result_10_0, __cleanup_result_10_1; } } let span,error=self_.saveTypes(fields.items); if error!=Error.none { let __cleanup_result_11_0: u32 = 0; let __cleanup_result_11_1: Error = error; { fields.deinit(); } return __cleanup_result_11_0, __cleanup_result_11_1; } value=Node {tag:types::Tag.record,a:span.start,b:original.b};  { fields.deinit(); } },
-  nominal,projection,instance_selection=>{ var arguments=Words {};  let source_arguments=self_.checked.types.nominalArguments(original); let pushed=arguments.push(source_arguments.len as u32); if pushed!=Error.none { let __cleanup_result_12_0: u32 = 0; let __cleanup_result_12_1: Error = pushed; { arguments.deinit(); } return __cleanup_result_12_0, __cleanup_result_12_1; } for argument in source_arguments { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { let __cleanup_result_13_0: u32 = 0; let __cleanup_result_13_1: Error = error; { arguments.deinit(); } return __cleanup_result_13_0, __cleanup_result_13_1; } let appended=arguments.push(id); if appended!=Error.none { let __cleanup_result_14_0: u32 = 0; let __cleanup_result_14_1: Error = appended; { arguments.deinit(); } return __cleanup_result_14_0, __cleanup_result_14_1; } } if original.tag==types::Tag.projection { let error=arguments.push(self_.checked.types.projectionMember(original)); if error!=Error.none { let __cleanup_result_15_0: u32 = 0; let __cleanup_result_15_1: Error = error; { arguments.deinit(); } return __cleanup_result_15_0, __cleanup_result_15_1; } } let span,error=self_.saveTypes(arguments.items); if error!=Error.none { let __cleanup_result_16_0: u32 = 0; let __cleanup_result_16_1: Error = error; { arguments.deinit(); } return __cleanup_result_16_0, __cleanup_result_16_1; } var identity=Identity {original.a,original.b}; if original.tag==types::Tag.instance_selection&&self_.private_enabled { let mapped,e=self_.private_ctx.physical(identity,true); if e!=Error.none { let __cleanup_result_17_0: u32 = 0; let __cleanup_result_17_1: Error = e; { arguments.deinit(); } return __cleanup_result_17_0, __cleanup_result_17_1; } identity=mapped; } value=Node {tag:original.tag,a:identity.unit,b:identity.decl,c:span.start};  { arguments.deinit(); } },
+  product=>{
+   let src_list=self_.checked.types.list(List {original.a,original.b});
+   if src_list.len<=16 {
+    var sbuf:u32[16]=[0;16];
+    for child,i in src_list { let id,error=self_.projectType(child,depth+1); if error!=Error.none { return 0,error; } sbuf[i]=id; }
+    let span,error=self_.saveTypes(sbuf[..src_list.len]); if error!=Error.none { return 0,error; }
+    value=Node {tag:types::Tag.product,a:span.start,b:span.len};
+   } else {
+    var fields=Words {};
+    for child in src_list { let id,error=self_.projectType(child,depth+1); if error!=Error.none { fields.deinit(); return 0,error; } let appended=fields.push(id); if appended!=Error.none { fields.deinit(); return 0,appended; } }
+    let span,error=self_.saveTypes(fields.items); fields.deinit(); if error!=Error.none { return 0,error; }
+    value=Node {tag:types::Tag.product,a:span.start,b:span.len};
+   }
+  },
+  record=>{
+   if original.b<=8 {
+    var sbuf:u32[16]=[0;16];
+    for index in 0..original.b { let field=self_.checked.types.recordField(original,index); let id,error=self_.projectType(field.ty,depth+1); if error!=Error.none { return 0,error; } sbuf[index*2]=field.name; sbuf[index*2+1]=id; }
+    let span,error=self_.saveTypes(sbuf[..original.b*2]); if error!=Error.none { return 0,error; }
+    value=Node {tag:types::Tag.record,a:span.start,b:original.b};
+   } else {
+    var fields=Words {};
+    for index in 0..original.b { let field=self_.checked.types.recordField(original,index); let id,error=self_.projectType(field.ty,depth+1); if error!=Error.none { fields.deinit(); return 0,error; } let appended=fields.append([field.name,id]); if appended!=Error.none { fields.deinit(); return 0,appended; } }
+    let span,error=self_.saveTypes(fields.items); fields.deinit(); if error!=Error.none { return 0,error; }
+    value=Node {tag:types::Tag.record,a:span.start,b:original.b};
+   }
+  },
+  nominal,projection,instance_selection=>{
+   let source_arguments=self_.checked.types.nominalArguments(original);
+   var span=List {};
+   if source_arguments.len<=14 {
+    var sbuf:u32[16]=[0;16];
+    sbuf[0]=source_arguments.len as u32;
+    var slen:i64=1;
+    for argument in source_arguments { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { return 0,error; } sbuf[slen]=id; slen+=1; }
+    if original.tag==types::Tag.projection { sbuf[slen]=self_.checked.types.projectionMember(original); slen+=1; }
+    let sp,error=self_.saveTypes(sbuf[..slen]); if error!=Error.none { return 0,error; }
+    span=sp;
+   } else {
+    var arguments=Words {};
+    let pushed=arguments.push(source_arguments.len as u32); if pushed!=Error.none { arguments.deinit(); return 0,pushed; }
+    for argument in source_arguments { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { arguments.deinit(); return 0,error; } let appended=arguments.push(id); if appended!=Error.none { arguments.deinit(); return 0,appended; } }
+    if original.tag==types::Tag.projection { let error=arguments.push(self_.checked.types.projectionMember(original)); if error!=Error.none { arguments.deinit(); return 0,error; } }
+    let sp,error=self_.saveTypes(arguments.items); arguments.deinit(); if error!=Error.none { return 0,error; }
+    span=sp;
+   }
+   var identity=Identity {original.a,original.b};
+   if original.tag==types::Tag.instance_selection&&self_.private_enabled { let mapped,e=self_.private_ctx.physical(identity,true); if e!=Error.none { return 0,e; } identity=mapped; }
+   value=Node {tag:original.tag,a:identity.unit,b:identity.decl,c:span.start};
+  },
   array,list,cursor,resolver=>{ let id,error=self_.projectType(original.a,depth+1); if error!=Error.none { return 0,error; } value=Node {tag:original.tag,a:id}; },
   provider=>{ let id,error=self_.projectType(original.a,depth+1); if error!=Error.none { return 0,error; } let row,e=self_.projectRow(original.c,depth+1); if e!=Error.none { return 0,e; } value=Node {tag:original.tag,a:id,c:row}; },
   state_provider=>{ let a,error=self_.projectType(original.a,depth+1); if error!=Error.none { return 0,error; } let b,e=self_.projectType(original.b,depth+1); if e!=Error.none { return 0,e; } let c,e2=self_.projectType(original.c,depth+1); if e2!=Error.none { return 0,e2; } value=Node {tag:types::Tag.state_provider,a:a,b:b,c:c}; },
@@ -122,23 +169,138 @@ recursive fn projectType<C>(self_: Projector<C>&,source: u32,depth: i64) -> u32,
 recursive fn projectRowVariable<C>(self_: Projector<C>&,variable: u32) -> u32,Error { let formal=types::rowKeyFormal(variable); if formal.present { let id,error=self_.projectType(formal.value,0); if error!=Error.none { return 0,error; } let key,e=types::formalRowKey(id); if e!=Error.none { return 0,Error.dependency_limit; } return key,Error.none; } if variable>=self_.effect_variable_map.len { return 0,Error.dependency_limit; } if self_.effect_variable_map[variable]!=0 { return self_.effect_variable_map[variable]-1,Error.none; } if self_.effect_variable_count==0xffffffff { return 0,Error.dependency_limit; } let id=self_.effect_variable_count; self_.effect_variable_count++; self_.effect_variable_map[variable]=id+1; return id,Error.none; }
 recursive fn projectOperation<C>(self_: Projector<C>&,label: u32,depth: i64) -> u32,Error {
  if depth>=1024||label==0||label>=self_.effect_operation_map.len { return 0,Error.dependency_limit; } if self_.effect_operation_map[label]!=0 { return self_.effect_operation_map[label],Error.none; } let source=self_.checked.types.operations.items[label]; var instance=source.instance; if instance.unit!=0 { if !self_.private_enabled { return 0,Error.dependency_limit; } let identity,error=self_.private_ctx.physical(instance,false); if error!=Error.none { return 0,error; } instance=identity; } else if instance.decl!=0 { let id,error=self_.projectType(instance.decl,depth+1); if error!=Error.none { return 0,error; } instance.decl=id; }
- var values=Words {};  for argument in self_.checked.types.list(source.arguments) { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { let __cleanup_result_18_0: u32 = 0; let __cleanup_result_18_1: Error = error; { values.deinit(); } return __cleanup_result_18_0, __cleanup_result_18_1; } let appended=values.push(id); if appended!=Error.none { let __cleanup_result_19_0: u32 = 0; let __cleanup_result_19_1: Error = appended; { values.deinit(); } return __cleanup_result_19_0, __cleanup_result_19_1; } } let arguments,error=self_.saveTypes(values.items); if error!=Error.none { let __cleanup_result_20_0: u32 = 0; let __cleanup_result_20_1: Error = error; { values.deinit(); } return __cleanup_result_20_0, __cleanup_result_20_1; } if self_.effect_operations.len==0xffffffff { let __cleanup_result_21_0: u32 = 0; let __cleanup_result_21_1: Error = Error.dependency_limit; { values.deinit(); } return __cleanup_result_21_0, __cleanup_result_21_1; } let id=self_.effect_operations.len as u32; let appended=self_.effect_operations.push(types::Operation {source.identity,arguments,instance}); if appended!=Error.none { let __cleanup_result_22_0: u32 = 0; let __cleanup_result_22_1: Error = appended; { values.deinit(); } return __cleanup_result_22_0, __cleanup_result_22_1; } self_.effect_operation_map[label]=id; let __cleanup_result_23_0: u32 = id; let __cleanup_result_23_1: Error = Error.none; { values.deinit(); } return __cleanup_result_23_0, __cleanup_result_23_1;
- { values.deinit(); } }
+ let src_args=self_.checked.types.list(source.arguments);
+ var arguments=List {};
+ if src_args.len<=8 {
+  var sbuf:u32[8]=[0;8];
+  for argument,i in src_args { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { return 0,error; } sbuf[i]=id; }
+  let sp,error=self_.saveTypes(sbuf[..src_args.len]); if error!=Error.none { return 0,error; }
+  arguments=sp;
+ } else {
+  var values=Words {};
+  for argument in src_args { let id,error=self_.projectType(argument,depth+1); if error!=Error.none { values.deinit(); return 0,error; } let appended=values.push(id); if appended!=Error.none { values.deinit(); return 0,appended; } }
+  let sp,error=self_.saveTypes(values.items); values.deinit(); if error!=Error.none { return 0,error; }
+  arguments=sp;
+ }
+ if self_.effect_operations.len==0xffffffff { return 0,Error.dependency_limit; }
+ let id=self_.effect_operations.len as u32;
+ let appended=self_.effect_operations.push(types::Operation {source.identity,arguments,instance}); if appended!=Error.none { return 0,appended; }
+ self_.effect_operation_map[label]=id; return id,Error.none;
+}
 recursive fn projectRow<C>(self_: Projector<C>&,source: u32,depth: i64) -> u32,Error {
- if source==0 { return 0,Error.none; } if depth>=1024||source>=self_.effect_row_map.len { return 0,Error.dependency_limit; } if self_.effect_row_map[source]!=0 { return self_.effect_row_map[source]-1,Error.none; } let original=self_.checked.types.effects.node(source); var labels=Words {};  for label in self_.checked.types.effects.list(original.labels) { let id,error=self_.projectOperation(label,depth+1); if error!=Error.none { let __cleanup_result_24_0: u32 = 0; let __cleanup_result_24_1: Error = error; { labels.deinit(); } return __cleanup_result_24_0, __cleanup_result_24_1; } let appended=labels.push(id); if appended!=Error.none { let __cleanup_result_25_0: u32 = 0; let __cleanup_result_25_1: Error = appended; { labels.deinit(); } return __cleanup_result_25_0, __cleanup_result_25_1; } }
- var tail=effects::Tail.closed; match original.tail { closed=>{},variable variable=>{ let id,error=self_.projectRowVariable(variable.value); if error!=Error.none { let __cleanup_result_26_0: u32 = 0; let __cleanup_result_26_1: Error = error; { labels.deinit(); } return __cleanup_result_26_0, __cleanup_result_26_1; } tail=effects::Tail.variable {id}; },parameter parameter=>{ tail=effects::Tail.parameter {parameter.value}; },formal formal=>{ let id,error=self_.projectType(formal.value,depth+1); if error!=Error.none { let __cleanup_result_27_0: u32 = 0; let __cleanup_result_27_1: Error = error; { labels.deinit(); } return __cleanup_result_27_0, __cleanup_result_27_1; } tail=effects::Tail.formal {id}; }, }
- if labels.len==0&&tail==effects::Tail.closed { self_.effect_row_map[source]=1; let __cleanup_result_28_0: u32 = 0; let __cleanup_result_28_1: Error = Error.none; { labels.deinit(); } return __cleanup_result_28_0, __cleanup_result_28_1; } if self_.effect_rows.len==0xffffffff||labels.len>0xffffffff-self_.effect_labels.len { let __cleanup_result_29_0: u32 = 0; let __cleanup_result_29_1: Error = Error.dependency_limit; { labels.deinit(); } return __cleanup_result_29_0, __cleanup_result_29_1; } let start=self_.effect_labels.len as u32; let appended=self_.effect_labels.append(labels.items); if appended!=Error.none { let __cleanup_result_30_0: u32 = 0; let __cleanup_result_30_1: Error = appended; { labels.deinit(); } return __cleanup_result_30_0, __cleanup_result_30_1; } let id=self_.effect_rows.len as u32; let row=self_.effect_rows.push(effects::Row {labels:effects::List {start,labels.len as u32},tail:tail}); if row!=Error.none { let __cleanup_result_31_0: u32 = 0; let __cleanup_result_31_1: Error = row; { labels.deinit(); } return __cleanup_result_31_0, __cleanup_result_31_1; } self_.effect_row_map[source]=id+1; let __cleanup_result_32_0: u32 = id; let __cleanup_result_32_1: Error = Error.none; { labels.deinit(); } return __cleanup_result_32_0, __cleanup_result_32_1;
- { labels.deinit(); } }
+ if source==0 { return 0,Error.none; } if depth>=1024||source>=self_.effect_row_map.len { return 0,Error.dependency_limit; } if self_.effect_row_map[source]!=0 { return self_.effect_row_map[source]-1,Error.none; }
+ let original=self_.checked.types.effects.node(source);
+ let src_labels=self_.checked.types.effects.list(original.labels);
+ var tail=effects::Tail.closed;
+ match original.tail {
+  closed=>{},
+  variable variable=>{ let id,error=self_.projectRowVariable(variable.value); if error!=Error.none { return 0,error; } tail=effects::Tail.variable {id}; },
+  parameter parameter=>{ tail=effects::Tail.parameter {parameter.value}; },
+  formal formal=>{ let id,error=self_.projectType(formal.value,depth+1); if error!=Error.none { return 0,error; } tail=effects::Tail.formal {id}; },
+ }
+ if src_labels.len==0 {
+  if tail==effects::Tail.closed { self_.effect_row_map[source]=1; return 0,Error.none; }
+  if self_.effect_rows.len==0xffffffff { return 0,Error.dependency_limit; }
+  let start=self_.effect_labels.len as u32;
+  let id=self_.effect_rows.len as u32;
+  let row=self_.effect_rows.push(effects::Row {labels:effects::List {start,0},tail:tail}); if row!=Error.none { return 0,row; }
+  self_.effect_row_map[source]=id+1; return id,Error.none;
+ }
+ if src_labels.len<=8 {
+  var sbuf:u32[8]=[0;8];
+  for label,i in src_labels { let id,error=self_.projectOperation(label,depth+1); if error!=Error.none { return 0,error; } sbuf[i]=id; }
+  if self_.effect_rows.len==0xffffffff||src_labels.len>0xffffffff-self_.effect_labels.len { return 0,Error.dependency_limit; }
+  let start=self_.effect_labels.len as u32;
+  let appended=self_.effect_labels.append(sbuf[..src_labels.len]); if appended!=Error.none { return 0,appended; }
+  let id=self_.effect_rows.len as u32;
+  let row=self_.effect_rows.push(effects::Row {labels:effects::List {start,src_labels.len as u32},tail:tail}); if row!=Error.none { return 0,row; }
+  self_.effect_row_map[source]=id+1; return id,Error.none;
+ }
+ var labels=Words {};
+ for label in src_labels { let id,error=self_.projectOperation(label,depth+1); if error!=Error.none { labels.deinit(); return 0,error; } let appended=labels.push(id); if appended!=Error.none { labels.deinit(); return 0,appended; } }
+ if self_.effect_rows.len==0xffffffff||labels.len>0xffffffff-self_.effect_labels.len { labels.deinit(); return 0,Error.dependency_limit; }
+ let start=self_.effect_labels.len as u32;
+ let appended=self_.effect_labels.append(labels.items); if appended!=Error.none { labels.deinit(); return 0,appended; }
+ let id=self_.effect_rows.len as u32;
+ let row=self_.effect_rows.push(effects::Row {labels:effects::List {start,labels.len as u32},tail:tail}); labels.deinit(); if row!=Error.none { return 0,row; }
+ self_.effect_row_map[source]=id+1; return id,Error.none;
+}
+fn projectRowVariableList<C>(self_: Projector<C>&,source: List) -> List,Error {
+ let src=self_.checked.types.list(source);
+ if src.len==0 { return List {self_.type_extra.len as u32,0},Error.none; }
+ if src.len<=16 {
+  var sbuf:u32[16]=[0;16];
+  for v,i in src { let id,e=self_.projectRowVariable(v); if e!=Error.none { return List {},e; } sbuf[i]=id; }
+  return self_.saveTypes(sbuf[..src.len]);
+ }
+ var values=Words {};
+ for v in src { let id,e=self_.projectRowVariable(v); if e!=Error.none { values.deinit(); return List {},e; } let ap=values.push(id); if ap!=Error.none { values.deinit(); return List {},ap; } }
+ let res,err=self_.saveTypes(values.items); values.deinit(); return res,err;
+}
 fn projectScheme<C>(self_: Projector<C>&,scheme: types::Scheme) -> types::Scheme,Error {
- let root,error=self_.projectType(scheme.root,0); if error!=Error.none { return types::Scheme {},error; } var variables=Words {};  for id in self_.checked.types.list(scheme.variables) { let mapped,e=self_.projectType(id,0); if e!=Error.none { let __cleanup_result_33_0: types::Scheme = types::Scheme {}; let __cleanup_result_33_1: Error = e; { variables.deinit(); } return __cleanup_result_33_0, __cleanup_result_33_1; } let appended=variables.push(mapped); if appended!=Error.none { let __cleanup_result_34_0: types::Scheme = types::Scheme {}; let __cleanup_result_34_1: Error = appended; { variables.deinit(); } return __cleanup_result_34_0, __cleanup_result_34_1; } } let span,e=self_.saveTypes(variables.items); if e!=Error.none { let __cleanup_result_35_0: types::Scheme = types::Scheme {}; let __cleanup_result_35_1: Error = e; { variables.deinit(); } return __cleanup_result_35_0, __cleanup_result_35_1; } var row_variables=Words {};
- for variable in self_.checked.types.list(scheme.row_variables) { let id,e=self_.projectRowVariable(variable); if e!=Error.none { let __cleanup_result_36_0: types::Scheme = types::Scheme {}; let __cleanup_result_36_1: Error = e; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_36_0, __cleanup_result_36_1; } let appended=row_variables.push(id); if appended!=Error.none { let __cleanup_result_37_0: types::Scheme = types::Scheme {}; let __cleanup_result_37_1: Error = appended; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_37_0, __cleanup_result_37_1; } } let row_span,e2=self_.saveTypes(row_variables.items); if e2!=Error.none { let __cleanup_result_38_0: types::Scheme = types::Scheme {}; let __cleanup_result_38_1: Error = e2; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_38_0, __cleanup_result_38_1; } row_variables.clear(); for variable in self_.checked.types.list(scheme.closed_rows) { let id,e=self_.projectRowVariable(variable); if e!=Error.none { let __cleanup_result_39_0: types::Scheme = types::Scheme {}; let __cleanup_result_39_1: Error = e; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_39_0, __cleanup_result_39_1; } let appended=row_variables.push(id); if appended!=Error.none { let __cleanup_result_40_0: types::Scheme = types::Scheme {}; let __cleanup_result_40_1: Error = appended; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_40_0, __cleanup_result_40_1; } } let closed_span,e3=self_.saveTypes(row_variables.items); if e3!=Error.none { let __cleanup_result_41_0: types::Scheme = types::Scheme {}; let __cleanup_result_41_1: Error = e3; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_41_0, __cleanup_result_41_1; }
- let start=self_.obligations.len as u32; for value in self_.checked.obligations[scheme.obligations.start..scheme.obligations.start+scheme.obligations.len] { var projected=types::Obligation {ty:0,kind:value.kind,source:0,name:value.name,operator:value.operator,identity:value.identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit}; if projected.kind==types::ObligationKind.callee_use && self_.binding_remap.len!=0 && (projected.identity.unit==0 || projected.identity.unit==self_.checked.unit) && (projected.identity.decl as i64)<self_.binding_remap.len { projected.identity.decl=self_.binding_remap[projected.identity.decl]; } let ty,e=self_.projectType(value.ty,0); if e!=Error.none { let __cleanup_result_42_0: types::Scheme = types::Scheme {}; let __cleanup_result_42_1: Error = e; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_42_0, __cleanup_result_42_1; } projected.ty=ty; let result,e2=self_.projectType(value.result,0); if e2!=Error.none { let __cleanup_result_43_0: types::Scheme = types::Scheme {}; let __cleanup_result_43_1: Error = e2; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_43_0, __cleanup_result_43_1; } projected.result=result; let other,e3=self_.projectType(value.other,0); if e3!=Error.none { let __cleanup_result_44_0: types::Scheme = types::Scheme {}; let __cleanup_result_44_1: Error = e3; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_44_0, __cleanup_result_44_1; } projected.other=other; let signature,e4=self_.projectType(value.signature,0); if e4!=Error.none { let __cleanup_result_45_0: types::Scheme = types::Scheme {}; let __cleanup_result_45_1: Error = e4; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_45_0, __cleanup_result_45_1; } projected.signature=signature; let appended=self_.obligations.push(projected); if appended!=Error.none { let __cleanup_result_46_0: types::Scheme = types::Scheme {}; let __cleanup_result_46_1: Error = appended; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_46_0, __cleanup_result_46_1; } }
- let generative,e4=self_.projectedList(scheme.generative); if e4!=Error.none { let __cleanup_result_48_0: types::Scheme = types::Scheme {}; let __cleanup_result_48_1: Error = e4; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_48_0, __cleanup_result_48_1; } let __cleanup_result_49_0: types::Scheme = types::Scheme { root:root, variables:span, row_variables:row_span, closed_rows:closed_span, obligations:List {start,(self_.obligations.len-start) as u32}, generative:generative }; let __cleanup_result_49_1: Error = Error.none; { row_variables.deinit(); } { variables.deinit(); } return __cleanup_result_49_0, __cleanup_result_49_1;
- { row_variables.deinit(); } { variables.deinit(); } }
-fn projectedList<C>(self_: Projector<C>&,source: List) -> List,Error { var values=Words {};  for id in self_.checked.types.list(source) { let mapped,error=self_.projectType(id,0); if error!=Error.none { let __cleanup_result_50_0: List = List {}; let __cleanup_result_50_1: Error = error; { values.deinit(); } return __cleanup_result_50_0, __cleanup_result_50_1; } let appended=values.push(mapped); if appended!=Error.none { let __cleanup_result_51_0: List = List {}; let __cleanup_result_51_1: Error = appended; { values.deinit(); } return __cleanup_result_51_0, __cleanup_result_51_1; } } let __cleanup_result_52_0, __cleanup_result_52_1 = self_.saveTypes(values.items); { values.deinit(); } return __cleanup_result_52_0, __cleanup_result_52_1;  { values.deinit(); } }
+ let root,error=self_.projectType(scheme.root,0); if error!=Error.none { return types::Scheme {},error; }
+ let span,e=self_.projectedList(scheme.variables); if e!=Error.none { return types::Scheme {},e; }
+ let row_span,e2=self_.projectRowVariableList(scheme.row_variables); if e2!=Error.none { return types::Scheme {},e2; }
+ let closed_span,e3=self_.projectRowVariableList(scheme.closed_rows); if e3!=Error.none { return types::Scheme {},e3; }
+ let start=self_.obligations.len as u32;
+ for value in self_.checked.obligations[scheme.obligations.start..scheme.obligations.start+scheme.obligations.len] {
+  var projected=types::Obligation {ty:0,kind:value.kind,source:0,name:value.name,operator:value.operator,identity:value.identity,explicit:value.explicit,qualification_span:value.qualification_span,qualification_unit:value.qualification_unit};
+  if projected.kind==types::ObligationKind.callee_use && self_.binding_remap.len!=0 && (projected.identity.unit==0 || projected.identity.unit==self_.checked.unit) && (projected.identity.decl as i64)<self_.binding_remap.len { projected.identity.decl=self_.binding_remap[projected.identity.decl]; }
+  let ty,oe=self_.projectType(value.ty,0); if oe!=Error.none { return types::Scheme {},oe; } projected.ty=ty;
+  let result,oe2=self_.projectType(value.result,0); if oe2!=Error.none { return types::Scheme {},oe2; } projected.result=result;
+  let other,oe3=self_.projectType(value.other,0); if oe3!=Error.none { return types::Scheme {},oe3; } projected.other=other;
+  let signature,oe4=self_.projectType(value.signature,0); if oe4!=Error.none { return types::Scheme {},oe4; } projected.signature=signature;
+  let appended=self_.obligations.push(projected); if appended!=Error.none { return types::Scheme {},appended; }
+ }
+ let generative,e4=self_.projectedList(scheme.generative); if e4!=Error.none { return types::Scheme {},e4; }
+ return types::Scheme { root:root, variables:span, row_variables:row_span, closed_rows:closed_span, obligations:List {start,(self_.obligations.len-start) as u32}, generative:generative },Error.none;
+}
+fn projectedList<C>(self_: Projector<C>&,source: List) -> List,Error {
+ let src=self_.checked.types.list(source);
+ if src.len==0 { return List {self_.type_extra.len as u32,0},Error.none; }
+ if src.len<=16 {
+  var sbuf:u32[16]=[0;16];
+  for id,i in src { let mapped,error=self_.projectType(id,0); if error!=Error.none { return List {},error; } sbuf[i]=mapped; }
+  return self_.saveTypes(sbuf[..src.len]);
+ }
+ var values=Words {};
+ for id in src { let mapped,error=self_.projectType(id,0); if error!=Error.none { values.deinit(); return List {},error; } let appended=values.push(mapped); if appended!=Error.none { values.deinit(); return List {},appended; } }
+ let res,err=self_.saveTypes(values.items); values.deinit(); return res,err;
+}
 fn copiedList<C>(self_: Projector<C>&,source: List) -> List,Error { return self_.saveTypes(self_.checked.types.list(source)); }
-recursive fn parameterPattern<C>(self_: Projector<C>&,id: u32,depth: i64) -> u32,Error { if depth>=256 { return 0,Error.dependency_limit; } let known=maps::get(self_.pattern_map,id); if known { return known,Error.none; } let source=self_.checked.parameter_patterns.node(id); var result=source; if source.kind==squid_check_parameter_patterns::Kind.binding { let mapped,error=self_.projectType(source.a,0); if error!=Error.none { return 0,error; } result.a=mapped; } else { var children=Words {};  if source.kind==squid_check_parameter_patterns::Kind.record { for index in 0..source.b { let field=self_.checked.parameter_patterns.field(source,index); let mapped,error=self_.parameterPattern(field.pattern,depth+1); if error!=Error.none { let __cleanup_result_53_0: u32 = 0; let __cleanup_result_53_1: Error = error; { children.deinit(); } return __cleanup_result_53_0, __cleanup_result_53_1; } let appended=children.append([field.name,mapped]); if appended!=Error.none { let __cleanup_result_54_0: u32 = 0; let __cleanup_result_54_1: Error = appended; { children.deinit(); } return __cleanup_result_54_0, __cleanup_result_54_1; } } } else { for child in self_.checked.parameter_patterns.list(List {source.a,source.b}) { let mapped,error=self_.parameterPattern(child,depth+1); if error!=Error.none { let __cleanup_result_55_0: u32 = 0; let __cleanup_result_55_1: Error = error; { children.deinit(); } return __cleanup_result_55_0, __cleanup_result_55_1; } let appended=children.push(mapped); if appended!=Error.none { let __cleanup_result_56_0: u32 = 0; let __cleanup_result_56_1: Error = appended; { children.deinit(); } return __cleanup_result_56_0, __cleanup_result_56_1; } } } result.a=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(children.items); if appended!=Error.none { let __cleanup_result_57_0: u32 = 0; let __cleanup_result_57_1: Error = appended; { children.deinit(); } return __cleanup_result_57_0, __cleanup_result_57_1; }  { children.deinit(); } } let index=self_.pattern_nodes.len as u32; let appended=self_.pattern_nodes.push(result); if appended!=Error.none { return 0,appended; } maps::insert(self_.pattern_map,id,index,pattern_slots); return index,Error.none; }
-fn parameterPatterns<C>(self_: Projector<C>&,source: List) -> List,Error { var nodes=Words {};  for id in self_.checked.parameter_patterns.list(source) { let mapped,error=self_.parameterPattern(id,0); if error!=Error.none { let __cleanup_result_58_0: List = List {}; let __cleanup_result_58_1: Error = error; { nodes.deinit(); } return __cleanup_result_58_0, __cleanup_result_58_1; } let appended=nodes.push(mapped); if appended!=Error.none { let __cleanup_result_59_0: List = List {}; let __cleanup_result_59_1: Error = appended; { nodes.deinit(); } return __cleanup_result_59_0, __cleanup_result_59_1; } } let start=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(nodes.items); if appended!=Error.none { let __cleanup_result_60_0: List = List {}; let __cleanup_result_60_1: Error = appended; { nodes.deinit(); } return __cleanup_result_60_0, __cleanup_result_60_1; } let __cleanup_result_61_0: List = List {start,nodes.len as u32}; let __cleanup_result_61_1: Error = Error.none; { nodes.deinit(); } return __cleanup_result_61_0, __cleanup_result_61_1;  { nodes.deinit(); } }
+recursive fn parameterPattern<C>(self_: Projector<C>&,id: u32,depth: i64) -> u32,Error {
+ if depth>=256 { return 0,Error.dependency_limit; } let known=maps::get(self_.pattern_map,id); if known { return known,Error.none; } let source=self_.checked.parameter_patterns.node(id); var result=source;
+ if source.kind==squid_check_parameter_patterns::Kind.binding { let mapped,error=self_.projectType(source.a,0); if error!=Error.none { return 0,error; } result.a=mapped; }
+ else if source.kind==squid_check_parameter_patterns::Kind.record && source.b<=8 {
+  var sbuf:u32[16]=[0;16];
+  for index in 0..source.b { let field=self_.checked.parameter_patterns.field(source,index); let mapped,error=self_.parameterPattern(field.pattern,depth+1); if error!=Error.none { return 0,error; } sbuf[index*2]=field.name; sbuf[index*2+1]=mapped; }
+  result.a=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(sbuf[..source.b*2]); if appended!=Error.none { return 0,appended; }
+ } else if source.kind!=squid_check_parameter_patterns::Kind.record && source.b<=16 {
+  var sbuf:u32[16]=[0;16];
+  for child,i in self_.checked.parameter_patterns.list(List {source.a,source.b}) { let mapped,error=self_.parameterPattern(child,depth+1); if error!=Error.none { return 0,error; } sbuf[i]=mapped; }
+  result.a=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(sbuf[..source.b]); if appended!=Error.none { return 0,appended; }
+ } else {
+  var children=Words {};
+  if source.kind==squid_check_parameter_patterns::Kind.record { for index in 0..source.b { let field=self_.checked.parameter_patterns.field(source,index); let mapped,error=self_.parameterPattern(field.pattern,depth+1); if error!=Error.none { children.deinit(); return 0,error; } let appended=children.append([field.name,mapped]); if appended!=Error.none { children.deinit(); return 0,appended; } } }
+  else { for child in self_.checked.parameter_patterns.list(List {source.a,source.b}) { let mapped,error=self_.parameterPattern(child,depth+1); if error!=Error.none { children.deinit(); return 0,error; } let appended=children.push(mapped); if appended!=Error.none { children.deinit(); return 0,appended; } } }
+  result.a=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(children.items); children.deinit(); if appended!=Error.none { return 0,appended; }
+ }
+ let index=self_.pattern_nodes.len as u32; let appended=self_.pattern_nodes.push(result); if appended!=Error.none { return 0,appended; } maps::insert(self_.pattern_map,id,index,pattern_slots); return index,Error.none;
+}
+fn parameterPatterns<C>(self_: Projector<C>&,source: List) -> List,Error {
+ let src=self_.checked.parameter_patterns.list(source);
+ if src.len==0 { return List {self_.pattern_extra.len as u32,0},Error.none; }
+ if src.len<=16 {
+  var sbuf:u32[16]=[0;16];
+  for id,i in src { let mapped,error=self_.parameterPattern(id,0); if error!=Error.none { return List {},error; } sbuf[i]=mapped; }
+  let start=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(sbuf[..src.len]); if appended!=Error.none { return List {},appended; }
+  return List {start,src.len as u32},Error.none;
+ }
+ var nodes=Words {};
+ for id in src { let mapped,error=self_.parameterPattern(id,0); if error!=Error.none { nodes.deinit(); return List {},error; } let appended=nodes.push(mapped); if appended!=Error.none { nodes.deinit(); return List {},appended; } }
+ let start=self_.pattern_extra.len as u32; let appended=self_.pattern_extra.append(nodes.items); let nlen=nodes.len as u32; nodes.deinit(); if appended!=Error.none { return List {},appended; }
+ return List {start,nlen},Error.none;
+}
 fn publishGraph<C>(self_: Projector<C>&,owner: Owner&) -> Graph,Error {
  let nodes,error=owner.copy(self_.type_nodes.items); if error!=Error.none { return default<Graph>(),error; } let extra,e=owner.copy(self_.type_extra.items); if e!=Error.none { return default<Graph>(),e; } let rows,e2=owner.copy(self_.effect_rows.items); if e2!=Error.none { return default<Graph>(),e2; } let labels,e3=owner.copy(self_.effect_labels.items); if e3!=Error.none { return default<Graph>(),e3; } let operations,e4=owner.copy(self_.effect_operations.items); if e4!=Error.none { return default<Graph>(),e4; } return Graph {nodes,extra,rows,labels,operations,self_.effect_variable_count},Error.none;
 }
@@ -161,13 +323,7 @@ fn projectSchemeSummary<C>(projector:Projector<C>&,source:SchemeSummary)->Scheme
  let variables,error=projector.projectedList(source.public_variables);
  if error!=Error.none {return value,error;}
  value.public_variables=variables;
- var rows:u32[>..]=[];
- for row in projector.checked.types.list(source.public_rows) {
-  let projected,error=projector.projectRowVariable(row);
-  if error!=Error.none {return value,error;}
-  rows.push(projected);
- }
- let public_rows,error=projector.saveTypes(rows[..]);
+ let public_rows,error=projector.projectRowVariableList(source.public_rows);
  if error!=Error.none {return value,error;}
  value.public_rows=public_rows;
  // These arrays hold positional flags and must not be remapped as type IDs.
@@ -295,8 +451,14 @@ fn freezeMode(tree: const Tree&,checked: const Checked&,principal_only: bool,pub
    value.parameters=List {}; value.variables=List {}; value.patterns=List {}; value.parameter_names=List {}; value.alias=0; value.alias_rows=List {};
    let constructors,e6=projector.copiedList(old.constructors); if e6!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e6; } value.constructors=constructors; nominals[index]=value; continue;
   }
-  let alias,error=projector.projectType(old.alias,0); if error!=Error.none { let __cleanup_result_91_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_91_1: Error = error; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_91_0, __cleanup_result_91_1; } value.alias=alias; var alias_rows=Words {};  for row in checked.types.list(old.alias_rows) { let id,e=projector.projectRowVariable(row); if e!=Error.none { let __cleanup_result_92_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_92_1: Error = e; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_92_0, __cleanup_result_92_1; } let appended=alias_rows.push(id); if appended!=Error.none { let __cleanup_result_93_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_93_1: Error = appended; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_93_0, __cleanup_result_93_1; } } let rows,e=projector.saveTypes(alias_rows.items); if e!=Error.none { let __cleanup_result_94_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_94_1: Error = e; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_94_0, __cleanup_result_94_1; } value.alias_rows=rows; let parameters,e2=projector.projectedList(old.parameters); if e2!=Error.none { let __cleanup_result_95_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_95_1: Error = e2; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_95_0, __cleanup_result_95_1; } value.parameters=parameters; let variables,e3=projector.projectedList(old.variables); if e3!=Error.none { let __cleanup_result_96_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_96_1: Error = e3; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_96_0, __cleanup_result_96_1; } value.variables=variables; let names,e4=projector.copiedList(old.parameter_names); if e4!=Error.none { let __cleanup_result_97_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_97_1: Error = e4; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_97_0, __cleanup_result_97_1; } value.parameter_names=names; let patterns,e5=projector.parameterPatterns(old.patterns); if e5!=Error.none { let __cleanup_result_98_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_98_1: Error = e5; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_98_0, __cleanup_result_98_1; } value.patterns=patterns; value.constructors=List {}; if !principal_only||!old.is_opaque { let constructors,e6=projector.copiedList(old.constructors); if e6!=Error.none { let __cleanup_result_99_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_99_1: Error = e6; { alias_rows.deinit(); } { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_99_0, __cleanup_result_99_1; } value.constructors=constructors; } nominals[index]=value;
-  { alias_rows.deinit(); } }
+  let alias,error=projector.projectType(old.alias,0); if error!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),error; } value.alias=alias;
+  let rows,e=projector.projectRowVariableList(old.alias_rows); if e!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e; } value.alias_rows=rows;
+  let parameters,e2=projector.projectedList(old.parameters); if e2!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e2; } value.parameters=parameters;
+  let variables,e3=projector.projectedList(old.variables); if e3!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e3; } value.variables=variables;
+  let names,e4=projector.copiedList(old.parameter_names); if e4!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e4; } value.parameter_names=names;
+  let patterns,e5=projector.parameterPatterns(old.patterns); if e5!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e5; } value.patterns=patterns;
+  value.constructors=List {}; if !principal_only||!old.is_opaque { let constructors,e6=projector.copiedList(old.constructors); if e6!=Error.none { private_flags.free_slice(retained); if alive { owner.deinit(); } projector.deinit(); return default<OwnedInterface>(),e6; } value.constructors=constructors; } nominals[index]=value;
+ }
  let constructors,constructor_error=payload::alloc<iface::Constructor>(owner,checked.constructors.len); if constructor_error!=Error.none { let __cleanup_result_100_0: OwnedInterface = default<OwnedInterface>(); let __cleanup_result_100_1: Error = constructor_error; { private_flags.free_slice(retained); } { if alive { owner.deinit(); } } { projector.deinit(); } return __cleanup_result_100_0, __cleanup_result_100_1; } result.constructors=constructors; for old,index in checked.constructors { var value=old;
   // The worker can ask the defining module for the complete signature when
   // a consumer imports this type. Standalone dependency archives are complete.

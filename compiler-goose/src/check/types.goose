@@ -180,8 +180,46 @@ fn add(self_: Store&, value: Node) -> Id, Error {
                         }
                     }
                     owned.closed_height = h;
+                } else if self_.effects.rows.items[value.c].tail != effects::Tail.closed {
+                    owned.closed_height = 0;
                 } else {
                     owned.closed_height = closedNodeHeight(self_, value);
+                }
+                owned.closed_generation = gen;
+            },
+            usage => {
+                synchronizeClosedGraphs(self_);
+                let gen = self_.closed_generation;
+                var h: u8 = 0;
+                if value.c == 0 {
+                    let epoch = self_.effects.physical_epoch;
+                    let active = gen != 0xffff && epoch != 0xffffffffffffffff && self_.closed_effect_physical_epoch == epoch;
+                    let ha = childClosedHeight(self_.nodes.items, active, gen, value.a);
+                    if ha != 0 && ha < 255 { h = ha + 1; }
+                }
+                owned.closed_height = h;
+                owned.closed_generation = gen;
+            },
+            nominal => {
+                synchronizeClosedGraphs(self_);
+                let gen = self_.closed_generation;
+                let extra = self_.extra.items;
+                let base = value.c as i64;
+                let count = extra[base] as i64;
+                if count == 0 {
+                    owned.closed_height = 1;
+                } else {
+                    let epoch = self_.effects.physical_epoch;
+                    let active = gen != 0xffff && epoch != 0xffffffffffffffff && self_.closed_effect_physical_epoch == epoch;
+                    let nodes = self_.nodes.items;
+                    var h: u8 = 0;
+                    var ok_closed = true;
+                    for child in extra[base + 1..base + 1 + count] {
+                        let ch = childClosedHeight(nodes, active, gen, child);
+                        if ch == 0 { ok_closed = false; break; }
+                        if ch > h { h = ch; }
+                    }
+                    owned.closed_height = if ok_closed && h < 255 { h + 1 } else { 0 };
                 }
                 owned.closed_generation = gen;
             },
@@ -1104,6 +1142,20 @@ recursive fn resolve(self_: Store&, root: Id, at: Cursor) -> Id, Error {
                         }
                         return id, Error.none;
                     }
+                } else if self_.resolution_depth_limit > 0 {
+                    var res_id: Id = 0;
+                    if pos == 0 {
+                        res_id = self_.variables.items[value.a].principal;
+                    } else {
+                        let view_id, verr = variableView(self_, value.a, pos);
+                        if verr != Error.none { return 0, verr; }
+                        res_id = view_id;
+                    }
+                    if self_.use_resolution_cache && self_.closed_generation != 0xffff && self_.effects.physical_epoch < 0xfffe {
+                        self_.nodes.items[root].c = res_id;
+                        self_.nodes.items[root].closed_generation = (self_.effects.physical_epoch + 1) as! u16;
+                    }
+                    return res_id, Error.none;
                 }
             }
         }
@@ -1246,10 +1298,22 @@ recursive fn resolveNode(self_: Store&, root: Id, at: Cursor, depth: i64, height
 }
 inline fn resolveChild(self_: Store&, child: Id, position: Cursor, next_depth: i64) -> Id, Error {
     if !self_.has_projections && self_.associated_equations.count == 0 {
-        let h = closedHeightForNode(self_, child, self_.nodes.items[child]);
+        if child <= never {
+            if next_depth >= self_.resolution_depth_limit { return 0, Error.type_limit; }
+            return child, Error.none;
+        }
+        let cn = self_.nodes.items[child];
+        let h = closedHeightForNode(self_, child, cn);
         if h != 0 {
             if next_depth + (h as i64) > self_.resolution_depth_limit { return 0, Error.type_limit; }
             return child, Error.none;
+        }
+        if position == 0 && isVar(cn.tag) && cn.b == 0 {
+            let v = self_.variables.items[cn.a];
+            if v.first == none {
+                if next_depth >= self_.resolution_depth_limit { return 0, Error.type_limit; }
+                return v.principal, Error.none;
+            }
         }
     }
     return resolveDepth(self_, child, position, next_depth);
@@ -1329,6 +1393,23 @@ recursive fn resolveSelected(self_: Store&, id: Id, value: Node, position: Curso
 reusable[] var resolution_fields:Field[>..];
 // All three shapes can return their original node without allocating scratch.
 recursive fn resolveProductFields(self_:Store&,id:Id,value:Node,position:Cursor,depth:i64)->Id,Error {
+    if value.b <= 8 {
+        var sbuf:Id[8] = [0; 8];
+        var changed = false;
+        for i in value.b {
+            let old=self_.extra.items[value.a+i];
+            let child,error=resolveChild(self_,old,position,depth+1);
+            if err::failed(error) { return 0,error; }
+            if !changed {
+                if child==old {continue;}
+                changed=true;
+                for p in i { sbuf[p]=self_.extra.items[value.a+p]; }
+            }
+            sbuf[i]=child;
+        }
+        if !changed {return id,Error.none;}
+        return product(self_,sbuf[..value.b]);
+    }
     var fields:Id[:] = default<Id[:]>();
     for i in value.b {
         let old=self_.extra.items[value.a+i];
@@ -1345,6 +1426,23 @@ recursive fn resolveProductFields(self_:Store&,id:Id,value:Node,position:Cursor,
     let result,error=product(self_,fields);resolution_arguments.free_slice(fields);return result,error;
 }
 recursive fn resolveRecordFields(self_:Store&,id:Id,value:Node,position:Cursor,depth:i64)->Id,Error {
+    if value.b <= 8 {
+        var fbuf:Field[8] = [Field{..}; 8];
+        var changed = false;
+        for i in value.b {
+            let field=recordField(self_,value,i);
+            let child,error=resolveChild(self_,field.ty,position,depth+1);
+            if err::failed(error) { return 0,error; }
+            if !changed {
+                if child==field.ty {continue;}
+                changed=true;
+                for prefix in i { fbuf[prefix]=recordField(self_,value,prefix); }
+            }
+            fbuf[i]=Field{field.name,child,..};
+        }
+        if !changed {return id,Error.none;}
+        return record(self_,fbuf[..value.b]);
+    }
     var fields:Field[:] = default<Field[:]>();
     for i in value.b {
         let field=recordField(self_,value,i);
@@ -1362,6 +1460,26 @@ recursive fn resolveRecordFields(self_:Store&,id:Id,value:Node,position:Cursor,d
 }
 recursive fn resolveNominalArguments(self_:Store&,id:Id,value:Node,position:Cursor,depth:i64)->Id,Error {
     let count=self_.extra.items[value.c];
+    if count <= 8 {
+        var abuf:Id[8] = [0; 8];
+        var changed = false;
+        for i in count {
+            let old=self_.extra.items[value.c+1+i];
+            let child,error=resolveChild(self_,old,position,depth+1);
+            if err::failed(error) { return 0,error; }
+            if !changed {
+                if child==old {continue;}
+                changed=true;
+                for p in i { abuf[p]=self_.extra.items[value.c+1+p]; }
+            }
+            abuf[i]=child;
+        }
+        if !changed {return id,Error.none;}
+        let identity=NominalIdentity{value.a,value.b,..};
+        if value.tag==Tag.projection {return projection(self_,identity,projectionMember(self_,value),abuf[..count]);}
+        if value.tag==Tag.instance_selection {return instanceSelection(self_,identity,abuf[..count]);}
+        return nominal(self_,identity,abuf[..count]);
+    }
     var args:Id[:] = default<Id[:]>();
     for i in count {
         let old=self_.extra.items[value.c+1+i];
@@ -2425,6 +2543,56 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
                     return [], Error.none;
                 }
             },
+            nominal => {
+                if !self_.has_projections {
+                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
+                    let n_args = nominalArguments(self_, sn);
+                    if n_args.len <= 4 {
+                        var all_row_free = true;
+                        for arg in n_args {
+                            if arg <= never { continue; }
+                            let an = nodes[arg];
+                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                            all_row_free = false; break;
+                        }
+                        if all_row_free { return [], Error.none; }
+                    }
+                }
+            },
+            product => {
+                if !self_.has_projections {
+                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
+                    if sn.b <= 4 {
+                        var all_row_free = true;
+                        for arg in self_.extra.items[sn.a..sn.a + sn.b] {
+                            if arg <= never { continue; }
+                            let an = nodes[arg];
+                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                            all_row_free = false; break;
+                        }
+                        if all_row_free { return [], Error.none; }
+                    }
+                }
+            },
+            record => {
+                if !self_.has_projections {
+                    if closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
+                    if sn.b <= 4 {
+                        var all_row_free = true;
+                        for fi in 0..(sn.b as i64) {
+                            let arg = recordField(self_, sn, fi).ty;
+                            if arg <= never { continue; }
+                            let an = nodes[arg];
+                            if closedHeightForNode(self_, arg, an) != 0 { continue; }
+                            if isVar(an.tag) && an.b == 0 && self_.variables.items[an.a].first == none { continue; }
+                            all_row_free = false; break;
+                        }
+                        if all_row_free { return [], Error.none; }
+                    }
+                }
+            },
             _ => {
                 if !self_.has_projections && closedHeightForNode(self_, selected, sn) != 0 { return [], Error.none; }
             },
@@ -2440,6 +2608,9 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
     let gen = self_.occurs_generation;
     var stack: RowWork[16] = [default<RowWork>(); 16]; var stack_len: i64 = 1; stack[0] = RowWork { root, 0 , ..};
     var overflow: RowWork[>..<] = [];
+    var fast_seen: u64[16] = [0; 16];
+    var fast_seen_len: i64 = 0;
+    var seen_overflow = false;
     var seen = dictionary<u64, bool> {};
     while stack_len > 0 || overflow.len > 0 {
         var work = default<RowWork>();
@@ -2463,7 +2634,23 @@ fn freeRowVariablesMode(self_: Store&, root: Id, bounded: bool) -> u32[>..], Err
             self_.occurs_seen.items[id] = gen;
         } else {
             let key = ((id as u64) << 32) | at;
-            if ::contains(seen,key) { continue; } ::insert(seen,key, true);
+            if !seen_overflow {
+                var dup = false;
+                for si in 0..fast_seen_len {
+                    if fast_seen[si] == key { dup = true; break; }
+                }
+                if dup { continue; }
+                if fast_seen_len < 16 {
+                    fast_seen[fast_seen_len] = key;
+                    fast_seen_len += 1;
+                } else {
+                    seen_overflow = true;
+                    for si in 0..16 { ::insert(seen, fast_seen[si], true); }
+                    ::insert(seen, key, true);
+                }
+            } else {
+                if ::contains(seen,key) { continue; } ::insert(seen,key, true);
+            }
         }
         let next_depth = work.depth + 1;
         var has_row_field = false;

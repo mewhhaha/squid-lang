@@ -1555,7 +1555,19 @@ recursive fn constrainEquationPair(self_:Engine&,left:u32,right:u32,source:u32,d
     if first.tag==types::Tag.function && second.tag==types::Tag.function {let err=self_.constrainEquation(first.a,second.a,source,depth+1,pairs);if err!=Error.none {return err;}let err=self_.constrainEquation(first.b,second.b,source,depth+1,pairs);if err!=Error.none {return err;}return self_.types.unifyEffects(first.c,second.c);}
     if first.tag==second.tag {match first.tag {
         array,list,cursor=>{return self_.constrainEquation(first.a,second.a,source,depth+1,pairs);},
-        product=>{if first.b!=second.b {return Error.type_mismatch;}let old=equation_type_ids.alloc_slice(first.b);let actuals=equation_type_ids.alloc_slice(second.b);let type_span_1=checkedTypeList(self_.types,types::List{first.a,first.b, ..});for index in 0..(type_span_1.len as i64) {let value=self_.types.list(type_span_1)[index];old[index]=value;}let type_span_2=checkedTypeList(self_.types,types::List{second.a,second.b, ..});for index in 0..(type_span_2.len as i64) {let value=self_.types.list(type_span_2)[index];actuals[index]=value;}let err=constrainProduct(self_,old,actuals,source,depth,pairs);equation_type_ids.free_slice(actuals);equation_type_ids.free_slice(old);return err;},_=>{},
+        product=>{
+            if first.b!=second.b {return Error.type_mismatch;}
+            if first.b<=8 {
+                var old_buf:u32[8]=[0;8];
+                var act_buf:u32[8]=[0;8];
+                let type_span_1=checkedTypeList(self_.types,types::List{first.a,first.b, ..});
+                for index in 0..(type_span_1.len as i64) {old_buf[index]=self_.types.list(type_span_1)[index];}
+                let type_span_2=checkedTypeList(self_.types,types::List{second.a,second.b, ..});
+                for index in 0..(type_span_2.len as i64) {act_buf[index]=self_.types.list(type_span_2)[index];}
+                return constrainProduct(self_,old_buf[..first.b],act_buf[..second.b],source,depth,pairs);
+            }
+            let old=equation_type_ids.alloc_slice(first.b);let actuals=equation_type_ids.alloc_slice(second.b);let type_span_1=checkedTypeList(self_.types,types::List{first.a,first.b, ..});for index in 0..(type_span_1.len as i64) {let value=self_.types.list(type_span_1)[index];old[index]=value;}let type_span_2=checkedTypeList(self_.types,types::List{second.a,second.b, ..});for index in 0..(type_span_2.len as i64) {let value=self_.types.list(type_span_2)[index];actuals[index]=value;}let err=constrainProduct(self_,old,actuals,source,depth,pairs);equation_type_ids.free_slice(actuals);equation_type_ids.free_slice(old);return err;
+        },_=>{},
     }}
     var before,err=self_.normalizeAssociated(left,source,false);if err!=Error.none {return err;}var after,err=self_.normalizeAssociated(right,source,false);if err!=Error.none {return err;}if self_.qualifications.len!=0 && self_.hasGivenTypeEquations() {let rewritten,err=self_.rewriteGiven(before,0);if err!=Error.none {return err;}before=rewritten;let rewritten,err=self_.rewriteGiven(after,0);if err!=Error.none {return err;}after=rewritten;}return self_.types.unify(before,after);
 }
@@ -1582,6 +1594,50 @@ fn memberOperator(name:const u8[:])->types::Operator {if name=="add" {return typ
 fn identityOf(self_:const Engine&,ty:u32)->opt::Option<Identity> {return types::receiverIdentity(self_.types.node(self_.types.head(ty,0)));}
 var index_associated_roots: u32[>..] = [];
 var index_associated_gen: u32 = 0;
+// Per-worker cache of dot splits for immutable symbol pools (0 = uncached,
+// 0xffffffff = no dot, otherwise resolved symbol ID for first/last prefix).
+var assoc_dot_owner_id: u64 = 0;
+var assoc_dot_generation: u64 = 0;
+var assoc_dot_pool_len: i64 = -1;
+var assoc_dot_first: u32[>..] = [];
+var assoc_dot_last: u32[>..] = [];
+fn assocDotPrefixes(pool: const squid_parse_symbols::Pool&, symbol: u32) -> u32, u32 {
+    let cacheable = pool.read_only && pool.visible >= pool.entries.len && assoc_dot_owner_id == pool.owner_id && assoc_dot_generation == pool.generation && assoc_dot_pool_len == pool.entries.len && (symbol as i64) < assoc_dot_first.len;
+    if cacheable {
+        let cf = assoc_dot_first[symbol];
+        if cf != 0 {
+            if cf == 0xffffffff { return 0, 0; }
+            return cf, assoc_dot_last[symbol];
+        }
+    }
+    let text = pool.get(symbol);
+    var first_pos: i64 = -1;
+    var last_pos: i64 = -1;
+    for ch, idx in text {
+        if ch == '.' as u8 {
+            if first_pos < 0 { first_pos = idx; }
+            last_pos = idx;
+        }
+    }
+    if first_pos < 0 {
+        if cacheable {
+            assoc_dot_first[symbol] = 0xffffffff;
+        }
+        return 0, 0;
+    }
+    let first_sym, f_ok = pool.lookup(text[..first_pos]);
+    let f_val = if f_ok { first_sym } else { 0xfffffffe };
+    var l_val: u32 = f_val;
+    if last_pos != first_pos {
+        let last_sym, l_ok = pool.lookup(text[..last_pos]);
+        l_val = if l_ok { last_sym } else { 0xfffffffe };
+    }
+    if cacheable {
+        assoc_dot_first[symbol] = f_val;
+        assoc_dot_last[symbol] = l_val;
+    }
+    return f_val, l_val;
+}
 fn indexAssociated(self_:Engine&)->Error {
     // Explicit references to Owner.method also participate in global discovery
     // and early alias resolution. Keep those names visible to both passes.
@@ -1596,42 +1652,46 @@ fn indexAssociated(self_:Engine&)->Error {
     while index_associated_roots.len < needed {
         index_associated_roots.push(0);
     }
+    if self_.pool.read_only && self_.pool.visible >= self_.pool.entries.len && (assoc_dot_owner_id != self_.pool.owner_id || assoc_dot_generation != self_.pool.generation || assoc_dot_pool_len != self_.pool.entries.len) {
+        assoc_dot_owner_id = self_.pool.owner_id;
+        assoc_dot_generation = self_.pool.generation;
+        assoc_dot_pool_len = self_.pool.entries.len;
+        while assoc_dot_first.len < needed {
+            assoc_dot_first.push(0);
+        }
+        while assoc_dot_last.len < needed {
+            assoc_dot_last.push(0);
+        }
+        for i in 0..needed {
+            assoc_dot_first[i] = 0;
+            assoc_dot_last[i] = 0;
+        }
+    }
     for node in self_.tree.nodes.items {
         var symbol: u32 = 0;
         if node.tag == ast::tag_name { symbol = node.a; }
-        if node.tag == ast::tag_function_return_stmt { symbol = node.b; }
+        else if node.tag == ast::tag_function_return_stmt { symbol = node.b; }
+        else { continue; }
         if symbol == 0 || index_associated_roots[symbol] == gen { continue; }
         index_associated_roots[symbol] = gen;
-        let text = self_.pool.get(symbol);
-        let dot = firstDot(text);
-        if dot.present {
-            let root, present = self_.pool.lookup(text[..dot.value]);
-            if present { index_associated_roots[root] = gen; }
+        let f_sym, _ = assocDotPrefixes(self_.pool, symbol);
+        if f_sym != 0 && f_sym != 0xfffffffe {
+            index_associated_roots[f_sym] = gen;
         }
     }
     for slot in 0..(self_.imported_global_order.capacity as i64) {
         if !intmap::used(self_.source_orders, self_.imported_global_order, slot as u32) { continue; }
         let key = intmap::keyAt(self_.source_orders, self_.imported_global_order, slot as u32);
-        let text = self_.pool.get(key);
-        let dot = lastDot(text);
-        if !dot.present { continue; }
-        let head = text[..dot.value];
-        let name, present = self_.pool.lookup(head);
-        if !present { continue; }
+        let f_sym, l_sym = assocDotPrefixes(self_.pool, key);
+        if l_sym == 0 || l_sym == 0xfffffffe { continue; }
         if !self_.builtin_catalog {
-            let nominal .= self_.catalogs.nominal_names.get(Qualified{0, name, ..});
+            let nominal .= self_.catalogs.nominal_names.get(Qualified{0, l_sym, ..});
             if !nominal { continue; }
             let definition .= self_.nominals[nominal];
             if definition.alias != 0 || (definition.identity.unit != 0 && definition.identity.unit != self_.unit) {
                 // The defining module supplies the associated entry. Materialize
                 // the scheme here only when this module also uses its global name.
-                let first = firstDot(text);
-                var root: u32 = name;
-                var known = true;
-                if first.value != dot.value {
-                    root, known = self_.pool.lookup(text[..first.value]);
-                }
-                if (!known || index_associated_roots[root] != gen) && !self_.catalogs.globals.contains(key) { continue; }
+                if (f_sym == 0 || f_sym == 0xfffffffe || index_associated_roots[f_sym] != gen) && !self_.catalogs.globals.contains(key) { continue; }
             }
         }
         let target=self_.importTarget(key);
@@ -3145,7 +3205,25 @@ reusable[] var associated_map_slots:dictionary_slot<u32,u32>[>..];
 reusable[] var projection_memo_values:ProjectionMemo[>..];
 reusable[] var equation_fields:types::Field[>..];
 fn deinit(self_:AssociatedMemo&) {self_.types.deinit(associated_map_slots);self_.rows.deinit(associated_map_slots);self_.projections.deinit(projection_memo_values);}
-recursive fn normalizeAssociated(self_:Engine&,root:u32,source:u32,requirements:bool)->u32,Error {let head_id=self_.types.head(root,0);let head_node=self_.types.node(head_id);if head_id<=types::never || head_node.tag==types::Tag.variable || head_node.tag==types::Tag.type_constructor || types::closedHeight(self_.types,head_id)!=0 {return head_id,Error.none;}var memo=AssociatedMemo{..};var active=IdBuffer{..};let result,err=self_.normalizeAssociatedNode(head_id,source,requirements,memo,active,0);active.deinit(equation_type_ids);memo.deinit();return result,err;}
+fn clearAssociatedMemo(self_:AssociatedMemo&) {self_.types.clear();self_.rows.clear();buffers::clear(self_.projections);}
+var reusable_assoc_memo:AssociatedMemo = AssociatedMemo{..};
+var reusable_assoc_active:IdBuffer = IdBuffer{..};
+var reusable_assoc_in_use:bool = false;
+recursive fn normalizeAssociated(self_:Engine&,root:u32,source:u32,requirements:bool)->u32,Error {
+    let head_id=self_.types.head(root,0);let head_node=self_.types.node(head_id);
+    if head_id<=types::never || head_node.tag==types::Tag.variable || head_node.tag==types::Tag.type_constructor || types::closedHeight(self_.types,head_id)!=0 {return head_id,Error.none;}
+    if !reusable_assoc_in_use {
+        reusable_assoc_in_use=true;
+        let result,err=self_.normalizeAssociatedNode(head_id,source,requirements,reusable_assoc_memo,reusable_assoc_active,0);
+        buffers::clear(reusable_assoc_active);
+        clearAssociatedMemo(reusable_assoc_memo);
+        reusable_assoc_in_use=false;
+        return result,err;
+    }
+    var memo=AssociatedMemo{..};var active=IdBuffer{..};
+    let result,err=self_.normalizeAssociatedNode(head_id,source,requirements,memo,active,0);
+    active.deinit(equation_type_ids);memo.deinit();return result,err;
+}
 recursive fn normalizeAssociatedNode(self_:Engine&,root:u32,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {let id=self_.types.head(root,0);let node=self_.types.node(id);if id<=types::never || node.tag==types::Tag.variable || node.tag==types::Tag.type_constructor || types::closedHeight(self_.types,id)!=0 {return id,Error.none;}let scalar_lookup_42 .= memo.types.get(id);if scalar_lookup_42 {let known:u32=scalar_lookup_42;return known,Error.none;}if depth>=256 {let err=self_.diagnostic(Code.associated_limit,source);return id,err;}let allowed,err=self_.associatedStep(source);if err!=Error.none || !allowed {return id,err;}let result,err=normalizeAssociatedShape(self_,id,node,source,requirements,memo,active,depth);if err!=Error.none {return 0,err;}memo.types.insert(id,result,associated_map_slots);return result,Error.none;}
 recursive fn normalizeAssociatedShape(self_:Engine&,id:u32,node:types::Node,source:u32,requirements:bool,memo:AssociatedMemo&,active:IdBuffer&,depth:i64)->u32,Error {
     let tag=node.tag;
@@ -10981,15 +11059,25 @@ fn applicationFlow(self_:Engine&,id:u32,callee:u32,argument:u32,result:u32)->u32
         if count==arity.value && diverges {return types::never,Error.none;}
         return result,Error.none;
     }
-    let resolved,err=self_.types.resolve(callee,0);if err!=Error.none {return 0,err;}
-    let function=self_.types.node(resolved);
-    if function.tag==types::Tag.never {return types::never,Error.none;}
-    if function.tag==types::Tag.function {
-        let value,err=self_.types.resolve(function.b,0);if err!=Error.none {return 0,err;}
+    if !self_.types.has_projections && self_.types.associated_equations.count==0 {
+        let resolved=self_.types.head(callee,0);
+        let function=self_.types.node(resolved);
+        if function.tag==types::Tag.never {return types::never,Error.none;}
+        if function.tag==types::Tag.function {
+            if self_.types.head(function.b,0)==types::never {return types::never,Error.none;}
+        }
+        if self_.types.head(argument,0)==types::never {return types::never,Error.none;}
+    } else {
+        let resolved,err=self_.types.resolve(callee,0);if err!=Error.none {return 0,err;}
+        let function=self_.types.node(resolved);
+        if function.tag==types::Tag.never {return types::never,Error.none;}
+        if function.tag==types::Tag.function {
+            let value,err=self_.types.resolve(function.b,0);if err!=Error.none {return 0,err;}
+            if value==types::never {return value,Error.none;}
+        }
+        let value,err=self_.types.resolve(argument,0);if err!=Error.none {return 0,err;}
         if value==types::never {return value,Error.none;}
     }
-    let value,err=self_.types.resolve(argument,0);if err!=Error.none {return 0,err;}
-    if value==types::never {return value,Error.none;}
     if self_.types.has_tuple_fields {
         let head=self_.types.head(result,0);
         let node=self_.types.node(head);
@@ -12897,7 +12985,20 @@ recursive fn solveFieldsFrom(self_:Engine&,start:i64)->Error {var progress=true;
     }
     if !watched {let input,err=self_.pendingSelectionInput(after);if squid_error::failed(err) {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if squid_error::failed(err) {return err;}}else {self_.pending_queue.requeue(index);}}
 }else {let input,err=self_.pendingSelectionInput(after);if squid_error::failed(err) {return err;}if input.present {let err=self_.pending_queue.watch(self_.types,index,[input.value],false,false);if squid_error::failed(err) {return err;}}else {self_.pending_queue.requeue(index);}}}}return Error.none;}
-fn pendingSelectionInput(self_:Engine&,pending:PendingObligation)->opt::Option<u32>,Error {if pending.suspended {return opt::none<u32>(),Error.none;}var input:u32=0;match pending.value.kind {field,writable_field,dispatch=>{input=pending.value.ty;},result_dispatch=>{input=pending.value.result;},_=>{return opt::none<u32>(),Error.none;},}let root,err=self_.types.resolve(input,0);if squid_error::failed(err) {return opt::none<u32>(),err;}if !types::isVar(self_.types.node(root).tag) {return opt::none<u32>(),Error.none;}return opt::some(input),Error.none;}
+fn pendingSelectionInput(self_:Engine&,pending:PendingObligation)->opt::Option<u32>,Error {
+    if pending.suspended {return opt::none<u32>(),Error.none;}
+    var input:u32=0;
+    match pending.value.kind {field,writable_field,dispatch=>{input=pending.value.ty;},result_dispatch=>{input=pending.value.result;},_=>{return opt::none<u32>(),Error.none;},}
+    var root:u32=0;
+    if !self_.types.has_projections && self_.types.associated_equations.count==0 {
+        root=self_.types.head(input,0);
+    } else {
+        let r,err=self_.types.resolve(input,0);if squid_error::failed(err) {return opt::none<u32>(),err;}
+        root=r;
+    }
+    if !types::isVar(self_.types.node(root).tag) {return opt::none<u32>(),Error.none;}
+    return opt::some(input),Error.none;
+}
 fn calleeSettled(self_:const Engine&,binding:u32)->bool {if binding>=self_.bindings.len {return false;}if self_.bindings[binding].kind==iface::Kind.external {return true;}let state .= self_.global_states.get(binding);if !state {return false;}return state.state==State.complete && !state.on_stack;}
 inline fn syncPendingQueue(self_:Engine&)->Error {
     let queue .= self_.pending_queue;
@@ -12938,7 +13039,29 @@ recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligatio
  },
  type_head=>{let head,err=self_.witnessResult(constraint.ty);if squid_error::failed(err) {return false,err;}let root,err=self_.types.resolve(head,0);if squid_error::failed(err) {return false,err;}if types::isVar(self_.types.node(root).tag) {return false,Error.none;}let err=self_.constrain(head,constraint.result,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;},
  effect_handler=>{let a,err=self_.types.resolve(constraint.signature,0);if squid_error::failed(err) {return false,err;}let b,err=self_.types.resolve(constraint.other,0);if squid_error::failed(err) {return false,err;}let extended=self_.types.node(a);let residual=self_.types.node(b);if extended.tag!=types::Tag.function || residual.tag!=types::Tag.function {return false,Error.type_limit;}let solved,err=self_.handlerEquation(constraint.ty,extended.c,residual.c,constraint.source);if squid_error::failed(err) {return false,err;}if solved {self_.pending[index].solved=true;}return solved,Error.none;},
- effect_operation=>{let arguments,err=self_.types.resolve(constraint.other,0);if squid_error::failed(err) {return false,err;}let closed,err=self_.types.equalClosed(arguments,arguments);if squid_error::failed(err) {return false,err;}if !closed {return false,Error.none;}let pack=self_.types.node(arguments);if pack.tag!=types::Tag.product {return false,Error.type_limit;}let owned=equation_type_ids.alloc_slice(pack.b);let type_span_109=checkedTypeList(self_.types,types::List{pack.a,pack.b, ..});for position in 0..(type_span_109.len as i64) {let argument=self_.types.list(type_span_109)[position];owned[position]=argument;}let label,row,error=internPendingOperation(self_,constraint,owned);equation_type_ids.free_slice(owned);if squid_error::failed(error) {return false,error;}let type_span_110=checkedRowLabels(self_.types,row);for type_index_110 in 0..(type_span_110.len as i64) {let known=self_.types.effects.list(type_span_110)[type_index_110];if known==label {self_.pending[index].solved=true;return true,Error.none;}}return false,Error.none;},
+ effect_operation=>{
+  let arguments,err=self_.types.resolve(constraint.other,0);if squid_error::failed(err) {return false,err;}
+  let closed,err=self_.types.equalClosed(arguments,arguments);if squid_error::failed(err) {return false,err;}
+  if !closed {return false,Error.none;}
+  let pack=self_.types.node(arguments);if pack.tag!=types::Tag.product {return false,Error.type_limit;}
+  var label:u32=0;var row:u32=0;var error=Error.none;
+  if pack.b<=8 {
+   var sbuf:u32[8]=[0;8];
+   let type_span_109=checkedTypeList(self_.types,types::List{pack.a,pack.b, ..});
+   for position in 0..(type_span_109.len as i64) {sbuf[position]=self_.types.list(type_span_109)[position];}
+   label,row,error=internPendingOperation(self_,constraint,sbuf[..pack.b]);
+  } else {
+   let owned=equation_type_ids.alloc_slice(pack.b);
+   let type_span_109=checkedTypeList(self_.types,types::List{pack.a,pack.b, ..});
+   for position in 0..(type_span_109.len as i64) {let argument=self_.types.list(type_span_109)[position];owned[position]=argument;}
+   label,row,error=internPendingOperation(self_,constraint,owned);
+   equation_type_ids.free_slice(owned);
+  }
+  if squid_error::failed(error) {return false,error;}
+  let type_span_110=checkedRowLabels(self_.types,row);
+  for type_index_110 in 0..(type_span_110.len as i64) {let known=self_.types.effects.list(type_span_110)[type_index_110];if known==label {self_.pending[index].solved=true;return true,Error.none;}}
+  return false,Error.none;
+ },
  update=>{let updated,err=self_.updatedFieldType(constraint.ty,constraint.name,constraint.other,constraint.source);if squid_error::failed(err) {return false,err;}if updated.present {let err=self_.constrain(constraint.result,updated.value,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;}return false,Error.none;},
  field,writable_field,dispatch,result_dispatch=>{let saved=self_.ambient;if constraint.signature!=0 {let root,err=self_.types.resolve(constraint.signature,0);if squid_error::failed(err) {return false,err;}self_.ambient=self_.types.node(root).c;}let selected,error=pendingMemberSelection(self_,index,pending);self_.ambient=saved;return selected,error;},
  _=>{return false,Error.none;},

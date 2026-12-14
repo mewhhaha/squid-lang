@@ -558,6 +558,18 @@ byte-identical Wasm hashes (`direct/storage.sq` 8396 -> 8392); frontend work
 counters updated for the expanded `std/prelude.sq` (+34 bodies) combined with
 Round 1-3 checker optimizations.
 
+Checker Worker CPU & Allocator Reduction (14 December 2026) added inline
+closed-height/unbound-variable fast paths, variable-to-unbound-variable chain
+shortcuts, and stack-buffered resolution/free-row-variable scratch in
+`check/types.goose`, immutable-pool dot-prefix caching, reusable
+`AssociatedMemo`, head-only `never` checks, and stack-buffered equation/pending
+scratch in `check/check.goose`, stack-buffered projection scratch in
+`reuse/dependency_snapshot.goose`, and empty-label row reuse + stack-buffered
+import scratch in `check/check_scheme_import.goose`. Re-recorded
+`expected.json`: 0 exit-code diffs, 0 diagnostic diffs, and 0 Wasm byte/SHA
+diffs across all 132 fixtures; only `effect_rows` (-13,378 total) and
+`type_nodes` (-17,178 total) strictly decreased on 121 fixtures.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """
