@@ -10,6 +10,7 @@ import support.project_packet;
 import inference_limits;
 import work_counters;
 import phase_profile;
+import direct.lambda_sets;
 
 fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Preparation,Error {
  // Plain #run reads checked Core at emission. Quoted code still uses the live
@@ -181,6 +182,48 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
  unit_candidates.resize(unit_count,0);
  var unit_seen:u8[>..]=[];
  unit_seen.resize(unit_count,0);
+ // Overlap lambda-set pre-scanning with parallel worker checking. As each
+ // module's Core arrives on MAIN, scan its local body events and projections,
+ // and run type holds() memoization in dependency order via Kahn readiness.
+ let pre_lss=squid_direct_lambda_sets::beginPreLss(unit_count);
+ ready.pre_lss_token=pre_lss;
+ var pending_deps:u32[>..]=[];
+ var dep_head:u32[>..]=[];
+ var dep_consumer:u32[>..]=[];
+ var dep_next:u32[>..]=[];
+ var kahn_q:u32[>..<]=[];
+ var kahn_head:i64=0;
+ if pre_lss!=0 {
+  pending_deps.resize(unit_count,0);
+  dep_head.resize(unit_count,0);
+  dep_consumer.push(0);
+  dep_next.push(0);
+  var dep_mark:u32[>..]=[];
+  dep_mark.resize(unit_count,0);
+  let prelude=source.prelude_unit;
+  for u in 1..(unit_count+1) {
+   let uid=u as u32;
+   let u_idx=u-1;
+   for imported in source.unitImports(uid) {
+    let dep=imported.target;
+    if dep==0 || dep==uid || (dep as i64)>unit_count || dep_mark[dep-1]==uid {continue;}
+    dep_mark[dep-1]=uid;
+    pending_deps[u_idx]+=1;
+    let eidx=dep_consumer.len as u32;
+    dep_consumer.push(uid);
+    dep_next.push(dep_head[dep-1]);
+    dep_head[dep-1]=eidx;
+   }
+   if source.unit(uid).implicit_prelude && prelude!=0 && prelude!=uid && dep_mark[prelude-1]!=uid {
+    dep_mark[prelude-1]=uid;
+    pending_deps[u_idx]+=1;
+    let eidx=dep_consumer.len as u32;
+    dep_consumer.push(uid);
+    dep_next.push(dep_head[prelude-1]);
+    dep_head[prelude-1]=eidx;
+   }
+  }
+ }
  // Decode completed Core packets in completion order so the coordinator overlaps
  // deserialization with worker execution, then apply deterministic source-order
  // budget checks and retained-packet publication.
@@ -194,6 +237,24 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if error!=Error.none {return error;}
   ready.paths[index]=path;
   unit_seen[index]=1;
+  if pre_lss!=0 {
+   squid_direct_lambda_sets::preScanUnit(pre_lss,ready.units,id);
+   if pending_deps[index]==0 {kahn_q.push(id);}
+  }
+ }
+ if pre_lss!=0 {
+  while kahn_head<kahn_q.len {
+   let v=kahn_q[kahn_head];
+   kahn_head+=1;
+   squid_direct_lambda_sets::preScanUnitTypes(pre_lss,ready.units,v);
+   var e=dep_head[v-1];
+   while e!=0 {
+    let c=dep_consumer[e];
+    if pending_deps[c-1]>0 {pending_deps[c-1]-=1;}
+    if pending_deps[c-1]==0 && unit_seen[c-1]!=0 {kahn_q.push(c);}
+    e=dep_next[e];
+   }
+  }
  }
  for _ in 0..source.order.items.len {
   var unit:u32=0;
@@ -217,6 +278,22 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if failure!=Error.none {return failure;}
   unit_debit[unit-1]=debit;
   unit_candidates[unit-1]=candidates;
+  if pre_lss!=0 {
+   squid_direct_lambda_sets::preScanUnit(pre_lss,ready.units,unit);
+   if pending_deps[unit-1]==0 {kahn_q.push(unit);}
+   while kahn_head<kahn_q.len {
+    let v=kahn_q[kahn_head];
+    kahn_head+=1;
+    squid_direct_lambda_sets::preScanUnitTypes(pre_lss,ready.units,v);
+    var e=dep_head[v-1];
+    while e!=0 {
+     let c=dep_consumer[e];
+     if pending_deps[c-1]>0 {pending_deps[c-1]-=1;}
+     if pending_deps[c-1]==0 && unit_seen[c-1]!=0 {kahn_q.push(c);}
+     e=dep_next[e];
+    }
+   }
+  }
   if stored.len!=0 {
    if interface_size<=0 {return Error.invalid_artifact;}
    let packet=project_check::owned_u8.alloc_slice(interface_size);

@@ -32,6 +32,7 @@ import support.native;
 import support.project_packet;
 import .retained_project;
 import .persistent_project;
+import direct.lambda_sets;
 type Error=err::Error;
 type Core=squid_check_core::Module;
 type Frozen=squid_reuse_frozen_dependency::FrozenDependency;
@@ -65,6 +66,7 @@ struct Prepared {
  catalog_owner:Owner=Owner{},
  unit_owners:CoreOwners[:]=default<CoreOwners[:]>(),
  wire_owner:squid_project_packet::Owner=default<squid_project_packet::Owner>(),
+ pre_lss_token:u64=0,
 }
 // Re-publish the owned runs without retaining the temporary header.
 fn publishPrepared(value:Prepared)->Prepared {
@@ -78,6 +80,7 @@ fn publishPrepared(value:Prepared)->Prepared {
   borrowed:catalog.mutable(value.borrowed),unit_has_fork:catalog.mutable(value.unit_has_fork),
   entry:value.entry,source_bytes:value.source_bytes,stats:value.stats,
   seed_owner:value.seed_owner,catalog_owner:catalog,unit_owners:owners,wire_owner:value.wire_owner,
+  pre_lss_token:value.pre_lss_token,
  };
 }
 fn scanUnitFork(m:const Core&)->u8 {
@@ -85,6 +88,7 @@ fn scanUnitFork(m:const Core&)->u8 {
  return 1;
 }
 fn deinit(self_:Prepared&) {
+ if self_.pre_lss_token!=0 {squid_direct_lambda_sets::releasePreLss(self_.pre_lss_token);}
  for &owners in self_.unit_owners {owners.nodes.release();owners.tables.release();}if self_.unit_owners.len!=0 {core_owners.free_slice(self_.unit_owners);}
  if self_.wire_owner.slot!=0 {self_.wire_owner.deinit();}
  self_.catalog_owner.release();self_.seed_owner.release();self_=Prepared{};
@@ -93,13 +97,19 @@ fn cachedCount(self_:const Prepared&)->i64 {var count:i64=0;for borrowed in self
 // Borrows Prepared. Every returned byte and diagnostic filename belongs to
 // the new result.
 fn emit(self_:const Prepared&,build_inputs:i64 = -1)->Result,Error {
- let compiled,error=squid_reuse_dependency_consumer::compileUnits(self_.units,self_.entry,build_inputs);if error!=Error.none {return Result{},error;}
+ squid_direct_lambda_sets::setActivePreLss(self_.pre_lss_token);
+ let compiled,error=squid_reuse_dependency_consumer::compileUnits(self_.units,self_.entry,build_inputs);
+ squid_direct_lambda_sets::setActivePreLss(0);
+ if error!=Error.none {return Result{},error;}
  var result=Result{result:ConsumerResult{compiled:compiled,stats:self_.stats, ..},source_bytes:self_.source_bytes,fresh_modules:self_.units.len-self_.cachedCount(),cached_modules:self_.cachedCount()};
  if compiled.failed {let unit=compiled.diagnostic.unit;if unit==0 || unit>self_.paths.len {result.deinit();return Result{},Error.invalid_unit;}result.diagnostic_filename=opt::some(copyResultBytes(self_.paths[unit-1]));}
  return result,Error.none;
 }
 fn emitWithAnalysis(self_:const Prepared&,pinfo:const squid_check_wire_schema::ProgramInfo&,build_inputs:i64 = -1)->Result,Error {
- let compiled,error=squid_reuse_dependency_consumer::compileUnitsWithAnalysis(self_.units,self_.entry,pinfo,build_inputs);if error!=Error.none {return Result{},error;}
+ squid_direct_lambda_sets::setActivePreLss(self_.pre_lss_token);
+ let compiled,error=squid_reuse_dependency_consumer::compileUnitsWithAnalysis(self_.units,self_.entry,pinfo,build_inputs);
+ squid_direct_lambda_sets::setActivePreLss(0);
+ if error!=Error.none {return Result{},error;}
  var result=Result{result:ConsumerResult{compiled:compiled,stats:self_.stats, ..},source_bytes:self_.source_bytes,fresh_modules:self_.units.len-self_.cachedCount(),cached_modules:self_.cachedCount()};
  if compiled.failed {let unit=compiled.diagnostic.unit;if unit==0 || unit>self_.paths.len {result.deinit();return Result{},Error.invalid_unit;}result.diagnostic_filename=opt::some(copyResultBytes(self_.paths[unit-1]));}
  return result,Error.none;

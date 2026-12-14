@@ -17,6 +17,7 @@ import reuse.partial_dependency;
 import reuse.principal_interface;
 import direct.direct;
 import direct.emit;
+import direct.lambda_sets;
 import direct.function;
 import direct.types;
 import direct.relocations;
@@ -1107,6 +1108,8 @@ fn emitTrackedWithAnalysis(prepared:const Prepared&,replay:Replay&,pinfo:const s
     replay.types.units=rooted_units;
     var bytes:u8[>..<]=[];
     var message:u8[>..<]=[];
+    squid_direct_lambda_sets::setActivePreLss(prepared.pre_lss_token);
     let built=squid_direct::compileTrackedWithAnalysis(rooted_units,prepared.entry,replay.types,replay.module,replay.state,pinfo,bytes,message,build_inputs);
+    squid_direct_lambda_sets::setActivePreLss(0);
     return finishTracked(prepared,replay,built,bytes[..],message[..]);
 }
