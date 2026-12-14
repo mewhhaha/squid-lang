@@ -3468,7 +3468,7 @@ fn transformTupleStorageField(self_: Engine&, op: ops::Op, field: u32, argument:
 recursive fn storageApplication(self_:Engine&,id:u32)->opt::Option<u32>,Error {var head=id;var backwards:u32[3]=[0;3];var count:i64=0;while self_.tree.node(head).tag==ast::tag_apply {let application=self_.tree.node(head);if count<backwards.len {backwards[count]=application.b;}count+=1;head=application.a;}let syntax=self_.tree.node(head);var operation=opt::none<ops::Op>();if syntax.tag==ast::tag_intrinsic {operation=ops::lookup(self_.pool.get(syntax.a));}else if syntax.tag==ast::tag_name {let builtin=ops::lookupBare(self_.pool.get(syntax.a));if builtin.present && !self_.lookup(syntax.a).present {let existing,err=self_.globalBinding(syntax.a);if err!=Error.none {return opt::none<u32>(),err;}if !existing.present {operation=builtin;}}}if !operation.present {return opt::none<u32>(),Error.none;}let op=operation.value;if count!=ops::arity(op) {let err=self_.diagnostic(Code.call_arity,id);if err!=Error.none {return opt::none<u32>(),err;}let root,err=self_.types.fresh();return opt::some(root),err;}let first=backwards[count-1];let input,err=self_.expression(first);if err!=Error.none {return opt::none<u32>(),err;}let resolved,err=self_.types.resolve(input,0);if err!=Error.none {return opt::none<u32>(),err;}let kind=storage::info(self_.types,resolved);let element=storage::readableElement(self_.types,resolved);let result,err=storageOperation(self_,id,op,first,input,resolved,kind,element,backwards[..count]);return opt::some(result),err;}
 recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u32,resolved:u32,kind:opt::Option<storage::Info>,element:opt::Option<u32>,backwards:const u32[:])->u32,Error {var result=types::unit;var valid=true;let index_element=storage::indexReadableElement(self_.types,resolved);let iter_element=storage::iterableElement(self_.types,resolved);let is_owned_packed=storage::isOwnedPacked(self_.types,resolved);let is_owned_seq=storage::isOwnedSeq(self_.types,resolved);let seq_elem=storage::seqElement(self_.types,resolved);let is_growable=self_.types.node(resolved).tag==types::Tag.array || is_owned_packed || is_owned_seq;match op {
  ref=>{var place=first;while self_.tree.node(place).tag==ast::tag_group {place=self_.tree.node(place).a;}valid=self_.tree.node(place).tag==ast::tag_name || self_.tree.node(place).tag==ast::tag_field_access;let root,err=storage::make(self_.types,storage::ref,input);if err!=Error.none {return 0,err;}result=root;},
- at,link,view,full_view=>{valid=element.present && (op!=ops::Op.link || !kind.present || kind.value.kind==storage::sized_array);let target,err=self_.knownOrFresh(element);if err!=Error.none {return 0,err;}var target_kind=storage::view;if op==ops::Op.at {target_kind=storage::ref;}else if op==ops::Op.link {target_kind=storage::link;}let root,err=storage::make(self_.types,target_kind,target);if err!=Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=Error.none {return 0,err;}let err=self_.constrain(value,types::u32_type,argument);if err!=Error.none {return 0,err;}}},
+ at,link,view,full_view,suffix_view=>{valid=element.present && (op!=ops::Op.link || !kind.present || kind.value.kind==storage::sized_array);let target,err=self_.knownOrFresh(element);if err!=Error.none {return 0,err;}var target_kind=storage::view;if op==ops::Op.at {target_kind=storage::ref;}else if op==ops::Op.link {target_kind=storage::link;}let root,err=storage::make(self_.types,target_kind,target);if err!=Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=Error.none {return 0,err;}let err=self_.constrain(value,types::u32_type,argument);if err!=Error.none {return 0,err;}}},
  load=>{valid=kind.present && (kind.value.kind==storage::ref || kind.value.kind==storage::link);if valid {result=kind.value.element;}else {let value,err=self_.types.fresh();if err!=Error.none {return 0,err;}result=value;}},
  zip,unzip,sequence=>{return tupleStorageOperation(self_,op,first,resolved,0);},
  map_tuple,folds=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
@@ -9550,6 +9550,27 @@ fn coerceCallArgument(self_:Engine&,arg_source:u32,argument:u32,wanted:u32,id:u3
   if target_fn.tag==types::Tag.function {
    let resolved_arg,rerr=self_.types.resolve(actual,0);
    if rerr!=Error.none {return 0,rerr;}
+   // A named unary reader can be passed where an array callback is
+   // expected. Retain the reader's effect row and constrain the result
+   // normally. Scalar results cannot carry the temporary view out.
+   let reader=self_.types.node(resolved_arg);
+   var ref=arg_source;
+   while self_.tree.node(ref).tag==ast::tag_group {ref=self_.tree.node(ref).a;}
+   let binding=self_.resolved[ref];
+   if reader.tag==types::Tag.function && binding!=0 && self_.bindings[binding].named_function && self_.bindings[binding].capability_parameters.own==0 {
+    let input=storage::info(self_.types,self_.types.head(reader.a,0));
+    let target_input=self_.types.head(target_fn.a,0);
+    let array=self_.types.node(target_input);
+    let result=self_.types.node(self_.types.head(reader.b,0)).tag;
+    if input.present && input.value.kind==storage::view && array.tag==types::Tag.array && (types::isNumeric(result) || result==types::Tag.boolean || result==types::Tag.unit) {
+     let err=self_.constrain(input.value.element,array.a,id);
+     if err!=Error.none {return 0,err;}
+     let adapted,aerr=self_.types.functionWithEffects(target_input,reader.b,reader.c);
+     if aerr!=Error.none {return 0,aerr;}
+     self_.recordCoercion(ref,adapted);
+     return self_.types.openCovariant(adapted);
+    }
+   }
    let opened_arg,oerr=self_.types.openCovariant(resolved_arg);
    if oerr!=Error.none {return 0,oerr;}
    return opened_arg,Error.none;

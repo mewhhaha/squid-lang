@@ -1323,7 +1323,7 @@ recursive fn prefix(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id
   var head=operand; while p.tree.node(head).tag==a_apply { head=p.tree.node(head).a; }
   if p.tree.node(head).tag==a_intrinsic {
    let name=p.pool.get(p.tree.node(head).a);
-   if name=="@storage.view"||name=="@storage.full_view" { return operand; }
+   if name=="@storage.view"||name=="@storage.full_view"||name=="@storage.suffix_view" { return operand; }
   }
   if node.tag!=a_name&&node.tag!=a_field_access { return fail(p,tokens,c_expected_expression); }
   return collection_intrinsic(p,tokens,"@storage.ref",[operand],t.start);
@@ -1403,11 +1403,15 @@ recursive fn application(p: Parser&,source: const u8[:],tokens: const Token[:],a
 recursive fn subscript(p: Parser&,source: const u8[:],tokens: const Token[:],receiver: Id,start: u32) -> Id {
  advance(p,tokens);
  if eat(p,tokens,t_dot_dot) {
+  if eat(p,tokens,t_r_bracket) { return collection_intrinsic(p,tokens,"@storage.full_view",[receiver],start); }
+  let zero=add(p,tokens,a_integer,0,0,0,start);
+  let limit=expression(p,source,tokens);
   expect(p,tokens,t_r_bracket);
-  return collection_intrinsic(p,tokens,"@storage.full_view",[receiver],start);
+  return collection_intrinsic(p,tokens,"@storage.view",[receiver,zero,limit],start);
  }
  let index=expression(p,source,tokens);
  if eat(p,tokens,t_dot_dot) {
+  if eat(p,tokens,t_r_bracket) { return collection_intrinsic(p,tokens,"@storage.suffix_view",[receiver,index],start); }
   let limit=expression(p,source,tokens);
   expect(p,tokens,t_r_bracket);
   return collection_intrinsic(p,tokens,"@storage.view",[receiver,index,limit],start);
@@ -2531,12 +2535,8 @@ recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]
   let nested=add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),else_start);
   return list_node(p,tokens,a_block,[nested],else_start);
  }
- let condition=expression(p,source,tokens);
- expect(p,tokens,t_colon);
- let body=inline_or_suite(p,source,tokens);
- let fallback=trailing_else(p,source,tokens);
- let nested=add(p,tokens,a_if_stmt,condition,body,fallback,else_start);
- return list_node(p,tokens,a_block,[nested],else_start);
+ expect(p,tokens,t_kw_if);
+ return 0;
 }
 recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=expect(p,tokens,t_kw_if).start;

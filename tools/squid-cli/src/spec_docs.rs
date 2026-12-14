@@ -107,8 +107,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §5.1, §9.5 — Control Flow",
         )),
         "if" => Some((
-            "if cond then a else b  |  if cond: stmt_or_suite [else cond: ... | else: ...]",
-            "Conditional expression (`if ... then ... else ...`) or statement (`if cond:` / `if let pat = expr:`). Supports single-line clauses (`if cond: return v`) and `else cond:` / `else if` / `else let` / `else:` chains.",
+            "if cond then a else b  |  if cond: stmt_or_suite [else if cond: ... | else: ...]",
+            "Conditional expression (`if ... then ... else ...`) or statement (`if cond:` / `if let pat = expr:`). Supports single-line clauses (`if cond: return v`) and `else if` / `else let` / `else:` chains.",
             "Squid Spec §8.5, §9.5 — Control Flow",
         )),
         "then" => Some((
@@ -117,8 +117,8 @@ pub fn lookup_spec_doc(symbol: &str) -> Option<(&'static str, &'static str, &'st
             "Squid Spec §8.5 — Control Flow",
         )),
         "else" => Some((
-            "else expr  |  else cond: ...  |  else if cond: ...  |  else let pat = expr: ...  |  else: ...  |  let pat = expr else: ...",
-            "Introduces a conditional (`else cond:`, `else if cond:`, `else let pat = expr:`) or unconditional (`else:`) fallback branch, or the exiting fallback of a refutable `let` destructuring. Accepts an indented suite or a single inline statement.",
+            "else expr  |  else if cond: ...  |  else let pat = expr: ...  |  else: ...  |  let pat = expr else: ...",
+            "Introduces a conditional (`else if cond:`, `else let pat = expr:`) or unconditional (`else:`) fallback branch, or the exiting fallback of a refutable `let` destructuring. Accepts an indented suite or a single inline statement.",
             "Squid Spec §9.1, §9.5 — Control Flow",
         )),
         "case" => Some((

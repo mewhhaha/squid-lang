@@ -28,7 +28,7 @@ func tuple_rebind_swaps_and_loops (xs: &[U32]): (U32, U32, U32, U32) =>
     if v > c3:
       if v > c1:
         (c3, id3, c2, id2, c1, id1) := (c2, id2, c1, id1, v, i)
-      else v > c2:
+      else if v > c2:
         (c3, id3, c2, id2) := (c2, id2, v, i)
       else:
         (c3, id3) := (v, i)

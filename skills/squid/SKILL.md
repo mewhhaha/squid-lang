@@ -16,7 +16,7 @@ Read [CHEATSHEET.md](../../CHEATSHEET.md) for the condensed one-page syntax tabl
    - Functions use `func name (a: T) -> (b: U): R =>` followed by either a single expression (implicit return) or an indented suite with explicit `return`.
    - `->` separates curried parameters; `:` before `=>` introduces the return type.
    - Algebraic data types always use `type Name is data = $Ctor1 T | $Ctor2`, and every constructor reference/pattern starts with `$`.
-   - Control flow supports `if cond:` / `if let pat = expr:` / `else cond:` / `else if cond:` / `else let pat = expr:` / `else:` (with inline single-line clauses like `if n == 0: return 0`), `for` and `while` loops, optional loop labels (`for[lbl]`, `while[lbl]`), targeted `break[lbl]` / `continue[lbl]`, and `return[func_name] value` / `return[do] value`.
+   - Control flow supports `if cond:` / `if let pat = expr:` / `else if cond:` / `else let pat = expr:` / `else:` (with inline single-line clauses like `if n == 0: return 0`), `for` and `while` loops, optional loop labels (`for[lbl]`, `while[lbl]`), targeted `break[lbl]` / `continue[lbl]`, and `return[func_name] value` / `return[do] value`.
 3. **Strict explicitness.**
    - Collection literals use `#[1, 2, 3]`, `%[...]`, `~[...]` (never bare `[1, 2, 3]`); bare `[expr | x <- xs, guard]` is a lazy zero-allocation stream comprehension (`std/iter.Stream`), and bare `[...]` in patterns destructures `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]`, and `~[T]` (`...rest` binds `&[T]` on arrays, CoW `~[T]` on `~[T]`, and anonymous `...` only on `%[T]`).
    - Boolean operators are `and`, `or`, `not` (`true` / `false`).

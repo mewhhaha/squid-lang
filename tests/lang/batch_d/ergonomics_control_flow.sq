@@ -3,9 +3,9 @@ import * as test from "std/test"
 func classify (x: U32): U32 =>
   if x == 0:
     return 100
-  else x < 5:
+  else if x < 5:
     return 10
-  else x < 10:
+  else if x < 10:
     return 20
   else if x == 10:
     return 30
@@ -85,10 +85,10 @@ const RUN_LABELED: U32 = #run (do:
   return acc)
 
 func checks (): Unit ! { test.Test } =>
-  // else cond / else if / else let / #else cond
-  use test.eq "else cond 0" 100u32 (classify 0)
-  use test.eq "else cond 3" 10u32 (classify 3)
-  use test.eq "else cond 7" 20u32 (classify 7)
+  // else if / else let / #else cond
+  use test.eq "else if 0" 100u32 (classify 0)
+  use test.eq "else if 3" 10u32 (classify 3)
+  use test.eq "else if 7" 20u32 (classify 7)
   use test.eq "else if 10" 30u32 (classify 10)
   use test.eq "else fallback" 40u32 (classify 99)
 

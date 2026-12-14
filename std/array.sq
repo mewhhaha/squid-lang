@@ -1,13 +1,9 @@
+export { generate, fill, at, map, slice, filter, concat, push, any, all } from "./array_core"
 import * as simd from "./simd"
 import { Eq, eq } from "./equality"
-import { Hash } from "./hash"
 import { Ord } from "./ord"
 import * as order from "./ord"
 import { Zero } from "./ops"
-import * as maps from "./map"
-import * as sets from "./set"
-
-pub func generate count -> generator => @array.generate count generator
 
 /// Return up to `count` successive values, starting with `seed`.
 pub func iterate (count: U32) -> (advance: a -> a ! {| e}) -> (seed: a): #[a] ! {| e} =>
@@ -20,12 +16,10 @@ pub func iterate (count: U32) -> (advance: a -> a ! {| e}) -> (seed: a): #[a] ! 
     values := self.push current
   return values
 
-pub func fill count -> value => @array.fill count value
 pub func length values => values.length
 pub func is_empty values => values.length == 0
 
 // at and replace trap on an invalid index; get and set return Nothing instead.
-pub func at index -> values => values.at index
 pub func replace index -> value -> values =>
   if index >= values.length:
     @panic "array index out of bounds"
@@ -55,15 +49,6 @@ pub func binary_search_u32 (needle: U32) -> (values: #[U32]): Maybe U32 =>
     return $Just base
   return $Nothing
 
-pub func map transform -> values => return
-  generate values.length (func index => transform (values.at index))
-
-// start/count, followed by the collection, like at/get/replace/set above.
-pub func slice start -> count -> values =>
-  if start > values.length or count > values.length - start:
-    @panic "array slice out of bounds"
-  return generate count (func index => values.at (start + index))
-
 // Inclusive U32 scan into one independent destination.
 pub func prefix_sums (values: #[U32]) : #[U32] =>
   let result: #[U32] = @array.fill values.length 0
@@ -81,14 +66,6 @@ pub func indices (keep: #[Bool]) =>
   for index in 0..keep.length:
     if keep[index]:
       selected := @storage.push self index
-  return selected
-
-pub func filter (predicate: a -> Bool) -> values =>
-  let selected: #[a] = #[]
-  for index in 0..values.length:
-    let value = values.at index
-    if predicate value:
-      selected := @storage.push self value
   return selected
 
 pub func filter_map (transform: a -> Maybe b) -> values =>
@@ -130,25 +107,6 @@ pub func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
 pub func flatten ranges -> payload => return
   flatten_read (func (index: U32) => payload.at index) payload.length ranges
 
-pub func concat left -> right : #[a] =>
-  let left_count: U32 = left.length
-  let right_count: U32 = right.length
-  let count: U32 = left_count + right_count
-  if count < left_count:
-    @panic "array concatenation length overflow"
-  let read_left: U32 -> a = func (index: U32) : a => left.at index
-  let read_right: U32 -> a = func (index: U32) : a => right.at index
-  return generate count (func (index: U32) : a => return
-    if index < left_count then read_left index else read_right (index - left_count))
-
-// Explicitly copy any readable collection, including a borrowed view.
-pub func push (value: a) -> values : #[a] =>
-  let count: U32 = values.length
-  if count == 0xFFFFFFFF:
-    @panic "array append length overflow"
-  let read: U32 -> a = func (index: U32) : a => values.at index
-  return generate (count + 1) (func (index: U32) : a => if index == count then value else read index)
-
 // zip stops at the end of the shorter input.
 pub func zip left -> right => return
   generate (min left.length right.length) (func index => (left.at index, right.at index))
@@ -171,24 +129,6 @@ pub func fold_left reduce -> initial -> values =>
     use next <- reduce state value
     state := next
   return state
-
-@[inline]
-pub func any predicate -> values =>
-  for index in 0..values.length:
-    let value = values.at index
-    use found <- predicate value
-    if found:
-      return true
-  return false
-
-@[inline]
-pub func all predicate -> values =>
-  for index in 0..values.length:
-    let value = values.at index
-    use accepted <- predicate value
-    if not accepted:
-      return false
-  return true
 
 // Zero-allocation fused zip and search combinators over any readable array or view.
 @[inline]
@@ -560,18 +500,6 @@ pub func dedup (values: &[a]): #[a] where { Eq a } =>
       out := @storage.push self (@copy item)
   return out
 
-/// Keep the first occurrence of each distinct element, preserving order.
-pub func unique (values: &[a]): #[a] where { Hash a, Eq a } =>
-  let seen: sets.Set a = sets.with_capacity values.length
-  let out: #[a] = #[]
-  for i in 0..values.length:
-    let item = values[i]
-    let (next_seen, added) = sets.insert_new (@copy item) seen
-    seen := next_seen
-    if added:
-      out := @storage.push self (@copy item)
-  return out
-
 /// Split elements into `(matching, non_matching)` preserving order.
 pub func partition (predicate: a -> Bool) -> (values: &[a]): (#[a], #[a]) =>
   let yes: #[a] = #[]
@@ -592,13 +520,6 @@ pub func flat_map (transform: a -> #[b]) -> (values: &[a]): #[b] =>
     for item in sub:
       out := @storage.push self item
   return out
-
-/// Count occurrences of each element into a `Map [a, U32]`.
-pub func frequencies (values: &[a]): maps.Map [a, U32] where { Hash a, Eq a } =>
-  let counts: maps.Map [a, U32] = maps.empty ()
-  for i in 0..values.length:
-    counts := maps.upsert (@copy values[i]) 1u32 (func c => c + 1) self
-  return counts
 
 /// Swap elements at indices `i` and `j` in place.
 pub func swap (i: U32) -> (j: U32) -> (values: own #[a]): #[a] =>

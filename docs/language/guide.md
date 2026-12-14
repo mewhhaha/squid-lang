@@ -31,7 +31,7 @@ qualification.
 - **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
-  - `if cond:` / `if let pat = expr:` chains with `else cond:`, `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
+  - `if cond:` / `if let pat = expr:` chains with `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
   - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, `while cond:`, and pattern-matching `while let pat = expr:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` supports `_` wildcards and inline irrefutable `let <pat>` slots such as `(q, let popped) := self.pop_front` or `(visited, let added) := self.insert_new k` (binding `self` on the RHS whenever there is a single rebound target). Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`, `while[scan] let pat = expr:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
 - **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect`) and collection into `#[...]` / `%[...]` / `~[...]`.
 - **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
@@ -304,17 +304,19 @@ it share that scope. A callback has its own function body and result scope.
 Falling through a `do:` produces `Unit` and discards its last expression
 statement.
 
+Run `squid fmt` to migrate older conditional statement clauses to
+`else if condition:`. Expression conditionals keep `if ... then ... else ...`.
+
 Conditional statements chain with `if cond:`, `if let pat = expr:`,
-`else cond:` (conditional else without repeating `if`), `else if cond:`,
-`else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`,
-`else cond:`, `else let`, `else:`, `let pat = expr else:`, and `while`) accepts
+`else if cond:`, `else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`,
+`else if cond:`, `else let`, `else:`, `let pat = expr else:`, and `while`) accepts
 either an indented suite or a single statement on the same line after `:` (such
-as `if x == 0: return 0`, `else x < 10: return 1`, or `else: break`).
+as `if x == 0: return 0`, `else if x < 10: return 1`, or `else: break`).
 
 ```squid
 func classify (x: U32): U32 =>
   if x == 0: return 0
-  else x < 10: return x * 2
+  else if x < 10: return x * 2
   else: return x + 10
 
 func answer (flag: Bool): U32 =>
@@ -446,7 +448,7 @@ An outer local rebound directly in any `for` or `while` loop with `:=` carries
 its new value to the next iteration and after the loop. Its type must stay the
 same across iterations. New locals and loop indices remain inside the loop.
 Nested loops carry successors through their enclosing loop. Rebindings inside
-`if`/`else cond:`/`if let` branches and statement `case` arms also carry
+`if`/`else if cond:`/`if let` branches and statement `case` arms also carry
 outward. Any other nested `do:`, such as a statement-level `do:` or an arm of a
 `case` whose value is used, keeps its own scope: a `:=` of an outer local there
 that is never read inside that block is rejected with `dead_rebinding`. Rebind
@@ -1906,6 +1908,15 @@ current backend through executed ownership, bounds and numerical laws, then
 measure fresh release artifacts separately. See [spec.md](spec.md) and
 [CONTINUE.md](../../CONTINUE.md).
 
+For a small import, `std/array_core` provides `generate`, `fill`, `at`, `map`,
+`slice`, `filter`, `concat`, `push`, `any`, and `all`. These are also exported
+from `std/array`. Import `std/array_hash` for `unique` (first occurrence
+order) and `frequencies` (counts by key).
+
+Borrow `&xs[..end]`, `&xs[start..]`, or `&xs[..]` without copying. A view
+supports `.is_empty` and `.to_array`. The latter copies just the selected
+range and preserves its length for bounds checks.
+
 Import `std/array` for `generate`, `fill`, `length`, `is_empty`,
 `at index values`, `replace index value values`, `get index values`,
 `set index value values`, `fold_left reduce initial values`, `any`, and `all`.
@@ -2329,6 +2340,11 @@ operation labels, including symbolic generic arguments such as `State.get a`,
 before an open tail. Instantiation preserves their exact declaration and family
 arguments. Reflection still requires complete closed descriptors; unresolved
 arguments cannot become a closed reflected effect set.
+
+Use inferred parameters for simple forwarding or when packaging distinct
+callbacks in a record. Give each callback its own row if you write their
+types explicitly. Share a tail only when the arrows must agree, as in
+`std/array.iterate` where calling the step performs its effects.
 
 Scoped effect identities carry symbolic family arguments, distinct same-typed
 capabilities, and checked scope/capture lifetimes. The direct annotated-family

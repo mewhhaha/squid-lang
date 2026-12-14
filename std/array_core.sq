@@ -1,0 +1,63 @@
+//! Basic array operations shared by lightweight readers and std/array.
+pub func generate (count: U32) -> generator => @array.generate count generator
+pub func fill (count: U32) -> value => Array.create count value
+pub func at (index: U32) -> values => values.at index
+
+pub func map transform -> values => return
+  @array.generate values.length (func index => transform (values.at index))
+
+pub func slice (start: U32) -> (count: U32) -> values =>
+  let total: U32 = values.length
+  if start > total or count > total - start:
+    @panic "array slice out of bounds"
+  return @array.generate count (func index => values.at (start + index))
+
+pub func filter (predicate: a -> Bool) -> values =>
+  let selected: #[a] = #[]
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    if predicate value:
+      selected := self.push value
+  return selected
+
+pub func concat left -> right: #[a] =>
+  let left_count: U32 = left.length
+  let right_count: U32 = right.length
+  let count: U32 = left_count + right_count
+  if count < left_count:
+    @panic "array concatenation length overflow"
+  let out: #[a] = Array.with_capacity count
+  for i in 0u32..left_count:
+    out := self.push (left.at i)
+  for i in 0u32..right_count:
+    out := self.push (right.at i)
+  return out
+
+pub func push (value: a) -> values: #[a] =>
+  let count: U32 = values.length
+  if count == 0xFFFFFFFFu32:
+    @panic "array append length overflow"
+  let out: #[a] = Array.with_capacity (count + 1)
+  for i in 0u32..count:
+    out := self.push (values.at i)
+  out := self.push value
+  return out
+
+pub func any predicate -> values =>
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    use found <- predicate value
+    if found:
+      return true
+  return false
+
+pub func all predicate -> values =>
+  let total: U32 = values.length
+  for index in 0u32..total:
+    let value = values.at index
+    use accepted <- predicate value
+    if not accepted:
+      return false
+  return true

@@ -30,10 +30,11 @@ io const main = func host => return do:
 //    ^ keyword.control.conditional
 //               ^ keyword.control.repeat
 //                        ^^^^ label
-      else i == 1: break[outer]
+      else if i == 1: break[outer]
 //    ^ keyword.control.conditional
-//                 ^ keyword.control.return
-//                       ^^^^^ label
+//         ^ keyword.control.conditional
+//                    ^ keyword.control.return
+//                          ^^^^^ label
       else: return[do] 0
 //    ^ keyword.control.conditional
 //          ^ keyword.control.return

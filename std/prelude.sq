@@ -415,6 +415,10 @@ pub func View.at (values: &[a]) -> (index: U32) => @storage.read values index
 pub func Array.replace (values: own #[a]) -> (index: U32) -> (value: a): #[a] =>
   values[index] := value
   return values
+pub func View.is_empty (values: &[a]): Bool => View.length values == 0
+/// Copy the visible range into an independent outer array. Views inside elements still borrow.
+pub func View.to_array (values: &[a]): #[a] =>
+  return @array.generate values.length (func i => values.at i)
 pub func Array.is_empty (values: #[a]): Bool => Array.length values == 0
 pub func Array.get (values: #[a]) -> (index: U32): Maybe a =>
   if index < Array.length values:

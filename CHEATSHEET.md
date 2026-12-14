@@ -45,10 +45,10 @@ Quick, version-matched reference for humans and coding agents. Run `squid guide 
 // Single-expression (implicit return)
 func add (a: U32) -> (b: U32): U32 => a + b
 
-// Block-bodied with `else cond:` and single-line clauses
+// Block-bodied with `else if cond:` and single-line clauses
 func classify (x: U32): U32 =>
   if x == 0: return 0
-  else x < 10: return x * 2
+  else if x < 10: return x * 2
   else: return x + 10
 
 // Entry point with `for`, `while`, and labeled `break[label]`
@@ -68,7 +68,7 @@ io main (): U32 =>
 ```
 
 - Application is curried and left-associative: `add 1 2` means `(add 1) 2`.
-- Conditionals chain with `if cond:`, `if let pat = expr:`, `else cond:` (conditional else without repeating `if`), `else if cond:`, `else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`, `else cond:`, `else let`, `else:`, `let pat = expr else:`, `while`, and `while let`) accepts either an indented suite or a single statement on the same line after `:` (`if n == 0: return 0`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`).
+- Conditionals chain with `if cond:`, `if let pat = expr:`, `else if cond:`, `else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`, `else if cond:`, `else let`, `else:`, `let pat = expr else:`, `while`, and `while let`) accepts either an indented suite or a single statement on the same line after `:` (`if n == 0: return 0`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`).
 - Loops: `for i in a..b:`, `for pat in xs:`, `for ever:`, pure rebinding-carried `while cond:`, and pattern-matching `while let pat = expr:`. Attach `[label]` immediately after `for` or `while` with no space (`for[outer]`, `while[scan]`, `while[scan] let $Just v = ...`) and jump directly with `break[label]` or `continue[label]`. `return value` exits the nearest result scope (`func`, `do:`, `fork`, `region:`); `return[name] value` exits an enclosing active named function across inlineable helpers, and `return[do] value` exits the enclosing `do` block.
 - Custom operators, composition & sections: operators are ordinary functions named in parentheses (`func (++) a -> b => ...`, `import { (++) } from "./ops"`, `fold (+) 0 xs`) with lexical precedence (`|>`/`<|` 5, `or` 20, `and` 25, `= ! < >` 30, `|` 40, `^` 45, `&` 50, `<< >> >>> <<<` 55, `+ - ~ ?` 60, `* / %` 70, `**` 75). Compose functions with `f >>> g` (left-to-right) or `g <<< f` (right-to-left), write operator sections (`(+ 1)`, `(== ',')`, `(10 -)`, ``(`F32.min` 10.0)``), and apply any 2-argument function infix in backticks (``x `F32.min` y``, ``xs `Array.concat` ys``) at precedence `80` (left-associative). Standard operators live in `std/prelude.sq` using `@type.call` and `@pipe`.
 - Tuples use parens: `let (x, y) = pair`.

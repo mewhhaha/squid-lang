@@ -1951,7 +1951,7 @@ fn source(self_: const Analyzer&, m: const Module&, id: u32) -> Place, bool {
             if operation != collections::Op.get && operation != collections::Op.identity { return Place { .. }, false; }
         } else if n.tag == core::Tag.storage {
             let operation, unknown = ops::opFromCode(n.c);
-            if unknown != err::Error.none || (operation != ops::Op.view && operation != ops::Op.full_view && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return Place { .. }, false; }
+            if unknown != err::Error.none || (operation != ops::Op.view && operation != ops::Op.full_view && operation != ops::Op.suffix_view && operation != ops::Op.read && operation != ops::Op.ref && operation != ops::Op.at && operation != ops::Op.link) { return Place { .. }, false; }
         } else {
             return Place { .. }, false;
         }
@@ -5139,7 +5139,7 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             if holds(self_, m, n.ty) { return Value { origin: container.origin, exits: container.exits, .. }; }
             return Value { exits: container.exits, .. };
         }
-        if operation == ops::Op.view || operation == ops::Op.full_view || operation == ops::Op.ref || operation == ops::Op.at || operation == ops::Op.link {
+        if operation == ops::Op.view || operation == ops::Op.full_view || operation == ops::Op.suffix_view || operation == ops::Op.ref || operation == ops::Op.at || operation == ops::Op.link {
             // A view, ref, or link borrows the storage it names, as a value read out
             // of it does: it is given back where the borrow is last used.
             let container = visit(self_, m, children[0]);
@@ -5430,7 +5430,16 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                 let container = visit(self_, m, child);
                 return Value { fact: none, exits: container.exits, .. };
             }
-            if openType(self_, m, input_ty) {
+            // The outer array still needs the ordinary deep ownership
+            // check and move below. A polymorphic element is checked at
+            // specialization, once its concrete layout is available.
+            let shape = m.types.node(input_ty);
+            var generic_array = false;
+            if shape.tag == types::Tag.array {
+                let elem = m.types.node(shape.a).tag;
+                generic_array = elem == types::Tag.variable || elem == types::Tag.rigid || elem == types::Tag.bound;
+            }
+            if !generic_array && openType(self_, m, input_ty) {
                 let container = visit(self_, m, child);
                 if !self_.dry {
                     var is_owned = container.origin == 0 && container.fact == deep;
@@ -6340,7 +6349,12 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         let met = meet(self_, self_.carried[slot], fact);
         self_.carried[slot] = met;
     }
-    if found && n.op == core::Op.continue_ { recordLoopOuter(self_, frame); }
+    // A continue has already delivered its owners to the loop. It cannot
+    // also contribute spent bindings to the fallthrough arm of a join.
+    if found && n.op == core::Op.continue_ {
+        recordLoopOuter(self_, frame);
+        return Value { exits: true, .. };
+    }
     return Value { .. };
 }
 

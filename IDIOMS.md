@@ -84,7 +84,7 @@ io main (): F32 =>
 
 ## 3. Flat Control Flow & Exhaustive Patterns
 
-- **Use `else cond:` and single-line clauses** to keep branching flat without nesting: `if x == 0: return 0`, `else x < 10: return 1`, `else let $Just v = opt: return v`, `else: return 2`.
+- **Use `else if cond:` and single-line clauses** to keep branching flat without nesting: `if x == 0: return 0`, `else if x < 10: return 1`, `else let $Just v = opt: return v`, `else: return 2`.
 - **Use `while cond:` / `while let pat = expr:` for condition- and pattern-driven loops** (and `while[label] cond:` / `while[label] let pat = expr:` / `for[label] ...:` with `break[label]` and `continue[label]` for clean multi-level exits). Any outer local rebound with `:=` carries across iterations purely, and the bounds prover understands `while` guards like `while n - i >= 16:` and inductive carry bounds.
 - **Use `let <pattern> = expr else:` for early exits** instead of deeply nested `case` blocks. The `else:` branch must exit (`return`, `break`, `continue`, or `@panic`) and can be written inline (`let $Just v = opt else: return 0`).
 - **Use `return[name] value`** to exit an enclosing active named function across inlineable helpers/callbacks, and `return value` inside `do:` blocks to scope local setup inside an expression without introducing a helper function.
@@ -113,7 +113,7 @@ func find_first_gt (xs: &[U32]) -> (limit: U32): U32 =>
   let i = 0u32
   while i < xs.length:
     if xs[i] > limit: return xs[i]
-    else xs[i] == 0: i := self + 1
+    else if xs[i] == 0: i := self + 1
     else: i := self + 1
   return 0
 

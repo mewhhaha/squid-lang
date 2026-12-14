@@ -743,7 +743,7 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
         }
         if vn.tag == core::Tag.project {
             let sp = m.fieldSpelling(m.projection(vn.b).field);
-            if sp.present && sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present {
+            if sp.present && ((sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present) || viewMaterialization(m, vn.a, sp.value)) {
                 return keepsLengthWithin(m, definitions, local(m, vn.a), old, budget);
             }
         }
@@ -2768,7 +2768,7 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
     }
     if n.tag == core::Tag.project {
         let sp = m.fieldSpelling(m.projection(n.b).field);
-        if sp.present && (sp.value == "copy" || sp.value == "reverse") {
+        if sp.present && (sp.value == "copy" || sp.value == "reverse" || viewMaterialization(m, n.a, sp.value)) {
             return summarizeExprLen(units, m, params, body_root, n.a, depth + 1);
         }
     }
@@ -2911,6 +2911,14 @@ recursive fn summarizeCalleeReturnLength(units: const Module[:], target: Binding
     if tail.kind == 0 { return ReturnLenSummary {..}; }
     if !checkEarlyReturnsAgree(units, defining, all_params[..pcount], root, root, tail, depth, 0, selection) { return ReturnLenSummary {..}; }
     return tail;
+}
+
+// A user record can have an unrelated field called to_array. Only the
+// standard view projection has the one-element-per-input guarantee.
+fn viewMaterialization(m: const Module&, receiver: u32, member: const u8[:]) -> bool {
+    if member != "to_array" { return false; }
+    let kind = storage::info(m.types, m.typeOf(receiver));
+    return kind.present && kind.value.kind == storage::view;
 }
 
 fn isCollectionType(m: const Module&, raw_ty: u32) -> bool {

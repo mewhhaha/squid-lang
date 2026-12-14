@@ -1,0 +1,81 @@
+import * as test from "std/test"
+
+@[inline]
+func choose (x: U32): Maybe (U32, U32) =>
+  if x < 3:
+    return[choose] $Nothing
+  if x < 6:
+    return[choose] $Just (x, x + 1)
+  return $Just (11, 12)
+
+@[noinline]
+func out_of_line (x: U32): Maybe (U32, U32) => choose x
+
+func hit_sum choose: U32 =>
+  let total = 0
+  for i in 0..7:
+    if let $Just (a, b) = choose i:
+      total := self + a + b
+  return total
+
+type Reads a is effect = { get: Unit -> a, set: a -> Unit }
+const counting = func initial => return func action => return @effect.run Reads.get Reads.set initial action
+func source (): #[U32] ! { Reads U32 } =>
+  use n <- Reads.get ()
+  use Reads.set (n + 1)
+  return #[3, 5, 7]
+
+func observed_slice (): (U32, U32) =>
+  return counting 0 (func () => return do:
+    use view <- &(source ())[1..]
+    break view.length)
+
+func step (xs: own #[U32]): #[U32] => xs.push 1
+func collect (xs: &[U32]): #[U32] => xs.to_array
+func pair (x: U32) => ((x, x + 1), x + 2)
+func total (x: U32): U32 =>
+  let ((a, b), c) = pair x
+  return a + b + c
+const staged: U32 = #run (total 3)
+
+@[test.suite]
+test "named returns, staged patterns and continued owners":
+  use test.eq "inlined tuple payloads" 50u32 (hit_sum choose)
+  use test.eq "out of line" (hit_sum out_of_line) (hit_sum choose)
+  use test.eq "nested staged patterns" (total 3) staged
+  let xs: #[U32] = #[]
+  for i in 0..8:
+    if i < 4:
+      xs := step self
+      continue
+    xs := self.push 2
+  use test.eq "length" 8u32 xs.length
+  for i in 0..xs.length:
+    use test.eq "contents" (if i < 4 then 1u32 else 2u32) xs[i]
+
+@[test.suite]
+test "omitted endpoints and explicit materialization":
+  let xs = #[3, 5, 7]
+  let (calls, size) = observed_slice ()
+  use test.eq "one receiver evaluation" 1u32 calls
+  use test.eq "effectful suffix" 2u32 size
+  let prefix = &xs[..2]
+  let suffix = &xs[1..]
+  let middle = &suffix[..1]
+  use test.eq "prefix" 2u32 prefix.length
+  use test.eq "suffix" 2u32 suffix.length
+  use test.eq "nested" 5u32 (middle.at 0)
+  use test.eq "empty suffix" true (&xs[3..]).is_empty
+  use test.eq "empty prefix" true (&xs[..0]).to_array.is_empty
+  let ys = collect (&xs[1..3])
+  ys[0] := 11
+  use test.eq "copy" 16u32 (ys.at 0 + xs.at 1)
+  let zs = (&xs[1..]).to_array
+  zs[1] := 12
+  use test.eq "suffix copy" 19u32 (zs.at 1 + xs.at 2)
+
+func clipped (start: U32) =>
+  let xs = #[3, 5, 7]
+  return (&xs[start..]).length
+
+test expect_trap "suffix cannot begin past the end" => clipped 4

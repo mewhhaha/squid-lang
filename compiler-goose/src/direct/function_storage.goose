@@ -5353,6 +5353,17 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         share => {
             let value, error = expr(g, f, children[0]);
             if error != Error.none { return value, error; }
+            var source = m.types.node(m.typeOf(children[0]));
+            if source.tag == types::Tag.usage { source = m.types.node(source.a); }
+            if source.tag == types::Tag.array && tagOf(g, value.ty) == wasmty::Tag.array {
+                let elem = m.types.node(source.a);
+                if elem.tag == types::Tag.variable || elem.tag == types::Tag.rigid || elem.tag == types::Tag.bound {
+                    let element_ty = g.types.node(value.ty).a;
+                    let holds, err = g.contentsHoldMemory(element_ty);
+                    if err != Error.none { return neverVal(), err; }
+                    if holds { return neverVal(), g.fail(m, id, "@freeze of a generic array requires a flat element without borrows, storage or callables"); }
+                }
+            }
             return Val { ty, value.start, value.len }, Error.none;
         },
         zeroize => {
@@ -5756,8 +5767,8 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             return dst, Error.none;
         },
-        full_view => {
-            if wasm::singleShotEnabled() && g.module.has_host_ro {
+        full_view, suffix_view => {
+            if operation == ops::Op.full_view && wasm::singleShotEnabled() && g.module.has_host_ro {
                 let rd, is_rd = tryResolveRodata(g, f, children[0]);
                 if is_rd && rd.step > 0 && (rd.addr % rd.step) == 0 {
                     reportAllocNote(g, f, 0, "rodata-view", rd.byte_len, "zero-copy");
@@ -5768,6 +5779,13 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return container, error; }
             let length, error = lengthOf(g, f, container, id);
             if error != Error.none { return neverVal(), error; }
+            if operation == ops::Op.suffix_view {
+                let started, err = expr(g, f, children[1]);
+                if err != Error.none { return started, err; }
+                let start, serr = scalarLocal(g, f, started, id);
+                if serr != Error.none { return neverVal(), serr; }
+                return emitStorageViewVal(g, f, container, start, length, ty, id);
+            }
             let start = constLocal(g, f, 0);
             return emitStorageViewVal(g, f, container, start, length, ty, id);
         },

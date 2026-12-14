@@ -1,0 +1,24 @@
+//! Array operations that build a hash table. For adjacent duplicates use std/array.dedup.
+import { Eq } from "./equality"
+import { Hash } from "./hash"
+import * as maps from "./map"
+import * as sets from "./set"
+
+/// Keep the first occurrence of each distinct element, preserving order.
+pub func unique (values: &[a]): #[a] where { Hash a, Eq a } =>
+  let seen: sets.Set a = sets.with_capacity values.length
+  let out: #[a] = #[]
+  for i in 0..values.length:
+    let item = values[i]
+    let (next_seen, added) = sets.insert_new (@copy item) seen
+    seen := next_seen
+    if added:
+      out := @storage.push self (@copy item)
+  return out
+
+/// Count occurrences of each element into a `Map [a, U32]`.
+pub func frequencies (values: &[a]): maps.Map [a, U32] where { Hash a, Eq a } =>
+  let counts: maps.Map [a, U32] = maps.empty ()
+  for i in 0..values.length:
+    counts := maps.upsert (@copy values[i]) 1u32 (func c => c + 1) self
+  return counts

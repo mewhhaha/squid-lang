@@ -3703,7 +3703,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         gset(g, rt.escape_min_slot);
         f.tco_inhibit += 1;
     }
-    let result = g.newSlot();
+    var result = g.newSlot();
     var use_flat = false;
     var saved_afs = FlatSumDest {};
     var saved_pfs_slot: u32 = 0xffffffff;
@@ -3713,6 +3713,12 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             use_flat = true;
             saved_afs = f.active_flat_sum;
             saved_pfs_slot = f.pending_flat_sum.slot;
+            // A tail block forwards the same payload destination as the
+            // surrounding inlined function. Named returns jump directly
+            // to the function label and must write those same locals.
+            if saved_afs.active && saved_afs.slot == saved_pfs_slot {
+                result = saved_pfs_slot;
+            }
             f.active_flat_sum = f.pending_flat_sum;
             f.active_flat_sum.slot = result;
             f.active_flat_sum.returned_null = false;
@@ -7859,6 +7865,45 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
     return Error.none;
 }
 // assign, but a boxed carry's new value is copied into its slot.
+// A boxed product stores its fields inline, in memory layout order. Only
+// memory-bearing fields can pin the iteration. For sums with multiple
+// variants or indirection keep checking the entire field conservatively.
+recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], depth: i64) -> Error {
+    let holds, error = g.contentsHoldMemory(ty);
+    if error != Error.none || !holds { return error; }
+    let n = g.types.node(ty);
+    if depth < 64 && (n.tag == wasmty::Tag.record || n.tag == wasmty::Tag.tuple) {
+        for i in 0..(n.b as i64) {
+            let offset, err = if n.tag == wasmty::Tag.record {
+                g.types.recordFieldByteOffset(ty, i)
+            } else {
+                g.types.tupleItemByteOffset(ty, i)
+            };
+            if err != Error.none { return err; }
+            let field = if n.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.tupleItems(ty)[i] };
+            let nested = carryMemoryMask(g, field, base + offset, masks, depth + 1);
+            if nested != Error.none { return nested; }
+        }
+        return Error.none;
+    }
+    if depth < 64 && n.tag == wasmty::Tag.nominal {
+        let rec, err = g.types.isRecursive(ty);
+        if err != Error.none { return err; }
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none { return cerr; }
+        if !rec && cases.len == 1 {
+            let inner = g.types.variant_payloads[cases.payloads];
+            return carryMemoryMask(g, inner, base, masks, depth + 1);
+        }
+    }
+    let bytes, err = g.types.flatBytes(ty);
+    if err != Error.none { return err; }
+    for word in (base / 4)..((base + bytes + 3) / 4) {
+        masks[word / 32] |= (1 as u32) << (word % 32);
+    }
+    return Error.none;
+}
+
 // `unchanged` is a local to leave 1 in when every boxed carry has the words
 // its slot already held, and 0 otherwise (0xffffffff: nobody asks).
 // A word that differs still counts as unchanged when it cannot be an address
@@ -7901,6 +7946,16 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         i32Const(g, 0);
         lset(g, cursor);
         let scan_bytes = bytes & ~3;
+        // Bound code growth for unusually large carries. Beyond this limit
+        // use the conservative comparison of all changed words.
+        var masks: u32[64] = [0; 64];
+        let flat, layout_err = g.types.flatBytes(value.ty);
+        if layout_err != Error.none { return layout_err; }
+        let masked = flat == bytes && bytes <= 64 * 128;
+        if masked {
+            let err = carryMemoryMask(g, value.ty, 0, masks[..], 0);
+            if err != Error.none { return err; }
+        }
         let done = open(g, f, OP_block);
         let again = open(g, f, OP_loop);
         lget(g, cursor);
@@ -7916,6 +7971,23 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         op(g, OP_i32_add);
         loadI32(g);
         op(g, OP_i32_ne);
+        if masked {
+            // Select the 128-byte chunk, then the bit for this word.
+            // Wasm masks the shift count to five bits.
+            i32Const(g, masks[0]);
+            for chunk in 1..((bytes + 127) / 128) {
+                i32Const(g, masks[chunk]);
+                lget(g, cursor);
+                i32Const(g, chunk * 128);
+                op(g, OP_i32_lt_u);
+                op(g, OP_select);
+            }
+            lget(g, cursor);
+            i32Const(g, 2);
+            op(g, OP_i32_shr_u);
+            op(g, OP_i32_shr_u);
+            op(g, OP_i32_and);
+        }
         let found = open(g, f, OP_if_);
         for mark in [owner_mark, stack_mark] {
             lget(g, w(g, value, 0));

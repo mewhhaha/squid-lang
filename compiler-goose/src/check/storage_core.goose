@@ -195,7 +195,7 @@ fn contract(m: const core::Module&, id: core::Id) -> Contract, err::Error {
     let is_growable = m.types.node(input).tag == types::Tag.array || is_owned_packed || is_owned_seq;
     var result = Contract {..};
     match op {
-        ref, at, link, view, full_view => {
+        ref, at, link, view, full_view, suffix_view => {
             let out = storage::info(m.types, n.ty); if !out.present { return Contract {..}, err::Error.invalid_artifact; }
             var expected = storage::view;
             if op == ops::Op.ref || op == ops::Op.at { expected = storage::ref; }

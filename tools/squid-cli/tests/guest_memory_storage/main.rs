@@ -17,6 +17,7 @@ mod invocation_cleanup;
 mod module_abstraction;
 mod nested_block_rebinding;
 mod prelude;
+mod reader_ownership;
 mod primitive;
 mod qualified_evidence;
 mod rolling;

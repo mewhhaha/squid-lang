@@ -57,7 +57,7 @@ func drain_string_queue_bfs (): U32 =>
             if added:
               count := self + 1
               q := self.push_back (@copy nxt)
-        else node == "B":
+        else if node == "B":
           (visited, let added) := self.insert_new "D"
           if added:
             count := self + 1

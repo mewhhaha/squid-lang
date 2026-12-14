@@ -168,7 +168,7 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 | `&` | bitwise and | | |
 | `^` | bitwise xor | | pin existing value (`^name`) |
 | `\|` | bitwise or; comprehension bar | data alternative | alternative |
-| `!` | | closed effect set (`! {Log}`) | |
+| `!` | | effect row (`! {Log}`, `! {Log \| e}`) | |
 | `#` | compile-time (`#run`, `#for`, `#if`, `#fields`, `#variants`) | | |
 | `@` | compiler intrinsic (`@copy`, `@freeze`) | tag (`@[expr]`) | |
 | `_` | typed hole | | wildcard |
@@ -352,10 +352,12 @@ type Log is effect = { write: Text -> Unit }
 - Calling `Log.write msg` requires `Log` in the enclosing function's effect set
   (`! {Log}`) unless handled by an enclosing `@handle` / `.handle ... .run`
   installation.
-- **Closed effect sets only (no `! {| e}` row variables).** Because downward
-  higher-order callbacks are templated (Section 6.4), effects performed inside
-  callbacks flow directly into the caller without row polymorphism. Storable
-  `A -> B` and `*(A -> B)` types declare concrete closed effect sets.
+- A written effect set such as `! {Log}` is closed. A row tail such as
+  `! {Log | e}` allows other effects. Repeating `e` relates the effects of
+  separate arrows. For example, `std/array.iterate` forwards the effects of
+  its step to its caller. Use independent tails for independent callbacks.
+  An unannotated forwarding function can infer the effects of its calls.
+  Storing a callback in a record does not perform its effects.
 - `Foreign` is the sole built-in effect. It marks host callbacks and
   `@trace`, which accepts runtime `Text` and returns `Unit`. Source cannot
   declare or handle `Foreign`.
@@ -917,7 +919,7 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
   reconstructing a matching data variant on a linear local reuses storage in
   place with zero allocation. If the compiler cannot prove linearity at an array
   update, it rejects the statement with an error suggesting `@copy` or `own`.
-- Rebinding an outer local inside `if`, `else cond:`, `if let`, statement `case`,
+- Rebinding an outer local inside `if`, `else if cond:`, `if let`, statement `case`,
   `handler`, `for`, or `while` carries out to the statements that follow (types
   must match at joins and loop backedges).
 
@@ -952,10 +954,24 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      before an in-place update.
    - Partial application cannot supply an `own` parameter unless the whole call
      is saturated.
+   - A borrowed view `&xs[start..end]` uses an exclusive end. The omitted
+     start in `&xs[..end]` is zero. The omitted end in `&xs[start..]` is the
+     receiver length. `&xs[..]` selects the whole receiver. Each expression
+     is evaluated once. Invalid ranges trap. A view of a view is relative
+     to its visible range and has the same lifetime restrictions.
+   - A named unary reader `&[T] -> R` can satisfy a callback parameter
+     `#[T] -> R` for numeric, Boolean and unit results. Each invocation
+     borrows the entire input and preserves the reader's effects. This
+     conversion cannot transfer ownership or return a borrowed view.
 4. **Explicit `@copy` and `@freeze`:**
    - `@copy x`: explicit independent linear clone (`O(n)`). When `x` is already
      linear at its last use, `@copy x` compiles to a zero-cost move.
    - `@freeze x`: `O(1)` linear transfer `own T -> *T` (same memory, zero copy).
+     A generic `own #[a]` may be frozen when the concrete element is flat.
+     Specializations containing borrows, storage or callables are rejected.
+   - `view.is_empty` checks the visible length. `view.to_array` allocates
+     independent outer storage for that range. Nested views retain their
+     original lifetime. No implicit materialization takes place.
 
 ### 9.4 Speculative Shadowing: `fork`
 
@@ -984,13 +1000,12 @@ let score = fork world:
 ### 9.5 Conditionals, Loops, Leaving & Statements
 
 - **Conditionals & single-line clauses:**
-  - `if cond:` / `if let pat = expr:` chain with `else cond:` (conditional else
-    without repeating `if`), `else if cond:`, `else let pat = expr:`, and
+  - `if cond:` / `if let pat = expr:` chain with `else if cond:`, `else let pat = expr:`, and
     `else:`.
-  - Every conditional clause (`if`, `if let`, `else cond:`, `else let`, `else:`,
+  - Every conditional clause (`if`, `if let`, `else if cond:`, `else let`, `else:`,
     `let pat = expr else:`), `while`, `while let`, and `for pat := in place:` accepts either
     an indented `Suite` or a single `Statement` on the same line after `:`
-    (e.g., `if n == 0: return 0`, `else n < 4: break`, `while i < n: i := self + 1`,
+    (e.g., `if n == 0: return 0`, `else if n < 4: break`, `while i < n: i := self + 1`,
     `while let $Just x = next_item i: i := self + x`, `for x := in xs: x := self + 1`).
   - **Simultaneous tuple rebinding:** `(slot1, slot2, ...) := expr` evaluates
     `expr` once and simultaneously processes two or more tuple slots: each slot
@@ -1238,10 +1253,8 @@ Integer `+`, `-`, `*` wrap deterministically at bit width; floats follow IEEE 75
 | --- | --- |
 | `GrowArray T`, `ResizeArray T`, `#[+T]`, `#[~T]`, `seal` | Unified dynamic `#[T]` (`Array T`, ownership-gated `push`/`pop`/`truncate`) and fixed `#[n; T]` |
 | `List T`, `[...]`, `[head \| tail]`, `std/list`, `std/iter`, `@cursor` | `#[T]`, `%[T]`, and `~[T]` |
-| `&T`, `&[T]`, `^T`, `Ref`, `View`, `Link` | Lexical read borrows, `#[T]`, `*T`, typed indices |
 | `=` mutable store, `lent` functions, `@storage.write` | `:=` on `own` values + `let (a, w) = ...; x := w` |
 | First-class escaping capturing closures | 2A templated downward closures, `A -> B` fn ptrs, `*(A -> B)` frozen closures |
-| Open effect-row variables (`! {\| e}`) | Closed effect sets (2A templates propagate callback effects) |
 | Built-in `State` / `@effect.state/run/reader/writer/provider/scope` | Composable `handler` bindings + `.handle ... .run` / `@handle` / `layer` shadowing outer locals |
 | `@computation`, `@requests`, `yield`, `complete`, `do (monad ...)`, `with` | Ordinary `let ... else:` and `handler` + `.handle ... .run` / `@handle` |
 | `is contract`, `impl`, `@type.call`, string predicates (`associated`, `field`, `result`, `type_eq`) | `is trait`, `const Type.Trait`, named outputs `{ out }` |

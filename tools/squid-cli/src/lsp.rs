@@ -4868,7 +4868,7 @@ fn is_type_position(source: &str, prefix_start: usize) -> bool {
     }
     if let Some(stripped) = before.strip_suffix(':') {
         let head = stripped.trim_start();
-        // Exclude statement suite openers `if cond:`, `else:`, `else cond:`, `else let ...:`,
+        // Exclude statement suite openers `if cond:`, `else:`, `else if cond:`, `else let ...:`,
         // `for ...:`, `for[lbl] ...:`, `while ...:`, `while[lbl] ...:`, `do:`, `region:`, `fork ...:`
         if head.starts_with("if ")
             || head == "else"
@@ -11987,7 +11987,7 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32): U32 =>
     for[outer] i in 0..<n:
       while[scan] outer < n:
         if xs[outer] == 0: continue[scan]
-        else xs[outer] == 1: break[outer]
+        else if xs[outer] == 1: break[outer]
         else let $Just v = opt: return[do] v
         else: return[demo] i
     return[do] outer
@@ -12007,8 +12007,8 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32): U32 =>
         let mut serve = None;
         let mut index = WorkspaceIndex::new();
 
-        // 1. Go-to-definition from `break[outer]` (line 6, col 36) jumps to `for[outer]` (line 3, col 8..13)
-        let def_outer = build_definition_json(&tc, &doc, 6, 36, &[], &mut index);
+        // 1. Go-to-definition from `break[outer]` (line 6, col 39) jumps to `for[outer]` (line 3, col 8..13)
+        let def_outer = build_definition_json(&tc, &doc, 6, 39, &[], &mut index);
         assert!(
             def_outer.contains("\"line\":3,\"character\":8"),
             "expected break[outer] definition at for[outer] (line 3 col 8), got: {def_outer}"
@@ -12033,14 +12033,14 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32): U32 =>
         );
 
         // 2. Hover on `break[outer]` shows loop label + header
-        let hov_lbl = build_hover_json(&tc, &doc, &open, 6, 36, &[], &mut serve, &mut index);
+        let hov_lbl = build_hover_json(&tc, &doc, &open, 6, 39, &[], &mut serve, &mut index);
         assert!(
             hov_lbl.contains("label outer") && hov_lbl.contains("for[outer]"),
             "expected loop label hover on break[outer], got: {hov_lbl}"
         );
 
         // 3. Document highlights on `break[outer]` highlight ONLY loop labels (lines 3 & 6), NOT `let outer` (line 1)
-        let hl_lbl = lsp_features::build_document_highlights_json(&doc, 6, 36);
+        let hl_lbl = lsp_features::build_document_highlights_json(&doc, 6, 39);
         assert!(
             hl_lbl.contains("\"line\":3") && hl_lbl.contains("\"line\":6") && !hl_lbl.contains("\"line\":1"),
             "loop label highlights should match lines 3 & 6 only (not variable on line 1): {hl_lbl}"
@@ -12052,8 +12052,8 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32): U32 =>
             "variable `outer` highlights must exclude loop label on line 3: {hl_var}"
         );
 
-        // 4. Rename on loop label `outer` (line 6, col 36) renames ONLY lines 3 & 6, never local variable `outer`
-        let ren_lbl = build_rename_json(&tc, &doc, &open, 6, 36, "main_loop", &[], &mut index)
+        // 4. Rename on loop label `outer` (line 6, col 39) renames ONLY lines 3 & 6, never local variable `outer`
+        let ren_lbl = build_rename_json(&tc, &doc, &open, 6, 39, "main_loop", &[], &mut index)
             .expect("rename loop label");
         assert!(
             ren_lbl.contains("\"line\":3") && ren_lbl.contains("\"line\":6") && !ren_lbl.contains("\"line\":1"),

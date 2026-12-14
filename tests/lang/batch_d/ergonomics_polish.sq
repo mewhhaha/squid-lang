@@ -13,7 +13,7 @@ func color_pos (c: U8): U32 => case c of
 
 func inline_guards (x: U32): U32 =>
   if x == 0: return 10
-  else x < 5: return x * 2
+  else if x < 5: return x * 2
   else: return x + 100
 
 func inline_let_else (opt: Maybe U32): U32 =>
@@ -57,7 +57,7 @@ func checked_add_and_then (xs: &[U8]) -> (off: U32) -> (step: U32): U32 =>
 @[test.suite]
 test "single-line if/else/let-else statements":
   use test.eq "inline if 0" 10u32 (inline_guards 0)
-  use test.eq "inline else cond" 6u32 (inline_guards 3)
+  use test.eq "inline else if" 6u32 (inline_guards 3)
   use test.eq "inline else" 110u32 (inline_guards 10)
   use test.eq "inline let-else nothing" 999u32 (inline_let_else $Nothing)
   use test.eq "inline if-let ok" 14u32 (inline_let_else ($Just 7))

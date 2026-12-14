@@ -2801,6 +2801,19 @@ fn format_lines_spacing_and_parens(raw_lines: &[String]) -> Vec<String> {
         let indent = " ".repeat(indent_len);
 
         let mut tokens = lex_line(trimmed_end);
+        // Migrate old statement clauses. A colon inside a record literal
+        // belongs to the expression, as does the opener in `else do:`.
+        if tokens.first().is_some_and(|t| t.text == "else")
+            && tokens.get(1).is_some_and(|t| {
+                !matches!(
+                    t.text.as_str(),
+                    ":" | "let" | "if" | "do" | "func" | "region" | "fork" | "case"
+                )
+            })
+            && !find_top_level_tokens(&tokens.iter().collect::<Vec<_>>(), ":").is_empty()
+        {
+            tokens[0].text = "else if".into();
+        }
         if tokens.is_empty() {
             continue;
         }
@@ -3637,8 +3650,20 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
   return res
 ";
         let out = format_source(src);
-        assert_eq!(out, src);
+        assert_eq!(out, src.replace("else xs", "else if xs"));
         assert_eq!(format_source(&out), out);
+    }
+
+    #[test]
+    fn migrates_conditional_suites_and_preserves_expression_fallbacks() {
+        let source = "func choose x =>\n  if x < 0: return 0\n  else x > 2: // clamp\n    return 2\n  else: return x\n";
+        let migrated = format_source(source);
+        assert!(migrated.contains("else if x > 2:  // clamp"));
+        assert_eq!(format_source(&migrated), migrated);
+        let expr = "func fallback x => return if x then { a: 1 }\n  else { a: 2 }\n";
+        assert!(!format_source(expr).contains("else if"));
+        let view = "func cut xs => (&xs[..2], &xs[2..])\n";
+        assert_eq!(format_source(view), view);
     }
 
     #[test]

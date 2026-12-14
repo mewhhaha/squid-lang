@@ -1460,7 +1460,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     if n.tag == core::Tag.project {
         let projection = m.projection(n.b);
         let sp = m.fieldSpelling(projection.field);
-        if sp.present && sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(n.a)).present {
+        if sp.present && ((sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(n.a)).present) || viewMaterialization(m, n.a, sp.value)) {
             return lengthRange(units, m, definitions, n.a, facts, budget);
         }
 
@@ -1522,6 +1522,11 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     if n.tag == core::Tag.storage {
         let args = m.children(owner);
         if n.c == ops::opCode(ops::Op.with_capacity) { return Interval {0, 0}; }
+        if n.c == ops::opCode(ops::Op.suffix_view) {
+            let start = numberRangeImpl(units, m, definitions, args[1], facts, ArgumentRanges {}, budget);
+            let end = lengthRange(units, m, definitions, args[0], facts, budget);
+            return arithmetic(core::Op.sub, end, start, 0xffffffff);
+        }
         if n.c == ops::opCode(ops::Op.view) {
             let start = numberRangeImpl(units, m, definitions, args[1], facts, ArgumentRanges {}, budget);
             let end = numberRangeImpl(units, m, definitions, args[2], facts, ArgumentRanges {}, budget);

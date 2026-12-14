@@ -605,6 +605,28 @@ fn isCoreNominalTy(self_:const Builder&,ty:u32)->bool {
 fn emitDomainCoercion(self_:Builder&,source:u32,val_node:u32,from_ty:u32,to_ty:u32)->u32,Error {
  if from_ty==to_ty || to_ty==0 {return val_node,Error.none;}
  let to_node=self_.tables.type_nodes[to_ty];
+ let original=self_.tables.type_nodes[from_ty];
+ if to_node.tag==types::Tag.function && original.tag==types::Tag.function && self_.tables.type_nodes[to_node.a].tag==types::Tag.array {
+  let input=self_.tables.type_nodes[original.a];
+  if input.tag==types::Tag.nominal && input.a==0xffffffff && input.b==storage::view {
+   // Lower the same capture-free adapter as `func xs => reader (&xs[..])`.
+   let span=self_.source.tree.span(source);
+   let binding=self_.tables.bindings.len as u32;
+   self_.tables.bindings.push(core::Binding{kind:iface::Kind.parameter,ty:to_node.a,scheme:types::Scheme{root:to_node.a, ..},target:core::BindingRef{binding:0, ..},span:span, ..});
+   let param=core::Parameter{binding:binding,ty:to_node.a,span:span, ..};
+   let arg,err=self_.referenceNode(source,binding,to_node.a);
+   if err!=Error.none {return 0,err;}
+   let args,err=self_.save([arg]);
+   if err!=Error.none {return 0,err;}
+   let view,err=self_.make(source,core::Node{tag:core::Tag.storage,ty:original.a,a:args.start,b:args.len,c:ops::opCode(ops::Op.full_view), ..});
+   if err!=Error.none {return 0,err;}
+   let call,err=self_.make(source,core::Node{tag:core::Tag.apply,ty:original.b,a:val_node,b:view, ..});
+   if err!=Error.none {return 0,err;}
+   let index=self_.tables.closures.len as u32;
+   self_.tables.closures.push(core::ClosureInfo{body:call,parameter:param,captures:List{..},function_type:to_ty, ..});
+   return self_.make(source,core::Node{tag:core::Tag.closure,ty:to_ty,a:index, ..});
+  }
+ }
  if to_node.tag==types::Tag.nominal && to_node.a==0xffffffff && to_node.b==storage::view {
   let from_node=self_.tables.type_nodes[from_ty];
   if !(from_node.tag==types::Tag.nominal && from_node.a==0xffffffff && from_node.b==storage::view) {

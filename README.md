@@ -199,7 +199,7 @@ func step_counter (st: own U32) -> (delta: U32): (U32, U32) => (st + delta, st +
 </details>
 
 <details>
-<summary><b>Control flow, custom operators, backtick infix &amp; diagnostics</b> — <code>while</code> / labeled jumps, <code>else cond:</code>, user-defined operators, backticked 2-arg functions, guarded destructuring, and blame-tracked errors</summary>
+<summary><b>Control flow, custom operators, backtick infix &amp; diagnostics</b> — <code>while</code> / labeled jumps, <code>else if cond:</code>, user-defined operators, backticked 2-arg functions, guarded destructuring, and blame-tracked errors</summary>
 
 ```squid
 func (+*) (a: U32) -> (b: U32): U32 => a * b + 1
@@ -208,7 +208,7 @@ func clamp_hi (x: U32) -> (hi: U32): U32 => if x > hi then hi else x
 func first_or_zero (xs: #[U32]): U32 =>
   let $Just x = xs.get 0 else: return 0
   if x == 0: return 0
-  else x > 100: return 100
+  else if x > 100: return 100
   return (x `clamp_hi` 10) +* 3
 
 func scan_until (xs: &[U32]) -> (target: U32): U32 =>

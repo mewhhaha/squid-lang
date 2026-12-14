@@ -2942,7 +2942,7 @@ fn check_suite_reachability(
             continue;
         }
 
-        // Compound `if ...:` (multi-line or single-line) with `else cond:` / `else if` / `else let` / `else:` chain
+        // Compound `if ...:` (multi-line or single-line) with `else if` / `else let` / `else:` chain
         if first.kind == TokKind::Ident
             && first.text == "if"
             && let Some(if_colon) = find_top_level_colon_tok(line, 1)
@@ -8756,7 +8756,7 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
     for[outer] i in 0..<n:
       while[scan] mut_i < n:
         if xs[mut_i] == 0: continue[scan]
-        else xs[mut_i] == 1: break[outer]
+        else if xs[mut_i] == 1: break[outer]
         else let $Just v = opt: return[do] v
         else: return[demo] i
     for[unused_label] k in 0..n:
@@ -8770,7 +8770,7 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
       mut_i := a + b
     if n == 1:
       return[do] 1
-    else n == 2:
+    else if n == 2:
       return[do] 2
     return[do] mut_i
   return res
@@ -8785,14 +8785,14 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
         let unreachable_src = "\
 func dead (n: U32): U32 =>
   if n == 1: return 1
-  else n == 2: return 2
+  else if n == 2: return 2
   else: return 3
   return 4
 ";
         let dead_diags = lint_source(unreachable_src);
         assert!(
             dead_diags.iter().any(|d| d.code == "UNREACHABLE_CODE"),
-            "expected UNREACHABLE_CODE after exhaustive single-line if/else cond/else chain: {dead_diags:?}"
+            "expected UNREACHABLE_CODE after exhaustive single-line if/else if/else chain: {dead_diags:?}"
         );
 
         // Loop label matching an unused local variable name must not suppress UNUSED_LOCAL.

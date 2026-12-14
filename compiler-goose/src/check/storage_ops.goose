@@ -9,7 +9,7 @@ import support.structural_adapters;
 
 import support.structural;
 import std;
-enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_at, unzip, map_tuple, folds, sequence, full_view, zeroize }
+enum Op { ref, at, link, view, load, length, read, push, pop, truncate, copy, share, with_capacity, reserve, extend, push_front, pop_front, insert, remove, reverse, split, concat, slice, repeat, ramp, from_frozen, index, indices, with_indices, index_value, push_sized, pop_sized, zip, zip_length, zip_at, unzip, map_tuple, folds, sequence, full_view, zeroize, suffix_view }
 fn lookupBare(name: const u8[:]) -> opt::Option<Op> {
     if name == "zip" { return opt::some(Op.zip); }
     if name == "unzip" { return opt::some(Op.unzip); }
@@ -27,6 +27,7 @@ fn lookup(name: const u8[:]) -> opt::Option<Op> {
     if tail == "ref" { return opt::Option<Op> { true, Op.ref , ..}; }
     if tail == "at" { return opt::Option<Op> { true, Op.at , ..}; }
     if tail == "link" { return opt::Option<Op> { true, Op.link , ..}; }
+    if tail == "suffix_view" { return opt::some(Op.suffix_view); }
     if tail == "full_view" { return opt::some(Op.full_view); }
     if tail == "view" { return opt::Option<Op> { true, Op.view , ..}; }
     if tail == "load" { return opt::Option<Op> { true, Op.load , ..}; }
@@ -68,7 +69,7 @@ fn lookup(name: const u8[:]) -> opt::Option<Op> {
 fn arity(op: Op) -> u32 {
     match op {
         zip, unzip, sequence, zip_length, ref, full_view, load, length, pop, pop_sized, copy, share, zeroize, with_capacity, pop_front, reverse, from_frozen, indices, index_value => { return 1; },
-        zip_at, map_tuple, folds, at, link, read, push, push_sized, truncate, reserve, extend, push_front, remove, split, concat, repeat, index, with_indices => { return 2; },
+        suffix_view, zip_at, map_tuple, folds, at, link, read, push, push_sized, truncate, reserve, extend, push_front, remove, split, concat, repeat, index, with_indices => { return 2; },
         view, insert, slice, ramp => { return 3; },
     }
 }
@@ -119,6 +120,7 @@ fn opCode(value: Op) -> u32 {
         full_view => { return 39; },
         zip_at => { return 34; },
         zeroize => { return 40; },
+        suffix_view => { return 41; },
     }
 }
 fn opFromCode(code: u32) -> Op, err::Error {
@@ -164,6 +166,7 @@ fn opFromCode(code: u32) -> Op, err::Error {
         39 => { return Op.full_view, err::Error.none; },
         34 => { return Op.zip_at, err::Error.none; },
         40 => { return Op.zeroize, err::Error.none; },
+        41 => { return Op.suffix_view, err::Error.none; },
         _ => { return Op.ref, err::Error.invalid_artifact; },
     }
 }

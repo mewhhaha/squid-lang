@@ -1499,6 +1499,15 @@ recursive fn evaluateStage(g: Generator&, f: const Fn&, s: Stage&, m: const Modu
             return evalStageAssociated(g, f, s, m, n.op, member, a, n.b != 0, b, depth);
         },
         call => { return evaluateStageCall(g, f, s, m, id, frame, depth); },
+        pattern_bind => {
+            let value = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
+            if s.failure.len != 0 || value.returning_to != 0 { return value; }
+            let mark = s.bindings.items.len;
+            if bindStagePattern(g, s, m, n.a, value, 0) { return StageValue {}; }
+            buffers::resize(s.bindings, mark);
+            if n.c == 0 { return stopStage(s, "#run could not bind the local pattern"); }
+            return evaluateStage(g, f, s, m, n.c, frame, depth + 1);
+        },
         bind => {
             let value = evaluateStage(g, f, s, m, n.b, frame, depth + 1);
             if s.failure.len != 0 || value.returning_to != 0 { return value; }
