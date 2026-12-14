@@ -94,6 +94,7 @@ struct FinEntry {
 struct Global {
     unit: u32 = 0,
     binding: u32 = 0,
+    body_at: u32 = 0,
     root: u32 = 0,
     result: u32 = 0,
     component: u32 = 0,
@@ -109,6 +110,60 @@ struct Global {
     signature_holds: bool = false,
     on_stack: bool = false,
 }
+
+// Per-unit pre-scan tables populated incrementally on MAIN during gatherPersistent
+// while check workers are still running.
+let PRE_EV_REF_LOCAL: u8 = 1;
+let PRE_EV_REF_EXT: u8 = 2;
+let PRE_EV_CALL: u8 = 3;
+let PRE_EV_METHOD_PROJ: u8 = 4;
+let PRE_EV_ASSOC: u8 = 5;
+let PRE_EV_RESULT_ASSOC: u8 = 6;
+let PRE_EV_CONTRACT_METHOD: u8 = 7;
+let PRE_EV_SCALAR_OP: u8 = 8;
+let PRE_EV_HOLDS_TY: u8 = 9;
+
+struct PreEvent {
+    tag: u8 = 0,
+    flags: u8 = 0,
+    a: u32 = 0,
+    b: u32 = 0,
+    c: u32 = 0,
+}
+struct PreBody {
+    ev_start: u32 = 0,
+    ev_len: u32 = 0,
+    ho: bool = false,
+    sig_holds: u8 = 0,
+}
+struct PreUnit {
+    scanned: bool = false,
+    types_alloc: bool = false,
+    types_done: bool = false,
+    nodes_len: i64 = 0,
+    bodies_len: i64 = 0,
+    projs_len: i64 = 0,
+    types_len: i64 = 0,
+    proj_start: u32 = 0,
+    type_start: u32 = 0,
+    body_start: u32 = 0,
+    tag_ev_start: u32 = 0,
+    tag_ev_len: u32 = 0,
+}
+
+var pre_lss_token: u64 = 0;
+var pre_active_token: u64 = 0;
+var pre_units: PreUnit[>..<] = [];
+var pre_bodies: PreBody[>..<] = [];
+var pre_events: PreEvent[>..<] = [];
+var pre_proj_is_field: u8[>..<] = [];
+var pre_type_memo: u8[>..<] = [];
+var pre_nom_index: U64Map = U64Map {};
+var pre_nom_unit: u32[>..<] = [];
+var pre_nom_idx: u32[>..<] = [];
+var pre_nom_memo: u8[>..<] = [];
+var pre_work: u32[>..<] = [];
+var pre_pat_work: u32[>..<] = [];
 
 // Temporary whole-program analysis state, freed automatically when `analyze` returns.
 root struct Analyzer {
@@ -146,7 +201,10 @@ root struct Analyzer {
 
     // Unresolved dynamic dispatch observers (for sound markUnknownCallers).
     unresolved_members: U64Map = U64Map {},
+    unresolved_member_list: u32[>..] = [],
     unresolved_contracts: U64Map = U64Map {},
+    unresolved_contract_list: u64[>..] = [],
+    entry_target_gis: u32[>..] = [],
     all_associated_ops: bool = false,
     all_members_unresolved: bool = false,
 
@@ -655,7 +713,17 @@ fn noteUnresolvedMember(a: Analyzer&, g: Generator&, m: const Module&, symbol: u
     if symbol == 0 { a.all_members_unresolved = true; return; }
     let name, ok = g.types.fieldNameOf(m, symbol, true);
     if !ok { a.all_members_unresolved = true; return; }
-    squid_direct_map::put(a.unresolved_members, name as u64, 1);
+    let mk = name as u64;
+    if !squid_direct_map::contains(a.unresolved_members, mk) {
+        squid_direct_map::put(a.unresolved_members, mk, 1);
+        a.unresolved_member_list.push(name);
+    }
+}
+fn noteUnresolvedContract(a: Analyzer&, ck: u64) {
+    if !squid_direct_map::contains(a.unresolved_contracts, ck) {
+        squid_direct_map::put(a.unresolved_contracts, ck, 1);
+        a.unresolved_contract_list.push(ck);
+    }
 }
 fn stripped(m: const Module&, ty: TId) -> TId {
     let value, error = m.types.withoutForall(ty);
@@ -1130,7 +1198,7 @@ recursive fn opaqueNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: b
         contract_method => {
             if n.a < (m.member_templates.len as u32) {
                 let contract = m.member_templates[n.a].contract;
-                squid_direct_map::put(a.unresolved_contracts, key(contract.unit, contract.decl), 1);
+                noteUnresolvedContract(a, key(contract.unit, contract.decl));
             } else {
                 a.all_members_unresolved = true;
             }
@@ -1221,8 +1289,12 @@ recursive fn projectNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: 
     let m .= g.units[unit - 1];
     let n = m.node(id);
     let receiver = visit(a, g, unit, n.a);
+    let has_dispatch = m.dispatchSignature(id) != 0;
+    if !want && !has_dispatch && isFieldProjection(a, g, m, n.b) {
+        return 0;
+    }
     var sel: u32 = 0;
-    if m.dispatchSignature(id) == 0 { sel = projectionSel(a, g, m, n.b); }
+    if !has_dispatch { sel = projectionSel(a, g, m, n.b); }
     if sel != 0 {
         if !want { return 0; }
         if receiver == 0 { return result(a, m, id, topVertex(a)); }
@@ -1767,7 +1839,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
             contract_method => {
                 if n.a < (m.member_templates.len as u32) {
                     let contract = m.member_templates[n.a].contract;
-                    squid_direct_map::put(a.unresolved_contracts, key(contract.unit, contract.decl), 1);
+                    noteUnresolvedContract(a, key(contract.unit, contract.decl));
                     expandContract(a, contract.unit, contract.decl);
                 } else {
                     a.all_members_unresolved = true;
@@ -1934,11 +2006,623 @@ fn clearStateResults(g: Generator&) {
     // fresh State starts empty and resetUnitCaches only sets ls_ready = false.
 }
 
+// ---- Incremental pre-scan overlapped with persistent checking -------------
+
+fn isFieldProjectionLocal(m: const Module&, index: u32) -> bool {
+    let projection = m.projection(index);
+    let variants = m.projectionVariants(index);
+    let source = stripped(m, projection.source_type);
+    if variants.len == 1 && projection.nominal.decl == 0 {
+        if source != 0 && m.types.node(source).tag == types::Tag.product {
+            return true;
+        }
+    }
+    if variants.len != 0 && projection.nominal.decl != 0 {
+        return true;
+    }
+    return recordHasField(m, projection.source_type, projection.field);
+}
+
+fn preCollectPatternEdges(m: const Module&, pattern: u32) {
+    if pattern == 0 { return; }
+    let base = pre_pat_work.len;
+    pre_pat_work.push(pattern);
+    while pre_pat_work.len > base {
+        let current = pre_pat_work.pop();
+        if current == 0 { continue; }
+        let p = m.pattern(current);
+        match p.tag {
+            value => { pre_work.push(p.a); },
+            constructor, record_payload => { pre_pat_work.push(p.b); },
+            product, collection => { for item in m.patternChildren(current) { pre_pat_work.push(item); } },
+            _ => {},
+        }
+    }
+}
+
+fn preScanRoot(m: const Module&, root: u32, proj_start: u32, record_edges: bool, out_ho: bool&) {
+    let base = pre_work.len;
+    pre_work.push(root);
+    while pre_work.len > base {
+        let id = pre_work.pop();
+        if id == 0 { continue; }
+        let n = m.node(id);
+        match n.tag {
+            reference => {
+                let target = m.reference(id);
+                if target.unit == 0 {
+                    if target.binding < (m.bindings.len as u32) {
+                        let bk = m.binding(target.binding).kind;
+                        if bk == iface::Kind.global {
+                            pre_events.push(PreEvent { tag: PRE_EV_REF_LOCAL, a: target.binding });
+                        } else if bk == iface::Kind.external {
+                            pre_events.push(PreEvent { tag: PRE_EV_REF_EXT, a: target.unit, b: target.binding });
+                        }
+                    }
+                } else {
+                    pre_events.push(PreEvent { tag: PRE_EV_REF_EXT, a: target.unit, b: target.binding });
+                }
+            },
+            call => {
+                let info = m.call(id);
+                pre_events.push(PreEvent { tag: PRE_EV_CALL, a: info.target.unit, b: info.target.binding, c: info.arguments.len as u32 });
+                for item in info.arguments { pre_work.push(item); }
+            },
+            project => {
+                pre_work.push(n.a);
+                var need_method = m.dispatchSignature(id) != 0;
+                if !need_method && pre_proj_is_field[(proj_start + n.b) as i64] != 2 { need_method = true; }
+                if need_method {
+                    pre_events.push(PreEvent { tag: PRE_EV_METHOD_PROJ, a: n.b, b: n.ty, c: m.typeOf(n.a) });
+                }
+            },
+            closure => {
+                if record_edges { out_ho = true; }
+                pre_work.push(m.closure(id).body);
+            },
+            constructor_function, primitive_function, operation_value => {
+                if record_edges { out_ho = true; }
+            },
+            apply => {
+                if record_edges { out_ho = true; }
+                pre_work.push(n.a); pre_work.push(n.b);
+            },
+            fork_ => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                pre_work.push(n.a);
+            },
+            with_handle => {
+                if record_edges { out_ho = true; }
+                for item in m.children(id) { pre_work.push(item); }
+                pre_work.push(n.a);
+            },
+            effect_provider, handle => {
+                if record_edges { out_ho = true; }
+                pre_work.push(n.a); pre_work.push(n.b);
+            },
+            state_provider => {
+                if record_edges { out_ho = true; }
+                pre_work.push(n.a); pre_work.push(n.b); pre_work.push(n.c);
+            },
+            associated => {
+                let fl: u8 = if n.op != core::Op.none { 1 } else { 0 };
+                pre_events.push(PreEvent { tag: PRE_EV_ASSOC, flags: fl, a: n.c, b: n.ty, c: m.typeOf(n.a) });
+                if record_edges && !out_ho && n.b != 0 {
+                    let bty = m.typeOf(n.b);
+                    if bty == 0 { out_ho = true; }
+                    else if bty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: bty }); }
+                }
+                pre_work.push(n.a); pre_work.push(n.b);
+            },
+            result_associated => {
+                pre_events.push(PreEvent { tag: PRE_EV_RESULT_ASSOC, a: n.b, b: n.ty, c: m.typeOf(n.a) });
+                pre_work.push(n.a);
+            },
+            contract_method => {
+                pre_events.push(PreEvent { tag: PRE_EV_CONTRACT_METHOD, a: n.a, b: n.ty });
+                for item in m.children(id) {
+                    if record_edges && !out_ho {
+                        let ity = m.typeOf(item);
+                        if ity == 0 { out_ho = true; }
+                        else if ity > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: ity }); }
+                    }
+                    pre_work.push(item);
+                }
+            },
+            scalar => {
+                if n.c == 1 {
+                    let bty = if n.b != 0 { m.typeOf(n.b) } else { types::unit };
+                    let has_b: u8 = if n.b != 0 { 1 } else { 0 };
+                    pre_events.push(PreEvent { tag: PRE_EV_SCALAR_OP, flags: has_b, a: n.ty, b: m.typeOf(n.a), c: bty });
+                }
+                pre_work.push(n.a); pre_work.push(n.b);
+            },
+            comptime_for => {
+                if record_edges { out_ho = true; }
+                if m.extra[n.c + 2] == 4 { pre_work.push(m.extra[n.c + 3]); pre_work.push(m.extra[n.c + 4]); }
+                pre_work.push(n.b);
+            },
+            comptime_if => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                pre_work.push(n.a); pre_work.push(n.b); pre_work.push(n.c);
+            },
+            if_value, if_stmt => { pre_work.push(n.a); pre_work.push(n.b); pre_work.push(n.c); },
+            comptime_meta => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                if n.c == 0 { pre_work.push(n.a); } else if n.c == 8 || n.c == 9 { pre_work.push(n.b); }
+            },
+            staging => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                pre_work.push(n.a); pre_work.push(n.b);
+            },
+            logical, type_same => { pre_work.push(n.a); pre_work.push(n.b); },
+            block_, suite, use_batch, product, record, array, array_op, storage => { for item in m.children(id) { pre_work.push(item); } },
+            bind => {
+                if record_edges && n.c >= 2 { out_ho = true; }
+                pre_work.push(n.b);
+            },
+            construct => { pre_work.push(n.b); },
+            return_, trace => { pre_work.push(n.a); },
+            pattern_bind => { pre_work.push(n.b); pre_work.push(n.c); preCollectPatternEdges(m, n.a); },
+            match_ => {
+                for item in m.matchInputs(id) { pre_work.push(item); }
+                for arm in m.matchArms(id) {
+                    pre_work.push(arm.guard_); pre_work.push(arm.body);
+                    for row in m.armRows(arm) { for pattern in m.rowPatterns(row) { preCollectPatternEdges(m, pattern); } }
+                }
+            },
+            loop_ => {
+                let info = m.loopInfo(id);
+                pre_work.push(info.first); pre_work.push(info.end); pre_work.push(info.body);
+                preCollectPatternEdges(m, info.pattern);
+            },
+            break_ => { for item in m.breakValues(id) { pre_work.push(item); } },
+            update => {
+                let info = m.updateInfo(id);
+                pre_work.push(info.root); pre_work.push(info.value);
+                for selector in m.updateSelectors(id) { if selector.kind == core::UpdateKind.index { pre_work.push(selector.index); } }
+            },
+            effect_reflection => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                if n.a == 2 || n.a == 3 || n.a == 4 { pre_work.push(n.b); }
+                if n.c != 0 { pre_work.push(n.c); }
+            },
+            spark => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                let info = m.sparkInfo(id);
+                pre_work.push(info.source); pre_work.push(info.end); pre_work.push(info.init); pre_work.push(info.combine); pre_work.push(info.body);
+                let dims = m.sparkExtraDimCount(id);
+                for dim in 0..dims { pre_work.push(m.sparkExtraDimStart(id, dim)); pre_work.push(m.sparkExtraDimEnd(id, dim)); }
+            },
+            flat_op => {
+                if record_edges && !out_ho {
+                    if n.ty == 0 { out_ho = true; }
+                    else if n.ty > types::never { pre_events.push(PreEvent { tag: PRE_EV_HOLDS_TY, a: n.ty }); }
+                }
+                if core::flatOpHasOperand(n.c) { pre_work.push(n.a); }
+            },
+            _ => {},
+        }
+    }
+}
+
+recursive fn preHoldsDepth(units: const Module[:], m: const Module&, type_start: u32, ty: TId, depth: i64, valid: bool&) -> bool {
+    if ty == 0 { return true; }
+    if ty <= types::never { return false; }
+    if depth > 48 { valid = false; return true; }
+    let tidx = (type_start as i64) + (ty as i64);
+    let memo = pre_type_memo[tidx];
+    if memo != 0 { return memo == 2; }
+    let n = m.types.node(ty);
+    match n.tag {
+        absent, unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, erased_proof, type_constructor => {
+            pre_type_memo[tidx] = 1;
+            return false;
+        },
+        _ => {},
+    }
+    var sub_valid = true;
+    var res = true;
+    match n.tag {
+        forall, usage, array, list, cursor => { res = preHoldsDepth(units, m, type_start, n.a, depth + 1, sub_valid); },
+        product => {
+            res = false;
+            for item in m.types.extra[n.a..n.a + n.b] {
+                if preHoldsDepth(units, m, type_start, item, depth + 1, sub_valid) { res = true; break; }
+            }
+        },
+        record => {
+            res = false;
+            for at in 0..(n.b as i64) {
+                if preHoldsDepth(units, m, type_start, m.types.recordField(n, at).ty, depth + 1, sub_valid) { res = true; break; }
+            }
+        },
+        nominal => {
+            res = false;
+            for argument in m.types.nominalArguments(n) {
+                if preHoldsDepth(units, m, type_start, argument, depth + 1, sub_valid) { res = true; break; }
+            }
+            if !res { res = preNominalHolds(units, types::NominalIdentity { n.a, n.b }, depth, sub_valid); }
+        },
+        _ => { res = true; },
+    }
+    if sub_valid {
+        pre_type_memo[tidx] = if res { 2 } else { 1 };
+    } else {
+        valid = false;
+    }
+    return res;
+}
+
+recursive fn preNominalHolds(units: const Module[:], identity: types::NominalIdentity, depth: i64, valid: bool&) -> bool {
+    if identity.unit == 0 || identity.unit == 0xffffffff { return false; }
+    let nkey = key(identity.unit, identity.decl);
+    let entry, indexed = squid_direct_map::get(pre_nom_index, nkey);
+    if !indexed {
+        if (identity.unit as i64) <= pre_units.len && !pre_units[(identity.unit - 1) as i64].scanned {
+            valid = false;
+        }
+        return true;
+    }
+    let ei = entry as i64;
+    let memo = pre_nom_memo[ei];
+    if memo != 0 { return memo == 2; }
+    pre_nom_memo[ei] = 2;
+    let owner_unit = pre_nom_unit[ei];
+    let ni = pre_nom_idx[ei];
+    let om .= units[owner_unit - 1];
+    let nom = om.nominals[ni as i64];
+    let ctors = om.nominalConstructors(ni);
+    var sub_valid = true;
+    var res = true;
+    if !(nom.is_opaque && ctors.len == 0) {
+        res = false;
+        for ci in ctors {
+            let payload = om.constructors[ci].payload;
+            if payload != 0 && prePayloadHolds(units, om, payload, depth + 1, sub_valid) { res = true; break; }
+        }
+    }
+    if sub_valid {
+        pre_nom_memo[ei] = if res { 2 } else { 1 };
+    } else {
+        pre_nom_memo[ei] = 0;
+        valid = false;
+    }
+    return res;
+}
+
+recursive fn prePayloadHolds(units: const Module[:], m: const Module&, ty: TId, depth: i64, valid: bool&) -> bool {
+    if depth > 48 { valid = false; return true; }
+    let n = m.types.node(ty);
+    match n.tag {
+        variable, bound, rigid => { return false; },
+        forall, usage, array, list, cursor => { return prePayloadHolds(units, m, n.a, depth + 1, valid); },
+        product => {
+            for item in m.types.extra[n.a..n.a + n.b] {
+                if prePayloadHolds(units, m, item, depth + 1, valid) { return true; }
+            }
+            return false;
+        },
+        record => {
+            for at in 0..(n.b as i64) {
+                if prePayloadHolds(units, m, m.types.recordField(n, at).ty, depth + 1, valid) { return true; }
+            }
+            return false;
+        },
+        nominal => {
+            for argument in m.types.nominalArguments(n) {
+                if prePayloadHolds(units, m, argument, depth + 1, valid) { return true; }
+            }
+            return preNominalHolds(units, types::NominalIdentity { n.a, n.b }, depth + 1, valid);
+        },
+        _ => {
+            let pu = pre_units[(m.unit - 1) as i64];
+            if !pu.types_alloc {
+                // Target unit hasn't allocated its type_memo slice yet; evaluate directly.
+                if ty == 0 { return true; }
+                if ty <= types::never { return false; }
+                match n.tag {
+                    absent, unit, boolean, unsigned32, floating32, never, unsigned8, signed32, unsigned64, signed64, floating64, signed8, unsigned16, signed16, erased_proof, type_constructor => { return false; },
+                    _ => { return true; },
+                }
+            }
+            return preHoldsDepth(units, m, pu.type_start, ty, depth + 1, valid);
+        },
+    }
+}
+
+fn beginPreLss(unit_count: i64) -> u64 {
+    if unit_count < 16 || disabledByEnvironment() { return 0; }
+    pre_lss_token = squid_native::fresh_owner_id();
+    pre_active_token = 0;
+    pre_units.clear();
+    pre_units.resize(unit_count, PreUnit {});
+    pre_bodies.clear();
+    pre_events.clear();
+    pre_proj_is_field.clear();
+    pre_type_memo.clear();
+    pre_nom_unit.clear();
+    pre_nom_idx.clear();
+    pre_nom_memo.clear();
+    pre_work.clear();
+    pre_pat_work.clear();
+    squid_direct_map::clear(pre_nom_index);
+    squid_direct_map::reserve(pre_nom_index, min(unit_count * 12, 4096));
+    return pre_lss_token;
+}
+
+fn releasePreLss(token: u64) {
+    if token == 0 || token != pre_lss_token { return; }
+    pre_lss_token = 0;
+    pre_active_token = 0;
+    pre_units.clear();
+    pre_bodies.clear();
+    pre_events.clear();
+    pre_proj_is_field.clear();
+    pre_type_memo.clear();
+    pre_nom_unit.clear();
+    pre_nom_idx.clear();
+    pre_nom_memo.clear();
+    pre_work.clear();
+    pre_pat_work.clear();
+    squid_direct_map::clear(pre_nom_index);
+}
+
+fn setActivePreLss(token: u64) {
+    pre_active_token = token;
+}
+
+fn preScanUnit(token: u64, units: const Module[:], unit: u32) {
+    if token == 0 || token != pre_lss_token || unit == 0 || (unit as i64) > pre_units.len { return; }
+    let u_idx = (unit - 1) as i64;
+    if pre_units[u_idx].scanned { return; }
+    let m .= units[u_idx];
+    let unit_count = pre_units.len as u32;
+    for nom, ni in m.nominals {
+        if ni == 0 || nom.identity.decl == 0 { continue; }
+        if nom.identity.unit != unit && nom.identity.unit >= 1 && nom.identity.unit <= unit_count { continue; }
+        let nkey = key(nom.identity.unit, nom.identity.decl);
+        if !squid_direct_map::contains(pre_nom_index, nkey) {
+            let idx = pre_nom_unit.len as u32;
+            pre_nom_unit.push(unit);
+            pre_nom_idx.push(ni as u32);
+            pre_nom_memo.push(0);
+            squid_direct_map::put(pre_nom_index, nkey, idx);
+        }
+    }
+    let proj_start = pre_proj_is_field.len as u32;
+    for pi in 0..m.projections.len {
+        pre_proj_is_field.push(if isFieldProjectionLocal(m, pi as u32) { 2 } else { 1 });
+    }
+    let body_start = pre_bodies.len as u32;
+    pre_bodies.resize(pre_bodies.len + m.bodies.len, PreBody {});
+    for body, at in m.bodies {
+        if at == 0 || body.root == 0 || body.binding == 0 { continue; }
+        if body.binding >= (m.bindings.len as u32) { continue; }
+        let ev_start = pre_events.len as u32;
+        var ho = false;
+        preScanRoot(m, body.root, proj_start, true, ho);
+        let ev_len = (pre_events.len as u32) - ev_start;
+        pre_bodies[(body_start as i64) + at] = PreBody { ev_start: ev_start, ev_len: ev_len, ho: ho, sig_holds: 0 };
+    }
+    let tag_ev_start = pre_events.len as u32;
+    var dummy_ho = false;
+    for tag in m.type_tags {
+        if tag.has_default && tag.value != 0 {
+            preScanRoot(m, tag.value, proj_start, false, dummy_ho);
+        }
+    }
+    let tag_ev_len = (pre_events.len as u32) - tag_ev_start;
+    pre_units[u_idx] = PreUnit {
+        scanned: true,
+        types_alloc: false,
+        types_done: false,
+        nodes_len: m.nodes.len,
+        bodies_len: m.bodies.len,
+        projs_len: m.projections.len,
+        types_len: m.types.nodes.len,
+        proj_start: proj_start,
+        type_start: 0,
+        body_start: body_start,
+        tag_ev_start: tag_ev_start,
+        tag_ev_len: tag_ev_len,
+    };
+}
+
+fn preScanUnitTypes(token: u64, units: const Module[:], unit: u32) {
+    if token == 0 || token != pre_lss_token || unit == 0 || (unit as i64) > pre_units.len { return; }
+    let u_idx = (unit - 1) as i64;
+    if !pre_units[u_idx].scanned || pre_units[u_idx].types_done { return; }
+    let m .= units[u_idx];
+    let type_start = pre_type_memo.len as u32;
+    pre_type_memo.resize(pre_type_memo.len + m.types.nodes.len, 0);
+    pre_units[u_idx].type_start = type_start;
+    pre_units[u_idx].types_alloc = true;
+    for ty in 1..m.types.nodes.len {
+        var valid = true;
+        preHoldsDepth(units, m, type_start, ty as u32, 0, valid);
+    }
+    let body_start = pre_units[u_idx].body_start as i64;
+    for body, at in m.bodies {
+        if at == 0 || body.root == 0 || body.binding == 0 { continue; }
+        if body.binding >= (m.bindings.len as u32) { continue; }
+        let rty = m.typeOf(body.root);
+        var ok = true;
+        var sh = false;
+        if rty == 0 { sh = true; }
+        else if rty > types::never {
+            let rm = pre_type_memo[(type_start as i64) + (rty as i64)];
+            if rm == 0 { ok = false; } else if rm == 2 { sh = true; }
+        }
+        if ok && !sh && body.is_function {
+            for param in m.bodyParameters(body) {
+                let pty = param.ty;
+                if pty == 0 { sh = true; break; }
+                if pty > types::never {
+                    let pm = pre_type_memo[(type_start as i64) + (pty as i64)];
+                    if pm == 0 { ok = false; break; }
+                    if pm == 2 { sh = true; break; }
+                }
+            }
+        }
+        if ok { pre_bodies[body_start + at].sig_holds = if sh { 2 } else { 1 }; }
+    }
+    pre_units[u_idx].types_done = true;
+}
+
+fn replayPreEvents(a: Analyzer&, g: Generator&, m: const Module&, ev_start: u32, ev_len: u32, owner_gi: i64) {
+    let record_edges = owner_gi >= 0;
+    let first = ev_start as i64;
+    let last = first + (ev_len as i64);
+    for idx in first..last {
+        let ev = pre_events[idx];
+        let tag = ev.tag;
+        if tag == PRE_EV_REF_LOCAL {
+            let gi = globalOf(a, m.unit, ev.a);
+            if gi >= 0 {
+                markReachable(a, gi);
+                if record_edges {
+                    a.gl_edges.push(gi as u32);
+                    if a.globals[gi].kind == GLOBAL_FUNCTION || a.globals[gi].kind == GLOBAL_PRIMITIVE {
+                        a.globals[owner_gi].has_higher_order = true;
+                    }
+                }
+            }
+        } else if tag == PRE_EV_REF_EXT {
+            let resolved = g.resolve(m, BindingRef { ev.a, ev.b });
+            let gi = globalOf(a, resolved.unit, resolved.binding);
+            if gi >= 0 {
+                markReachable(a, gi);
+                if record_edges {
+                    a.gl_edges.push(gi as u32);
+                    if a.globals[gi].kind == GLOBAL_FUNCTION || a.globals[gi].kind == GLOBAL_PRIMITIVE {
+                        a.globals[owner_gi].has_higher_order = true;
+                    }
+                }
+            }
+        } else if tag == PRE_EV_CALL {
+            var gi: i64 = -1;
+            if ev.a == 0 && ev.b < (m.bindings.len as u32) && m.binding(ev.b).kind == iface::Kind.global {
+                gi = globalOf(a, m.unit, ev.b);
+            } else {
+                let resolved = g.resolve(m, BindingRef { ev.a, ev.b });
+                gi = globalOf(a, resolved.unit, resolved.binding);
+            }
+            if gi >= 0 {
+                markReachable(a, gi);
+                if record_edges {
+                    a.gl_edges.push(gi as u32);
+                    if a.globals[gi].kind == GLOBAL_PRIMITIVE {
+                        a.globals[owner_gi].has_higher_order = true;
+                    } else if a.globals[gi].kind == GLOBAL_FUNCTION {
+                        if (ev.c as i64) != (a.globals[gi].param_count as i64) {
+                            a.globals[owner_gi].has_higher_order = true;
+                        }
+                    }
+                }
+            } else if record_edges {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        } else if tag == PRE_EV_METHOD_PROJ {
+            let field = m.projection(ev.a).field;
+            let target, ok = resolveMethodTarget(g, m, ev.c, field);
+            if ok {
+                let gi = resolvedGlobal(a, g, m, target);
+                if gi >= 0 {
+                    markReachable(a, gi);
+                    if record_edges {
+                        a.gl_edges.push(gi as u32);
+                        if a.globals[gi].kind == GLOBAL_PRIMITIVE {
+                            a.globals[owner_gi].has_higher_order = true;
+                        } else if a.globals[gi].kind == GLOBAL_FUNCTION {
+                            if a.globals[gi].param_count != 1 { a.globals[owner_gi].has_higher_order = true; }
+                        }
+                    }
+                } else {
+                    noteUnresolvedMember(a, g, m, field);
+                    if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, ev.b) || holds(a, g, m, ev.c)) { a.globals[owner_gi].has_higher_order = true; }
+                    expandMemberSymbol(a, g, m, field);
+                }
+            } else {
+                noteUnresolvedMember(a, g, m, field);
+                if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, ev.b) || holds(a, g, m, ev.c)) { a.globals[owner_gi].has_higher_order = true; }
+                expandMemberSymbol(a, g, m, field);
+            }
+        } else if tag == PRE_EV_HOLDS_TY {
+            if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, ev.a) {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        } else if tag == PRE_EV_ASSOC {
+            if ev.flags != 0 { a.all_associated_ops = true; expandAssocOps(a); }
+            if ev.a != 0 { noteUnresolvedMember(a, g, m, ev.a); expandMemberSymbol(a, g, m, ev.a); }
+            if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, ev.b) || holds(a, g, m, ev.c)) {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        } else if tag == PRE_EV_RESULT_ASSOC {
+            noteUnresolvedMember(a, g, m, ev.a);
+            expandMemberSymbol(a, g, m, ev.a);
+            if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, ev.b) || holds(a, g, m, ev.c)) {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        } else if tag == PRE_EV_CONTRACT_METHOD {
+            if ev.a < (m.member_templates.len as u32) {
+                let contract = m.member_templates[ev.a].contract;
+                noteUnresolvedContract(a, key(contract.unit, contract.decl));
+                expandContract(a, contract.unit, contract.decl);
+            } else {
+                a.all_members_unresolved = true;
+                expandAllDispatch(a);
+            }
+            if record_edges && !a.globals[owner_gi].has_higher_order && holds(a, g, m, ev.b) {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        } else if tag == PRE_EV_SCALAR_OP {
+            a.all_associated_ops = true;
+            expandAssocOps(a);
+            if record_edges && !a.globals[owner_gi].has_higher_order && (holds(a, g, m, ev.a) || holds(a, g, m, ev.b) || (ev.flags != 0 && holds(a, g, m, ev.c))) {
+                a.globals[owner_gi].has_higher_order = true;
+            }
+        }
+    }
+}
+
 fn analyze(g: Generator&, entry: u32) {
     clearStateResults(g);
     if disabledByEnvironment() { return; }
     if g.s.ls_sets.len != 0 || g.s.ls_lambdas.len != 0 { return; }
     let region = squid_phase_profile::region("direct.lambda_sets", entry, 0, 0);
+    let do_trace = tracing();
+    let t0 = if do_trace { squid_native::clock_ns() } else { 0 };
+    var use_pre = pre_active_token != 0 && pre_active_token == pre_lss_token && pre_units.len == g.units.len;
+    if use_pre {
+        for u in 0..g.units.len {
+            let pu = pre_units[u];
+            let m .= g.units[u];
+            if !pu.scanned || pu.nodes_len != m.nodes.len || pu.bodies_len != m.bodies.len ||
+               pu.projs_len != m.projections.len || pu.types_len != m.types.nodes.len {
+                use_pre = false;
+                break;
+            }
+        }
+    }
     var a = Analyzer {};
     a.verts.push(Vertex { size: 0 });
     a.members.push(MemberNode {});
@@ -1975,8 +2659,22 @@ fn analyze(g: Generator&, entry: u32) {
     squid_direct_map::reserve(a.unresolved_members, 256);
     squid_direct_map::reserve(a.expanded_members, 256);
     for unit in 1..(g.units.len as u32 + 1) {
-        let m .= g.units[unit - 1];
-        let boff = a.unit_bind_off[(unit - 1) as i64] as i64;
+        let u_idx = (unit - 1) as i64;
+        let m .= g.units[u_idx];
+        let boff = a.unit_bind_off[u_idx] as i64;
+        if use_pre {
+            let pu = pre_units[u_idx];
+            if pu.projs_len != 0 {
+                let poff = a.unit_proj_off[u_idx] as i64;
+                let ps = pu.proj_start as i64;
+                squid_native::copy_u8(a.proj_is_field[poff], pre_proj_is_field[ps], pu.projs_len as u64);
+            }
+            if pu.types_done && pu.types_len != 0 {
+                let toff = a.unit_type_off[u_idx] as i64;
+                let ts = pu.type_start as i64;
+                squid_native::copy_u8(a.type_memo_buf[toff], pre_type_memo[ts], pu.types_len as u64);
+            }
+        }
         for nom, ni in m.nominals {
             if ni == 0 || nom.identity.decl == 0 { continue; }
             if nom.identity.unit != unit && g.hasUnit(nom.identity.unit) { continue; }
@@ -2002,15 +2700,20 @@ fn analyze(g: Generator&, entry: u32) {
                     pcnt = if plen > 65535 { 65535 } else { plen as u16 };
                 }
             } else if m.node(body.root).tag == core::Tag.primitive_function { kind = GLOBAL_PRIMITIVE; }
-            a.globals.push(Global { unit: unit, binding: body.binding, kind: kind, param_count: pcnt });
+            a.globals.push(Global { unit: unit, binding: body.binding, body_at: at as u32, kind: kind, param_count: pcnt });
             a.global_idx[boff + (body.binding as i64)] = gi + 1;
-            if body.exported || body.test_kind != 0 { markReachable(a, gi as i64); }
+            if body.exported || body.test_kind != 0 {
+                markReachable(a, gi as i64);
+                a.entry_target_gis.push(gi);
+            }
         }
     }
+    let t1 = if do_trace { squid_native::clock_ns() } else { 0 };
     // Build unit-owned dynamic-dispatch indexes and seed kernels, processes, and field defaults.
     let unit_count = g.units.len as u32;
     for unit in 1..(unit_count + 1) {
-        let m .= g.units[unit - 1];
+        let u_idx = (unit - 1) as i64;
+        let m .= g.units[u_idx];
         for associated in m.associated {
             if associated.target.unit != 0 && associated.target.unit != unit && associated.target.unit <= unit_count { continue; }
             var target = associated.target;
@@ -2066,27 +2769,57 @@ fn analyze(g: Generator&, entry: u32) {
             }
         }
         for kernel in m.kernels {
-            if kernel.prepare_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, kernel.prepare_target)); }
-            if kernel.run_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, kernel.run_target)); }
+            if kernel.prepare_target.binding != 0 {
+                let tgi = resolvedGlobal(a, g, m, kernel.prepare_target);
+                if tgi >= 0 { markReachable(a, tgi); a.entry_target_gis.push(tgi as u32); }
+            }
+            if kernel.run_target.binding != 0 {
+                let tgi = resolvedGlobal(a, g, m, kernel.run_target);
+                if tgi >= 0 { markReachable(a, tgi); a.entry_target_gis.push(tgi as u32); }
+            }
         }
         for process in m.processes {
-            if process.init_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, process.init_target)); }
-            if process.step_target.binding != 0 { markReachable(a, resolvedGlobal(a, g, m, process.step_target)); }
+            if process.init_target.binding != 0 {
+                let tgi = resolvedGlobal(a, g, m, process.init_target);
+                if tgi >= 0 { markReachable(a, tgi); a.entry_target_gis.push(tgi as u32); }
+            }
+            if process.step_target.binding != 0 {
+                let tgi = resolvedGlobal(a, g, m, process.step_target);
+                if tgi >= 0 { markReachable(a, tgi); a.entry_target_gis.push(tgi as u32); }
+            }
         }
-        for tag in m.type_tags {
-            if tag.has_default && tag.value != 0 { collectEdges(a, g, m, tag.value, -1); }
+        if use_pre {
+            let pu = pre_units[u_idx];
+            if pu.tag_ev_len != 0 {
+                replayPreEvents(a, g, m, pu.tag_ev_start, pu.tag_ev_len, -1);
+            }
+        } else {
+            for tag in m.type_tags {
+                if tag.has_default && tag.value != 0 { collectEdges(a, g, m, tag.value, -1); }
+            }
         }
     }
+    let t2 = if do_trace { squid_native::clock_ns() } else { 0 };
     var rhead: i64 = 0;
     while rhead < a.reach_q.len {
         let gi = a.reach_q[rhead] as i64;
         rhead += 1;
-        let m .= g.units[a.globals[gi].unit - 1];
-        let body .= m.body(a.globals[gi].binding);
+        let u_idx = (a.globals[gi].unit - 1) as i64;
+        let m .= g.units[u_idx];
         a.globals[gi].edge_start = a.gl_edges.len as u32;
-        if body { collectEdges(a, g, m, body.root, gi); }
+        if use_pre {
+            let pb = pre_bodies[(pre_units[u_idx].body_start + a.globals[gi].body_at) as i64];
+            if pb.ho { a.globals[gi].has_higher_order = true; }
+            if pb.ev_len != 0 {
+                replayPreEvents(a, g, m, pb.ev_start, pb.ev_len, gi);
+            }
+        } else {
+            let body .= m.body(a.globals[gi].binding);
+            if body { collectEdges(a, g, m, body.root, gi); }
+        }
         a.globals[gi].edge_len = (a.gl_edges.len as u32) - a.globals[gi].edge_start;
     }
+    let t3 = if do_trace { squid_native::clock_ns() } else { 0 };
     components_(a);
     for ci in 0..(a.component_start.len - 1) {
         let first = a.component_start[ci] as i64;
@@ -2108,6 +2841,7 @@ fn analyze(g: Generator&, entry: u32) {
             }
         }
     }
+    let t4 = if do_trace { squid_native::clock_ns() } else { 0 };
     for ci in 0..(a.component_start.len - 1) {
         if a.over_budget { break; }
         let first = a.component_start[ci] as i64;
@@ -2119,13 +2853,22 @@ fn analyze(g: Generator&, entry: u32) {
             let gi = a.components[at] as i64;
             var sig_holds = a.globals[gi].kind == GLOBAL_PRIMITIVE;
             if !sig_holds {
-                let m .= g.units[a.globals[gi].unit - 1];
-                let body .= m.body(a.globals[gi].binding);
-                if body {
-                    if holds(a, g, m, m.typeOf(body.root)) { sig_holds = true; }
-                    else if a.globals[gi].kind == GLOBAL_FUNCTION {
-                        for param in m.bodyParameters(body) {
-                            if holds(a, g, m, param.ty) { sig_holds = true; break; }
+                let u_idx = (a.globals[gi].unit - 1) as i64;
+                var pre_sh: u8 = 0;
+                if use_pre {
+                    pre_sh = pre_bodies[(pre_units[u_idx].body_start + a.globals[gi].body_at) as i64].sig_holds;
+                }
+                if pre_sh != 0 {
+                    sig_holds = pre_sh == 2;
+                } else {
+                    let m .= g.units[u_idx];
+                    let body .= m.body(a.globals[gi].binding);
+                    if body {
+                        if holds(a, g, m, m.typeOf(body.root)) { sig_holds = true; }
+                        else if a.globals[gi].kind == GLOBAL_FUNCTION {
+                            for param in m.bodyParameters(body) {
+                                if holds(a, g, m, param.ty) { sig_holds = true; break; }
+                            }
                         }
                     }
                 }
@@ -2214,14 +2957,17 @@ fn analyze(g: Generator&, entry: u32) {
         }
     }
     if a.over_budget {
-        if tracing() { squid_native::debug_write("lss: vertex budget exceeded; disabled\n"); }
+        if do_trace { squid_native::debug_write("lss: vertex budget exceeded; disabled\n"); }
         region.exit();
         return;
     }
+    let t5 = if do_trace { squid_native::clock_ns() } else { 0 };
     markUnknownCallers(a, g, entry);
     propagateTop(a);
+    let t6 = if do_trace { squid_native::clock_ns() } else { 0 };
     extract(a, g);
-    if tracing() {
+    let t7 = if do_trace { squid_native::clock_ns() } else { 0 };
+    if do_trace {
         var line: u8[>..] = [];
         line.append("lss: vertices=");
         emit::putInt(line, a.verts.len as u64);
@@ -2235,7 +2981,17 @@ fn analyze(g: Generator&, entry: u32) {
         emit::putInt(line, g.s.ls_node_fields.count as u64);
         line.append(" canon=");
         emit::putInt(line, g.s.ls_canonical_closures.count as u64);
-        line.push('\n');
+        line.append(" pre=");
+        emit::putInt(line, if use_pre { 1 } else { 0 });
+        line.append(" us=[");
+        emit::putInt(line, (t1 - t0) / 1000); line.push(',');
+        emit::putInt(line, (t2 - t1) / 1000); line.push(',');
+        emit::putInt(line, (t3 - t2) / 1000); line.push(',');
+        emit::putInt(line, (t4 - t3) / 1000); line.push(',');
+        emit::putInt(line, (t5 - t4) / 1000); line.push(',');
+        emit::putInt(line, (t6 - t5) / 1000); line.push(',');
+        emit::putInt(line, (t7 - t6) / 1000);
+        line.append("]\n");
         squid_native::debug_write(line[..]);
     }
     g.s.ls_ready = true;
@@ -2247,72 +3003,49 @@ fn isReverseOpName(spelling: const u8[:]) -> bool {
 }
 
 fn markUnknownCallers(a: Analyzer&, g: Generator&, entry: u32) {
-    for gi in 0..a.globals.len {
-        if !a.globals[gi].reachable || a.globals[gi].root == 0 { continue; }
-        let m .= g.units[a.globals[gi].unit - 1];
-        let body .= m.body(a.globals[gi].binding);
-        if !body { continue; }
-        if body.exported || body.test_kind != 0 { setTop(a, a.globals[gi].root); }
+    for tgi in a.entry_target_gis {
+        let gi = tgi as i64;
+        if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
     }
-    let unit_count = g.units.len as u32;
-    let check_assoc = a.all_members_unresolved || a.all_associated_ops || a.unresolved_members.count != 0;
-    let check_impls = a.all_members_unresolved || a.unresolved_contracts.count != 0 || a.unresolved_members.count != 0;
-    for unit in 1..(unit_count + 1) {
-        let m .= g.units[unit - 1];
-        if check_assoc {
-        for associated in m.associated {
-            if associated.target.unit != 0 && associated.target.unit != unit && associated.target.unit <= unit_count { continue; }
-            var target = associated.target;
-            var mark = a.all_members_unresolved;
-            if !mark && a.all_associated_ops {
-                if associated.operator != types::Operator.none {
-                    mark = true;
-                } else if associated.member != 0 {
-                    let sp = m.fieldSpelling(associated.member);
-                    if sp.present && isReverseOpName(sp.value) { mark = true; }
-                }
-            }
-            if !mark && associated.member != 0 {
-                let fname, ok = g.types.fieldNameOf(m, associated.member, false);
-                if ok && squid_direct_map::contains(a.unresolved_members, fname as u64) { mark = true; }
-            }
-            if !mark { continue; }
-            if target.unit == 0 { target.unit = unit; }
-            markTarget(a, g, m, target);
+    if a.all_members_unresolved {
+        for tgi in a.all_dispatch_gis {
+            let gi = tgi as i64;
+            if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
         }
-        }
-        if check_impls {
-        for impl_ in m.implementations {
-            if impl_.identity.unit != 0 && impl_.identity.unit != unit && impl_.identity.unit <= unit_count { continue; }
-            let contract_hit = a.all_members_unresolved ||
-                squid_direct_map::contains(a.unresolved_contracts, key(impl_.contract.unit, impl_.contract.decl));
-            for member in m.implementation_members[impl_.members.start..impl_.members.start + impl_.members.len] {
-                var mark = contract_hit;
-                if !mark && member.name != 0 {
-                    let fname, ok = g.types.fieldNameOf(m, member.name, false);
-                    if ok && squid_direct_map::contains(a.unresolved_members, fname as u64) { mark = true; }
-                }
-                if !mark { continue; }
-                var target = BindingRef { member.target.unit, member.target.binding };
-                if target.unit == 0 { target.unit = unit; }
-                markTarget(a, g, m, target);
-            }
-        }
-        }
-        for kernel in m.kernels {
-            markTarget(a, g, m, kernel.prepare_target);
-            markTarget(a, g, m, kernel.run_target);
-        }
-        for process in m.processes {
-            markTarget(a, g, m, process.init_target);
-            markTarget(a, g, m, process.step_target);
+        return;
+    }
+    if a.all_associated_ops {
+        for tgi in a.assoc_op_gis {
+            let gi = tgi as i64;
+            if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
         }
     }
-}
-fn markTarget(a: Analyzer&, g: const Generator&, m: const Module&, target: BindingRef) {
-    if target.binding == 0 { return; }
-    let gi = resolvedGlobal(a, g, m, target);
-    if gi >= 0 { setTop(a, a.globals[gi].root); }
+    for name in a.unresolved_member_list {
+        let mk = name as u64;
+        var cur, found = squid_direct_map::get(a.assoc_name_heads, mk);
+        while found && cur != 0 {
+            let idx = (cur - 1) as i64;
+            let gi = a.assoc_name_gi[idx] as i64;
+            if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
+            cur = a.assoc_name_next[idx];
+        }
+        var icur, ifound = squid_direct_map::get(a.impl_member_heads, mk);
+        while ifound && icur != 0 {
+            let idx = (icur - 1) as i64;
+            let gi = a.impl_member_gi[idx] as i64;
+            if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
+            icur = a.impl_member_next[idx];
+        }
+    }
+    for ck in a.unresolved_contract_list {
+        var cur, found = squid_direct_map::get(a.impl_contract_heads, ck);
+        while found && cur != 0 {
+            let idx = (cur - 1) as i64;
+            let gi = a.impl_contract_gi[idx] as i64;
+            if a.globals[gi].root != 0 { setTop(a, a.globals[gi].root); }
+            cur = a.impl_contract_next[idx];
+        }
+    }
 }
 
 fn propagateTop(a: Analyzer&) {
