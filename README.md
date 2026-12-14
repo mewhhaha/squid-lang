@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Gdev build time, CPU time and instructions with Squid 0.11.1 and 0.12.1](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/overview.svg)
+![Gdev build time, CPU time, user instructions and Wasm size with Squid 0.11.1 and the December 14 development build](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
 
-**Squid 0.12.1 used 7.7% less CPU time and reached Wasm 5.9% sooner** than 0.11.1 across 20 paired cold builds of Gdev. Both compilers built all 341 modules from source. Reusing verified modules from std and Ink saved another 17.0% CPU time, with no clear change in elapsed time. [Results and conditions](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
+**The December 14 development build compiled all 341 Gdev modules to Wasm in 491 ms** (8 workers, source-only, 24 adjacent pairs against `0.12.1`) and **962 ms end-to-end through x64 AOT** (10 pairs), shrinking the emitted Wasm by **13.8%** (`8.45 MB` → `7.29 MB`) while leaving 15/16 Suite 1 runtime Wasm sizes unchanged. Across 20 rotated pairs against `0.11.1`, it used **12.3% less CPU time** and **17.4% fewer instructions** from source, and **544 ms** (`2.44 s` CPU, `17.23B` instructions) when reusing 115 verified std and Ink modules. [Results and conditions](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -235,6 +235,12 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 </details>
 
 ## Performance
+
+### Sub-second Gdev compilation (December 14 development build)
+
+Against the local `0.12.1` release build on the 341-module Gdev project, the December 14 development build cut 8-worker cold builds to **491 ms** (−4.0% paired wall, −3.8% CPU, −8.4% instructions across 24 adjacent pairs), verified-library builds to **544 ms** (−14.2% paired wall across 20 pairs), and end-to-end `squidc` + `wtime-aot` x64 builds from **1,035 ms** to **962 ms** (10 pairs). Single-worker cold builds dropped **8.9%** in wall time, **14.8%** in instructions, and **96.7%** in import requests (`638,878` → `21,236`), while 15/16 Suite 1 medium benchmarks emitted byte-identical Wasm. [Measurements and methods](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
+
+![Head-to-head Gdev comparisons against Squid 0.12.1](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/pipeline.svg)
 
 ### Gdev compilation in 0.12.1
 
