@@ -62,7 +62,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4551,
-     "effect_rows": 103,
+     "effect_rows": 87,
      "emitted_functions": 52,
      "filename": "bottom_bindings.sq",
      "files": 2,
@@ -73,7 +73,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 194,
-     "type_nodes": 442,
+     "type_nodes": 430,
      "type_versions": 56,
      "wasm_bytes": 6337
     }
@@ -102,7 +102,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4507,
-     "effect_rows": 76,
+     "effect_rows": 65,
      "emitted_functions": 41,
      "filename": "call-result-literals.sq",
      "files": 2,
@@ -113,7 +113,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 81,
-     "type_nodes": 327,
+     "type_nodes": 314,
      "type_versions": 30,
      "wasm_bytes": 6367
     }
@@ -153,7 +153,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 55,
-     "type_nodes": 183,
+     "type_nodes": 181,
      "type_versions": 8,
      "wasm_bytes": 5197
     }
@@ -193,7 +193,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 46,
-     "type_nodes": 173,
+     "type_nodes": 171,
      "type_versions": 6,
      "wasm_bytes": 5185
     }
@@ -233,7 +233,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 63,
-     "type_nodes": 182,
+     "type_nodes": 180,
      "type_versions": 7,
      "wasm_bytes": 5194
     }
@@ -262,7 +262,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4510,
-     "effect_rows": 56,
+     "effect_rows": 50,
      "emitted_functions": 36,
      "filename": "caller_minimum.sq",
      "files": 2,
@@ -273,7 +273,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 75,
-     "type_nodes": 357,
+     "type_nodes": 350,
      "type_versions": 36,
      "wasm_bytes": 5174
     }
@@ -302,7 +302,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4548,
-     "effect_rows": 93,
+     "effect_rows": 85,
      "emitted_functions": 34,
      "filename": "caller_validated_indices.sq",
      "files": 2,
@@ -313,7 +313,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 159,
-     "type_nodes": 380,
+     "type_nodes": 374,
      "type_versions": 42,
      "wasm_bytes": 5240
     }
@@ -342,7 +342,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4501,
-     "effect_rows": 61,
+     "effect_rows": 56,
      "emitted_functions": 44,
      "filename": "captured-callable-fixtures/bound-cache-effects.sq",
      "files": 2,
@@ -353,7 +353,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 79,
-     "type_nodes": 231,
+     "type_nodes": 222,
      "type_versions": 18,
      "wasm_bytes": 5374
     }
@@ -391,7 +391,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4483,
-     "effect_rows": 24,
+     "effect_rows": 22,
      "emitted_functions": 0,
      "filename": "captured-callable-fixtures/bound-cache-missing.sq",
      "files": 2,
@@ -402,7 +402,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 68,
-     "type_nodes": 227,
+     "type_nodes": 223,
      "type_versions": 16,
      "wasm_bytes": 0
     }
@@ -429,7 +429,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4489,
-     "effect_rows": 31,
+     "effect_rows": 29,
      "emitted_functions": 37,
      "filename": "captured-callable-fixtures/bound-cache-nominals.sq",
      "files": 2,
@@ -440,7 +440,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 83,
-     "type_nodes": 247,
+     "type_nodes": 243,
      "type_versions": 19,
      "wasm_bytes": 4892
     }
@@ -469,7 +469,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4478,
-     "effect_rows": 22,
+     "effect_rows": 20,
      "emitted_functions": 37,
      "filename": "captured-callable-fixtures/bound-method.sq",
      "files": 2,
@@ -480,7 +480,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 51,
-     "type_nodes": 216,
+     "type_nodes": 213,
      "type_versions": 14,
      "wasm_bytes": 4848
     }
@@ -509,7 +509,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4493,
-     "effect_rows": 90,
+     "effect_rows": 79,
      "emitted_functions": 43,
      "filename": "captured-callable-fixtures/captured-builtin.sq",
      "files": 2,
@@ -520,7 +520,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 58,
-     "type_nodes": 292,
+     "type_nodes": 276,
      "type_versions": 22,
      "wasm_bytes": 5360
     }
@@ -549,7 +549,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4503,
-     "effect_rows": 103,
+     "effect_rows": 97,
      "emitted_functions": 43,
      "filename": "captured-callable-fixtures/captured-effect.sq",
      "files": 2,
@@ -560,7 +560,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 87,
-     "type_nodes": 303,
+     "type_nodes": 290,
      "type_versions": 23,
      "wasm_bytes": 5336
     }
@@ -598,7 +598,7 @@
       "use_expansions": 4
      },
      "core_nodes": 4493,
-     "effect_rows": 7193,
+     "effect_rows": 6684,
      "emitted_functions": 0,
      "filename": "closure-fixtures/left.sq",
      "files": 3,
@@ -609,7 +609,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 9745,
-     "type_nodes": 20085,
+     "type_nodes": 19419,
      "type_versions": 3115,
      "wasm_bytes": 0
     }
@@ -636,7 +636,7 @@
       "use_expansions": 4
      },
      "core_nodes": 4500,
-     "effect_rows": 7211,
+     "effect_rows": 6698,
      "emitted_functions": 40,
      "filename": "closure-fixtures/main.sq",
      "files": 5,
@@ -647,7 +647,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 9780,
-     "type_nodes": 20430,
+     "type_nodes": 19760,
      "type_versions": 3125,
      "wasm_bytes": 5231
     }
@@ -685,7 +685,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4480,
-     "effect_rows": 7173,
+     "effect_rows": 6666,
      "emitted_functions": 0,
      "filename": "closure-fixtures/right.sq",
      "files": 3,
@@ -696,7 +696,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 9717,
-     "type_nodes": 20041,
+     "type_nodes": 19375,
      "type_versions": 3106,
      "wasm_bytes": 0
     }
@@ -770,7 +770,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4505,
-     "effect_rows": 56,
+     "effect_rows": 48,
      "emitted_functions": 34,
      "filename": "complete_rows.sq",
      "files": 2,
@@ -781,7 +781,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 63,
-     "type_nodes": 282,
+     "type_nodes": 280,
      "type_versions": 18,
      "wasm_bytes": 5028
     }
@@ -810,7 +810,7 @@
       "use_expansions": 2
      },
      "core_nodes": 4826,
-     "effect_rows": 104,
+     "effect_rows": 92,
      "emitted_functions": 45,
      "filename": "deferred_join.sq",
      "files": 2,
@@ -821,7 +821,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 541,
-     "type_nodes": 456,
+     "type_nodes": 444,
      "type_versions": 78,
      "wasm_bytes": 8868
     }
@@ -859,7 +859,7 @@
       "use_expansions": 3
      },
      "core_nodes": 5149,
-     "effect_rows": 1556,
+     "effect_rows": 1438,
      "emitted_functions": 0,
      "filename": "dependency-fixtures/prelude.sq",
      "files": 2,
@@ -870,7 +870,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 1870,
-     "type_nodes": 4277,
+     "type_nodes": 4042,
      "type_versions": 645,
      "wasm_bytes": 0
     }
@@ -906,7 +906,7 @@
       "use_expansions": 3
      },
      "core_nodes": 5149,
-     "effect_rows": 1556,
+     "effect_rows": 1438,
      "emitted_functions": 0,
      "filename": "dependency-prelude.sq",
      "files": 2,
@@ -917,7 +917,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 1870,
-     "type_nodes": 4277,
+     "type_nodes": 4042,
      "type_versions": 645,
      "wasm_bytes": 0
     }
@@ -944,7 +944,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4621,
-     "effect_rows": 123,
+     "effect_rows": 108,
      "emitted_functions": 43,
      "filename": "direct/boxed_records.sq",
      "files": 2,
@@ -955,7 +955,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 294,
-     "type_nodes": 506,
+     "type_nodes": 494,
      "type_versions": 58,
      "wasm_bytes": 6619
     }
@@ -984,7 +984,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4527,
-     "effect_rows": 68,
+     "effect_rows": 60,
      "emitted_functions": 34,
      "filename": "direct/branch_appends.sq",
      "files": 2,
@@ -1024,7 +1024,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4466,
-     "effect_rows": 26,
+     "effect_rows": 24,
      "emitted_functions": 34,
      "filename": "direct/calls.sq",
      "files": 2,
@@ -1035,7 +1035,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 21,
-     "type_nodes": 198,
+     "type_nodes": 196,
      "type_versions": 8,
      "wasm_bytes": 4730
     }
@@ -1064,7 +1064,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4485,
-     "effect_rows": 45,
+     "effect_rows": 43,
      "emitted_functions": 39,
      "filename": "direct/captured_generalized.sq",
      "files": 2,
@@ -1075,7 +1075,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 55,
-     "type_nodes": 280,
+     "type_nodes": 273,
      "type_versions": 22,
      "wasm_bytes": 5312
     }
@@ -1104,7 +1104,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4644,
-     "effect_rows": 207,
+     "effect_rows": 199,
      "emitted_functions": 41,
      "filename": "direct/carried_owners.sq",
      "files": 2,
@@ -1115,7 +1115,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 244,
-     "type_nodes": 718,
+     "type_nodes": 713,
      "type_versions": 113,
      "wasm_bytes": 7001
     }
@@ -1144,7 +1144,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4576,
-     "effect_rows": 278,
+     "effect_rows": 255,
      "emitted_functions": 47,
      "filename": "direct/closures.sq",
      "files": 2,
@@ -1155,7 +1155,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 227,
-     "type_nodes": 793,
+     "type_nodes": 750,
      "type_versions": 91,
      "wasm_bytes": 5842
     }
@@ -1184,7 +1184,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4490,
-     "effect_rows": 38,
+     "effect_rows": 36,
      "emitted_functions": 36,
      "filename": "direct/closures_in_data.sq",
      "files": 2,
@@ -1195,7 +1195,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 53,
-     "type_nodes": 234,
+     "type_nodes": 232,
      "type_versions": 18,
      "wasm_bytes": 4853
     }
@@ -1224,7 +1224,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4709,
-     "effect_rows": 216,
+     "effect_rows": 200,
      "emitted_functions": 43,
      "filename": "direct/comprehensions.sq",
      "files": 2,
@@ -1235,7 +1235,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 444,
-     "type_nodes": 923,
+     "type_nodes": 912,
      "type_versions": 158,
      "wasm_bytes": 8452
     }
@@ -1264,7 +1264,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4476,
-     "effect_rows": 35,
+     "effect_rows": 29,
      "emitted_functions": 43,
      "filename": "direct/constants.sq",
      "files": 2,
@@ -1304,7 +1304,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4598,
-     "effect_rows": 166,
+     "effect_rows": 150,
      "emitted_functions": 48,
      "filename": "direct/data_and_control.sq",
      "files": 2,
@@ -1315,7 +1315,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 281,
-     "type_nodes": 666,
+     "type_nodes": 650,
      "type_versions": 87,
      "wasm_bytes": 5958
     }
@@ -1344,7 +1344,7 @@
       "use_expansions": 82
      },
      "core_nodes": 21721,
-     "effect_rows": 25724,
+     "effect_rows": 23429,
      "emitted_functions": 38,
      "filename": "direct/dispatch.sq",
      "files": 9,
@@ -1355,7 +1355,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 36243,
-     "type_nodes": 75976,
+     "type_nodes": 73066,
      "type_versions": 11568,
      "wasm_bytes": 5477
     }
@@ -1384,7 +1384,7 @@
       "use_expansions": 22
      },
      "core_nodes": 9921,
-     "effect_rows": 14719,
+     "effect_rows": 13881,
      "emitted_functions": 36,
      "filename": "direct/empty_literals.sq",
      "files": 8,
@@ -1395,7 +1395,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 20160,
-     "type_nodes": 45983,
+     "type_nodes": 44920,
      "type_versions": 6761,
      "wasm_bytes": 5999
     }
@@ -1424,7 +1424,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4489,
-     "effect_rows": 38,
+     "effect_rows": 32,
      "emitted_functions": 37,
      "filename": "direct/generalized_values.sq",
      "files": 2,
@@ -1435,7 +1435,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 113,
-     "type_nodes": 399,
+     "type_nodes": 384,
      "type_versions": 33,
      "wasm_bytes": 4932
     }
@@ -1464,7 +1464,7 @@
       "use_expansions": 20
      },
      "core_nodes": 9968,
-     "effect_rows": 14722,
+     "effect_rows": 13880,
      "emitted_functions": 37,
      "filename": "direct/generated_from_filter.sq",
      "files": 8,
@@ -1475,7 +1475,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 20208,
-     "type_nodes": 45994,
+     "type_nodes": 44931,
      "type_versions": 6759,
      "wasm_bytes": 5688
     }
@@ -1504,7 +1504,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4615,
-     "effect_rows": 131,
+     "effect_rows": 119,
      "emitted_functions": 41,
      "filename": "direct/generic_comprehensions.sq",
      "files": 2,
@@ -1515,7 +1515,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 235,
-     "type_nodes": 697,
+     "type_nodes": 684,
      "type_versions": 96,
      "wasm_bytes": 7666
     }
@@ -1544,7 +1544,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4522,
-     "effect_rows": 130,
+     "effect_rows": 123,
      "emitted_functions": 38,
      "filename": "direct/host.sq",
      "files": 2,
@@ -1555,7 +1555,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 98,
-     "type_nodes": 387,
+     "type_nodes": 378,
      "type_versions": 42,
      "wasm_bytes": 6158
     }
@@ -1584,7 +1584,7 @@
       "use_expansions": 21
      },
      "core_nodes": 9944,
-     "effect_rows": 14709,
+     "effect_rows": 13867,
      "emitted_functions": 40,
      "filename": "direct/inferred_types.sq",
      "files": 8,
@@ -1595,7 +1595,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 20212,
-     "type_nodes": 45929,
+     "type_nodes": 44866,
      "type_versions": 6752,
      "wasm_bytes": 5678
     }
@@ -1624,7 +1624,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4485,
-     "effect_rows": 19,
+     "effect_rows": 17,
      "emitted_functions": 34,
      "filename": "direct/loop-pattern-filter.sq",
      "files": 2,
@@ -1635,7 +1635,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 61,
-     "type_nodes": 183,
+     "type_nodes": 181,
      "type_versions": 7,
      "wasm_bytes": 5010
     }
@@ -1664,7 +1664,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4540,
-     "effect_rows": 79,
+     "effect_rows": 68,
      "emitted_functions": 42,
      "filename": "direct/miscompiles.sq",
      "files": 2,
@@ -1675,7 +1675,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 143,
-     "type_nodes": 361,
+     "type_nodes": 356,
      "type_versions": 36,
      "wasm_bytes": 6286
     }
@@ -1704,7 +1704,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4546,
-     "effect_rows": 74,
+     "effect_rows": 65,
      "emitted_functions": 34,
      "filename": "direct/nested_updates.sq",
      "files": 2,
@@ -1715,7 +1715,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 128,
-     "type_nodes": 345,
+     "type_nodes": 339,
      "type_versions": 31,
      "wasm_bytes": 5185
     }
@@ -1744,7 +1744,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4586,
-     "effect_rows": 133,
+     "effect_rows": 127,
      "emitted_functions": 36,
      "filename": "direct/nested_updates_indexed.sq",
      "files": 2,
@@ -1755,7 +1755,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 144,
-     "type_nodes": 543,
+     "type_nodes": 532,
      "type_versions": 75,
      "wasm_bytes": 6134
     }
@@ -1784,7 +1784,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4495,
-     "effect_rows": 65,
+     "effect_rows": 59,
      "emitted_functions": 41,
      "filename": "direct/open_codec.sq",
      "files": 2,
@@ -1795,7 +1795,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 73,
-     "type_nodes": 331,
+     "type_nodes": 323,
      "type_versions": 28,
      "wasm_bytes": 5479
     }
@@ -1824,7 +1824,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4479,
-     "effect_rows": 88,
+     "effect_rows": 79,
      "emitted_functions": 39,
      "filename": "direct/policy_record.sq",
      "files": 2,
@@ -1835,7 +1835,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 52,
-     "type_nodes": 331,
+     "type_nodes": 324,
      "type_versions": 23,
      "wasm_bytes": 5049
     }
@@ -1864,7 +1864,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4500,
-     "effect_rows": 54,
+     "effect_rows": 48,
      "emitted_functions": 38,
      "filename": "direct/pools.sq",
      "files": 2,
@@ -1904,7 +1904,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4576,
-     "effect_rows": 188,
+     "effect_rows": 179,
      "emitted_functions": 54,
      "filename": "direct/providers.sq",
      "files": 2,
@@ -1915,7 +1915,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 223,
-     "type_nodes": 437,
+     "type_nodes": 430,
      "type_versions": 54,
      "wasm_bytes": 6522
     }
@@ -1944,7 +1944,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4529,
-     "effect_rows": 65,
+     "effect_rows": 55,
      "emitted_functions": 38,
      "filename": "direct/recursive_data.sq",
      "files": 2,
@@ -1955,7 +1955,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 148,
-     "type_nodes": 320,
+     "type_nodes": 311,
      "type_versions": 35,
      "wasm_bytes": 5616
     }
@@ -1984,7 +1984,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4591,
-     "effect_rows": 112,
+     "effect_rows": 99,
      "emitted_functions": 64,
      "filename": "direct/sequence_ramp_deque.sq",
      "files": 2,
@@ -1995,7 +1995,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 164,
-     "type_nodes": 501,
+     "type_nodes": 496,
      "type_versions": 65,
      "wasm_bytes": 15099
     }
@@ -2024,7 +2024,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4600,
-     "effect_rows": 134,
+     "effect_rows": 115,
      "emitted_functions": 68,
      "filename": "direct/sequence_ramp_reads.sq",
      "files": 2,
@@ -2035,7 +2035,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 177,
-     "type_nodes": 540,
+     "type_nodes": 531,
      "type_versions": 56,
      "wasm_bytes": 13718
     }
@@ -2064,7 +2064,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4502,
-     "effect_rows": 33,
+     "effect_rows": 28,
      "emitted_functions": 34,
      "filename": "direct/shared_field_update.sq",
      "files": 2,
@@ -2075,7 +2075,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 77,
-     "type_nodes": 257,
+     "type_nodes": 256,
      "type_versions": 14,
      "wasm_bytes": 5131
     }
@@ -2104,7 +2104,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4505,
-     "effect_rows": 44,
+     "effect_rows": 37,
      "emitted_functions": 35,
      "filename": "direct/shared_fields.sq",
      "files": 2,
@@ -2115,7 +2115,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 76,
-     "type_nodes": 274,
+     "type_nodes": 272,
      "type_versions": 22,
      "wasm_bytes": 5424
     }
@@ -2144,7 +2144,7 @@
       "use_expansions": 3
      },
      "core_nodes": 5904,
-     "effect_rows": 10853,
+     "effect_rows": 10099,
      "emitted_functions": 36,
      "filename": "direct/simd_conversions.sq",
      "files": 3,
@@ -2155,7 +2155,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 13506,
-     "type_nodes": 28913,
+     "type_nodes": 28005,
      "type_versions": 4503,
      "wasm_bytes": 5084
     }
@@ -2184,7 +2184,7 @@
       "use_expansions": 3
      },
      "core_nodes": 5959,
-     "effect_rows": 10911,
+     "effect_rows": 10152,
      "emitted_functions": 40,
      "filename": "direct/simd_lanes.sq",
      "files": 3,
@@ -2195,7 +2195,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 13581,
-     "type_nodes": 29090,
+     "type_nodes": 28173,
      "type_versions": 4547,
      "wasm_bytes": 5605
     }
@@ -2224,7 +2224,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4477,
-     "effect_rows": 51,
+     "effect_rows": 45,
      "emitted_functions": 34,
      "filename": "direct/staged-array-rodata.sq",
      "files": 2,
@@ -2235,7 +2235,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 34,
-     "type_nodes": 263,
+     "type_nodes": 262,
      "type_versions": 16,
      "wasm_bytes": 5776
     }
@@ -2264,7 +2264,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4481,
-     "effect_rows": 38,
+     "effect_rows": 32,
      "emitted_functions": 36,
      "filename": "direct/staged_scalar.sq",
      "files": 2,
@@ -2275,7 +2275,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 50,
-     "type_nodes": 214,
+     "type_nodes": 210,
      "type_versions": 11,
      "wasm_bytes": 4803
     }
@@ -2304,7 +2304,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4674,
-     "effect_rows": 140,
+     "effect_rows": 131,
      "emitted_functions": 47,
      "filename": "direct/storage.sq",
      "files": 2,
@@ -2315,7 +2315,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 382,
-     "type_nodes": 543,
+     "type_nodes": 542,
      "type_versions": 93,
      "wasm_bytes": 8392
     }
@@ -2344,7 +2344,7 @@
       "use_expansions": 0
      },
      "core_nodes": 5032,
-     "effect_rows": 577,
+     "effect_rows": 543,
      "emitted_functions": 54,
      "filename": "direct/terminal_scratch_reads.sq",
      "files": 2,
@@ -2355,7 +2355,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 721,
-     "type_nodes": 1875,
+     "type_nodes": 1827,
      "type_versions": 324,
      "wasm_bytes": 15429
     }
@@ -2384,7 +2384,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4482,
-     "effect_rows": 76,
+     "effect_rows": 69,
      "emitted_functions": 36,
      "filename": "direct/unused_generic_fields.sq",
      "files": 2,
@@ -2395,7 +2395,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 57,
-     "type_nodes": 310,
+     "type_nodes": 299,
      "type_versions": 20,
      "wasm_bytes": 4875
     }
@@ -2424,7 +2424,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4523,
-     "effect_rows": 142,
+     "effect_rows": 126,
      "emitted_functions": 42,
      "filename": "direct/unused_stages.sq",
      "files": 2,
@@ -2435,7 +2435,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 156,
-     "type_nodes": 506,
+     "type_nodes": 475,
      "type_versions": 41,
      "wasm_bytes": 6265
     }
@@ -2464,7 +2464,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4570,
-     "effect_rows": 144,
+     "effect_rows": 118,
      "emitted_functions": 38,
      "filename": "direct/view_calls.sq",
      "files": 2,
@@ -2475,7 +2475,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 223,
-     "type_nodes": 514,
+     "type_nodes": 490,
      "type_versions": 53,
      "wasm_bytes": 6990
     }
@@ -2646,7 +2646,7 @@
       "use_expansions": 1
      },
      "core_nodes": 0,
-     "effect_rows": 23,
+     "effect_rows": 22,
      "emitted_functions": 0,
      "filename": "discard-fixtures/deferred-body.sq",
      "files": 2,
@@ -2657,7 +2657,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 26,
-     "type_nodes": 190,
+     "type_nodes": 189,
      "type_versions": 7,
      "wasm_bytes": 0
     }
@@ -2684,7 +2684,7 @@
       "use_expansions": 8
      },
      "core_nodes": 4549,
-     "effect_rows": 159,
+     "effect_rows": 148,
      "emitted_functions": 45,
      "filename": "discard-fixtures/eager-order.sq",
      "files": 2,
@@ -2695,7 +2695,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 138,
-     "type_nodes": 447,
+     "type_nodes": 430,
      "type_versions": 39,
      "wasm_bytes": 5813
     }
@@ -2815,7 +2815,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 135,
-     "type_nodes": 230,
+     "type_nodes": 229,
      "type_versions": 30,
      "wasm_bytes": 5191
     }
@@ -2853,7 +2853,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4486,
-     "effect_rows": 77,
+     "effect_rows": 64,
      "emitted_functions": 0,
      "filename": "discard-fixtures/original.sq",
      "files": 2,
@@ -2864,7 +2864,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 55,
-     "type_nodes": 345,
+     "type_nodes": 339,
      "type_versions": 19,
      "wasm_bytes": 0
     }
@@ -2891,7 +2891,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4474,
-     "effect_rows": 12,
+     "effect_rows": 11,
      "emitted_functions": 36,
      "filename": "discard-fixtures/runtime-panic.sq",
      "files": 2,
@@ -2902,7 +2902,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 28,
-     "type_nodes": 172,
+     "type_nodes": 171,
      "type_versions": 7,
      "wasm_bytes": 4888
     }
@@ -2931,7 +2931,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4554,
-     "effect_rows": 100,
+     "effect_rows": 83,
      "emitted_functions": 50,
      "filename": "fallbacks.sq",
      "files": 2,
@@ -2942,7 +2942,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 174,
-     "type_nodes": 436,
+     "type_nodes": 422,
      "type_versions": 54,
      "wasm_bytes": 6167
     }
@@ -2971,7 +2971,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4892,
-     "effect_rows": 221,
+     "effect_rows": 211,
      "emitted_functions": 50,
      "filename": "fixed_scalar_spans.sq",
      "files": 2,
@@ -2982,7 +2982,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 757,
-     "type_nodes": 756,
+     "type_nodes": 737,
      "type_versions": 135,
      "wasm_bytes": 10587
     }
@@ -3011,7 +3011,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4494,
-     "effect_rows": 13,
+     "effect_rows": 12,
      "emitted_functions": 35,
      "filename": "fresh_owner_borrow_escape.sq",
      "files": 2,
@@ -3022,7 +3022,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 63,
-     "type_nodes": 180,
+     "type_nodes": 179,
      "type_versions": 12,
      "wasm_bytes": 5206
     }
@@ -3051,7 +3051,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4586,
-     "effect_rows": 50,
+     "effect_rows": 45,
      "emitted_functions": 37,
      "filename": "fresh_owner_cleanup.sq",
      "files": 2,
@@ -3062,7 +3062,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 209,
-     "type_nodes": 280,
+     "type_nodes": 274,
      "type_versions": 43,
      "wasm_bytes": 6152
     }
@@ -3100,7 +3100,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4504,
-     "effect_rows": 22,
+     "effect_rows": 20,
      "emitted_functions": 0,
      "filename": "fresh_owner_stored_borrow_escape.sq",
      "files": 2,
@@ -3111,7 +3111,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 102,
-     "type_nodes": 222,
+     "type_nodes": 220,
      "type_versions": 17,
      "wasm_bytes": 0
     }
@@ -3138,7 +3138,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4541,
-     "effect_rows": 78,
+     "effect_rows": 72,
      "emitted_functions": 35,
      "filename": "generated_indices.sq",
      "files": 2,
@@ -3149,7 +3149,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 139,
-     "type_nodes": 362,
+     "type_nodes": 361,
      "type_versions": 34,
      "wasm_bytes": 6302
     }
@@ -3178,7 +3178,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4487,
-     "effect_rows": 44,
+     "effect_rows": 42,
      "emitted_functions": 34,
      "filename": "generic_minimum.sq",
      "files": 2,
@@ -3189,7 +3189,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 54,
-     "type_nodes": 270,
+     "type_nodes": 266,
      "type_versions": 24,
      "wasm_bytes": 4864
     }
@@ -3229,7 +3229,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 45,
-     "type_nodes": 177,
+     "type_nodes": 176,
      "type_versions": 10,
      "wasm_bytes": 5037
     }
@@ -3269,7 +3269,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 53,
-     "type_nodes": 178,
+     "type_nodes": 176,
      "type_versions": 11,
      "wasm_bytes": 4857
     }
@@ -3352,7 +3352,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4578,
-     "effect_rows": 45,
+     "effect_rows": 43,
      "emitted_functions": 44,
      "filename": "global_call_initialization.sq",
      "files": 2,
@@ -3363,7 +3363,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 227,
-     "type_nodes": 256,
+     "type_nodes": 248,
      "type_versions": 35,
      "wasm_bytes": 7720
     }
@@ -3392,7 +3392,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4598,
-     "effect_rows": 94,
+     "effect_rows": 89,
      "emitted_functions": 46,
      "filename": "global_call_mutation.sq",
      "files": 2,
@@ -3403,7 +3403,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 290,
-     "type_nodes": 368,
+     "type_nodes": 354,
      "type_versions": 46,
      "wasm_bytes": 7428
     }
@@ -3443,7 +3443,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 83,
-     "type_nodes": 224,
+     "type_nodes": 214,
      "type_versions": 17,
      "wasm_bytes": 6006
     }
@@ -3481,7 +3481,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4823,
-     "effect_rows": 148,
+     "effect_rows": 140,
      "emitted_functions": 0,
      "filename": "identity_join.sq",
      "files": 2,
@@ -3492,7 +3492,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 544,
-     "type_nodes": 539,
+     "type_nodes": 526,
      "type_versions": 82,
      "wasm_bytes": 0
     }
@@ -3519,7 +3519,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4573,
-     "effect_rows": 44,
+     "effect_rows": 43,
      "emitted_functions": 36,
      "filename": "identity_join_address.sq",
      "files": 2,
@@ -3530,7 +3530,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 173,
-     "type_nodes": 253,
+     "type_nodes": 251,
      "type_versions": 26,
      "wasm_bytes": 5715
     }
@@ -3559,7 +3559,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4579,
-     "effect_rows": 49,
+     "effect_rows": 45,
      "emitted_functions": 36,
      "filename": "immutable_survivor.sq",
      "files": 2,
@@ -3570,7 +3570,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 207,
-     "type_nodes": 286,
+     "type_nodes": 280,
      "type_versions": 29,
      "wasm_bytes": 5940
     }
@@ -3599,7 +3599,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4485,
-     "effect_rows": 21,
+     "effect_rows": 19,
      "emitted_functions": 34,
      "filename": "input_alias_borrow_escape.sq",
      "files": 2,
@@ -3610,7 +3610,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 63,
-     "type_nodes": 196,
+     "type_nodes": 194,
      "type_versions": 11,
      "wasm_bytes": 5082
     }
@@ -3639,7 +3639,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4733,
-     "effect_rows": 102,
+     "effect_rows": 87,
      "emitted_functions": 34,
      "filename": "input_alias_descriptors.sq",
      "files": 2,
@@ -3650,7 +3650,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 486,
-     "type_nodes": 385,
+     "type_nodes": 370,
      "type_versions": 67,
      "wasm_bytes": 7064
     }
@@ -3679,7 +3679,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4534,
-     "effect_rows": 31,
+     "effect_rows": 26,
      "emitted_functions": 34,
      "filename": "input_alias_partition.sq",
      "files": 2,
@@ -3690,7 +3690,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 131,
-     "type_nodes": 224,
+     "type_nodes": 214,
      "type_versions": 17,
      "wasm_bytes": 5241
     }
@@ -3719,7 +3719,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4571,
-     "effect_rows": 85,
+     "effect_rows": 76,
      "emitted_functions": 40,
      "filename": "local_array_lengths.sq",
      "files": 2,
@@ -3730,7 +3730,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 181,
-     "type_nodes": 437,
+     "type_nodes": 428,
      "type_versions": 53,
      "wasm_bytes": 5896
     }
@@ -3759,7 +3759,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4520,
-     "effect_rows": 72,
+     "effect_rows": 66,
      "emitted_functions": 35,
      "filename": "loop_record_replacement.sq",
      "files": 2,
@@ -3770,7 +3770,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 107,
-     "type_nodes": 384,
+     "type_nodes": 376,
      "type_versions": 38,
      "wasm_bytes": 5215
     }
@@ -3799,7 +3799,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4711,
-     "effect_rows": 232,
+     "effect_rows": 203,
      "emitted_functions": 34,
      "filename": "merged_index_runs.sq",
      "files": 2,
@@ -3810,7 +3810,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 355,
-     "type_nodes": 725,
+     "type_nodes": 697,
      "type_versions": 86,
      "wasm_bytes": 7683
     }
@@ -3839,7 +3839,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4546,
-     "effect_rows": 30,
+     "effect_rows": 28,
      "emitted_functions": 35,
      "filename": "mutating_owner_return_fresh.sq",
      "files": 2,
@@ -3850,7 +3850,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 141,
-     "type_nodes": 235,
+     "type_nodes": 233,
      "type_versions": 29,
      "wasm_bytes": 5627
     }
@@ -3895,7 +3895,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4480,
-     "effect_rows": 13,
+     "effect_rows": 12,
      "emitted_functions": 0,
      "filename": "mutating_owner_return_truncate.sq",
      "files": 2,
@@ -3906,7 +3906,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 43,
-     "type_nodes": 171,
+     "type_nodes": 170,
      "type_versions": 7,
      "wasm_bytes": 0
     }
@@ -3933,7 +3933,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4482,
-     "effect_rows": 38,
+     "effect_rows": 37,
      "emitted_functions": 40,
      "filename": "named-closure-parameter-fixtures/applied-provider-capture.sq",
      "files": 2,
@@ -3944,7 +3944,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 46,
-     "type_nodes": 200,
+     "type_nodes": 198,
      "type_versions": 10,
      "wasm_bytes": 5229
     }
@@ -4013,7 +4013,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4473,
-     "effect_rows": 41,
+     "effect_rows": 37,
      "emitted_functions": 42,
      "filename": "named-closure-parameter-fixtures/generic-unit-captures.sq",
      "files": 2,
@@ -4024,7 +4024,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 30,
-     "type_nodes": 226,
+     "type_nodes": 220,
      "type_versions": 13,
      "wasm_bytes": 5155
     }
@@ -4053,7 +4053,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4472,
-     "effect_rows": 23,
+     "effect_rows": 22,
      "emitted_functions": 37,
      "filename": "named-closure-parameter-fixtures/lexical-generic-capture.sq",
      "files": 2,
@@ -4064,7 +4064,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 25,
-     "type_nodes": 181,
+     "type_nodes": 180,
      "type_versions": 7,
      "wasm_bytes": 4916
     }
@@ -4093,7 +4093,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4467,
-     "effect_rows": 18,
+     "effect_rows": 17,
      "emitted_functions": 37,
      "filename": "named-closure-parameter-fixtures/nonunit-applied-export.sq",
      "files": 2,
@@ -4104,7 +4104,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 21,
-     "type_nodes": 178,
+     "type_nodes": 177,
      "type_versions": 6,
      "wasm_bytes": 4898
     }
@@ -4133,7 +4133,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4468,
-     "effect_rows": 17,
+     "effect_rows": 15,
      "emitted_functions": 38,
      "filename": "named-closure-parameter-fixtures/returned-closure-cycle.sq",
      "files": 2,
@@ -4144,7 +4144,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 19,
-     "type_nodes": 175,
+     "type_nodes": 173,
      "type_versions": 6,
      "wasm_bytes": 4948
     }
@@ -4173,7 +4173,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4476,
-     "effect_rows": 38,
+     "effect_rows": 37,
      "emitted_functions": 39,
      "filename": "named-closure-parameter-fixtures/unit-applied-effect-row.sq",
      "files": 2,
@@ -4184,7 +4184,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 35,
-     "type_nodes": 198,
+     "type_nodes": 196,
      "type_versions": 8,
      "wasm_bytes": 5107
     }
@@ -4213,7 +4213,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4467,
-     "effect_rows": 18,
+     "effect_rows": 17,
      "emitted_functions": 37,
      "filename": "named-closure-parameter-fixtures/unit-applied-export.sq",
      "files": 2,
@@ -4224,7 +4224,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 20,
-     "type_nodes": 177,
+     "type_nodes": 176,
      "type_versions": 5,
      "wasm_bytes": 4872
     }
@@ -4264,7 +4264,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 76,
-     "type_nodes": 307,
+     "type_nodes": 299,
      "type_versions": 26,
      "wasm_bytes": 4866
     }
@@ -4293,7 +4293,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4497,
-     "effect_rows": 60,
+     "effect_rows": 56,
      "emitted_functions": 34,
      "filename": "nested_return_length.sq",
      "files": 2,
@@ -4304,7 +4304,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 68,
-     "type_nodes": 339,
+     "type_nodes": 329,
      "type_versions": 30,
      "wasm_bytes": 4958
     }
@@ -4373,7 +4373,7 @@
       "use_expansions": 4
      },
      "core_nodes": 4497,
-     "effect_rows": 59,
+     "effect_rows": 53,
      "emitted_functions": 40,
      "filename": "nominal/generic-fields-and-associated.sq",
      "files": 2,
@@ -4384,7 +4384,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 92,
-     "type_nodes": 306,
+     "type_nodes": 302,
      "type_versions": 28,
      "wasm_bytes": 4995
     }
@@ -4422,7 +4422,7 @@
       "use_expansions": 0
      },
      "core_nodes": 0,
-     "effect_rows": 40,
+     "effect_rows": 38,
      "emitted_functions": 0,
      "filename": "nominal/left-result-conflict.sq",
      "files": 2,
@@ -4433,7 +4433,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 55,
-     "type_nodes": 249,
+     "type_nodes": 247,
      "type_versions": 16,
      "wasm_bytes": 0
     }
@@ -4507,7 +4507,7 @@
       "use_expansions": 0
      },
      "core_nodes": 0,
-     "effect_rows": 40,
+     "effect_rows": 36,
      "emitted_functions": 0,
      "filename": "nominal/ordered-right-fallback.sq",
      "files": 2,
@@ -4518,7 +4518,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 54,
-     "type_nodes": 243,
+     "type_nodes": 241,
      "type_versions": 15,
      "wasm_bytes": 0
     }
@@ -4545,7 +4545,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4873,
-     "effect_rows": 7439,
+     "effect_rows": 6896,
      "emitted_functions": 36,
      "filename": "ordered_positions.sq",
      "files": 3,
@@ -4556,7 +4556,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 10306,
-     "type_nodes": 20854,
+     "type_nodes": 20177,
      "type_versions": 3228,
      "wasm_bytes": 6982
     }
@@ -4585,7 +4585,7 @@
       "use_expansions": 5
      },
      "core_nodes": 4557,
-     "effect_rows": 86,
+     "effect_rows": 84,
      "emitted_functions": 35,
      "filename": "packed_input_oom.sq",
      "files": 2,
@@ -4596,7 +4596,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 146,
-     "type_nodes": 431,
+     "type_nodes": 423,
      "type_versions": 59,
      "wasm_bytes": 5741
     }
@@ -4719,7 +4719,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4534,
-     "effect_rows": 7211,
+     "effect_rows": 6701,
      "emitted_functions": 52,
      "filename": "partial-runtime-fixtures/namespace-ab.sq",
      "files": 4,
@@ -4730,7 +4730,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 9758,
-     "type_nodes": 20179,
+     "type_nodes": 19509,
      "type_versions": 3107,
      "wasm_bytes": 6117
     }
@@ -4759,7 +4759,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4937,
-     "effect_rows": 1112,
+     "effect_rows": 1041,
      "emitted_functions": 68,
      "filename": "primitive-aliases.sq",
      "files": 2,
@@ -4770,7 +4770,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 860,
-     "type_nodes": 2014,
+     "type_nodes": 1779,
      "type_versions": 321,
      "wasm_bytes": 11777
     }
@@ -4799,7 +4799,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4497,
-     "effect_rows": 51,
+     "effect_rows": 50,
      "emitted_functions": 40,
      "filename": "qualified-row-fixtures/associated-direct.sq",
      "files": 2,
@@ -4810,7 +4810,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 105,
-     "type_nodes": 246,
+     "type_nodes": 242,
      "type_versions": 18,
      "wasm_bytes": 5137
     }
@@ -4839,7 +4839,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4497,
-     "effect_rows": 55,
+     "effect_rows": 52,
      "emitted_functions": 40,
      "filename": "qualified-row-fixtures/associated.sq",
      "files": 2,
@@ -4850,7 +4850,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 101,
-     "type_nodes": 253,
+     "type_nodes": 249,
      "type_versions": 18,
      "wasm_bytes": 5137
     }
@@ -4879,7 +4879,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4500,
-     "effect_rows": 62,
+     "effect_rows": 59,
      "emitted_functions": 41,
      "filename": "qualified-row-fixtures/reject-effectful.sq",
      "files": 2,
@@ -4890,7 +4890,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 105,
-     "type_nodes": 256,
+     "type_nodes": 252,
      "type_versions": 19,
      "wasm_bytes": 5178
     }
@@ -4919,7 +4919,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4497,
-     "effect_rows": 56,
+     "effect_rows": 53,
      "emitted_functions": 40,
      "filename": "qualified-row-fixtures/reject-pure.sq",
      "files": 2,
@@ -4930,7 +4930,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 102,
-     "type_nodes": 253,
+     "type_nodes": 249,
      "type_versions": 18,
      "wasm_bytes": 5137
     }
@@ -4959,7 +4959,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4707,
-     "effect_rows": 205,
+     "effect_rows": 179,
      "emitted_functions": 34,
      "filename": "radix_indices.sq",
      "files": 2,
@@ -4970,7 +4970,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 346,
-     "type_nodes": 728,
+     "type_nodes": 709,
      "type_versions": 93,
      "wasm_bytes": 7953
     }
@@ -4999,7 +4999,7 @@
       "use_expansions": 4
      },
      "core_nodes": 4520,
-     "effect_rows": 72,
+     "effect_rows": 70,
      "emitted_functions": 36,
      "filename": "replaced_record_minimum.sq",
      "files": 2,
@@ -5010,7 +5010,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 136,
-     "type_nodes": 414,
+     "type_nodes": 397,
      "type_versions": 35,
      "wasm_bytes": 5199
     }
@@ -5039,7 +5039,7 @@
       "use_expansions": 8
      },
      "core_nodes": 4521,
-     "effect_rows": 193,
+     "effect_rows": 177,
      "emitted_functions": 43,
      "filename": "result_selected_operand.sq",
      "files": 2,
@@ -5050,7 +5050,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 125,
-     "type_nodes": 594,
+     "type_nodes": 579,
      "type_versions": 75,
      "wasm_bytes": 5538
     }
@@ -5079,7 +5079,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4552,
-     "effect_rows": 133,
+     "effect_rows": 121,
      "emitted_functions": 35,
      "filename": "returned_indices.sq",
      "files": 2,
@@ -5090,7 +5090,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 175,
-     "type_nodes": 479,
+     "type_nodes": 467,
      "type_versions": 51,
      "wasm_bytes": 6531
     }
@@ -5119,7 +5119,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4850,
-     "effect_rows": 125,
+     "effect_rows": 120,
      "emitted_functions": 55,
      "filename": "scoped-loop-cleanup.sq",
      "files": 2,
@@ -5130,7 +5130,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 650,
-     "type_nodes": 508,
+     "type_nodes": 501,
      "type_versions": 111,
      "wasm_bytes": 9965
     }
@@ -5159,7 +5159,7 @@
       "use_expansions": 99
      },
      "core_nodes": 25760,
-     "effect_rows": 29237,
+     "effect_rows": 26848,
      "emitted_functions": 49,
      "filename": "scoped-loop-refinement.sq",
      "files": 13,
@@ -5170,7 +5170,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 42776,
-     "type_nodes": 91052,
+     "type_nodes": 88049,
      "type_versions": 13593,
      "wasm_bytes": 11162
     }
@@ -5208,7 +5208,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4485,
-     "effect_rows": 7159,
+     "effect_rows": 6654,
      "emitted_functions": 0,
      "filename": "scoped-opaque/facade.sq",
      "files": 3,
@@ -5219,7 +5219,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 9723,
-     "type_nodes": 20081,
+     "type_nodes": 19415,
      "type_versions": 3110,
      "wasm_bytes": 0
     }
@@ -5246,7 +5246,7 @@
       "use_expansions": 3
      },
      "core_nodes": 4679,
-     "effect_rows": 7367,
+     "effect_rows": 6828,
      "emitted_functions": 41,
      "filename": "scoped-opaque/main.sq",
      "files": 4,
@@ -5257,7 +5257,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 10065,
-     "type_nodes": 20914,
+     "type_nodes": 20189,
      "type_versions": 3213,
      "wasm_bytes": 7030
     }
@@ -5306,7 +5306,7 @@
      "stage": "build-project",
      "success": false,
      "syntax_nodes": 83,
-     "type_nodes": 310,
+     "type_nodes": 308,
      "type_versions": 25,
      "wasm_bytes": 0
     }
@@ -5333,7 +5333,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4583,
-     "effect_rows": 131,
+     "effect_rows": 114,
      "emitted_functions": 34,
      "filename": "sorted_index_runs.sq",
      "files": 2,
@@ -5344,7 +5344,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 184,
-     "type_nodes": 442,
+     "type_nodes": 434,
      "type_versions": 44,
      "wasm_bytes": 6443
     }
@@ -5373,7 +5373,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4490,
-     "effect_rows": 18,
+     "effect_rows": 17,
      "emitted_functions": 34,
      "filename": "staged_catalog.sq",
      "files": 2,
@@ -5384,7 +5384,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 61,
-     "type_nodes": 202,
+     "type_nodes": 201,
      "type_versions": 13,
      "wasm_bytes": 4714
     }
@@ -5413,7 +5413,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4553,
-     "effect_rows": 84,
+     "effect_rows": 76,
      "emitted_functions": 34,
      "filename": "validated_indices.sq",
      "files": 2,
@@ -5424,7 +5424,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 151,
-     "type_nodes": 366,
+     "type_nodes": 362,
      "type_versions": 40,
      "wasm_bytes": 5249
     }
@@ -5453,7 +5453,7 @@
       "use_expansions": 1
      },
      "core_nodes": 4504,
-     "effect_rows": 70,
+     "effect_rows": 64,
      "emitted_functions": 36,
      "filename": "validated_lengths.sq",
      "files": 2,
@@ -5464,7 +5464,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 76,
-     "type_nodes": 317,
+     "type_nodes": 311,
      "type_versions": 33,
      "wasm_bytes": 5207
     }
@@ -5493,7 +5493,7 @@
       "use_expansions": 0
      },
      "core_nodes": 4565,
-     "effect_rows": 145,
+     "effect_rows": 137,
      "emitted_functions": 36,
      "filename": "validation_paths.sq",
      "files": 2,
@@ -5504,7 +5504,7 @@
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 166,
-     "type_nodes": 484,
+     "type_nodes": 472,
      "type_versions": 56,
      "wasm_bytes": 5380
     }
