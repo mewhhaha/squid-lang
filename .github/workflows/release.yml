@@ -403,6 +403,12 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
+          ### Compiler concurrency and performance
+          - Replaced wave barriers in the parallel direct backend (`emit_pool`) with a lock-free append-only streaming sync-chunk and job ring, added deduplicated per-wave type/spelling delta syncing (`O(1)` parent↔worker ID maps), worker-side `<=16B` `.rodata`, and `recursive_globals` SCC fast paths.
+          - Added multi-version demand-driven `DeclarationBatch` snapshots (`kind=3`) with atomic `wanted_binding` hints, two-tier priority scheduling, COW-shared pre-decoded `std/prelude`, 2-level parallel `fork()` trees, and SMT-aware automatic worker sizing (`1.5×` physical cores, capped at 16).
+          - Overlapped `direct.lambda_sets` pre-scanning (`PreLss`) with the parallel check phase during `gatherPersistent`, deferred parallel AST decoding and symbol relocation from the coordinator into check workers via compact unit summaries, and cut checker worker CPU and allocator churn across type resolution, snapshots, and scheme imports.
+          - On a Ryzen 7 7800X3D (8C/16T), paired cold Gdev builds (339 modules, 4.20 MB source, 7.3 MB Wasm) drop from **439.8 ms → 352.0 ms** median at 12 workers (**1.25×** vs `main`, **4.51×** vs `w=1`, `332.7–337.3 ms` with Clang IR PGO + `znver4`), while all 16 Suite 1 programs and `w=1` Gdev emit bit-for-bit identical Wasm. The guest ABI remains at 8 and the project session protocol remains at 2.
+
           ### Upgrading from 0.14.0
           - `squid fmt` no longer inserts `if` after `else`. This preserves conditional expressions followed by another record field.
           - When splitting a comprehension across lines, the formatter keeps `case` arms indented under their header.
