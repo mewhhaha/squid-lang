@@ -56,14 +56,17 @@ fn registerGraph(source:const Project&,handle:u64)->bool {
   at--;
   let unit=source.order.items[at];
   let item .= source.unit(unit);
-  let priority=min(4294967295 as i64,item.tree.nodes.len+(weight[unit-1] as i64)) as u32;
+  let self_w=item.tree.nodes.len;
+  let path_w=min(4294967295 as i64,self_w+(weight[unit-1] as i64)) as u32;
+  // Boost large single modules so heavy near-leaf units start early instead of becoming tail stragglers.
+  let priority=min(4294967295 as i64,max(self_w*3,path_w as i64)) as u32;
   if !squid_native::persist_node(handle,unit,priority) {return false;}
   for imported in source.unitImports(unit) {
-   weight[imported.target-1]=max(priority,weight[imported.target-1]);
+   weight[imported.target-1]=max(path_w,weight[imported.target-1]);
   }
   let prelude=source.prelude_unit;
   if item.implicit_prelude && prelude!=0 && prelude!=unit {
-   weight[prelude-1]=max(priority,weight[prelude-1]);
+   weight[prelude-1]=max(path_w,weight[prelude-1]);
   }
  }
  for unit in source.order.items {
@@ -94,17 +97,37 @@ fn runPersistent(source:Project&,handle:u64,packets:const u8[:][:],debits:Module
  var engine,error=project_check::initPersistentWorker(source);
  if error!=Error.none {ready.deinit();return Preparation.inactive,error;}
  var pids:i64[16]=[0;16];
+ squid_native::persist_set_workers(handle,width as u32);
  let timing=squid_phase_profile::enter(squid_phase_profile::Phase.check);
  var children:u64=0;
- for index in 0..width {
+ let leaders=if width>=6 { min(4,width) } else { width };
+ for g in 0..leaders {
+  let start_lane=(g*width)/leaders;
+  let end_lane=((g+1)*width)/leaders;
   let pid=squid_native::fork_process();
   if pid==0 {
    squid_phase_profile::installTrace(null);
+   var sub_pids:i64[4]=[0;4];
+   var sub_n:i64=0;
+   for lane in (start_lane+1)..end_lane {
+    let spid=squid_native::fork_process();
+    if spid==0 {
+     let error=runPersistentLane(engine,handle,need_interface);
+     if error!=Error.none {squid_native::persist_fail(handle);squid_native::job_exit(1);}
+     squid_native::job_exit(0);
+    }
+    if spid>0 {sub_pids[sub_n]=spid;sub_n++;}
+   }
    let error=runPersistentLane(engine,handle,need_interface);
-   if error!=Error.none {squid_native::persist_fail(handle);squid_native::job_exit(1);}
+   var ok=error==Error.none;
+   if !ok {squid_native::persist_fail(handle);}
+   for si in 0..sub_n {
+    if !squid_native::wait_success(sub_pids[si] as u32) {ok=false;}
+   }
+   if !ok {squid_native::persist_fail(handle);squid_native::job_exit(1);}
    squid_native::job_exit(0);
   }
-  if pid>0 {pids[index]=pid;children++;}
+  if pid>0 {pids[g]=pid;children+=(end_lane-start_lane) as u64;}
  }
  engine.deinit();
  if children==0 {timing.exit();ready.deinit();return Preparation.inactive,Error.none;}
@@ -178,10 +201,13 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if size<squid_project_packet::execution_core_header_bytes || unit==0 || (unit as i64)>unit_count || unit_seen[unit-1]!=0 {return Error.invalid_artifact;}
   unit_seen[unit-1]=1;
   counts.parallel_worker_reply_bytes+=size as u64;
-  let batch_size=squid_native::persist_size(handle,unit,3);
-  if batch_size>0 {
-   counts.parallel_declaration_batches++;
-   counts.parallel_worker_reply_bytes+=batch_size as u64;
+  let bcount=squid_native::persist_batch_seq(handle,unit);
+  for bseq in 1..(bcount+1) {
+   let bsz=squid_native::persist_batch_size(handle,unit,bseq);
+   if bsz>0 {
+    counts.parallel_declaration_batches++;
+    counts.parallel_worker_reply_bytes+=bsz as u64;
+   }
   }
   let interface_size=squid_native::persist_size(handle,unit,1);
   if interface_size>0 {counts.parallel_worker_reply_bytes+=interface_size as u64;}

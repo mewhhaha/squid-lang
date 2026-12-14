@@ -19,6 +19,7 @@ namespace wasmty = squid_direct_types;
 namespace wasm = squid_direct_writer;
 namespace iface = squid_reuse_principal_interface;
 import std;
+import parse.ast;
 import support.bytes;
 import support.native;
 import check.core;
@@ -547,12 +548,15 @@ root struct State {
     ls_sets: u32[>..] = [],
     ls_field_entries: u32[>..] = [],
     ls_lambdas: LambdaMember[>..] = [],
+    // Reachable global bindings belonging to a recursive SCC (populated by lambda_sets).
+    recursive_globals: U64Map = U64Map {},
     // Speculative parallel wave emission flags (never serialized).
     parallel_readonly: bool = false,
     parallel_aborted: bool = false,
 }
 
 var parallel_inlined: u64[>..] = [];
+var par_job_inl_base: i64 = 0;
 var par_stage_deps: u32[>..<] = [];
 
 fn recordStagedDepUnit(g: Generator&, unit: u32) {
@@ -600,7 +604,13 @@ fn recordInlineEdge(s: State&, callee: u64, caller_inst: u32) {
 fn recordInlined(g: Generator&, unit: u32, binding: u32) {
     if g.s.track_deps {
         let ck = key64(unit, binding);
-        if g.s.parallel_readonly { parallel_inlined.push(ck); return; }
+        if g.s.parallel_readonly {
+            for i in par_job_inl_base..parallel_inlined.len {
+                if parallel_inlined[i] == ck { return; }
+            }
+            parallel_inlined.push(ck);
+            return;
+        }
         recordInlineEdge(g.s, ck, g.s.active_instance);
     }
 }
@@ -618,6 +628,7 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     s.assoc_unit_heads.clear();
     s.assoc_global_heads.clear();
     s.ls_ready = false;
+    s.recursive_globals.clear();
     s.sys_split_cache.clear();
 }
 
@@ -2269,21 +2280,36 @@ var par_table_probe: bool = false;
 var par_table_keys: u64[>..] = [];
 var par_table_base: i64 = 0;
 var par_tables: RodataEntry[>..] = [];
+var par_small_rodata: u8[>..] = [];
 var par_infer: bool = false;
 
-fn proposeTable(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32) -> RodataEntry {
+fn saveSmallRodata(small_bytes: const u8[:]) -> u32 {
+    let off = par_small_rodata.len as u32;
+    par_small_rodata.append(small_bytes);
+    return 0x80000000 | off;
+}
+
+fn proposeTableAt(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32, data_start: u32) -> RodataEntry {
     var cursor = g.s.ss_static_cursor;
     if par_tables.len > par_table_base {
         let last = par_tables[par_tables.len - 1];
         cursor = last.addr + last.byte_len;
     }
-    let table = RodataEntry { addr: tableAddress(cursor), data_start: 0xffffffff, count: count,
+    let table = RodataEntry { addr: tableAddress(cursor), data_start: data_start, count: count,
                               byte_len: count * step, elem_ty: elem_ty, step: step };
     par_tables.push(table);
     par_table_keys.push(key);
     par_job_ev_count += 1;
     par_ev_bytes.push(PAR_EV_TABLE);
     return table;
+}
+
+fn proposeTable(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32) -> RodataEntry {
+    return proposeTableAt(g, key, elem_ty, step, count, 0xffffffff);
+}
+
+fn proposeTableSmall(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32, small_bytes: const u8[:]) -> RodataEntry {
+    return proposeTableAt(g, key, elem_ty, step, count, saveSmallRodata(small_bytes));
 }
 
 fn tableAddress(cursor: u32) -> u32 {
@@ -2415,6 +2441,10 @@ var par_inst_epoch: u32[>..] = [];
 var par_inst_ev: u32[>..] = [];
 var par_w2p: u32[>..] = [];
 var par_p2w: u32[>..] = [];
+var par_p2w_sp: u32[>..] = [];
+var par_w2p_sp: u32[>..] = [];
+var par_p2w_ty: u32[>..] = [];
+var par_w2p_ty: u32[>..] = [];
 var par_fn_ev: u32[>..] = [];
 var par_slot_ev: u32[>..] = [];
 var par_prov_sigs: ParProvSig[>..] = [];
@@ -2455,6 +2485,53 @@ fn workerToParentInst(w_id: u32) -> u32 {
 fn parentToWorkerInst(p_id: u32) -> u32 {
     if (p_id as i64) < par_base_insts { return p_id; }
     return par_p2w[(p_id as i64) - par_base_insts];
+}
+
+fn recordSyncedSp(p_sp: u32, w_sp: u32) {
+    par_p2w_sp.push(w_sp);
+    if (w_sp as i64) >= par_base_spellings {
+        let rel = (w_sp as i64) - par_base_spellings;
+        while par_w2p_sp.len <= rel { par_w2p_sp.push(0xffffffff); }
+        par_w2p_sp[rel] = p_sp;
+    }
+}
+fn recordSyncedTy(p_ty: u32, w_ty: u32) {
+    par_p2w_ty.push(w_ty);
+    if (w_ty as i64) >= par_base_types {
+        let rel = (w_ty as i64) - par_base_types;
+        while par_w2p_ty.len <= rel { par_w2p_ty.push(0xffffffff); }
+        par_w2p_ty[rel] = p_ty;
+    }
+}
+fn workerToParentSp(w_sp: u32) -> u32 {
+    if (w_sp as i64) < par_base_spellings { return w_sp; }
+    let rel = (w_sp as i64) - par_base_spellings;
+    if rel < par_w2p_sp.len { return par_w2p_sp[rel]; }
+    return 0xffffffff;
+}
+fn workerToParentTy(w_ty: u32) -> u32 {
+    if (w_ty as i64) < par_base_types { return w_ty; }
+    let rel = (w_ty as i64) - par_base_types;
+    if rel < par_w2p_ty.len { return par_w2p_ty[rel]; }
+    return 0xffffffff;
+}
+fn readSyncTy(sync: const u8[:], pos: i64&, ok: bool&) -> Ty {
+    if !ok || pos + 4 > sync.len { ok = false; return 0; }
+    let p_ty = squid_bytes::get_u32(sync, pos);
+    pos += 4;
+    if (p_ty as i64) < par_base_types { return p_ty; }
+    let rel = (p_ty as i64) - par_base_types;
+    if rel >= par_p2w_ty.len { ok = false; return 0; }
+    return par_p2w_ty[rel];
+}
+fn readSyncSp(sync: const u8[:], pos: i64&, ok: bool&) -> u32 {
+    if !ok || pos + 4 > sync.len { ok = false; return 0; }
+    let p_sp = squid_bytes::get_u32(sync, pos);
+    pos += 4;
+    if (p_sp as i64) < par_base_spellings { return p_sp; }
+    let rel = (p_sp as i64) - par_base_spellings;
+    if rel >= par_p2w_sp.len { ok = false; return 0; }
+    return par_p2w_sp[rel];
 }
 
 fn setParallelBody(header: const u8[:], code: const u8[:], code_base: i64) {
@@ -2500,9 +2577,10 @@ fn packU64(out: u8[>..<]&, v: u64) {
 }
 
 recursive fn packTyGrow(types: const wasmty::Types&, ty: Ty, out: u8[>..]&) {
-    if (ty as i64) < par_base_types {
+    let p_ty = workerToParentTy(ty);
+    if p_ty != 0xffffffff {
         out.push(0);
-        packU32Grow(out, ty);
+        packU32Grow(out, p_ty);
         return;
     }
     let n = types.node(ty);
@@ -2518,7 +2596,11 @@ recursive fn packTyGrow(types: const wasmty::Types&, ty: Ty, out: u8[>..]&) {
             packU32Grow(out, types.words[n.a + 5]);
             packU32Grow(out, types.words[n.a + 6]);
         },
-        array, packed, seq, ref, view, link, provider, cell => {
+        array => {
+            out.push(n.b as! u8);
+            packTyGrow(types, n.a, out);
+        },
+        packed, seq, ref, view, link, provider, cell => {
             packTyGrow(types, n.a, out);
         },
         function => {
@@ -2544,9 +2626,10 @@ recursive fn packTyGrow(types: const wasmty::Types&, ty: Ty, out: u8[>..]&) {
             packU32Grow(out, n.b);
             for i in 0..(n.b as i64) {
                 let fld = types.recordField(ty, i);
-                if (fld.name as i64) < par_base_spellings {
+                let p_sp = workerToParentSp(fld.name);
+                if p_sp != 0xffffffff {
                     out.push(0);
-                    packU32Grow(out, fld.name);
+                    packU32Grow(out, p_sp);
                 } else {
                     let sp = types.spelling(fld.name);
                     out.push(1);
@@ -2554,66 +2637,6 @@ recursive fn packTyGrow(types: const wasmty::Types&, ty: Ty, out: u8[>..]&) {
                     out.append(sp);
                 }
                 packTyGrow(types, fld.ty, out);
-            }
-        },
-    }
-}
-
-recursive fn packTy(types: const wasmty::Types&, ty: Ty, out: u8[>..<]&) {
-    if (ty as i64) < par_base_types {
-        out.push(0);
-        packU32(out, ty);
-        return;
-    }
-    let n = types.node(ty);
-    out.push((wasmty::tagCode(n.tag) + 1) as! u8);
-    match n.tag {
-        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never => {},
-        domain => {
-            packU32(out, types.words[n.a]);
-            packU32(out, types.words[n.a + 1]);
-            packU32(out, types.words[n.a + 2]);
-            packU32(out, types.words[n.a + 3]);
-            packU32(out, types.words[n.a + 4]);
-            packU32(out, types.words[n.a + 5]);
-            packU32(out, types.words[n.a + 6]);
-        },
-        array, packed, seq, ref, view, link, provider, cell => {
-            packTy(types, n.a, out);
-        },
-        function => {
-            packTy(types, n.a, out);
-            packTy(types, n.b, out);
-        },
-        tuple => {
-            packU32(out, n.b);
-            for i in 0..(n.b as i64) { packTy(types, types.words[n.a + i], out); }
-        },
-        state_provider => {
-            packTy(types, types.words[n.a], out);
-            packTy(types, types.words[n.a + 1], out);
-            packTy(types, types.words[n.a + 2], out);
-        },
-        nominal => {
-            packU32(out, types.words[n.a]);
-            packU32(out, types.words[n.a + 1]);
-            packU32(out, n.b);
-            for i in 0..(n.b as i64) { packTy(types, types.words[n.a + 2 + i], out); }
-        },
-        record => {
-            packU32(out, n.b);
-            for i in 0..(n.b as i64) {
-                let fld = types.recordField(ty, i);
-                if (fld.name as i64) < par_base_spellings {
-                    out.push(0);
-                    packU32(out, fld.name);
-                } else {
-                    let sp = types.spelling(fld.name);
-                    out.push(1);
-                    packU32(out, sp.len as u32);
-                    out.append(sp);
-                }
-                packTy(types, fld.ty, out);
             }
         },
     }
@@ -2673,12 +2696,21 @@ recursive fn unpackTy(
         if err != Error.none { ok = false; return 0; }
         return res;
     }
-    if code == 9 || code == 12 || code == 13 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
+    if code == 9 {
+        if pos >= pkt.len { ok = false; return 0; }
+        let ro = pkt[pos];
+        pos += 1;
         let a = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
         if !ok { return 0; }
-        var tag = wasmty::Tag.array;
-        if code == 12 { tag = wasmty::Tag.ref; }
-        else if code == 13 { tag = wasmty::Tag.view; }
+        let res, err = if ro != 0 { types.intern(wasmty::Tag.array, [a, 1]) } else { types.intern(wasmty::Tag.array, [a]) };
+        if err != Error.none { ok = false; return 0; }
+        return res;
+    }
+    if code == 12 || code == 13 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
+        let a = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        if !ok { return 0; }
+        var tag = wasmty::Tag.ref;
+        if code == 13 { tag = wasmty::Tag.view; }
         else if code == 14 { tag = wasmty::Tag.link; }
         else if code == 15 { tag = wasmty::Tag.provider; }
         else if code == 17 { tag = wasmty::Tag.cell; }
@@ -2879,7 +2911,7 @@ fn packEnv(types: const wasmty::Types&, head: u32, stop_head: u32, out: u8[>..<]
         let en = types.env_nodes[idx];
         packU32(out, en.unit);
         packU32(out, en.ty);
-        packTy(types, en.value, out);
+        packU32(out, en.value);
     }
 }
 
@@ -2915,9 +2947,9 @@ fn packCallSpec(types: const wasmty::Types&, cs: CallSpec, out: u8[>..<]&) {
         out.push(sl.cap_count);
         packU32(out, sl.unit);
         packU32(out, sl.id);
-        packTy(types, sl.full_ty, out);
+        packU32(out, sl.full_ty);
         for ci in 0..(sl.cap_count as i64) {
-            packTy(types, sl.cap_tys[ci], out);
+            packU32(out, sl.cap_tys[ci]);
             packU32(out, sl.cap_bindings[ci]);
         }
         var dummy_full: u8 = 0;
@@ -2929,7 +2961,7 @@ fn packCallSpec(types: const wasmty::Types&, cs: CallSpec, out: u8[>..<]&) {
     }
     for ei in 0..(cs.effect_vars_len as i64) {
         packU32(out, cs.effect_var_ids[ei]);
-        packTy(types, cs.effect_var_tys[ei], out);
+        packU32(out, cs.effect_var_tys[ei]);
     }
 }
 
@@ -2978,6 +3010,7 @@ fn unpackCallSpec(
     eu: u32[>..<]&,
     et: u32[>..<]&,
     ev: Ty[>..<]&,
+    synced_ids: bool,
 ) -> CallSpec {
     var cs = CallSpec {};
     if pos + 12 > pkt.len { ok = false; return cs; }
@@ -3001,10 +3034,10 @@ fn unpackCallSpec(
         };
         pos += 12;
         if sl.cap_count > 4 { ok = false; return cs; }
-        sl.full_ty = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        sl.full_ty = if synced_ids { readSyncTy(pkt, pos, ok) } else { unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len) };
         if !ok { return cs; }
         for ci in 0..(sl.cap_count as i64) {
-            sl.cap_tys[ci] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            sl.cap_tys[ci] = if synced_ids { readSyncTy(pkt, pos, ok) } else { unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len) };
             if !ok || pos + 4 > pkt.len { ok = false; return cs; }
             sl.cap_bindings[ci] = squid_bytes::get_u32(pkt, pos);
             pos += 4;
@@ -3020,7 +3053,7 @@ fn unpackCallSpec(
             eu.push(squid_bytes::get_u32(pkt, pos));
             et.push(squid_bytes::get_u32(pkt, pos + 4));
             pos += 8;
-            let v = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            let v = if synced_ids { readSyncTy(pkt, pos, ok) } else { unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len) };
             if !ok { return cs; }
             ev.push(v);
         }
@@ -3042,7 +3075,7 @@ fn unpackCallSpec(
         if pos + 4 > pkt.len { ok = false; return cs; }
         cs.effect_var_ids[ei] = squid_bytes::get_u32(pkt, pos);
         pos += 4;
-        cs.effect_var_tys[ei] = unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        cs.effect_var_tys[ei] = if synced_ids { readSyncTy(pkt, pos, ok) } else { unpackTy(types, pkt, pos, ok, u32_buf, u32_len, fld_buf, fld_len) };
         if !ok { return cs; }
     }
     return cs;
@@ -3302,10 +3335,13 @@ fn emitWaveSerial(g: Generator&, wave_start: i64, wave_end: i64) -> Error {
 struct EmitPool {
     handle: u64 = 0,
     width: i64 = 0,
+    leader_count: i64 = 0,
     pids: u32[16] = [0; 16],
     base_types: i64 = 0,
     base_spellings: i64 = 0,
     base_insts: i64 = 0,
+    synced_types: i64 = 0,
+    synced_spellings: i64 = 0,
     synced_sigs: i64 = 0,
     synced_pool_words: i64 = 0,
     synced_insts: i64 = 0,
@@ -3316,6 +3352,7 @@ struct EmitPool {
     synced_rodata_entries: i64 = 0,
     synced_rodata_map: i64 = 0,
     synced_rodata_fields: i64 = 0,
+    synced_worker_specs: i64 = 0,
     has_rt: bool = false,
     has_memory: bool = false,
     host_slots: u32 = 0,
@@ -3325,7 +3362,7 @@ struct EmitPool {
 fn closeEmitPool(pool: EmitPool&) {
     if pool.handle == 0 { return; }
     squid_native::emit_pool_stop(pool.handle);
-    for i in 0..pool.width {
+    for i in 0..pool.leader_count {
         let pid = pool.pids[i];
         if pid != 0 {
             if !squid_native::wait_success(pid) {
@@ -3338,6 +3375,7 @@ fn closeEmitPool(pool: EmitPool&) {
     squid_native::emit_pool_close(pool.handle);
     pool.handle = 0;
     pool.width = 0;
+    pool.leader_count = 0;
     par_track_aux = false;
 }
 
@@ -3345,6 +3383,63 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
     out.clear();
     par_base_types = pool.base_types;
     par_base_spellings = pool.base_spellings;
+    // 0a. New field name spellings (deduplicated once per wave).
+    let sp_count = g.types.spellings.len - pool.synced_spellings;
+    packU32(out, sp_count as u32);
+    for si in pool.synced_spellings..g.types.spellings.len {
+        let sp = g.types.spelling(si as u32);
+        packU32(out, sp.len as u32);
+        out.append(sp);
+    }
+    pool.synced_spellings = g.types.spellings.len;
+    // 0b. New type nodes in topological order (deduplicated once per wave).
+    let ty_count = g.types.nodes.len - pool.synced_types;
+    packU32(out, ty_count as u32);
+    for ti in pool.synced_types..g.types.nodes.len {
+        let n = g.types.node(ti as u32);
+        out.push(wasmty::tagCode(n.tag) as! u8);
+        match n.tag {
+            unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never => {},
+            domain => {
+                for wi in 0..7 { packU32(out, g.types.words[n.a + wi]); }
+            },
+            array => {
+                out.push(n.b as! u8);
+                packU32(out, n.a);
+            },
+            packed, seq, ref, view, link, provider, cell => {
+                packU32(out, n.a);
+            },
+            function => {
+                packU32(out, n.a);
+                packU32(out, n.b);
+            },
+            tuple => {
+                packU32(out, n.b);
+                for wi in 0..(n.b as i64) { packU32(out, g.types.words[n.a + wi]); }
+            },
+            state_provider => {
+                packU32(out, g.types.words[n.a]);
+                packU32(out, g.types.words[n.a + 1]);
+                packU32(out, g.types.words[n.a + 2]);
+            },
+            nominal => {
+                packU32(out, g.types.words[n.a]);
+                packU32(out, g.types.words[n.a + 1]);
+                packU32(out, n.b);
+                for wi in 0..(n.b as i64) { packU32(out, g.types.words[n.a + 2 + wi]); }
+            },
+            record => {
+                packU32(out, n.b);
+                for wi in 0..(n.b as i64) {
+                    let fld = g.types.recordField(ti as u32, wi);
+                    packU32(out, fld.name);
+                    packU32(out, fld.ty);
+                }
+            },
+        }
+    }
+    pool.synced_types = g.types.nodes.len;
     // 1. New signatures.
     let sig_count = g.module.signatures.len - pool.synced_sigs;
     packU32(out, sig_count as u32);
@@ -3374,7 +3469,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         out.push(kindCode(inst.key.kind) as! u8);
         packU32(out, inst.key.unit);
         packU32(out, inst.key.id);
-        packTy(g.types, inst.key.ty, out);
+        packU32(out, inst.key.ty);
         packU32(out, inst.key.parent);
         packU32(out, inst.key.evidence_context);
         packU32(out, inst.function);
@@ -3386,14 +3481,14 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         if inst.unused_holes { flags |= 2; }
         if inst.emitted { flags |= 4; }
         out.push(flags);
-        packTy(g.types, inst.result, out);
+        packU32(out, inst.result);
         packU32(out, inst.parameters.len);
         for ti in 0..(inst.parameters.len as i64) {
-            packTy(g.types, g.s.tys[inst.parameters.start + ti], out);
+            packU32(out, g.s.tys[inst.parameters.start + ti]);
         }
         packU32(out, inst.captures.len);
         for ci in 0..(inst.captures.len as i64) {
-            packTy(g.types, g.s.tys[inst.captures.start + ci], out);
+            packU32(out, g.s.tys[inst.captures.start + ci]);
         }
         var dummy_full: u8 = 0;
         packEnv(g.types, inst.env.head, 0, out, dummy_full);
@@ -3409,7 +3504,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
             out.push(kindCode(node.key.kind) as! u8);
             packU32(out, node.key.unit);
             packU32(out, node.key.id);
-            packTy(g.types, node.key.ty, out);
+            packU32(out, node.key.ty);
             packU32(out, node.key.parent);
             packU32(out, node.key.evidence_context);
             packU32(out, node.value);
@@ -3427,7 +3522,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
     for ai in pool.synced_aux..par_parent_aux.len {
         let a = par_parent_aux[ai];
         out.push(a.kind);
-        packTy(g.types, a.ty, out);
+        packU32(out, a.ty);
         packU32(out, a.val);
     }
     pool.synced_aux = par_parent_aux.len;
@@ -3457,7 +3552,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         packU32(out, re.addr);
         packU32(out, re.count);
         packU32(out, re.byte_len);
-        packTy(g.types, re.elem_ty, out);
+        packU32(out, re.elem_ty);
         packU32(out, re.step);
         let has_bytes = re.byte_len <= 16 && re.data_start != 0xffffffff &&
             ((re.data_start as i64) + (re.byte_len as i64) <= g.module.data.len);
@@ -3485,16 +3580,37 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         packU32(out, rf.entry_idx);
     }
     pool.synced_rodata_fields = g.s.rodata_fields.len;
-    // 9. Wave job (queue_offset, parent_inst_id) pairs: dispatch heavy outliers
-    // first so no single large body becomes a tail straggler, then the rest in
-    // queue order so the parent overlaps replay/fallbacks with worker execution.
+    // 8b. New WorkerSpecs.
+    let ws_count = g.s.worker_specs.len - pool.synced_worker_specs;
+    packU32(out, ws_count as u32);
+    for wsi in pool.synced_worker_specs..g.s.worker_specs.len {
+        let ws = g.s.worker_specs[wsi];
+        packU32(out, ws.unit);
+        packU32(out, ws.scc_len);
+        packU32(out, ws.param_count);
+        packU32(out, ws.drop_word_start);
+        out.push(ws.drop_param);
+        out.push(ws.drop_ret_pos as! u8);
+        out.push(if ws.no_scope_alloc { 1 } else { 0 });
+        for si in 0..(ws.scc_len as i64) {
+            packU32(out, ws.scc_bindings[si]);
+            packU32(out, ws.scc_insts[si]);
+            packU32(out, ws.scc_fns[si]);
+        }
+        for pi in 0..8 { out.push(ws.param_modes[pi]); }
+    }
+    pool.synced_worker_specs = g.s.worker_specs.len;
+    // 9. Wave job (queue_offset, parent_inst_id) pairs: put q_off=0 first so one
+    // worker immediately wakes the parent's in-order replay loop, followed by up
+    // to (width - 1) heaviest outliers so background lanes start large bodies at
+    // t=0 without head-of-line blocking job 0, then the rest in queue order.
     let wcount = wave_end - wave_start;
-    let heavy_cap = min(32, min(wcount, pool.width * 2));
-    var heavy_q: u32[32] = [0; 32];
-    var heavy_w: u32[32] = [0; 32];
+    let heavy_cap = min(24, max(0, min(wcount - 1, pool.width - 1)));
+    var heavy_q: u32[24] = [0; 24];
+    var heavy_w: u32[24] = [0; 24];
     var heavy_n: i64 = 0;
     if heavy_cap > 0 && wcount > pool.width {
-        for wi in 0..wcount {
+        for wi in 1..wcount {
             let w = bodyWeight(g, g.s.queue[wave_start + wi]);
             if w < 1024 { continue; }
             if heavy_n < heavy_cap || w > heavy_w[heavy_n - 1] {
@@ -3516,12 +3632,16 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         for hi in 0..heavy_n { is_heavy[heavy_q[hi] as i64] = true; }
     }
     packU32(out, wcount as u32);
+    if wcount > 0 {
+        packU32(out, 0);
+        packU32(out, g.s.queue[wave_start]);
+    }
     for hi in 0..heavy_n {
         let q_off = heavy_q[hi];
         packU32(out, q_off);
         packU32(out, g.s.queue[wave_start + (q_off as i64)]);
     }
-    for wi in 0..wcount {
+    for wi in 1..wcount {
         if heavy_n > 0 && is_heavy[wi] { continue; }
         let q_off = wi as u32;
         packU32(out, q_off);
@@ -3558,6 +3678,132 @@ fn applySyncDelta(
     var ok = true;
     var u32_len: i64 = 0;
     var fld_len: i64 = 0;
+    // 0a. New field name spellings.
+    if pos + 4 > sync.len { return false; }
+    let sp_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    for si in 0..sp_count {
+        if pos + 4 > sync.len { return false; }
+        let slen = squid_bytes::get_u32(sync, pos) as i64;
+        pos += 4;
+        if pos + slen > sync.len { return false; }
+        let p_sp = (par_base_spellings + par_p2w_sp.len) as u32;
+        let w_sp = g.types.fieldName(sync[pos..pos + slen]);
+        pos += slen;
+        recordSyncedSp(p_sp, w_sp);
+    }
+    // 0b. New type nodes in topological order.
+    if pos + 4 > sync.len { return false; }
+    let ty_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    for ti in 0..ty_count {
+        if pos >= sync.len { return false; }
+        let code = sync[pos] as u32;
+        pos += 1;
+        let p_ty = (par_base_types + par_p2w_ty.len) as u32;
+        var w_ty: Ty = 0;
+        if code == 8 {
+            let a = readSyncTy(sync, pos, ok);
+            let b = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
+            let res, err = g.types.function(a, b);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 9 {
+            if pos >= sync.len { return false; }
+            let ro = sync[pos];
+            pos += 1;
+            let a = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
+            let res, err = if ro != 0 { g.types.intern(wasmty::Tag.array, [a, 1]) } else { g.types.intern(wasmty::Tag.array, [a]) };
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 12 || code == 13 || code == 14 || code == 15 || code == 17 || code == 23 || code == 24 {
+            let a = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
+            var tag = wasmty::Tag.ref;
+            if code == 13 { tag = wasmty::Tag.view; }
+            else if code == 14 { tag = wasmty::Tag.link; }
+            else if code == 15 { tag = wasmty::Tag.provider; }
+            else if code == 17 { tag = wasmty::Tag.cell; }
+            else if code == 23 { tag = wasmty::Tag.packed; }
+            else if code == 24 { tag = wasmty::Tag.seq; }
+            let res, err = g.types.intern(tag, [a]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 5 {
+            if pos + 4 > sync.len { return false; }
+            let cnt = squid_bytes::get_u32(sync, pos) as i64;
+            pos += 4;
+            u32_len = 0;
+            for wi in 0..cnt {
+                let item = readSyncTy(sync, pos, ok);
+                if !ok { return false; }
+                pushUnpackU32(u32_buf, u32_len, item);
+            }
+            let res, err = g.types.tuple(u32_buf[0..cnt]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 16 {
+            let a = readSyncTy(sync, pos, ok);
+            let b = readSyncTy(sync, pos, ok);
+            let c = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
+            let res, err = g.types.intern(wasmty::Tag.state_provider, [a, b, c]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 7 {
+            if pos + 12 > sync.len { return false; }
+            let u = squid_bytes::get_u32(sync, pos);
+            let d = squid_bytes::get_u32(sync, pos + 4);
+            let cnt = squid_bytes::get_u32(sync, pos + 8) as i64;
+            pos += 12;
+            u32_len = 0;
+            pushUnpackU32(u32_buf, u32_len, u);
+            pushUnpackU32(u32_buf, u32_len, d);
+            for wi in 0..cnt {
+                let item = readSyncTy(sync, pos, ok);
+                if !ok { return false; }
+                pushUnpackU32(u32_buf, u32_len, item);
+            }
+            let res, err = g.types.intern(wasmty::Tag.nominal, u32_buf[0..2 + cnt]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 6 {
+            if pos + 4 > sync.len { return false; }
+            let cnt = squid_bytes::get_u32(sync, pos) as i64;
+            pos += 4;
+            u32_len = 0;
+            for wi in 0..cnt {
+                let nm = readSyncSp(sync, pos, ok);
+                let ft = readSyncTy(sync, pos, ok);
+                if !ok { return false; }
+                pushUnpackU32(u32_buf, u32_len, nm);
+                pushUnpackU32(u32_buf, u32_len, ft);
+            }
+            let res, err = g.types.intern(wasmty::Tag.record, u32_buf[0..cnt * 2]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else if code == 25 {
+            if pos + 28 > sync.len { return false; }
+            let w0 = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
+            let w1 = squid_bytes::get_u32(sync, pos);
+            let w2 = squid_bytes::get_u32(sync, pos + 4);
+            let w3 = squid_bytes::get_u32(sync, pos + 8);
+            let w4 = squid_bytes::get_u32(sync, pos + 12);
+            let w5 = squid_bytes::get_u32(sync, pos + 16);
+            let w6 = squid_bytes::get_u32(sync, pos + 20);
+            pos += 24;
+            let res, err = g.types.intern(wasmty::Tag.domain, [w0, w1, w2, w3, w4, w5, w6]);
+            if err != Error.none { return false; }
+            w_ty = res;
+        } else {
+            return false;
+        }
+        recordSyncedTy(p_ty, w_ty);
+    }
+    u32_len = 0;
     // 1. New signatures.
     if pos + 4 > sync.len { return false; }
     let sig_count = squid_bytes::get_u32(sync, pos) as i64;
@@ -3597,7 +3843,7 @@ fn applySyncDelta(
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
-        let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        let kty = readSyncTy(sync, pos, ok);
         if !ok || pos + 25 > sync.len { return false; }
         var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
@@ -3608,13 +3854,13 @@ fn applySyncDelta(
         let pool_off = squid_bytes::get_u32(sync, pos + 20);
         let flags = sync[pos + 24];
         pos += 25;
-        let res_ty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        let res_ty = readSyncTy(sync, pos, ok);
         if !ok || pos + 4 > sync.len { return false; }
         let plen = squid_bytes::get_u32(sync, pos) as i64;
         pos += 4;
         let pstart = g.s.tys.len as u32;
         for ti in 0..plen {
-            let pt = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            let pt = readSyncTy(sync, pos, ok);
             if !ok { return false; }
             g.s.tys.push(pt);
         }
@@ -3623,7 +3869,7 @@ fn applySyncDelta(
         pos += 4;
         let cstart = g.s.tys.len as u32;
         for ci in 0..clen {
-            let ct = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            let ct = readSyncTy(sync, pos, ok);
             if !ok { return false; }
             g.s.tys.push(ct);
         }
@@ -3638,7 +3884,7 @@ fn applySyncDelta(
             eu.push(squid_bytes::get_u32(sync, pos));
             et.push(squid_bytes::get_u32(sync, pos + 4));
             pos += 8;
-            let v = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            let v = readSyncTy(sync, pos, ok);
             if !ok { return false; }
             ev.push(v);
         }
@@ -3683,7 +3929,7 @@ fn applySyncDelta(
         pos += 9;
         let kind, kok = allKindFromCode(kcode);
         if !kok { return false; }
-        let kty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        let kty = readSyncTy(sync, pos, ok);
         if !ok || pos + 12 > sync.len { return false; }
         var parent = squid_bytes::get_u32(sync, pos);
         if kind == InstanceKind.lambda && parent != 0xffffffff { parent = parentToWorkerInst(parent); }
@@ -3700,7 +3946,7 @@ fn applySyncDelta(
         if pos >= sync.len { return false; }
         let akind = sync[pos];
         pos += 1;
-        let aty = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        let aty = readSyncTy(sync, pos, ok);
         if !ok || pos + 4 > sync.len { return false; }
         let aval = squid_bytes::get_u32(sync, pos);
         pos += 4;
@@ -3725,7 +3971,7 @@ fn applySyncDelta(
     let cs_count = squid_bytes::get_u32(sync, pos) as i64;
     pos += 4;
     for ci in 0..cs_count {
-        let cs = unpackCallSpec(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
+        let cs = unpackCallSpec(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, true);
         if !ok { return false; }
         appendSyncedCallSpec(g, cs);
     }
@@ -3740,7 +3986,7 @@ fn applySyncDelta(
         let r_cnt = squid_bytes::get_u32(sync, pos + 4);
         let r_blen = squid_bytes::get_u32(sync, pos + 8);
         pos += 12;
-        let r_ety = unpackTy(g.types, sync, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        let r_ety = readSyncTy(sync, pos, ok);
         if !ok || pos + 4 > sync.len { return false; }
         let r_step = squid_bytes::get_u32(sync, pos);
         pos += 4;
@@ -3778,6 +4024,46 @@ fn applySyncDelta(
         pos += 16;
         g.s.rodata_fields.push(RodataFieldEntry { unit: rf_u, binding: rf_b, field_name: rf_f, entry_idx: rf_e });
     }
+    // 8b. New WorkerSpecs.
+    if pos + 4 > sync.len { return false; }
+    let ws_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    for wsi in 0..ws_count {
+        if pos + 19 > sync.len { return false; }
+        let ws_unit = squid_bytes::get_u32(sync, pos);
+        let ws_scc_len = squid_bytes::get_u32(sync, pos + 4);
+        let ws_param_count = squid_bytes::get_u32(sync, pos + 8);
+        let ws_drop_word = squid_bytes::get_u32(sync, pos + 12);
+        let ws_drop_param = sync[pos + 16];
+        let ws_drop_ret = sync[pos + 17] as! i8;
+        let ws_no_scope = sync[pos + 18] != 0;
+        var ws = WorkerSpec {
+            unit: ws_unit,
+            scc_len: ws_scc_len,
+            param_count: ws_param_count,
+            drop_param: ws_drop_param,
+            drop_ret_pos: ws_drop_ret,
+            drop_word_start: ws_drop_word,
+            no_scope_alloc: ws_no_scope,
+        };
+        pos += 19;
+        if ws.scc_len > 4 || pos + (ws.scc_len as i64) * 12 + 8 > sync.len { return false; }
+        for si in 0..(ws.scc_len as i64) {
+            ws.scc_bindings[si] = squid_bytes::get_u32(sync, pos);
+            ws.scc_insts[si] = parentToWorkerInst(squid_bytes::get_u32(sync, pos + 4));
+            ws.scc_fns[si] = squid_bytes::get_u32(sync, pos + 8);
+            pos += 12;
+        }
+        for pi in 0..8 {
+            ws.param_modes[pi] = sync[pos];
+            pos += 1;
+        }
+        let spec_idx = g.s.worker_specs.len;
+        g.s.worker_specs.push(ws);
+        for si in 0..(ws.scc_len as i64) {
+            g.s.worker_map.put(ws.scc_insts[si] as u64, (spec_idx + 1) as u32);
+        }
+    }
     // 9. Wave job (queue_offset, parent_inst_id) pairs.
     if pos + 4 > sync.len { return false; }
     let wcount = squid_bytes::get_u32(sync, pos) as i64;
@@ -3794,6 +4080,7 @@ fn applySyncDelta(
 }
 
 fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
+    squid_native::emit_pool_register(handle, lane);
     par_base_types = g.types.nodes.len;
     par_base_spellings = g.types.spellings.len;
     par_base_insts = g.s.instances.len;
@@ -3863,6 +4150,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             par_job_slot_base = par_slot_ev.len;
             par_job_sig_base = par_prov_sigs.len;
             let before_inl = parallel_inlined.len;
+            par_job_inl_base = before_inl;
             g.s.parallel_aborted = false;
             par_abort_reason = 0;
             g.module.readonly_hit = false;
@@ -3994,9 +4282,12 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     if handle == 0 { return false; }
     pool.handle = handle;
     pool.width = width;
+    pool.leader_count = 0;
     pool.base_types = g.types.nodes.len;
     pool.base_spellings = g.types.spellings.len;
     pool.base_insts = g.s.instances.len;
+    pool.synced_types = g.types.nodes.len;
+    pool.synced_spellings = g.types.spellings.len;
     pool.synced_sigs = g.module.signatures.len;
     pool.synced_pool_words = g.s.pool_words.len;
     pool.synced_insts = g.s.instances.len;
@@ -4007,26 +4298,58 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.synced_rodata_entries = g.s.rodata_entries.len;
     pool.synced_rodata_map = par_parent_rodata_keys.len;
     pool.synced_rodata_fields = g.s.rodata_fields.len;
+    pool.synced_worker_specs = g.s.worker_specs.len;
     pool.has_rt = g.s.has_rt;
     pool.has_memory = g.module.has_memory;
     pool.host_slots = g.module.host_slots;
     pool.exported_storage = g.s.exported_storage;
-    var spawned: i64 = 0;
-    for lane in 0..width {
+    // Two-level parallel fork cuts serial parent fork() latency across large COW heaps.
+    let leaders = if width >= 6 { min(4, width) } else { width };
+    var spawned_leaders: i64 = 0;
+    for li in 0..leaders {
+        let start_lane = (li * width) / leaders;
+        let end_lane = ((li + 1) * width) / leaders;
         let pid = squid_native::fork_process();
         if pid == 0 {
-            runEmitPoolWorker(g, handle, lane as u32);
-            squid_native::job_exit(0);
+            var sub_pids: u32[8] = [0; 8];
+            var sub_n: i64 = 0;
+            var fork_ok = true;
+            for sub in (start_lane + 1)..end_lane {
+                let spid = squid_native::fork_process();
+                if spid == 0 {
+                    runEmitPoolWorker(g, handle, sub as u32);
+                    squid_native::job_exit(0);
+                }
+                if spid > 0 {
+                    sub_pids[sub_n] = spid as u32;
+                    sub_n += 1;
+                } else {
+                    fork_ok = false;
+                    break;
+                }
+            }
+            if fork_ok {
+                runEmitPoolWorker(g, handle, start_lane as u32);
+            } else {
+                squid_native::emit_pool_worker_done(handle, false);
+            }
+            for si in 0..sub_n {
+                if !squid_native::wait_success(sub_pids[si]) {
+                    squid_native::persist_kill_child(sub_pids[si]);
+                    squid_native::wait_success(sub_pids[si]);
+                }
+            }
+            squid_native::job_exit(if fork_ok { 0 } else { 1 });
         }
         if pid > 0 {
-            pool.pids[lane] = pid as u32;
-            spawned += 1;
+            pool.pids[li] = pid as u32;
+            spawned_leaders += 1;
         } else {
             break;
         }
     }
-    if spawned != width {
-        pool.width = spawned;
+    pool.leader_count = spawned_leaders;
+    if spawned_leaders != leaders {
         closeEmitPool(pool);
         return false;
     }
@@ -4177,7 +4500,7 @@ fn replayParallelEvents(
             let site_unit = squid_bytes::get_u32(ev_slice, pos + 2);
             let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 6);
             pos += 10;
-            let call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev);
+            let call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, false);
             if !ok { return false, Error.none; }
             var spec_id: u32 = 0;
             let existing_spec = findCallSpec(g, call_spec);
@@ -4395,7 +4718,7 @@ fn emitWavePool(
         // A completed reply is immutable. The parent can install it in
         // queue order while the remaining workers are still generating.
         let job = idx as u32;
-        let size = squid_native::emit_pool_wait_job(pool.handle, job, pool.pids[0], pool.width as u32);
+        let size = squid_native::emit_pool_wait_job(pool.handle, job, pool.pids[0], pool.leader_count as u32);
         if size < 0 {
             closeEmitPool(pool);
             return emitWaveSerial(g, wave_start + idx, wave_end), applied_count;
@@ -4408,9 +4731,9 @@ fn emitWavePool(
             }
         }
         var applied = false;
-        // An earlier serial body can register a specialization after the
-        // workers took their snapshot. Emit its wrapper on the parent.
-        if size >= PAR_HEADER_BYTES && packet[0] == 1 && !g.s.worker_map.contains(id as u64) {
+        // A completed reply is valid for both ordinary instances and
+        // pre-prepared recursive worker SCC bodies.
+        if size >= PAR_HEADER_BYTES && packet[0] == 1 {
             let pkt = packet[..size];
             let sv = squid_bytes::get_u64(pkt, 1) as! i64;
             let sf = squid_bytes::get_u64(pkt, 9) as! i64;
@@ -4477,7 +4800,15 @@ fn emitWavePool(
                         if cursor < body_len { g.module.text.append(pkt[body_pos + cursor..body_pos + body_len]); }
                     }
                     let final_body_len = g.module.text.len - body_start;
-                    let fn_idx = g.s.instances[id].function - (g.module.imports.len as u32);
+                    var target_fn = g.s.instances[id].function;
+                    let existing_w, has_w = g.s.worker_map.get(id as u64);
+                    if has_w && existing_w != 0 {
+                        let sp = g.s.worker_specs[(existing_w - 1) as i64];
+                        for si in 0..(sp.scc_len as i64) {
+                            if sp.scc_insts[si] == id { target_fn = sp.scc_fns[si]; break; }
+                        }
+                    }
+                    let fn_idx = target_fn - (g.module.imports.len as u32);
                     g.module.functions[fn_idx].body = wasm::Range { start: body_start, len: final_body_len };
                     if g.s.track_deps {
                         let dep_start = g.s.dep_list.len as u32;
@@ -4539,7 +4870,7 @@ fn emitWavePool(
         }
     }
     if wave_err != Error.none ||
-        !squid_native::emit_pool_wait_wave(pool.handle, pool.pids[0], pool.width as u32) {
+        !squid_native::emit_pool_wait_wave(pool.handle, pool.pids[0], pool.leader_count as u32) {
         closeEmitPool(pool);
     }
     return wave_err, applied_count;
@@ -4556,13 +4887,29 @@ fn emitAll(g: Generator&) -> Error {
         if total_core_nodes < 250000 {
             allow_parallel = false;
         } else {
-            pool_width = min(workers as i64, min(12, max(8, total_core_nodes / 60000)));
+            pool_width = min(workers as i64, 12);
             if pool_width <= 1 { allow_parallel = false; }
         }
     }
+    if allow_parallel {
+        g.s.instance_index.reserve(8192);
+        if g.s.track_deps {
+            g.s.inlined_callees.reserve(2048);
+            g.s.inline_edge_pairs.reserve(16384);
+            g.s.inline_edge_head.reserve(2048);
+        }
+        g.s.polymorphic.reserve(1024);
+    }
     var pool = EmitPool {};
+    var tr_wave_sizes: u32[>..] = [];
     var sync_buf: u8[>..<] = [];
     var packet: u8[>..<] = [];
+    if allow_parallel {
+        sync_buf.resize(262144, 0);
+        sync_buf.clear();
+        packet.resize(65536, 0);
+        packet.clear();
+    }
     var ev_vals: u32[>..<] = [];
     var ev_insts: u32[>..<] = [];
     var u32_buf: u32[>..] = [];
@@ -4610,8 +4957,10 @@ fn emitAll(g: Generator&) -> Error {
         }
         if allow_parallel {
             let pending = g.s.queue.len - next;
-            let need = if pool.handle != 0 { max(12, pool_width * 2) } else { 24 };
+            let need = if pool.handle != 0 { 4 } else { 24 };
             if pending >= need {
+                let take = min(pending, 16384);
+                let wave_start = next;
                 if pool.handle != 0 && (
                     pool.has_rt != g.s.has_rt ||
                     pool.has_memory != g.module.has_memory ||
@@ -4629,10 +4978,9 @@ fn emitAll(g: Generator&) -> Error {
                     }
                 }
                 if pool.handle != 0 {
-                    let take = min(pending, 16384);
-                    let wave_start = next;
                     next += take;
                     tr_waves += 1;
+                    if do_trace { tr_wave_sizes.push(take as u32); }
                     let werr, applied = emitWavePool(
                         g, pool, wave_start, next, sync_buf, packet,
                         ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp,
@@ -4676,6 +5024,11 @@ fn emitAll(g: Generator&) -> Error {
         for ri in 0..20 {
             if ri != 0 { line.push(','); }
             putInt(line, tr_reasons[ri]);
+        }
+        line.append("] ws=[");
+        for wi in 0..tr_wave_sizes.len {
+            if wi != 0 { line.push(','); }
+            putInt(line, tr_wave_sizes[wi] as u64);
         }
         line.append("]\n");
         squid_native::debug_write(line[..]);

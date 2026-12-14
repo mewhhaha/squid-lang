@@ -330,7 +330,7 @@ fn declaration_batches_preserve_late_errors_and_executed_code() {
             } else {
                 first.assert_ok();
                 if cfg!(target_os = "linux") && workers > 1 {
-                    assert_eq!(checking_stat(&first, "parallel_declaration_batches"), 1);
+                    assert!(checking_stat(&first, "parallel_declaration_batches") >= 1);
                     assert_eq!(checking_stat(&first, "parallel_retries"), 0);
                 }
                 assert_eq!(call(&mut guest(&first), "answer", U32(40)), U32(42));

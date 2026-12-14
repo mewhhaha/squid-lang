@@ -108,15 +108,18 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  }}
  if self_.prepare_names {return check::prepareGeneratedNames(self_.source.symbols,tree,catalogs[..]);}
  var ready:u8[>..]=[];
- var batch=DeclarationBatch{0,0,forwarded[..],ready,..};
+ var saved_ready:u8[>..]=[];
+ var batch=DeclarationBatch{0,0xffffffff,forwarded[..],ready,saved_ready,..};
  var context=BodyNameContext{engine:self_,namespaces:namespaces[..],..};
  if self_.persistent_cache!=0 && options_core==null && selective==null && !self_.source_validation {
   let shared=self_.persistentCache().shared;
-  // Amortize the two projections over large producers with multiple
-  // consumers. Coalesce completed groups at the source midpoint.
-  if shared!=0 && tree.nodes.len>=3000 && squid_native::persist_consumers(shared,unit)>=2 {
+  // Publish headers immediately for heavy producers or when the fully-ready
+  // queue is running low; publish value batches on demand (plus 40% checkpoint).
+  if shared!=0 && tree.nodes.len>=250 && squid_native::persist_consumers(shared,unit)>=1 {
    batch.shared=shared;
-   batch.after=(source.source.len/2) as u32;
+   if tree.nodes.len>=3500 {
+    batch.after=(source.source.len*2/5) as u32;
+   }
    context.batch .= batch;
   }
  }

@@ -176,6 +176,28 @@ fn stagedRodata(g: Generator&, m: const Module&, id: u32, elem_ty: Ty, step: u32
             }
             if ready && g.s.parallel_readonly {
                 entry.count = array.len;
+                entry.data_start = 0xffffffff;
+                if array.len * step <= 16 {
+                    var small_bytes: u8[16] = [0; 16];
+                    var sb_len: i64 = 0;
+                    for part in parts {
+                        let low = part.value.bits;
+                        let high = part.value.high;
+                        if step >= 1 { small_bytes[sb_len] = low as! u8; sb_len += 1; }
+                        if step >= 2 { small_bytes[sb_len] = (low >> 8) as! u8; sb_len += 1; }
+                        if step >= 4 {
+                            small_bytes[sb_len] = (low >> 16) as! u8; sb_len += 1;
+                            small_bytes[sb_len] = (low >> 24) as! u8; sb_len += 1;
+                        }
+                        if step >= 8 {
+                            small_bytes[sb_len] = high as! u8; sb_len += 1;
+                            small_bytes[sb_len] = (high >> 8) as! u8; sb_len += 1;
+                            small_bytes[sb_len] = (high >> 16) as! u8; sb_len += 1;
+                            small_bytes[sb_len] = (high >> 24) as! u8; sb_len += 1;
+                        }
+                    }
+                    entry.data_start = emit::saveSmallRodata(small_bytes[..sb_len]);
+                }
             } else if ready {
                 g.recordStagedDepUnit(m.unit);
                 g.recordStageRead(m.unit, id);

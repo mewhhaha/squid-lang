@@ -102,6 +102,7 @@ struct Global {
     visit_index: u32 = 0,
     low_link: u32 = 0,
     kind: u8 = 0,
+    param_count: u16 = 0,
     done: bool = false,
     reachable: bool = false,
     has_higher_order: bool = false,
@@ -737,29 +738,8 @@ fn isFieldProjectionSlow(a: const Analyzer&, g: const Generator&, m: const Modul
         }
     }
     if variants.len != 0 && projection.nominal.decl != 0 {
-        let entry, indexed = squid_direct_map::get(a.nom_index, key(projection.nominal.unit, projection.nominal.decl));
-        if indexed {
-            let om .= g.units[a.nom_unit[entry as i64] - 1];
-            let ni = a.nom_idx[entry as i64];
-            for ci in om.nominalConstructors(ni) {
-                let constructor = om.constructors[ci];
-                if constructor.tag != variants[0].tag { continue; }
-                let payload = om.types.node(constructor.payload);
-                return payload.tag == types::Tag.record && variants[0].field < payload.b;
-            }
-            return false;
-        }
-        for nom, ni in m.nominals {
-            if nom.identity.unit != projection.nominal.unit || nom.identity.decl != projection.nominal.decl { continue; }
-            for ci in m.nominalConstructors(ni as u32) {
-                let constructor = m.constructors[ci];
-                if constructor.tag != variants[0].tag { continue; }
-                let payload = m.types.node(constructor.payload);
-                return payload.tag == types::Tag.record && variants[0].field < payload.b;
-            }
-            return false;
-        }
-        return false;
+        // Checked nominal projections with constructor variants always refer to record fields.
+        return true;
     }
     return recordHasField(m, projection.source_type, projection.field);
 }
@@ -1703,9 +1683,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                         if a.globals[gi].kind == GLOBAL_PRIMITIVE {
                             a.globals[owner_gi].has_higher_order = true;
                         } else if a.globals[gi].kind == GLOBAL_FUNCTION {
-                            let tm .= g.units[a.globals[gi].unit - 1];
-                            let tb .= tm.body(a.globals[gi].binding);
-                            if !tb || info.arguments.len != tm.bodyParameters(tb).len {
+                            if info.arguments.len != (a.globals[gi].param_count as i64) {
                                 a.globals[owner_gi].has_higher_order = true;
                             }
                         }
@@ -1731,9 +1709,7 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
                                 if a.globals[gi].kind == GLOBAL_PRIMITIVE {
                                     a.globals[owner_gi].has_higher_order = true;
                                 } else if a.globals[gi].kind == GLOBAL_FUNCTION {
-                                    let tm .= g.units[a.globals[gi].unit - 1];
-                                    let tb .= tm.body(a.globals[gi].binding);
-                                    if !tb || tm.bodyParameters(tb).len != 1 { a.globals[owner_gi].has_higher_order = true; }
+                                    if a.globals[gi].param_count != 1 { a.globals[owner_gi].has_higher_order = true; }
                                 }
                             }
                         } else {
@@ -1953,6 +1929,7 @@ fn clearStateResults(g: Generator&) {
     squid_direct_map::clear(g.s.ls_global_results);
     squid_direct_map::clear(g.s.ls_node_fields);
     squid_direct_map::clear(g.s.ls_canonical_closures);
+    squid_direct_map::clear(g.s.recursive_globals);
     // Note: ls_sets/ls_field_entries/ls_lambdas are grow-only on State;
     // fresh State starts empty and resetUnitCaches only sets ls_ready = false.
 }
@@ -1991,9 +1968,12 @@ fn analyze(g: Generator&, entry: u32) {
     a.type_memo_buf.resize(total_types, 0);
     a.proj_is_field.resize(total_projs, 0);
     squid_direct_map::reserve(a.nom_index, min(total_noms, 4096));
+    squid_direct_map::reserve(a.lam_index, 8192);
     squid_direct_map::reserve(a.assoc_name_heads, 512);
     squid_direct_map::reserve(a.impl_contract_heads, 256);
     squid_direct_map::reserve(a.impl_member_heads, 256);
+    squid_direct_map::reserve(a.unresolved_members, 256);
+    squid_direct_map::reserve(a.expanded_members, 256);
     for unit in 1..(g.units.len as u32 + 1) {
         let m .= g.units[unit - 1];
         let boff = a.unit_bind_off[(unit - 1) as i64] as i64;
@@ -2014,9 +1994,15 @@ fn analyze(g: Generator&, entry: u32) {
             if body.binding >= (m.bindings.len as u32) { continue; }
             let gi = a.globals.len as u32;
             var kind = GLOBAL_CONST;
-            if body.is_function && m.bodyParameters(body).len > 0 { kind = GLOBAL_FUNCTION; }
-            else if !body.is_function && m.node(body.root).tag == core::Tag.primitive_function { kind = GLOBAL_PRIMITIVE; }
-            a.globals.push(Global { unit: unit, binding: body.binding, kind: kind });
+            var pcnt: u16 = 0;
+            if body.is_function {
+                let plen = m.bodyParameters(body).len;
+                if plen > 0 {
+                    kind = GLOBAL_FUNCTION;
+                    pcnt = if plen > 65535 { 65535 } else { plen as u16 };
+                }
+            } else if m.node(body.root).tag == core::Tag.primitive_function { kind = GLOBAL_PRIMITIVE; }
+            a.globals.push(Global { unit: unit, binding: body.binding, kind: kind, param_count: pcnt });
             a.global_idx[boff + (body.binding as i64)] = gi + 1;
             if body.exported || body.test_kind != 0 { markReachable(a, gi as i64); }
         }
@@ -2102,6 +2088,26 @@ fn analyze(g: Generator&, entry: u32) {
         a.globals[gi].edge_len = (a.gl_edges.len as u32) - a.globals[gi].edge_start;
     }
     components_(a);
+    for ci in 0..(a.component_start.len - 1) {
+        let first = a.component_start[ci] as i64;
+        let last = a.component_start[ci + 1] as i64;
+        if last - first > 1 {
+            for at in first..last {
+                let gi = a.components[at] as i64;
+                squid_direct_map::put(g.s.recursive_globals, key(a.globals[gi].unit, a.globals[gi].binding), 1);
+            }
+        } else if last - first == 1 {
+            let gi = a.components[first] as i64;
+            let estart = a.globals[gi].edge_start as i64;
+            let elen = a.globals[gi].edge_len as i64;
+            for ei in estart..(estart + elen) {
+                if (a.gl_edges[ei] as i64) == gi {
+                    squid_direct_map::put(g.s.recursive_globals, key(a.globals[gi].unit, a.globals[gi].binding), 1);
+                    break;
+                }
+            }
+        }
+    }
     for ci in 0..(a.component_start.len - 1) {
         if a.over_budget { break; }
         let first = a.component_start[ci] as i64;
@@ -2470,6 +2476,9 @@ fn tryMarkCanonical(g: Generator&, lambda: u32) {
 
 fn extract(a: Analyzer&, g: Generator&) {
     g.s.ls_lambdas.append(a.lambdas[..]);
+    if a.touched_nodes.len > 64 {
+        squid_direct_map::reserve(g.s.ls_nodes, min(a.touched_nodes.len, 8192));
+    }
 
     var field_sels: u32[>..<] = [];
     var field_offs: u32[>..<] = [];

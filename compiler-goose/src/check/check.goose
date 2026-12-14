@@ -1072,6 +1072,10 @@ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool
     if !self_.source_validation && tree.diagnostics.len==0 && !has_issue {
         var batch:squid_reuse_project_check::DeclarationBatch?=null;
         if self_.producer_storage.present {batch .= self_.producer_storage.value.context.batch;}
+        if batch && self_.active.len==0 && (batch.after!=0xffffffff || batch.shouldEarly(self_.unit)) {
+            let err=self_.publishGroup(batch,true,0);
+            if err!=Error.none {return err;}
+        }
         let count=tree.roots.items.len;
         for index in 0..count {
             let id=tree.roots.items[index];
@@ -1082,10 +1086,28 @@ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool
             self_.root_global=self_.resolved[id];
             let err=self_.inferGlobal(self_.root_global);
             if err!=Error.none {return err;}
-            if batch && tree.span(id).end>=batch.after && self_.active.len==0 {
-                let err=self_.publishGroup(batch);
-                if err!=Error.none {return err;}
-                batch .= null;
+            if batch && batch.sent_count<8 && self_.active.len==0 {
+                let wanted=batch.wanted(self_.unit);
+                if wanted!=0 {
+                    var try_pub=wanted==0xffffffff;
+                    if !try_pub && wanted<self_.bindings.len {
+                        let wb=self_.bindings[wanted];
+                        if wb.kind==iface::Kind.global && !wb.private && wb.scheme.root!=0 {
+                            let ws .= self_.global_states.get(wanted);
+                            if ws && ws.state==State.complete && !ws.on_stack {try_pub=true;}
+                        }
+                    }
+                    if try_pub {
+                        let err=self_.publishGroup(batch,false,wanted);
+                        if err!=Error.none {return err;}
+                    }
+                } else if !batch.proactive_sent && batch.after!=0xffffffff && tree.span(id).end>=batch.after {
+                    batch.proactive_sent=true;
+                    if batch.sent_count<=1 {
+                        let err=self_.publishGroup(batch,false,0);
+                        if err!=Error.none {return err;}
+                    }
+                }
             }
         }
         if skip_root.len==0 {for declaration in self_.implementations {if declaration.identity.unit!=unit {continue;}for member in self_.implementation_members[declaration.members.start..declaration.members.start+declaration.members.len] {if member.kind!=iface::ImplementationMemberKind.value {continue;}self_.root_global=member.target.binding;let err=self_.inferGlobal(member.target.binding);if err!=Error.none {return err;}}}}self_.root_global=0;
@@ -1095,8 +1117,8 @@ fn validateModuleBodies(self_:Engine&,skip_root:const bool[:]=default<const bool
 }
 // Only offer settled global groups between root checks. The snapshot borrows
 // the inference store synchronously and never transfers ownership of it.
-fn publishGroup(self_:Engine&,batch:squid_reuse_project_check::DeclarationBatch&)->Error {
-    if !batch.blocking(self_.unit) {return Error.none;}
+fn publishGroup(self_:Engine&,batch:squid_reuse_project_check::DeclarationBatch&,allow_empty:bool,wanted:u32)->Error {
+    if batch.sent_count>=8 {return Error.none;}
     if self_.diagnostics.len!=0 || self_.mark_depth!=0 || self_.selected_globals.len!=0 {return Error.none;}
     var associated:Associated[>..]=[];
     for item in self_.associated {
@@ -1106,39 +1128,44 @@ fn publishGroup(self_:Engine&,batch:squid_reuse_project_check::DeclarationBatch&
         }
         associated.push(method);
     }
-    for _ in self_.bindings.len {batch.ready.push(0);}
-    for binding,index in self_.bindings {
-        if binding.kind!=iface::Kind.global || binding.private || binding.scheme.root==0 {continue;}
-        let state .= self_.global_states.get(index as u32);
-        if !state || state.state!=State.complete || state.on_stack {continue;}
-        // Unquantified variables can still be fixed by later literals or callers.
-        if self_.types.generalized(binding.scheme) {batch.ready[index]=1;}
-    }
-    for lit in self_.pending_literals {
-        if !lit.validated && lit.owner<batch.ready.len {batch.ready[lit.owner]=0;}
-    }
-    var changed=true;
-    while changed {
-        changed=false;
+    for i in 0..batch.ready.len {batch.ready[i]=0;}
+    while batch.ready.len<self_.bindings.len {batch.ready.push(0);}
+    if !allow_empty {
         for binding,index in self_.bindings {
-            if batch.ready[index]==0 {continue;}
-            let span=binding.scheme.obligations;
-            for goal in self_.obligations[span.start..span.start+span.len] {
-                if goal.kind!=types::ObligationKind.callee_use {continue;}
-                let target=goal.identity.decl;
-                // Imported callees live in a compacted tail whose indices
-                // depend on every later import. Keep them in the final packet.
-                if target>=batch.ready.len || batch.ready[target]==0 {
-                    batch.ready[index]=0;
-                    changed=true;
-                    break;
+            if binding.kind!=iface::Kind.global || binding.private || binding.scheme.root==0 {continue;}
+            let state .= self_.global_states.get(index as u32);
+            if !state || state.state!=State.complete || state.on_stack {continue;}
+            // Unquantified variables can still be fixed by later literals or callers.
+            if self_.types.generalized(binding.scheme) {batch.ready[index]=1;}
+        }
+        for lit in self_.pending_literals {
+            if !lit.validated && lit.owner<batch.ready.len {batch.ready[lit.owner]=0;}
+        }
+        var changed=true;
+        while changed {
+            changed=false;
+            for binding,index in self_.bindings {
+                if batch.ready[index]==0 {continue;}
+                let span=binding.scheme.obligations;
+                for goal in self_.obligations[span.start..span.start+span.len] {
+                    if goal.kind!=types::ObligationKind.callee_use {continue;}
+                    let target=goal.identity.decl;
+                    // Imported callees live in a compacted tail whose indices
+                    // depend on every later import. Keep them in the final packet.
+                    if target>=batch.ready.len || batch.ready[target]==0 {
+                        batch.ready[index]=0;
+                        changed=true;
+                        break;
+                    }
                 }
             }
         }
+        var ready_count:i64=0;
+        for offered in batch.ready {if offered!=0 {ready_count+=1;}}
+        if ready_count<=batch.last_ready_count {return Error.none;}
+        if wanted!=0 && wanted!=0xffffffff && (wanted>=batch.ready.len || batch.ready[wanted]==0) {return Error.none;}
+        batch.last_ready_count=ready_count;
     }
-    var any_ready=false;
-    for offered in batch.ready {if offered!=0 {any_ready=true;break;}}
-    if !any_ready {return Error.none;}
     var obligations:types::Obligation[>..]=[];
     obligations.append(self_.obligations[..]);
     var templates:iface::MemberTemplate[>..]=[];

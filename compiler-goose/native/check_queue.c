@@ -31,6 +31,7 @@ extern uint64_t squid_clock_ns(void);
 #ifdef __linux__
 enum {
     PERSIST_MAX_NODES = 16384,
+    PERSIST_MAX_BATCHES = 8,
     PERSIST_WAIT_NS = 20 * 1000 * 1000,
 };
 /* Demand-paged virtual reservation: untouched pages consume zero RSS. */
@@ -43,18 +44,24 @@ struct persist_packet {
     _Atomic bool ready;
 };
 struct persist_node {
-    struct persist_packet packets[3]; /* final interface, Core, optional declarations */
+    struct persist_packet packets[3]; /* final interface, Core, latest declarations */
+    struct persist_packet batches[PERSIST_MAX_BATCHES];
+    _Atomic uint32_t batch_count;
+    _Atomic uint32_t wanted_binding;
     uint32_t priority;
     uint32_t pending;
+    uint32_t full_pending;
     uint32_t consumers;
     pid_t owner;
     bool configured;
     bool finished;
+    bool claimed;
 };
 struct persist_queue {
     pthread_mutex_t mutex;
     _Atomic uint32_t generation;
     _Atomic uint32_t waiters;
+    _Atomic uint32_t sleeping_waiters;
     uint64_t deadline;
     size_t map_length;
     uint64_t arena_used;
@@ -64,6 +71,10 @@ struct persist_queue {
     uint32_t active;
     uint32_t finished;
     uint32_t ready_len;
+    uint32_t early_len;
+    uint32_t max_sleepers;
+    uint32_t worker_width;
+    _Atomic uint32_t ready_approx;
     uint32_t core_head;
     uint32_t core_tail;
     _Atomic int failure;
@@ -81,18 +92,27 @@ static uint32_t *persist_heap(struct persist_queue *queue) {
     return (uint32_t *)((uint8_t *)queue + (end + 7) / 8 * 8);
 }
 
-static uint32_t *persist_core_queue(struct persist_queue *queue) {
+static uint32_t *persist_early_heap(struct persist_queue *queue) {
     size_t end = offsetof(struct persist_queue, nodes) +
                  queue->count * sizeof(struct persist_node);
     size_t heap_end = (end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
     return (uint32_t *)((uint8_t *)queue + (heap_end + 7) / 8 * 8);
 }
 
+static uint32_t *persist_core_queue(struct persist_queue *queue) {
+    size_t end = offsetof(struct persist_queue, nodes) +
+                 queue->count * sizeof(struct persist_node);
+    size_t heap_end = (end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
+    size_t early_end = (heap_end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
+    return (uint32_t *)((uint8_t *)queue + (early_end + 7) / 8 * 8);
+}
+
 static uint64_t *persist_edges(struct persist_queue *queue) {
     size_t end = offsetof(struct persist_queue, nodes) +
                  queue->count * sizeof(struct persist_node);
     size_t heap_end = (end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
-    size_t core_end = (heap_end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
+    size_t early_end = (heap_end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
+    size_t core_end = (early_end + 7) / 8 * 8 + queue->count * sizeof(uint32_t);
     return (uint64_t *)((uint8_t *)queue + (core_end + 7) / 8 * 8);
 }
 
@@ -106,9 +126,8 @@ static bool persist_higher(const struct persist_queue *queue, uint32_t a, uint32
     return pa > pb || (pa == pb && a < b);
 }
 
-static void persist_heap_push(struct persist_queue *queue, uint32_t idx) {
-    uint32_t *heap = persist_heap(queue);
-    uint32_t pos = queue->ready_len++;
+static void persist_heap_push_to(struct persist_queue *queue, uint32_t *heap, uint32_t *len_ptr, uint32_t idx) {
+    uint32_t pos = (*len_ptr)++;
     while (pos > 0) {
         uint32_t parent = (pos - 1) >> 1;
         if (!persist_higher(queue, idx, heap[parent])) break;
@@ -118,11 +137,10 @@ static void persist_heap_push(struct persist_queue *queue, uint32_t idx) {
     heap[pos] = idx;
 }
 
-static uint32_t persist_heap_pop(struct persist_queue *queue) {
-    uint32_t *heap = persist_heap(queue);
+static uint32_t persist_heap_pop_from(struct persist_queue *queue, uint32_t *heap, uint32_t *len_ptr) {
     uint32_t top = heap[0];
-    uint32_t last = heap[--queue->ready_len];
-    uint32_t n = queue->ready_len;
+    uint32_t last = heap[--(*len_ptr)];
+    uint32_t n = *len_ptr;
     if (n > 0) {
         uint32_t pos = 0;
         for (;;) {
@@ -138,6 +156,15 @@ static uint32_t persist_heap_pop(struct persist_queue *queue) {
         heap[pos] = last;
     }
     return top;
+}
+
+static void persist_heap_push(struct persist_queue *queue, uint32_t idx) {
+    persist_heap_push_to(queue, persist_heap(queue), &queue->ready_len, idx);
+    atomic_store_explicit(&queue->ready_approx, queue->ready_len, memory_order_relaxed);
+}
+
+static void persist_early_push(struct persist_queue *queue, uint32_t idx) {
+    persist_heap_push_to(queue, persist_early_heap(queue), &queue->early_len, idx);
 }
 
 static void persist_notify(struct persist_queue *queue) {
@@ -215,7 +242,13 @@ uint8_t squid_available_workers(void) {
         if (!mark_core_threads(&seen, cpu)) return (uint8_t)count;
         if (++cores == 16) break;
     }
-    return (uint8_t)cores;
+    // With SMT siblings available, demand-driven checking and deduplicated
+    // emission scale cleanly up to 1.5x physical cores (capped at logical CPUs
+    // and 16 workers), leaving headroom for the coordinator process.
+    int target = (count > cores) ? (cores + cores / 2) : cores;
+    if (target > count) target = count;
+    if (target > 16) target = 16;
+    return (uint8_t)target;
 }
 
 // These unreaped children belong to the current build. Abort all siblings
@@ -229,7 +262,8 @@ uint64_t squid_persist_open(uint32_t count) {
     uint32_t words = (count + 63) / 64;
     size_t end = offsetof(struct persist_queue, nodes) + count * sizeof(struct persist_node);
     size_t heap_end = (end + 7) / 8 * 8 + count * sizeof(uint32_t);
-    size_t core_end = (heap_end + 7) / 8 * 8 + count * sizeof(uint32_t);
+    size_t early_end = (heap_end + 7) / 8 * 8 + count * sizeof(uint32_t);
+    size_t core_end = (early_end + 7) / 8 * 8 + count * sizeof(uint32_t);
     size_t graph_bytes = (core_end + 7) / 8 * 8 + count * words * sizeof(uint64_t);
     size_t map_length = graph_bytes + PERSIST_ARENA_CAPACITY;
     struct persist_queue *queue = mmap(NULL, map_length, PROT_READ | PROT_WRITE,
@@ -262,11 +296,30 @@ uint64_t squid_persist_open(uint32_t count) {
 
     atomic_init(&queue->generation, 0);
     atomic_init(&queue->waiters, 0);
+    atomic_init(&queue->sleeping_waiters, 0);
+    atomic_init(&queue->ready_approx, 0);
     atomic_init(&queue->failure, 0);
     queue->map_length = map_length;
     queue->count = count;
     queue->edge_words = words;
+    queue->max_sleepers = 4;
+    queue->worker_width = 8;
     return (uint64_t)(uintptr_t)queue;
+}
+
+void squid_persist_set_workers(uint64_t h, uint32_t workers) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || persist_lock(queue) != 0) return;
+    queue->worker_width = workers > 0 ? workers : 1;
+    queue->max_sleepers = workers > 2 ? (workers / 2) : 1;
+    pthread_mutex_unlock(&queue->mutex);
+}
+
+bool squid_persist_should_early(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count) return false;
+    return atomic_load_explicit(&queue->waiters, memory_order_relaxed) > 0 ||
+           atomic_load_explicit(&queue->ready_approx, memory_order_relaxed) < 2;
 }
 
 static bool configure_node(uint64_t h, uint32_t id, uint32_t priority, bool cached) {
@@ -309,6 +362,7 @@ bool squid_persist_edge(uint64_t h, uint32_t consumer, uint32_t producer) {
         if ((words[consumer / 64] & bit) == 0) {
             words[consumer / 64] |= bit;
             queue->nodes[consumer].pending++;
+            queue->nodes[consumer].full_pending++;
             queue->nodes[producer].consumers++;
         }
     }
@@ -339,8 +393,9 @@ int64_t squid_persist_claim(uint64_t h) {
                 persist_fail_locked(queue, EINVAL);
             } else {
                 queue->ready_len = 0;
+                queue->early_len = 0;
                 for (uint32_t i = 0; i < queue->count; ++i) {
-                    if (!queue->nodes[i].finished && queue->nodes[i].pending == 0) persist_heap_push(queue, i);
+                    if (!queue->nodes[i].finished && queue->nodes[i].full_pending == 0) persist_heap_push(queue, i);
                 }
             }
         }
@@ -359,8 +414,29 @@ int64_t squid_persist_claim(uint64_t h) {
             return -error;
         }
 
-        if (queue->ready_len != 0) {
-            uint32_t best = persist_heap_pop(queue);
+        uint32_t *full_heap = persist_heap(queue);
+        uint32_t *early_heap = persist_early_heap(queue);
+        while (queue->ready_len != 0 && queue->nodes[full_heap[0]].claimed)
+            (void)persist_heap_pop_from(queue, full_heap, &queue->ready_len);
+        while (queue->early_len != 0 &&
+               (queue->nodes[early_heap[0]].claimed || queue->nodes[early_heap[0]].full_pending == 0))
+            (void)persist_heap_pop_from(queue, early_heap, &queue->early_len);
+
+        bool pick_early = false;
+        if (queue->early_len != 0) {
+            if (queue->ready_len == 0) {
+                pick_early = true;
+            } else if (persist_higher(queue, early_heap[0], full_heap[0]) &&
+                       atomic_load_explicit(&queue->sleeping_waiters, memory_order_relaxed) < queue->max_sleepers) {
+                pick_early = true;
+            }
+        }
+        if (pick_early || queue->ready_len != 0) {
+            uint32_t best = pick_early
+                ? persist_heap_pop_from(queue, early_heap, &queue->early_len)
+                : persist_heap_pop_from(queue, full_heap, &queue->ready_len);
+            atomic_store_explicit(&queue->ready_approx, queue->ready_len, memory_order_relaxed);
+            queue->nodes[best].claimed = true;
             queue->nodes[best].owner = caller;
             queue->active++;
             pthread_mutex_unlock(&queue->mutex);
@@ -420,11 +496,14 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
         return false;
     struct persist_node *node = &queue->nodes[id - 1];
     struct persist_packet *packet = &node->packets[kind - 1];
+    uint32_t seq = atomic_load_explicit(&node->batch_count, memory_order_relaxed);
     bool valid = atomic_load_explicit(&queue->failure, memory_order_relaxed) == 0 &&
-                 node->owner == getpid() && packet->length == 0 &&
-                 (kind != 3 || !node->packets[0].length) &&
-                 (kind != 2 || node->consumers == 0 ||
-                  atomic_load_explicit(&node->packets[0].ready, memory_order_relaxed));
+                 node->owner == getpid() &&
+                 (kind == 3
+                      ? (!node->packets[0].length && seq < PERSIST_MAX_BATCHES)
+                      : (packet->length == 0 &&
+                         (kind != 2 || node->consumers == 0 ||
+                          atomic_load_explicit(&node->packets[0].ready, memory_order_relaxed))));
     if (valid && len > PERSIST_ARENA_CAPACITY - queue->arena_used) {
         persist_fail_locked(queue, ENOSPC);
         valid = false;
@@ -434,12 +513,17 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
         return false;
     }
     uint64_t offset = queue->arena_used;
-    packet->offset = offset;
-    packet->length = len;
+    if (kind == 3) {
+        node->batches[seq].offset = offset;
+        node->batches[seq].length = len;
+    } else {
+        packet->offset = offset;
+        packet->length = len;
+    }
     queue->arena_used += len;
     pthread_mutex_unlock(&queue->mutex);
 
-    /* Readers only see ready==true after offset, length and arena bytes are committed. */
+    /* Readers only see ready==true / batch_count>seq after arena bytes are committed. */
     memcpy(persist_arena(queue) + offset, bytes, (size_t)len);
 
     if (persist_lock(queue) != 0) return false;
@@ -447,25 +531,53 @@ bool squid_persist_publish(uint64_t h, uint32_t id, uint32_t kind,
         pthread_mutex_unlock(&queue->mutex);
         return false;
     }
-    atomic_store_explicit(&packet->ready, true, memory_order_release);
-    /* A declaration batch can release a consumer before the complete
-     * interface. Each dependency may decrement pending only once. */
-    if (kind == 3 || (kind == 1 && !node->packets[2].length)) {
-        const uint64_t *words = persist_edges(queue) + (id - 1) * queue->edge_words;
-        for (uint32_t w = 0; w < queue->edge_words; ++w) {
-            for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
-                uint32_t consumer = w * 64 + (uint32_t)__builtin_ctzll(bits);
-                if (--queue->nodes[consumer].pending == 0) {
-                    persist_heap_push(queue, consumer);
+    if (kind == 3) {
+        atomic_store_explicit(&node->batches[seq].ready, true, memory_order_release);
+        node->packets[2].offset = offset;
+        node->packets[2].length = len;
+        atomic_store_explicit(&node->packets[2].ready, true, memory_order_release);
+        atomic_store_explicit(&node->batch_count, seq + 1, memory_order_release);
+        atomic_store_explicit(&node->wanted_binding, 0, memory_order_release);
+        if (seq == 0) {
+            const uint64_t *words = persist_edges(queue) + (id - 1) * queue->edge_words;
+            for (uint32_t w = 0; w < queue->edge_words; ++w) {
+                for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
+                    uint32_t consumer = w * 64 + (uint32_t)__builtin_ctzll(bits);
+                    if (--queue->nodes[consumer].pending == 0 &&
+                        queue->nodes[consumer].full_pending > 0 &&
+                        !queue->nodes[consumer].claimed) {
+                        persist_early_push(queue, consumer);
+                    }
                 }
             }
         }
-    } else if (kind == 2) {
-        node->owner = 0;
-        node->finished = true;
-        queue->active--;
-        queue->finished++;
-        persist_core_queue(queue)[queue->core_tail++] = id;
+    } else {
+        atomic_store_explicit(&packet->ready, true, memory_order_release);
+        if (kind == 1) {
+            bool had_batch = atomic_load_explicit(&node->batch_count, memory_order_relaxed) > 0;
+            atomic_store_explicit(&node->wanted_binding, 0, memory_order_release);
+            const uint64_t *words = persist_edges(queue) + (id - 1) * queue->edge_words;
+            for (uint32_t w = 0; w < queue->edge_words; ++w) {
+                for (uint64_t bits = words[w]; bits != 0; bits &= bits - 1) {
+                    uint32_t consumer = w * 64 + (uint32_t)__builtin_ctzll(bits);
+                    if (!had_batch && --queue->nodes[consumer].pending == 0 &&
+                        queue->nodes[consumer].full_pending > 1 &&
+                        !queue->nodes[consumer].claimed) {
+                        persist_early_push(queue, consumer);
+                    }
+                    if (--queue->nodes[consumer].full_pending == 0 &&
+                        !queue->nodes[consumer].claimed) {
+                        persist_heap_push(queue, consumer);
+                    }
+                }
+            }
+        } else if (kind == 2) {
+            node->owner = 0;
+            node->finished = true;
+            queue->active--;
+            queue->finished++;
+            persist_core_queue(queue)[queue->core_tail++] = id;
+        }
     }
     persist_notify(queue);
     pthread_mutex_unlock(&queue->mutex);
@@ -517,11 +629,116 @@ static int64_t persist_wait_packet(uint64_t h, uint32_t id, uint32_t kind) {
         }
         const uint32_t generation = atomic_load_explicit(&queue->generation, memory_order_relaxed);
         atomic_fetch_add_explicit(&queue->waiters, 1, memory_order_acq_rel);
+        if (kind == 1) atomic_fetch_add_explicit(&queue->sleeping_waiters, 1, memory_order_acq_rel);
         uint64_t remaining = deadline - now;
         if (remaining > PERSIST_WAIT_NS) remaining = PERSIST_WAIT_NS;
         struct timespec wait = { .tv_nsec = (long)remaining };
         pthread_mutex_unlock(&queue->mutex);
         (void)syscall(SYS_futex, &queue->generation, FUTEX_WAIT, generation, &wait, NULL, 0);
+        if (kind == 1) atomic_fetch_sub_explicit(&queue->sleeping_waiters, 1, memory_order_release);
+        atomic_fetch_sub_explicit(&queue->waiters, 1, memory_order_release);
+    }
+}
+
+uint32_t squid_persist_batch_seq(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count) return 0;
+    return atomic_load_explicit(&queue->nodes[id - 1].batch_count, memory_order_acquire);
+}
+
+int64_t squid_persist_batch_size(uint64_t h, uint32_t id, uint32_t seq) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count || seq == 0 || seq > PERSIST_MAX_BATCHES) return -EINVAL;
+    uint32_t count = atomic_load_explicit(&queue->nodes[id - 1].batch_count, memory_order_acquire);
+    int fail = atomic_load_explicit(&queue->failure, memory_order_acquire);
+    if (fail != 0) return -fail;
+    if (seq > count) return 0;
+    return (int64_t)queue->nodes[id - 1].batches[seq - 1].length;
+}
+
+bool squid_persist_read_batch(uint64_t h, uint32_t id, uint32_t seq, uint8_t *bytes, uint64_t len) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count || seq == 0 || seq > PERSIST_MAX_BATCHES || !bytes || len == 0)
+        return false;
+    uint32_t count = atomic_load_explicit(&queue->nodes[id - 1].batch_count, memory_order_acquire);
+    int fail = atomic_load_explicit(&queue->failure, memory_order_acquire);
+    if (fail != 0 || seq > count) return false;
+    const struct persist_packet *packet = &queue->nodes[id - 1].batches[seq - 1];
+    if (packet->length != len) return false;
+    memcpy(bytes, persist_arena(queue) + packet->offset, (size_t)len);
+    return true;
+}
+
+uint32_t squid_persist_wanted_binding(uint64_t h, uint32_t id) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count) return 0;
+    return atomic_load_explicit(&queue->nodes[id - 1].wanted_binding, memory_order_relaxed);
+}
+
+/* Wait until producer id publishes either its final interface (returns 0) or a
+ * declaration batch strictly newer than seen_seq (returns new seq > 0).
+ * Returns negative -errno on failure. */
+int64_t squid_persist_wait_batch(uint64_t h, uint32_t id, uint32_t seen_seq, uint32_t wanted_binding) {
+    struct persist_queue *queue = persist_queue(h);
+    if (!queue || id == 0 || id > queue->count) return -EINVAL;
+    struct persist_node *node = &queue->nodes[id - 1];
+    const uint64_t started = squid_clock_ns();
+    const uint64_t startup_deadline = started + persist_timeout;
+    const pid_t caller = getpid();
+    uint64_t next_health_check = started + PERSIST_WAIT_NS;
+    for (;;) {
+        int fail = atomic_load_explicit(&queue->failure, memory_order_acquire);
+        if (fail != 0) return -fail;
+        if (atomic_load_explicit(&node->packets[0].ready, memory_order_acquire)) return 0;
+        uint32_t cur_seq = atomic_load_explicit(&node->batch_count, memory_order_acquire);
+        if (cur_seq > seen_seq) return (int64_t)cur_seq;
+
+        int error = persist_lock(queue);
+        if (error != 0) return -error;
+        fail = atomic_load_explicit(&queue->failure, memory_order_acquire);
+        if (fail != 0) {
+            pthread_mutex_unlock(&queue->mutex);
+            return -fail;
+        }
+        if (atomic_load_explicit(&node->packets[0].ready, memory_order_acquire)) {
+            pthread_mutex_unlock(&queue->mutex);
+            return 0;
+        }
+        cur_seq = atomic_load_explicit(&node->batch_count, memory_order_acquire);
+        if (cur_seq > seen_seq) {
+            pthread_mutex_unlock(&queue->mutex);
+            return (int64_t)cur_seq;
+        }
+        const uint64_t now = squid_clock_ns();
+        const uint64_t deadline = queue->sealed ? queue->deadline : startup_deadline;
+        if (now >= deadline) {
+            persist_fail_locked(queue, ETIMEDOUT);
+            pthread_mutex_unlock(&queue->mutex);
+            return -ETIMEDOUT;
+        }
+        if (now >= next_health_check) {
+            for (uint32_t i = 0; i < queue->count; ++i) {
+                if (!persist_worker_exited(queue->nodes[i].owner, caller)) continue;
+                persist_fail_locked(queue, ECHILD);
+                pthread_mutex_unlock(&queue->mutex);
+                return -ECHILD;
+            }
+            next_health_check = now + PERSIST_WAIT_NS;
+        }
+        if (wanted_binding != 0) {
+            uint32_t cur = atomic_load_explicit(&node->wanted_binding, memory_order_relaxed);
+            uint32_t next = (cur == 0 || cur == wanted_binding) ? wanted_binding : 0xffffffffu;
+            atomic_store_explicit(&node->wanted_binding, next, memory_order_release);
+        }
+        const uint32_t generation = atomic_load_explicit(&queue->generation, memory_order_relaxed);
+        atomic_fetch_add_explicit(&queue->waiters, 1, memory_order_acq_rel);
+        atomic_fetch_add_explicit(&queue->sleeping_waiters, 1, memory_order_acq_rel);
+        uint64_t remaining = deadline - now;
+        if (remaining > PERSIST_WAIT_NS) remaining = PERSIST_WAIT_NS;
+        struct timespec wait = { .tv_nsec = (long)remaining };
+        pthread_mutex_unlock(&queue->mutex);
+        (void)syscall(SYS_futex, &queue->generation, FUTEX_WAIT, generation, &wait, NULL, 0);
+        atomic_fetch_sub_explicit(&queue->sleeping_waiters, 1, memory_order_release);
         atomic_fetch_sub_explicit(&queue->waiters, 1, memory_order_release);
     }
 }
@@ -654,6 +871,7 @@ struct emit_pool {
     _Atomic uint32_t done_workers;
     _Atomic uint32_t failed;
     _Atomic uint32_t waiting_job;
+    _Atomic pid_t worker_pids[EMIT_POOL_MAX_WORKERS];
     struct emit_job_reply replies[EMIT_POOL_MAX_JOBS];
     pid_t parent_pid;
     uint32_t worker_count;
@@ -688,6 +906,7 @@ uint64_t squid_emit_pool_open(uint32_t workers) {
     atomic_init(&p->next_job, 0);
     atomic_init(&p->done_workers, 0);
     atomic_init(&p->failed, 0);
+    for (uint32_t i = 0; i < EMIT_POOL_MAX_WORKERS; ++i) atomic_init(&p->worker_pids[i], 0);
     p->parent_pid = getpid();
     p->worker_count = workers;
     p->map_length = map_len;
@@ -696,6 +915,11 @@ uint64_t squid_emit_pool_open(uint32_t workers) {
 void squid_emit_pool_close(uint64_t h) {
     struct emit_pool *p = emit_pool_ptr(h);
     if (p) munmap(p, p->map_length);
+}
+void squid_emit_pool_register(uint64_t h, uint32_t lane) {
+    struct emit_pool *p = emit_pool_ptr(h);
+    if (!p || lane >= EMIT_POOL_MAX_WORKERS) return;
+    atomic_store_explicit(&p->worker_pids[lane], getpid(), memory_order_release);
 }
 void squid_emit_pool_stop(uint64_t h) {
     struct emit_pool *p = emit_pool_ptr(h);
@@ -741,6 +965,13 @@ bool squid_emit_pool_wait_wave(uint64_t h, const uint32_t *pids, uint32_t pid_co
                 return false;
             }
         }
+        for (uint32_t i = 0; i < p->worker_count; ++i) {
+            pid_t wpid = atomic_load_explicit(&p->worker_pids[i], memory_order_acquire);
+            if (wpid > 0 && persist_worker_exited(wpid, caller)) {
+                atomic_store_explicit(&p->failed, 1, memory_order_release);
+                return false;
+            }
+        }
         uint64_t remaining = deadline - now;
         if (remaining > PERSIST_WAIT_NS) remaining = PERSIST_WAIT_NS;
         struct timespec wait = { .tv_nsec = (long)remaining };
@@ -755,7 +986,7 @@ int64_t squid_emit_pool_worker_wait(uint64_t h, uint32_t last_gen) {
         if (gen == UINT32_MAX || atomic_load_explicit(&p->failed, memory_order_acquire) != 0)
             return 0;
         if (gen != last_gen) return (int64_t)gen;
-        if (getppid() != p->parent_pid) return 0;
+        if (p->parent_pid > 1 && kill(p->parent_pid, 0) < 0 && errno == ESRCH) return 0;
         struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
         (void)syscall(SYS_futex, &p->wave_gen, FUTEX_WAIT, last_gen, &wait, NULL, 0);
     }
@@ -812,6 +1043,14 @@ int64_t squid_emit_pool_wait_job(uint64_t h, uint32_t job, const uint32_t *pids,
                 return -1;
             }
         }
+        for (uint32_t i = 0; i < p->worker_count; ++i) {
+            pid_t wpid = atomic_load_explicit(&p->worker_pids[i], memory_order_acquire);
+            if (wpid > 0 && persist_worker_exited(wpid, caller)) {
+                atomic_store_explicit(&p->failed, 1, memory_order_release);
+                atomic_store_explicit(&p->waiting_job, UINT32_MAX, memory_order_release);
+                return -1;
+            }
+        }
         struct timespec wait = { .tv_nsec = PERSIST_WAIT_NS };
         (void)syscall(SYS_futex, &reply->size_plus_one, FUTEX_WAIT, 0, &wait, NULL, 0);
     }
@@ -844,6 +1083,17 @@ void squid_emit_pool_worker_done(uint64_t h, bool ok) {
 uint8_t squid_available_workers(void) { return 1; }
 void squid_persist_kill_child(uint32_t pid) { (void)pid; }
 uint64_t squid_persist_open(uint32_t count) { (void)count; return 0; }
+void squid_persist_set_workers(uint64_t h, uint32_t workers) { (void)h; (void)workers; }
+bool squid_persist_should_early(uint64_t h, uint32_t id) { (void)h; (void)id; return false; }
+uint32_t squid_persist_batch_seq(uint64_t h, uint32_t id) { (void)h; (void)id; return 0; }
+int64_t squid_persist_batch_size(uint64_t h, uint32_t id, uint32_t seq) { (void)h; (void)id; (void)seq; return -ENOTSUP; }
+bool squid_persist_read_batch(uint64_t h, uint32_t id, uint32_t seq, uint8_t *bytes, uint64_t len) {
+    (void)h; (void)id; (void)seq; (void)bytes; (void)len; return false;
+}
+uint32_t squid_persist_wanted_binding(uint64_t h, uint32_t id) { (void)h; (void)id; return 0; }
+int64_t squid_persist_wait_batch(uint64_t h, uint32_t id, uint32_t seen_seq, uint32_t wanted_binding) {
+    (void)h; (void)id; (void)seen_seq; (void)wanted_binding; return -ENOTSUP;
+}
 bool squid_persist_cached(uint64_t h, uint32_t id) { (void)h; (void)id; return false; }
 bool squid_persist_node(uint64_t h, uint32_t id, uint32_t priority) {
     (void)h; (void)id; (void)priority; return false;
@@ -882,6 +1132,7 @@ void squid_persist_fail(uint64_t h) { (void)h; }
 void squid_persist_close(uint64_t h) { (void)h; }
 uint64_t squid_emit_pool_open(uint32_t workers) { (void)workers; return 0; }
 void squid_emit_pool_close(uint64_t h) { (void)h; }
+void squid_emit_pool_register(uint64_t h, uint32_t lane) { (void)h; (void)lane; }
 void squid_emit_pool_stop(uint64_t h) { (void)h; }
 bool squid_emit_pool_begin_wave(uint64_t h, uint32_t job_count,
                                const uint8_t *sync_bytes, uint64_t sync_len) {
