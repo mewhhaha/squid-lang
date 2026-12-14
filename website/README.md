@@ -64,7 +64,8 @@ The code the page quotes is cut from `planets.sq` when the site is built, by
 the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
-The page shakes for the median cold Gdev build (`coldMs` in
+The page shakes for the median cold Gdev build measured with the Squid
+version recorded in `gdevVersion` (`coldMs` in
 `src/measurements.json`). `cpuSavedMs` and `cpuSavedPercent` record the median
 paired CPU savings against 0.11.1 in Suite 5, and `wasmSavedPercent` records
 the Wasm size reduction against 0.12.1. The edit and runtime numbers and the

@@ -62,9 +62,10 @@ function Home() {
           <div className="feature-text">
             <h2>Done before you look up.</h2>
             <p>
-              Squid {VERSION} compiled all {measurements.modules} modules of Gdev from scratch in{" "}
-              {measurements.coldMs} ms on a Ryzen 7 7800X3D — {measurements.cpuSavedPercent}% less
-              CPU time than 0.11.1 and {measurements.wasmSavedPercent}% smaller Wasm than 0.12.1.
+              Squid {measurements.gdevVersion} compiled all {measurements.modules} modules of Gdev
+              from scratch in {measurements.coldMs} ms on a Ryzen 7 7800X3D —{" "}
+              {measurements.cpuSavedPercent}% less CPU time than 0.11.1 and{" "}
+              {measurements.wasmSavedPercent}% smaller Wasm than 0.12.1.
             </p>
             <p>
               In an earlier run with Squid 0.11.1, editing a lighting preset took{" "}
