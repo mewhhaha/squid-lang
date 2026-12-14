@@ -64,12 +64,11 @@ The code the page quotes is cut from `planets.sq` when the site is built, by
 the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
-The page shakes for the median CPU time saved per Gdev build. In
-`src/measurements.json`, `cpuSavedMs` is the median of the paired CPU
-time differences in Suite 5 and `cpuSavedPercent` is the median of the
-percentage savings. `coldMs` is the new compiler's median elapsed time.
-The edit and runtime numbers and the three-way native build comparison
-still refer to the 0.11.1 measurements.
+The page shakes for the median cold Gdev build (`coldMs` in
+`src/measurements.json`). `cpuSavedMs` and `cpuSavedPercent` record the median
+paired CPU savings against 0.11.1 in Suite 5, and `wasmSavedPercent` records
+the Wasm size reduction against 0.12.1. The edit and runtime numbers and the
+three-way native build comparison still refer to the 0.11.1 measurements.
 
 The version the pages advertise lives in `src/site.ts`.
 

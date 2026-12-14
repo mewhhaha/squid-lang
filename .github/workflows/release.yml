@@ -403,18 +403,15 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Changes since 0.11.1
-          - Windows builds reserve an 8 MiB compiler stack so the standard library compiles without overflowing the 1 MiB default.
-          - The checker carries length and index bounds through more direct calls, record fields, validation branches and loops.
-          - `std/sort` exports `order_u32` and `reorder_f32` for stable ordering with typed positions.
-          - `squid dependencies` can prepare a verified library for multiple applications. Project workers check fresh modules in parallel, revalidate current sources and share immutable tables.
-          - Workers look up verified type definitions on demand and reuse prelude method indexes.
-          - The backend handles more affine array indices and vectorizes more iterator reductions.
+          ### Changes since 0.12.1
+          - Enabled compact associated imports and the embedded prelude across both parallel and single-worker project builds, cutting 1-worker Gdev import requests by 96.7% (638,878 to 21,236).
+          - Replaced hot out-of-line enum-equality calls across the type checker, lowering, uniqueness analysis and direct backend with inline match predicates, added fast paths in type/effect resolution and literal checking, and reused guarded per-engine scratch tables across modules.
+          - Added loop-aware caller inlining caps in the direct backend (preserving small and loop inlining thresholds) and tightened lambda-set traversal, stage-value hashing, staged dependency tracking and small inline rodata sync deltas.
 
-          In [20 paired Gdev builds](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md), the 0.12.1 candidate cut median paired time to Wasm by 5.9% and CPU time by 7.7% against 0.11.1. Both compilers built all 341 modules from source.
+          In [24 adjacent paired Gdev builds](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md), Squid __VER__ compiled all 341 modules from source to Wasm in **491 ms** median (8 workers, 4.0% faster wall time, 3.8% less CPU and 8.4% fewer user instructions than 0.12.1) and shrank emitted Wasm by **13.8%** (8.45 MB to 7.29 MB). End-to-end builds through `wtime-aot` x64 finished under one second (**962 ms** vs 1,035 ms on shared runs; **741 ms** vs 826 ms on quieter runs), verified std+Ink library builds reached **544 ms** (14.2% faster than 0.12.1 + lib), and 15 of 16 Suite 1 medium benchmarks emitted byte-identical Wasm.
 
           The guest ABI remains at 8 and the project session protocol remains at 2.
-          [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.11.1...v__VER__)
+          [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.12.1...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

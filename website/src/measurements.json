@@ -1,8 +1,9 @@
 {
   "modules": 341,
-  "coldMs": 4853,
-  "cpuSavedMs": 355,
-  "cpuSavedPercent": 7.7,
+  "coldMs": 491,
+  "cpuSavedMs": 431,
+  "cpuSavedPercent": 12.3,
+  "wasmSavedPercent": 13.8,
   "editMs": 286,
   "vsCpp": 0.6,
   "buildCpuMs": {

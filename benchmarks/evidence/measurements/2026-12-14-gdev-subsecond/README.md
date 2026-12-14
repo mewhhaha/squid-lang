@@ -1,6 +1,6 @@
-# Compiling Gdev under one second (December 14 development build)
+# Compiling Gdev under one second with Squid 0.13.0
 
-The December 14 development build (`a2e0bdb5`) compiled all 341 modules of
+Squid **0.13.0** (`a2e0bdb5` compiler binary) compiled all 341 modules of
 Gdev to WebAssembly in **491 ms** median (8 workers, source-only, 24 adjacent
 pairs against `0.12.1`), **544 ms** with 115 verified std and Ink modules
 (20 pairs), and **962 ms** end-to-end through `wtime-aot --blot-cdylib --backend x64`
@@ -20,9 +20,9 @@ medium benchmark Wasm sizes byte-identical.
 |---|---:|---:|---:|---:|---:|
 | 0.11.1 | 341 | 698 | 3,565 | 27.17 | 8.45 |
 | 0.12.1 (`44ff69a8`) | 341 | 628 | 3,322 | 24.48 | 8.45 |
-| Dec 14 dev (`a2e0bdb5`) | 341 | 694 | 3,168 | 22.42 | 7.29 |
+| 0.13.0 (`a2e0bdb5`) | 341 | 694 | 3,168 | 22.42 | 7.29 |
 | 0.12.1 + std & Ink lib | 226 | 640 | 2,655 | 18.88 | 8.45 |
-| Dec 14 dev + std & Ink lib | 226 | 544 | 2,439 | 17.23 | 7.29 |
+| 0.13.0 + std & Ink lib | 226 | 544 | 2,439 | 17.23 | 7.29 |
 
 Each row shows medians across 20 fresh processes. Savings below use pairs
 within each round with 95% bootstrap intervals (20,000 resamples); positive
@@ -30,19 +30,19 @@ values mean less time, CPU, instructions or bytes.
 
 | Change | Elapsed saving | CPU saving | Instruction saving | Wasm saving |
 |---|---:|---:|---:|---:|
-| 0.11.1 to Dec 14 dev, source | 7.9% [−1.9, 16.7] (14/20) | 12.3% [8.4, 14.8] (19/20) | 17.43% [17.41, 17.49] (20/20) | 13.78% (20/20) |
-| 0.12.1 to Dec 14 dev, source (5-way) | 3.0% [−8.7, 7.7] (11/20) | 4.3% [2.6, 5.5] (18/20) | 8.42% [8.38, 8.49] (20/20) | 13.78% (20/20) |
-| 0.12.1 to Dec 14 dev, library | 14.2% [6.2, 19.3] (17/20) | 7.0% [5.5, 10.3] (19/20) | 8.72% [8.69, 8.76] (20/20) | 13.78% (20/20) |
-| Dec 14 dev, source to library | 12.6% [6.2, 23.1] (15/20) | 21.2% [18.8, 23.3] (20/20) | 23.16% [23.13, 23.18] (20/20) | 0.00% |
+| 0.11.1 to 0.13.0, source | 7.9% [−1.9, 16.7] (14/20) | 12.3% [8.4, 14.8] (19/20) | 17.43% [17.41, 17.49] (20/20) | 13.78% (20/20) |
+| 0.12.1 to 0.13.0, source (5-way) | 3.0% [−8.7, 7.7] (11/20) | 4.3% [2.6, 5.5] (18/20) | 8.42% [8.38, 8.49] (20/20) | 13.78% (20/20) |
+| 0.12.1 to 0.13.0, library | 14.2% [6.2, 19.3] (17/20) | 7.0% [5.5, 10.3] (19/20) | 8.72% [8.69, 8.76] (20/20) | 13.78% (20/20) |
+| 0.13.0, source to library | 12.6% [6.2, 23.1] (15/20) | 21.2% [18.8, 23.3] (20/20) | 23.16% [23.13, 23.18] (20/20) | 0.00% |
 
 During the 5-way run, background workloads pushed host load above 9, adding wall
-variance across the three intervening modes between `0.12.1` and `Dec 14 dev`
-(paired elapsed favored `Dec 14 dev` in 11/20 rounds even though its unpaired
+variance across the three intervening modes between `0.12.1` and `0.13.0`
+(paired elapsed favored `0.13.0` in 11/20 rounds even though its unpaired
 median landed higher). The adjacent 24-pair follow-up below compares the two
 local source builds directly back-to-back.
 
 Preparing the 115-module std and Ink library once took **0.94 s** for `0.12.1`
-and **0.82 s** for `Dec 14 dev` (19.32 MB portable bundle, 68.54 MB local
+and **0.82 s** for `0.13.0` (19.32 MB portable bundle, 68.54 MB local
 image).
 
 ## Head-to-head against Squid 0.12.1
@@ -51,7 +51,7 @@ image).
 
 ### Adjacent 8-worker source builds (24 alternating pairs)
 
-| Metric | 0.12.1 (`44ff69a8`) | Dec 14 dev (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
+| Metric | 0.12.1 (`44ff69a8`) | 0.13.0 (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
 |---|---:|---:|---:|---:|
 | Elapsed time to Wasm | 498.7 ms | 490.6 ms | 4.03% [2.15, 7.11] (−19.9 ms) | 18/24 |
 | Total CPU time | 2,781.5 ms | 2,693.4 ms | 3.83% [1.63, 6.65] (−103.5 ms) | 20/24 |
@@ -60,7 +60,7 @@ image).
 
 ### End-to-end `squidc` + `wtime-aot --blot-cdylib --backend x64` (10 alternating pairs)
 
-| Metric | 0.12.1 (`44ff69a8`) | Dec 14 dev (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
+| Metric | 0.12.1 (`44ff69a8`) | 0.13.0 (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
 |---|---:|---:|---:|---:|
 | `squidc` (8 workers) | 665.2 ms | 617.1 ms | 1.85% [−15.29, 16.82] | 7/10 |
 | `wtime-aot` x64 | 379.8 ms | 329.3 ms | 20.21% [−4.34, 23.22] | 8/10 |
@@ -74,7 +74,7 @@ end-to-end build dropped from `825.9 ms` (`572.8 + 247.0 ms`) to `740.8 ms`
 
 ### Single-worker cold builds (5 alternating pairs)
 
-| Metric | 0.12.1 (`44ff69a8`) | Dec 14 dev (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
+| Metric | 0.12.1 (`44ff69a8`) | 0.13.0 (`a2e0bdb5`) | Median paired saving [95% CI] | Wins |
 |---|---:|---:|---:|---:|
 | Elapsed time to Wasm | 2,074.7 ms | 1,876.0 ms | 8.90% [0.66, 15.93] | 5/5 |
 | Total CPU time | 2,093.4 ms | 1,894.5 ms | 8.67% [1.75, 15.30] | 5/5 |
@@ -118,8 +118,8 @@ runtime checks for the exact measured binary (`7d90a68c...`):
 - **Inference step cutoffs:** [boundaries.py](../2026-12-12-gdev-literals/boundaries.py)
   matched `0.12.1` on every literal range and associated-type cutoff
   (`3,557/3,558`, `3,595/3,596`, `3,747/3,748`, both 1 and 8 workers).
-- **Live NVIDIA RTX 4080 SUPER Vulkan first frame:** `0.12.1` source, `Dec 14 dev`
-  source, and `Dec 14 dev + lib` all passed 6/6 `run_pen.py` checks and produced
+- **Live NVIDIA RTX 4080 SUPER Vulkan first frame:** `0.12.1` source, `0.13.0`
+  source, and `0.13.0 + lib` all passed 6/6 `run_pen.py` checks and produced
   the exact same golden `frame.png` SHA-256
   (`19a03f0a92e7ad3cd6c1480ab2e538cd57a4553963ffa03122d4b59a68b663e8`) and
   `frames.trace` SHA-256
