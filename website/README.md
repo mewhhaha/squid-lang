@@ -65,11 +65,11 @@ the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
 The page shakes for the median cold Gdev build measured with the Squid
-version recorded in `gdevVersion` (`coldMs` in
-`src/measurements.json`). `cpuSavedMs` and `cpuSavedPercent` record the median
-paired CPU savings against 0.11.1 in Suite 5, and `wasmSavedPercent` records
-the Wasm size reduction against 0.12.1. The edit and runtime numbers and the
-three-way native build comparison still refer to the 0.11.1 measurements.
+version recorded in `gdevVersion` (`coldMs` in `src/measurements.json`, along
+with `nativeMs` for the end-to-end `wtime-aot` x64 build and
+`fasterThanPrevPercent` against `prevVersion`). The edit and runtime numbers
+and the three-way native build comparison still refer to the 0.11.1
+measurements.
 
 The version the pages advertise lives in `src/site.ts`.
 

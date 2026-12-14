@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Compiling Gdev with Squid 0.13.0: Squid to Wasm and wtime-aot to native x64](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
+![Compiling Gdev with Squid 0.15.0: Squid to Wasm and wtime-aot to native x64](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/overview.svg)
 
-**Squid 0.13.0 compiled all 341 Gdev modules (4.28 MB source) to native x64 in 962 ms** from scratch — **617 ms** for Squid to emit `7.29 MB` of WebAssembly plus **329 ms** for `wtime-aot` to produce a `10.76 MB` native library (medians across 10 cold runs; **491 ms** median for standalone Wasm across 24 runs). [Full measurements and version comparisons](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
+**Squid 0.15.0 compiled all 339 Gdev modules (4.20 MB source) to native x64 in 624 ms** from scratch — **386 ms** for Squid to emit `7.31 MB` of WebAssembly plus **235 ms** for `wtime-aot` to produce a `10.78 MB` native library (medians across 10 cold runs; **381 ms** standalone Wasm at default `auto` workers, **373 ms** at 12 workers). [Full measurements and scaling comparisons](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -236,9 +236,9 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-### Gdev compilation in 0.13.0
+### Gdev compilation in 0.15.0
 
-Squid **0.13.0** compiles all 341 Gdev modules from source to WebAssembly in **491 ms** median (8 workers, 24 fresh builds, `7.29 MB` `.wasm`) and end-to-end through `wtime-aot` to native x64 in **962 ms** (**617 ms** Squid → Wasm + **329 ms** `wtime-aot` → native x64, 10 cold runs). Reusing 115 verified std and Ink modules compiles the remaining 226 modules in **544 ms**. [Full measurements and version comparisons](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md) · [Historical Gdev series](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
+Squid **0.15.0** compiles all 339 Gdev modules from source to WebAssembly in **381 ms** median with default `auto` workers (**373 ms** at 12 workers, **374 ms** at 8 workers; −14.1% to −18.2% vs `0.14.0`, 10/10 pairs) and end-to-end through `wtime-aot` to native x64 in **624 ms** (**386 ms** Squid → Wasm + **235 ms** `wtime-aot` → native x64, 10 cold runs; `16/16` Suite 1 Wasm outputs byte-identical to `0.14.0`). [Full measurements and scaling comparisons](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md) · [Historical Gdev series](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
 ### Runtime benchmarks
 

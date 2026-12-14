@@ -63,9 +63,9 @@ function Home() {
             <h2>Done before you look up.</h2>
             <p>
               Squid {measurements.gdevVersion} compiled all {measurements.modules} modules of Gdev
-              from scratch in {measurements.coldMs} ms on a Ryzen 7 7800X3D —{" "}
-              {measurements.cpuSavedPercent}% less CPU time than 0.11.1 and{" "}
-              {measurements.wasmSavedPercent}% smaller Wasm than 0.12.1.
+              from scratch in {measurements.coldMs} ms to WebAssembly on a Ryzen 7 7800X3D —{" "}
+              {measurements.fasterThanPrevPercent}% faster than {measurements.prevVersion} — and{" "}
+              {measurements.nativeMs} ms end-to-end to native x64 through <code>wtime-aot</code>.
             </p>
             <p>
               In an earlier run with Squid 0.11.1, editing a lighting preset took{" "}

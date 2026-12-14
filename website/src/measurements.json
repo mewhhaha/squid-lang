@@ -1,10 +1,10 @@
 {
-  "gdevVersion": "0.13.0",
-  "modules": 341,
-  "coldMs": 491,
-  "cpuSavedMs": 431,
-  "cpuSavedPercent": 12.3,
-  "wasmSavedPercent": 13.8,
+  "gdevVersion": "0.15.0",
+  "modules": 339,
+  "coldMs": 381,
+  "nativeMs": 624,
+  "fasterThanPrevPercent": 14.1,
+  "prevVersion": "0.14.0",
   "editMs": 286,
   "vsCpp": 0.6,
   "buildCpuMs": {

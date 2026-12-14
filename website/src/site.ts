@@ -1,7 +1,7 @@
 import measurements from "./measurements.json";
 
 /** The release the site advertises. Bump it when a new Squid ships. */
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 
 // Match the shake to the measured median cold Gdev build.
 export const GAME_BUILD_MS = measurements.coldMs;

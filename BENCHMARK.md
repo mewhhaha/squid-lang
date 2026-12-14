@@ -2,6 +2,8 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Squid 0.15.0 concurrency & cold builds, December 14](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md)** compare `0.14.0` (`1186aeb3`) and `0.15.0` (`8d3b3d16`, plus optional Clang IR PGO + `znver4`) across default `auto`, 12-worker, and 8-worker source builds, end-to-end `wtime-aot` x64 builds (**624 ms** total: **386 ms** Squid → Wasm + **235 ms** `wtime-aot`), and `w=1..16` scaling on Gdev (`339` modules, `4.20 MB` source), alongside `16/16` byte-identical Suite 1 Wasm and live Vulkan first-frame checks.
+
 **[Squid 0.13.0 cold builds, December 14](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)** compare `0.11.1`, `0.12.1` (`44ff69a8`), and `0.13.0` (`a2e0bdb5`) across 8-worker source builds, verified-library builds, end-to-end `wtime-aot` x64 builds, and 1-worker builds, alongside Suite 1 runtime and live Vulkan first-frame checks.
 
 **[Squid 0.12.1 cold builds, December 13–14](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)** compare five ways to build the same 341 Gdev modules. The [compiler results](#suite-5-compiler-cold-build-incremental-edit--scaling) separate a fresh source build from a new compiler process using a verified library.
