@@ -2217,7 +2217,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             self_.rebinding_cell_slot = outer_rebind_slot;
             define(self_, n.a, none);
             var symbol: u32 = 0;
-            let target, found = place(self_, m, n.b);
+            let target, found = source(self_, m, n.b);
             if found && target.binding == result.origin && target.len != 0 { symbol = target.fields[0]; }
             borrow(self_, n.a, result.origin, symbol);
             if !self_.ever_read[n.a] && self_.loan_holds[n.a] != 0 { setLoanEnded(self_, n.a, true); }
@@ -2419,7 +2419,14 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // Taking a value apart: the parts of a value nothing else holds
         // are each their name's alone. A wildcard `_` binds nothing and
         // does not retain an alias to `whole.origin`.
+        // The tuple consumes the old fields together. Track every moved
+        // projection until the subsequent field assignments restore it.
+        let prior_result = self_.result_node;
+        if n.op == core::Op.field_rebind && m.node(n.b).tag == core::Tag.product {
+            self_.result_node = n.b;
+        }
         let whole = visit(self_, m, n.b);
+        self_.result_node = prior_result;
         let pat_tag = m.pattern(n.a).tag;
         if pat_tag == core::PatternTag.collection {
             if patternRetainsCollectionStorage(self_, m, n.a, 0) { escape(self_, whole); }
@@ -3850,7 +3857,7 @@ fn held(self_: Analyzer&, m: const Module&, child: u32, value: Value, lends_to: 
     if value.origin == 0 { return; }
     if lends_to != 0 {
         var symbol: u32 = 0;
-        let target, found = place(self_, m, child);
+        let target, found = source(self_, m, child);
         if found && target.binding == value.origin && target.len != 0 { symbol = target.fields[0]; }
         borrow(self_, lends_to, value.origin, symbol);
         if local(self_, lends_to) && !self_.ever_read[lends_to] && self_.loan_holds[lends_to] != 0 { setLoanEnded(self_, lends_to, true); }
@@ -4861,7 +4868,10 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         } else {
             for projection in m.updatePath(id) { self_.fields.push(m.projection(projection).field); }
         }
-        let replaced = replace(self_, old, self_.fields[mark..], replacement);
+        // Shared storage has no unique descendants to prove. Keeping a
+        // partial record fact here would require reopening a generic nominal.
+        let frozen = storage::sharedInner(m.types, leaf);
+        let replaced = replace(self_, old, self_.fields[mark..], if frozen.present { deep } else { replacement });
         var first: u32 = 0;
         if self_.fields.len > mark { first = self_.fields[mark]; }
         self_.fields.resize(mark);
@@ -5412,7 +5422,15 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             let input_ty = m.typeOf(children[0]);
             let container = visit(self_, m, children[0]);
             if !storage::isShared(m.types, input_ty) && copyHasUncopiedInner(self_, m, n.ty, [], [], 0) { escape(self_, container); }
-            let fact = copyResultFact(self_, m, n.ty, 0);
+            var fact = copyResultFact(self_, m, n.ty, 0);
+            let input = m.node(children[0]);
+            if fact != deep && input.tag == core::Tag.comptime_meta && input.c == 0 {
+                // A field projection has an open type until expansion. If
+                // copying every field of the concrete record is deep, so
+                // is copying whichever one the current iteration selects.
+                let owner = m.typeOf(input.a);
+                if !openType(self_, m, owner) && copyResultFact(self_, m, owner, 0) == deep { fact = deep; }
+            }
             return Value { fact: fact, exits: container.exits, .. };
         }
         if operation == ops::Op.share {

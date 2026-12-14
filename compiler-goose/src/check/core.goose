@@ -65,7 +65,7 @@ struct Primitive {
     array_op: ArrayOp = squid_backend_collection_ops::Op.length,
     arity: u8
 }
-enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u, trailing_zeros, leading_zeros, popcnt, rotl, rotr, i8x16_popcnt, i8x16_shuffle, i16x8_extadd_pairwise_u, v128_bitcast, crypto_barrier, i8x16_shl, i8x16_shr_u, i8x16_shr_s, i16x8_eq, i16x8_ne, i16x8_lt_u, i16x8_gt_u, i16x8_le_u, i16x8_ge_u, i16x8_bitmask, i16x8_all_true, i8x16_all_true, i32x4_dot_i16x8_s, i32x4_extadd_pairwise_i16x8_u, i8x16_extract_lane_u, i16x8_extract_lane_u, i32x4_bitmask, i8x16_lt_s, i8x16_gt_s, i8x16_le_s, i8x16_ge_s }
+enum Op { none, add, sub, mul, div, rem, equal, not_equal, less, less_equal, greater, greater_equal, bit_and, bit_or, bit_xor, shift_left, shift_right, and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_f32_u32, shift_right_signed, min, max, bit_not, bit_andnot, any_true, all_true, select, shuffle, swizzle, broadcast, bits, from_bits, relaxed_madd, relaxed_nmadd, convert_i32_f32, convert_f32_i32, continue_, not_, numeric_convert, mul_wide, i8x16_splat, i8x16_add, i8x16_sub, i8x16_min_u, i8x16_max_u, i8x16_eq, i8x16_avgr_u, i8x16_bitmask, i8x16_narrow_u, i16x8_splat, i16x8_extend_low_u, i16x8_extend_high_u, i16x8_add, i16x8_sub, i16x8_mul, i16x8_shl, i16x8_shr_u, i16x8_shr_s, i16x8_min_u, i16x8_max_u, i8x16_swizzle, i8x16_ne, i8x16_lt_u, i8x16_gt_u, i8x16_le_u, i8x16_ge_u, trailing_zeros, leading_zeros, popcnt, rotl, rotr, i8x16_popcnt, i8x16_shuffle, i16x8_extadd_pairwise_u, v128_bitcast, crypto_barrier, i8x16_shl, i8x16_shr_u, i8x16_shr_s, i16x8_eq, i16x8_ne, i16x8_lt_u, i16x8_gt_u, i16x8_le_u, i16x8_ge_u, i16x8_bitmask, i16x8_all_true, i8x16_all_true, i32x4_dot_i16x8_s, i32x4_extadd_pairwise_i16x8_u, i8x16_extract_lane_u, i16x8_extract_lane_u, i32x4_bitmask, i8x16_lt_s, i8x16_gt_s, i8x16_le_s, i8x16_ge_s, field_rebind }
 // The uses of these intrinsics in checking and lowering share one signature.
 struct NumericIntrinsic {
     input: u32 = 0,
@@ -533,7 +533,7 @@ fn message(self_: Diagnostic) -> const u8[:] {
         aliased_update => { return "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"; },
         spent_value => { return "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"; },
         own_argument => { return "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"; },
-        result_not_owned => { return "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"; },
+        result_not_owned => { return "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"; },
         lent_result_value => { return "This function may return what it was lent or still holds, which here holds an array, so it cannot be used as a value or partly applied: give it all its arguments in one call, or pass a function that copies the result"; },
         kept_value => { return "What is stored here is kept by something this function does not own, so it must be a value nothing else holds: store values.copy of it, or take the parameter it comes from with `own`"; },
         own_function_value => { return "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls"; },
@@ -916,6 +916,7 @@ fn opCode(value: Op) -> u32 {
         i8x16_gt_s => { return 102; },
         i8x16_le_s => { return 103; },
         i8x16_ge_s => { return 104; },
+        field_rebind => { return 105; },
     }
 }
 fn opFromCode(code: u32) -> Op, err::Error {
@@ -1025,6 +1026,7 @@ fn opFromCode(code: u32) -> Op, err::Error {
         102 => { return Op.i8x16_gt_s, err::Error.none; },
         103 => { return Op.i8x16_le_s, err::Error.none; },
         104 => { return Op.i8x16_ge_s, err::Error.none; },
+        105 => { return Op.field_rebind, err::Error.none; },
         _ => { return Op.none, err::Error.core_limit; },
     }
 }

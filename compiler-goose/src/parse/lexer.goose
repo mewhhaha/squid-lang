@@ -1364,7 +1364,7 @@ fn open(tag: Tag) -> bool { return tag==token::l_paren||tag==token::l_bracket||t
 fn scan_layout(source:const u8[:], prior:const Token[:], result:Result&) {
  var frames:Frame[>..<]=[Frame {0,0}];
  var depth:i32=0; var operations_depth:i32=-1;
- var line:i64=0; var line_first:i64=0; var line_width:i64=0;
+ var line:i64=0; var line_first:i64=0; var line_width:i64=0; var conditional=false;
  var previous=Token {token::eof,0,0};
  var second=previous; var third=token::eof;
  var at:i64=0; var index=0;
@@ -1411,7 +1411,8 @@ fn scan_layout(source:const u8[:], prior:const Token[:], result:Result&) {
    if suite||depth==frame.depth {
     let width=indent; if width.tab { diagnose(result,layout_tab,width.start,current.start); return; }
     if suite {
-     if width.width<=line_width { diagnose(result,layout_suite,current.start,current.start); return; }
+     let anchor=if conditional && depth==frame.depth && previous.tag==token::colon {frame.indent} else {line_width};
+     if width.width<=anchor { diagnose(result,layout_suite,current.start,current.start); return; }
      emit(result.tokens,token::newline,current.start,current.start); emit(result.tokens,token::indent,current.start,current.start); frames.push(Frame {width.width,depth});
     } else if width.width>frame.indent||(width.width==frame.indent&&current.tag==token::pipe) {
     } else {
@@ -1423,7 +1424,14 @@ fn scan_layout(source:const u8[:], prior:const Token[:], result:Result&) {
   }
   if current.tag==token::l_brace&&previous.tag==token::equal&&third==token::kw_is&&(second.tag==token::kw_effect||(second.tag==token::identifier&&token::text(second,source)=="trait")) { operations_depth=depth+1; }
   if open(current.tag) { depth++; } if close(current.tag) { depth--; } if depth<operations_depth { operations_depth=-1; }
-  if broken || first_token {line_first=result.tokens.len;line_width=indent.width;}
+  if broken || first_token {
+   line_first=result.tokens.len; line_width=indent.width;
+   // Continuation lines inside a condition do not begin a new statement.
+   let frame=frames[frames.len-1];
+   if depth==frame.depth && indent.width==frame.indent {
+    conditional=current.tag==token::kw_if || current.tag==token::kw_else;
+   }
+  }
   third=second.tag; second=previous; previous=current;
   result.tokens.push(current);
  }

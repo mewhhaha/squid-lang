@@ -478,14 +478,24 @@ fn compiler_diagnostic_edits_replay_and_native_quick_fixes_compile() {
             Some("own "),
         ),
         (
+            "result_record.sq",
+            true,
+            "type Box is data = $Box { rows: #[U32] }\nfunc duplicate (b: Box): Box => b\nio main (): U32 => (duplicate ($Box { rows: #[1] })).rows.length\n",
+            "result_not_owned",
+            "b",
+            "@copy b",
+            "start",
+            Some("@copy b"),
+        ),
+        (
             "result_not_owned.sq",
             true,
             "func pick (xs: #[U32]): #[U32] => return xs\nio main (): U32 => return (pick #[1, 2]).length\n",
             "result_not_owned",
             "xs",
-            "xs.copy",
+            "@copy xs",
             "start",
-            Some("xs.copy"),
+            Some("@copy xs"),
         ),
     ] {
         let source = format!("// café 雪 🦑\n{source}");

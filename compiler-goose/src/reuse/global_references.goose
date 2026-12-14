@@ -61,7 +61,7 @@ fn processNode<C>(self_:Walker<C>&,id:Id)->Error {
   ast::tag_rebind_stmt=>{
    if self_.tree.node(n.a).tag==ast::tag_pattern_product {
     let pcount=self_.tree.children(n.a).len;
-    var rebind_count:i64=0;
+    var rebind_count:i64=n.c as i64; // Field slots are hidden pattern bindings.
     for pi in 0..pcount {
      let cn=self_.tree.node(self_.tree.children(n.a)[pi]);
      if cn.tag==ast::tag_pattern_name&&cn.a!=0&&cn.a!=self_.underscore_name {

@@ -1151,8 +1151,7 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
    is_suite_body=false;
   } else if !returned&&(assignment_operator(p,tokens)==t_colon_equal||assignment_operator(p,tokens)==t_equal) {
    let stmt_start=current(p,tokens).start;
-   let single=statement(p,source,tokens);
-   body=list_node(p,tokens,a_block,[single],stmt_start);
+   body=single_statement(p,source,tokens,stmt_start);
    is_suite_body=false;
   } else {
    // A plain tail do shares the function's destination. Nested do
@@ -2164,7 +2163,8 @@ recursive fn suite_body(p: Parser&,source: const u8[:],tokens: const Token[:],un
    statements.push(first);
    if second!=0 {statements.push(second);}
   } else {
-   statements.push(statement(p,source,tokens));
+   let last=statement(p,source,tokens,statements);
+   statements.push(last);
   }
   if p.failure!=Error.none { { p.depth--; } statements.deinit(); return 0,false; } if !at(p,tokens,t_newline)&&!at(p,tokens,t_dedent) { let err_id=fail(p,tokens,c_expected_token); { p.depth--; } statements.deinit(); return err_id,false; } newlines(p,tokens); }
  expect(p,tokens,t_dedent);
@@ -2195,8 +2195,15 @@ recursive fn inline_or_suite(p: Parser&,source: const u8[:],tokens: const Token[
   if second!=0 { return list_node(p,tokens,a_block,[first,second],start); }
   return list_node(p,tokens,a_block,[first],start);
  }
- let single=statement(p,source,tokens);
- return list_node(p,tokens,a_block,[single],start);
+ return single_statement(p,source,tokens,start);
+}
+recursive fn single_statement(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32)->Id {
+ var statements=ScratchIdBuffer {};
+ let last=statement(p,source,tokens,statements);
+ statements.push(last);
+ let body=list_node(p,tokens,a_block,statements.items,start);
+ statements.deinit();
+ return body;
 }
 recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,Id {
  let start=expect(p,tokens,t_kw_use).start;
@@ -2234,7 +2241,71 @@ recursive fn use_parts(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
  let value=expression(p,source,tokens);
  return add(p,tokens,a_use_stmt,0,adapted_use(p,tokens,value,start),0,start),0;
 }
-recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+// Tuple field slots lower to hidden pattern bindings followed by ordinary
+// updates. No target is written until the entire right side is evaluated.
+fn tuple_path(p:const Parser&,slot:Id,path:u32[:])->i64 {
+ var cursor=slot;
+ var count:i64=0;
+ while p.tree.node(cursor).tag==a_field_access {
+  if count+1>=path.len {return 0;}
+  path[count]=p.tree.node(cursor).b;
+  count++;
+  cursor=p.tree.node(cursor).a;
+ }
+ let root=p.tree.node(cursor);
+ if root.tag!=a_name && root.tag!=a_pattern_name {return 0;}
+ path[count]=root.a;
+ return count+1;
+}
+fn disjoint_slots(p:const Parser&,left:Id,right:Id)->bool {
+ var a:u32[9]=[0;9]; var b:u32[9]=[0;9];
+ var i=tuple_path(p,left,a[..]); var j=tuple_path(p,right,b[..]);
+ while i>0 && j>0 {
+  i--; j--;
+  if a[i]!=b[j] {return true;}
+ }
+ return false;
+}
+fn field_rebind(p:Parser&,tokens:const Token[:],start:u32,slots:Id[:],value:Id,prior:ScratchIdBuffer&)->Id {
+ var fields:i64=0;
+ var overlap:Id=0;
+ for slot,i in slots {
+  let n=p.tree.node(slot);
+  if n.tag==a_rebind_let || (n.tag==a_pattern_name && p.pool.get(n.a)=="_") {continue;}
+  for previous in slots[..i] {
+   let other=p.tree.node(previous);
+   if other.tag==a_rebind_let {continue;}
+   if (n.tag==a_field_access || other.tag==a_field_access) && !disjoint_slots(p,previous,slot) {overlap=slot;}
+  }
+  if n.tag==a_field_access {fields++;}
+ }
+ var writes=ScratchIdBuffer {};
+ for &slot in slots {
+  if p.tree.node(slot).tag!=a_field_access {continue;}
+  let pos=p.tree.span(slot).start;
+  let name=collection_name(p,tokens,pos);
+  let pat=add(p,tokens,a_pattern_name,name,0,0,pos);
+  let ref_id=add(p,tokens,a_name,name,0,0,pos);
+  writes.push(add(p,tokens,a_rebind_stmt,slot,ref_id,0,pos));
+  // Keep the original place for checking the root and binding self. The
+  // read and write resolve independently, even when their types differ.
+  var path:u32[9]=[0;9];
+  var i=tuple_path(p,slot,path[..])-1;
+  var read=add(p,tokens,a_name,path[i],0,0,pos);
+  while i>0 {
+   i--;
+   read=add(p,tokens,a_field_access,read,path[i],0,pos);
+  }
+  slot=add(p,tokens,a_rebind_let,pat,read,0,pos);
+ }
+ let pat=list_node(p,tokens,a_pattern_product,slots,start);
+ if overlap!=0 {p.tree.nodes.items[pat].c=overlap;}
+ var last=add(p,tokens,a_rebind_stmt,pat,value,fields as u32,start);
+ for write in writes.items {prior.push(last);last=write;}
+ writes.deinit();
+ return last;
+}
+recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],prior:ScratchIdBuffer&) -> Id {
  if p.failure!=Error.none { return 0; } let start=current(p,tokens).start;
  if named_function_ahead(p,tokens) {return local_function_declaration(p,source,tokens);}
  if eat(p,tokens,t_kw_let) {
@@ -2293,9 +2364,16 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
      targets.push(add(p,tokens,a_rebind_let,pat,0,0,item_start));
     } else {
      if at(p,tokens,t_type_identifier)||at(p,tokens,t_kw_true)||at(p,tokens,t_kw_false) { targets.deinit(); return identifier_syntax(p,tokens); }
-     let name=lower_identifier(p,source,tokens);
-     if p.failure!=Error.none { targets.deinit(); return 0; }
-     targets.push(add(p,tokens,a_pattern_name,name,0,0,item_start));
+     if peek(p,tokens,1)==t_dot {
+      let target=place(p,source,tokens,item_start);
+      var path:u32[9]=[0;9];
+      if p.failure!=Error.none || tuple_path(p,target,path[..])<2 {targets.deinit();return fail(p,tokens,c_expected_token);}
+      targets.push(target);
+     } else {
+      let name=lower_identifier(p,source,tokens);
+      if p.failure!=Error.none { targets.deinit(); return 0; }
+      targets.push(add(p,tokens,a_pattern_name,name,0,0,item_start));
+     }
     }
     if !eat(p,tokens,t_comma) { break; }
     tuple=true;
@@ -2303,12 +2381,22 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
    expect(p,tokens,t_r_paren);
    if p.failure!=Error.none { targets.deinit(); return 0; }
    if !tuple||targets.len<2 { targets.deinit(); return fail(p,tokens,c_expected_token); }
-   let target=list_node(p,tokens,a_pattern_product,targets.items,start);
-   targets.deinit();
-   if p.failure!=Error.none { return 0; }
+   var fields=false;
+   for slot in targets.items {if p.tree.node(slot).tag==a_field_access {fields=true;}}
+   if !fields {
+    let target=list_node(p,tokens,a_pattern_product,targets.items,start);
+    targets.deinit();
+    if p.failure!=Error.none { return 0; }
+    expect(p,tokens,t_colon_equal);
+    let value=expression(p,source,tokens);
+    return add(p,tokens,a_rebind_stmt,target,value,0,start);
+   }
    expect(p,tokens,t_colon_equal);
    let value=expression(p,source,tokens);
-   return add(p,tokens,a_rebind_stmt,target,value,0,start);
+   if p.failure!=Error.none {targets.deinit();return 0;}
+   let last=field_rebind(p,tokens,start,targets.items,value,prior);
+   targets.deinit();
+   return last;
   }
  }
  return expression(p,source,tokens);

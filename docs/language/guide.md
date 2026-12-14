@@ -109,7 +109,9 @@ Scalars: `Unit` (`()`), `Bool` (`true`, `false`), `U8` (`42u8`, `0xff_u8`),
 String literals default to opaque UTF-8 `String`. A `#[U8]` context yields
 UTF-8 bytes, and `#[Rune]` or `#[U32]` yields Unicode scalars. A `#[Char]`
 context accepts only ASCII. For example, `"é"` is two bytes in `#[U8]` and one
-scalar in `#[Rune]`. Byte-string literals such as `b"\xff"` produce arbitrary
+scalar in `#[Rune]`. Function arguments that expect `&[U8]`, `&[U32]`,
+`&[Char]` or `&[Rune]` use the same interpretation and borrow the literal.
+Byte-string literals such as `b"\xff"` produce arbitrary
 `#[U8]` data. A string literal can also inhabit a matching string domain.
 
 Template strings (`$"..."`, with no space after `$`) work symmetrically in

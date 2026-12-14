@@ -1734,7 +1734,9 @@ pub(crate) fn parse_tuple_rebind_lhs(toks: &[Tok]) -> Option<TupleRebindLhs> {
             }
             let_pat_ranges.push((start + 1, end));
             true
-        } else if end == start + 1 && toks[start].kind == TokKind::Ident {
+        } else if (end - start) % 2 == 1 && toks[start..end].iter().enumerate().all(|(i, t)| {
+            if i % 2 == 0 { t.kind == TokKind::Ident } else { t.text == "." }
+        }) {
             if toks[start].text != "_" {
                 rebind_targets.push(start);
             }
@@ -6418,24 +6420,6 @@ fn format_curried_arg(src: &str) -> String {
     }
 }
 
-fn parse_numeric_lit(tok: &Tok) -> Option<f64> {
-    if tok.kind != TokKind::Number {
-        return None;
-    }
-    let mut s = tok.text.as_str();
-    for suffix in ["u8", "u32", "u64", "i32", "i64", "f32", "f64"] {
-        if let Some(stripped) = s.strip_suffix(suffix) {
-            s = stripped;
-            break;
-        }
-    }
-    if s.starts_with("0x") || s.starts_with("0X") {
-        let clean = s[2..].replace('_', "");
-        return u64::from_str_radix(&clean, 16).ok().map(|v| v as f64);
-    }
-    s.replace('_', "").parse::<f64>().ok()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StorageExtendKind {
     Array,
@@ -6609,6 +6593,11 @@ fn lint_prefer_prelude(
         }
     }
 
+    // Without resolved bindings an occurrence elsewhere may introduce a
+    // shadow (including a pattern, parameter or renamed import). Count the
+    // occurrences consumed by each rewrite and decline ambiguous names.
+    let uses = |name: &str| tokens.iter().filter(|t| t.kind == TokKind::Ident && t.text == name).count();
+    let (min_uses, max_uses, abs_uses, clamp_uses) = (uses("min"), uses("max"), uses("abs"), uses("clamp"));
     let lines = split_token_lines(tokens);
 
     // Module-level container type facts for accurate `@storage.extend self <arg>` fixes.
@@ -6773,34 +6762,16 @@ fn lint_prefer_prelude(
                     && line[i + 6].kind == TokKind::Ident
                     && line[i + 6].text == "else"
                     && is_simple_value_tok(&line[i + 7])
-                    // Ensure `else d` is not followed by an operator binding tighter to `d`
-                    && !line.get(i + 8).is_some_and(|t| {
-                        t.kind == TokKind::Symbol
-                            && matches!(
-                                t.text.as_str(),
-                                "." | "[" | "+" | "-" | "*" | "/" | "%" | "<<" | ">>" | "&" | "|" | "^"
-                            )
-                    })
+                    && line.get(i + 8).is_none_or(|t| matches!(t.text.as_str(), ")" | "]" | "}" | ","))
                 {
                     let a = &line[i + 1].text;
-                    let op = line[i + 2].text.as_str();
                     let b = &line[i + 3].text;
-                    let t_branch = &line[i + 5].text;
-                    let e_branch = &line[i + 7].text;
-                    let replacement = if t_branch == a && e_branch == b {
-                        match op {
-                            "<" | "<=" => Some(("min", format!("min {a} {b}"))),
-                            ">" | ">=" => Some(("max", format!("max {a} {b}"))),
-                            _ => None,
-                        }
-                    } else if t_branch == b && e_branch == a {
-                        match op {
-                            "<" | "<=" => Some(("max", format!("max {a} {b}"))),
-                            ">" | ">=" => Some(("min", format!("min {a} {b}"))),
-                            _ => None,
-                        }
-                    } else {
-                        None
+                    // Both comparison strictness and branch order determine
+                    // which signed zero or NaN survives.
+                    let replacement = match line[i + 2].text.as_str() {
+                        "<" if min_uses == 0 && line[i + 5].text == *a && line[i + 7].text == *b => Some(("min", format!("min {a} {b}"))),
+                        ">" if max_uses == 0 && line[i + 5].text == *a && line[i + 7].text == *b => Some(("max", format!("max {a} {b}"))),
+                        _ => None,
                     };
                     if let Some((fn_name, repl)) = replacement {
                         out.push(LintDiagnostic {
@@ -6852,7 +6823,10 @@ fn lint_prefer_prelude(
                         && line[i + 7].text == "-"
                         && line[i + 8].kind == TokKind::Ident
                         && &line[i + 8].text == x;
-                    if is_lt_zero || is_ge_zero {
+                    if (is_lt_zero || is_ge_zero) && abs_uses == 0
+                        && matches!(var_type_names.get(x.as_str()), Some(&("I8" | "I16" | "I32" | "I64")))
+                        && line.get(i + 9).is_none_or(|t| matches!(t.text.as_str(), ")" | "]" | "}" | ","))
+                    {
                         out.push(LintDiagnostic {
                             code: "PREFER_PRELUDE",
                             severity: LintSeverity::Hint,
@@ -6873,10 +6847,7 @@ fn lint_prefer_prelude(
                 }
             }
 
-            // 3. Manual `clamp`: `min hi (max lo v)` or `max lo (min hi v)` -> `clamp lo hi v`
-            //    Skip when any operand is `self` (accumulator updates like `far := min self (max t0 t1)`).
-            //    For `max lo (min b c)`, `max lo (min hi v) == clamp lo hi v` only when `lo <= hi`,
-            //    so require numeric literals proving `lo <= hi`.
+            // Match the exact operand order in the prelude clamp body.
             for i in 0..line.len().saturating_sub(6) {
                 if line[i].kind == TokKind::Ident
                     && matches!(line[i].text.as_str(), "min" | "max")
@@ -6895,32 +6866,12 @@ fn lint_prefer_prelude(
                     {
                         continue;
                     }
-                    let (lo, hi, v) = if line[i].text == "min" && line[i + 3].text == "max" {
-                        if parse_numeric_lit(&line[i + 4]).is_none()
-                            && parse_numeric_lit(&line[i + 5]).is_some()
-                        {
-                            (&line[i + 5].text, &line[i + 1].text, &line[i + 4].text)
-                        } else {
-                            (&line[i + 4].text, &line[i + 1].text, &line[i + 5].text)
-                        }
-                    } else if line[i].text == "max" && line[i + 3].text == "min" {
-                        let Some(lo_val) = parse_numeric_lit(&line[i + 1]) else {
-                            continue;
-                        };
-                        if let Some(b_val) = parse_numeric_lit(&line[i + 4])
-                            && lo_val <= b_val
-                        {
-                            (&line[i + 1].text, &line[i + 4].text, &line[i + 5].text)
-                        } else if let Some(c_val) = parse_numeric_lit(&line[i + 5])
-                            && lo_val <= c_val
-                        {
-                            (&line[i + 1].text, &line[i + 5].text, &line[i + 4].text)
-                        } else {
-                            continue;
-                        }
-                    } else {
+                    if line[i].text != "min" || line[i + 3].text != "max"
+                        || min_uses != 1 || max_uses != 1 || clamp_uses != 0
+                    {
                         continue;
-                    };
+                    }
+                    let (lo, hi, v) = (&line[i + 4].text, &line[i + 1].text, &line[i + 5].text);
                     let repl = format!("clamp {lo} {hi} {v}");
                     out.push(LintDiagnostic {
                         code: "PREFER_PRELUDE",
@@ -8040,6 +7991,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prelude_comparisons_require_unambiguous_names_and_exact_order() {
+        let fixes = |src: &str| lint_source(src).into_iter()
+            .filter(|d| d.code == "PREFER_PRELUDE")
+            .filter_map(|d| d.fix.map(|f| f.edits[0].new_text.clone()))
+            .collect::<Vec<_>>();
+        let exact = "func smaller a -> b => if a < b then a else b";
+        assert_eq!(fixes(exact), ["min a b"]);
+        assert_eq!(fixes(&exact.replace('<', ">")), ["max a b"]);
+        for source in [
+            format!("func min a -> b => a + b\n{exact}"),
+            format!("import {{ min }} from \"./math\"\n{exact}"),
+            exact.replace("smaller ", "smaller min -> "),
+            exact.replace('<', "<="),
+            exact.replace("a else b", "b else a"),
+            exact.replace("else b", "else b + 1"),
+        ] {
+            assert!(fixes(&source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
     fn unfinished_todo_warns_on_the_intrinsic_token() {
         let source = "func example (): U32 => @todo // @todo\nconst note = \"@todo\"\n";
         let diagnostics = lint_source(source);
@@ -8415,8 +8387,6 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
 
         for expected in [
             "", // remove `import { collect } from "std/iter"`
-            "min a b",
-            "max a b",
             "abs x",
             "clamp a b m1",
             "identity",
@@ -8661,8 +8631,8 @@ func helpers (opt: Maybe F32) -> (raw: F32) -> (limit: F32) -> (t0: F32) -> (t1:
             "expected Maybe.is_none suggestion: {fixes:?}"
         );
         assert!(
-            fixes.iter().any(|f| f == "clamp 0.0 1.0 raw"),
-            "sound literal max/min should become clamp 0.0 1.0 raw: {fixes:?}"
+            !fixes.iter().any(|f| f.starts_with("clamp ")),
+            "reordered floating-point comparisons can change the result: {fixes:?}"
         );
         assert!(
             !fixes.iter().any(|f| f.contains("self") || f.contains("limit")),

@@ -6184,7 +6184,10 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
     if tag == wasmty::Tag.seq {
         let elem_ty, error = elementOf(g, f, ty, id);
         if error != Error.none { return neverVal(), error; }
-        if !holdsContainer(g, elem_ty, 0) {
+        // Header CoW isolates sequence edits. An immutable array element
+        // has no writable payload to detach, including through Seq.copy.
+        let element = g.types.node(elem_ty);
+        if (element.tag == wasmty::Tag.array && element.b != 0) || !holdsContainer(g, elem_ty, 0) {
             return emitSeqCopyVal(g, f, value, ty, id);
         }
         let length, lerr = lengthOf(g, f, value, id);

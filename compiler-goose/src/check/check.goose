@@ -5690,7 +5690,12 @@ recursive fn annotationLengthExpr(self_:Engine&,id:u32)->u32,Error {
  if err!=Error.none {return 0,err;}
  return storage::normalizeLengthArg(self_.types,self_.types.head(raw,0));
 }
-recursive fn nominalAnnotation(self_:Engine&,head:u32,arguments:const u32[:],source:u32)->u32,Error {if self_.editorAt(head) {for argument in arguments {let root,err=self_.annotation(argument);if err!=Error.none {return 0,err;}}let result,err=self_.captureEditor(head,0,self_.catalogKey(self_.tree.node(head).a).namespace_);if err!=Error.none {return 0,err;}self_.editor_capture.value.kind=squid_reuse_completion_probe::Kind.type_;self_.expr_types[head]=result;return result,Error.none;}let name=self_.tree.node(head).a;let text=self_.pool.get(name);let len_lit=storage::parseLengthLiteral(text);if len_lit.present {if arguments.len!=0 {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}return self_.types.fresh();}return storage::makeLengthLiteral(self_.types,len_lit.value);}if text=="@storage.LenAdd" || text=="@storage.LenSub" || text=="@storage.LenMul" || text=="@storage.LenDiv" {if arguments.len!=2 {let err=self_.typeArity(source,if arguments.len<2 {TypeApplication.missing_nominal} else {TypeApplication.extra});if err!=Error.none {return 0,err;}return self_.types.fresh();}let op_kind=if text=="@storage.LenAdd" {storage::len_add} else if text=="@storage.LenSub" {storage::len_sub} else if text=="@storage.LenMul" {storage::len_mul} else {storage::len_div};let lhs,e1=self_.annotationLengthExpr(arguments[0]);if e1!=Error.none {return 0,e1;}let rhs,e2=self_.annotationLengthExpr(arguments[1]);if e2!=Error.none {return 0,e2;}return storage::makeLengthOp(self_.types,op_kind,lhs,rhs);}let storage=storage::named(text);if storage.present && (starts_with(text,"@storage.") || !self_.catalogs.nominal_names.contains(self_.catalogKey(name))) {let want_arity=storage::arity(storage.value);if arguments.len!=want_arity {var application=TypeApplication.extra;if arguments.len<want_arity {application=TypeApplication.missing_nominal;}let err=self_.typeArity(source,application);if err!=Error.none {return 0,err;}return self_.types.fresh();}if storage.value==storage::min_length_array {let evaled_min=self_.evalTypeLengthExpr(arguments[0],0);let element,err=self_.annotation(arguments[1]);if err!=Error.none {return 0,err;}if !evaled_min.present {let derr=self_.diagnostic(Code.type_mismatch,arguments[0]);if derr!=Error.none {return 0,derr;}return self_.types.fresh();}if evaled_min.value==0 {return self_.types.sequence(types::Tag.array,element);}let min_lit,merr=storage::makeLengthLiteral(self_.types,evaled_min.value);if merr!=Error.none {return 0,merr;}return storage::makeSized(self_.types,storage::min_length_array,min_lit,element);}if want_arity==2 {let length,lerr=self_.annotationLengthExpr(arguments[0]);if lerr!=Error.none {return 0,lerr;}let element,err=self_.annotation(arguments[1]);if err!=Error.none {return 0,err;}return storage::makeSized(self_.types,storage.value,length,element);}if storage.value==storage::bounded_index {let length,lerr=self_.annotationLengthExpr(arguments[0]);if lerr!=Error.none {return 0,lerr;}return storage::make(self_.types,storage.value,length);}let element,err=self_.annotation(arguments[0]);if err!=Error.none {return 0,err;}return storage::make(self_.types,storage.value,element);}let projection,err=self_.projectionAnnotation(name,arguments,source);if err!=Error.none {return 0,err;}if projection.present {return projection.value,Error.none;}if text=="Array" {if arguments.len==0 {let err=self_.typeArity(source,TypeApplication.missing_array);if err!=Error.none {return 0,err;}return self_.types.fresh();}let before=self_.diagnostics.len;if arguments.len>1 {for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}}if self_.diagnostics.len!=before {return self_.types.fresh();}let element,err=self_.annotation(arguments[0]);if err!=Error.none {return 0,err;}self_.applicationDiagnosticOrigin(before,source);if self_.diagnostics.len!=before {return self_.types.fresh();}if arguments.len>1 {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}return self_.types.fresh();}return self_.types.sequence(types::Tag.array,element);}for builtin in ["Unit","Bool","U32","F32","U8","I32","U64","I64","F64","EffectSet","EffectDescriptor"] {if text==builtin {let before=self_.diagnostics.len;for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}if self_.diagnostics.len==before {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}}return self_.types.fresh();}}let selected:u32={var has_nom=false;var nom_val:u32=0;var has_tr=false;var tr_val:u32=0;var has_ef=false;var ef_val:u32=0;{let scalar_lookup_61 .= self_.catalogs.nominal_names.get(self_.catalogKey(name));if scalar_lookup_61 {nom_val=scalar_lookup_61;has_nom=true;}else {let trait_lookup .= self_.catalogs.contract_names.get(self_.catalogKey(name));if trait_lookup {tr_val=trait_lookup;has_tr=true;}else {let ef_lookup .= self_.catalogs.effect_family_names.get(self_.catalogKey(name));if ef_lookup {ef_val=ef_lookup;has_ef=true;}}}}if !has_nom {if has_tr {return self_.traitRecordAnnotation(tr_val,arguments,source);}if has_ef {return self_.effectRecordAnnotation(ef_val,arguments,source);}return self_.diagnosticFresh(Code.unsupported_type,source);}nom_val};let index=selected;let nominal=self_.nominals[index];let before=self_.diagnostics.len;if arguments.len!=nominal.parameters.len {for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}}if self_.diagnostics.len!=before {return self_.types.fresh();}let old=equation_type_ids.alloc_slice(nominal.variables.len);let type_span_72=checkedTypeList(self_.types,nominal.variables);for ordinal in 0..(type_span_72.len as i64) {let value=self_.types.list(type_span_72)[ordinal];old[ordinal]=value;}let fresh=equation_type_ids.alloc_slice(old.len);let shapes=equation_type_ids.alloc_slice(nominal.parameters.len);let type_span_73=checkedTypeList(self_.types,nominal.parameters);for ordinal in 0..(type_span_73.len as i64) {let value=self_.types.list(type_span_73)[ordinal];shapes[ordinal]=value;}var args=IdBuffer{..};let result,error=nominalAnnotationArguments(self_,index,nominal,source,arguments,before,old,fresh,shapes,args);args.deinit(equation_type_ids);equation_type_ids.free_slice(shapes);equation_type_ids.free_slice(fresh);equation_type_ids.free_slice(old);return result,error;}
+recursive fn nominalAnnotation(self_:Engine&,head:u32,arguments:const u32[:],source:u32)->u32,Error {if self_.editorAt(head) {for argument in arguments {let root,err=self_.annotation(argument);if err!=Error.none {return 0,err;}}let result,err=self_.captureEditor(head,0,self_.catalogKey(self_.tree.node(head).a).namespace_);if err!=Error.none {return 0,err;}self_.editor_capture.value.kind=squid_reuse_completion_probe::Kind.type_;self_.expr_types[head]=result;return result,Error.none;}let name=self_.tree.node(head).a;let text=self_.pool.get(name);let len_lit=storage::parseLengthLiteral(text);if len_lit.present {if arguments.len!=0 {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}return self_.types.fresh();}return storage::makeLengthLiteral(self_.types,len_lit.value);}if text=="@storage.LenAdd" || text=="@storage.LenSub" || text=="@storage.LenMul" || text=="@storage.LenDiv" {if arguments.len!=2 {let err=self_.typeArity(source,if arguments.len<2 {TypeApplication.missing_nominal} else {TypeApplication.extra});if err!=Error.none {return 0,err;}return self_.types.fresh();}let op_kind=if text=="@storage.LenAdd" {storage::len_add} else if text=="@storage.LenSub" {storage::len_sub} else if text=="@storage.LenMul" {storage::len_mul} else {storage::len_div};let lhs,e1=self_.annotationLengthExpr(arguments[0]);if e1!=Error.none {return 0,e1;}let rhs,e2=self_.annotationLengthExpr(arguments[1]);if e2!=Error.none {return 0,e2;}return storage::makeLengthOp(self_.types,op_kind,lhs,rhs);}let storage=storage::named(text);if storage.present && (starts_with(text,"@storage.") || !self_.catalogs.nominal_names.contains(self_.catalogKey(name))) {let want_arity=storage::arity(storage.value);if arguments.len!=want_arity {var application=TypeApplication.extra;if arguments.len<want_arity {application=TypeApplication.missing_nominal;}let err=self_.typeArity(source,application);if err!=Error.none {return 0,err;}return self_.types.fresh();}if storage.value==storage::min_length_array {let evaled_min=self_.evalTypeLengthExpr(arguments[0],0);let element,err=self_.annotation(arguments[1]);if err!=Error.none {return 0,err;}if !evaled_min.present {let derr=self_.diagnostic(Code.type_mismatch,arguments[0]);if derr!=Error.none {return 0,derr;}return self_.types.fresh();}if evaled_min.value==0 {return self_.types.sequence(types::Tag.array,element);}let min_lit,merr=storage::makeLengthLiteral(self_.types,evaled_min.value);if merr!=Error.none {return 0,merr;}return storage::makeSized(self_.types,storage::min_length_array,min_lit,element);}if want_arity==2 {let length,lerr=self_.annotationLengthExpr(arguments[0]);if lerr!=Error.none {return 0,lerr;}let element,err=self_.annotation(arguments[1]);if err!=Error.none {return 0,err;}return storage::makeSized(self_.types,storage.value,length,element);}if storage.value==storage::bounded_index {let length,lerr=self_.annotationLengthExpr(arguments[0]);if lerr!=Error.none {return 0,lerr;}return storage::make(self_.types,storage.value,length);}let element,err=self_.annotation(arguments[0]);if err!=Error.none {return 0,err;}return storage::make(self_.types,storage.value,element);}let projection,err=self_.projectionAnnotation(name,arguments,source);if err!=Error.none {return 0,err;}if projection.present {return projection.value,Error.none;}if text=="Array" {if arguments.len==0 {let err=self_.typeArity(source,TypeApplication.missing_array);if err!=Error.none {return 0,err;}return self_.types.fresh();}let before=self_.diagnostics.len;if arguments.len>1 {for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}}if self_.diagnostics.len!=before {return self_.types.fresh();}let element,err=self_.annotation(arguments[0]);if err!=Error.none {return 0,err;}self_.applicationDiagnosticOrigin(before,source);if self_.diagnostics.len!=before {return self_.types.fresh();}if arguments.len>1 {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}return self_.types.fresh();}return self_.types.sequence(types::Tag.array,element);}for builtin in ["Unit","Bool","U32","F32","U8","I32","U64","I64","F64","EffectSet","EffectDescriptor"] {if text==builtin {let before=self_.diagnostics.len;for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}if self_.diagnostics.len==before {let err=self_.typeArity(source,TypeApplication.extra);if err!=Error.none {return 0,err;}}return self_.types.fresh();}}let selected:u32={var has_nom=false;var nom_val:u32=0;var has_tr=false;var tr_val:u32=0;var has_ef=false;var ef_val:u32=0;{let scalar_lookup_61 .= self_.catalogs.nominal_names.get(self_.catalogKey(name));if scalar_lookup_61 {nom_val=scalar_lookup_61;has_nom=true;}else {let trait_lookup .= self_.catalogs.contract_names.get(self_.catalogKey(name));if trait_lookup {tr_val=trait_lookup;has_tr=true;}else {let ef_lookup .= self_.catalogs.effect_family_names.get(self_.catalogKey(name));if ef_lookup {ef_val=ef_lookup;has_ef=true;}}}}if !has_nom {if has_tr {return self_.traitRecordAnnotation(tr_val,arguments,source);}if has_ef {return self_.effectRecordAnnotation(ef_val,arguments,source);}if firstDot(text).present {
+ let err=self_.diagnostic(Code.unsupported_type,head);
+ if err!=Error.none {return 0,err;}
+ self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]> (ownDiagnosticText("Cannot resolve this qualified type. Check the import alias and the type names exported by that module"));
+ return self_.types.fresh();
+}return self_.diagnosticFresh(Code.unsupported_type,source);}nom_val};let index=selected;let nominal=self_.nominals[index];let before=self_.diagnostics.len;if arguments.len!=nominal.parameters.len {for argument in arguments {let err=self_.argumentTypeNames(argument,0);if err!=Error.none {return 0,err;}}}if self_.diagnostics.len!=before {return self_.types.fresh();}let old=equation_type_ids.alloc_slice(nominal.variables.len);let type_span_72=checkedTypeList(self_.types,nominal.variables);for ordinal in 0..(type_span_72.len as i64) {let value=self_.types.list(type_span_72)[ordinal];old[ordinal]=value;}let fresh=equation_type_ids.alloc_slice(old.len);let shapes=equation_type_ids.alloc_slice(nominal.parameters.len);let type_span_73=checkedTypeList(self_.types,nominal.parameters);for ordinal in 0..(type_span_73.len as i64) {let value=self_.types.list(type_span_73)[ordinal];shapes[ordinal]=value;}var args=IdBuffer{..};let result,error=nominalAnnotationArguments(self_,index,nominal,source,arguments,before,old,fresh,shapes,args);args.deinit(equation_type_ids);equation_type_ids.free_slice(shapes);equation_type_ids.free_slice(fresh);equation_type_ids.free_slice(old);return result,error;}
 recursive fn nominalAnnotationArguments(self_:Engine&,index:u32,nominal:Nominal,source:u32,arguments:const u32[:],before:i64,old:const u32[:],fresh:u32[:],shapes:const u32[:],args:IdBuffer&)->u32,Error {for &replacement in fresh {let root,err=self_.types.fresh();if err!=Error.none {return 0,err;}replacement=root;}let count=min(arguments.len,shapes.len);for argument,ordinal in arguments[..count] {let pattern=self_.parameter_patterns.list(nominal.patterns)[ordinal];let actual,err=self_.parameterArgument(pattern,argument,true,0);if err!=Error.none {return 0,err;}let selected,err=self_.types.substitute(shapes[ordinal],old,fresh);if err!=Error.none {return 0,err;}let err=self_.constrain(selected,actual,argument);if err!=Error.none {return 0,err;}let root,err=self_.types.resolve(selected,0);if err!=Error.none {return 0,err;}let err=args.append(root);if err!=Error.none {return 0,err;}}self_.applicationDiagnosticOrigin(before,source);if arguments.len!=shapes.len {if self_.diagnostics.len==before {var application=TypeApplication.extra;if arguments.len<shapes.len {application=TypeApplication.missing_nominal;}let err=self_.typeArity(source,application);if err!=Error.none {return 0,err;}}return self_.types.fresh();}let alias,err=self_.aliasInstance(index,old,fresh,source);if err!=Error.none {return 0,err;}if alias.present {return alias.value,Error.none;}return self_.types.nominal(nominal.identity,args.items);}
 recursive fn substituteTraitOutputs(self_:Engine&,root:u32,contract_id:Identity,out_names:const u32[:],out_types:const u32[:],depth:i64)->u32,Error {
     if depth>=256 || root==0 {return root,Error.none;}
@@ -9369,6 +9374,16 @@ recursive fn ordinaryArgument(self_:Engine&,source:u32,function:types::Node,expe
  let root,err=self_.types.resolve(wanted,0);
  if err!=Error.none {return 0,err;}
  let parameter=self_.types.node(root);
+ // Contextualize the backing literal before the ordinary array-to-view coercion.
+ let literal=self_.tree.node(unwrapGroupNode(self_.tree,source));
+ if literal.tag==ast::tag_string && literal.b==0 {
+  let view=storage::info(self_.types,root);
+  if view.present && view.value.kind==storage::view {
+   let array,err=self_.types.array(view.value.element);
+   if err!=Error.none {return 0,err;}
+   if self_.isStringLiteralTarget(array) {return self_.contextualLambda(source,array);}
+  }
+ }
  if parameter.tag==types::Tag.function && expected!=0 && self_.hasContextualNumeric(expected) {
   let ret_root=self_.types.head(parameter.b,0);
   if self_.types.node(ret_root).tag==types::Tag.variable {
@@ -11485,14 +11500,22 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
  let node=self_.tree.node(id);
  let count=self_.tree.children(node.a).len;
  var has_err=false;
+ let overlap=self_.tree.node(node.a).c;
+ if node.c!=0 && overlap!=0 {
+  let err=self_.diagnostic(Code.duplicate_pattern_binding,overlap);
+  if err!=Error.none {return Flow{..},err;}
+  has_err=true;
+ }
  var has_let=false;
  var rebind_slots:i64=0;
  var single_rebind_prev:u32=0;
+ var field_slot:u32=0;
  for i in 0..count {
   let child=self_.tree.children(node.a)[i];
   let cn=self_.tree.node(child);
   if cn.tag==ast::tag_rebind_let {
    has_let=true;
+   if cn.b!=0 {field_slot=child;}
    let wt,werr=self_.types.fresh();
    if werr!=Error.none {return Flow{..},werr;}
    let e0=names.append(0); if e0!=Error.none {return Flow{..},e0;}
@@ -11559,7 +11582,17 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
  let wanted_tuple,wterr=self_.types.product(wanted_tys.items);
  if wterr!=Error.none {return Flow{..},wterr;}
  let self_scope=self_.env.len;
- let bound_self=rebind_slots==1 && single_rebind_prev!=0;
+ // Bind self in the ordinary lexical environment. A nested parameter or
+ // assignment can shadow it without changing unrelated uses of the field.
+ let field_self=node.c==1 && rebind_slots==0 && field_slot!=0;
+ if field_self {
+  let ty,err=self_.expression(self_.tree.node(field_slot).b);
+  if err!=Error.none {return Flow{..},err;}
+  let binding,berr=self_.addBinding(Binding{name:self_.self_name,declaration:field_slot,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..}, ..});
+  if berr!=Error.none {return Flow{..},berr;}
+  single_rebind_prev=binding;
+ }
+ let bound_self=field_self || (node.c==0 && rebind_slots==1 && single_rebind_prev!=0);
  if bound_self { self_.env.push(Entry{self_.self_name,single_rebind_prev, ..}); }
  let value_ty,verr=self_.pureExpression(node.b,wanted_tuple);
  if verr!=Error.none {
@@ -11629,6 +11662,21 @@ recursive fn rebindTupleWork(self_:Engine&,id:u32,names:IdBuffer&,prevs:IdBuffer
   if wo!=0 {self_.bindings[binding].read=true;}
   self_.resolved[child]=binding;
   self_.expr_types[child]=elem_ty;
+ }
+ if field_slot!=0 {
+  for child in self_.tree.children(node.a) {
+   let slot=self_.tree.node(child);
+   if slot.tag!=ast::tag_rebind_let || slot.b==0 {continue;}
+   var base=self_.tree.node(slot.b);
+   while base.tag==ast::tag_field_access {base=self_.tree.node(base.a);}
+   for entry in self_.env[bind_scope..] {
+    if entry.name==base.a {
+     let err=self_.diagnostic(Code.duplicate_pattern_binding,child);
+     if err!=Error.none {return Flow{..},err;}
+     break;
+    }
+   }
+  }
  }
  self_.expr_types[id]=if exits {types::never} else {types::unit};
  return Flow{exits:exits,breaks:exits, ..},Error.none;

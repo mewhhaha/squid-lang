@@ -1,0 +1,99 @@
+import * as test from "std/test"
+
+type Pair is data = $Pair { a: #[U32], b: #[U32] }
+type Wrap is data = $Wrap { p: Pair }
+func swapped (a: own #[U32]) -> (b: own #[U32]): (#[U32], #[U32]) => (b, a)
+
+func swap (x: own Wrap): Wrap =>
+  (x.p.a, x.p.b) := (x.p.b, x.p.a)
+  (x.p.a, x.p.b) := swapped x.p.a x.p.b
+  (x.p.a, let n) := (self, 4)
+  x.p.a := self.push n
+  return x
+
+type Frame is data = $Frame { labels: #[U32], nodes: #[U32] }
+func append (xs: &[U32]) -> (ys: own #[U32]): #[U32] => ys.extend_view xs
+
+func update (f: own Frame): Frame =>
+  let view = &f.labels[..]
+  f.nodes := append view self
+  return f
+
+type Log a is data = $Log { items: %[a], rows: *#[a] }
+
+func convert (log: own Log a): Log a =>
+  if log.items.length > 0:
+    log.rows := @freeze (Packed.to_array log.items)
+    log.items := %[]
+  return log
+
+func value (x: U32): U32 =>
+  if (x > 0
+    and x < 3):
+    return 7
+  return 0
+
+type Row is data = $Row { a: U32, b: U32 }
+
+func write_fields (rows: own #[Row]) -> (r: Row): #[Row] =>
+  for i in 0..rows.length:
+    #for field in #fields Row:
+      rows[i].(field) := r.(field)
+  return rows
+
+func bytes (s: &[U8]): U32 => s.length
+func points (s: &[U32]): U32 => s.length
+
+@[test.suite]
+test "simultaneous field transfers, sibling loans and frozen fields":
+  let x = swap ($Wrap { p: $Pair { a: #[1], b: #[2, 3] } })
+  use test.eq "restored first owner" #[1, 4] x.p.a
+  use test.eq "restored second owner" #[2, 3] x.p.b
+  let frame = update ($Frame { labels: #[1, 2], nodes: #[3] })
+  use test.eq "view of sibling" #[3, 1, 2] frame.nodes
+  use test.eq "source unchanged" #[1, 2] frame.labels
+  let log = convert ($Log { items: %[1, 2, 3], rows: @freeze #[] })
+  use test.eq "frozen packed rows" 3u32 log.rows.length
+
+@[test.suite]
+test "reflected writes preserve range proofs and literal views use their element type":
+  let a = $Row { a: 1, b: 2 }
+  let b = $Row { a: 8, b: 9 }
+  let rows = write_fields #[a, a, a] b
+  use test.eq "all fields" 17u32 ((rows.at 2).a + (rows.at 0).b)
+  use test.eq "empty" 0u32 (write_fields #[] a).length
+  use test.eq "continued condition" 7u32 (value 2)
+  use test.eq "utf8" 2u32 (bytes "é")
+  use test.eq "codepoints" 1u32 (points "é")
+
+type Entry is data = $Entry { key: U32, values: #[U32] }
+
+func replace_entries (entries: own #[Entry]) -> (source: Entry): #[Entry] =>
+  for i in 0..entries.length:
+    #for field in #fields Entry:
+      entries[i].(field) := @copy source.(field)
+  return entries
+
+@[test.suite]
+test "reflected owner fields and mutable sequence copies are independent":
+  let source = $Entry { key: 3, values: #[5] }
+  let entries = replace_entries #[$Entry { key: 0, values: #[] }] source
+  if entries.length > 0:
+    entries[0].values := self.push 9
+  use test.eq "original row" #[5] source.values
+  use test.eq "updated row" #[5, 9] (entries.at 0).values
+  let seq: ~[#[U32]] = ~[#[3, 5]]
+  let other = seq.copy
+  if other.length > 0:
+    other[0] := #[7, 5]
+  if seq.length == 0 or other.length == 0:
+    return @panic "missing sequence entry"
+  use test.eq "source sequence" 3u32 (seq[0].at 0)
+  use test.eq "copied sequence" 7u32 (other[0].at 0)
+
+@[test.suite]
+test "a nested parameter shadows the field target's self":
+  let row = $Row { a: 12, b: 4 }
+  (row.a, let n) := (self + 3, (func (self: U32) => self + 4) 1)
+  use test.eq "previous field" 15u32 row.a
+  use test.eq "lambda parameter" 5u32 n

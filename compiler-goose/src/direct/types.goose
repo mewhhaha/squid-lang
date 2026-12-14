@@ -442,7 +442,10 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     match tag {
         function => { arity = 2; },
         seq => { arity = 1; self_.has_seq_type = true; },
-        array, packed, ref, view, link, provider, cell => { arity = 1; },
+        // Retain the immutable backing of *#[T] in specialization keys.
+        // Its layout and element type are identical to #[T].
+        array => { arity = if payload.len == 2 && payload[1] == 1 { 2 } else { 1 }; },
+        packed, ref, view, link, provider, cell => { arity = 1; },
         state_provider => { arity = 3; listed = true; },
         nominal => { if payload.len < 2 { return 0, Error.unsupported; } listed = true; },
         tuple, record, domain => { listed = true; },
@@ -465,7 +468,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         record => { value = Node { tag, start, (payload.len / 2) as u32 }; },
         nominal => { value = Node { tag, start, (payload.len - 2) as u32 }; },
         function => { value = Node { tag, first, payload[payload.len - 1] }; },
-        array, packed, seq, ref, view, link, provider, cell => { value = Node { tag, first, 0 }; },
+        array => { value = Node { tag, first, (arity - 1) as u32 }; },
+        packed, seq, ref, view, link, provider, cell => { value = Node { tag, first, 0 }; },
     }
     var cdepth: u8 = 0;
     match tag {
@@ -718,6 +722,8 @@ recursive fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
     if a == b || carrier(self_, a) == carrier(self_, b) { return true; }
     let sa = self_.nodes[a];
     let sb = self_.nodes[b];
+    // Shared arrays lift their element-preserving read-only implementations.
+    if sa.tag == Tag.array && sb.tag == Tag.array { return sa.a == sb.a; }
     if sa.tag == Tag.tuple && sb.tag == Tag.tuple && sa.b == sb.b {
         for i in 0..sa.b {
             if !sameImplType(self_, self_.words[sa.a + i], self_.words[sb.a + i]) { return false; }
@@ -1114,7 +1120,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let inner, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
-                    result = inner;
+                    let carrier = self_.node(inner);
+                    if carrier.tag == Tag.array {
+                        let frozen, err = intern(self_, Tag.array, [carrier.a, 1]);
+                        if err != Error.none { return 0, err; }
+                        result = frozen;
+                    } else { result = inner; }
                 } else if kind.value == storage::zipped {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "zipped type arity"); }
                     let sources, error = lowerInner(self_, m, arguments[0], env, child_open, depth + 1);

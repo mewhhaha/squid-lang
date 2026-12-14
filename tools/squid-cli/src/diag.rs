@@ -524,6 +524,7 @@ pub const DIAGNOSTIC_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     ("TYPE_MISMATCH", &["type_mismatch"]),
+    ("UNSUPPORTED_TYPE", &["unsupported_type", "unresolved_type"]),
     (
         "INFINITE_TYPE",
         &[
@@ -538,8 +539,6 @@ pub const DIAGNOSTIC_CATALOG: &[(&str, &[&str])] = &[
             "contract_arity",
             "annotation_kind_mismatch",
             "invalid_annotation",
-            "unsupported_type",
-            "unresolved_type",
             "skolem_escape",
             "rank_mismatch",
             "higher_rank_constraint",
@@ -1164,13 +1163,15 @@ pub fn compiler_quick_fix(record: &JsonValue, source: &str) -> Option<Diagnostic
         "RESULT_NOT_OWNED"
             if origin_kind != Some("weakened")
                 && !snippet.is_empty()
-                && !snippet.ends_with(".copy") =>
+                && !snippet.ends_with(".copy")
+                && !snippet.starts_with("@copy") =>
         {
-            if snippet.chars().any(char::is_whitespace) {
-                edit("Return a copy", start, end, &format!("({snippet}).copy"))
+            let copy = if snippet.chars().all(|c| identifier_char(c) || c == '.') {
+                format!("@copy {snippet}")
             } else {
-                edit("Return a copy", start, end, &format!("{snippet}.copy"))
-            }
+                format!("@copy ({snippet})")
+            };
+            edit("Return a copy", start, end, &copy)
         }
         _ => None,
     }

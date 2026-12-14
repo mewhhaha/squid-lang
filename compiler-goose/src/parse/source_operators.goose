@@ -468,7 +468,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   ast::tag_rebind_stmt => {
    if tree.node(n.a).tag==ast::tag_pattern_product {
     let pcount=tree.children(n.a).len;
-    var rebind_count:i64=0;
+    var rebind_count:i64=n.c as i64; // Field slots are hidden pattern bindings.
     for pi in 0..pcount {
      let child=tree.children(n.a)[pi];
      let cn=tree.node(child);

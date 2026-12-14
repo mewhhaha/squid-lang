@@ -400,7 +400,7 @@ io paired (n: U32) : U32 => return do:
 
 const SPENT: &str = "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one";
 const ARGUMENT: &str = "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise";
-const RESULT: &str = "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`";
+const RESULT: &str = "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`";
 const VALUE: &str = "A function that takes over a parameter must be given all its arguments in one call; given only some, it would hold that value for any number of calls";
 const POSITION: &str = "`own` marks a parameter of a function or a lambda, the parameter of a function type, or an argument given away at a call; it is not a name, a contract member, an implementation member and a member an operator stands for cannot take one yet, and no other type can be `own`";
 

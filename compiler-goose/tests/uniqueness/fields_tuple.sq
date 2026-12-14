@@ -1,0 +1,4 @@
+type Pair is data = $Pair { a: #[U32], b: #[U32] }
+func swap (p: own Pair): Pair =>
+  (p.a, p.b) := (p.b, p.a)
+  return p

@@ -234,6 +234,16 @@ io main (): F32 => return 1.5
 
 ---
 
+## UNSUPPORTED_TYPE
+
+**Cause:** The compiler could not resolve the annotation or cannot represent its type.
+For a qualified name, check the namespace alias and the module's public type
+declarations. For example, after `import * as v from "std/vector"`, the
+three-component vector type is `v.Vec3`. Check the spelling and capitalization
+of both parts. For unqualified names, verify the import and type parameters.
+
+---
+
 ## INFINITE_TYPE
 
 **Cause:** A type annotation failed occurs-check, arity, kind, rank, concrete-representation, or supported-type validation (for example, writing `String` instead of `Text` or passing the wrong number of type arguments).
@@ -334,14 +344,14 @@ func forward (xs: own #[U32]): #[U32] => return consume xs
 
 **Cause:** A non-entry function returned borrowed or aliased storage instead of a fresh or uniquely owned value.
 
-- Return `x.copy`, or mark the source parameter `own`.
+- Return `@copy x`, or mark the source parameter `own`.
 
 ```squid
 // Before
 func pick (xs: #[U32]): #[U32] => return xs
 
 // After
-func pick (xs: #[U32]): #[U32] => return xs.copy
+func pick (xs: #[U32]): #[U32] => return @copy xs
 ```
 
 ---

@@ -3078,7 +3078,7 @@
      "end": 249,
      "filename": "fresh_owner_stored_borrow_escape.sq",
      "kind": "diagnostic",
-     "message": "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`",
+     "message": "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`",
      "stage": "lower",
      "start": 236
     },

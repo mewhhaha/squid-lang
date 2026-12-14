@@ -22,7 +22,7 @@
    "result_not_owned",
    823,
    826,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "aliased_update",
@@ -34,7 +34,7 @@
    "result_not_owned",
    916,
    920,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "aliased_update",
@@ -46,7 +46,7 @@
    "result_not_owned",
    1673,
    1677,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "aliased_update",
@@ -58,7 +58,7 @@
    "result_not_owned",
    1830,
    1833,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "aliased_update",
@@ -70,7 +70,7 @@
    "result_not_owned",
    1975,
    1979,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "aliased_update",
@@ -82,7 +82,7 @@
    "result_not_owned",
    2161,
    2167,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b01_fresh": [],
@@ -114,7 +114,7 @@
    "result_not_owned",
    362,
    365,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b06_parameter": [
@@ -128,7 +128,7 @@
    "result_not_owned",
    328,
    332,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b07_returned_early": [],
@@ -146,7 +146,7 @@
    "result_not_owned",
    416,
    420,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b12_element": [
@@ -160,7 +160,7 @@
    "result_not_owned",
    393,
    396,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b13_shared_rows": [
@@ -174,7 +174,7 @@
    "result_not_owned",
    378,
    382,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b14_record_root": [
@@ -188,7 +188,7 @@
    "result_not_owned",
    418,
    424,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "b15_nominal_root": [],
@@ -639,7 +639,7 @@
    "result_not_owned",
    523,
    528,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "e22_result_aliased": [
@@ -647,7 +647,7 @@
    "result_not_owned",
    540,
    544,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "e23_result_early": [],
@@ -656,7 +656,7 @@
    "result_not_owned",
    527,
    532,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "e25_result_record": [],
@@ -666,7 +666,7 @@
    "result_not_owned",
    510,
    517,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "f01_block_value_read_after": [
@@ -745,6 +745,36 @@
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
+ "fields_alias": [],
+ "fields_overlap": [
+  [
+   "own_argument",
+   230,
+   234,
+   "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
+  ]
+ ],
+ "fields_tuple": [],
+ "fields_tupleloan": [
+  [
+   "spent_value",
+   109,
+   132,
+   "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
+  ],
+  [
+   "aliased_update",
+   142,
+   167,
+   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
+  ],
+  [
+   "result_not_owned",
+   177,
+   178,
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
+  ]
+ ],
  "g01_lent_read": [],
  "g02_lent_updated": [
   [
@@ -770,7 +800,7 @@
    "result_not_owned",
    509,
    513,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "g08_result_field_of_parameter": [
@@ -778,7 +808,7 @@
    "result_not_owned",
    511,
    523,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "g09_result_built": [],
@@ -787,7 +817,7 @@
    "result_not_owned",
    542,
    546,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "g11_result_tuple": [],
@@ -796,7 +826,7 @@
    "result_not_owned",
    527,
    532,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "g13_lent_function_value": [
@@ -813,7 +843,7 @@
    "result_not_owned",
    596,
    600,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "g16_result_of_call": [],
@@ -822,7 +852,7 @@
    "result_not_owned",
    327,
    330,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "h08_function_value_result_owned": [],
@@ -1097,13 +1127,13 @@
    "result_not_owned",
    123,
    133,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ],
   [
    "result_not_owned",
    199,
    209,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "n08_arm_that_names_the_local_moves_it": [],
@@ -1128,7 +1158,7 @@
    "result_not_owned",
    438,
    443,
-   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return values.copy of it, or take the parameter it comes from with `own`"
+   "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
  "o01_push_lent_param": [

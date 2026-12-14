@@ -284,3 +284,72 @@ io reductions (n: U32): #[U32] =>
         );
     }
 }
+
+#[test]
+fn boxed_scalar_variant_does_not_pin_iteration_scratch() {
+    let result = build(
+        r#"
+type Pad = (U32, U32, U32, U32)
+type Slot is data = $Count U32 | $Rows #[U32]
+type State is data = $State { slot: Slot, xs: #[U32], pad: (Pad, Pad, Pad, Pad) }
+@[noinline]
+func tick (s: own State) -> (i: U32): State =>
+  return $State { slot: $Count i, xs: s.xs, pad: s.pad }
+@[noinline]
+func fetch (xs: #[U32]) -> (i: U32): U32 => xs.at i
+io main (n: U32): U32 =>
+  let z = (0, 0, 0, 0)
+  let s = $State { slot: $Count 0, xs: #[3], pad: (z, z, z, z) }
+  let total = 0
+  for i in 0..n:
+    let tmp = @array.fill 1024 i
+    total := self + fetch tmp (i % 1024)
+    s := tick self i
+  return case s.slot of
+    $Count value => total + value
+    $Rows rows => rows.length
+"#,
+        &BuildOptions {
+            stack_mb: Some(1),
+            heap_mb: Some(1),
+            ..BuildOptions::default()
+        },
+    );
+    let mut guest = GuestInstance::new(result.wasm()).unwrap();
+    assert_eq!(guest.call("main", U32(2048)).unwrap(), U32(2_098_175));
+}
+
+#[test]
+fn frozen_sequence_elements_survive_header_copies() {
+    let result = build(
+        r#"
+type Branch is data = $Branch { scenes: ~[*#[U32]], cursor: U32 }
+@[noinline]
+func fork (base: Branch): Branch =>
+  return @copy base
+io main (n: U32): U32 =>
+  let scenes: ~[*#[U32]] = ~[]
+  for i in 0..16:
+    scenes := self.push (@freeze (@array.fill n i))
+  let base = $Branch { scenes, cursor: 15 }
+  let forks: #[*Branch] = #[]
+  for i in 0..16:
+    if i % 2 == 0:
+      forks := self.push (@freeze (fork base))
+    else:
+      forks := self.push (@freeze ($Branch { scenes: base.scenes.copy, cursor: 15 }))
+  let sum = 0
+  for f in forks:
+    if f.cursor < f.scenes.length:
+      sum := self + (f.scenes[f.cursor].at 0)
+  return sum
+"#,
+        &BuildOptions {
+            stack_mb: Some(1),
+            heap_mb: Some(1),
+            ..BuildOptions::default()
+        },
+    );
+    let mut guest = GuestInstance::new(result.wasm()).unwrap();
+    assert_eq!(guest.call("main", U32(2048)).unwrap(), U32(240));
+}

@@ -2181,6 +2181,11 @@
           "i8x16_ge_s",
           104,
           "i8x16_ge_s"
+        ],
+        [
+          "field_rebind",
+          105,
+          "field_rebind"
         ]
       ]
     },

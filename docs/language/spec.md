@@ -133,7 +133,9 @@ Escape   = '\"' | "\\" | "\n" | "\r" | "\t"
 - String literals (`"..."`) default to UTF-8 `String`. An expected `#[U8]`
   selects UTF-8 bytes, `#[U32]` or `#[Rune]` selects Unicode scalars, and
   `#[Char]` selects ASCII characters and rejects non-ASCII input. A string
-  literal also adopts an expected literal string domain (`"red" | "green"`).
+  literal passed to a read-only view parameter uses the corresponding array
+  element type before borrowing. A literal also adopts an expected literal
+  string domain (`"red" | "green"`).
   Byte-string literals (`b"..."`) produce `#[U8]` and allow arbitrary bytes.
 - Template strings (`$"..."`, with no whitespace between `$` and `"`) support
   symmetric interpolation in expressions (`$"hello {name}, sum = {a + b}"`) and
@@ -1009,8 +1011,9 @@ let score = fork world:
     `while let $Just x = next_item i: i := self + x`, `for x := in xs: x := self + 1`).
   - **Simultaneous tuple rebinding:** `(slot1, slot2, ...) := expr` evaluates
     `expr` once and simultaneously processes two or more tuple slots: each slot
-    is either an existing local to rebind, `_` to discard, or an irrefutable
-    `let Pattern` introducing new local bindings for the remaining suite (e.g.,
+    is an existing local, a named field path rooted at a local, `_` to discard,
+    or an irrefutable `let Pattern` that introduces bindings for the remaining
+    suite (e.g.,
     `(a, b) := (b, a)`, `(q, let popped) := self.pop_front`,
     `(visited, let added) := self.insert_new k`,
     `(let plan, world) := step self dt`, or
@@ -1020,7 +1023,10 @@ let score = fork world:
     rebound targets, `self` is not bound. Refutable `let` slots are rejected
     (`non_exhaustive_match`), duplicate names across rebind and `let` slots are
     rejected (`duplicate_pattern_binding`), and unknown rebind targets are
-    rejected (`unknown_rebinding`).
+    rejected (`unknown_rebinding`). Field targets must be disjoint. A target
+    cannot be the parent of another target. Indexed and computed targets are
+    excluded. For example, `(p.a, p.b) := (p.b, p.a)` exchanges two owners.
+    The usual ownership and borrowing rules apply to the entire transfer.
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
     `for[label]? pat in range_or_collection:`. The pattern binds names for

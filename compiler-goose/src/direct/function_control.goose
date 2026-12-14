@@ -7866,9 +7866,9 @@ fn assign(g: Generator&, f: Fn&, values: Vals, targets: Vals, id: u32) -> Error 
 }
 // assign, but a boxed carry's new value is copied into its slot.
 // A boxed product stores its fields inline, in memory layout order. Only
-// memory-bearing fields can pin the iteration. For sums with multiple
-// variants or indirection keep checking the entire field conservatively.
-recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], depth: i64) -> Error {
+// memory-bearing fields can pin the iteration. Record aligned inline
+// scalar alternatives as (byte offset, byte count, tag) exceptions.
+recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], exceptions: u32[:], used: i64&, depth: i64) -> Error {
     let holds, error = g.contentsHoldMemory(ty);
     if error != Error.none || !holds { return error; }
     let n = g.types.node(ty);
@@ -7881,7 +7881,7 @@ recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], de
             };
             if err != Error.none { return err; }
             let field = if n.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.tupleItems(ty)[i] };
-            let nested = carryMemoryMask(g, field, base + offset, masks, depth + 1);
+            let nested = carryMemoryMask(g, field, base + offset, masks, exceptions, used, depth + 1);
             if nested != Error.none { return nested; }
         }
         return Error.none;
@@ -7893,7 +7893,30 @@ recursive fn carryMemoryMask(g: Generator&, ty: Ty, base: u32, masks: u32[:], de
         if cerr != Error.none { return cerr; }
         if !rec && cases.len == 1 {
             let inner = g.types.variant_payloads[cases.payloads];
-            return carryMemoryMask(g, inner, base, masks, depth + 1);
+            return carryMemoryMask(g, inner, base, masks, exceptions, used, depth + 1);
+        }
+        if !rec && cases.len > 1 && base % 4 == 0 && used + 3 <= exceptions.len {
+            let width, offset, terr = g.types.sumTagInfo(ty);
+            if terr != Error.none { return terr; }
+            let bytes, berr = g.types.flatBytes(ty);
+            if berr != Error.none { return berr; }
+            // A niche has no separate discriminant. Outlined arms always
+            // contain an address, even when their payload is scalar.
+            if width == 4 && offset != 0 && bytes % 4 == 0 {
+                for ci in 0..(cases.len as i64) {
+                    if used + 3 > exceptions.len { break; }
+                    let outlined, oerr = g.types.variantOutlined(ty, ci);
+                    if oerr != Error.none { return oerr; }
+                    if outlined { continue; }
+                    let holds, herr = g.contentsHoldMemory(g.types.variant_payloads[cases.payloads + ci]);
+                    if herr != Error.none { return herr; }
+                    if holds { continue; }
+                    exceptions[used] = base;
+                    exceptions[used + 1] = bytes;
+                    exceptions[used + 2] = g.types.variant_tags[cases.tags + ci];
+                    used += 3;
+                }
+            }
         }
     }
     let bytes, err = g.types.flatBytes(ty);
@@ -7952,9 +7975,22 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         let flat, layout_err = g.types.flatBytes(value.ty);
         if layout_err != Error.none { return layout_err; }
         let masked = flat == bytes && bytes <= 64 * 128;
+        var exceptions: u32[24] = [0; 24];
+        var used: i64 = 0;
         if masked {
-            let err = carryMemoryMask(g, value.ty, 0, masks[..], 0);
+            let err = carryMemoryMask(g, value.ty, 0, masks[..], exceptions[..], used, 0);
             if err != Error.none { return err; }
+            // Test the incoming tag once, before copying any words.
+            for arm in 0..(used / 3) {
+                let at = arm * 3;
+                let active = local32(g, f);
+                lget(g, w(g, value, 0));
+                loadI32(g, exceptions[at]);
+                i32Const(g, exceptions[at + 2]);
+                op(g, OP_i32_eq);
+                lset(g, active);
+                exceptions[at + 2] = active;
+            }
         }
         let done = open(g, f, OP_block);
         let again = open(g, f, OP_loop);
@@ -7987,6 +8023,18 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
             op(g, OP_i32_shr_u);
             op(g, OP_i32_shr_u);
             op(g, OP_i32_and);
+            for arm in 0..(used / 3) {
+                let at = arm * 3;
+                lget(g, cursor);
+                i32Const(g, exceptions[at]);
+                op(g, OP_i32_sub);
+                i32Const(g, exceptions[at + 1]);
+                op(g, OP_i32_lt_u);
+                lget(g, exceptions[at + 2]);
+                op(g, OP_i32_and);
+                op(g, OP_i32_eqz);
+                op(g, OP_i32_and);
+            }
         }
         let found = open(g, f, OP_if_);
         for mark in [owner_mark, stack_mark] {

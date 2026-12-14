@@ -1,0 +1,6 @@
+type Frame is data = $Frame { labels: #[U32], nodes: #[U32] }
+func append (xs: &[U32]) -> (ys: own #[U32]): #[U32] => @storage.extend ys xs
+func update (f: own Frame): Frame =>
+  let view = &f.labels[..]
+  f.labels := append view self
+  return f

@@ -325,8 +325,14 @@ recursive fn keepsPathLengthWithin(m: const Module&, definitions: const u32[:], 
         }
     }
     for node, id in m.nodes {
-        if node.tag != core::Tag.loop_ { continue; }
-        for carry, ordinal in m.loopCarries(id as u32) {
+        // A #for introduces its own iteration and exit bindings. As with
+        // runtime loops, follow them only when every backedge keeps length.
+        if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
+        let carries = if node.tag == core::Tag.comptime_for {
+            let start = m.extra[node.c];
+            m.loop_carries[start..start + m.extra[node.c + 1]]
+        } else { m.loopCarries(id as u32) };
+        for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
             if !keepsPathLengthWithin(m, definitions, carry.incoming, old, field1, field2, has_idx, budget) { return false; }
             if !keepsPathLengthWithin(m, definitions, carry.backedge, carry.iteration, field1, field2, has_idx, budget) { return false; }
@@ -755,8 +761,14 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
         }
     }
     for node, id in m.nodes {
-        if node.tag != core::Tag.loop_ { continue; }
-        for carry, ordinal in m.loopCarries(id as u32) {
+        // A #for introduces its own iteration and exit bindings. As with
+        // runtime loops, follow them only when every backedge keeps length.
+        if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
+        let carries = if node.tag == core::Tag.comptime_for {
+            let start = m.extra[node.c];
+            m.loop_carries[start..start + m.extra[node.c + 1]]
+        } else { m.loopCarries(id as u32) };
+        for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
             return keepsLengthWithin(m, definitions, carry.incoming, old, budget) &&
                 loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, budget);
