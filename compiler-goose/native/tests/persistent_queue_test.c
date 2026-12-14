@@ -404,6 +404,78 @@ static void multi_version_batches(void) {
     squid_persist_close(h);
 }
 
+static void streaming_emit_pool(void) {
+    uint64_t h = squid_emit_pool_open(4);
+    assert(h != 0);
+    uint32_t pids[4] = {0};
+    for (uint32_t lane = 0; lane < 4; ++lane) {
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) {
+            squid_emit_pool_register(h, lane);
+            uint32_t synced = 0;
+            uint32_t chunk_sum = 0;
+            for (;;) {
+                uint32_t q_slot = 0, p_inst = 0, chunks = 0;
+                int64_t idx = squid_emit_pool_claim_stream(h, &q_slot, &p_inst, &chunks);
+                if (idx < 0) break;
+                while (synced < chunks) {
+                    uint64_t clen = squid_emit_pool_chunk_len(h, synced);
+                    assert(clen == 4);
+                    uint8_t cbuf[4] = {0};
+                    assert(squid_emit_pool_chunk_read(h, synced, cbuf, clen));
+                    chunk_sum += (uint32_t)cbuf[0];
+                    synced++;
+                }
+                uint32_t reply[2] = { p_inst * 7u + 1u, synced };
+                squid_emit_pool_publish_job(h, lane, q_slot, (const uint8_t *)reply, sizeof(reply));
+            }
+            assert(chunk_sum == (synced * (synced + 1u)) / 2u);
+            _exit(0);
+        }
+        pids[lane] = (uint32_t)child;
+    }
+
+    // Stream 3 chunks without any global wave barrier between them!
+    uint32_t total_pushed = 0;
+    for (uint32_t c = 0; c < 3; ++c) {
+        uint8_t sbuf[4] = { (uint8_t)(c + 1), 0, 0, 0 };
+        uint32_t qslots[32];
+        uint32_t pinsts[32];
+        for (uint32_t i = 0; i < 32; ++i) {
+            qslots[i] = total_pushed + i;
+            pinsts[i] = (total_pushed + i) + 100u;
+        }
+        assert(squid_emit_pool_push_chunk(h, sbuf, sizeof(sbuf), qslots, pinsts, 32));
+        total_pushed += 32;
+        // Consume half the chunk before pushing the next to exercise concurrent streaming!
+        if (c == 0) {
+            for (uint32_t q = 0; q < 16; ++q) {
+                int64_t sz = squid_emit_pool_wait_job(h, q, pids, 4);
+                assert(sz == 8);
+                uint32_t out[2] = {0};
+                assert(squid_emit_pool_read_job(h, q, (uint8_t *)out, 8));
+                assert(out[0] == (q + 100u) * 7u + 1u && out[1] >= 1);
+            }
+        }
+    }
+    for (uint32_t q = 16; q < total_pushed; ++q) {
+        int64_t sz = squid_emit_pool_wait_job(h, q, pids, 4);
+        assert(sz == 8);
+        uint32_t out[2] = {0};
+        assert(squid_emit_pool_read_job(h, q, (uint8_t *)out, 8));
+        uint32_t min_chunk = (q / 32u) + 1u;
+        assert(out[0] == (q + 100u) * 7u + 1u && out[1] >= min_chunk);
+    }
+    squid_emit_pool_stop(h);
+    for (uint32_t lane = 0; lane < 4; ++lane) {
+        int status = 0;
+        assert(waitpid((pid_t)pids[lane], &status, 0) == (pid_t)pids[lane]);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    squid_emit_pool_close(h);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "deadline") == 0) {
         alarm(20);
@@ -415,6 +487,7 @@ int main(int argc, char **argv) {
         priorities_and_early_release();
         declaration_publication();
         multi_version_batches();
+        streaming_emit_pool();
         invalid_graphs();
         worker_dies();
 #ifdef PERSIST_WHITEBOX
