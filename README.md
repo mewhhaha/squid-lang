@@ -252,15 +252,15 @@ Using the faster Squid tier for each workload and thread count, Squid beat both 
 
 ### Idiomatic Wasm
 
-In Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **12/18 workloads**, with **0.69×** the runtime by geometric mean. All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/results.json)
+In Deno 2.9.7 / V8, Squid **0.13.0** ran faster than Rust Wasm `-O3` on **18/18 workloads**, with **0.51×** the runtime by geometric mean and **41.4 ms** vs **59.0 ms** cold compile time (**0.70×** Rust). All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/results.json)
 
-![Runtime, compilation and module size for 18 paired Wasm programs](benchmarks/evidence/measurements/2026-12-12-squid-0.11/idiomatic/idiomatic_overview.svg)
+![Runtime, compilation and module size for 18 paired Wasm programs with Squid 0.13.0](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/idiomatic_overview.svg)
 
 ### Suite 1 cross-language comparison
 
-Squid had the lowest median CPU time on **15/16** medium workloads and beat Goose on 15/16. By geometric mean, Squid used **0.70× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory**. [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/results.json)
+Squid had the lowest median CPU time on **16/16** medium workloads and beat Goose on **16/16**. By geometric mean, Squid used **0.71× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory** (all 93 implementations from the [December 12 run](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md); 15/16 Wasm sizes unchanged in `0.13.0`). [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/results.json)
 
-![Suite 1 runtime, peak memory and native build CPU time](benchmarks/evidence/measurements/2026-12-12-squid-0.11/suite1/summary_overview.svg)
+![Suite 1 runtime, peak memory and native build CPU time](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/summary_overview.svg)
 
 ### Earlier case studies
 

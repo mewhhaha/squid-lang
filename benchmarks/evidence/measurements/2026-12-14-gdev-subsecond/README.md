@@ -107,6 +107,12 @@ end-to-end build dropped from `825.9 ms` (`572.8 + 247.0 ms`) to `740.8 ms`
 The [verification record](verification.json) captures all correctness and
 runtime checks for the exact measured binary (`7d90a68c...`):
 
+- **Idiomatic Wasm (18 workloads, Deno 2.9.7 / V8, 3 compile rounds, 31 interleaved samples):**
+  Squid **0.13.0** beat Rust Wasm `-O3` on **18 of 18** workloads (**0.51×**
+  geomean runtime, closest lead `run_length` at `0.93×`), compiled in **41.4 ms**
+  vs **59.0 ms** geomean (**0.70×** Rust), emitted **4.8–7.5 KiB** vs
+  **1.56–1.58 MiB** `.wasm`, and matched all 126 outputs across 7 seeds
+  ([results](idiomatic/results.json), [chart](idiomatic/idiomatic_overview.svg)).
 - **Suite 1 medium runtime (16 benchmarks, 5 reps, 2 warmups, `wtime-aot`):**
   **15 of 16** programs emit identical Wasm byte counts (`+0 B`); `respond`
   changed by `+337 B` (`20,546` to `20,883 B`). Geomean runtime ratio vs
