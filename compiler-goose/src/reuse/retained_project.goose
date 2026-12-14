@@ -227,15 +227,23 @@ fn needsLiveValues(tree:const Tree&,symbols:const squid_parse_symbols::Pool&)->b
  return false;
 }
 
+fn unitNeedsLiveValues(unit:const Unit&,symbols:const squid_parse_symbols::Pool&)->bool {
+ if unit.tree.lease==0 && unit.deferred_parse_id!=0 {return unit.deferred_live_values;}
+ return needsLiveValues(unit.tree,symbols);
+}
+
 fn planModules(source:const Project&,previous:const Project&,changed:bool[:],propagates:bool[:])->bool,bool {
  var any_changed=false;
  var value_observer=false;
  for unit,index in source.units.items {
   let old:const Unit& =previous.units.items[index];
-  value_observer=value_observer || needsLiveValues(unit.tree,source.symbols);
+  value_observer=value_observer || unitNeedsLiveValues(unit,source.symbols);
   if unit.source==old.source {continue;}
-  if squid_check_check::hasNumericFailure(unit.tree) {return false,false;}
-  if index+1==source.prelude_unit || !sameInitializerShape(old,unit) {
+  let uid=(index+1) as u32;
+  if previous.isDeferred(uid) && previous.materializeUnit(uid)!=Error.none {return false,false;}
+  if source.isDeferred(uid) && source.materializeUnit(uid)!=Error.none {return false,false;}
+  if squid_check_check::hasNumericFailure(source.unit(uid).tree) {return false,false;}
+  if index+1==source.prelude_unit || !sameInitializerShape(previous.unit(uid),source.unit(uid)) {
    propagates[index]=true;
   }
   changed[index]=true;
@@ -319,6 +327,8 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
 }
 
 fn prepareRetainedWithSymbols(source:Project&,previous:const Retained&,previous_core:const Prepared&,changed:const bool[:],symbols:squid_parse_symbols::Pool&,debits:ModuleDebit[:],candidate:Retained&)->Preparation,Error {
+ let mat_err=source.materializeAllDeferred();
+ if mat_err!=Error.none {return declineRetained(mat_err);}
  let error=project_check::replaySymbols(symbols,source.symbols,previous.parsed_symbols);
  if error!=Error.none {return declineRetained(error);}
  var checking=project::canonicalLoaded(source,source.compiled_modules,source.compiled_reuse);
@@ -822,6 +832,16 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   }
   var literal:u32=0;
   var bits:u32=0;
+  if changed[index] {
+   if previous.source.isDeferred(unit) {
+    let merr=previous.source.materializeUnit(unit);
+    if merr!=Error.none {return merr;}
+   }
+   if engine.source.isDeferred(unit) {
+    let merr=engine.source.materializeUnit(unit);
+    if merr!=Error.none {return merr;}
+   }
+  }
   if changed[index] && !inherited && !affected[index] && sameTests(previous.source.unit(unit).tree,engine.source.unit(unit).tree) {
    if sameTriviaSyntax(previous.source.unit(unit),engine.source.unit(unit),previous.source.symbols,engine.source.symbols) {
     changed[index]=false;

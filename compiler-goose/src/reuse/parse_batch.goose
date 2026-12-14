@@ -88,6 +88,71 @@ fn adopt(batch:ParseBatch&,path:const u8[:],source:const u8[:],symbols:squid_par
     if size<=1 {return false;}
     return squid_reuse_parse_packet::decodeFromPersist(batch.shared,id,2,size,symbols,tree,recorded);
 }
+fn adoptDeferred(
+    batch:ParseBatch&,
+    path:const u8[:],
+    source:const u8[:],
+    symbols:squid_parse_symbols::Pool&,
+    recorded:squid_parse_parser::ScratchIdBuffer&,
+    out_parse_id:u32&,
+    out_node_count:i64&,
+    out_live_values:bool&,
+    out_gen_start:u32&,
+    out_gen_len:u32&,
+    out_imports:squid_reuse_parse_packet::DeferredImport[>..<]&,
+    out_contracts:squid_reuse_parse_packet::DeferredContract[>..<]&,
+    out_pairs:squid_reuse_parse_packet::DeferredPair[>..<]&,
+    out_contract_members:u32[>..<]&,
+)->bool {
+    if batch.shared==0 {return false;}
+    let index .= batch.paths.get(path);
+    if !index {return false;}
+    let expected=batch.inputs.items[index].source;
+    if !opt::same_slice_identity(expected,source) && expected!=source {return false;}
+    let id=index+1;
+    let size=squid_native::persist_wait_core(batch.shared,id);
+    if size<=1 {return false;}
+    let hdr_size=squid_native::persist_size(batch.shared,id,1);
+    if hdr_size<=0 {return false;}
+    var stack_buf:u8[4096]=[0;4096];
+    var heap_buf:u8[>..<]=[];
+    var ok=false;
+    if hdr_size<=4096 {
+        if !squid_native::persist_read(batch.shared,id,1,stack_buf[0],hdr_size as u64) {return false;}
+        ok=squid_reuse_parse_packet::decodeSummaryBytes(
+            stack_buf[..hdr_size],symbols,recorded,out_node_count,out_live_values,
+            out_gen_start,out_gen_len,out_imports,out_contracts,out_pairs,out_contract_members,
+        );
+    } else {
+        heap_buf.resize(hdr_size,0);
+        if !squid_native::persist_read(batch.shared,id,1,heap_buf[0],hdr_size as u64) {return false;}
+        ok=squid_reuse_parse_packet::decodeSummaryBytes(
+            heap_buf[..hdr_size],symbols,recorded,out_node_count,out_live_values,
+            out_gen_start,out_gen_len,out_imports,out_contracts,out_pairs,out_contract_members,
+        );
+    }
+    if !ok {return false;}
+    out_parse_id=id;
+    return true;
+}
+fn detachShared(batch:ParseBatch&)->u64,bool {
+    if batch.shared==0 {return 0,true;}
+    var ok=true;
+    for i in 0..batch.pid_count {
+        if batch.pids[i]>0 {
+            if !squid_native::wait_success(batch.pids[i] as u32) {ok=false;}
+            batch.pids[i]=0;
+        }
+    }
+    batch.pid_count=0;
+    let h=batch.shared;
+    batch.shared=0;
+    if !ok {
+        squid_native::persist_close(h);
+        return 0,false;
+    }
+    return h,true;
+}
 fn addParseInput<P>(loader:Loader<P>&,path:const u8[:],dir_map:dictionary<const u8[:],const u8[:]>&,dir_owned:const u8[:][>..<]&,name:u8[>..<]&) {
     let batch .= loader.parse_batch;
     if batch.inputs.items.len>=min(16384,loader.options.max_files) {return;}
@@ -176,14 +241,20 @@ fn runParseLane<P>(loader:Loader<P>&)->bool {
     var tree,tree_err=squid_parse_ast::initPooled();
     if tree_err!=Error.none {local.deinit();return false;}
     var bytes:u8[>..<]=[];
+    var header:u8[>..<]=[];
     loop {
         let job=squid_native::persist_claim(batch.shared);
         if job==0 {tree.deinit();local.deinit();return true;}
         if job<0 {tree.deinit();local.deinit();return false;}
-        let ok=squid_reuse_parse_packet::encodeWithSeededScratch(batch.inputs.items[job-1].source,loader.project.symbols,tokens,comments,diagnostics,local,tree,bytes);
-        if !ok || bytes.len==0 {bytes.clear();bytes.push(0);}
         let id=job as u32;
-        if !squid_native::persist_publish(batch.shared,id,2,bytes[0],bytes.len as u64) {tree.deinit();local.deinit();return false;}
+        let ok=squid_reuse_parse_packet::encodeWithSeededScratchAndHeader(batch.inputs.items[job-1].source,loader.project.symbols,tokens,comments,diagnostics,local,tree,bytes,header);
+        if !ok || bytes.len==0 || header.len==0 {
+            bytes.clear();bytes.push(0);
+            if !squid_native::persist_publish(batch.shared,id,2,bytes[0],bytes.len as u64) {tree.deinit();local.deinit();return false;}
+        } else {
+            if !squid_native::persist_publish(batch.shared,id,1,header[0],header.len as u64) {tree.deinit();local.deinit();return false;}
+            if !squid_native::persist_publish(batch.shared,id,2,bytes[0],bytes.len as u64) {tree.deinit();local.deinit();return false;}
+        }
     }
 }
 fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {

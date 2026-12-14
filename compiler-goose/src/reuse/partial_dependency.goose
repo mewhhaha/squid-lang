@@ -163,6 +163,8 @@ fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Op
   if error==Error.out_of_memory {return Preparation.inactive,error;}
   match prepared {ready=>{return prepared,Error.none;},_=>{}}
  }
+ let mat_err=source.materializeAllDeferred();
+ if mat_err!=Error.none {return Preparation.inactive,mat_err;}
  // Checking stops at the first module that reports a diagnostic.
  let parsed_symbols=source.symbols.entries.len;
  var debits=default<ModuleDebit[:]>();

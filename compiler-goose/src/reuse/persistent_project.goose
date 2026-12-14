@@ -16,7 +16,7 @@ fn preparePersistent(source:Project&,retained:Retained?,seed:Owner=Owner{})->Pre
  // Plain #run reads checked Core at emission. Quoted code still uses the live
  // source checker; numeric validation is checked per-unit in parallel workers.
  for unit in source.units.items {
-  if needsLiveValues(unit.tree,source.symbols) {return Preparation.inactive,Error.none;}
+  if unitNeedsLiveValues(unit,source.symbols) {return Preparation.inactive,Error.none;}
  }
  let handle=squid_native::persist_open(source.units.len as u32);
  if handle==0 {return Preparation.inactive,Error.none;}
@@ -57,7 +57,7 @@ fn registerGraph(source:const Project&,handle:u64)->bool {
   at--;
   let unit=source.order.items[at];
   let item .= source.unit(unit);
-  let self_w=item.tree.nodes.len;
+  let self_w=source.unitNodeCount(unit);
   let path_w=min(4294967295 as i64,self_w+(weight[unit-1] as i64)) as u32;
   // Boost large single modules so heavy near-leaf units start early instead of becoming tail stragglers.
   let priority=min(4294967295 as i64,max(self_w*3,path_w as i64)) as u32;
@@ -316,7 +316,7 @@ fn gatherPersistent(source:const Project&,handle:u64,ready:Prepared&,children:u6
   if stored.len!=0 {
    debits[unit-1]=ModuleDebit{debit,candidates,source.symbols.entries.len};
   }
-  ready.stats.syntax_nodes+=source.unit(unit).tree.nodes.len-1;
+  ready.stats.syntax_nodes+=source.unitNodeCount(unit)-1;
  }
  squid_phase_profile::recordChecking(counts);
  return Error.none;
