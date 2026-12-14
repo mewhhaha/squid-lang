@@ -4,6 +4,8 @@ import .project_check;
 import check.core_builder;
 import reuse.dependency_snapshot;
 import support.project_packet;
+import support.bytes;
+import work_counters;
 import phase_profile;
 import reuse.persistent_names;
 import inference_limits;
@@ -45,7 +47,7 @@ fn initPersistentWorker(source:Project)->Engine,Error {
         let error=engine.initCompiledCatalogs();
         if error!=Error.none {engine.deinit();return Engine{..},error;}
         for &catalog,index in engine.compiled_catalogs {
-            catalog.values=indexValues((index+1) as u32,catalog.exports);
+            if catalog.values.slots.len==0 {catalog.values=indexValues((index+1) as u32,catalog.exports);}
         }
     }
     if persistent_caches.len>=0xffffffff {engine.deinit();return Engine{..},Error.out_of_memory;}
@@ -247,6 +249,140 @@ fn decodePersistentProducer(destination:PersistentProducer&,unit:u32,packet:cons
     }
     selected.values=indexValues(unit,exports);
     destination=selected;
+    return Error.none;
+}
+
+fn populateSerialPreludeMethods(self_:Engine&) {
+    if self_.prelude_methods_slot!=0 || !self_.compact_associated || self_.source.prelude_unit==0 || self_.source_validation {return;}
+    let pu=self_.source.prelude_unit;
+    if pu==1 && self_.prelude_producer_slot!=0 {
+        let idx=serial_prelude_methods.alloc_index(squid_check_check::buildPreludeMethodsFrozen(serial_prelude_producers[self_.prelude_producer_slot-1].interface));
+        self_.prelude_methods_slot=(idx+1) as u32;
+        return;
+    }
+    let compiled .= self_.source.compiledModule(pu);
+    if compiled {
+        let idx=serial_prelude_methods.alloc_index(squid_check_check::buildPreludeMethodsFrozen(compiled.interface));
+        self_.prelude_methods_slot=(idx+1) as u32;
+        return;
+    }
+    let live .= self_.checkedModule(pu);
+    if live && live.valid {
+        let idx=serial_prelude_methods.alloc_index(squid_check_check::buildPreludeMethodsLive(live.checked));
+        self_.prelude_methods_slot=(idx+1) as u32;
+    }
+}
+
+fn readEmbeddedCorePrefix(out_debit:i64&,out_candidates:i64&)->bool,Error {
+    let total_size=squid_native::worker_prelude_core_size();
+    let hdr_len=squid_project_packet::execution_core_header_bytes;
+    if total_size<hdr_len {return false,Error.none;}
+    var raw:u8[>..]=[];
+    raw.resize(total_size,0);
+    if !squid_native::worker_prelude_core_copy(raw[0],total_size as u64) {return false,Error.none;}
+    let prefix_len=squid_bytes::get_u32(raw[..],0) as i64;
+    if prefix_len<=0 || hdr_len+prefix_len>total_size {return false,Error.invalid_artifact;}
+    var owner,err=squid_project_packet::initOwner();
+    if err!=Error.none {return false,err;}
+    var reader=squid_project_packet::Reader{raw[hdr_len..hdr_len+prefix_len],owner};
+    var id:u32=0;
+    var core=default<squid_check_core::Module>();
+    var bodies:i64=0;var schemes:i64=0;
+    var norm=squid_work_counters::Normalization{};
+    var work=squid_work_counters::Frontend{};
+    var debit:i64=0;var candidates:i64=0;
+    var check_cpu:u64=0;var freeze_cpu:u64=0;var lower_cpu:u64=0;var has_fork:u8=0;
+    squid_project_packet::get(reader,id);
+    squid_project_packet::getExecutionCoreHeader(reader,core);
+    squid_project_packet::get(reader,bodies);
+    squid_project_packet::get(reader,schemes);
+    squid_project_packet::get(reader,norm);
+    squid_project_packet::get(reader,work);
+    squid_project_packet::get(reader,debit);
+    squid_project_packet::get(reader,candidates);
+    squid_project_packet::get(reader,check_cpu);
+    squid_project_packet::get(reader,freeze_cpu);
+    squid_project_packet::get(reader,lower_cpu);
+    squid_project_packet::get(reader,has_fork);
+    let ok=reader.failure==Error.none && reader.at==reader.bytes.len && id==1 && core.unit==1 && core.diagnostics.len==0 && debit>=0 && candidates>=0;
+    owner.deinit();
+    if !ok {return false,Error.invalid_artifact;}
+    out_debit=debit;
+    out_candidates=candidates;
+    return true,Error.none;
+}
+
+fn tryLoadEmbeddedPrelude(self_:Engine&)->bool,i64,i64,Error {
+    if self_.source_validation || self_.source.input_mode!=squid_reuse_project::InputMode.project ||
+       self_.source.compiled_modules.len!=0 || self_.source.prelude_unit!=1 || self_.source.entry==1 ||
+       !standardPrelude(self_.source) || squid_inference_limits::configured()<1000000 {
+        return false,0,0,Error.none;
+    }
+    match self_.editor {none=>{},_=>{return false,0,0,Error.none;}}
+    let count=squid_native::worker_prelude_names() as i64;
+    if count<=1 || count>self_.source.symbols.entries.len {return false,0,0,Error.none;}
+    var names_buf:u8[>..<]=[];
+    preludeNames(self_.source,count,names_buf);
+    if !squid_native::worker_prelude_matches(names_buf[0],names_buf.len as u64) {return false,0,0,Error.none;}
+    let iface_size=squid_native::worker_prelude_interface_size();
+    if iface_size<=0 || iface_size>squid_project_packet::limit {return false,0,0,Error.none;}
+    var debit:i64=0;var candidates:i64=0;
+    let ok_core,cerr=readEmbeddedCorePrefix(debit,candidates);
+    if cerr!=Error.none || !ok_core {return false,0,0,cerr;}
+    if debit>self_.resolution_remaining || candidates>self_.associated_remaining {return false,0,0,Error.none;}
+    var iface_bytes:u8[>..]=[];
+    iface_bytes.resize(iface_size,0);
+    if !squid_native::worker_prelude_interface_copy(iface_bytes[0],iface_size as u64) {return false,0,0,Error.none;}
+    let pslot=serial_prelude_producers.alloc_index(PersistentProducer{..});
+    let derr=decodePersistentProducer(serial_prelude_producers[pslot],1,iface_bytes[..]);
+    if derr!=Error.none {serial_prelude_producers.free(pslot);return false,0,0,derr;}
+    self_.prelude_producer_slot=(pslot+1) as u32;
+    self_.populateSerialPreludeMethods();
+    return true,debit,candidates,Error.none;
+}
+
+fn decodeEmbeddedPreludeCore(owner:squid_project_packet::Owner,out_core:squid_check_core::Module&,out_has_fork:u8&)->Error {
+    let total_size=squid_native::worker_prelude_core_size();
+    let hdr_len=squid_project_packet::execution_core_header_bytes;
+    if total_size<hdr_len {return Error.invalid_artifact;}
+    var raw:u8[>..]=[];
+    raw.resize(total_size,0);
+    if !squid_native::worker_prelude_core_copy(raw[0],total_size as u64) {return Error.invalid_artifact;}
+    let prefix_len=squid_bytes::get_u32(raw[..],0) as i64;
+    var lens:i64[15]=[0;15];
+    var table_total:i64=0;
+    for i in 0..15 {
+        let l=squid_bytes::get_u32(raw[..],4+i*4) as i64;
+        lens[i]=l;
+        table_total+=l;
+    }
+    if prefix_len<=0 || prefix_len>squid_project_packet::limit || hdr_len+prefix_len+table_total!=total_size {return Error.invalid_artifact;}
+    var reader=squid_project_packet::Reader{raw[hdr_len..hdr_len+prefix_len],owner};
+    var id:u32=0;
+    var core=default<squid_check_core::Module>();
+    var bodies:i64=0;var schemes:i64=0;
+    var norm=squid_work_counters::Normalization{};
+    var work=squid_work_counters::Frontend{};
+    var debit:i64=0;var candidates:i64=0;
+    var check_cpu:u64=0;var freeze_cpu:u64=0;var lower_cpu:u64=0;var has_fork:u8=0;
+    squid_project_packet::get(reader,id);
+    squid_project_packet::getExecutionCoreHeader(reader,core);
+    squid_project_packet::get(reader,bodies);
+    squid_project_packet::get(reader,schemes);
+    squid_project_packet::get(reader,norm);
+    squid_project_packet::get(reader,work);
+    squid_project_packet::get(reader,debit);
+    squid_project_packet::get(reader,candidates);
+    squid_project_packet::get(reader,check_cpu);
+    squid_project_packet::get(reader,freeze_cpu);
+    squid_project_packet::get(reader,lower_cpu);
+    squid_project_packet::get(reader,has_fork);
+    if reader.failure!=Error.none || reader.at!=reader.bytes.len || id!=1 || core.unit!=1 || core.diagnostics.len!=0 {return Error.invalid_artifact;}
+    var at:i64=hdr_len+prefix_len;
+    let terr=squid_project_packet::getExecutionCoreTablesFromBytes(raw[..],at,total_size,lens[..],owner,core);
+    if terr!=Error.none {return terr;}
+    out_core=core;
+    out_has_fork=has_fork;
     return Error.none;
 }
 

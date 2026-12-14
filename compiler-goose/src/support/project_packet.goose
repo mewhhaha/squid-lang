@@ -840,3 +840,40 @@ fn getExecutionCoreTablesFromPersist(shared:u64,id:u32,kind:u32,at:i64&,total:i6
     if at!=total {return Error.invalid_artifact;}
     return Error.none;
 }
+
+fn readBytesTable<T>(bytes:const u8[:],at:i64&,total:i64,byte_len:i64,owner:Owner,witness:T)->T[:],Error {
+    if byte_len<0 || byte_len>total-at {return default<T[:]>(),Error.invalid_artifact;}
+    if byte_len==0 {return default<T[:]>(),Error.none;}
+    var sample:T[1]=[witness];
+    let elem_size=bytes_of(sample[..]).len;
+    if elem_size<=0 || byte_len%elem_size!=0 {return default<T[:]>(),Error.invalid_artifact;}
+    let count=byte_len/elem_size;
+    if count>element_limit {return default<T[:]>(),Error.artifact_limit;}
+    let run,error=allocate(owner,count,witness);
+    if error!=Error.none {return default<T[:]>(),error;}
+    let dst=bytes_of(run);
+    assert(dst.len==byte_len);
+    squid_native::copy_flat(dst[0],bytes[at],byte_len as u64);
+    at+=byte_len;
+    return run,Error.none;
+}
+
+fn getExecutionCoreTablesFromBytes(bytes:const u8[:],at:i64&,total:i64,lens:const i64[:],owner:Owner,module:core::Module&)->Error {
+    let nodes,e0=readBytesTable(bytes,at,total,lens[0],owner,default<core::Node>());if e0!=Error.none {return e0;}module.nodes=nodes;
+    let spans,e1=readBytesTable(bytes,at,total,lens[1],owner,default<core::Span>());if e1!=Error.none {return e1;}module.spans=spans;
+    let extra,e2=readBytesTable(bytes,at,total,lens[2],owner,0 as u32);if e2!=Error.none {return e2;}module.extra=extra;
+    let bindings,e3=readBytesTable(bytes,at,total,lens[3],owner,default<core::Binding>());if e3!=Error.none {return e3;}module.bindings=bindings;
+    let bodies,e4=readBytesTable(bytes,at,total,lens[4],owner,default<core::Body>());if e4!=Error.none {return e4;}module.bodies=bodies;
+    let parameters,e5=readBytesTable(bytes,at,total,lens[5],owner,default<core::Parameter>());if e5!=Error.none {return e5;}module.parameters=parameters;
+    let references,e6=readBytesTable(bytes,at,total,lens[6],owner,default<core::BindingRef>());if e6!=Error.none {return e6;}module.references=references;
+    let calls,e7=readBytesTable(bytes,at,total,lens[7],owner,default<core::CallInfo>());if e7!=Error.none {return e7;}module.calls=calls;
+    let names,e8=readBytesTable(bytes,at,total,lens[8],owner,0 as u8);if e8!=Error.none {return e8;}module.names=names;
+    let tnodes,e9=readBytesTable(bytes,at,total,lens[9],owner,default<types::Node>());if e9!=Error.none {return e9;}module.types.nodes=tnodes;
+    let textra,e10=readBytesTable(bytes,at,total,lens[10],owner,0 as u32);if e10!=Error.none {return e10;}module.types.extra=textra;
+    let patterns,e11=readBytesTable(bytes,at,total,lens[11],owner,default<core::Pattern>());if e11!=Error.none {return e11;}module.patterns=patterns;
+    let obligations,e12=readBytesTable(bytes,at,total,lens[12],owner,default<core::Obligation>());if e12!=Error.none {return e12;}module.obligations=obligations;
+    let merges,e13=readBytesTable(bytes,at,total,lens[13],owner,default<core::Merge>());if e13!=Error.none {return e13;}module.merges=merges;
+    let merge_ranges,e14=readBytesTable(bytes,at,total,lens[14],owner,default<core::List>());if e14!=Error.none {return e14;}module.merge_ranges=merge_ranges;
+    if at!=total {return Error.invalid_artifact;}
+    return Error.none;
+}

@@ -85,6 +85,10 @@ enum Error {
     unexpected_end_of_input,
 }
 
+inline fn failed(code: Error) -> bool {
+    match code { none => { return false; }, _ => { return true; } }
+}
+
 fn error_name(code: Error) -> const u8[:] {
     match code {
         none => "",

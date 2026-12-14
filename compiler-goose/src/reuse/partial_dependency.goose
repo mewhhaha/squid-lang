@@ -162,9 +162,9 @@ fn prepareProject(source:Project&,entry_path:const u8[:],output_identity:opt::Op
   debits=project_check::allocateModuleDebits(source.units.len);
   var serial=source;
   serial.checking.workers=1;
-  checked,error=project_check::checkProjectToFirstDiagnosticTracked(serial,debits);
+  checked,error=project_check::checkProjectToFirstDiagnosticTracked(serial,debits,true,true);
  } else {
-  checked,error=project_check::checkProjectToFirstDiagnosticWithWorkers(source);
+  checked,error=project_check::checkProjectToFirstDiagnosticWithWorkers(source,true,true);
  }
  if error!=Error.none {project_check::releaseModuleDebits(debits);return Preparation.inactive,error;}
  let value,failure=prepareChecked(source,entry_path,checked,seed);
@@ -292,6 +292,17 @@ fn lowerUnits(source:Project&,checked:CheckedProject&,ready:Prepared&,seed:Owner
  for unit,index in source.units.items {
   let id=(index+1) as u32;let path,error=ready.catalog_owner.copy(source.filename(id));if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}ready.paths[index]=path;
   if source.compiledModule(id)!=null {continue;}
+  if id==1 && checked.used_embedded_prelude {
+   if ready.wire_owner.slot==0 {
+    let wire,werr=squid_project_packet::initOwner();
+    if werr!=Error.none {return opt::none<ConsumerDiagnostic>(),werr;}
+    ready.wire_owner=wire;
+   }
+   let derr=project_check::decodeEmbeddedPreludeCore(ready.wire_owner,ready.units[0],ready.unit_has_fork[0]);
+   if derr!=Error.none {return opt::none<ConsumerDiagnostic>(),derr;}
+   ready.stats.syntax_nodes+=unit.tree.nodes.len-1;
+   continue;
+  }
   let error=lowerCheckedUnit(source,checked.module(id).checked,id,ready,false);
   if error!=Error.none {return opt::none<ConsumerDiagnostic>(),error;}
   let ir .= ready.units[index];

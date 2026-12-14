@@ -17,6 +17,45 @@ var bodies:BodySite[>..<]=[];
 var sites:Site[>..<]=[];
 var committed_bodies:BodySite[>..<]=[];
 var starts:BodyStart[>..<]=[];
+var staged_seen:u64[>..<]=[];
+var staged_seen_count:i64=0;
+
+fn clearStagedSeen() {
+    staged_seen.clear();
+    staged_seen_count=0;
+}
+fn markStagedSeen(key:u64)->bool {
+    let k=if key==0 { 0xffffffffffffffff as u64 } else { key };
+    if staged_seen.len==0 || (staged_seen_count+1)*3>staged_seen.len*2 {
+        let cap=if staged_seen.len==0 { 64 } else { staged_seen.len*2 };
+        var old_keys:u64[>..<]=[];
+        for old in staged_seen {
+            if old!=0 { old_keys.push(old); }
+        }
+        staged_seen.resize(cap,0);
+        for i in 0..cap { staged_seen[i]=0; }
+        let mask=(cap-1) as u64;
+        for old in old_keys {
+            let h=old*0x9e3779b97f4a7c15;
+            var s=((h^(h>>32)) & mask) as i64;
+            while staged_seen[s]!=0 { s=(s+1) & (mask as i64); }
+            staged_seen[s]=old;
+        }
+    }
+    let mask=(staged_seen.len-1) as u64;
+    let h=k*0x9e3779b97f4a7c15;
+    var s=((h^(h>>32)) & mask) as i64;
+    loop {
+        let cur=staged_seen[s];
+        if cur==k { return false; }
+        if cur==0 {
+            staged_seen[s]=k;
+            staged_seen_count+=1;
+            return true;
+        }
+        s=(s+1) & (mask as i64);
+    }
+}
 
 fn deinit(s:Snapshot&) {
     if s.sites.len!=0 { site_pool.free_slice(s.sites); }
@@ -29,17 +68,19 @@ fn bodyCount()->i64 { return bodies.len; }
 fn bodyAt(index:i64)->BodySite { return bodies[index]; }
 fn rewindBodies(count:i64) { if recording { bodies.resize(count); } }
 fn pushBodySite(site:Site,function:u32,generation:i64) { if recording { bodies.push(BodySite{site,function,generation}); } }
-fn begin() { assert(!recording); recording=true; staged_flag=false; suppressed_unit=0; }
+fn begin() { assert(!recording); recording=true; staged_flag=false; suppressed_unit=0; clearStagedSeen(); }
 fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
     assert(!recording);
     recording=true;
     staged_flag=false;
     suppressed_unit=drop_unit;
-    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[];
+    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
     for record in previous {
         if record.site.offset==-1 {
             if drop_unit!=0 && record.site.unit==drop_unit { continue; }
             staged_flag=true;
+            let key=((record.site.unit as u64)<<32)|(record.site.node as u64);
+            if !markStagedSeen(key) { continue; }
             sites.push(record.site);
             committed_bodies.push(record);
             continue;
@@ -51,7 +92,7 @@ fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
 }
 fn abortReplay() {
     recording=false; staged_flag=false; suppressed_unit=0;
-    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[];
+    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
 }
 fn mark()->i64 { return used; }
 fn rewind(first:i64) { if recording { used=first; } }
@@ -76,6 +117,8 @@ fn unpatchableOperand(unit:u32,node:u32) {
 fn stagedRead(unit:u32,node:u32) {
     if recording {
         staged_flag=true;
+        let key=((unit as u64)<<32)|(node as u64);
+        if !markStagedSeen(key) { return; }
         sites.push(Site{unit,node,-1});
         committed_bodies.push(BodySite{Site{unit,node,-1},0,0});
     }
@@ -142,6 +185,6 @@ fn finish()->Snapshot {
         owned_b.move_from(committed_bodies[..]);
         snapshot.body_sites=owned_b;
     }
-    staged_flag=false; suppressed_unit=0; used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[];
+    staged_flag=false; suppressed_unit=0; used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
     return snapshot;
 }

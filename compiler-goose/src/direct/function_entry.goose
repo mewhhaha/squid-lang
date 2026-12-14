@@ -4079,10 +4079,42 @@ var fwd_cand_locals: u32[>..] = [];
 var fwd_ends: i64[>..] = [];
 var fwd_removed: i64[>..] = [];
 
+// 0 = 0-operand, 1 = 1-leb, 2 = memarg (2 lebs), 3 = f32 (4B), 4 = f64 (8B), 5 = local.get/set, 6 = slow skipCodeOperand
+let fwd_op_kind: u8[256] = [
+    // 0x00..0x0f: 00=0, 01=0, 02..04=1, 05=0, 06..0a=6, 0b=0, 0c..0d=1, 0e=6, 0f=0
+    0, 0, 1, 1, 1, 0, 6, 6, 6, 6, 6, 0, 1, 1, 6, 0,
+    // 0x10..0x1f: 10=1, 11=6, 12=1, 13..19=6, 1a..1b=0, 1c..1f=6
+    1, 6, 1, 6, 6, 6, 6, 6, 6, 6, 0, 0, 6, 6, 6, 6,
+    // 0x20..0x2f: 20..21=5, 22..26=1, 27=6, 28..2f=2
+    5, 5, 1, 1, 1, 1, 1, 6, 2, 2, 2, 2, 2, 2, 2, 2,
+    // 0x30..0x3f: 30..3e=2, 3f=1
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+    // 0x40..0x4f: 40..42=1, 43=3, 44=4, 45..4f=0
+    1, 1, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    // 0x50..0xbf: all 0-operand
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    // 0xc0..0xcf: c0..c4=0, c5..cf=6
+    0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    // 0xd0..0xdf: d0=1, d1=0, d2=1, d3..df=6
+    1, 0, 1, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    // 0xe0..0xff: slow
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+];
+
 // A set immediately followed by the only read of that local can leave the
 // value on the operand stack. Count reads across the whole function, including
 // unreachable blocks and loop backedges, before deleting either instruction.
 fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
+    let code = g.s.code[..];
+    let end = code.len;
+    if end - f.code_base < 4 { return; }
     let local_count = localCount(g, f) as i64;
     if fwd_reads.len < local_count {
         emit::growZerosU32(fwd_reads, local_count - fwd_reads.len);
@@ -4093,13 +4125,16 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     var at = f.code_base;
     var prev_set: i64 = -1;
     var prev_local: u32 = 0;
-    let code = g.s.code[..];
-    let end = code.len;
     while at < end {
         let start = at;
         let opcode = code[at];
         at += 1;
-        if opcode == OP_local_get || opcode == OP_local_set {
+        let kind = fwd_op_kind[opcode as i64];
+        if kind == 0 {
+            prev_set = -1;
+            continue;
+        }
+        if kind == 5 {
             var index: u32 = 0;
             if at < end && code[at] < 128 {
                 index = code[at] as u32;
@@ -4129,27 +4164,25 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
                 }
                 cand_len += 1;
             }
-        } else if opcode >= 0x45 && opcode <= 0xc4 {
-        } else if opcode >= 0x28 && opcode <= 0x3e {
-            if at + 1 < end && code[at] < 64 && code[at + 1] < 128 {
-                at += 2;
-            } else if !wasm::skipCodeMemarg(code, at) {
-                return;
-            }
-        } else if opcode == 0x0b || opcode == 0x05 || opcode == 0x1a || opcode == 0x1b ||
-            opcode == 0x0f || opcode == 0x00 || opcode == 0x01 || opcode == 0xd1 {
-        } else if (opcode >= 0x02 && opcode <= 0x04) || opcode == 0x0c || opcode == 0x0d ||
-            opcode == 0x10 || opcode == 0x12 || (opcode >= 0x22 && opcode <= 0x26) ||
-            (opcode >= 0x3f && opcode <= 0x42) || opcode == 0xd0 || opcode == 0xd2 {
+            prev_set = -1;
+            continue;
+        }
+        if kind == 1 {
             if at < end && code[at] < 128 {
                 at += 1;
             } else if !wasm::skipCodeLeb(code, at) {
                 return;
             }
-        } else if opcode == 0x43 {
+        } else if kind == 2 {
+            if at + 1 < end && code[at] < 64 && code[at + 1] < 128 {
+                at += 2;
+            } else if !wasm::skipCodeMemarg(code, at) {
+                return;
+            }
+        } else if kind == 3 {
             at += 4;
             if at > end { return; }
-        } else if opcode == 0x44 {
+        } else if kind == 4 {
             at += 8;
             if at > end { return; }
         } else if !wasm::skipCodeOperand(code, at, opcode) {

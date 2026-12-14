@@ -29,7 +29,7 @@ let u16_: Ty = 10;
 let i16_: Ty = 11;
 let never: Ty = 12;
 // The concrete IDs follow the checked primitive IDs without the absent slot.
-fn lowerBuiltin(ty: u32) -> Ty { return ty - types::unit; }
+inline fn lowerBuiltin(ty: u32) -> Ty { return ty - types::unit; }
 type Module = squid_check_core::Module;
 type ValType = wasm::ValType;
 type TId = types::Id;
@@ -40,6 +40,7 @@ type U64Map = squid_direct_map::U64Map;
 // Backend error/divergence flags. Allocation
 // failure is not an error value here.
 enum Error { none, unsupported, diverged }
+inline fn isErr(e: Error) -> bool { match e { none => { return false; }, _ => { return true; } } }
 
 enum Tag { unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, tuple, record, nominal, function, array, packed, seq, ref, view, link, provider, state_provider, cell, domain }
 fn tagCode(tag: Tag) -> u32 {
@@ -149,74 +150,61 @@ struct BitField {
     bias_hi: u32 = 0,
 }
 
+struct TypeMeta {
+    key: Span = Span {},
+    index_next: u32 = 0,
+    layout: Slot = Slot {},
+    reg_layout: Slot = Slot {},
+    field_byte_offs: Slot = Slot {},
+    field_word_offs: Slot = Slot {},
+    packed_bit_slot: Slot = Slot {},
+    recursive_: Slot = Slot {},
+    variant_cache: VariantSlot = VariantSlot {},
+    outlined_mask: u64 = 0,
+    flat_bytes: u32 = 0xffffffff,
+    block_bytes: u32 = 0xffffffff,
+    niche_sentinel: u32 = 0,
+    niche_word_idx: u32 = 0,
+    boxed: u8 = 0,
+    flat_align: u8 = 0,
+    plain_mem: u8 = 0,
+    holds_mem: u8 = 0,
+    outlined_computed: u8 = 0,
+    niche_null_idx: u8 = 0,
+    niche_mem: u8 = 0,
+    packed_carrier_bytes: u8 = 0,
+    packed_total_bits: u8 = 0,
+    packed_checked: u8 = 0,
+    concrete_depth: u8 = 0,
+    in_holds_mem: bool = false,
+    in_mem_layout: bool = false,
+    in_layout: bool = false,
+}
+
 root struct Types {
     units: const Module[:],
     nodes: Node[>..] = [],
+    meta: TypeMeta[>..] = [],
     // Interned type lists. The array only grows, so a slice from `list`
     // stays valid while more types are interned.
     words: u32[>..] = [],
-    keys: Span[>..] = [],
     encodings: u32[>..] = [],
     // Hash of an encoding to the newest type with that hash (id + 1), and
-    // each type's next older one.
+    // each type's next older one in `meta[id].index_next`.
     index: U64Map = U64Map {},
-    index_next: u32[>..] = [],
     // Field names: hash of a spelling to the newest name (id + 1).
     names: U64Map = U64Map {},
     name_next: u32[>..] = [],
     spelling_bytes: u8[>..] = [],
     spellings: Span[>..] = [],
     layout_words: ValType[>..] = [],
-    layouts: Slot[>..] = [],
-    // Cached register layout (one pointer if boxed/recursive, else flat layout).
-    reg_layouts: Slot[>..] = [],
-    // 0 = unknown, 1 = unboxed, 2 = boxed.
-    boxed_vals: u8[>..] = [],
-    // Cached flat byte width (0xffffffff = uncomputed).
-    flat_bytes_vals: u32[>..] = [],
-    // Cached memory alignment (0 = uncomputed, 1/2/4).
-    flat_align_vals: u8[>..] = [],
-    // Cached plain-memory flag (0 = uncomputed, 1 = packed/reordered/sub-word, 2 = plain sequential register words).
-    plain_mem_vals: u8[>..] = [],
-    // Cached block byte width (0xffffffff = uncomputed; differs from flat_bytes_vals for recursive nominals).
-    block_bytes_vals: u32[>..] = [],
-    // Cached memory-holding flag for layout decisions (0 = unknown, 1 = false, 2 = true).
-    holds_mem_vals: u8[>..] = [],
-    in_holds_mem: bool[>..] = [],
-    in_mem_layout: bool[>..] = [],
-    // Bitmask of outlined cold variants (< 64) for non-recursive multi-constructor nominals.
-    outlined_mask: u64[>..] = [],
-    // 0 = uncomputed, 1 = computed (tagged), 2 = computed (2-variant nullable-pointer niche),
-    // 3 = computed (2-variant scalar-domain niche), 4 = computed (record/tuple field niche),
-    // 5 = computed (2-variant disjoint-domain niche).
-    outlined_computed: u8[>..] = [],
-    // For outlined_computed == 2/3/4: variant index (0 or 1) of the 0-word null constructor;
-    // for outlined_computed == 5: variant index (0 or 1) of the lower-range constructor.
-    niche_null_idx: u8[>..] = [],
-    // For outlined_computed == 3/4: sentinel value representing the null constructor;
-    // for outlined_computed == 5: split threshold (< split => low variant, >= split => high variant).
-    niche_sentinel: u32[>..] = [],
-    // For outlined_computed == 3/5: bits 0..2 = memory bytes (1/2/4), bit 3 = sign-extend on load.
-    niche_mem: u8[>..] = [],
-    // For outlined_computed == 4: register word index of the niche field inside the payload.
-    niche_word_idx: u32[>..] = [],
-    // Cached record field / tuple item byte offsets and register word offsets.
-    field_byte_offs_slot: Slot[>..] = [],
     field_byte_offs: u32[>..] = [],
-    field_word_offs_slot: Slot[>..] = [],
     field_word_offs: u32[>..] = [],
-    // Cached `@[packed]` bitfield metadata per type.
-    packed_bit_slot: Slot[>..] = [],
     packed_bit_fields: BitField[>..] = [],
-    packed_carrier_bytes: u8[>..] = [],
-    packed_total_bits: u8[>..] = [],
-    // 0 = unknown, 1 = not packed, 2 = packed bitfield.
-    packed_checked: u8[>..] = [],
     // Direct `(record_ty, field_name) -> position` index for records with >= 12 fields.
     record_field_index: U64Map = U64Map {},
     variant_tags: u32[>..] = [],
     variant_payloads: Ty[>..] = [],
-    variant_cache: VariantSlot[>..] = [],
     // Lowered closed Core types; open ones depend on an environment.
     closed_base: u32[>..] = [],
     closed_len: u32[>..] = [],
@@ -230,12 +218,6 @@ root struct Types {
     fn_cache_keys: u64[4096] = [0; 4096],
     fn_cache_vals: u32[4096] = [0; 4096],
     nominal_positions: U64Map = U64Map {},
-    in_layout: bool[>..] = [],
-    // Nominal types that contain themselves: always one pointer to an
-    // immutable block, even inside other values; the slot is the block.
-    recursive_: Slot[>..] = [],
-    // Max leaf depth (0..65) for concrete types, or 255 if any descendant is `never`.
-    concrete_depth: u8[>..] = [],
     // The Core type that last failed to lower, for diagnostics.
     has_failure: bool = false,
     failure: VarKey = VarKey {},
@@ -439,7 +421,7 @@ inline fn hashEncoding(tag: u32, payload: const u32[:]) -> u64 {
     return h ^ (h >> 31);
 }
 inline fn sameEncoding(self_: const Types&, id: Ty, tag: u32, payload: const u32[:]) -> bool {
-    let span = self_.keys[id];
+    let span = self_.meta[id].key;
     if span.len != payload.len + 1 { return false; }
     let base = span.start as i64;
     if self_.encodings[base] != tag { return false; }
@@ -453,23 +435,24 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     var at = head;
     while at != 0 {
         if sameEncoding(self_, at - 1, code, payload) { return at - 1, Error.none; }
-        at = self_.index_next[at - 1];
+        at = self_.meta[at - 1].index_next;
     }
     var arity: i64 = -1;
+    var listed = false;
     match tag {
         function => { arity = 2; },
-        array, packed, seq, ref, view, link, provider, cell => { arity = 1; },
-        state_provider => { arity = 3; },
+        seq => { arity = 1; self_.has_seq_type = true; },
+        array, packed, ref, view, link, provider, cell => { arity = 1; },
+        state_provider => { arity = 3; listed = true; },
+        nominal => { if payload.len < 2 { return 0, Error.unsupported; } listed = true; },
+        tuple, record, domain => { listed = true; },
         _ => {},
     }
-    if tag == Tag.seq { self_.has_seq_type = true; }
     if arity >= 0 && payload.len != arity { return 0, Error.unsupported; }
-    if tag == Tag.nominal && payload.len < 2 { return 0, Error.unsupported; }
-    let listed = tag == Tag.tuple || tag == Tag.record || tag == Tag.nominal || tag == Tag.state_provider || tag == Tag.domain;
     var start: u32 = 0;
     if listed {
         let stored, error = storeList(self_, payload);
-        if error != Error.none { return 0, error; }
+        if isErr(error) { return 0, error; }
         start = stored;
     }
     // The arity check above gives a function two words and a container one.
@@ -489,20 +472,20 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         never => { cdepth = 255; },
         unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, domain => { cdepth = 0; },
         function => {
-            var md = self_.concrete_depth[payload[0]];
-            let d1 = self_.concrete_depth[payload[1]];
+            var md = self_.meta[payload[0]].concrete_depth;
+            let d1 = self_.meta[payload[1]].concrete_depth;
             if d1 > md { md = d1; }
             if md == 255 { cdepth = 255; } else if md >= 65 { cdepth = 65; } else { cdepth = md + 1; }
         },
         array, packed, seq, ref, view, link, provider, cell => {
-            let md = self_.concrete_depth[payload[0]];
+            let md = self_.meta[payload[0]].concrete_depth;
             if md == 255 { cdepth = 255; } else if md >= 65 { cdepth = 65; } else { cdepth = md + 1; }
         },
         tuple, state_provider => {
             if payload.len > 0 {
                 var md: u8 = 0;
                 for child in payload {
-                    let d = self_.concrete_depth[child];
+                    let d = self_.meta[child].concrete_depth;
                     if d > md { md = d; }
                 }
                 if md == 255 { cdepth = 255; } else if md >= 65 { cdepth = 65; } else { cdepth = md + 1; }
@@ -512,7 +495,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
             if payload.len > 0 {
                 var md: u8 = 0;
                 for idx in 0..(payload.len / 2) {
-                    let d = self_.concrete_depth[payload[idx * 2 + 1]];
+                    let d = self_.meta[payload[idx * 2 + 1]].concrete_depth;
                     if d > md { md = d; }
                 }
                 if md == 255 { cdepth = 255; } else if md >= 65 { cdepth = 65; } else { cdepth = md + 1; }
@@ -522,7 +505,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
             if payload.len > 2 {
                 var md: u8 = 0;
                 for idx in 2..payload.len {
-                    let d = self_.concrete_depth[payload[idx]];
+                    let d = self_.meta[payload[idx]].concrete_depth;
                     if d > md { md = d; }
                 }
                 if md == 255 { cdepth = 255; } else if md >= 65 { cdepth = 65; } else { cdepth = md + 1; }
@@ -571,34 +554,19 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
     self_.encodings.push(code);
     self_.encodings.append(payload);
     self_.nodes.push(value);
-    self_.keys.push(span);
-    self_.layouts.push(init_flat);
-    self_.reg_layouts.push(init_reg);
-    self_.boxed_vals.push(init_boxed);
-    self_.flat_bytes_vals.push(init_fbytes);
-    self_.flat_align_vals.push(init_falign);
-    self_.plain_mem_vals.push(init_plain);
-    self_.block_bytes_vals.push(init_bbytes);
-    self_.holds_mem_vals.push(init_hmem);
-    self_.in_holds_mem.push(false);
-    self_.in_mem_layout.push(false);
-    self_.outlined_mask.push(0);
-    self_.outlined_computed.push(0);
-    self_.niche_null_idx.push(0);
-    self_.niche_sentinel.push(0);
-    self_.niche_mem.push(0);
-    self_.niche_word_idx.push(0);
-    self_.field_byte_offs_slot.push(Slot {});
-    self_.field_word_offs_slot.push(Slot {});
-    self_.packed_bit_slot.push(Slot {});
-    self_.packed_carrier_bytes.push(0);
-    self_.packed_total_bits.push(0);
-    self_.packed_checked.push(0);
-    self_.variant_cache.push(VariantSlot {});
-    self_.in_layout.push(false);
-    self_.recursive_.push(Slot {});
-    self_.concrete_depth.push(cdepth);
-    self_.index_next.push(head);
+    self_.meta.push(TypeMeta {
+        key: span,
+        index_next: head,
+        layout: init_flat,
+        reg_layout: init_reg,
+        flat_bytes: init_fbytes,
+        block_bytes: init_bbytes,
+        boxed: init_boxed,
+        flat_align: init_falign,
+        plain_mem: init_plain,
+        holds_mem: init_hmem,
+        concrete_depth: cdepth,
+    });
     self_.index.put(hashed, id + 1);
     if tag == Tag.record && payload.len >= 24 {
         for idx in 0..(payload.len / 2) {
@@ -665,28 +633,28 @@ fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
         let nsigned = (flags & dom_flag_niche_signed) != 0;
         return true, self_.words[n.a + 2], nbytes, nsigned;
     }
-    if n.tag == Tag.nominal && self_.packed_checked[ty] == 2 {
-        let cb = self_.packed_carrier_bytes[ty] as u32;
-        let tb = self_.packed_total_bits[ty] as u32;
+    if n.tag == Tag.nominal && self_.meta[ty].packed_checked == 2 {
+        let cb = self_.meta[ty].packed_carrier_bytes as u32;
+        let tb = self_.meta[ty].packed_total_bits as u32;
         if cb > 0 && cb <= 4 && tb < cb * 8 {
             let sent: u32 = if cb == 1 { 0xff } else if cb == 2 { 0xffff } else { 0xffffffff };
             return true, sent, cb, false;
         }
     }
-    if n.tag == Tag.nominal && self_.outlined_computed[ty] == 3 {
+    if n.tag == Tag.nominal && self_.meta[ty].outlined_computed == 3 {
         // Nested scalar niche: collect used sentinels along the chain down to the leaf domain/bool.
         var used: u32[8] = [0; 8];
         var used_n: i64 = 0;
         var cur: Ty = ty;
-        let nmem = self_.niche_mem[ty];
+        let nmem = self_.meta[ty].niche_mem;
         let nb = (nmem & 7) as u32;
         let ns = (nmem & 8) != 0;
-        while self_.node(cur).tag == Tag.nominal && self_.outlined_computed[cur] == 3 {
+        while self_.node(cur).tag == Tag.nominal && self_.meta[cur].outlined_computed == 3 {
             if used_n >= 8 { return false, 0, 0, false; }
-            used[used_n] = self_.niche_sentinel[cur];
+            used[used_n] = self_.meta[cur].niche_sentinel;
             used_n += 1;
-            let cases = self_.variant_cache[cur].value;
-            let some_i = 1 - (self_.niche_null_idx[cur] as i64);
+            let cases = self_.meta[cur].variant_cache.value;
+            let some_i = 1 - (self_.meta[cur].niche_null_idx as i64);
             cur = self_.variant_payloads[cases.payloads + some_i];
         }
         var leaf_lo: i64 = 0;
@@ -899,22 +867,35 @@ fn spelling(self_: const Types&, name: u32) -> Text {
     let span = self_.spellings[name];
     return self_.spelling_bytes[span.start..span.start + span.len];
 }
-fn lessText(left: Text, right: Text) -> bool {
+inline fn lessText(left: Text, right: Text) -> bool {
     let shared = min(left.len, right.len);
-    for at in 0..shared { if left[at] != right[at] { return left[at] < right[at]; } }
+    if shared != 0 && left[0] != right[0] { return left[0] < right[0]; }
+    for at in 1..shared { if left[at] != right[at] { return left[at] < right[at]; } }
     return left.len < right.len;
 }
 // Field order is the UTF-8 spelling order, independent of source order.
 // `fields` is sorted in place.
 fn record(self_: Types&, fields: Field[:]) -> Ty, Error {
-    for at in 1..fields.len {
-        let moved = fields[at];
-        var slot = at;
-        while slot > 0 && lessText(self_.spelling(moved.name), self_.spelling(fields[slot - 1].name)) {
-            fields[slot] = fields[slot - 1];
-            slot -= 1;
+    if fields.len > 1 {
+        var sorted = true;
+        var prev = self_.spelling(fields[0].name);
+        for at in 1..fields.len {
+            let cur = self_.spelling(fields[at].name);
+            if lessText(cur, prev) { sorted = false; break; }
+            prev = cur;
         }
-        fields[slot] = moved;
+        if !sorted {
+            for at in 1..fields.len {
+                let moved = fields[at];
+                let moved_text = self_.spelling(moved.name);
+                var slot = at;
+                while slot > 0 && lessText(moved_text, self_.spelling(fields[slot - 1].name)) {
+                    fields[slot] = fields[slot - 1];
+                    slot -= 1;
+                }
+                fields[slot] = moved;
+            }
+        }
     }
     let mark = self_.scratch_len;
     for field in fields { self_.pushScratch(field.name); self_.pushScratch(field.ty); }
@@ -1068,16 +1049,16 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
         },
         usage, forall => {
             let inner, error = lowerInner(self_, m, n.a, env, child_open, depth + 1);
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             result = inner;
         },
         function => {
             let parameter, error = lowerInner(self_, m, n.a, env, child_open, depth + 1);
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             let returned, error = lowerInner(self_, m, n.b, env, child_open, depth + 1);
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             let made, error = function(self_, parameter, returned);
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             result = made;
         },
         product => {
@@ -1085,12 +1066,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
             let mark = self_.scratch_len;
             for child in children {
                 let item, error = lowerInner(self_, m, child, env, child_open, depth + 1);
-                if error != Error.none { self_.scratch_len = mark; return 0, error; }
+                if isErr(error) { self_.scratch_len = mark; return 0, error; }
                 self_.pushScratch(item);
             }
             let made, error = tuple(self_, self_.scratch[mark..self_.scratch_len]);
             self_.scratch_len = mark;
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             result = made;
         },
         record => {
@@ -1100,12 +1081,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                 let name, ok = fieldNameOf(self_, m, source.name, true);
                 if !ok { self_.scratch_fields_len = mark; return 0, fail(self_, m, ty, "record field without a spelling"); }
                 let field_ty, error = lowerInner(self_, m, source.ty, env, child_open, depth + 1);
-                if error != Error.none { self_.scratch_fields_len = mark; return 0, error; }
+                if isErr(error) { self_.scratch_fields_len = mark; return 0, error; }
                 self_.pushScratchField(Field { name, field_ty });
             }
             let made, error = record(self_, self_.scratch_fields[mark..self_.scratch_fields_len]);
             self_.scratch_fields_len = mark;
-            if error != Error.none { return 0, error; }
+            if isErr(error) { return 0, error; }
             result = made;
         },
         nominal => {
@@ -1406,7 +1387,7 @@ recursive fn matchInner(self_: Types&, m: const Module&, pattern: TId, actual: T
 // Whether `ty` has no hole (`never`) anywhere, even under functions and
 // containers.
 fn concrete(self_: const Types&, ty: Ty, depth: i64) -> bool {
-    return (self_.concrete_depth[ty] as i64) <= 64 - depth;
+    return (self_.meta[ty].concrete_depth as i64) <= 64 - depth;
 }
 fn isZipped(self_: const Types&, ty: Ty) -> bool {
     if self_.node(ty).tag != Tag.nominal { return false; }
@@ -1417,7 +1398,7 @@ fn variantTags(self_: const Types&, value: Variants) -> const u32[:] { return se
 fn variantPayloads(self_: const Types&, value: Variants) -> const Ty[:] { return self_.variant_payloads[value.payloads..value.payloads + value.len]; }
 // The constructors of a concrete nominal type and their payload types.
 fn variants(self_: Types&, ty: Ty) -> Variants, Error {
-    if self_.variant_cache[ty].present { return self_.variant_cache[ty].value, Error.none; }
+    if self_.meta[ty].variant_cache.present { return self_.meta[ty].variant_cache.value, Error.none; }
     if self_.node(ty).tag != Tag.nominal {
         self_.failure_reason = "constructor of a non-nominal type";
         return Variants {}, Error.unsupported;
@@ -1429,7 +1410,7 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
         let value = Variants { self_.variant_tags.len as u32, self_.variant_payloads.len as u32, 1 };
         self_.variant_tags.push(0);
         self_.variant_payloads.push(arguments[0]);
-        self_.variant_cache[ty] = VariantSlot { true, value };
+        self_.meta[ty].variant_cache = VariantSlot { true, value };
         return value, Error.none;
     }
     let owner .= self_.module(identity.unit);
@@ -1468,7 +1449,7 @@ fn variants(self_: Types&, ty: Ty) -> Variants, Error {
     self_.variant_tags.append(self_.scratch[mark..mark + count]);
     self_.variant_payloads.append(self_.scratch[mark + count..self_.scratch_len]);
     self_.scratch_len = mark;
-    self_.variant_cache[ty] = VariantSlot { true, value };
+    self_.meta[ty].variant_cache = VariantSlot { true, value };
     return value, Error.none;
 }
 fn bitsNeededU64(span: u64) -> u32 {
@@ -1532,8 +1513,8 @@ recursive fn bitFieldSpec(self_: Types&, fty: Ty, depth: i64) -> BitField, bool,
                 let ord, oerr = nominalOrdinal(self_, owner, ident);
                 if oerr != Error.none { return BitField {}, false, oerr; }
                 let pw = owner.nominals[ord].packed_width;
-                let w: u8 = if pw >= 8 { pw } else { self_.packed_total_bits[fty] };
-                let fl: u8 = if self_.packed_carrier_bytes[fty] == 8 { bf_wide_field } else { 0 };
+                let w: u8 = if pw >= 8 { pw } else { self_.meta[fty].packed_total_bits };
+                let fl: u8 = if self_.meta[fty].packed_carrier_bytes == 8 { bf_wide_field } else { 0 };
                 return BitField { offset: 0, width: w, flags: fl }, true, Error.none;
             }
             let cases, cerr = variants(self_, fty);
@@ -1561,20 +1542,20 @@ recursive fn bitFieldSpec(self_: Types&, fty: Ty, depth: i64) -> BitField, bool,
     }
 }
 recursive fn computePackedBitfieldDepth(self_: Types&, ty: Ty, depth: i64) -> bool, Error {
-    let cached = self_.packed_checked[ty];
+    let cached = self_.meta[ty].packed_checked;
     if cached != 0 { return cached == 2, Error.none; }
     if self_.node(ty).tag != Tag.nominal {
-        self_.packed_checked[ty] = 1;
+        self_.meta[ty].packed_checked = 1;
         return false, Error.none;
     }
     let ident = nominalIdentity(self_, ty);
     let owner .= module(self_, ident.unit);
-    if !owner { self_.packed_checked[ty] = 1; return false, Error.none; }
+    if !owner { self_.meta[ty].packed_checked = 1; return false, Error.none; }
     let ord, oerr = nominalOrdinal(self_, owner, ident);
     if oerr != Error.none { return false, oerr; }
     let pw = owner.nominals[ord].packed_width;
     if pw == 0 {
-        self_.packed_checked[ty] = 1;
+        self_.meta[ty].packed_checked = 1;
         return false, Error.none;
     }
     if depth > 16 {
@@ -1681,10 +1662,10 @@ recursive fn computePackedBitfieldDepth(self_: Types&, ty: Ty, depth: i64) -> bo
         }
         carrier_bits = pw as u32;
     }
-    self_.packed_bit_slot[ty] = Slot { true, start, count as u32 };
-    self_.packed_carrier_bytes[ty] = (carrier_bits / 8) as u8;
-    self_.packed_total_bits[ty] = cursor as u8;
-    self_.packed_checked[ty] = 2;
+    self_.meta[ty].packed_bit_slot = Slot { true, start, count as u32 };
+    self_.meta[ty].packed_carrier_bytes = (carrier_bits / 8) as u8;
+    self_.meta[ty].packed_total_bits = cursor as u8;
+    self_.meta[ty].packed_checked = 2;
     return true, Error.none;
 }
 fn computePackedBitfield(self_: Types&, ty: Ty) -> bool, Error {
@@ -1697,7 +1678,7 @@ fn isPackedBitfield(self_: Types&, ty: Ty) -> bool, Error {
 fn packedBitfieldCarrier(self_: Types&, ty: Ty) -> bool, u32, Error {
     let ok, err = isPackedBitfield(self_, ty);
     if err != Error.none || !ok { return false, 0, err; }
-    return true, self_.packed_carrier_bytes[ty] as u32, Error.none;
+    return true, self_.meta[ty].packed_carrier_bytes as u32, Error.none;
 }
 fn nominalOrdinal(self_: Types&, owner: const Module&, identity: types::NominalIdentity) -> u32, Error {
     let key = key64(identity.unit, identity.decl);
@@ -1721,22 +1702,22 @@ fn layoutSlice(self_: const Types&, slot: Slot) -> const ValType[:] { return sel
 fn onePointer(self_: const Types&) -> const ValType[:] { return self_.layout_words[0..1]; }
 // Whether values of `ty` are boxed: a pointer to their flat words.
 fn boxed(self_: Types&, ty: Ty) -> bool, Error {
-    let cached = self_.boxed_vals[ty];
+    let cached = self_.meta[ty].boxed;
     if cached != 0 { return cached == 2, Error.none; }
     let tag = self_.node(ty).tag;
     if tag != Tag.tuple && tag != Tag.record && tag != Tag.nominal {
-        self_.boxed_vals[ty] = 1;
+        self_.meta[ty].boxed = 1;
         return false, Error.none;
     }
     let slot, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
-    let is_b = self_.recursive_[ty].present || (slot.len as i64) > box_words;
+    let is_b = self_.meta[ty].recursive_.present || (slot.len as i64) > box_words;
     if is_b {
-        self_.boxed_vals[ty] = 2;
-        self_.reg_layouts[ty] = Slot { true, 0, 1 };
+        self_.meta[ty].boxed = 2;
+        self_.meta[ty].reg_layout = Slot { true, 0, 1 };
     } else {
-        self_.boxed_vals[ty] = 1;
-        self_.reg_layouts[ty] = slot;
+        self_.meta[ty].boxed = 1;
+        self_.meta[ty].reg_layout = slot;
     }
     return is_b, Error.none;
 }
@@ -1745,14 +1726,14 @@ fn isRecursive(self_: Types&, ty: Ty) -> bool, Error {
     if self_.node(ty).tag != Tag.nominal { return false, Error.none; }
     let _, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
-    return self_.recursive_[ty].present, Error.none;
+    return self_.meta[ty].recursive_.present, Error.none;
 }
 // The machine words of a boxed value's block: a recursive type's contents,
 // otherwise its flat form.
 fn blockFlat(self_: Types&, ty: Ty) -> const ValType[:], Error {
     let words, error = flat(self_, ty);
     if error != Error.none { return words, error; }
-    if self_.recursive_[ty].present { return layoutSlice(self_, self_.recursive_[ty]), Error.none; }
+    if self_.meta[ty].recursive_.present { return layoutSlice(self_, self_.meta[ty].recursive_), Error.none; }
     return words, Error.none;
 }
 fn wordBytes(words: const ValType[:]) -> u32 {
@@ -1770,9 +1751,9 @@ fn alignUp(v: u32, a: u32) -> u32 {
 // triggers on sums that already hold memory (preserving zero-leak scope-arena
 // rewind for pure-data mutable arrays).
 recursive fn tyHoldsMemory(self_: Types&, ty: Ty) -> bool, Error {
-    let cached = self_.holds_mem_vals[ty];
+    let cached = self_.meta[ty].holds_mem;
     if cached != 0 { return cached == 2, Error.none; }
-    if self_.recursive_[ty].present || self_.in_holds_mem[ty] {
+    if self_.meta[ty].recursive_.present || self_.meta[ty].in_holds_mem {
         return true, Error.none;
     }
     let n = self_.node(ty);
@@ -1803,25 +1784,25 @@ recursive fn tyHoldsMemory(self_: Types&, ty: Ty) -> bool, Error {
             let is_pk, pkerr = computePackedBitfield(self_, ty);
             if pkerr != Error.none { return false, pkerr; }
             if is_pk {
-                self_.holds_mem_vals[ty] = 1;
+                self_.meta[ty].holds_mem = 1;
                 return false, Error.none;
             }
-            self_.in_holds_mem[ty] = true;
+            self_.meta[ty].in_holds_mem = true;
             let cases, cerr = variants(self_, ty);
-            if cerr != Error.none { self_.in_holds_mem[ty] = false; return false, cerr; }
+            if cerr != Error.none { self_.meta[ty].in_holds_mem = false; return false, cerr; }
             for ci in 0..(cases.len as i64) {
                 let h, err = tyHoldsMemory(self_, self_.variant_payloads[cases.payloads + ci]);
-                if err != Error.none { self_.in_holds_mem[ty] = false; return false, err; }
+                if err != Error.none { self_.meta[ty].in_holds_mem = false; return false, err; }
                 if h { res = true; break; }
             }
-            self_.in_holds_mem[ty] = false;
+            self_.meta[ty].in_holds_mem = false;
         },
     }
-    self_.holds_mem_vals[ty] = if res { 2 } else { 1 };
+    self_.meta[ty].holds_mem = if res { 2 } else { 1 };
     return res, Error.none;
 }
 fn variantOutlinedBit(self_: const Types&, ty: Ty, ci: i64) -> bool {
-    return ci >= 0 && ci < 64 && ((self_.outlined_mask[ty] >> (ci as u64)) & 1) != 0;
+    return ci >= 0 && ci < 64 && ((self_.meta[ty].outlined_mask >> (ci as u64)) & 1) != 0;
 }
 fn variantOutlined(self_: Types&, ty: Ty, ci: i64) -> bool, Error {
     if self_.node(ty).tag != Tag.nominal || ci < 0 || ci >= 64 { return false, Error.none; }
@@ -1833,15 +1814,15 @@ fn hasOutlinedVariants(self_: Types&, ty: Ty) -> bool, Error {
     if self_.node(ty).tag != Tag.nominal { return false, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, err; }
-    return self_.outlined_mask[ty] != 0, Error.none;
+    return self_.meta[ty].outlined_mask != 0, Error.none;
 }
 fn nullableNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, Error {
     if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, 0, 0, 0, err; }
-    if self_.outlined_computed[ty] != 2 { return false, 0, 0, 0, Error.none; }
-    let cases = self_.variant_cache[ty].value;
-    let null_i = self_.niche_null_idx[ty] as i64;
+    if self_.meta[ty].outlined_computed != 2 { return false, 0, 0, 0, Error.none; }
+    let cases = self_.meta[ty].variant_cache.value;
+    let null_i = self_.meta[ty].niche_null_idx as i64;
     let some_i = 1 - null_i;
     return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], Error.none;
 }
@@ -1849,51 +1830,51 @@ fn scalarNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, u32, u32, bool, Err
     if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, 0, false, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, 0, 0, 0, 0, 0, false, err; }
-    if self_.outlined_computed[ty] != 3 { return false, 0, 0, 0, 0, 0, false, Error.none; }
-    let cases = self_.variant_cache[ty].value;
-    let null_i = self_.niche_null_idx[ty] as i64;
+    if self_.meta[ty].outlined_computed != 3 { return false, 0, 0, 0, 0, 0, false, Error.none; }
+    let cases = self_.meta[ty].variant_cache.value;
+    let null_i = self_.meta[ty].niche_null_idx as i64;
     let some_i = 1 - null_i;
-    let nmem = self_.niche_mem[ty];
-    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.niche_sentinel[ty], (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
+    let nmem = self_.meta[ty].niche_mem;
+    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.meta[ty].niche_sentinel, (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
 }
 fn fieldNiche(self_: Types&, ty: Ty) -> bool, u32, u32, Ty, u32, u32, Error {
     if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, 0, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, 0, 0, 0, 0, 0, err; }
-    if self_.outlined_computed[ty] != 4 { return false, 0, 0, 0, 0, 0, Error.none; }
-    let cases = self_.variant_cache[ty].value;
-    let null_i = self_.niche_null_idx[ty] as i64;
+    if self_.meta[ty].outlined_computed != 4 { return false, 0, 0, 0, 0, 0, Error.none; }
+    let cases = self_.meta[ty].variant_cache.value;
+    let null_i = self_.meta[ty].niche_null_idx as i64;
     let some_i = 1 - null_i;
-    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.niche_sentinel[ty], self_.niche_word_idx[ty], Error.none;
+    return true, self_.variant_tags[cases.tags + null_i], self_.variant_tags[cases.tags + some_i], self_.variant_payloads[cases.payloads + some_i], self_.meta[ty].niche_sentinel, self_.meta[ty].niche_word_idx, Error.none;
 }
 fn disjointNiche(self_: Types&, ty: Ty) -> bool, u32, u32, u32, u32, bool, Error {
     if self_.node(ty).tag != Tag.nominal { return false, 0, 0, 0, 0, false, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, 0, 0, 0, 0, false, err; }
-    if self_.outlined_computed[ty] != 5 { return false, 0, 0, 0, 0, false, Error.none; }
-    let cases = self_.variant_cache[ty].value;
-    let low_i = self_.niche_null_idx[ty] as i64;
+    if self_.meta[ty].outlined_computed != 5 { return false, 0, 0, 0, 0, false, Error.none; }
+    let cases = self_.meta[ty].variant_cache.value;
+    let low_i = self_.meta[ty].niche_null_idx as i64;
     let high_i = 1 - low_i;
-    let nmem = self_.niche_mem[ty];
-    return true, self_.variant_tags[cases.tags + low_i], self_.variant_tags[cases.tags + high_i], self_.niche_sentinel[ty], (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
+    let nmem = self_.meta[ty].niche_mem;
+    return true, self_.variant_tags[cases.tags + low_i], self_.variant_tags[cases.tags + high_i], self_.meta[ty].niche_sentinel, (nmem & 7) as u32, (nmem & 8) != 0, Error.none;
 }
 fn anyNiche(self_: Types&, ty: Ty) -> bool, Error {
     if self_.node(ty).tag != Tag.nominal { return false, Error.none; }
     let _, err = flatSlot(self_, ty);
     if err != Error.none { return false, err; }
-    let oc = self_.outlined_computed[ty];
+    let oc = self_.meta[ty].outlined_computed;
     return oc == 2 || oc == 3 || oc == 4 || oc == 5, Error.none;
 }
 fn tryFindFieldNiche(self_: Types&, p_some: Ty) -> bool, u32, u32, Error {
     let pn = self_.node(p_some);
     if pn.tag != Tag.record && pn.tag != Tag.tuple { return false, 0, 0, Error.none; }
-    if self_.recursive_[p_some].present || self_.layouts[p_some].len == 0 { return false, 0, 0, Error.none; }
+    if self_.meta[p_some].recursive_.present || self_.meta[p_some].layout.len == 0 { return false, 0, 0, Error.none; }
     let holds, herr = tyHoldsMemory(self_, p_some);
     if herr != Error.none || holds { return false, 0, 0, herr; }
     var word_off: u32 = 0;
     for fi in 0..(pn.b as i64) {
         let fty = if pn.tag == Tag.record { recordField(self_, p_some, fi).ty } else { self_.words[pn.a + fi] };
-        let fw = self_.layouts[fty].len;
+        let fw = self_.meta[fty].layout.len;
         if fw == 1 {
             let ok, sent, nb, ns = scalarNicheInfo(self_, fty);
             if ok {
@@ -1901,12 +1882,12 @@ fn tryFindFieldNiche(self_: Types&, p_some: Ty) -> bool, u32, u32, Error {
                 var fsigned = false;
                 if fty == boolean { fbytes = 1; fsigned = false; }
                 else if self_.node(fty).tag == Tag.domain { fbytes = domainMemBytes(self_, fty); fsigned = domainMemSigned(self_, fty); }
-                else if self_.node(fty).tag == Tag.nominal && self_.packed_checked[fty] == 2 {
-                    fbytes = self_.packed_carrier_bytes[fty] as u32;
+                else if self_.node(fty).tag == Tag.nominal && self_.meta[fty].packed_checked == 2 {
+                    fbytes = self_.meta[fty].packed_carrier_bytes as u32;
                     fsigned = false;
                 }
-                else if self_.node(fty).tag == Tag.nominal && self_.outlined_computed[fty] == 3 {
-                    let fm = self_.niche_mem[fty];
+                else if self_.node(fty).tag == Tag.nominal && self_.meta[fty].outlined_computed == 3 {
+                    let fm = self_.meta[fty].niche_mem;
                     fbytes = (fm & 7) as u32;
                     fsigned = (fm & 8) != 0;
                 }
@@ -1922,54 +1903,54 @@ fn tryFindFieldNiche(self_: Types&, p_some: Ty) -> bool, u32, u32, Error {
 // Computes cold-variant outlining, 2-variant scalar-domain niche, record/tuple
 // field niche, disjoint-domain niche, and 2-variant nullable-pointer niche.
 fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
-    if self_.outlined_computed[ty] != 0 { return Error.none; }
-    if self_.recursive_[ty].present || cases.len <= 1 || cases.len > 64 {
-        self_.outlined_mask[ty] = 0;
-        self_.outlined_computed[ty] = 1;
+    if self_.meta[ty].outlined_computed != 0 { return Error.none; }
+    if self_.meta[ty].recursive_.present || cases.len <= 1 || cases.len > 64 {
+        self_.meta[ty].outlined_mask = 0;
+        self_.meta[ty].outlined_computed = 1;
         return Error.none;
     }
     if cases.len == 2 {
         let p0 = self_.variant_payloads[cases.payloads];
         let p1 = self_.variant_payloads[cases.payloads + 1];
-        if self_.layouts[p0].len == 0 {
+        if self_.meta[p0].layout.len == 0 {
             let ok, sent, nb, ns = scalarNicheInfo(self_, p1);
             if ok {
-                self_.outlined_mask[ty] = 0;
-                self_.outlined_computed[ty] = 3;
-                self_.niche_null_idx[ty] = 0;
-                self_.niche_sentinel[ty] = sent;
-                self_.niche_mem[ty] = (nb as u8) | (if ns { 8 } else { 0 });
+                self_.meta[ty].outlined_mask = 0;
+                self_.meta[ty].outlined_computed = 3;
+                self_.meta[ty].niche_null_idx = 0;
+                self_.meta[ty].niche_sentinel = sent;
+                self_.meta[ty].niche_mem = (nb as u8) | (if ns { 8 } else { 0 });
                 return Error.none;
             }
             let fok, fsent, fword, ferr = tryFindFieldNiche(self_, p1);
             if ferr != Error.none { return ferr; }
             if fok {
-                self_.outlined_mask[ty] = 0;
-                self_.outlined_computed[ty] = 4;
-                self_.niche_null_idx[ty] = 0;
-                self_.niche_sentinel[ty] = fsent;
-                self_.niche_word_idx[ty] = fword;
+                self_.meta[ty].outlined_mask = 0;
+                self_.meta[ty].outlined_computed = 4;
+                self_.meta[ty].niche_null_idx = 0;
+                self_.meta[ty].niche_sentinel = fsent;
+                self_.meta[ty].niche_word_idx = fword;
                 return Error.none;
             }
         }
-        if self_.layouts[p1].len == 0 {
+        if self_.meta[p1].layout.len == 0 {
             let ok, sent, nb, ns = scalarNicheInfo(self_, p0);
             if ok {
-                self_.outlined_mask[ty] = 0;
-                self_.outlined_computed[ty] = 3;
-                self_.niche_null_idx[ty] = 1;
-                self_.niche_sentinel[ty] = sent;
-                self_.niche_mem[ty] = (nb as u8) | (if ns { 8 } else { 0 });
+                self_.meta[ty].outlined_mask = 0;
+                self_.meta[ty].outlined_computed = 3;
+                self_.meta[ty].niche_null_idx = 1;
+                self_.meta[ty].niche_sentinel = sent;
+                self_.meta[ty].niche_mem = (nb as u8) | (if ns { 8 } else { 0 });
                 return Error.none;
             }
             let fok, fsent, fword, ferr = tryFindFieldNiche(self_, p0);
             if ferr != Error.none { return ferr; }
             if fok {
-                self_.outlined_mask[ty] = 0;
-                self_.outlined_computed[ty] = 4;
-                self_.niche_null_idx[ty] = 1;
-                self_.niche_sentinel[ty] = fsent;
-                self_.niche_word_idx[ty] = fword;
+                self_.meta[ty].outlined_mask = 0;
+                self_.meta[ty].outlined_computed = 4;
+                self_.meta[ty].niche_null_idx = 1;
+                self_.meta[ty].niche_sentinel = fsent;
+                self_.meta[ty].niche_word_idx = fword;
                 return Error.none;
             }
         }
@@ -1986,11 +1967,11 @@ fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
                 else if hi1 < lo0 { matched = true; low_i = 1; split = lo0; hi_all = hi0; }
                 if matched {
                     let nb: u8 = if hi_all <= 255 { 1 } else if hi_all <= 65535 { 2 } else { 4 };
-                    self_.outlined_mask[ty] = 0;
-                    self_.outlined_computed[ty] = 5;
-                    self_.niche_null_idx[ty] = low_i;
-                    self_.niche_sentinel[ty] = split;
-                    self_.niche_mem[ty] = nb;
+                    self_.meta[ty].outlined_mask = 0;
+                    self_.meta[ty].outlined_computed = 5;
+                    self_.meta[ty].niche_null_idx = low_i;
+                    self_.meta[ty].niche_sentinel = split;
+                    self_.meta[ty].niche_mem = nb;
                     return Error.none;
                 }
             } else if (s0 || hi0 <= 0x7fffffff) && (s1 || hi1 <= 0x7fffffff) {
@@ -2007,11 +1988,11 @@ fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
                 else if hi1_s < lo0_s { matched = true; low_i = 1; split = lo0; lo_all = lo1_s; hi_all = hi0_s; }
                 if matched {
                     let nb: u8 = if lo_all >= -128 && hi_all <= 127 { 1 } else if lo_all >= -32768 && hi_all <= 32767 { 2 } else { 4 };
-                    self_.outlined_mask[ty] = 0;
-                    self_.outlined_computed[ty] = 5;
-                    self_.niche_null_idx[ty] = low_i;
-                    self_.niche_sentinel[ty] = split;
-                    self_.niche_mem[ty] = nb | 8;
+                    self_.meta[ty].outlined_mask = 0;
+                    self_.meta[ty].outlined_computed = 5;
+                    self_.meta[ty].niche_null_idx = low_i;
+                    self_.meta[ty].niche_sentinel = split;
+                    self_.meta[ty].niche_mem = nb | 8;
                     return Error.none;
                 }
             }
@@ -2020,8 +2001,8 @@ fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
     let holds, herr = tyHoldsMemory(self_, ty);
     if herr != Error.none { return herr; }
     if !holds {
-        self_.outlined_mask[ty] = 0;
-        self_.outlined_computed[ty] = 1;
+        self_.meta[ty].outlined_mask = 0;
+        self_.meta[ty].outlined_computed = 1;
         return Error.none;
     }
     var min_psize: u32 = 0xffffffff;
@@ -2030,67 +2011,67 @@ fn computeSumOutlining(self_: Types&, ty: Ty, cases: Variants) -> Error {
         let pty = self_.variant_payloads[cases.payloads + ci];
         let cerr = computeMemLayout(self_, pty);
         if cerr != Error.none { return cerr; }
-        let psz = self_.flat_bytes_vals[pty];
+        let psz = self_.meta[pty].flat_bytes;
         if psz < min_psize { min_psize = psz; }
         if psz > max_psize { max_psize = psz; }
     }
     if !(max_psize > 24 && (min_psize == 0 || max_psize >= 2 * min_psize + 16)) {
-        self_.outlined_mask[ty] = 0;
-        self_.outlined_computed[ty] = 1;
+        self_.meta[ty].outlined_mask = 0;
+        self_.meta[ty].outlined_computed = 1;
         return Error.none;
     }
     let cap: u32 = if min_psize > 24 { min_psize } else { 24 };
     var mask: u64 = 0;
     for ci in 0..(cases.len as i64) {
         let pty = self_.variant_payloads[cases.payloads + ci];
-        let psz = self_.flat_bytes_vals[pty];
-        if psz > cap && !self_.recursive_[pty].present {
+        let psz = self_.meta[pty].flat_bytes;
+        if psz > cap && !self_.meta[pty].recursive_.present {
             mask |= (1 as u64) << (ci as u64);
         }
     }
-    self_.outlined_mask[ty] = mask;
+    self_.meta[ty].outlined_mask = mask;
     if cases.len == 2 {
         let p0 = self_.variant_payloads[cases.payloads];
         let p1 = self_.variant_payloads[cases.payloads + 1];
-        if self_.layouts[p0].len == 0 && self_.flat_bytes_vals[p0] == 0 && ((mask & 2) != 0) {
-            self_.outlined_computed[ty] = 2;
-            self_.niche_null_idx[ty] = 0;
+        if self_.meta[p0].layout.len == 0 && self_.meta[p0].flat_bytes == 0 && ((mask & 2) != 0) {
+            self_.meta[ty].outlined_computed = 2;
+            self_.meta[ty].niche_null_idx = 0;
             return Error.none;
         }
-        if self_.layouts[p1].len == 0 && self_.flat_bytes_vals[p1] == 0 && ((mask & 1) != 0) {
-            self_.outlined_computed[ty] = 2;
-            self_.niche_null_idx[ty] = 1;
+        if self_.meta[p1].layout.len == 0 && self_.meta[p1].flat_bytes == 0 && ((mask & 1) != 0) {
+            self_.meta[ty].outlined_computed = 2;
+            self_.meta[ty].niche_null_idx = 1;
             return Error.none;
         }
     }
-    self_.outlined_computed[ty] = 1;
+    self_.meta[ty].outlined_computed = 1;
     return Error.none;
 }
 // Computes and caches byte size, alignment (1/2/4), plain-memory flag, block bytes,
 // and alignment-sorted field/item byte offsets for `ty`.
 recursive fn computeMemLayout(self_: Types&, ty: Ty) -> Error {
-    if self_.flat_bytes_vals[ty] != 0xffffffff && self_.block_bytes_vals[ty] != 0xffffffff {
+    if self_.meta[ty].flat_bytes != 0xffffffff && self_.meta[ty].block_bytes != 0xffffffff {
         return Error.none;
     }
-    if self_.in_mem_layout[ty] {
+    if self_.meta[ty].in_mem_layout {
         return Error.none;
     }
     let _, ferr = flatSlot(self_, ty);
     if ferr != Error.none { return ferr; }
-    if self_.flat_bytes_vals[ty] != 0xffffffff && self_.block_bytes_vals[ty] != 0xffffffff {
+    if self_.meta[ty].flat_bytes != 0xffffffff && self_.meta[ty].block_bytes != 0xffffffff {
         return Error.none;
     }
     let n = self_.node(ty);
-    let is_rec = n.tag == Tag.nominal && self_.recursive_[ty].present;
+    let is_rec = n.tag == Tag.nominal && self_.meta[ty].recursive_.present;
     if is_rec {
-        self_.flat_bytes_vals[ty] = 4;
-        self_.flat_align_vals[ty] = 4;
-        self_.plain_mem_vals[ty] = 2;
-        if self_.in_layout[ty] { return Error.none; }
+        self_.meta[ty].flat_bytes = 4;
+        self_.meta[ty].flat_align = 4;
+        self_.meta[ty].plain_mem = 2;
+        if self_.meta[ty].in_layout { return Error.none; }
     }
-    self_.in_mem_layout[ty] = true;
+    self_.meta[ty].in_mem_layout = true;
     let err = computeMemLayoutBody(self_, ty, n, is_rec);
-    self_.in_mem_layout[ty] = false;
+    self_.meta[ty].in_mem_layout = false;
     return err;
 }
 recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) -> Error {
@@ -2099,10 +2080,10 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             let inner = self_.words[n.a + 2];
             let err = computeMemLayout(self_, inner);
             if err != Error.none { return err; }
-            self_.flat_bytes_vals[ty] = self_.flat_bytes_vals[inner];
-            self_.flat_align_vals[ty] = self_.flat_align_vals[inner];
-            self_.plain_mem_vals[ty] = self_.plain_mem_vals[inner];
-            self_.block_bytes_vals[ty] = self_.block_bytes_vals[inner];
+            self_.meta[ty].flat_bytes = self_.meta[inner].flat_bytes;
+            self_.meta[ty].flat_align = self_.meta[inner].flat_align;
+            self_.meta[ty].plain_mem = self_.meta[inner].plain_mem;
+            self_.meta[ty].block_bytes = self_.meta[inner].block_bytes;
             return Error.none;
         },
         record, tuple => {
@@ -2128,10 +2109,10 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                     } else {
                         self_.words[(n.a as i64) + i]
                     };
-                    let falign = self_.flat_align_vals[fty];
+                    let falign = self_.meta[fty].flat_align;
                     if falign != tier { continue; }
-                    if self_.plain_mem_vals[fty] != 2 { all_plain = false; }
-                    let fsize = self_.flat_bytes_vals[fty];
+                    if self_.meta[fty].plain_mem != 2 { all_plain = false; }
+                    let fsize = self_.meta[fty].flat_bytes;
                     if fsize == 0 {
                         self_.field_byte_offs[start + i] = off;
                         continue;
@@ -2144,32 +2125,32 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 }
             }
             let total = alignUp(off, max_align);
-            self_.field_byte_offs_slot[ty] = Slot { true, start as u32, count as u32 };
-            self_.flat_bytes_vals[ty] = total;
-            self_.flat_align_vals[ty] = max_align as u8;
-            self_.plain_mem_vals[ty] = if all_plain { 2 } else { 1 };
-            self_.block_bytes_vals[ty] = total;
+            self_.meta[ty].field_byte_offs = Slot { true, start as u32, count as u32 };
+            self_.meta[ty].flat_bytes = total;
+            self_.meta[ty].flat_align = max_align as u8;
+            self_.meta[ty].plain_mem = if all_plain { 2 } else { 1 };
+            self_.meta[ty].block_bytes = total;
             return Error.none;
         },
         nominal => {
             let is_pk, pkerr = computePackedBitfield(self_, ty);
             if pkerr != Error.none { return pkerr; }
             if is_pk {
-                let cbytes = self_.packed_carrier_bytes[ty] as u32;
-                self_.block_bytes_vals[ty] = cbytes;
-                self_.flat_bytes_vals[ty] = cbytes;
-                self_.flat_align_vals[ty] = if cbytes >= 4 { 4 } else { cbytes as u8 };
-                self_.plain_mem_vals[ty] = if cbytes >= 4 { 2 } else { 1 };
+                let cbytes = self_.meta[ty].packed_carrier_bytes as u32;
+                self_.meta[ty].block_bytes = cbytes;
+                self_.meta[ty].flat_bytes = cbytes;
+                self_.meta[ty].flat_align = if cbytes >= 4 { 4 } else { cbytes as u8 };
+                self_.meta[ty].plain_mem = if cbytes >= 4 { 2 } else { 1 };
                 return Error.none;
             }
             let cases, cerr = variants(self_, ty);
             if cerr != Error.none { return cerr; }
             if cases.len == 0 {
-                self_.block_bytes_vals[ty] = 0;
+                self_.meta[ty].block_bytes = 0;
                 if !is_rec {
-                    self_.flat_bytes_vals[ty] = 0;
-                    self_.flat_align_vals[ty] = 1;
-                    self_.plain_mem_vals[ty] = 2;
+                    self_.meta[ty].flat_bytes = 0;
+                    self_.meta[ty].flat_align = 1;
+                    self_.meta[ty].plain_mem = 2;
                 }
                 return Error.none;
             }
@@ -2177,38 +2158,38 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 let pty = self_.variant_payloads[cases.payloads];
                 let err = computeMemLayout(self_, pty);
                 if err != Error.none { return err; }
-                self_.block_bytes_vals[ty] = self_.flat_bytes_vals[pty];
+                self_.meta[ty].block_bytes = self_.meta[pty].flat_bytes;
                 if !is_rec {
-                    self_.flat_bytes_vals[ty] = self_.flat_bytes_vals[pty];
-                    self_.flat_align_vals[ty] = self_.flat_align_vals[pty];
-                    self_.plain_mem_vals[ty] = self_.plain_mem_vals[pty];
+                    self_.meta[ty].flat_bytes = self_.meta[pty].flat_bytes;
+                    self_.meta[ty].flat_align = self_.meta[pty].flat_align;
+                    self_.meta[ty].plain_mem = self_.meta[pty].plain_mem;
                 }
                 return Error.none;
             }
-            if !is_rec && self_.outlined_computed[ty] == 2 {
-                self_.block_bytes_vals[ty] = 4;
-                self_.flat_bytes_vals[ty] = 4;
-                self_.flat_align_vals[ty] = 4;
-                self_.plain_mem_vals[ty] = 2;
+            if !is_rec && self_.meta[ty].outlined_computed == 2 {
+                self_.meta[ty].block_bytes = 4;
+                self_.meta[ty].flat_bytes = 4;
+                self_.meta[ty].flat_align = 4;
+                self_.meta[ty].plain_mem = 2;
                 return Error.none;
             }
-            if !is_rec && (self_.outlined_computed[ty] == 3 || self_.outlined_computed[ty] == 5) {
-                let nb = (self_.niche_mem[ty] & 7) as u32;
-                self_.block_bytes_vals[ty] = nb;
-                self_.flat_bytes_vals[ty] = nb;
-                self_.flat_align_vals[ty] = nb as u8;
-                self_.plain_mem_vals[ty] = if nb == 4 { 2 } else { 1 };
+            if !is_rec && (self_.meta[ty].outlined_computed == 3 || self_.meta[ty].outlined_computed == 5) {
+                let nb = (self_.meta[ty].niche_mem & 7) as u32;
+                self_.meta[ty].block_bytes = nb;
+                self_.meta[ty].flat_bytes = nb;
+                self_.meta[ty].flat_align = nb as u8;
+                self_.meta[ty].plain_mem = if nb == 4 { 2 } else { 1 };
                 return Error.none;
             }
-            if !is_rec && self_.outlined_computed[ty] == 4 {
-                let some_i = 1 - (self_.niche_null_idx[ty] as i64);
+            if !is_rec && self_.meta[ty].outlined_computed == 4 {
+                let some_i = 1 - (self_.meta[ty].niche_null_idx as i64);
                 let pty = self_.variant_payloads[cases.payloads + some_i];
                 let err = computeMemLayout(self_, pty);
                 if err != Error.none { return err; }
-                self_.block_bytes_vals[ty] = self_.flat_bytes_vals[pty];
-                self_.flat_bytes_vals[ty] = self_.flat_bytes_vals[pty];
-                self_.flat_align_vals[ty] = self_.flat_align_vals[pty];
-                self_.plain_mem_vals[ty] = self_.plain_mem_vals[pty];
+                self_.meta[ty].block_bytes = self_.meta[pty].flat_bytes;
+                self_.meta[ty].flat_bytes = self_.meta[pty].flat_bytes;
+                self_.meta[ty].flat_align = self_.meta[pty].flat_align;
+                self_.meta[ty].plain_mem = self_.meta[pty].plain_mem;
                 return Error.none;
             }
             var max_tag: u32 = 0;
@@ -2222,11 +2203,11 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 let err = computeMemLayout(self_, pty);
                 if err != Error.none { return err; }
                 let is_out = !is_rec && variantOutlinedBit(self_, ty, ci);
-                let psz = if is_out { 4 } else { self_.flat_bytes_vals[pty] };
-                let pal = if is_out { 4 } else { self_.flat_align_vals[pty] as u32 };
+                let psz = if is_out { 4 } else { self_.meta[pty].flat_bytes };
+                let pal = if is_out { 4 } else { self_.meta[pty].flat_align as u32 };
                 if psz > max_psize { max_psize = psz; }
                 if psz > 0 && pal > max_palign { max_palign = pal; }
-                if !is_out && self_.plain_mem_vals[pty] != 2 { all_pplain = false; }
+                if !is_out && self_.meta[pty].plain_mem != 2 { all_pplain = false; }
             }
             var tag_bytes: u32 = 4;
             var sum_align: u32 = 4;
@@ -2253,11 +2234,11 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             let bwords, bwerr = blockFlat(self_, ty);
             if bwerr != Error.none { return bwerr; }
             let sum_plain: u8 = if tag_bytes == 4 && all_pplain && wordBytes(bwords) == sum_size { 2 } else { 1 };
-            self_.block_bytes_vals[ty] = sum_size;
+            self_.meta[ty].block_bytes = sum_size;
             if !is_rec {
-                self_.flat_bytes_vals[ty] = sum_size;
-                self_.flat_align_vals[ty] = sum_align as u8;
-                self_.plain_mem_vals[ty] = sum_plain;
+                self_.meta[ty].flat_bytes = sum_size;
+                self_.meta[ty].flat_align = sum_align as u8;
+                self_.meta[ty].plain_mem = sum_plain;
             }
             return Error.none;
         },
@@ -2265,10 +2246,10 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             let words, error = flat(self_, ty);
             if error != Error.none { return error; }
             let bytes = wordBytes(words);
-            self_.flat_bytes_vals[ty] = bytes;
-            self_.flat_align_vals[ty] = if bytes == 0 { 1 } else { 4 };
-            self_.plain_mem_vals[ty] = 2;
-            self_.block_bytes_vals[ty] = bytes;
+            self_.meta[ty].flat_bytes = bytes;
+            self_.meta[ty].flat_align = if bytes == 0 { 1 } else { 4 };
+            self_.meta[ty].plain_mem = 2;
+            self_.meta[ty].block_bytes = bytes;
             return Error.none;
         },
     }
@@ -2276,33 +2257,33 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
 fn blockBytes(self_: Types&, ty: Ty) -> u32, Error {
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
-    return self_.block_bytes_vals[ty], Error.none;
+    return self_.meta[ty].block_bytes, Error.none;
 }
 // A value's register words: its flat words, or one pointer if boxed.
 fn layout(self_: Types&, ty: Ty) -> const ValType[:], Error {
-    let rslot = self_.reg_layouts[ty];
+    let rslot = self_.meta[ty].reg_layout;
     if rslot.present { return layoutSlice(self_, rslot), Error.none; }
     let is_boxed, error = boxed(self_, ty);
     if error != Error.none { return self_.layout_words[0..0], error; }
     if is_boxed { return onePointer(self_), Error.none; }
     let fslot, ferr = flatSlot(self_, ty);
     if ferr != Error.none { return self_.layout_words[0..0], ferr; }
-    self_.reg_layouts[ty] = fslot;
+    self_.meta[ty].reg_layout = fslot;
     return layoutSlice(self_, fslot), Error.none;
 }
 // Bytes of a value's flat form in memory.
 fn flatBytes(self_: Types&, ty: Ty) -> u32, Error {
-    let cached = self_.flat_bytes_vals[ty];
+    let cached = self_.meta[ty].flat_bytes;
     if cached != 0xffffffff { return cached, Error.none; }
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
-    return self_.flat_bytes_vals[ty], Error.none;
+    return self_.meta[ty].flat_bytes, Error.none;
 }
 fn isPlainMem(self_: Types&, ty: Ty) -> bool, Error {
-    if self_.plain_mem_vals[ty] != 0 { return self_.plain_mem_vals[ty] == 2, Error.none; }
+    if self_.meta[ty].plain_mem != 0 { return self_.meta[ty].plain_mem == 2, Error.none; }
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return false, err; }
-    return self_.plain_mem_vals[ty] == 2, Error.none;
+    return self_.meta[ty].plain_mem == 2, Error.none;
 }
 // Tag byte width (1/2/4) and payload byte offset for a multi-constructor nominal.
 fn sumTagInfo(self_: Types&, ty: Ty) -> u32, u32, Error {
@@ -2311,7 +2292,7 @@ fn sumTagInfo(self_: Types&, ty: Ty) -> u32, u32, Error {
     let cases, cerr = variants(self_, ty);
     if cerr != Error.none { return 4, 4, cerr; }
     if cases.len <= 1 { return 0, 0, Error.none; }
-    if self_.outlined_computed[ty] == 2 { return 4, 0, Error.none; }
+    if self_.meta[ty].outlined_computed == 2 { return 4, 0, Error.none; }
     var max_tag: u32 = 0;
     var max_psize: u32 = 0;
     var max_palign: u32 = 1;
@@ -2319,9 +2300,9 @@ fn sumTagInfo(self_: Types&, ty: Ty) -> u32, u32, Error {
         let ctag = self_.variant_tags[cases.tags + ci];
         if ctag > max_tag { max_tag = ctag; }
         let pty = self_.variant_payloads[cases.payloads + ci];
-        let is_out = !self_.recursive_[ty].present && variantOutlinedBit(self_, ty, ci);
-        let psz = if is_out { 4 } else { self_.flat_bytes_vals[pty] };
-        let pal = if is_out { 4 } else { self_.flat_align_vals[pty] as u32 };
+        let is_out = !self_.meta[ty].recursive_.present && variantOutlinedBit(self_, ty, ci);
+        let psz = if is_out { 4 } else { self_.meta[pty].flat_bytes };
+        let pal = if is_out { 4 } else { self_.meta[pty].flat_align as u32 };
         if psz > max_psize { max_psize = psz; }
         if psz > 0 && pal > max_palign { max_palign = pal; }
     }
@@ -2337,25 +2318,25 @@ fn sumTagInfo(self_: Types&, ty: Ty) -> u32, u32, Error {
 }
 // Cached byte offset of record field `index` in flat form.
 fn recordFieldByteOffset(self_: Types&, ty: Ty, index: i64) -> u32, Error {
-    let cached = self_.field_byte_offs_slot[ty];
+    let cached = self_.meta[ty].field_byte_offs;
     if cached.present { return self_.field_byte_offs[(cached.start as i64) + index], Error.none; }
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
-    let slot = self_.field_byte_offs_slot[ty];
+    let slot = self_.meta[ty].field_byte_offs;
     return self_.field_byte_offs[(slot.start as i64) + index], Error.none;
 }
 // Cached byte offset of tuple item `index` in flat form.
 fn tupleItemByteOffset(self_: Types&, ty: Ty, index: i64) -> u32, Error {
-    let cached = self_.field_byte_offs_slot[ty];
+    let cached = self_.meta[ty].field_byte_offs;
     if cached.present { return self_.field_byte_offs[(cached.start as i64) + index], Error.none; }
     let err = computeMemLayout(self_, ty);
     if err != Error.none { return 0, err; }
-    let slot = self_.field_byte_offs_slot[ty];
+    let slot = self_.meta[ty].field_byte_offs;
     return self_.field_byte_offs[(slot.start as i64) + index], Error.none;
 }
 // Cached register word offset and width of record field `index`.
 fn recordFieldWordSlice(self_: Types&, ty: Ty, index: i64) -> u32, u32, Error {
-    var cached = self_.field_word_offs_slot[ty];
+    var cached = self_.meta[ty].field_word_offs;
     if !cached.present {
         let n = self_.node(ty);
         let count = n.b as i64;
@@ -2371,7 +2352,7 @@ fn recordFieldWordSlice(self_: Types&, ty: Ty, index: i64) -> u32, u32, Error {
         let start = self_.field_word_offs.len as u32;
         self_.field_word_offs.append(offs[..]);
         cached = Slot { true, start, (count + 1) as u32 };
-        self_.field_word_offs_slot[ty] = cached;
+        self_.meta[ty].field_word_offs = cached;
     }
     let base = (cached.start as i64) + index;
     let s = self_.field_word_offs[base];
@@ -2384,30 +2365,30 @@ fn flat(self_: Types&, ty: Ty) -> const ValType[:], Error {
     return layoutSlice(self_, slot), error;
 }
 recursive fn flatSlot(self_: Types&, ty: Ty) -> Slot, Error {
-    if self_.layouts[ty].present { return self_.layouts[ty], Error.none; }
-    if self_.in_layout[ty] {
+    if self_.meta[ty].layout.present { return self_.meta[ty].layout, Error.none; }
+    if self_.meta[ty].in_layout {
         // A nominal reached from its own layout is held by pointer.
         if self_.node(ty).tag == Tag.nominal {
-            if !self_.recursive_[ty].present { self_.recursive_[ty] = Slot { true, 0, 0 }; }
+            if !self_.meta[ty].recursive_.present { self_.meta[ty].recursive_ = Slot { true, 0, 0 }; }
             return Slot { true, 0, 1 }, Error.none;
         }
         self_.failure_reason = "recursive data type needs an indirection";
         return Slot {}, Error.unsupported;
     }
-    self_.in_layout[ty] = true;
+    self_.meta[ty].in_layout = true;
     let mark = self_.scratch_layout_len;
     let error = flatWords(self_, ty);
-    self_.in_layout[ty] = false;
+    self_.meta[ty].in_layout = false;
     if error != Error.none { self_.scratch_layout_len = mark; return Slot {}, error; }
     let owned = Slot { true, self_.layout_words.len as u32, (self_.scratch_layout_len - mark) as u32 };
     self_.layout_words.append(self_.scratch_layout[mark..self_.scratch_layout_len]);
     self_.scratch_layout_len = mark;
-    if self_.recursive_[ty].present {
-        self_.recursive_[ty] = owned;
-        self_.layouts[ty] = Slot { true, 0, 1 };
-        return self_.layouts[ty], Error.none;
+    if self_.meta[ty].recursive_.present {
+        self_.meta[ty].recursive_ = owned;
+        self_.meta[ty].layout = Slot { true, 0, 1 };
+        return self_.meta[ty].layout, Error.none;
     }
-    self_.layouts[ty] = owned;
+    self_.meta[ty].layout = owned;
     return owned, Error.none;
 }
 // Pushes the flat words of `ty` on scratch_layout.
@@ -2451,7 +2432,7 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
             let is_pk, pkerr = computePackedBitfield(self_, ty);
             if pkerr != Error.none { return pkerr; }
             if is_pk {
-                if self_.packed_carrier_bytes[ty] == 8 { self_.pushScratchLayout(wasm::VT_i64); }
+                if self_.meta[ty].packed_carrier_bytes == 8 { self_.pushScratchLayout(wasm::VT_i64); }
                 else { self_.pushScratchLayout(i32w); }
                 return Error.none;
             }
@@ -2472,15 +2453,15 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
                 }
                 let oerr = computeSumOutlining(self_, ty, cases);
                 if oerr != Error.none { self_.scratch_len = mark; return oerr; }
-                if self_.outlined_computed[ty] == 2 || self_.outlined_computed[ty] == 3 || self_.outlined_computed[ty] == 5 {
+                if self_.meta[ty].outlined_computed == 2 || self_.meta[ty].outlined_computed == 3 || self_.meta[ty].outlined_computed == 5 {
                     // 2-variant nullable-pointer, scalar-domain, or disjoint-domain niche: single VT_i32.
                     self_.scratch_len = mark;
                     self_.pushScratchLayout(i32w);
                     return Error.none;
                 }
-                if self_.outlined_computed[ty] == 4 {
+                if self_.meta[ty].outlined_computed == 4 {
                     // 2-variant record/tuple field niche: reuse payload's exact register words.
-                    let some_i = 1 - (self_.niche_null_idx[ty] as i64);
+                    let some_i = 1 - (self_.meta[ty].niche_null_idx as i64);
                     let pstart = self_.scratch[mark + some_i * 2];
                     let plen = self_.scratch[mark + some_i * 2 + 1];
                     self_.scratch_len = mark;
@@ -2490,7 +2471,7 @@ recursive fn flatWords(self_: Types&, ty: Ty) -> Error {
                 self_.pushScratchLayout(i32w);
                 var width: i64 = 0;
                 for at in 0..(cases.len as i64) {
-                    if !self_.recursive_[ty].present && variantOutlinedBit(self_, ty, at) {
+                    if !self_.meta[ty].recursive_.present && variantOutlinedBit(self_, ty, at) {
                         self_.scratch[mark + at * 2] = 0;
                         self_.scratch[mark + at * 2 + 1] = 1;
                     }

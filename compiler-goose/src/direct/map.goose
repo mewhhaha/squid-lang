@@ -56,6 +56,18 @@ fn clear(map:U64Map&) {
     map.zero_present=false;map.zero_value=0;map.count=0;
 }
 let empty_cells:Cell[1024]=[Cell{..};1024];
+fn reserve(map:U64Map&,expected:i64) {
+    if map.slots.len!=0 || expected<=0 {return;}
+    var cap:i64=16;
+    let target=expected+expected/2;
+    while cap<target {cap=cap*2;}
+    var remaining=cap;
+    while remaining>0 {
+        let n=min(remaining,empty_cells.len);
+        map.slots.append(empty_cells[..n]);
+        remaining-=n;
+    }
+}
 fn grow(map:U64Map&) {
     let old=map.slots.len;
     if old==0 {map.slots.append(empty_cells[..16]);return;}

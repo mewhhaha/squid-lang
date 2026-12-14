@@ -158,11 +158,11 @@ fn bitpackedWidth(g: Generator&, elem_ty: Ty) -> u32 {
         var max_v: u32 = sn_sent;
         var cur = some_pty;
         var ok_all = true;
-        while g.types.node(cur).tag == wasmty::Tag.nominal && g.types.outlined_computed[cur] == 3 {
-            let cs = g.types.niche_sentinel[cur];
+        while g.types.node(cur).tag == wasmty::Tag.nominal && g.types.meta[cur].outlined_computed == 3 {
+            let cs = g.types.meta[cur].niche_sentinel;
             if cs > max_v { max_v = cs; }
-            let cases = g.types.variant_cache[cur].value;
-            let some_i = 1 - (g.types.niche_null_idx[cur] as i64);
+            let cases = g.types.meta[cur].variant_cache.value;
+            let some_i = 1 - (g.types.meta[cur].niche_null_idx as i64);
             cur = g.types.variant_payloads[cases.payloads + some_i];
         }
         if cur == wasmty::boolean {

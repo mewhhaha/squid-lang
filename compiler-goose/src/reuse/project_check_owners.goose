@@ -32,6 +32,7 @@ fn releaseOwned(values:const bool[:]) {if values.len==0 {return;}owned_bool.free
 reusable[] var owned_Export:Export[>..]=[];
 fn copyOwned(values:const Export[:])->Export[:] {if values.len==0 {return default<Export[:]>();}let run=owned_Export.alloc_slice(values.len);for value,index in values {run[index]=value;}return run;}
 fn releaseOwned(values:const Export[:]) {if values.len==0 {return;}owned_Export.free_slice(values);}
+fn canonicalExports(values:const Export[:])->const Export[:] {let length=values.len;if length==0 {return default<const Export[:]>();}let owned=owned_Export.realloc_slice(values,length);assert(opt::same_slice_identity(owned,values));let start=owned_Export.index_of(owned[0]);return owned_Export[start..start+length];}
 reusable[] var owned_Diagnostic:Diagnostic[>..]=[];
 fn copyDiagnostics(buffer:DiagnosticBuffer)->Diagnostic[:] {
  if buffer.items.len==0 {return default<Diagnostic[:]>();}let source=owned_Diagnostic.realloc_slice(buffer.storage,buffer.storage.len);assert(opt::same_slice_identity(source,buffer.storage));
@@ -55,6 +56,7 @@ fn moveSkippedModules(candidate:CheckedProject&,previous:CheckedProject&) {
  let next=moduleSlots(candidate);
  for index in 0..next.len {
   if next[index].present {continue;}
+  if index==0 && candidate.used_embedded_prelude && previous.used_embedded_prelude {continue;}
   assert(old[index].present);
   next[index]=opt::Option<Module>{true,canonicalModule(old[index].value)};
   old[index]=opt::none<Module>();
@@ -68,7 +70,7 @@ fn canonicalOwnedResult(value:CheckedProject)->CheckedProject {
  assert(value.owner.valid());
  let modules=owned_squid_support__Option_Module_.realloc_slice(value.modules,value.modules.len);assert(opt::same_slice_identity(modules,value.modules));
  let diagnostics=owned_Diagnostic.realloc_slice(value.diagnostics,value.diagnostics.len);assert(opt::same_slice_identity(diagnostics,value.diagnostics));
- return CheckedProject{owner:value.owner,modules:modules,diagnostics:diagnostics,body_elaborations:value.body_elaborations,imported_schemes:value.imported_schemes,normalization:value.normalization};
+ return CheckedProject{owner:value.owner,modules:modules,diagnostics:diagnostics,body_elaborations:value.body_elaborations,imported_schemes:value.imported_schemes,normalization:value.normalization,used_embedded_prelude:value.used_embedded_prelude};
 }
 fn allocateModules(self_:CheckedProject&,count:i64)->Error {assert(self_.owner.valid());self_.modules=owned_squid_support__Option_Module_.alloc_slice(count);for &value in self_.modules {value=opt::none<Module>();}return Error.none;}
 fn deinit(self_:Module&) {self_.checked.deinit();releaseOwned(self_.exports);self_.exports=default<squid_reuse_project_check::Export[:]>();self_.valid=false;}

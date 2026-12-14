@@ -26,6 +26,10 @@ struct Engine {
  retained:const CheckedProject?=null,
  persistent_cache:u32=0,
  compact_associated:bool=false,
+ allow_embedded_prelude:bool=false,
+ typed_values:ValueCatalog[:]=default<ValueCatalog[:]>(),
+ prelude_producer_slot:u32=0,
+ prelude_methods_slot:u32=0,
  persistent_previous:const u8[:][:]=default<const u8[:][:]>(),
  persistent_candidate:const u8[:][:]=default<const u8[:][:]>(),
  persistent_changed:const bool[:]=default<const bool[:]>(),
@@ -35,6 +39,9 @@ struct Engine {
 reusable[] var source_module_runs:opt::Option<SourceModule>[>..]=[];
 reusable[] var compiled_catalog_runs:CompiledCatalog[>..]=[];
 reusable[] var source_declaration_runs:check::SourceDeclaration[>..]=[];
+reusable[] var typed_value_runs:ValueCatalog[>..]=[];
+reusable var serial_prelude_producers:PersistentProducer[>..]=[];
+reusable var serial_prelude_methods:check::PreludeMethods[>..]=[];
 fn push(self_:DiagnosticBuffer&,value:Diagnostic)->Error {let length=self_.items.len;let error=squid_support_pooled_buffer::ensure(self_,length+1,owned_Diagnostic);if error!=Error.none {return error;}let storage=owned_Diagnostic.realloc_slice(self_.storage,self_.storage.len);assert(opt::same_slice_identity(storage,self_.storage));storage[length]=canonicalOwnedDiagnostic(value);self_.items=storage[..length+1];return Error.none;}
 fn appendSourceDiagnostics(self_:Engine&)->Error {
  let count=self_.source.diagnostics.len;for index in 0..count {let diagnostic=squid_reuse_project::diagnosticAt(self_.source,index);let error=self_.diagnostics.push(Diagnostic{unit:diagnostic.unit,span:diagnostic.span,code:Code.source_validation,source:opt::Option<squid_reuse_project::Diagnostic>{true,diagnostic},..});if error!=Error.none {return error;}}
@@ -51,7 +58,18 @@ fn deinitSourceModules(self_:Engine&) {
  if self_.compiled_catalogs.len!=0 {compiled_catalog_runs.free_slice(self_.compiled_catalogs);}self_.compiled_catalogs=default<CompiledCatalog[:]>();
 }
 fn deinitDiagnostics(self_:Engine&) {for &item in self_.diagnostics.items {item.deinit();}squid_support_pooled_buffer::deinit(self_.diagnostics,owned_Diagnostic);}
-fn deinit(self_:Engine&) {self_.deinitPersistentProducers();self_.deinitDiagnostics();self_.deinitSourceModules();self_.result.deinit();self_=Engine{..};}
+fn deinit(self_:Engine&) {
+ if self_.prelude_methods_slot!=0 {check::releasePreludeMethods(serial_prelude_methods[self_.prelude_methods_slot-1]);serial_prelude_methods.free(self_.prelude_methods_slot-1);self_.prelude_methods_slot=0;}
+ if self_.prelude_producer_slot!=0 {deinitPersistentProducer(serial_prelude_producers[self_.prelude_producer_slot-1]);serial_prelude_producers.free(self_.prelude_producer_slot-1);self_.prelude_producer_slot=0;}
+ for vc in self_.typed_values {releaseOwned(vc.slots);}
+ if self_.typed_values.len!=0 {typed_value_runs.free_slice(self_.typed_values);self_.typed_values=default<ValueCatalog[:]>();}
+ self_.deinitPersistentProducers();self_.deinitDiagnostics();self_.deinitSourceModules();self_.result.deinit();self_=Engine{..};
+}
+fn initTypedValues(self_:Engine&,count:i64) {
+ if count==0 || self_.typed_values.len!=0 {return;}
+ self_.typed_values=typed_value_runs.alloc_slice(count);
+ for &vc in self_.typed_values {vc=ValueCatalog{..};}
+}
 fn checkedModule(self_:const Engine&,unit:u32)->const Module? {
  if unit<=self_.result.modules.len && self_.result.modules[unit-1].present {return self_.result.modules[unit-1].value;}
  let retained .= self_.retained;
@@ -62,8 +80,13 @@ fn catalogModule(self_:const Engine&,unit:u32,binding:u32=0)->opt::Option<Catalo
  if unit==0 || unit>self_.source.units.len {return opt::none<CatalogModule>();}let compiled .= self_.source.compiledModule(unit);if compiled {return opt::some(CatalogModule{CatalogOwner.frozen{compiled.interface},self_.compiled_catalogs[unit-1].exports,true,default<const check::SchemeSummary[:]>(),self_.compiled_catalogs[unit-1].values, ..});}
  let producer .= self_.persistentProducer(unit,binding);
  if producer {return opt::some(CatalogModule{CatalogOwner.frozen{producer.interface},producer.exports,true,producer.summaries,producer.values, ..});}
+ if unit==1 && self_.prelude_producer_slot!=0 {let pp .= serial_prelude_producers[self_.prelude_producer_slot-1];return opt::some(CatalogModule{CatalogOwner.frozen{pp.interface},pp.exports,true,pp.summaries,pp.values, ..});}
  if self_.source_validation {if unit<=self_.source_modules.len && self_.source_modules[unit-1].present {let source:const SourceModule& =self_.source_modules[unit-1].value;return opt::some(CatalogModule{CatalogOwner.source{source.validation},source.exports,source.valid, ..});}}
- else {let module .= self_.checkedModule(unit);if module {return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid, ..});}}
+ else {let module .= self_.checkedModule(unit);if module {
+  var vals:const ValueCatalog?=null;
+  if unit<=self_.typed_values.len && self_.typed_values[unit-1].slots.len!=0 {vals .= self_.typed_values[unit-1];}
+  return opt::some(CatalogModule{CatalogOwner.typed{module.checked},module.exports,module.valid,default<const check::SchemeSummary[:]>(),vals, ..});
+ }}
  return opt::none<CatalogModule>();
 }
 fn headerImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::SourceHeader {
@@ -72,6 +95,7 @@ fn headerImport(self_:const Engine&,target:ExternalTarget,origin:u32)->check::So
 fn initCompiledCatalogs(self_:Engine&)->Error {
  self_.compiled_catalogs=compiled_catalog_runs.alloc_slice(self_.source.compiled_modules.len);for &value in self_.compiled_catalogs {value=CompiledCatalog{..};}
  for module,index in self_.source.compiled_modules {if self_.source.compiledModule(index+1)==null {continue;}let exports=owned_Export.alloc_slice(module.exports.len);for old,at in module.exports {exports[at]=Export{old.name,old.target,old.kind,old.catalog, ..};}self_.compiled_catalogs[index].exports=exports;
+ if !self_.source_validation {self_.compiled_catalogs[index].values=indexValues((index+1) as u32,exports);}
  if self_.source_validation {let declarations=source_declaration_runs.alloc_slice(module.interface.bindings.len);self_.compiled_catalogs[index].declarations=declarations;let view=check::ImportedCatalog{frozen:opt::Option<check::FrozenProducer>{true,check::frozenProducer(module.interface)},kind:check::ImportedCatalog_kind.catalog,index:0,origin:0, ..};for at in declarations.len {declarations[at]=view.declaration(at as u32);}}}return Error.none;
 }
 fn diagnostic(self_:Engine&,unit:u32,span:Span,code:Code)->Error {return self_.diagnostics.push(Diagnostic{unit:unit,span:span,code:code, ..});}
@@ -103,6 +127,19 @@ fn checkRetainedModules(source:Project,retained:const CheckedProject&,changed:co
  var engine,error=initEngine(source,Editor.none);
  if error!=Error.none {timing.exit();return CheckedProject{..},error;}
  engine.retained .= retained;
+ engine.compact_associated=true;
+ engine.initTypedValues(changed.len);
+ if changed.len!=0 && !changed[0] && retained.used_embedded_prelude {
+  let ok,_,_,perr=engine.tryLoadEmbeddedPrelude();
+  if perr!=Error.none || !ok {engine.deinit();timing.exit();return CheckedProject{..},if perr!=Error.none {perr} else {Error.invalid_artifact};}
+  engine.result.used_embedded_prelude=true;
+ }
+ for edited,idx in changed {
+  if !edited && idx<retained.modules.len && retained.modules[idx].present && retained.modules[idx].value.valid {
+   engine.typed_values[idx]=indexValues((idx+1) as u32,canonicalExports(retained.modules[idx].value.exports));
+  }
+ }
+ if engine.prelude_methods_slot==0 {engine.populateSerialPreludeMethods();}
  let error=checkChangedModules(engine,changed,debits,candidate_debits,symbols);
  if error!=Error.none {engine.deinit();timing.exit();return CheckedProject{..},error;}
  let result=finishProject(engine);

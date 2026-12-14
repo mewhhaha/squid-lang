@@ -174,6 +174,7 @@ fn shortcut(self_: Store&, first: u32) -> u32 {
     return current;
 }
 fn resolve(self_: Store&, root: Id, at: Cursor) -> Id, Error {
+    if root == 0 { return 0, Error.none; }
     let original = node(self_, root);
     match original.tail {
         variable v => {
@@ -526,33 +527,37 @@ fn clear(self_:Table_versions&) {self_.items=self_.storage[..0];self_.len=0;self
 fn deinit(self_:Table_versions&) {buffers::deinit(self_,pool_Table_versions);self_.len=0;self_.failure=Error.none;}
 fn index_of(self_:const Table_versions&,value:const Version&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_versions&,values:const Version[:])->Error {self_.clear();self_.append(values);return self_.failure;}
+inline fn fastWordHash(key: Id) -> u64 {
+    let p = (key as u64) * 0x9e3779b97f4a7c15;
+    return p ^ (p >> 32);
+}
 struct Map_resolved { count: i64 = 0, failure:Error=Error.none, slots: dictionary_slot<Id,Id>[:] = default<dictionary_slot<Id,Id>[:]>(), touched: i64[32] = [0; 32] }
-fn probe(map: const Map_resolved&,key: Id) -> i64 {
+inline fn probe(map: const Map_resolved&,key: Id) -> i64 {
     if map.count == 0 { return -1; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    let hash = fastWordHash(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
     loop { let present = map.slots[index].tag; if present == tag && map.slots[index].key == key { return index; } if present == 0 { return -1; } index = (index + 1) & mask; }
 }
-fn get(map: const Map_resolved&,key: Id) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
+inline fn get(map: const Map_resolved&,key: Id) -> Id? { let index = probe(map,key); if index < 0 { return null; } return map.slots[index].val; }
 fn contains(map: const Map_resolved&,key: Id) -> bool { return probe(map,key) >= 0; }
 fn release(slots: dictionary_slot<Id,Id>[:]) { if slots.len != 0 { pool_Map_resolved.free_slice(slots); } }
 fn grow(map: Map_resolved&,capacity: i64) {
     if map.failure != Error.none { return; } if capacity < 8 || capacity > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return; }
-    let replacement = pool_Map_resolved.alloc_slice(capacity); for &slot in replacement { slot = dictionary_slot<Id,Id> { default<Id>(),default<Id>(),0 }; }
+    let replacement = pool_Map_resolved.alloc_slice(capacity); for &slot in replacement { slot.tag = 0; }
     var filled: i64 = 0;
-    for slot in map.slots { if slot.tag != 0 { var index = (slot.key.hash() & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; if filled < 32 { map.touched[filled] = index; } filled += 1; } }
+    for slot in map.slots { if slot.tag != 0 { var index = (fastWordHash(slot.key) & ((capacity - 1) as u64)) as i64; while replacement[index].tag != 0 { index = (index + 1) & (capacity - 1); } replacement[index] = slot; if filled < 32 { map.touched[filled] = index; } filled += 1; } }
     release(map.slots); map.slots = replacement;
 }
 fn insert(map: Map_resolved&,key: Id,value: Id) -> bool {
     if map.failure != Error.none { return false; } if map.count > 0x1ffffffffffffffe || map.slots.len > 0x1fffffffffffffff { map.failure = Error.out_of_memory; return false; }
     if map.slots.len == 0 { grow(map,8); } else if (map.count + 1) * 3 > map.slots.len * 2 { grow(map,map.slots.len * 2); }
     if map.failure != Error.none { return false; }
-    let hash = key.hash(); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
-    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<Id,Id> { key,value,tag }; if map.count < 32 { map.touched[map.count] = index; } map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index] = dictionary_slot<Id,Id> { map.slots[index].key,value,tag }; return false; } index = (index + 1) & mask; }
+    let hash = fastWordHash(key); let tag = (hash as! u32) | 2147483648; let mask = map.slots.len - 1; var index = (hash & (mask as u64)) as i64;
+    loop { let present = map.slots[index].tag; if present == 0 { map.slots[index] = dictionary_slot<Id,Id> { key,value,tag }; if map.count < 32 { map.touched[map.count] = index; } map.count++; return true; } if present == tag && map.slots[index].key == key { map.slots[index].val = value; return false; } index = (index + 1) & mask; }
 }
 fn remove(map: Map_resolved&,key: Id) -> bool {
     var hole = probe(map,key); if hole < 0 { return false; } let mask = map.slots.len - 1; var index = hole;
-    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (map.slots[index].key.hash() & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
-    map.slots[hole] = dictionary_slot<Id,Id> { default<Id>(),default<Id>(),0 }; map.count--; return true;
+    loop { index = (index + 1) & mask; let tag = map.slots[index].tag; if tag == 0 { break; } let home = (fastWordHash(map.slots[index].key) & (mask as u64)) as i64; if ((index - home) & mask) >= ((index - hole) & mask) { map.slots[hole] = map.slots[index]; hole = index; } }
+    map.slots[hole].tag = 0; map.count--; return true;
 }
 fn clear(map: Map_resolved&) {
     if map.count == 0 { return; }

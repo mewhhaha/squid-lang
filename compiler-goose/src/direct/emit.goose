@@ -553,10 +553,16 @@ root struct State {
 }
 
 var parallel_inlined: u64[>..] = [];
+var par_stage_deps: u32[>..<] = [];
 
 fn recordStagedDepUnit(g: Generator&, unit: u32) {
-    if g.s.parallel_readonly { parallelStage(g, PAR_EV_STAGE_DEP, unit as u64); return; }
     if unit == 0 { return; }
+    if g.s.parallel_readonly {
+        for existing in par_stage_deps { if existing == unit { return; } }
+        par_stage_deps.push(unit);
+        parallelStage(g, PAR_EV_STAGE_DEP, unit as u64);
+        return;
+    }
     for existing in g.s.staged_dep_units { if existing == unit { return; } }
     g.s.staged_dep_units.push(unit);
 }
@@ -2316,7 +2322,7 @@ fn parallelStage(g: Generator&, kind: u8, value: u64) {
     if par_table_probe { return; }
     // Bound the event stream for large staged aggregates and asset reads.
     if g.s.parallel_aborted { return; }
-    if par_stage_count >= 4096 {
+    if par_stage_count >= 65536 {
         abortParallel(g, 14);
         return;
     }
@@ -2327,10 +2333,51 @@ fn parallelStage(g: Generator&, kind: u8, value: u64) {
     packU32Grow(par_ev_bytes, (value >> 32) as u32);
 }
 
+var par_stage_read_keys: u64[>..<] = [];
+var par_stage_read_epochs: u32[>..<] = [];
+var par_stage_read_count: i64 = 0;
+
+fn parMarkStageRead(key: u64) -> bool {
+    let ep = par_job_epoch;
+    if par_stage_read_keys.len == 0 || (par_stage_read_count + 1) * 3 > par_stage_read_keys.len * 2 {
+        let cap = if par_stage_read_keys.len == 0 { 128 } else { par_stage_read_keys.len * 2 };
+        var old_keys: u64[>..<] = [];
+        for i in 0..par_stage_read_keys.len {
+            if par_stage_read_epochs[i] == ep { old_keys.push(par_stage_read_keys[i]); }
+        }
+        par_stage_read_keys.resize(cap, 0);
+        par_stage_read_epochs.resize(cap, 0);
+        for i in 0..cap { par_stage_read_epochs[i] = 0; }
+        let mask = (cap - 1) as u64;
+        for old in old_keys {
+            let h = old * 0x9e3779b97f4a7c15;
+            var s = ((h ^ (h >> 32)) & mask) as i64;
+            while par_stage_read_epochs[s] == ep { s = (s + 1) & (mask as i64); }
+            par_stage_read_keys[s] = old;
+            par_stage_read_epochs[s] = ep;
+        }
+    }
+    let mask = (par_stage_read_keys.len - 1) as u64;
+    let h = key * 0x9e3779b97f4a7c15;
+    var s = ((h ^ (h >> 32)) & mask) as i64;
+    loop {
+        if par_stage_read_epochs[s] != ep {
+            par_stage_read_epochs[s] = ep;
+            par_stage_read_keys[s] = key;
+            par_stage_read_count += 1;
+            return true;
+        }
+        if par_stage_read_keys[s] == key { return false; }
+        s = (s + 1) & (mask as i64);
+    }
+}
+
 fn recordStageRead(g: Generator&, unit: u32, node: u32) {
     if g.s.parallel_readonly {
         if !reloc::isRecording() { return; }
-        parallelStage(g, PAR_EV_STAGE_READ, key64(unit, node));
+        let k = key64(unit, node);
+        if !parMarkStageRead(k) { return; }
+        parallelStage(g, PAR_EV_STAGE_READ, k);
         return;
     }
     reloc::stagedRead(unit, node);
@@ -3412,6 +3459,13 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, wave_start: i64, wave_end
         packU32(out, re.byte_len);
         packTy(g.types, re.elem_ty, out);
         packU32(out, re.step);
+        let has_bytes = re.byte_len <= 16 && re.data_start != 0xffffffff &&
+            ((re.data_start as i64) + (re.byte_len as i64) <= g.module.data.len);
+        out.push(if has_bytes { 1 } else { 0 });
+        if has_bytes {
+            let ds = re.data_start as i64;
+            out.append(g.module.data[ds..ds + (re.byte_len as i64)]);
+        }
     }
     pool.synced_rodata_entries = g.s.rodata_entries.len;
     let rm_count = par_parent_rodata_keys.len - pool.synced_rodata_map;
@@ -3690,7 +3744,17 @@ fn applySyncDelta(
         if !ok || pos + 4 > sync.len { return false; }
         let r_step = squid_bytes::get_u32(sync, pos);
         pos += 4;
-        g.s.rodata_entries.push(RodataEntry { addr: r_addr, count: r_cnt, byte_len: r_blen, elem_ty: r_ety, step: r_step });
+        if pos + 1 > sync.len { return false; }
+        let has_bytes = sync[pos];
+        pos += 1;
+        var r_dstart: u32 = 0xffffffff;
+        if has_bytes != 0 {
+            if pos + (r_blen as i64) > sync.len { return false; }
+            r_dstart = g.module.data.len as u32;
+            g.module.data.append(sync[pos..pos + (r_blen as i64)]);
+            pos += r_blen as i64;
+        }
+        g.s.rodata_entries.push(RodataEntry { addr: r_addr, data_start: r_dstart, count: r_cnt, byte_len: r_blen, elem_ty: r_ety, step: r_step });
     }
     if pos + 4 > sync.len { return false; }
     let rm_count = squid_bytes::get_u32(sync, pos) as i64;
@@ -3786,6 +3850,8 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             par_job_epoch += 1;
             par_job_ev_count = 0;
             par_stage_count = 0;
+            par_stage_deps.clear();
+            par_stage_read_count = 0;
             par_table_base = par_tables.len;
             par_infer = false;
             par_body_start = par_body_buf.len;

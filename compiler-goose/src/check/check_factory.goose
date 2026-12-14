@@ -23,56 +23,207 @@ import support.option;
 
 import .check;
 import .check_owners;
+import .checked_views;
 import dictionary;
+root struct EngineScratch {
+ import_callees:u32[>..<]=[],
+ import_variables:u32[>..<]=[],
+ name_bytes:u8[>..<]=[],
+ diagnostic_bytes:u8[>..<]=[],
+ expected_bytes:u8[>..<]=[],
+ actual_bytes:u8[>..<]=[],
+ active_aliases:dictionary<u32,bool> = dictionary<u32,bool>{},
+ holes:Engine_holes[>..<]=[],
+ computations:Computation[>..<]=[],
+ reflections:Reflection[>..<]=[],
+ storage_frames:Engine_storage_frames[>..<]=[],
+ effect_runners:EffectRunner[>..<]=[],
+ provider_blocks:ProviderBlock[>..<]=[],
+ body_closed_rows:ClosedRow[>..<]=[],
+ covered_requirements:CoveredRequirement[>..<]=[],
+ closed_row_keys:dictionary<ClosedRow,bool> = dictionary<ClosedRow,bool>{},
+ row_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{},
+ operation_uses:OperationUse[>..<]=[],
+ imported_values:dictionary<ExternalTarget,u32> = dictionary<ExternalTarget,u32>{},
+ imported_globals:dictionary<squid_parse_symbols::Symbol,ExternalTarget> = dictionary<squid_parse_symbols::Symbol,ExternalTarget>{},
+ imported_qualified:dictionary<Qualified,ExternalTarget> = dictionary<Qualified,ExternalTarget>{},
+ merges:Merge[>..<]=[],
+ obligations:types::Obligation[>..<]=[],
+ pending:PendingObligation[>..<]=[],
+ pending_literals:PendingLiteral[>..<]=[],
+ pending_ranges:PendingRange[>..<]=[],
+ qualifications:Qualification[>..<]=[],
+ qualification_uses:QualificationUse[>..<]=[],
+ forwarded_requirements:dictionary<ForwardedRequirement,bool> = dictionary<ForwardedRequirement,bool>{},
+ selected_globals:SelectedGlobal[>..<]=[],
+ declared_obligations:types::Obligation[>..<]=[],
+ predicate_origins:ast::Span[>..<]=[],
+ computed_variables:types::Id[>..<]=[],
+ computed_rows:u32[>..<]=[],
+ global_states:dictionary<BindingId,Global> = dictionary<BindingId,Global>{},
+ active:BindingId[>..<]=[],
+ env:Entry[>..<]=[],
+ function_exit_lambdas:ast::Id[>..<]=[],
+ member_templates:iface::MemberTemplate[>..<]=[],
+ implementation_bindings:dictionary<BindingId,u32> = dictionary<BindingId,u32>{},
+ implementation_member_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{},
+ implementation_member_states:dictionary<u32,Engine_implementation_member_states_state> = dictionary<u32,Engine_implementation_member_states_state>{},
+ active_evidence:Engine_active_evidence[>..<]=[],
+ implementation_order:u32[>..<]=[],
+ member_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{},
+ member_states:dictionary<u32,Engine_member_states_state> = dictionary<u32,Engine_member_states_state>{},
+ contract_states:dictionary<u32,Engine_contract_states_state> = dictionary<u32,Engine_contract_states_state>{},
+ computation_annotations:types::Id[>..<]=[],
+ projection_catalog:Projection[>..<]=[],
+ loop_carries:LoopCarry[>..<]=[],
+ loop_exits:LoopExit[>..<]=[],
+ statement_arms:StatementArm[>..<]=[],
+ cases:ast::Id[>..<]=[],
+ associated:Associated[>..<]=[],
+ catalog_effect_family_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_effect_family_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_effect_members:dictionary<EffectMember,u32> = dictionary<EffectMember,u32>{},
+ catalog_effect_operation_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_effect_template_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_qualified_symbols:dictionary<squid_parse_symbols::Symbol,QualifiedResolution> = dictionary<squid_parse_symbols::Symbol,QualifiedResolution>{},
+ catalog_contract_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_implementation_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_contract_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_implementation_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ producer_nominal_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ producer_contract_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ producer_implementation_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_nominal_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_constructor_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{},
+ catalog_nominal_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_constructor_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{},
+ catalog_associated_ops:dictionary<AssociatedKey,u32> = dictionary<AssociatedKey,u32>{},
+ catalog_associated_members:dictionary<AssociatedMember,u32> = dictionary<AssociatedMember,u32>{},
+ catalog_qualified:dictionary<Qualified,BindingId> = dictionary<Qualified,BindingId>{},
+ catalog_external_targets:dictionary<ExternalTarget,BindingId> = dictionary<ExternalTarget,BindingId>{},
+ catalog_globals:dictionary<squid_parse_symbols::Symbol,BindingId> = dictionary<squid_parse_symbols::Symbol,BindingId>{},
+ imports_private_scopes:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..},
+ imports_mapping:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..},
+ imports_row_variables:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..},
+ imports_rows:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..},
+ imports_labels:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..},
+ dependency_entries:squid_check_scheme_dependencies::Entry[>..<]=[],
+}
+var reusable_engine_scratch:EngineScratch=EngineScratch{..};
+var engine_scratch_in_use:bool=false;
+fn resetEngineDict<K,V>(d:dictionary<K,V>&) {
+ if d.slots.len>2048 {d=dictionary<K,V>{};return;}
+ if d.count!=0 {d.clear();}
+}
+fn resetEngineWordMap(m:squid_check_check_scheme_import::WordMap&) {
+ if m.slots.len>2048 {m.deinit();}else {m.clear();}
+}
+fn resetEngineScratch(s:EngineScratch&) {
+ s.import_callees.clear();
+ s.import_variables.clear();
+ s.name_bytes.clear();
+ s.diagnostic_bytes.clear();
+ s.expected_bytes.clear();
+ s.actual_bytes.clear();
+ resetEngineDict(s.active_aliases);
+ s.holes.clear();
+ s.computations.clear();
+ s.reflections.clear();
+ s.storage_frames.clear();
+ s.effect_runners.clear();
+ s.provider_blocks.clear();
+ s.body_closed_rows.clear();
+ s.covered_requirements.clear();
+ resetEngineDict(s.closed_row_keys);
+ resetEngineDict(s.row_sources);
+ s.operation_uses.clear();
+ resetEngineDict(s.imported_values);
+ resetEngineDict(s.imported_globals);
+ resetEngineDict(s.imported_qualified);
+ s.merges.clear();
+ s.obligations.clear();
+ s.pending.clear();
+ s.pending_literals.clear();
+ s.pending_ranges.clear();
+ s.qualifications.clear();
+ s.qualification_uses.clear();
+ resetEngineDict(s.forwarded_requirements);
+ s.selected_globals.clear();
+ s.declared_obligations.clear();
+ s.predicate_origins.clear();
+ s.computed_variables.clear();
+ s.computed_rows.clear();
+ resetEngineDict(s.global_states);
+ s.active.clear();
+ s.env.clear();
+ s.function_exit_lambdas.clear();
+ s.member_templates.clear();
+ resetEngineDict(s.implementation_bindings);
+ resetEngineDict(s.implementation_member_sources);
+ resetEngineDict(s.implementation_member_states);
+ s.active_evidence.clear();
+ s.implementation_order.clear();
+ resetEngineDict(s.member_sources);
+ resetEngineDict(s.member_states);
+ resetEngineDict(s.contract_states);
+ s.computation_annotations.clear();
+ s.projection_catalog.clear();
+ s.loop_carries.clear();
+ s.loop_exits.clear();
+ s.statement_arms.clear();
+ s.cases.clear();
+ s.associated.clear();
+ resetEngineDict(s.catalog_effect_family_names);
+ resetEngineDict(s.catalog_effect_family_identities);
+ resetEngineDict(s.catalog_effect_members);
+ resetEngineDict(s.catalog_effect_operation_names);
+ resetEngineDict(s.catalog_effect_template_identities);
+ resetEngineDict(s.catalog_qualified_symbols);
+ resetEngineDict(s.catalog_contract_names);
+ resetEngineDict(s.catalog_implementation_names);
+ resetEngineDict(s.catalog_contract_identities);
+ resetEngineDict(s.catalog_implementation_identities);
+ resetEngineDict(s.producer_nominal_indices);
+ resetEngineDict(s.producer_contract_indices);
+ resetEngineDict(s.producer_implementation_indices);
+ resetEngineDict(s.catalog_nominal_identities);
+ resetEngineDict(s.catalog_constructor_identities);
+ resetEngineDict(s.catalog_nominal_names);
+ resetEngineDict(s.catalog_constructor_names);
+ resetEngineDict(s.catalog_associated_ops);
+ resetEngineDict(s.catalog_associated_members);
+ resetEngineDict(s.catalog_qualified);
+ resetEngineDict(s.catalog_external_targets);
+ resetEngineDict(s.catalog_globals);
+ resetEngineWordMap(s.imports_private_scopes);
+ resetEngineWordMap(s.imports_mapping);
+ resetEngineWordMap(s.imports_row_variables);
+ resetEngineWordMap(s.imports_rows);
+ resetEngineWordMap(s.imports_labels);
+ s.dependency_entries.clear();
+}
 fn checkEngine(tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool,exhaustion:BudgetExhaustion&)->Checked,Error {
+ if !engine_scratch_in_use {
+  engine_scratch_in_use=true;
+  let checked,error=checkEngineWithScratch(reusable_engine_scratch,true,tree,pool,imports,headers,catalogs,source_catalogs,unit,allow_imports,options,source_validation,exhaustion);
+  resetEngineScratch(reusable_engine_scratch);
+  engine_scratch_in_use=false;
+  return checked,error;
+ }
+ var local_scratch=EngineScratch{..};
+ return checkEngineWithScratch(local_scratch,false,tree,pool,imports,headers,catalogs,source_catalogs,unit,allow_imports,options,source_validation,exhaustion);
+}
+fn checkEngineWithScratch(s:EngineScratch&,reusing:bool,tree:const ast::Tree&,pool:squid_parse_symbols::Pool&,imports:const ImportedBinding[:],headers:const SourceHeader[:],catalogs:const ImportedCatalog[:],source_catalogs:const SourceCatalog[:],unit:u32,allow_imports:bool,options:ModuleOptions,source_validation:bool,exhaustion:BudgetExhaustion&)->Checked,Error {
 resetWithState();
 var owner_import_arena=ImportArena{methods:[],records:[]};
-var owner_import_callees:u32[>..<]=[];
-var owner_import_variables:u32[>..<]=[];
 var owner_order_entries:OrderEntry[>..<]=[];
-var owner_name_bytes:u8[>..<]=[];
-var owner_diagnostic_bytes:u8[>..<]=[];
-var owner_expected_bytes:u8[>..<]=[];
-var owner_actual_bytes:u8[>..<]=[];
 var owner_header_diagnostics:Diagnostic[>..]=[];
-var owner_active_aliases:dictionary<u32,bool> = dictionary<u32,bool>{};
-var owner_holes:Engine_holes[>..<]=[];
-var owner_computations:Computation[>..<]=[];
-var owner_reflections:Reflection[>..<]=[];
-var owner_storage_frames:Engine_storage_frames[>..<]=[];
-var owner_effect_runners:EffectRunner[>..<]=[];
-var owner_provider_blocks:ProviderBlock[>..<]=[];
-var owner_body_closed_rows:ClosedRow[>..<]=[];
-var owner_covered_requirements:CoveredRequirement[>..<]=[];
-var owner_closed_row_keys:dictionary<ClosedRow,bool> = dictionary<ClosedRow,bool>{};
-var owner_row_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{};
 var owner_effect_families:EffectFamily[>..]=[];
 var owner_effect_templates:EffectTemplate[>..]=[];
-var owner_operation_uses:OperationUse[>..<]=[];
 var owner_bindings:Binding[>..]=[];
-var owner_imported_values:dictionary<ExternalTarget,u32> = dictionary<ExternalTarget,u32>{};
-var owner_imported_globals:dictionary<squid_parse_symbols::Symbol,ExternalTarget> = dictionary<squid_parse_symbols::Symbol,ExternalTarget>{};
-var owner_imported_qualified:dictionary<Qualified,ExternalTarget> = dictionary<Qualified,ExternalTarget>{};
-var owner_merges:Merge[>..<]=[];
-var owner_obligations:types::Obligation[>..<]=[];
-var owner_pending:PendingObligation[>..<]=[];
-var owner_pending_literals:PendingLiteral[>..<]=[];
-var owner_pending_ranges:PendingRange[>..<]=[];
 var owner_callee_memo:dictionary<const u8[:],CalleeOutcome> = dictionary<const u8[:],CalleeOutcome>{};
-var owner_qualifications:Qualification[>..<]=[];
-var owner_qualification_uses:QualificationUse[>..<]=[];
-var owner_forwarded_requirements:dictionary<ForwardedRequirement,bool> = dictionary<ForwardedRequirement,bool>{};
 var owner_staged_global_diagnostics:dictionary<BindingId,Diagnostic[:]> = dictionary<BindingId,Diagnostic[:]>{};
-var owner_selected_globals:SelectedGlobal[>..<]=[];
-var owner_declared_obligations:types::Obligation[>..<]=[];
-var owner_predicate_origins:ast::Span[>..<]=[];
-var owner_computed_variables:types::Id[>..<]=[];
-var owner_computed_rows:u32[>..<]=[];
 var owner_diagnostics:Diagnostic[>..<]=[];
-var owner_global_states:dictionary<BindingId,Global> = dictionary<BindingId,Global>{};
-var owner_active:BindingId[>..<]=[];
-var owner_env:Entry[>..<]=[];
-var owner_function_exit_lambdas:ast::Id[>..<]=[];
 var owner_nominals:Nominal[>..]=[];
 var owner_contracts:Contract[>..]=[];
 var owner_contract_predicates:types::Obligation[>..]=[];
@@ -80,61 +231,17 @@ var owner_contract_members:ContractMember[>..]=[];
 var owner_implementations:Implementation[>..]=[];
 var owner_implementation_predicates:types::Obligation[>..]=[];
 var owner_implementation_members:ImplementationMember[>..]=[];
-var owner_member_templates:iface::MemberTemplate[>..<]=[];
-var owner_implementation_bindings:dictionary<BindingId,u32> = dictionary<BindingId,u32>{};
-var owner_implementation_member_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{};
-var owner_implementation_member_states:dictionary<u32,Engine_implementation_member_states_state> = dictionary<u32,Engine_implementation_member_states_state>{};
-var owner_active_evidence:Engine_active_evidence[>..<]=[];
-var owner_implementation_order:u32[>..<]=[];
 var owner_provisional_equations:Engine_provisional_equations[>..<]=[];
-var owner_member_sources:dictionary<u32,ast::Id> = dictionary<u32,ast::Id>{};
-var owner_member_states:dictionary<u32,Engine_member_states_state> = dictionary<u32,Engine_member_states_state>{};
-var owner_contract_states:dictionary<u32,Engine_contract_states_state> = dictionary<u32,Engine_contract_states_state>{};
 var owner_constructors:Constructor[>..]=[];
 var owner_imported_constructor_heights:u8[>..]=[];
-var owner_computation_annotations:types::Id[>..<]=[];
-var owner_projection_catalog:Projection[>..<]=[];
-var owner_loop_carries:LoopCarry[>..<]=[];
-var owner_loop_exits:LoopExit[>..<]=[];
-var owner_statement_arms:StatementArm[>..<]=[];
 var owner_loop_stack:LoopFrame[>..<]=[];
-var owner_cases:ast::Id[>..<]=[];
-var owner_associated:Associated[>..<]=[];
 var owner_source_orders:u32[>..]=[];
-var catalog_effect_family_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_effect_family_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_effect_members:dictionary<EffectMember,u32> = dictionary<EffectMember,u32>{};
-var catalog_effect_operation_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_effect_template_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_qualified_symbols:dictionary<squid_parse_symbols::Symbol,QualifiedResolution> = dictionary<squid_parse_symbols::Symbol,QualifiedResolution>{};
-var catalog_contract_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_implementation_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_contract_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_implementation_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var producer_nominal_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var producer_contract_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var producer_implementation_indices:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_nominal_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_constructor_identities:dictionary<Identity,u32> = dictionary<Identity,u32>{};
-var catalog_nominal_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_constructor_names:dictionary<Qualified,u32> = dictionary<Qualified,u32>{};
-var catalog_associated_ops:dictionary<AssociatedKey,u32> = dictionary<AssociatedKey,u32>{};
-var catalog_associated_members:dictionary<AssociatedMember,u32> = dictionary<AssociatedMember,u32>{};
-var catalog_qualified:dictionary<Qualified,BindingId> = dictionary<Qualified,BindingId>{};
-var catalog_external_targets:dictionary<ExternalTarget,BindingId> = dictionary<ExternalTarget,BindingId>{};
-var catalog_globals:dictionary<squid_parse_symbols::Symbol,BindingId> = dictionary<squid_parse_symbols::Symbol,BindingId>{};
-var imports_private_scopes:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
-var imports_mapping:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
-var imports_row_variables:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
-var imports_rows:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
-var imports_labels:squid_check_check_scheme_import::WordMap=squid_check_check_scheme_import::WordMap{..};
 let initialized_types,error=types::initWithOptions(types::Options{closed_graphs:true, composite_cache:false, ..});if error!=Error.none {return default<Checked>(),error;}var types=initialized_types;
 let patterns,error=squid_check_parameter_patterns::initPooled();if error!=Error.none {types.deinit();return default<Checked>(),error;}
 let queue,error=squid_check_solver_worklist::initPooled();if error!=Error.none {types.deinit();var patterns=patterns;patterns.deinit();return default<Checked>(),error;}
 let watches,error=squid_check_solver_worklist::initPooled();if error!=Error.none {types.deinit();var patterns=patterns;patterns.deinit();var queue=queue;queue.deinit();return default<Checked>(),error;}
 let checked_owner_init,error=newCheckedOwner();if error!=Error.none {types.deinit();var patterns=patterns;patterns.deinit();var queue=queue;queue.deinit();var watches=watches;watches.deinit();return default<Checked>(),error;}
 var checked_owner=checked_owner_init;
-var dependency_entries:squid_check_scheme_dependencies::Entry[>..<]=[];
 let slice_provider_block_ids=allocChecked_provider_block_ids(checked_owner,tree.nodes.len);
 let slice_effect_runner_ids=allocChecked_effect_runner_ids(checked_owner,tree.nodes.len);
 let slice_operation_refs=allocChecked_operation_refs(checked_owner,tree.nodes.len);
@@ -153,8 +260,8 @@ let slice_rebindings=allocChecked_rebindings(checked_owner,tree.nodes.len);
 let slice_loop_ranges=allocChecked_loop_ranges(checked_owner,tree.nodes.len);
 let slice_iterator_bodies=allocChecked_iterator_bodies(checked_owner,tree.nodes.len);
 var tag_origins:TagOrigin[>..]=[]; let ast_walk_1_count=tree.nodes.items.len;for id in 0..ast_walk_1_count {let node=tree.nodes.items[id];if node.tag==ast::tag_attribute {tag_origins.push(TagOrigin{tree.span(node.a),id as u32, ..});}}
-let __field_order_72_import_callees: u32[>..<]& .= owner_import_callees; let __field_order_73_import_variables: u32[>..<]& .= owner_import_variables; let __field_order_74_order_entries: check::OrderEntry[>..<]& .= owner_order_entries; let __field_order_75_name_bytes: u8[>..<]& .= owner_name_bytes; let __field_order_76_diagnostic_bytes: u8[>..<]& .= owner_diagnostic_bytes; let __field_order_77_expected_bytes: u8[>..<]& .= owner_expected_bytes; let __field_order_78_actual_bytes: u8[>..<]& .= owner_actual_bytes; let __field_order_79_header_diagnostics: check::Diagnostic[>..]& .= owner_header_diagnostics; let __field_order_83_active_aliases: dictionary<u32,bool>& .= owner_active_aliases; let __field_order_84_holes: check::Engine_holes[>..<]& .= owner_holes; let __field_order_86_computations: check::Computation[>..<]& .= owner_computations; let __field_order_90_reflections: check::Reflection[>..<]& .= owner_reflections; let __field_order_95_storage_frames: check::Engine_storage_frames[>..<]& .= owner_storage_frames; let __field_order_96_effect_runners: check::EffectRunner[>..<]& .= owner_effect_runners; let __field_order_97_provider_blocks: check::ProviderBlock[>..<]& .= owner_provider_blocks; let __field_order_98_body_closed_rows: check::ClosedRow[>..<]& .= owner_body_closed_rows; let __field_order_99_covered_requirements: check::CoveredRequirement[>..<]& .= owner_covered_requirements; let __field_order_105_closed_row_keys: dictionary<check::ClosedRow,bool>& .= owner_closed_row_keys; let __field_order_106_row_sources: dictionary<u32,ast::Id>& .= owner_row_sources; let __field_order_107_effect_families: check::EffectFamily[>..]& .= owner_effect_families; let __field_order_108_effect_templates: check::EffectTemplate[>..]& .= owner_effect_templates; let __field_order_109_operation_uses: check::OperationUse[>..<]& .= owner_operation_uses; let __field_order_110_bindings: check::Binding[>..]& .= owner_bindings; let __field_order_111_imported_values: dictionary<check::ExternalTarget,u32>& .= owner_imported_values; let __field_order_112_imported_globals: dictionary<squid_parse_symbols::Symbol,check::ExternalTarget>& .= owner_imported_globals; let __field_order_113_imported_qualified: dictionary<check::Qualified,check::ExternalTarget>& .= owner_imported_qualified; let __field_order_114_merges: check::Merge[>..<]& .= owner_merges; let __field_order_115_obligations: types::Obligation[>..<]& .= owner_obligations; let __field_order_116_pending: check::PendingObligation[>..<]& .= owner_pending; let __field_order_117_callee_memo: dictionary<const u8[:],check::CalleeOutcome>& .= owner_callee_memo; let __field_order_118_qualifications: check::Qualification[>..<]& .= owner_qualifications; let __field_order_119_qualification_uses: check::QualificationUse[>..<]& .= owner_qualification_uses; let __field_order_120_forwarded_requirements: dictionary<check::ForwardedRequirement,bool>& .= owner_forwarded_requirements; let __field_order_121_staged_global_diagnostics: dictionary<check::BindingId,check::Diagnostic[:]>& .= owner_staged_global_diagnostics; let __field_order_122_selected_globals: check::SelectedGlobal[>..<]& .= owner_selected_globals; let __field_order_123_declared_obligations: types::Obligation[>..<]& .= owner_declared_obligations; let __field_order_124_predicate_origins: ast::Span[>..<]& .= owner_predicate_origins; let __field_order_125_computed_variables: types::Id[>..<]& .= owner_computed_variables; let __field_order_126_computed_rows: u32[>..<]& .= owner_computed_rows; let __field_order_127_diagnostics: check::Diagnostic[>..<]& .= owner_diagnostics; let __field_order_128_global_states: dictionary<check::BindingId,check::Global>& .= owner_global_states; let __field_order_129_active: check::BindingId[>..<]& .= owner_active; let __field_order_130_env: check::Entry[>..<]& .= owner_env; let __field_order_131_function_exit_lambdas: ast::Id[>..<]& .= owner_function_exit_lambdas; let __field_order_132_nominals: check::Nominal[>..]& .= owner_nominals; let __field_order_133_contracts: check::Contract[>..]& .= owner_contracts; let __field_order_134_contract_predicates: types::Obligation[>..]& .= owner_contract_predicates; let __field_order_135_contract_members: check::ContractMember[>..]& .= owner_contract_members; let __field_order_136_implementations: check::Implementation[>..]& .= owner_implementations; let __field_order_137_implementation_predicates: types::Obligation[>..]& .= owner_implementation_predicates; let __field_order_138_implementation_members: check::ImplementationMember[>..]& .= owner_implementation_members; let __field_order_139_member_templates: iface::MemberTemplate[>..<]& .= owner_member_templates; let __field_order_144_implementation_bindings: dictionary<check::BindingId,u32>& .= owner_implementation_bindings; let __field_order_145_implementation_member_sources: dictionary<u32,ast::Id>& .= owner_implementation_member_sources; let __field_order_146_implementation_member_states: dictionary<u32,check::Engine_implementation_member_states_state>& .= owner_implementation_member_states; let __field_order_147_active_evidence: check::Engine_active_evidence[>..<]& .= owner_active_evidence; let __field_order_148_implementation_order: u32[>..<]& .= owner_implementation_order; let __field_order_149_provisional_equations: check::Engine_provisional_equations[>..<]& .= owner_provisional_equations; let __field_order_150_member_sources: dictionary<u32,ast::Id>& .= owner_member_sources; let __field_order_151_member_states: dictionary<u32,check::Engine_member_states_state>& .= owner_member_states; let __field_order_152_contract_states: dictionary<u32,check::Engine_contract_states_state>& .= owner_contract_states; let __field_order_153_constructors: check::Constructor[>..]& .= owner_constructors; let __field_order_154_computation_annotations: types::Id[>..<]& .= owner_computation_annotations; let __field_order_155_projection_catalog: check::Projection[>..<]& .= owner_projection_catalog; let __field_order_161_loop_carries: check::LoopCarry[>..<]& .= owner_loop_carries; let __field_order_162_loop_exits: check::LoopExit[>..<]& .= owner_loop_exits; let __field_order_163_statement_arms: check::StatementArm[>..<]& .= owner_statement_arms; let __field_order_164_loop_stack: check::LoopFrame[>..<]& .= owner_loop_stack; let __field_order_165_cases: ast::Id[>..<]& .= owner_cases; let __field_order_166_associated: check::Associated[>..<]& .= owner_associated; let __field_order_166c_source_orders: u32[>..]& .= owner_source_orders; let __field_order_167_catalogs: check::CatalogIndex = CatalogIndex{effect_family_names:catalog_effect_family_names,effect_family_identities:catalog_effect_family_identities,effect_members:catalog_effect_members,effect_operation_names:catalog_effect_operation_names,effect_template_identities:catalog_effect_template_identities,qualified_symbols:catalog_qualified_symbols,contract_names:catalog_contract_names,implementation_names:catalog_implementation_names,contract_identities:catalog_contract_identities,implementation_identities:catalog_implementation_identities,nominal_identities:catalog_nominal_identities,producer_nominal_indices:producer_nominal_indices,producer_contract_indices:producer_contract_indices,producer_implementation_indices:producer_implementation_indices,constructor_identities:catalog_constructor_identities,nominal_names:catalog_nominal_names,constructor_names:catalog_constructor_names,associated_ops:catalog_associated_ops,associated_members:catalog_associated_members,qualified:catalog_qualified,external_targets:catalog_external_targets,globals:catalog_globals, ..}; let __field_order_168_import_tables: squid_check_check_scheme_import::Tables = squid_check_check_scheme_import::Tables{private_scopes:imports_private_scopes,mapping:imports_mapping,row_variables:imports_row_variables,rows:imports_rows,labels:imports_labels, ..}; let __field_order_171_tree: const ast::Tree& .= tree; let __field_order_172_pool: squid_parse_symbols::Pool& .= pool; let __field_order_173_types: types::Store = types; let __field_order_174_parameter_patterns: squid_check_parameter_patterns::Store = patterns; let __field_order_176_pending_queue: squid_check_solver_worklist::Queue = queue; var dependency_cache=squid_check_scheme_dependencies::init(dependency_entries,watches); let __field_order_177_scheme_dependencies: squid_check_scheme_dependencies::Cache& .= dependency_cache; let __field_order_183_editor_marker: opt::Option<check::EditorMarker> = options.editor; let __field_order_184_budget_exhaustion: check::BudgetExhaustion? .= exhaustion; let __field_order_186_inference_limit: i64 = inferenceBudget(options); let __field_order_188_self_name: squid_parse_symbols::Symbol = 0; let __field_order_189_unit: u32 = unit; let __field_order_190_builtin_catalog: bool = options.builtin_catalog; let __field_order_190b_is_std: bool = options.is_std; let __field_order_191_purity_origins: check::ModuleOrigins = options.purity_origins; let __field_order_192_source_validation: bool = source_validation; let __field_order_193_prelude_unit: u32 = options.prelude_unit; let __field_order_194_producer_capabilities: opt::Option<check::ProducerCapabilities> = options.producer_capabilities; let __field_order_195_producer_storage: opt::Option<check::ProducerStorage> = options.producer_storage; let __field_order_197_provider_block_ids: u32[:] = slice_provider_block_ids; let __field_order_198_effect_runner_ids: u32[:] = slice_effect_runner_ids; let __field_order_199_operation_refs: u32[:] = slice_operation_refs; let __field_order_200_lambda_closed_rows: types::List[:] = slice_lambda_closed_rows; let __field_order_201_dispatch_signatures: types::Id[:] = slice_dispatch_signatures; let __field_order_202_expr_types: types::Id[:] = slice_expr_types; let __field_order_203_resolved: check::BindingId[:] = slice_resolved; let __field_order_204_constructor_resolved: u32[:] = slice_constructor_resolved; let __field_order_205_projections: u32[:] = slice_projections; let __field_order_206_projection_resolved: u32[:] = slice_projection_resolved; let __field_order_207_access_paths: types::List[:] = slice_access_paths; let __field_order_208_access_nodes: types::List[:] = slice_access_nodes; let __field_order_209_access_types: types::List[:] = slice_access_types; let __field_order_210_rebindings: check::Rebinding[:] = slice_rebindings; let __field_order_211_loop_ranges: types::List[:] = slice_loop_ranges; let __field_order_212_iterator_bodies: ast::Id[:] = slice_iterator_bodies; let __field_order_217_tag_origins: check::TagOrigin[:] = tag_origins; var engine=Engine{ import_callees: __field_order_72_import_callees, import_variables: __field_order_73_import_variables, import_tables: __field_order_168_import_tables, order_entries: __field_order_74_order_entries, name_bytes: __field_order_75_name_bytes, diagnostic_bytes: __field_order_76_diagnostic_bytes, expected_bytes: __field_order_77_expected_bytes, actual_bytes: __field_order_78_actual_bytes, header_diagnostics: __field_order_79_header_diagnostics, catalogs: __field_order_167_catalogs, editor_marker: __field_order_183_editor_marker, active_aliases: __field_order_83_active_aliases, holes: __field_order_84_holes, inference_limit: __field_order_186_inference_limit, budget_exhaustion: __field_order_184_budget_exhaustion, computations: __field_order_86_computations, reflections: __field_order_90_reflections, tag_origins: __field_order_217_tag_origins, storage_frames: __field_order_95_storage_frames, effect_runners: __field_order_96_effect_runners, effect_runner_ids: __field_order_198_effect_runner_ids, provider_blocks: __field_order_97_provider_blocks, provider_block_ids: __field_order_197_provider_block_ids, body_closed_rows: __field_order_98_body_closed_rows, covered_requirements: __field_order_99_covered_requirements, closed_row_keys: __field_order_105_closed_row_keys, row_sources: __field_order_106_row_sources, purity_origins: __field_order_191_purity_origins, lambda_closed_rows: __field_order_200_lambda_closed_rows, dispatch_signatures: __field_order_201_dispatch_signatures, effect_families: __field_order_107_effect_families, effect_templates: __field_order_108_effect_templates, operation_uses: __field_order_109_operation_uses, operation_refs: __field_order_199_operation_refs, tree: __field_order_171_tree, pool: __field_order_172_pool, types: __field_order_173_types, parameter_patterns: __field_order_174_parameter_patterns, expr_types: __field_order_202_expr_types, expr_coercions: slice_expr_coercions, resolved: __field_order_203_resolved, bindings: __field_order_110_bindings, imported_values: __field_order_111_imported_values, import_arena: owner_import_arena, imported_globals: __field_order_112_imported_globals, imported_qualified: __field_order_113_imported_qualified, merges: __field_order_114_merges, obligations: __field_order_115_obligations, pending: __field_order_116_pending, pending_literals: owner_pending_literals, pending_ranges:owner_pending_ranges, pending_queue: __field_order_176_pending_queue, scheme_dependencies: __field_order_177_scheme_dependencies, callee_memo: __field_order_117_callee_memo, qualifications: __field_order_118_qualifications, qualification_uses: __field_order_119_qualification_uses, forwarded_requirements: __field_order_120_forwarded_requirements, staged_global_diagnostics: __field_order_121_staged_global_diagnostics, selected_globals: __field_order_122_selected_globals, declared_obligations: __field_order_123_declared_obligations, predicate_origins: __field_order_124_predicate_origins, computed_variables: __field_order_125_computed_variables, computed_rows: __field_order_126_computed_rows, diagnostics: __field_order_127_diagnostics, global_states: __field_order_128_global_states, active: __field_order_129_active, env: __field_order_130_env, function_exit_lambdas: __field_order_131_function_exit_lambdas, self_name: __field_order_188_self_name, unit: __field_order_189_unit, builtin_catalog: __field_order_190_builtin_catalog, is_std: __field_order_190b_is_std, source_validation: __field_order_192_source_validation, producer_capabilities: __field_order_194_producer_capabilities, producer_storage: __field_order_195_producer_storage, prelude_unit: __field_order_193_prelude_unit, nominals: __field_order_132_nominals, contracts: __field_order_133_contracts, contract_predicates: __field_order_134_contract_predicates, contract_members: __field_order_135_contract_members, implementations: __field_order_136_implementations, implementation_predicates: __field_order_137_implementation_predicates, implementation_members: __field_order_138_implementation_members, member_templates: __field_order_139_member_templates, implementation_bindings: __field_order_144_implementation_bindings, implementation_member_sources: __field_order_145_implementation_member_sources, implementation_member_states: __field_order_146_implementation_member_states, active_evidence: __field_order_147_active_evidence, implementation_order: __field_order_148_implementation_order, provisional_equations: __field_order_149_provisional_equations, member_sources: __field_order_150_member_sources, member_states: __field_order_151_member_states, contract_states: __field_order_152_contract_states, constructors: __field_order_153_constructors, imported_constructor_heights: owner_imported_constructor_heights, computation_annotations: __field_order_154_computation_annotations, constructor_resolved: __field_order_204_constructor_resolved, projections: __field_order_205_projections, access_paths: __field_order_207_access_paths, access_nodes: __field_order_208_access_nodes, access_types: __field_order_209_access_types, projection_resolved: __field_order_206_projection_resolved, projection_catalog: __field_order_155_projection_catalog, rebindings: __field_order_210_rebindings, loop_carries: __field_order_161_loop_carries, iterator_bodies: __field_order_212_iterator_bodies, loop_ranges: __field_order_211_loop_ranges, loop_exits: __field_order_162_loop_exits, statement_arms: __field_order_163_statement_arms, loop_stack: __field_order_164_loop_stack, cases: __field_order_165_cases, associated: __field_order_166_associated, source_orders: __field_order_166c_source_orders, .. };
-initializeEngineAccounting(engine,options);let checked,error=checkEngineBody(engine,checked_owner,imports,headers,catalogs,source_catalogs,allow_imports,options,source_validation,exhaustion);deinitEngine(engine);if checked_owner.lease!=0 {checked_owner.deinit();}return checked,error;
+let __field_order_72_import_callees: u32[>..<]& .= s.import_callees; let __field_order_73_import_variables: u32[>..<]& .= s.import_variables; let __field_order_74_order_entries: check::OrderEntry[>..<]& .= owner_order_entries; let __field_order_75_name_bytes: u8[>..<]& .= s.name_bytes; let __field_order_76_diagnostic_bytes: u8[>..<]& .= s.diagnostic_bytes; let __field_order_77_expected_bytes: u8[>..<]& .= s.expected_bytes; let __field_order_78_actual_bytes: u8[>..<]& .= s.actual_bytes; let __field_order_79_header_diagnostics: check::Diagnostic[>..]& .= owner_header_diagnostics; let __field_order_83_active_aliases: dictionary<u32,bool>& .= s.active_aliases; let __field_order_84_holes: check::Engine_holes[>..<]& .= s.holes; let __field_order_86_computations: check::Computation[>..<]& .= s.computations; let __field_order_90_reflections: check::Reflection[>..<]& .= s.reflections; let __field_order_95_storage_frames: check::Engine_storage_frames[>..<]& .= s.storage_frames; let __field_order_96_effect_runners: check::EffectRunner[>..<]& .= s.effect_runners; let __field_order_97_provider_blocks: check::ProviderBlock[>..<]& .= s.provider_blocks; let __field_order_98_body_closed_rows: check::ClosedRow[>..<]& .= s.body_closed_rows; let __field_order_99_covered_requirements: check::CoveredRequirement[>..<]& .= s.covered_requirements; let __field_order_105_closed_row_keys: dictionary<check::ClosedRow,bool>& .= s.closed_row_keys; let __field_order_106_row_sources: dictionary<u32,ast::Id>& .= s.row_sources; let __field_order_107_effect_families: check::EffectFamily[>..]& .= owner_effect_families; let __field_order_108_effect_templates: check::EffectTemplate[>..]& .= owner_effect_templates; let __field_order_109_operation_uses: check::OperationUse[>..<]& .= s.operation_uses; let __field_order_110_bindings: check::Binding[>..]& .= owner_bindings; let __field_order_111_imported_values: dictionary<check::ExternalTarget,u32>& .= s.imported_values; let __field_order_112_imported_globals: dictionary<squid_parse_symbols::Symbol,check::ExternalTarget>& .= s.imported_globals; let __field_order_113_imported_qualified: dictionary<check::Qualified,check::ExternalTarget>& .= s.imported_qualified; let __field_order_114_merges: check::Merge[>..<]& .= s.merges; let __field_order_115_obligations: types::Obligation[>..<]& .= s.obligations; let __field_order_116_pending: check::PendingObligation[>..<]& .= s.pending; let __field_order_117_callee_memo: dictionary<const u8[:],check::CalleeOutcome>& .= owner_callee_memo; let __field_order_118_qualifications: check::Qualification[>..<]& .= s.qualifications; let __field_order_119_qualification_uses: check::QualificationUse[>..<]& .= s.qualification_uses; let __field_order_120_forwarded_requirements: dictionary<check::ForwardedRequirement,bool>& .= s.forwarded_requirements; let __field_order_121_staged_global_diagnostics: dictionary<check::BindingId,check::Diagnostic[:]>& .= owner_staged_global_diagnostics; let __field_order_122_selected_globals: check::SelectedGlobal[>..<]& .= s.selected_globals; let __field_order_123_declared_obligations: types::Obligation[>..<]& .= s.declared_obligations; let __field_order_124_predicate_origins: ast::Span[>..<]& .= s.predicate_origins; let __field_order_125_computed_variables: types::Id[>..<]& .= s.computed_variables; let __field_order_126_computed_rows: u32[>..<]& .= s.computed_rows; let __field_order_127_diagnostics: check::Diagnostic[>..<]& .= owner_diagnostics; let __field_order_128_global_states: dictionary<check::BindingId,check::Global>& .= s.global_states; let __field_order_129_active: check::BindingId[>..<]& .= s.active; let __field_order_130_env: check::Entry[>..<]& .= s.env; let __field_order_131_function_exit_lambdas: ast::Id[>..<]& .= s.function_exit_lambdas; let __field_order_132_nominals: check::Nominal[>..]& .= owner_nominals; let __field_order_133_contracts: check::Contract[>..]& .= owner_contracts; let __field_order_134_contract_predicates: types::Obligation[>..]& .= owner_contract_predicates; let __field_order_135_contract_members: check::ContractMember[>..]& .= owner_contract_members; let __field_order_136_implementations: check::Implementation[>..]& .= owner_implementations; let __field_order_137_implementation_predicates: types::Obligation[>..]& .= owner_implementation_predicates; let __field_order_138_implementation_members: check::ImplementationMember[>..]& .= owner_implementation_members; let __field_order_139_member_templates: iface::MemberTemplate[>..<]& .= s.member_templates; let __field_order_144_implementation_bindings: dictionary<check::BindingId,u32>& .= s.implementation_bindings; let __field_order_145_implementation_member_sources: dictionary<u32,ast::Id>& .= s.implementation_member_sources; let __field_order_146_implementation_member_states: dictionary<u32,check::Engine_implementation_member_states_state>& .= s.implementation_member_states; let __field_order_147_active_evidence: check::Engine_active_evidence[>..<]& .= s.active_evidence; let __field_order_148_implementation_order: u32[>..<]& .= s.implementation_order; let __field_order_149_provisional_equations: check::Engine_provisional_equations[>..<]& .= owner_provisional_equations; let __field_order_150_member_sources: dictionary<u32,ast::Id>& .= s.member_sources; let __field_order_151_member_states: dictionary<u32,check::Engine_member_states_state>& .= s.member_states; let __field_order_152_contract_states: dictionary<u32,check::Engine_contract_states_state>& .= s.contract_states; let __field_order_153_constructors: check::Constructor[>..]& .= owner_constructors; let __field_order_154_computation_annotations: types::Id[>..<]& .= s.computation_annotations; let __field_order_155_projection_catalog: check::Projection[>..<]& .= s.projection_catalog; let __field_order_161_loop_carries: check::LoopCarry[>..<]& .= s.loop_carries; let __field_order_162_loop_exits: check::LoopExit[>..<]& .= s.loop_exits; let __field_order_163_statement_arms: check::StatementArm[>..<]& .= s.statement_arms; let __field_order_164_loop_stack: check::LoopFrame[>..<]& .= owner_loop_stack; let __field_order_165_cases: ast::Id[>..<]& .= s.cases; let __field_order_166_associated: check::Associated[>..<]& .= s.associated; let __field_order_166c_source_orders: u32[>..]& .= owner_source_orders; let __field_order_167_catalogs: check::CatalogIndex = CatalogIndex{effect_family_names:s.catalog_effect_family_names,effect_family_identities:s.catalog_effect_family_identities,effect_members:s.catalog_effect_members,effect_operation_names:s.catalog_effect_operation_names,effect_template_identities:s.catalog_effect_template_identities,qualified_symbols:s.catalog_qualified_symbols,contract_names:s.catalog_contract_names,implementation_names:s.catalog_implementation_names,contract_identities:s.catalog_contract_identities,implementation_identities:s.catalog_implementation_identities,nominal_identities:s.catalog_nominal_identities,producer_nominal_indices:s.producer_nominal_indices,producer_contract_indices:s.producer_contract_indices,producer_implementation_indices:s.producer_implementation_indices,constructor_identities:s.catalog_constructor_identities,nominal_names:s.catalog_nominal_names,constructor_names:s.catalog_constructor_names,associated_ops:s.catalog_associated_ops,associated_members:s.catalog_associated_members,qualified:s.catalog_qualified,external_targets:s.catalog_external_targets,globals:s.catalog_globals, ..}; let __field_order_168_import_tables: squid_check_check_scheme_import::Tables = squid_check_check_scheme_import::Tables{private_scopes:s.imports_private_scopes,mapping:s.imports_mapping,row_variables:s.imports_row_variables,rows:s.imports_rows,labels:s.imports_labels, ..}; let __field_order_171_tree: const ast::Tree& .= tree; let __field_order_172_pool: squid_parse_symbols::Pool& .= pool; let __field_order_173_types: types::Store = types; let __field_order_174_parameter_patterns: squid_check_parameter_patterns::Store = patterns; let __field_order_176_pending_queue: squid_check_solver_worklist::Queue = queue; var dependency_cache=squid_check_scheme_dependencies::init(s.dependency_entries,watches); let __field_order_177_scheme_dependencies: squid_check_scheme_dependencies::Cache& .= dependency_cache; let __field_order_183_editor_marker: opt::Option<check::EditorMarker> = options.editor; let __field_order_184_budget_exhaustion: check::BudgetExhaustion? .= exhaustion; let __field_order_186_inference_limit: i64 = inferenceBudget(options); let __field_order_188_self_name: squid_parse_symbols::Symbol = 0; let __field_order_189_unit: u32 = unit; let __field_order_190_builtin_catalog: bool = options.builtin_catalog; let __field_order_190b_is_std: bool = options.is_std; let __field_order_191_purity_origins: check::ModuleOrigins = options.purity_origins; let __field_order_192_source_validation: bool = source_validation; let __field_order_193_prelude_unit: u32 = options.prelude_unit; let __field_order_194_producer_capabilities: opt::Option<check::ProducerCapabilities> = options.producer_capabilities; let __field_order_195_producer_storage: opt::Option<check::ProducerStorage> = options.producer_storage; let __field_order_197_provider_block_ids: u32[:] = slice_provider_block_ids; let __field_order_198_effect_runner_ids: u32[:] = slice_effect_runner_ids; let __field_order_199_operation_refs: u32[:] = slice_operation_refs; let __field_order_200_lambda_closed_rows: types::List[:] = slice_lambda_closed_rows; let __field_order_201_dispatch_signatures: types::Id[:] = slice_dispatch_signatures; let __field_order_202_expr_types: types::Id[:] = slice_expr_types; let __field_order_203_resolved: check::BindingId[:] = slice_resolved; let __field_order_204_constructor_resolved: u32[:] = slice_constructor_resolved; let __field_order_205_projections: u32[:] = slice_projections; let __field_order_206_projection_resolved: u32[:] = slice_projection_resolved; let __field_order_207_access_paths: types::List[:] = slice_access_paths; let __field_order_208_access_nodes: types::List[:] = slice_access_nodes; let __field_order_209_access_types: types::List[:] = slice_access_types; let __field_order_210_rebindings: check::Rebinding[:] = slice_rebindings; let __field_order_211_loop_ranges: types::List[:] = slice_loop_ranges; let __field_order_212_iterator_bodies: ast::Id[:] = slice_iterator_bodies; let __field_order_217_tag_origins: check::TagOrigin[:] = tag_origins; var engine=Engine{ import_callees: __field_order_72_import_callees, import_variables: __field_order_73_import_variables, import_tables: __field_order_168_import_tables, order_entries: __field_order_74_order_entries, name_bytes: __field_order_75_name_bytes, diagnostic_bytes: __field_order_76_diagnostic_bytes, expected_bytes: __field_order_77_expected_bytes, actual_bytes: __field_order_78_actual_bytes, header_diagnostics: __field_order_79_header_diagnostics, catalogs: __field_order_167_catalogs, editor_marker: __field_order_183_editor_marker, active_aliases: __field_order_83_active_aliases, holes: __field_order_84_holes, inference_limit: __field_order_186_inference_limit, budget_exhaustion: __field_order_184_budget_exhaustion, computations: __field_order_86_computations, reflections: __field_order_90_reflections, tag_origins: __field_order_217_tag_origins, storage_frames: __field_order_95_storage_frames, effect_runners: __field_order_96_effect_runners, effect_runner_ids: __field_order_198_effect_runner_ids, provider_blocks: __field_order_97_provider_blocks, provider_block_ids: __field_order_197_provider_block_ids, body_closed_rows: __field_order_98_body_closed_rows, covered_requirements: __field_order_99_covered_requirements, closed_row_keys: __field_order_105_closed_row_keys, row_sources: __field_order_106_row_sources, purity_origins: __field_order_191_purity_origins, lambda_closed_rows: __field_order_200_lambda_closed_rows, dispatch_signatures: __field_order_201_dispatch_signatures, effect_families: __field_order_107_effect_families, effect_templates: __field_order_108_effect_templates, operation_uses: __field_order_109_operation_uses, operation_refs: __field_order_199_operation_refs, tree: __field_order_171_tree, pool: __field_order_172_pool, types: __field_order_173_types, parameter_patterns: __field_order_174_parameter_patterns, expr_types: __field_order_202_expr_types, expr_coercions: slice_expr_coercions, resolved: __field_order_203_resolved, bindings: __field_order_110_bindings, imported_values: __field_order_111_imported_values, import_arena: owner_import_arena, imported_globals: __field_order_112_imported_globals, imported_qualified: __field_order_113_imported_qualified, merges: __field_order_114_merges, obligations: __field_order_115_obligations, pending: __field_order_116_pending, pending_literals: s.pending_literals, pending_ranges:s.pending_ranges, pending_queue: __field_order_176_pending_queue, scheme_dependencies: __field_order_177_scheme_dependencies, callee_memo: __field_order_117_callee_memo, qualifications: __field_order_118_qualifications, qualification_uses: __field_order_119_qualification_uses, forwarded_requirements: __field_order_120_forwarded_requirements, staged_global_diagnostics: __field_order_121_staged_global_diagnostics, selected_globals: __field_order_122_selected_globals, declared_obligations: __field_order_123_declared_obligations, predicate_origins: __field_order_124_predicate_origins, computed_variables: __field_order_125_computed_variables, computed_rows: __field_order_126_computed_rows, diagnostics: __field_order_127_diagnostics, global_states: __field_order_128_global_states, active: __field_order_129_active, env: __field_order_130_env, function_exit_lambdas: __field_order_131_function_exit_lambdas, self_name: __field_order_188_self_name, unit: __field_order_189_unit, builtin_catalog: __field_order_190_builtin_catalog, is_std: __field_order_190b_is_std, source_validation: __field_order_192_source_validation, producer_capabilities: __field_order_194_producer_capabilities, producer_storage: __field_order_195_producer_storage, prelude_unit: __field_order_193_prelude_unit, nominals: __field_order_132_nominals, contracts: __field_order_133_contracts, contract_predicates: __field_order_134_contract_predicates, contract_members: __field_order_135_contract_members, implementations: __field_order_136_implementations, implementation_predicates: __field_order_137_implementation_predicates, implementation_members: __field_order_138_implementation_members, member_templates: __field_order_139_member_templates, implementation_bindings: __field_order_144_implementation_bindings, implementation_member_sources: __field_order_145_implementation_member_sources, implementation_member_states: __field_order_146_implementation_member_states, active_evidence: __field_order_147_active_evidence, implementation_order: __field_order_148_implementation_order, provisional_equations: __field_order_149_provisional_equations, member_sources: __field_order_150_member_sources, member_states: __field_order_151_member_states, contract_states: __field_order_152_contract_states, constructors: __field_order_153_constructors, imported_constructor_heights: owner_imported_constructor_heights, computation_annotations: __field_order_154_computation_annotations, constructor_resolved: __field_order_204_constructor_resolved, projections: __field_order_205_projections, access_paths: __field_order_207_access_paths, access_nodes: __field_order_208_access_nodes, access_types: __field_order_209_access_types, projection_resolved: __field_order_206_projection_resolved, projection_catalog: __field_order_155_projection_catalog, rebindings: __field_order_210_rebindings, loop_carries: __field_order_161_loop_carries, iterator_bodies: __field_order_212_iterator_bodies, loop_ranges: __field_order_211_loop_ranges, loop_exits: __field_order_162_loop_exits, statement_arms: __field_order_163_statement_arms, loop_stack: __field_order_164_loop_stack, cases: __field_order_165_cases, associated: __field_order_166_associated, source_orders: __field_order_166c_source_orders, .. };
+initializeEngineAccounting(engine,options);let checked,error=checkEngineBody(engine,checked_owner,imports,headers,catalogs,source_catalogs,allow_imports,options,source_validation,exhaustion);deinitEngine(engine,reusing);if checked_owner.lease!=0 {checked_owner.deinit();}if error!=Error.none {return default<Checked>(),error;}if checked.owner.lease!=0 {return canonicalOwnedChecked(checked),Error.none;}return default<Checked>(),Error.none;
 }
 fn publishChecked(engine:Engine&,owner_slot:CheckedOwner&)->Checked,Error {let pending=engine.publishPendingAssociated();if pending!=Error.none {return default<Checked>(),pending;}let owner=owner_slot;owner_slot=CheckedOwner{..};engine.completed_projection_steps=engine.types.projection_steps;engine.completed_projection_limit=engine.types.projection_limit;engine.completed_projection_exhausted=engine.types.projection_exhausted;var result=Checked{ owner:owner, types:types::checkedView(engine.types), parameter_patterns:squid_check_parameter_patterns::checkedView(engine.parameter_patterns), body_elaborations:engine.body_elaborations, counters:engine.counters, unit:engine.unit, .. };engine.types=types::Store{..};engine.parameter_patterns=squid_check_parameter_patterns::Store{..};if !engine.source_validation {result.imported_schemes=engine.catalogs.external_targets.count;}result.counters.inference_steps=(engine.inference_transitions+result.types.projection_steps) as u64;result.counters.associated_steps=result.types.projection_steps as u64;
 result.function_exit_lambdas=ownChecked_function_exit_lambdas(owner,engine.function_exit_lambdas);
@@ -234,9 +341,9 @@ if retained && !engine.acceptRetainedGlobals(retained,options.skip_root) {return
 let value,error=publishChecked(engine,checked_owner);if error!=Error.none {return default<Checked>(),error;}var checked=value;if !source_validation && engine.initializer_rejected {let result,error=rejectedSource(checked.diagnostics);checked.deinit();if error!=Error.none {return default<Checked>(),error;}var rejected=result;rejected.initializer_rejected=true;rejected.unit=engine.unit;return rejected,Error.none;}
 engine.frontend_work.modules=1;engine.frontend_work.type_nodes=checked.types.nodes.len as u64;engine.frontend_work.dependency_hits=engine.scheme_dependencies.hits;engine.frontend_work.dependency_recomputations=engine.scheme_dependencies.recomputations;engine.frontend_work.normalization=checked.types.normalization;for binding in checked.bindings {if binding.kind==iface::Kind.external && binding.read {engine.frontend_work.imported_read+=1;}}squid_phase_profile::recordChecking(engine.frontend_work);return checked,Error.none;
 }
-fn deinitEngine(engine:Engine&) {
- engine.import_tables.private_scopes.deinit();engine.import_tables.mapping.deinit();engine.import_tables.row_variables.deinit();engine.import_tables.rows.deinit();engine.import_tables.labels.deinit();
- engine.imported_values.clear();
+fn deinitEngine(engine:Engine&,reusing:bool) {
+ if !reusing {engine.import_tables.private_scopes.deinit();engine.import_tables.mapping.deinit();engine.import_tables.row_variables.deinit();engine.import_tables.rows.deinit();engine.import_tables.labels.deinit();}
+ if !reusing {engine.imported_values.clear();}
  deinitDiagnosticPayloads(engine.diagnostics);for slot in engine.staged_global_diagnostics.slots {if slot.tag!=0 {deinitDiagnosticPayloads(slot.val);if slot.val.len!=0 {component_diagnostics.free_slice(slot.val);}}}for slot in engine.callee_memo.slots {if slot.tag!=0 {freeDiagnosticText(slot.key);if slot.val.types.len!=0 {equation_type_ids.free_slice(slot.val.types);}if slot.val.rows.len!=0 {equation_type_ids.free_slice(slot.val.rows);}}}engine.type_env.deinit();engine.row_env.deinit();if engine.editor_capture.present {squid_reuse_completion_names::release(engine.editor_capture.value.names);if engine.editor_capture.value.context.present {engine.editor_capture.value.context.value.deinit();}}engine.parameter_patterns.deinit();engine.types.deinit();engine.pending_queue.deinit();engine.scheme_dependencies.deinit();deinitDiagnosticPayloads(engine.header_diagnostics);
 }
 
