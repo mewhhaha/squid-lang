@@ -385,7 +385,7 @@ Real 10,000-entity ECS worlds comparing **Ink ECS** (`ink/ecs` dense/bitset/spar
 
 Across 24 adjacent alternating 8-worker pairs from source against the local `0.12.1` release build (`44ff69a8`), Squid **0.13.0** (`a2e0bdb5`) reached Wasm in **491 ms** (down from **499 ms**; median paired saving **4.0%**, 95% CI 2.2–7.1%, 18/24 faster), used **3.8% less CPU** (20/24), retired **8.4% fewer user instructions** (`24.49B` → `22.43B`, 24/24), and shrank Gdev Wasm by **13.8%** (`8.45 MB` → `7.29 MB`, −1.16 MB). End-to-end through `wtime-aot --blot-cdylib --backend x64` (10 alternating pairs), total build time fell from **1,035 ms** to **962 ms** (`617 ms` `squidc` + `329 ms` `wtime-aot`).
 
-![Cold Gdev builds with Squid 0.11.1 and 0.13.0](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
+![Compiling Gdev with Squid 0.13.0: Squid to Wasm and wtime-aot to native x64](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
 
 | Build (20 rotated rounds) | Fresh modules | Verified modules | Time to Wasm | Total CPU | User instructions | Wasm size |
 |---|---:|---:|---:|---:|---:|---:|

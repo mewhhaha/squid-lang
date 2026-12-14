@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Gdev build time, CPU time, user instructions and Wasm size with Squid 0.11.1 and 0.13.0](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
+![Compiling Gdev with Squid 0.13.0: Squid to Wasm and wtime-aot to native x64](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/overview.svg)
 
-**Squid 0.13.0 compiled all 341 Gdev modules to Wasm in 491 ms** (8 workers, source-only, 24 adjacent pairs against `0.12.1`) and **962 ms end-to-end through x64 AOT** (10 pairs), shrinking the emitted Wasm by **13.8%** (`8.45 MB` → `7.29 MB`) while leaving 15/16 Suite 1 runtime Wasm sizes unchanged. Across 20 rotated pairs against `0.11.1`, it used **12.3% less CPU time** and **17.4% fewer instructions** from source, and **544 ms** (`2.44 s` CPU, `17.23B` instructions) when reusing 115 verified std and Ink modules. [Results and conditions](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
+**Squid 0.13.0 compiled all 341 Gdev modules (4.28 MB source) to native x64 in 962 ms** from scratch — **617 ms** for Squid to emit `7.29 MB` of WebAssembly plus **329 ms** for `wtime-aot` to produce a `10.76 MB` native library (medians across 10 cold runs; **491 ms** median for standalone Wasm across 24 runs). [Full measurements and version comparisons](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -238,23 +238,11 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ### Gdev compilation in 0.13.0
 
-Against the local `0.12.1` release build on the 341-module Gdev project, Squid **0.13.0** cut 8-worker cold builds to **491 ms** (−4.0% paired wall, −3.8% CPU, −8.4% instructions across 24 adjacent pairs), verified-library builds to **544 ms** (−14.2% paired wall across 20 pairs), and end-to-end `squidc` + `wtime-aot` x64 builds from **1,035 ms** to **962 ms** (10 pairs). Single-worker cold builds dropped **8.9%** in wall time, **14.8%** in instructions, and **96.7%** in import requests (`638,878` → `21,236`), while 15/16 Suite 1 medium benchmarks emitted byte-identical Wasm. [Measurements and methods](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md)
+Squid **0.13.0** compiles all 341 Gdev modules from source to WebAssembly in **491 ms** median (8 workers, 24 fresh builds, `7.29 MB` `.wasm`) and end-to-end through `wtime-aot` to native x64 in **962 ms** (**617 ms** Squid → Wasm + **329 ms** `wtime-aot` → native x64, 10 cold runs). Reusing 115 verified std and Ink modules compiles the remaining 226 modules in **544 ms**. [Full measurements and version comparisons](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/README.md) · [Historical Gdev series](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
-![Squid 0.13.0 vs 0.12.1 on Gdev](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/pipeline.svg)
+### Runtime benchmarks
 
-### Gdev compilation in 0.12.1
-
-When 115 modules from std and Ink were already verified, Gdev's remaining 226 modules made **15,769 import requests**, down from **188,018**. Workers now read definitions from the module that owns them as needed. [Measurements and methods](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/README.md)
-
-![Import requests and type nodes before and after on-demand lookup](benchmarks/evidence/measurements/2026-12-13-gdev-type-views/imports.svg)
-
-### Earlier measurements
-
-The [December 12 development build](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md) led all 46 runtime comparisons. The changes include SIMD code generation, a faster check for out-of-range searches and updates to the Squid `calc` and `respond` programs. The following charts cover [Squid 0.11.1](benchmarks/readme-overview.svg).
-
-Squid 0.11.1 compiled the earlier 340-module Gdev project from scratch in **665 ms**. The first lighting change in an open project took **286 ms** to rebuild. Undoing it took **33 ms**. All three timings include the complete Wasm output. [Paired results](BENCHMARK.md#squid-0111-and-0101-on-gdev)
-
-![Gdev cold compilation, first edit and undo using the two Linux x64 releases](benchmarks/evidence/measurements/2026-12-12-squid-0.11/gdev.svg)
+The [December 12 development build](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md) led all 46 runtime comparisons; on Suite 1 medium, 15 of 16 benchmarks emit identical Wasm sizes in Squid `0.13.0`. The following cross-language charts cover [Squid 0.11.1](benchmarks/readme-overview.svg).
 
 ### Multi-core `@par_spark` and `@par_reduce`
 

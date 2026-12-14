@@ -102,37 +102,75 @@ def save(fig, name, note):
 
 
 def draw(pairs, adj, e2e, serial, profiles, sprof):
-    # Chart 1: overview.svg (hero chart matching repo style)
-    fig = panel(
-        "Compiling Gdev to WebAssembly",
-        f"341 modules   /   8 workers   /   {len(pairs)} fresh processes per mode   /   lower is better",
-        height=4.2,
+    # Chart 1: overview.svg (latest Squid 0.13.0 only: single stacked bar split into Squid -> Wasm and wtime-aot -> native)
+    e2e_sq = np.median([p["cand"]["squid_ms"] for p in e2e.values()])
+    e2e_ao = np.median([p["cand"]["aot_ms"] for p in e2e.values()])
+    e2e_tot = np.median([p["cand"]["total_ms"] for p in e2e.values()])
+    wasm_mb = np.median([p["cand"]["wasm_bytes"] for p in e2e.values()]) / 1e6
+    so_mb = np.median([p["cand"]["so_bytes"] for p in e2e.values()]) / 1e6
+
+    fig = plt.figure(figsize=(11.2, 3.45), facecolor=BG)
+    fig.text(.04, .82, "Compiling Gdev with Squid 0.13.0", size=19.5, weight="bold", color=INK)
+    fig.text(
+        .04, .705,
+        f"341 modules   /   4.28 MB source   /   8 workers   /   fresh cold build   /   {len(e2e)} runs",
+        size=10.8, color=MUTED,
     )
-    specs = [
-        (.04, .32, "ms", "Time to Wasm", 1.0, " ms", "{:.0f}"),
-        (.385, .185, "cpu_ms", "Total CPU", 1000.0, " s", "{:.2f}"),
-        (.595, .185, "instructions", "Instructions", 1e9, "B", "{:.2f}"),
-        (.805, .165, "wasm_bytes", "Wasm size", 1e6, " MB", "{:.2f}"),
-    ]
-    for x, width, field, title, unit, suffix, fmt in specs:
-        rows = []
-        for tag, label, color in [
-            ("v0111", "0.11.1", MUTED),
-            ("cand", "0.13.0", TEAL),
-            ("cand_lib", "0.13.0 + lib", GREEN),
-        ]:
-            v = np.median([p[tag][field] for p in pairs.values()]) / unit
-            rows.append((label, v, fmt.format(v) + suffix, color))
-        bars(
-            fig, x, width, title, rows,
-            labels=(field == "ms"),
-            offset=.33,
-            end=.77 if field == "ms" else .62,
-        )
+
+    ax = fig.add_axes([.04, .30, .92, .30])
+    scale = 1000.0
+    ax.set_xlim(0, scale)
+    ax.set_ylim(-0.62, 0.72)
+
+    # Full 1.0 s background track
+    ax.barh(0, scale, left=0, height=0.66, color=TRACK, zorder=1)
+    # Segment 1: Squid -> WebAssembly
+    ax.barh(0, e2e_sq, left=0, height=0.66, color=TEAL, zorder=2)
+    # Segment 2: wtime-aot -> native x64
+    ax.barh(0, e2e_ao, left=e2e_sq, height=0.66, color=GREEN, zorder=2)
+    # Thin white separator between segments
+    ax.plot([e2e_sq, e2e_sq], [-0.33, 0.33], color=BG, lw=2.0, zorder=3)
+
+    # Labels inside segments
+    ax.text(
+        e2e_sq / 2, 0.08, "Squid \u2192 Wasm",
+        color="#ffffff", size=11.0, weight="bold", ha="center", va="center", zorder=4,
+    )
+    ax.text(
+        e2e_sq / 2, -0.15, f"{e2e_sq:.0f} ms   ({wasm_mb:.2f} MB)",
+        color="#d7eceb", size=9.6, ha="center", va="center", zorder=4,
+    )
+    ax.text(
+        e2e_sq + e2e_ao / 2, 0.08, "wtime-aot \u2192 native x64",
+        color="#ffffff", size=11.0, weight="bold", ha="center", va="center", zorder=4,
+    )
+    ax.text(
+        e2e_sq + e2e_ao / 2, -0.15, f"{e2e_ao:.0f} ms   ({so_mb:.2f} MB)",
+        color="#d7f0ea", size=9.6, ha="center", va="center", zorder=4,
+    )
+
+    # End-of-bar total callout right above the bar end
+    bar_end = e2e_sq + e2e_ao
+    ax.text(
+        bar_end, 0.45, f"Total median: {e2e_tot:.0f} ms",
+        color=INK, size=11.2, weight="bold", ha="right", va="bottom",
+    )
+
+    # Subtle 1.0 s right boundary line + ticks below
+    ax.plot([scale, scale], [-0.42, 0.42], color="#b85c38", lw=1.3, ls="--", zorder=3)
+    for t in (0, 250, 500, 750, 1000):
+        lbl = "1,000 ms (1.0 s)" if t == 1000 else f"{t} ms"
+        ha = "left" if t == 0 else ("right" if t == 1000 else "center")
+        col = "#b85c38" if t == 1000 else MUTED
+        wt = "bold" if t == 1000 else "normal"
+        ax.text(t, -0.47, lbl, size=9.2, color=col, weight=wt, ha=ha, va="top")
+
+    ax.axis("off")
+
     save(
         fig,
         "overview.svg",
-        "Medians on a shared Ryzen 7 7800X3D. Last row reuses 115 verified std and Ink modules (preparation 0.82 s excluded).",
+        f"Stage medians across {len(e2e)} cold source builds on a shared Ryzen 7 7800X3D (no cache). Standalone Wasm median (24 runs): 491 ms.",
     )
 
     # Chart 2: pipeline.svg (head-to-head 0.12.1 vs 0.13.0 across modes)

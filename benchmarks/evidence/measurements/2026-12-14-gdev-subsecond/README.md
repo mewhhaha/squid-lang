@@ -12,7 +12,7 @@ user instructions** (24/24), emitted **13.8% smaller Wasm** (`8.45 MB` to
 requests by **96.7%** (`638,878` to `21,236`), and left **15 of 16** Suite 1
 medium benchmark Wasm sizes byte-identical.
 
-![Gdev elapsed time, CPU time, user instructions and Wasm size](overview.svg)
+![Compiling Gdev with Squid 0.13.0: Squid to Wasm and wtime-aot to native x64](overview.svg)
 
 ## Five-mode cold builds (20 rotated rounds)
 
