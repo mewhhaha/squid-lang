@@ -78,6 +78,7 @@ struct persist_queue {
     uint32_t core_head;
     uint32_t core_tail;
     _Atomic int failure;
+    _Atomic uint32_t refs;
     bool sealed;
     struct persist_node nodes[];
 };
@@ -299,6 +300,7 @@ uint64_t squid_persist_open(uint32_t count) {
     atomic_init(&queue->sleeping_waiters, 0);
     atomic_init(&queue->ready_approx, 0);
     atomic_init(&queue->failure, 0);
+    atomic_init(&queue->refs, 1);
     queue->map_length = map_length;
     queue->count = count;
     queue->edge_words = words;
@@ -845,9 +847,15 @@ void squid_persist_fail(uint64_t h) {
     pthread_mutex_unlock(&queue->mutex);
 }
 
+void squid_persist_retain(uint64_t h) {
+    struct persist_queue *queue = persist_queue(h);
+    if (queue) atomic_fetch_add_explicit(&queue->refs, 1, memory_order_relaxed);
+}
+
 void squid_persist_close(uint64_t h) {
     struct persist_queue *queue = persist_queue(h);
-    if (queue) munmap(queue, queue->map_length);
+    if (queue && atomic_fetch_sub_explicit(&queue->refs, 1, memory_order_acq_rel) == 1)
+        munmap(queue, queue->map_length);
 }
 
 /* Persistent lock-free shared-memory streaming pool for parallel Wasm emission.
@@ -1169,6 +1177,7 @@ bool squid_persist_read_at(uint64_t h, uint32_t id, uint32_t kind,
 }
 uint32_t squid_persist_consumers(uint64_t h, uint32_t id) { (void)h; (void)id; return 0; }
 void squid_persist_fail(uint64_t h) { (void)h; }
+void squid_persist_retain(uint64_t h) { (void)h; }
 void squid_persist_close(uint64_t h) { (void)h; }
 uint64_t squid_emit_pool_open(uint32_t workers) { (void)workers; return 0; }
 void squid_emit_pool_close(uint64_t h) { (void)h; }

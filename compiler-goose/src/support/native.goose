@@ -69,6 +69,7 @@ extern fn persist_blocking(handle:u64,id:u32)->bool="squid_persist_blocking";
 extern fn persist_consumers(handle:u64,id:u32)->u32="squid_persist_consumers";
 extern fn persist_kill_child(pid:u32)="squid_persist_kill_child";
 extern fn persist_fail(handle:u64)="squid_persist_fail";
+extern fn persist_retain(handle:u64)="squid_persist_retain";
 extern fn persist_close(handle:u64)="squid_persist_close";
 extern fn emit_pool_open(workers:u32)->u64="squid_emit_pool_open";
 extern fn emit_pool_close(handle:u64)="squid_emit_pool_close";

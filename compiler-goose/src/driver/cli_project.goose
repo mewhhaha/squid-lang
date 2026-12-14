@@ -194,6 +194,7 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
    }
    let release_start=now();
    for &unit in loaded.units.items {unit.tree.deinit();project::releaseSource(unit.source);unit.source=default<const u8[:]>();}
+   loaded.releaseParseShared();
    stats.teardown_us+=elapsed(release_start);
    let accepted,err=emitPrepared(writer,output,stats,loaded,prepared,error_detail);
    let rel=now();prepared.deinit();stats.teardown_us+=elapsed(rel);
@@ -206,13 +207,15 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
  }
 }
 fn projectLoaded(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,policy:Policy,started:u64,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&,check_only:bool,spent:ModuleDebit,reclaim_at_exit:bool)->bool,Error {
- stats.source_bytes=loaded.source_bytes;stats.files=loaded.units.len;stats.symbol_bytes=loaded.symbols.bytes.len;for unit in loaded.units.items {if unit.tree.nodes.len!=0 {stats.syntax_nodes+=unit.tree.nodes.len-1;}}
+ stats.source_bytes=loaded.source_bytes;stats.files=loaded.units.len;stats.symbol_bytes=loaded.symbols.bytes.len;for u_idx in 0..loaded.units.len {let n=loaded.unitNodeCount((u_idx+1) as u32);if n!=0 {stats.syntax_nodes+=n-1;}}
  for item in loaded.diagnostics.items {let path=if item.unit!=0 {loaded.filename(item.unit)}else {filename};var error=Error.none;if item.publication.present {let unit .= loaded.unit(item.unit);if item.parse_code.present {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,unit.tree.diagnostics.items);}else {error=frontendDiagnostic(writer,path,"parse-project",unit.source,item.publication.value,item.lexical_details);}}else {error=diagnostic(writer,path,"parse-project",item.codeName(),item.span.start,item.span.end,item.message());}if error!=Error.none {return false,error;}}
  stats.load_us=elapsed(started);if loaded.diagnostics.len!=0 {return false,Error.none;}if command==Command.parse_project {return true,Error.none;}
  if (command==Command.build_project || (command==Command.check_project && !check_only)) && loaded.checking.workers>1 && loaded.checking.io && loaded.units.len>=16 && loaded.compiled_modules.len==0 && loaded.input_mode==project::InputMode.project {
   let accepted,handled,perr=projectPersistent(writer,command,filename,output,stats,loaded,error_detail);
   if handled {return accepted,perr;}
  }
+ let mat_err=loaded.materializeAllDeferred();
+ if mat_err!=Error.none {return false,mat_err;}
  // The direct build consumes all modules together. Associated methods can
  // refer back to the defining module for their signatures.
  let compact=command==Command.build_project && loaded.checking.workers<=1;

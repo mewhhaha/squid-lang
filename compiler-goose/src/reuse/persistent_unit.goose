@@ -481,6 +481,18 @@ fn persistentUnit(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interf
     if unit==0 || unit>cache.producers.len || self_.diagnostics.items.len!=0 {
         return Error.invalid_artifact;
     }
+    var materialized_here=false;
+    if self_.source.isDeferred(unit) {
+        let merr=self_.source.materializeUnit(unit);
+        if merr!=Error.none {return merr;}
+        materialized_here=true;
+    }
+    let result=runPersistentUnitBody(self_,unit,shared,packet,need_interface);
+    if materialized_here {self_.source.releaseMaterializedUnit(unit);}
+    return result;
+}
+fn runPersistentUnitBody(self_:Engine&,unit:u32,shared:u64,packet:u8[>..<]&,need_interface:bool)->Error {
+    let cache:PersistentCache& =self_.persistentCache();
     if squid_check_check::hasNumericFailure(self_.source.unit(unit).tree) {
         return Error.invalid_artifact;
     }
