@@ -403,19 +403,12 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Upgrading from 0.13.0
-          - Run `squid fmt` on your Squid files to change statement clauses from `else condition:` to `else if condition:`. Expression conditionals keep `if ... then ... else ...`.
-          - Import `unique` and `frequencies` from `std/array_hash`. Other array helpers remain available from `std/array`.
-          - Rebuild dependency bundles with this toolchain. The guest ABI stays at 8 and the project session protocol stays at 2.
+          ### Upgrading from 0.14.0
+          - `squid fmt` no longer inserts `if` after `else`. This preserves conditional expressions followed by another record field.
+          - When splitting a comprehension across lines, the formatter keeps `case` arms indented under their header.
+          - For sources predating 0.14.0, write `else if condition:` in statement chains. Expression conditionals still use `if ... then ... else ...`. See the [0.14.0 upgrade notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.14.0) for other changes.
 
-          ### Language and compiler
-          - Swap disjoint fields with `(p.a, p.b) := (p.b, p.a)`. The right side runs once. You can also keep a view of one field while updating a sibling.
-          - Borrow a whole array with `&xs[..]` or omit either bound. Use `view.is_empty` and `view.to_array` to check a view or copy its visible range. String literals passed to view parameters use the expected element type.
-          - Freeze generic arrays of flat elements and pass named view readers to array callbacks. Reflected field updates inside `#for` preserve more index proofs.
-          - Fixed inlined variant returns and ownership checks across `continue`. Loop scratch can now be reclaimed when a boxed field changes its scalar variant, and sequence copies share frozen array payloads.
-          - Improved diagnostics for missing qualified types and borrowed results. The linter now avoids prelude suggestions that could change name resolution or floating-point results.
-
-          [Language guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.13.0...v__VER__)
+          [Language guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.14.0...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

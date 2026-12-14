@@ -31,7 +31,7 @@ qualification.
 - **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
 - **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
 - **Control flow, `do try:`, loops & targeted jumps:**
-  - `if cond:` / `if let pat = expr:` chains with `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
+  - `if cond:` / `if let pat = expr:` chains with `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else if cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
   - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, `while cond:`, and pattern-matching `while let pat = expr:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` supports `_` wildcards and inline irrefutable `let <pat>` slots such as `(q, let popped) := self.pop_front` or `(visited, let added) := self.insert_new k` (binding `self` on the RHS whenever there is a single rebound target). Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`, `while[scan] let pat = expr:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
 - **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push `std/iter.Stream` directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect`) and collection into `#[...]` / `%[...]` / `~[...]`.
 - **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
@@ -306,8 +306,7 @@ it share that scope. A callback has its own function body and result scope.
 Falling through a `do:` produces `Unit` and discards its last expression
 statement.
 
-Run `squid fmt` to migrate older conditional statement clauses to
-`else if condition:`. Expression conditionals keep `if ... then ... else ...`.
+Expression conditionals use `if ... then ... else ...`.
 
 Conditional statements chain with `if cond:`, `if let pat = expr:`,
 `else if cond:`, `else let pat = expr:`, and `else:`. Every branch header (`if`, `if let`,

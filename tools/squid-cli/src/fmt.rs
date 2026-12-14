@@ -2118,7 +2118,8 @@ fn try_stack_container_line(indent: usize, code: &[&Token], line_len: usize) -> 
 /// delimiters start their own line.
 fn normalize_multiline_containers(lines: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    for line in lines {
+    let mut lines = lines.into_iter();
+    while let Some(line) = lines.next() {
         if line.trim().is_empty() {
             out.push(line);
             continue;
@@ -2152,6 +2153,10 @@ fn normalize_multiline_containers(lines: Vec<String>) -> Vec<String> {
             if !rest.is_empty() {
                 out.push(format!("{}{}", " ".repeat(indent), prefix));
                 out.push(format!("{}{}", " ".repeat(indent + 2), rest));
+                // Moving a suite header inside the container also moves its body.
+                if line_ends_with_suite_opener(&code[open_idx + 1..], None) {
+                    shift_body_continuations(lines.as_mut_slice(), 0, indent, "  ", false);
+                }
                 continue;
             }
         }
@@ -2801,19 +2806,6 @@ fn format_lines_spacing_and_parens(raw_lines: &[String]) -> Vec<String> {
         let indent = " ".repeat(indent_len);
 
         let mut tokens = lex_line(trimmed_end);
-        // Migrate old statement clauses. A colon inside a record literal
-        // belongs to the expression, as does the opener in `else do:`.
-        if tokens.first().is_some_and(|t| t.text == "else")
-            && tokens.get(1).is_some_and(|t| {
-                !matches!(
-                    t.text.as_str(),
-                    ":" | "let" | "if" | "do" | "func" | "region" | "fork" | "case"
-                )
-            })
-            && !find_top_level_tokens(&tokens.iter().collect::<Vec<_>>(), ":").is_empty()
-        {
-            tokens[0].text = "else if".into();
-        }
         if tokens.is_empty() {
             continue;
         }
@@ -3630,7 +3622,7 @@ pub func restore_into (destination: own #[Frame]) -> (program: Program [action, 
     }
 
     #[test]
-    fn formats_labeled_loops_targeted_jumps_else_cond_and_exclusive_ranges() {
+    fn formats_labeled_loops_targeted_jumps_else_if_and_exclusive_ranges() {
         let src = "\
 func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]): U32 =>
   let mut_i: 0..4096 = 0
@@ -3639,7 +3631,7 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
     for[outer] i in 0..<n:
       while[scan] mut_i < n:
         if xs[mut_i] == 0: continue[scan]
-        else xs[mut_i] == 1: break[outer]
+        else if xs[mut_i] == 1: break[outer]
         else let $Just v = opt: return[do] v
         else: return[demo] i
     for[inf] ever:
@@ -3650,20 +3642,55 @@ func demo (xs: &[U8]) -> (n: U32) -> (opt: Maybe U32) -> (pairs: #[(U32, U32)]):
   return res
 ";
         let out = format_source(src);
-        assert_eq!(out, src.replace("else xs", "else if xs"));
+        assert_eq!(out, src);
         assert_eq!(format_source(&out), out);
     }
 
     #[test]
-    fn migrates_conditional_suites_and_preserves_expression_fallbacks() {
-        let source = "func choose x =>\n  if x < 0: return 0\n  else x > 2: // clamp\n    return 2\n  else: return x\n";
-        let migrated = format_source(source);
-        assert!(migrated.contains("else if x > 2:  // clamp"));
-        assert_eq!(format_source(&migrated), migrated);
+    fn formats_conditional_suites_and_preserves_expression_fallbacks() {
+        let source = "func choose x =>\n  if x < 0: return 0\n  else if x > 2: // clamp\n    return 2\n  else: return x\n";
+        let formatted = format_source(source);
+        assert!(formatted.contains("else if x > 2:  // clamp"));
+        assert_eq!(format_source(&formatted), formatted);
         let expr = "func fallback x => return if x then { a: 1 }\n  else { a: 2 }\n";
         assert!(!format_source(expr).contains("else if"));
         let view = "func cut xs => (&xs[..2], &xs[2..])\n";
         assert_eq!(format_source(view), view);
+    }
+
+    #[test]
+    fn preserves_expression_else_before_the_next_record_field() {
+        let source = "\
+func bounds items -> left -> front =>
+  return {
+    left: if items == 0
+    then 0.0
+    else left, front: if items == 0
+    then 0.0
+    else front,
+  }
+";
+        assert_eq!(format_source(source), source);
+    }
+
+    #[test]
+    fn indents_case_arms_when_splitting_a_comprehension() {
+        let source = "\
+func count xs =>
+  return #[x | x <- xs, case x of
+    $Just _ => true
+    _ => false].length
+";
+        let expected = "\
+func count xs =>
+  return #[
+    x | x <- xs, case x of
+      $Just _ => true
+      _ => false
+  ].length
+";
+        assert_eq!(format_source(source), expected);
+        assert_eq!(format_source(expected), expected);
     }
 
     #[test]
