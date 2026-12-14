@@ -469,7 +469,8 @@ fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sou
             }
         }
         var shared: u64 = 0;
-        let width: i64 = min(8, min(jobs.len, squid_native::available_workers() as i64));
+        let max_asset_workers: i64 = if jobs.len < 24 { 4 } else { 8 };
+        let width: i64 = min(max_asset_workers, min(jobs.len, squid_native::available_workers() as i64));
         if jobs.len >= 8 && width > 1 && squid_native::platform_is_linux() != 0 {
             let opened = squid_native::persist_open(jobs.len as u32);
             if opened != 0 {

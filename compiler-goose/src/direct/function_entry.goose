@@ -2247,53 +2247,58 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     if !has_arr_param { return spec, false; }
 
     // Build same-unit candidate graph of functions with matching lowered signature.
+    // Skip the call-graph scan when lambda_sets already proved this global is non-recursive.
     var cands: u32[8] = [0; 8];
     cands[0] = key.id;
     var cands_len: i64 = 1;
-    var adj: u8[64] = [0; 64]; // adj[a * 8 + b] == 1 iff cands[a] calls cands[b]
-    var head: i64 = 0;
-    while head < cands_len {
-        let cur_b = cands[head];
-        let cur_body .= m.body(cur_b);
-        if cur_body {
-            var calls: u32[8] = [0; 8];
-            var calls_len: i64 = 0;
-            var cbud: i64 = 512;
-            collectSameSigCalls(g, m, cur_body.root, param_count, calls, calls_len, cbud);
-            for ci in 0..calls_len {
-                let nb = calls[ci];
-                // Verify exact same lowered function type.
-                let nb_ty, nerr = g.types.lower(m, m.binding(nb).ty, Env {});
-                if nerr != Error.none { g.dropFailure(); continue; }
-                if nb_ty != key.ty { continue; }
-                var idx: i64 = -1;
-                for ki in 0..cands_len { if cands[ki] == nb { idx = ki; break; } }
-                if idx < 0 {
-                    if cands_len >= 8 { continue; }
-                    idx = cands_len;
-                    cands[cands_len] = nb;
-                    cands_len += 1;
+    var reach: u8[64] = [0; 64];
+    var is_recursive = false;
+    if !g.s.ls_ready || g.s.recursive_globals.contains(emit::key64(key.unit, key.id)) {
+        var adj: u8[64] = [0; 64]; // adj[a * 8 + b] == 1 iff cands[a] calls cands[b]
+        var head: i64 = 0;
+        while head < cands_len {
+            let cur_b = cands[head];
+            let cur_body .= m.body(cur_b);
+            if cur_body {
+                var calls: u32[8] = [0; 8];
+                var calls_len: i64 = 0;
+                var cbud: i64 = 512;
+                collectSameSigCalls(g, m, cur_body.root, param_count, calls, calls_len, cbud);
+                for ci in 0..calls_len {
+                    let nb = calls[ci];
+                    // Verify exact same lowered function type.
+                    let nb_ty, nerr = g.types.lower(m, m.binding(nb).ty, Env {});
+                    if nerr != Error.none { g.dropFailure(); continue; }
+                    if nb_ty != key.ty { continue; }
+                    var idx: i64 = -1;
+                    for ki in 0..cands_len { if cands[ki] == nb { idx = ki; break; } }
+                    if idx < 0 {
+                        if cands_len >= 8 { continue; }
+                        idx = cands_len;
+                        cands[cands_len] = nb;
+                        cands_len += 1;
+                    }
+                    adj[head * 8 + idx] = 1;
                 }
-                adj[head * 8 + idx] = 1;
+            }
+            head += 1;
+        }
+        // Transitive closure of `adj` (8x8 Warshall).
+        reach = adj;
+        for k in 0..cands_len {
+            for i in 0..cands_len {
+                if reach[i * 8 + k] == 0 { continue; }
+                for j in 0..cands_len {
+                    if reach[k * 8 + j] != 0 { reach[i * 8 + j] = 1; }
+                }
             }
         }
-        head += 1;
-    }
-    // Transitive closure of `adj` (8x8 Warshall).
-    var reach: u8[64] = adj;
-    for k in 0..cands_len {
-        for i in 0..cands_len {
-            if reach[i * 8 + k] == 0 { continue; }
-            for j in 0..cands_len {
-                if reach[k * 8 + j] != 0 { reach[i * 8 + j] = 1; }
-            }
-        }
+        is_recursive = reach[0] != 0;
     }
     // Collect SCC of node 0 (capped at 4 members).
-    // Non-recursive helpers (`reach[0] == 0`) are also eligible for validated
+    // Non-recursive helpers (`!is_recursive`) are also eligible for validated
     // Mode 1/2/3 array-descriptor workers when they are not inlined leaf functions
     // (either mutating/resizing an `own #[T]` param or looping over a `#[T]` param).
-    let is_recursive = reach[0] != 0;
     if !is_recursive {
         var ast_cnt: i64 = 0;
         var has_lp = false;
@@ -3590,7 +3595,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     }
     let existing_w, has_w = g.s.worker_map.get(id as u64);
     if has_w && existing_w != 0 {
-        if g.s.parallel_readonly {
+        if !from_external && g.s.parallel_readonly {
             emit::abortParallel(g, 1);
             return -1, -1;
         }
@@ -3674,6 +3679,106 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     return spec_idx, 0;
 }
 
+fn emitWorkerWrapper(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Error {
+    let s .= g.s;
+    let code_mark = s.code.len;
+    let sites_mark = reloc::mark();
+    let locals_mark = s.locals.len;
+    let shadows_mark = s.v128_shadows.len;
+    let labels_mark = s.labels.len;
+    let handles_mark = s.handles.len;
+    let handle_cells_mark = s.handle_cells_len;
+    let key = g.s.instances[id].key;
+    let spec = g.s.worker_specs[spec_idx];
+    var wf = newFn(g, key.unit, id);
+    let parameters = g.s.instances[id].parameters;
+    let inputs = g.reserveVals(parameters.len);
+    for at in 0..(parameters.len as i64) {
+        let value, error = fresh(g, wf, g.s.tys[parameters.start + at], 0);
+        if error != Error.none {
+            reloc::rewind(sites_mark);
+            s.code.resize(code_mark);
+            s.locals.resize(locals_mark);
+            s.v128_shadows.resize(shadows_mark);
+            s.labels.resize(labels_mark);
+            s.handles.resize(handles_mark);
+            s.handle_cells_len = handle_cells_mark;
+            return error;
+        }
+        g.s.vals[inputs.start + at] = value;
+    }
+    wf.parameter_words = localCount(g, wf);
+    let rt = g.runtime_();
+    for at in 0..(parameters.len as i64) {
+        let pval = g.s.vals[inputs.start + at];
+        let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
+        if pmode == 3 {
+            let entry_loc = local32(g, wf);
+            lget(g, w(g, pval, 0));
+            lget(g, w(g, pval, 1));
+            callf(g, rt.check);
+            ltee(g, entry_loc);
+            loadI32(g, rt::entry_capacity);
+            i32Const(g, rt::mutable_flag);
+            op(g, OP_i32_and);
+            op(g, OP_i32_eqz);
+            trap(g, wf);
+            lget(g, entry_loc);
+        } else if pmode == 1 || pmode == 2 {
+            let entry_loc = local32(g, wf);
+            lget(g, w(g, pval, 0));
+            lget(g, w(g, pval, 1));
+            callf(g, rt.check);
+            ltee(g, entry_loc);
+            if pmode == 2 {
+                loadI32(g, rt::entry_capacity);
+                i32Const(g, rt::mutable_flag);
+                op(g, OP_i32_and);
+                op(g, OP_i32_eqz);
+                trap(g, wf);
+                lget(g, entry_loc);
+            }
+            loadI32(g, rt::entry_base);
+            lget(g, entry_loc);
+            loadI32(g, rt::entry_length);
+        } else if pmode == 4 {
+            for vi in 0..((pval.len as i64) / 4) {
+                let vloc = packF32x4Cached(g, wf, w(g, pval, vi * 4), w(g, pval, vi * 4 + 1), w(g, pval, vi * 4 + 2), w(g, pval, vi * 4 + 3));
+                lget(g, vloc);
+            }
+        } else {
+            push(g, pval);
+        }
+    }
+    callf(g, spec.scc_fns[scc_idx]);
+    let res_ty = g.s.instances[id].result;
+    if spec.drop_param != 0xff {
+        let drop_in = g.s.vals[inputs.start + (spec.drop_param as i64)];
+        let full_res, perr = popWorkerResult(g, wf, res_ty, spec.drop_word_start, drop_in, 0);
+        if perr != Error.none {
+            reloc::rewind(sites_mark);
+            s.code.resize(code_mark);
+            s.locals.resize(locals_mark);
+            s.v128_shadows.resize(shadows_mark);
+            s.labels.resize(labels_mark);
+            s.handles.resize(handles_mark);
+            s.handle_cells_len = handle_cells_mark;
+            return perr;
+        }
+        push(g, full_res);
+    }
+    op(g, OP_end);
+    finishWith(g, g.s.instances[id].function, wf, false, 0, 0, 0);
+    reloc::rewind(sites_mark);
+    s.code.resize(code_mark);
+    s.locals.resize(locals_mark);
+    s.v128_shadows.resize(shadows_mark);
+    s.labels.resize(labels_mark);
+    s.handles.resize(handles_mark);
+    s.handle_cells_len = handle_cells_mark;
+    return Error.none;
+}
+
 recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     let key = g.s.instances[id].key;
     // Check if this named instance belongs to a specialized recursive worker SCC.
@@ -3681,69 +3786,10 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);
         if g.s.parallel_aborted { return Error.unsupported; }
         if spec_idx >= 0 && scc_idx >= 0 {
-            // Emit the thin validating wrapper into g.s.instances[id].function, then the worker.
-            let spec = g.s.worker_specs[spec_idx];
-            var wf = newFn(g, key.unit, id);
-            let parameters = g.s.instances[id].parameters;
-            let inputs = g.reserveVals(parameters.len);
-            for at in 0..(parameters.len as i64) {
-                let value, error = fresh(g, wf, g.s.tys[parameters.start + at], 0);
-                if error != Error.none { return error; }
-                g.s.vals[inputs.start + at] = value;
+            if !g.s.parallel_readonly {
+                let werr = emitWorkerWrapper(g, id, spec_idx, scc_idx);
+                if werr != Error.none { return werr; }
             }
-            wf.parameter_words = localCount(g, wf);
-            let rt = g.runtime_();
-            for at in 0..(parameters.len as i64) {
-                let pval = g.s.vals[inputs.start + at];
-                let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
-                if pmode == 3 {
-                    let entry_loc = local32(g, wf);
-                    lget(g, w(g, pval, 0));
-                    lget(g, w(g, pval, 1));
-                    callf(g, rt.check);
-                    ltee(g, entry_loc);
-                    loadI32(g, rt::entry_capacity);
-                    i32Const(g, rt::mutable_flag);
-                    op(g, OP_i32_and);
-                    op(g, OP_i32_eqz);
-                    trap(g, wf);
-                    lget(g, entry_loc);
-                } else if pmode == 1 || pmode == 2 {
-                    let entry_loc = local32(g, wf);
-                    lget(g, w(g, pval, 0));
-                    lget(g, w(g, pval, 1));
-                    callf(g, rt.check);
-                    ltee(g, entry_loc);
-                    if pmode == 2 {
-                        loadI32(g, rt::entry_capacity);
-                        i32Const(g, rt::mutable_flag);
-                        op(g, OP_i32_and);
-                        op(g, OP_i32_eqz);
-                        trap(g, wf);
-                        lget(g, entry_loc);
-                    }
-                    loadI32(g, rt::entry_base);
-                    lget(g, entry_loc);
-                    loadI32(g, rt::entry_length);
-                } else if pmode == 4 {
-                    for vi in 0..((pval.len as i64) / 4) {
-                        let vloc = packF32x4Cached(g, wf, w(g, pval, vi * 4), w(g, pval, vi * 4 + 1), w(g, pval, vi * 4 + 2), w(g, pval, vi * 4 + 3));
-                        lget(g, vloc);
-                    }
-                } else {
-                    push(g, pval);
-                }
-            }
-            callf(g, spec.scc_fns[scc_idx]);
-            let res_ty = g.s.instances[id].result;
-            if spec.drop_param != 0xff {
-                let drop_in = g.s.vals[inputs.start + (spec.drop_param as i64)];
-                let full_res, perr = popWorkerResult(g, wf, res_ty, spec.drop_word_start, drop_in, 0);
-                if perr != Error.none { return perr; }
-                push(g, full_res);
-            }
-            op(g, OP_end);
-            finishWith(g, g.s.instances[id].function, wf, false, 0, 0, 0);
             return emitWorkerFunction(g, id, spec_idx, scc_idx);
         }
     }

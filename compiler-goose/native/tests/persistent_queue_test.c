@@ -332,6 +332,78 @@ static void deadline(void) {
     squid_persist_close(h);
 }
 
+static void multi_version_batches(void) {
+    uint64_t h = squid_persist_open(2);
+    assert(h != 0);
+    squid_persist_set_workers(h, 2);
+    assert(squid_persist_node(h, 1, 100));
+    assert(squid_persist_node(h, 2, 10));
+    assert(squid_persist_edge(h, 2, 1));
+
+    // Producer claims node 1 and publishes version 1 declaration batch.
+    assert(squid_persist_claim(h) == 1);
+    const uint8_t v1[] = "batch-v1";
+    assert(squid_persist_publish(h, 1, 3, v1, sizeof(v1) - 1));
+    assert(squid_persist_batch_seq(h, 1) == 1);
+    assert(squid_persist_batch_size(h, 1, 1) == (int64_t)(sizeof(v1) - 1));
+    uint8_t buf[32] = {0};
+    assert(squid_persist_read_batch(h, 1, 1, buf, sizeof(v1) - 1));
+    assert(memcmp(buf, v1, sizeof(v1) - 1) == 0);
+
+    // Consumer claims node 2 (early-released by batch v1) and waits for v2 with demand hint 42.
+    int ack[2];
+    assert(pipe(ack) == 0);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(ack[0]);
+        assert(squid_persist_claim(h) == 2);
+        assert(write(ack[1], "a", 1) == 1);
+        int64_t next_seq = squid_persist_wait_batch(h, 1, 1, 42);
+        assert(next_seq == 2);
+        const uint8_t v2[] = "batch-v2-more";
+        int64_t sz = squid_persist_batch_size(h, 1, (uint32_t)next_seq);
+        assert(sz == (int64_t)(sizeof(v2) - 1));
+        uint8_t cbuf[32] = {0};
+        assert(squid_persist_read_batch(h, 1, (uint32_t)next_seq, cbuf, (uint64_t)sz));
+        assert(memcmp(cbuf, v2, (size_t)sz) == 0);
+        // Notify parent we observed v2 before parent publishes full interface.
+        assert(write(ack[1], "b", 1) == 1);
+        // Waiting beyond v2 should wake with 0 once full interface (kind=1) is published.
+        assert(squid_persist_wait_batch(h, 1, 2, 99) == 0);
+        const uint8_t done2[] = "c2";
+        assert(squid_persist_publish(h, 2, 1, done2, 2));
+        assert(squid_persist_publish(h, 2, 2, done2, 2));
+        close(ack[1]);
+        _exit(0);
+    }
+    close(ack[1]);
+    char ch = 0;
+    assert(read(ack[0], &ch, 1) == 1 && ch == 'a');
+
+    // Wait briefly for child to register demand hint 42, then publish v2.
+    for (int i = 0; i < 200 && squid_persist_wanted_binding(h, 1) != 42; ++i) {
+        struct timespec ts = { .tv_nsec = 1000000 };
+        nanosleep(&ts, NULL);
+    }
+    assert(squid_persist_wanted_binding(h, 1) == 42);
+    assert(squid_persist_should_early(h, 1));
+    const uint8_t v2[] = "batch-v2-more";
+    assert(squid_persist_publish(h, 1, 3, v2, sizeof(v2) - 1));
+    assert(squid_persist_batch_seq(h, 1) == 2);
+    assert(read(ack[0], &ch, 1) == 1 && ch == 'b');
+    close(ack[0]);
+
+    // Publish full interface + core for node 1 to unblock child's second wait.
+    const uint8_t done1[] = "c1";
+    assert(squid_persist_publish(h, 1, 1, done1, 2));
+    assert(squid_persist_publish(h, 1, 2, done1, 2));
+
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    squid_persist_close(h);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "deadline") == 0) {
         alarm(20);
@@ -342,6 +414,7 @@ int main(int argc, char **argv) {
     for (unsigned attempt = 0; attempt < 4; ++attempt) {
         priorities_and_early_release();
         declaration_publication();
+        multi_version_batches();
         invalid_graphs();
         worker_dies();
 #ifdef PERSIST_WHITEBOX

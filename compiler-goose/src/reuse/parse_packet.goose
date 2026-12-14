@@ -18,8 +18,8 @@ type Pool = squid_parse_symbols::Pool;
 type Writer = squid_bytes::Writer;
 let ok = squid_error::Error.none;
 
-// Compact fixed header: prefix (4) + count (4) + flags (1) + 11 table byte lengths (44) = 53 bytes.
-let header_bytes: i64 = 53;
+// Compact fixed header: prefix (4) + count (4) + flags (1) + 12 table byte lengths (48) = 57 bytes.
+let header_bytes: i64 = 57;
 
 // Per-AST-tag relocation kind for tags 0..=114 (tag_rebind_let):
 // 0 = none, 1 = node.a, 2 = node.b, 3 = node.c, 4 = node.a + node.b,
@@ -45,7 +45,42 @@ fn append_raw<T>(items: const T[:], packet: u8[>..<]&) {
     packet.append(bytes_of(items));
 }
 
-fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
+fn collect_relocs(tree: const Tree&, prefix: u32, relocs: u32[>..<]&) -> bool {
+    relocs.clear();
+    let nodes = tree.nodes.items;
+    let extra = tree.extra.items;
+    let elen = extra.len;
+    if nodes.len >= 0x40000000 || elen >= 0x40000000 { return false; }
+    for node, ni in nodes {
+        let tag = node.tag;
+        if tag > ast::tag_rebind_let { return false; }
+        let kind = reloc_kind[tag];
+        if kind == 0 { continue; }
+        if kind == 1 {
+            if node.a > prefix { relocs.push(((ni as u32) << 2) | 0); }
+        } else if kind == 2 {
+            if node.b > prefix { relocs.push(((ni as u32) << 2) | 1); }
+        } else if kind == 5 {
+            let slot = node.c as i64 + 1;
+            if slot < elen && extra[slot] > prefix { relocs.push(((slot as u32) << 2) | 3); }
+            if node.a > prefix { relocs.push(((ni as u32) << 2) | 0); }
+        } else if kind == 4 {
+            if node.a > prefix { relocs.push(((ni as u32) << 2) | 0); }
+            if node.b > prefix { relocs.push(((ni as u32) << 2) | 1); }
+        } else if kind == 6 {
+            let slot = node.c as i64 + 4;
+            if slot < elen && extra[slot] > prefix { relocs.push(((slot as u32) << 2) | 3); }
+        } else if kind == 7 {
+            let slot = node.c as i64 + 1;
+            if slot < elen && extra[slot] > prefix { relocs.push(((slot as u32) << 2) | 3); }
+        } else {
+            if node.c > prefix { relocs.push(((ni as u32) << 2) | 2); }
+        }
+    }
+    return true;
+}
+
+fn write_tree(tree: const Tree&, relocs: const u32[:], writer: Writer, packet: u8[>..<]&) -> bool {
     let b0 = bytes_of(tree.nodes.items).len;
     let b1 = bytes_of(tree.spans.items).len;
     let b2 = bytes_of(tree.extra.items).len;
@@ -57,9 +92,10 @@ fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
     let b8 = bytes_of(tree.declaration_nodes.items).len;
     let b9 = bytes_of(tree.operator_origins.items).len;
     let b10 = bytes_of(tree.type_conversion_origins.items).len;
+    let b11 = bytes_of(relocs).len;
     if b0 > 0xffffffff || b1 > 0xffffffff || b2 > 0xffffffff || b3 > 0xffffffff ||
        b4 > 0xffffffff || b5 > 0xffffffff || b6 > 0xffffffff || b7 > 0xffffffff ||
-       b8 > 0xffffffff || b9 > 0xffffffff || b10 > 0xffffffff { return false; }
+       b8 > 0xffffffff || b9 > 0xffffffff || b10 > 0xffffffff || b11 > 0xffffffff { return false; }
     writer.write_u32(b0 as u32);
     writer.write_u32(b1 as u32);
     writer.write_u32(b2 as u32);
@@ -71,6 +107,7 @@ fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
     writer.write_u32(b8 as u32);
     writer.write_u32(b9 as u32);
     writer.write_u32(b10 as u32);
+    writer.write_u32(b11 as u32);
     append_raw(tree.nodes.items, packet);
     append_raw(tree.spans.items, packet);
     append_raw(tree.extra.items, packet);
@@ -82,6 +119,7 @@ fn write_tree(tree: const Tree&, writer: Writer, packet: u8[>..<]&) -> bool {
     append_raw(tree.declaration_nodes.items, packet);
     append_raw(tree.operator_origins.items, packet);
     append_raw(tree.type_conversion_origins.items, packet);
+    append_raw(relocs, packet);
     return true;
 }
 
@@ -129,13 +167,17 @@ fn encodeWithSeededScratch(source: const u8[:], seed: const Pool&, tokens: token
     let parsed=squid_parse_parser::parse(source,tokens,local,tree);
     if parsed!=ok || tree.diagnostics.len!=0 {return false;}
 
+    let prefix_u32 = seed.entries.len as u32;
+    let new_count = (local.entries.len - seed.entries.len) as u32;
+    var relocs: u32[>..<] = [];
+    if new_count != 0 && !collect_relocs(tree, prefix_u32, relocs) { return false; }
     let writer=Writer{packet};
-    writer.write_u32(seed.entries.len as u32);
-    writer.write_u32((local.entries.len-seed.entries.len) as u32);
+    writer.write_u32(prefix_u32);
+    writer.write_u32(new_count);
     var flags:u8=0;
     if tree.has_typed_staging {flags|=1;}
     writer.write_u8(flags);
-    if !write_tree(tree,writer,packet) {return false;}
+    if !write_tree(tree,relocs[..],writer,packet) {return false;}
     for entry in local.entries.items[seed.entries.len..] {
         writer.write_u32(entry.len);
         writer.write_u64(entry.hash);
@@ -264,6 +306,56 @@ fn relocate_tree(tree: Tree&, prefix:u32, names:const u32[:]) -> bool {
     return true;
 }
 
+fn relocate_tree_indexed(tree: Tree&, prefix: u32, names: const u32[:], relocs: const u32[:]) -> bool {
+    let nodes = tree.nodes.items;
+    let extra = tree.extra.items;
+    let nlen = names.len;
+    let nodes_len = nodes.len;
+    let extra_len = extra.len;
+    for entry in relocs {
+        let kind = entry & 3;
+        let idx = (entry >> 2) as i64;
+        if kind == 0 {
+            if idx >= nodes_len { return false; }
+            let sym = nodes[idx].a;
+            if sym > prefix {
+                let ni = (sym - prefix - 1) as i64;
+                if ni >= nlen || names[ni] == 0 { return false; }
+                nodes[idx].a = names[ni];
+            }
+        } else if kind == 1 {
+            if idx >= nodes_len { return false; }
+            let sym = nodes[idx].b;
+            if sym > prefix {
+                let ni = (sym - prefix - 1) as i64;
+                if ni >= nlen || names[ni] == 0 { return false; }
+                nodes[idx].b = names[ni];
+            }
+        } else if kind == 2 {
+            if idx >= nodes_len { return false; }
+            let sym = nodes[idx].c;
+            if sym > prefix {
+                let ni = (sym - prefix - 1) as i64;
+                if ni >= nlen || names[ni] == 0 { return false; }
+                nodes[idx].c = names[ni];
+            }
+        } else {
+            if idx >= extra_len { return false; }
+            let sym = extra[idx];
+            if sym > prefix {
+                let ni = (sym - prefix - 1) as i64;
+                if ni >= nlen || names[ni] == 0 { return false; }
+                extra[idx] = names[ni];
+            }
+        }
+    }
+    let metas = tree.test_meta.items;
+    for &meta in metas { if !relocate(prefix, names, meta.display_name) { return false; } }
+    let origins = tree.operator_origins.items;
+    for &origin in origins { if !relocate(prefix, names, origin.member) { return false; } }
+    return true;
+}
+
 fn read_names_into(tail: const u8[:], count: u32, symbols: Pool&, out: u32[:]) -> bool {
     if (count as i64) * 12 > tail.len { return false; }
     var check: i64 = 0;
@@ -294,8 +386,8 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
     let count = squid_bytes::get_u32(packet, 4);
     let flags = packet[8];
     if flags > 3 || prefix > symbols.entries.len { return false; }
-    var lens: i64[11] = [0; 11];
-    for i in 0..11 { lens[i] = squid_bytes::get_u32(packet, 9 + i * 4) as i64; }
+    var lens: i64[12] = [0; 12];
+    for i in 0..12 { lens[i] = squid_bytes::get_u32(packet, 9 + i * 4) as i64; }
     var parsed, error = ast::initPooledEmpty();
     if error != ok { return false; }
     var at: i64 = header_bytes;
@@ -312,7 +404,14 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
         read_table_mem(packet, at, lens[9], parsed.operator_origins, default<ast::OperatorOrigin>()) &&
         read_table_mem(packet, at, lens[10], parsed.type_conversion_origins, default<ast::TypeConversionOrigin>()) &&
         parsed.nodes.len != 0 && parsed.nodes.len == parsed.spans.len;
-    if !tables_ok { parsed.deinit(); return false; }
+    if !tables_ok || lens[11] < 0 || (lens[11] % 4) != 0 || lens[11] > packet.len - at { parsed.deinit(); return false; }
+    var relocs: u32[>..<] = [];
+    if lens[11] != 0 {
+        relocs.resize(lens[11] / 4, 0);
+        let dst = bytes_of(relocs[..]);
+        squid_native::copy_flat(dst[0], packet[at], lens[11] as u64);
+        at += lens[11];
+    }
     let tail = packet[at..];
     var small_names: u32[256] = [0; 256];
     var heap_names: u32[>..<] = [];
@@ -322,14 +421,14 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
         let slice = small_names[..count];
         names_ok = read_names_into(tail, count, symbols, slice);
         if names_ok {
-            reloc_ok = relocate_tree(parsed, prefix, slice);
+            reloc_ok = relocate_tree_indexed(parsed, prefix, slice, relocs[..]);
             if reloc_ok && recorded { recorded.append(slice); }
         }
     } else {
         heap_names.resize(count as i64, 0);
         names_ok = read_names_into(tail, count, symbols, heap_names[..]);
         if names_ok {
-            reloc_ok = relocate_tree(parsed, prefix, heap_names[..]);
+            reloc_ok = relocate_tree_indexed(parsed, prefix, heap_names[..], relocs[..]);
             if reloc_ok && recorded { recorded.append(heap_names[..]); }
         }
     }
@@ -341,23 +440,23 @@ fn decode(packet: const u8[:], symbols: Pool&, tree: Tree&, recorded: squid_pars
 }
 
 // Decode directly from the shared persist_queue arena into the tree's pooled
-// tables, copying only the 53-byte header and small symbol tail through stack/scratch.
+// tables, copying only the 57-byte header, compact reloc list, and small symbol tail.
 fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: Pool&, tree: Tree&, recorded: squid_parse_parser::ScratchIdBuffer?=null) -> bool {
     if total_size < header_bytes { return false; }
-    var hdr: u8[53] = [0; 53];
+    var hdr: u8[57] = [0; 57];
     if !squid_native::persist_read_at(shared, id, kind, 0, hdr[0], header_bytes as u64) { return false; }
     let prefix = squid_bytes::get_u32(hdr[..], 0);
     let count = squid_bytes::get_u32(hdr[..], 4);
     let flags = hdr[8];
     if flags > 3 || prefix > symbols.entries.len { return false; }
-    var lens: i64[11] = [0; 11];
+    var lens: i64[12] = [0; 12];
     var table_total: i64 = 0;
-    for i in 0..11 {
+    for i in 0..12 {
         let l = squid_bytes::get_u32(hdr[..], 9 + i * 4) as i64;
         lens[i] = l;
         table_total += l;
     }
-    if header_bytes + table_total > total_size { return false; }
+    if header_bytes + table_total > total_size || (lens[11] % 4) != 0 { return false; }
     var parsed, error = ast::initPooledEmpty();
     if error != ok { return false; }
     var at: i64 = header_bytes;
@@ -375,6 +474,13 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
         read_table_persist(shared, id, kind, at, total_size, lens[10], parsed.type_conversion_origins, default<ast::TypeConversionOrigin>()) &&
         parsed.nodes.len != 0 && parsed.nodes.len == parsed.spans.len;
     if !tables_ok { parsed.deinit(); return false; }
+    var relocs: u32[>..<] = [];
+    if lens[11] != 0 {
+        relocs.resize(lens[11] / 4, 0);
+        let dst = bytes_of(relocs[..]);
+        if !squid_native::persist_read_at(shared, id, kind, at as u64, dst[0], lens[11] as u64) { parsed.deinit(); return false; }
+        at += lens[11];
+    }
     let tail_len = total_size - at;
     if count == 0 {
         if tail_len != 0 { parsed.deinit(); return false; }
@@ -399,14 +505,14 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
             let slice = small_names[..count];
             names_ok = read_names_into(tail, count, symbols, slice);
             if names_ok {
-                reloc_ok = relocate_tree(parsed, prefix, slice);
+                reloc_ok = relocate_tree_indexed(parsed, prefix, slice, relocs[..]);
                 if reloc_ok && recorded { recorded.append(slice); }
             }
         } else {
             heap_names.resize(count as i64, 0);
             names_ok = read_names_into(tail, count, symbols, heap_names[..]);
             if names_ok {
-                reloc_ok = relocate_tree(parsed, prefix, heap_names[..]);
+                reloc_ok = relocate_tree_indexed(parsed, prefix, heap_names[..], relocs[..]);
                 if reloc_ok && recorded { recorded.append(heap_names[..]); }
             }
         }
@@ -421,14 +527,14 @@ fn decodeFromPersist(shared: u64, id: u32, kind: u32, total_size: i64, symbols: 
             let slice = small_names[..count];
             names_ok = read_names_into(tail, count, symbols, slice);
             if names_ok {
-                reloc_ok = relocate_tree(parsed, prefix, slice);
+                reloc_ok = relocate_tree_indexed(parsed, prefix, slice, relocs[..]);
                 if reloc_ok && recorded { recorded.append(slice); }
             }
         } else {
             heap_names.resize(count as i64, 0);
             names_ok = read_names_into(tail, count, symbols, heap_names[..]);
             if names_ok {
-                reloc_ok = relocate_tree(parsed, prefix, heap_names[..]);
+                reloc_ok = relocate_tree_indexed(parsed, prefix, heap_names[..], relocs[..]);
                 if reloc_ok && recorded { recorded.append(heap_names[..]); }
             }
         }

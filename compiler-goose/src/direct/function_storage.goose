@@ -2625,7 +2625,26 @@ fn resolveTableData(g: Generator&, tm: const Module&, target: BindingRef, root: 
                 emit::abortParallel(g, 6);
                 return emit::RodataEntry {}, false;
             }
-            count = table.count;
+            return emit::proposeTableAt(g, key, elem_ty, step, table.count, table.data_start), true;
+        } else if count * step <= 16 {
+            var small_bytes: u8[16] = [0; 16];
+            var sb_len: i64 = 0;
+            for child in children {
+                let low, high, _ = extractConstScalar(tm, child, elem_tag);
+                if step >= 1 { small_bytes[sb_len] = low as! u8; sb_len += 1; }
+                if step >= 2 { small_bytes[sb_len] = (low >> 8) as! u8; sb_len += 1; }
+                if step >= 4 {
+                    small_bytes[sb_len] = (low >> 16) as! u8; sb_len += 1;
+                    small_bytes[sb_len] = (low >> 24) as! u8; sb_len += 1;
+                }
+                if step >= 8 {
+                    small_bytes[sb_len] = high as! u8; sb_len += 1;
+                    small_bytes[sb_len] = (high >> 8) as! u8; sb_len += 1;
+                    small_bytes[sb_len] = (high >> 16) as! u8; sb_len += 1;
+                    small_bytes[sb_len] = (high >> 24) as! u8; sb_len += 1;
+                }
+            }
+            return emit::proposeTableSmall(g, key, elem_ty, step, count, small_bytes[..sb_len]), true;
         }
         return emit::proposeTable(g, key, elem_ty, step, count), true;
     }
@@ -2779,50 +2798,60 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
             recordBeforeWrite(g, f, w(g, dst, 0), dst_entry, rt::entry_length, 4);
         }
         // The small-copy path embeds actual bytes. Workers can emit it directly
-        // whenever the entry's bytes are present in their data segment.
-        if rd.byte_len <= 16 && g.s.parallel_readonly &&
-            (rd.data_start == 0xffffffff || (rd.data_start as i64) + (rd.byte_len as i64) > g.module.data.len) {
+        // whenever the entry's bytes are present in their data segment or local small buffer.
+        let use_par_small = rd.data_start != 0xffffffff && (rd.data_start & 0x80000000) != 0;
+        let small_off = if use_par_small { (rd.data_start & 0x7fffffff) as i64 } else { rd.data_start as i64 };
+        let small_avail = if use_par_small {
+            small_off + (rd.byte_len as i64) <= emit::par_small_rodata.len
+        } else {
+            rd.data_start != 0xffffffff && small_off + (rd.byte_len as i64) <= g.module.data.len
+        };
+        if rd.byte_len <= 16 && g.s.parallel_readonly && !small_avail {
             emit::abortParallel(g, 6);
         }
-        let data_start = rd.data_start as i64;
-        if rd.byte_len <= 16 && data_start + (rd.byte_len as i64) <= g.module.data.len {
+        if rd.byte_len <= 16 && small_avail {
+            let src_bytes = if use_par_small {
+                emit::par_small_rodata[small_off..small_off + (rd.byte_len as i64)]
+            } else {
+                g.module.data[small_off..small_off + (rd.byte_len as i64)]
+            };
             var off: u32 = 0;
             while off < rd.byte_len {
                 let rem = rd.byte_len - off;
-                let di = data_start + (off as i64);
+                let di = off as i64;
                 if rem >= 8 {
                     let v64: u64 =
-                        (g.module.data[di] as u64) |
-                        ((g.module.data[di + 1] as u64) << 8) |
-                        ((g.module.data[di + 2] as u64) << 16) |
-                        ((g.module.data[di + 3] as u64) << 24) |
-                        ((g.module.data[di + 4] as u64) << 32) |
-                        ((g.module.data[di + 5] as u64) << 40) |
-                        ((g.module.data[di + 6] as u64) << 48) |
-                        ((g.module.data[di + 7] as u64) << 56);
+                        (src_bytes[di] as u64) |
+                        ((src_bytes[di + 1] as u64) << 8) |
+                        ((src_bytes[di + 2] as u64) << 16) |
+                        ((src_bytes[di + 3] as u64) << 24) |
+                        ((src_bytes[di + 4] as u64) << 32) |
+                        ((src_bytes[di + 5] as u64) << 40) |
+                        ((src_bytes[di + 6] as u64) << 48) |
+                        ((src_bytes[di + 7] as u64) << 56);
                     lget(g, dst_ptr);
                     i64Const(g, v64 as! i64);
                     memOp(g, OP_i64_store, 0, off);
                     off += 8;
                 } else if rem >= 4 {
                     let v32: u32 =
-                        (g.module.data[di] as u32) |
-                        ((g.module.data[di + 1] as u32) << 8) |
-                        ((g.module.data[di + 2] as u32) << 16) |
-                        ((g.module.data[di + 3] as u32) << 24);
+                        (src_bytes[di] as u32) |
+                        ((src_bytes[di + 1] as u32) << 8) |
+                        ((src_bytes[di + 2] as u32) << 16) |
+                        ((src_bytes[di + 3] as u32) << 24);
                     lget(g, dst_ptr);
                     i32Const(g, v32);
                     memOp(g, OP_i32_store, 0, off);
                     off += 4;
                 } else if rem >= 2 {
-                    let v16: u32 = (g.module.data[di] as u32) | ((g.module.data[di + 1] as u32) << 8);
+                    let v16: u32 = (src_bytes[di] as u32) | ((src_bytes[di + 1] as u32) << 8);
                     lget(g, dst_ptr);
                     i32Const(g, v16);
                     memOp(g, OP_i32_store16, 0, off);
                     off += 2;
                 } else {
                     lget(g, dst_ptr);
-                    i32Const(g, g.module.data[di] as u32);
+                    i32Const(g, src_bytes[di] as u32);
                     memOp(g, OP_i32_store8, 0, off);
                     off += 1;
                 }

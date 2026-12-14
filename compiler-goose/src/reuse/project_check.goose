@@ -85,9 +85,17 @@ struct DeclarationBatch {
  after:u32,
  forwarded:const Export[:],
  ready:u8[>..]&,
+ saved_ready:u8[>..]&,
  sent:bool=false,
+ proactive_sent:bool=false,
+ sent_count:u32=0,
+ last_ready_count:i64=0,
  nominals:i64=0,
  constructors:i64=0,
+ batch_nominals:i64[8]=[0;8],
+ batch_constructors:i64[8]=[0;8],
+ batch_ready_offs:i64[8]=[0;8],
+ batch_ready_lens:i64[8]=[0;8],
 }
 // The producer owns the lookup tables. A module only supplies local spellings
 // and import order. No entry here contains an inference-store ID.

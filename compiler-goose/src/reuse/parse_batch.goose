@@ -124,8 +124,9 @@ fn addParseInput<P>(loader:Loader<P>&,path:const u8[:],dir_map:dictionary<const 
     }
     batch.total+=owned_src.len;
 }
-// Discover literal imports cheaply. Unsupported spellings are left to the
-// normal loader. Only a successful parse of the exact source can be adopted.
+// Discover literal imports cheaply (including multi-line `{ ... } from "..."`).
+// Unsupported spellings are left to the normal loader. Only a successful parse
+// of the exact source can be adopted.
 fn discoverParseInputs<P>(loader:Loader<P>&,input:ParseInput,dir_map:dictionary<const u8[:],const u8[:]>&,dir_owned:const u8[:][>..<]&,name:u8[>..<]&,path:u8[>..<]&) {
     let src=input.source;
     var at:i64=0;
@@ -138,14 +139,30 @@ fn discoverParseInputs<P>(loader:Loader<P>&,input:ParseInput,dir_map:dictionary<
         while content<line.len && (line[content]==' ' || line[content]=='\t' || line[content]=='\r') {content++;}
         if content==line.len || starts(line[content..],"//") {continue;}
         if !starts(line,"import ") && !starts(line,"export ") {break;}
+        var cur_line=line;
         var quote:i64=0;
-        while quote<line.len && line[quote]!='"' {quote++;}
-        if quote==line.len || quote<5 || line[quote-5..quote]!="from " {break;}
+        while quote<cur_line.len && cur_line[quote]!='"' {quote++;}
+        if quote==cur_line.len {
+            // Scan forward for closing `from "..."` of a multi-line import/export block.
+            var found_ml=false;
+            for _ in 0..48 {
+                if at>=src.len {break;}
+                let s2=at;
+                while at<src.len && src[at]!='\n' {at++;}
+                cur_line=src[s2..at];
+                at++;
+                quote=0;
+                while quote<cur_line.len && cur_line[quote]!='"' {quote++;}
+                if quote<cur_line.len {found_ml=true;break;}
+            }
+            if !found_ml {break;}
+        }
+        if quote<5 || cur_line[quote-5..quote]!="from " {break;}
         var end=quote+1;
-        while end<line.len && line[end]!='"' {end++;}
-        if end==line.len {break;}
+        while end<cur_line.len && cur_line[end]!='"' {end++;}
+        if end==cur_line.len {break;}
         path.clear();
-        if resolveImportPath(input.path,line[quote+1..end],loader.options,path)==Error.none {addParseInput(loader,path[..],dir_map,dir_owned,name);}
+        if resolveImportPath(input.path,cur_line[quote+1..end],loader.options,path)==Error.none {addParseInput(loader,path[..],dir_map,dir_owned,name);}
     }
 }
 fn runParseLane<P>(loader:Loader<P>&)->bool {
@@ -188,17 +205,25 @@ fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
                 }
             }
         }
-        var i:i64=0;
-        while i<batch.inputs.items.len {let item=batch.inputs.items[i];discoverParseInputs(loader,item,dir_map,dir_owned,name_buf,path_buf);i++;}
+        var dfs_stack:i64[>..<]=[];
+        var j_init=batch.inputs.items.len;
+        while j_init>0 {j_init--;dfs_stack.push(j_init);}
+        while dfs_stack.len>0 {
+            let idx=dfs_stack.pop();
+            let item=batch.inputs.items[idx];
+            let before=batch.inputs.items.len;
+            discoverParseInputs(loader,item,dir_map,dir_owned,name_buf,path_buf);
+            var added=batch.inputs.items.len;
+            while added>before {added--;dfs_stack.push(added);}
+        }
     }
     for s in dir_owned {releaseSource(s);}
     dir_owned.clear();
     if batch.inputs.items.len<16 || batch.total<65536 {return;}
-    var width=min(16,workers);
+    var width=min(10,workers);
     if width==0 {
         var cap:u8=4;
-        if batch.total>=524288 {cap=8;}
-        if batch.total>=2097152 {cap=16;}
+        if batch.total>=524288 {cap=10;}
         width=min(cap,squid_native::available_workers());
     }
     if width<=1 {return;}
@@ -207,16 +232,35 @@ fn prepareParseBatch<P>(loader:Loader<P>&,entry:const u8[:],workers:u8) {
     if shared==0 {return;}
     batch.shared=shared;
     for item,index in batch.inputs.items {
-        // Prioritize the earliest DFS inputs so the parent starts adopting
-        // immediately while workers finish the remaining files concurrently.
-        let priority = if index < 16 { (1000000000 - index) as u32 } else { item.source.len as u32 };
+        // Inputs are discovered in DFS order matching loader.walk(); prioritize
+        // earliest inputs so the parent adopts without stalling on workers.
+        let priority = (1000000000 - index) as u32;
         if !squid_native::persist_node(shared,(index+1) as u32,priority) {squid_native::persist_close(shared);batch.shared=0;return;}
     }
+    let width_i = width as i64;
+    let leaders = if width_i >= 4 { min(4, width_i) } else { width_i };
     var spawned:i64=0;
-    for lane in 0..(width as i64) {
+    for g in 0..leaders {
+        let start_lane = (g * width_i) / leaders;
+        let end_lane = ((g + 1) * width_i) / leaders;
         let pid=squid_native::fork_process();
         if pid==0 {
-            if !runParseLane(loader) {squid_native::persist_fail(shared);squid_native::job_exit(1);}
+            var sub_pids:i64[4]=[0;4];
+            var sub_n:i64=0;
+            for _ in (start_lane + 1)..end_lane {
+                let spid=squid_native::fork_process();
+                if spid==0 {
+                    if !runParseLane(loader) {squid_native::persist_fail(shared);squid_native::job_exit(1);}
+                    squid_native::job_exit(0);
+                }
+                if spid>0 {sub_pids[sub_n]=spid;sub_n+=1;}
+            }
+            var ok=runParseLane(loader);
+            if !ok {squid_native::persist_fail(shared);}
+            for si in 0..sub_n {
+                if !squid_native::wait_success(sub_pids[si] as u32) {ok=false;}
+            }
+            if !ok {squid_native::persist_fail(shared);squid_native::job_exit(1);}
             squid_native::job_exit(0);
         }
         if pid>0 {batch.pids[spawned]=pid;spawned+=1;}
