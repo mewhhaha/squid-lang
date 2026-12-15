@@ -72,6 +72,15 @@ squid run examples/scalar.sq answer         # compile and execute via wtime
 squid test tests/std                        # run Squid unit tests via wtime
 ```
 
+For a full build, `--report-alloc` also prints `opt:` records to stderr.
+Each record identifies the decision, Core unit, source byte offset and
+emitted function instance. For example, `outcome=dynamic reason=unknown-index`
+means that a direct array still needs a runtime check. The `opt-totals:`
+line counts proven and dynamic scalar array decisions, successful and
+declined specializations and storage walks that exhausted their budget.
+These counts cover serial lowering attempts, including speculative ones.
+Use the final Wasm to count surviving instructions.
+
 Build the compiler and CLI from source with these commands.
 
 ```sh

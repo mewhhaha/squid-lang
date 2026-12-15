@@ -550,6 +550,11 @@ root struct State {
     float_bits_canon_at_bits: bool = false,
     // Whole-program lambda-set inference results (populated before emission,
     // read-only during emission and parallel workers, invalidated on cache reset).
+    reported_proven: u32 = 0,
+    reported_dynamic: u32 = 0,
+    reported_known: u32 = 0,
+    reported_declined: u32 = 0,
+    reported_budget: u32 = 0,
     ls_ready: bool = false,
     ls_nodes: U64Map = U64Map {},
     ls_globals: U64Map = U64Map {},

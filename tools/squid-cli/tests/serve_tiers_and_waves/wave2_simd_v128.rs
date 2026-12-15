@@ -655,3 +655,41 @@ io relaxed (input: #[U32]): #[U32] =>
         ]
     );
 }
+
+#[test]
+fn every_shuffle_selector_matches_scalar_bytes_and_wrapping_arithmetic() {
+    // A coprime stride mixes in-range and zero-fill selectors across both words.
+    let mut source = SIMD.to_string();
+    for block in 0..16u8 {
+        let mask: [u8; 16] = std::array::from_fn(|i| (block * 16 + i as u8).wrapping_mul(17));
+        let lo = u64::from_le_bytes(mask[..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(mask[8..].try_into().unwrap());
+        writeln!(
+            source,
+            r#"io shuffle{block} (input: #[U32]): #[U32] =>
+  let x = input.at 0
+  let a = (0x0807060504030201u64, 0x100f0e0d0c0b0a09u64)
+  let b = (0x1817161514131211u64, 0x201f1e1d1c1b1a19u64)
+  let (l, h) = simd.u8_shuffle (0x{lo:016x}u64, 0x{hi:016x}u64) a b
+  return #[l.to_u32, (l >> 32).to_u32, h.to_u32, (h >> 32).to_u32, (x * 8 + 7) & 255]"#
+        )
+        .unwrap();
+    }
+    let built = compile(&source);
+    let mut vm = guest(&built);
+    for block in 0..16u32 {
+        let x = u32::MAX - block;
+        let mut expected = Vec::new();
+        for word in 0..4 {
+            expected.push(u32::from_le_bytes(std::array::from_fn(|lane| {
+                let selector = ((block * 16 + word * 4 + lane as u32) * 17) % 256;
+                if selector < 32 { selector as u8 + 1 } else { 0 }
+            })));
+        }
+        expected.push(x.wrapping_mul(8).wrapping_add(7) & 255);
+        assert_eq!(
+            lanes(&mut vm, &format!("shuffle{block}"), [x, 0, 0, 0]),
+            expected
+        );
+    }
+}

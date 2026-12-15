@@ -372,6 +372,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if wasm::testModeEnabled() { emitTestMetadata(g.module, m); }
     emitTrapMetadata(g.module, g.s);
     emitColdMetadata(g);
+    squid_direct_function::reportDecisionTotals(g);
     if g.s.par_dispatch_import != 0xffffffff && !g.s.exported_par_table {
         g.s.exported_par_table = true;
         let par_run = squid_direct_function::emitParRunHelper(g);

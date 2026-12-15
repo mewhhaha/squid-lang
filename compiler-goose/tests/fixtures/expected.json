@@ -2357,11 +2357,11 @@
      "syntax_nodes": 721,
      "type_nodes": 1827,
      "type_versions": 324,
-     "wasm_bytes": 15429
+     "wasm_bytes": 15420
     }
    ],
-   "wasm_bytes": 15429,
-   "wasm_sha256": "86fdf3f5b412779c7551e7292ecb8775f4c5ac7b150031578a806f7147af4fa2"
+   "wasm_bytes": 15420,
+   "wasm_sha256": "ff8717effa190649694cbe0a858d5ef70746e88dbf40584e882733f98304a0ae"
   },
   "direct/unused_generic_fields.sq": {
    "exit": 0,

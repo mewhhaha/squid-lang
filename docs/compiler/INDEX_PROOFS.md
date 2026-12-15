@@ -974,3 +974,36 @@ Median wall time went from 499.5 ms to 507.5 ms, with ranges of
 2,709.5 ms. Both compilers produced two sizes 48 bytes apart in the
 parallel runs. These builds skip strict analysis. The timings show
 no speedup.
+
+## Local proofs during runtime-index emission
+
+In a project with runtime index checks, the direct backend can still
+eliminate individual checks. For example, after a guard that returns
+when `xs.length < 2`, the emitter can read `xs[1]` inside an inlined
+helper. A successful checked read of `xs[4]` also establishes a minimum
+of five for the same length local on the normal continuation. An
+unrelated access with an unknown index keeps its trap.
+
+The evidence is local to the current control-flow depth and the cached
+length of the current owner. The emitter rejects a successor that would
+overflow U32. Consuming a fact marks the guard literal as a dependency
+so an edit has to reconsider the access. The strict project pass still
+validates caller requirements together and discards conditional marks
+on failure.
+
+### Storage effects in loops
+
+Loop lowering asks a bounded analysis for a second opinion when its
+existing checks cannot establish length stability or absence of scope
+allocation. Each emitted function caches up to 16 answers by Core unit
+and root. A walk visits at most 512 nodes at depth below 64 and follows
+up to 24 concrete named helpers. The result combines possible reads,
+element writes and allocation over all reachable bodies. For these
+union properties, visiting each reachable helper once includes the
+entire recursive component. The compiler records each dependency with
+the retained body and only publishes a completed root.
+
+An element write can preserve length while still requiring allocation
+bookkeeping. Unknown dispatch, a possible resize, a generic callee or
+an exhausted budget leaves the original fallback in place. These facts
+do not establish termination, stack usage, or a public resource contract.

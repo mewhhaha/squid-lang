@@ -65,7 +65,7 @@ Project options:
   --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
   --wasi-buffered-stdin     Treat short WASI fd_read as EOF (avoids trailing EOF read on files/pipes)
   --wasm-opt[=LEVEL]        Run Binaryen wasm-opt (O2, O3, O4, Os, Oz, none; default: O2 guest, O4 with --wasi)
-  --report-alloc            Print per-array allocation tier (scalar-packed, static-bss, stack, heap) to stderr (build)
+  --report-alloc            Print allocation tiers and optimization decisions to stderr (build)
   --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
   --tail-calls              Enable Wasm 3.0 return_call tail calls

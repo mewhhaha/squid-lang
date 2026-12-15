@@ -459,6 +459,47 @@ fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn
 }
 
 
+// A borrowed parameter retains the element target of the actual literal.
+// Read the caller's set before joining other calls of the same signature.
+// Never transfer a fact to an owned update, a different SSA binding, or a
+// synthetic invocation whose arguments need not match the Core call.
+fn noteCallbackElement(g: Generator&, f: Fn&, source: u32, item: Val, id: u32) {
+    if g.s.replaying || !squid_direct_lambda_sets::active(g) || f.inline_call_node == 0 || f.inlined_body_binding == 0 { return; }
+    let m .= g.units[f.unit - 1];
+    let binding = localRef(m, source);
+    if binding == 0 { return; }
+    let cm .= g.units[f.inline_call_unit - 1];
+    if f.inline_call_node >= cm.nodes.len || cm.node(f.inline_call_node).tag != core::Tag.call { return; }
+    let call = cm.call(f.inline_call_node);
+    let target = g.resolve(cm, call.target);
+    if target.unit != f.unit || target.binding != f.inlined_body_binding { return; }
+    let body .= m.body(target.binding);
+    if !body || !body.is_function { return; }
+    let params = m.bodyParameters(body);
+    if params.len != call.arguments.len || params.len > 16 { return; }
+    for param, at in params {
+        if param.binding != binding { continue; }
+        if (m.binding(target.binding).capability_parameters.own & ((1 as u32) << (at as u32))) != 0 { return; }
+        let arg = call.arguments[at];
+        if cm.node(arg).tag != core::Tag.array { return; }
+        let children = cm.children(arg);
+        if children.len != 1 { return; }
+        let off, count = squid_direct_lambda_sets::setOf(g, cm.unit, children[0]);
+        if count != 1 {
+            reportDecision(g, f, id, "callback", "dynamic", "unknown-or-multiple-targets");
+            return;
+        }
+        let before = f.known_closures_len;
+        recordFilteredSingleton(g, f, off, count, w(g, item, 0), w(g, item, 1), item.ty, id);
+        if before < f.known_closures_len {
+            reportDecision(g, f, id, "callback", "known", "borrowed-literal");
+        } else {
+            reportDecision(g, f, id, "callback", "declined", "ineligible-or-budget");
+        }
+        return;
+    }
+}
+
 // Records singleton (or type-filtered singleton) lambda-set facts for `value`
 // of node `id` (both direct function values and functions embedded in unboxed
 // records/tuples/single-ctor nominals like `Codec`). Emits ZERO Wasm.

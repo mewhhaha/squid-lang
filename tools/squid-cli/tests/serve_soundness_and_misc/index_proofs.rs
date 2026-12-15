@@ -2760,3 +2760,95 @@ fn sized_constructors_reject_an_unrelated_extent() {
         reject_index_proof(&source, "type_mismatch");
     }
 }
+
+#[test]
+fn runtime_bounds_are_local_to_a_guard_and_rechecked_after_edits() {
+    let source = r#"func second (xs: #[U32]): U32 => return xs[1]
+io probe (xs: #[U32]): U32 =>
+  if xs.length < 2:
+    return 0
+  return second xs
+io dynamic (i: U32): U32 =>
+  let xs = #[7, 9]
+  return xs[i]
+"#;
+    // Metadata builds take a separate path from retained operand patching.
+    let metadata = overlay_build(
+        source,
+        &BuildOptions {
+            runtime_index_checks: true,
+            emit_test_metadata: true,
+            ..Default::default()
+        },
+        30,
+    );
+    metadata.assert_ok();
+    let traps = squid_cli::wasm_abi::parse_trap_metadata(metadata.wasm()).unwrap();
+    assert!(
+        traps
+            .iter()
+            .any(|trap| source_span(source, trap).contains("xs[i]"))
+    );
+    assert_no_bounds(&metadata, |trap| {
+        (trap.start as usize) < source.find("io dynamic").unwrap()
+    });
+
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", source).unwrap();
+    let mut client = session(
+        &entry,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..Default::default()
+        },
+        30,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    let mut first = guest(&result);
+    assert_eq!(call(&mut first, "probe", array([5])), U32(0));
+    assert_eq!(call(&mut first, "probe", array([5, 6])), U32(6));
+    first.call_expect_trap("dynamic", U32(u32::MAX));
+    let changed = update(&mut client, &source.replace("length < 2", "length < 1"));
+    guest(&changed).call_expect_trap("probe", array([5]));
+}
+
+#[test]
+fn recursive_scalar_call_preserves_length_but_an_edit_can_add_growth() {
+    let source = r#"@[noinline]
+func weigh (x: U32) -> (n: U32): U32 =>
+  if n == 0:
+    return x
+  return weigh (x + 2) (n - 1)
+io run (xs: #[U32]): U32 =>
+  let sum = 0
+  for i in 0..xs.length:
+    sum := self + weigh xs[i] 3
+  return sum
+"#;
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        emit_test_metadata: true,
+        ..Default::default()
+    };
+    let built = overlay_build(source, &opts, 30);
+    built.assert_ok();
+    assert_no_bounds(&built, |_| true);
+    assert_eq!(call(&mut guest(&built), "run", array([2, 4, 6])), U32(30));
+
+    let (_project, mut client) = new_session(
+        source,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..Default::default()
+        },
+    );
+    let initial = client.build().unwrap();
+    assert_eq!(call(&mut guest(&initial), "run", array([2, 4, 6])), U32(30));
+    let changed = source.replace(
+        "return x\n",
+        "let buf = #[x]\n    buf := @storage.push self x\n    return x + buf.length\n",
+    );
+    let edited = update(&mut client, &changed);
+    assert_eq!(call(&mut guest(&edited), "run", array([2, 4, 6])), U32(36));
+}

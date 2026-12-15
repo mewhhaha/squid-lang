@@ -1289,7 +1289,10 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         if !in_bounds {
             // If `index` is constant `0` and ANY `x < b <= len` is already known, then `len >= 1` (`0 < len`).
             let pos0, known_pos0 = constU32(f, index);
-            if known_pos0 && pos0.value == 0 {
+            if known_pos0 && pos0.value != 0xffffffff && findCheckedGeConst(f, len, pos0.value + 1) {
+                useConstU32(pos0);
+                in_bounds = true;
+            } else if known_pos0 && pos0.value == 0 {
                 var bi = f.checked_bounds_len;
                 while bi > 0 {
                     bi -= 1;
@@ -1408,12 +1411,20 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
                 }
             }
         }
+        reportDecision(g, f, id, "array-index", if in_bounds { "proven" } else { "dynamic" },
+            if in_bounds { "validated-bound" } else { "unknown-index-or-length" });
         if !in_bounds {
             lget(g, index);
             lget(g, len);
             op(g, OP_i32_ge_u);
             trapBounds(g, f, id);
             recordCheckedBoundSized(f, index, len, arr_len_ty);
+            // Only normal fallthrough validates a minimum for this exact
+            // length local. It expires with the guard or owner version.
+            let pos, known = constU32(f, index);
+            if known && pos.value != 0xffffffff {
+                recordCheckedGeConst(f, len, pos.value + 1, pos.unit, pos.node);
+            }
         }
         let addr = emitOffsetAddress(g, f, base, index, step);
         if cache_elem { recordCheckedElem(f, slot, gen, index, step, addr); }
@@ -1921,6 +1932,8 @@ fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32
     if !skip_bounds && findCheckedBound(f, index, da.len_local) >= 0 {
         skip_bounds = true;
     }
+    reportDecision(g, f, id, "array-index", if skip_bounds { "proven" } else { "dynamic" },
+        if skip_bounds { "direct-array-bound" } else { "unknown-index" });
     if !skip_bounds {
         lget(g, index);
         i32Const(g, da.length);
@@ -2354,6 +2367,49 @@ fn appendU32Dec(buf: u8[>..]&, val: u32) {
         n -= 1;
         buf.push(digits[n]);
     }
+}
+
+// Opt-in records describe lowering decisions, including attempts during
+// speculative emission. Count final checks in the resulting Wasm separately.
+fn reportDecision(g: Generator&, f: const Fn&, id: u32, kind: const u8[:], outcome: const u8[:], reason: const u8[:]) {
+    if !wasm::reportAllocEnabled() || g.s.parallel_readonly { return; }
+    var line: u8[>..] = [];
+    if outcome == "proven" { g.s.reported_proven += 1; }
+    else if outcome == "dynamic" && kind == "array-index" { g.s.reported_dynamic += 1; }
+    else if outcome == "known" || outcome == "stable-length" { g.s.reported_known += 1; }
+    else { g.s.reported_declined += 1; }
+    if reason == "budget" { g.s.reported_budget += 1; }
+    line.append("opt: ");
+    line.append(kind);
+    line.append(" unit=");
+    appendU32Dec(line, f.unit);
+    line.append(" offset=");
+    appendU32Dec(line, if id == 0 { 0 } else { g.units[f.unit - 1].span(id).start });
+    line.append(" instance=");
+    appendU32Dec(line, f.instance_id);
+    line.append(" outcome=");
+    line.append(outcome);
+    line.append(" reason=");
+    line.append(reason);
+    line.push('\n');
+    wasm::emitAllocReport(line[..]);
+}
+
+fn reportDecisionTotals(g: const Generator&) {
+    if !wasm::reportAllocEnabled() { return; }
+    var line: u8[>..] = [];
+    line.append("opt-totals: index_proven=");
+    appendU32Dec(line, g.s.reported_proven);
+    line.append(" index_dynamic=");
+    appendU32Dec(line, g.s.reported_dynamic);
+    line.append(" specialization_known=");
+    appendU32Dec(line, g.s.reported_known);
+    line.append(" specialization_declined=");
+    appendU32Dec(line, g.s.reported_declined);
+    line.append(" budget_exhausted=");
+    appendU32Dec(line, g.s.reported_budget);
+    line.push('\n');
+    wasm::emitAllocReport(line[..]);
 }
 
 fn reportAllocNote(g: const Generator&, f: const Fn&, binding: u32, tier: const u8[:], bytes: u32, detail: const u8[:]) {

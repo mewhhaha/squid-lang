@@ -158,3 +158,14 @@ local closure.
   - `guests-std`: 53/53 modules, 126/126 tests, 2,021/2,021 assertions.
   - `guests-lang`: 207/207 modules, 274/274 tests, 8,326/8,326 assertions.
   - Note: sibling `../gdev` currently has an unrelated WIP frontend error in `src/world/colony_paths.sq` (`unknown value: Some`) from another session; Gdev full-frame re-qualification awaits that session landing.
+
+## Borrowed callback arrays across inline calls
+
+An inlined loop over a borrowed array parameter can use the singleton
+lambda set of the element in the caller's one-element array literal.
+This preserves the exact target when many calls use different functions
+with the same signature. The emitter checks the named callee, arity,
+parameter binding and ownership before reusing the existing closure
+lowering. The call site is saved and restored around each expansion.
+Owned parameters, mixed arrays, unresolved targets and replay keep
+the general path. This leaves the eight-target dispatch limit unchanged.

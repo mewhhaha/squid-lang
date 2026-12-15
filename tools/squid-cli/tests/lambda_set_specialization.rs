@@ -253,3 +253,76 @@ const other: #[U32] = #[8, 9, 13]
     assert_eq!(call_u32(edited.wasm(), "run37", 2), 316);
     client.close().unwrap();
 }
+
+#[test]
+fn same_signature_literal_callbacks_keep_their_own_targets() {
+    // The global union exceeds SET_LIMIT. Each invocation has a single target.
+    let mut source = String::from(
+        "func apply (fs: #[U32 -> U32]) -> (x: U32): U32 =>\n  let acc = x\n  for f in fs:\n    acc := f acc\n  return acc\n",
+    );
+    for i in 1..=16 {
+        source.push_str(&format!("func f{i} (x: U32): U32 => return x * 3 + {i}\n"));
+    }
+    source.push_str("io run (x: U32): U32 =>\n  let acc = x\n");
+    for i in 1..=16 {
+        source.push_str(&format!("  acc := apply #[f{i}] acc\n"));
+    }
+    source.push_str("  return acc\n");
+    let built =
+        compile_source_with(&source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    assert_eq!(
+        call_u32(built.wasm(), "run", 7),
+        (1..=16).fold(7, |x, i| x * 3 + i)
+    );
+    assert!(!disassemble(built.wasm()).contains("call_indirect"));
+
+    // A genuinely mixed array must keep both possible targets.
+    let mixed = source.replace("apply #[f1]", "apply #[f1, f2]");
+    let built =
+        compile_source_with(&mixed, &BuildOptions::default(), CompilerMode::Session).unwrap();
+    built.assert_ok();
+    assert_eq!(
+        call_u32(built.wasm(), "run", 7),
+        (2..=16).fold(68, |x, i| x * 3 + i)
+    );
+}
+
+#[test]
+fn optimization_reporting_is_opt_in_and_does_not_change_codegen() {
+    let project = TempProject::new().unwrap();
+    let entry = project
+        .write(
+            "main.sq",
+            r#"
+func read (xs: #[U32]): U32 =>
+  if xs.length < 2:
+    return 0
+  return xs[1]
+io run (xs: #[U32]): U32 => return read xs
+"#,
+        )
+        .unwrap();
+    let output = entry.with_extension("wasm");
+    let std_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut command = std::process::Command::new(squidc_bin());
+    command
+        .arg("build-project")
+        .arg(entry)
+        .arg(&output)
+        .arg("--std-root")
+        .arg(&std_root)
+        .arg("--prelude")
+        .arg(std_root.join("prelude.sq"));
+    let plain = command.output().unwrap();
+    assert!(plain.status.success());
+    assert!(!String::from_utf8_lossy(&plain.stderr).contains("opt:"));
+    let bytes = std::fs::read(&output).unwrap();
+    let report = command.arg("--report-alloc").output().unwrap();
+    let stderr = String::from_utf8_lossy(&report.stderr);
+    assert!(report.status.success(), "{stderr}");
+    assert!(stderr.contains("opt: array-index unit="), "{stderr}");
+    assert!(stderr.contains("outcome=proven"), "{stderr}");
+    assert!(stderr.contains("opt-totals: index_proven="), "{stderr}");
+    assert_eq!(std::fs::read(output).unwrap(), bytes);
+}

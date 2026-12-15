@@ -4315,6 +4315,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
+    let saved_call_unit = f.inline_call_unit;
+    let saved_call_node = f.inline_call_node;
     let saved_inlined_root = f.inlined_body_root;
     let saved_labels_base = f.labels_base;
     let saved_scratch_body = f.scratch_body;
@@ -4516,6 +4518,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.nan_observed = intmap::Map {};
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
+    f.inline_call_unit = saved_unit;
+    f.inline_call_node = id;
     f.inlined_body_root = body_root;
     f.labels_base = labels_mark;
     f.scratch_body = 0;
@@ -4705,6 +4709,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
+    f.inline_call_unit = saved_call_unit;
+    f.inline_call_node = saved_call_node;
     f.inlined_body_root = saved_inlined_root;
     f.labels_base = saved_labels_base;
     f.scratch_body = saved_scratch_body;

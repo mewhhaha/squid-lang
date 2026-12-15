@@ -107,7 +107,7 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
     let klo, is_klo = condConstU32(m, lo_node);
     if is_klo && klo >= 1 && ok_hi {
         recordCheckedBound(f, 0xfffffffe, hi_loc);
-        recordCheckedGeConst(f, hi_loc, klo);
+        recordCheckedGeConst(f, hi_loc, klo, m.unit, lo_node);
     }
     // Span Form A: `limit <= len - base` where `base <= len` is already known -> `CheckedAffineBound(base, limit, 0, len)`.
     if hi_node != 0 {
@@ -265,7 +265,13 @@ recursive fn recordCondBounds(g: Generator&, f: Fn&, m: const Module&, cond_id: 
         }
         recordCondSpanLe(g, f, m, idx_node, bnd_node);
         let bnd_loc, bok = resolveBoundLocal(g, f, m, bnd_node);
-        if bok { recordCheckedBound(f, 0xfffffffe, bnd_loc); }
+        if bok {
+            recordCheckedBound(f, 0xfffffffe, bnd_loc);
+            let lower, literal = condConstU32(m, idx_node);
+            if literal && lower != 0xffffffff {
+                recordCheckedGeConst(f, bnd_loc, lower + 1, m.unit, idx_node);
+            }
+        }
         let idx_b = localRef(m, idx_node);
         if idx_b == 0 { return; }
         let _, ic = withCellType(g, f, idx_b);
@@ -8276,6 +8282,126 @@ fn rangeSizedLength(g: Generator&, f: Fn&, info: core::LoopInfo) -> TId {
         receiver = args[0];
     }
     return coreSizedLength(m, m.typeOf(receiver));
+}
+
+// A bounded, context-independent subset of Core. Only fully applied
+// monomorphic named calls are admitted. Unsupported operations lose every
+// guarantee, including when reached through an edge of a recursive cycle.
+struct StorageFacts {
+    unit: u32 = 0,
+    node: u32 = 0,
+    reads: bool = false,
+    writes: bool = false,
+    may_allocate: bool = false,
+    unknown: bool = false,
+    exhausted: bool = false,
+}
+struct StorageWalk {
+    targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
+    count: i64 = 0,
+    left: i64 = 512,
+    facts: StorageFacts = StorageFacts {},
+}
+
+recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id: u32, depth: u32) -> bool {
+    if id == 0 { return true; }
+    if walk.left <= 0 || depth >= 64 { walk.facts.exhausted = true; return false; }
+    walk.left -= 1;
+    let n = m.node(id);
+    fn child(node: u32) -> bool { return scanStorage(g, walk, m, node, depth + 1); }
+    match n.tag {
+        constant => { return isCoreScalar(m, id); },
+        reference => {
+            if !isCoreScalar(m, id) { walk.facts.may_allocate = true; }
+            return localRef(m, id) != 0;
+        },
+        suite, block_ => {
+            for item in m.children(id) { if !child(item) { return false; } }
+            return true;
+        },
+        bind => { return child(n.b); },
+        return_ => { return child(n.a); },
+        if_value, if_stmt => { return child(n.a) && child(n.b) && child(n.c); },
+        scalar, logical, associated => {
+            if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
+            return isCoreScalar(m, id) && child(n.a) && child(n.b);
+        },
+        array_op => {
+            match m.arrayOperation(id) {
+                length, get => {
+                    if !isCoreScalar(m, id) { return false; }
+                    walk.facts.reads = true;
+                },
+                set => { walk.facts.writes = true; walk.facts.may_allocate = true; },
+                _ => { return false; },
+            }
+            for item in m.children(id) { if !child(item) { return false; } }
+            return true;
+        },
+        update => {
+            let change = m.updateInfo(id);
+            let steps = m.updateSelectors(id);
+            if steps.len != 1 || steps[0].kind != core::UpdateKind.index { return false; }
+            walk.facts.writes = true;
+            walk.facts.may_allocate = true;
+            return child(change.root) && child(steps[0].index) && child(change.value);
+        },
+        call => {
+            let call = m.call(id);
+            if !isCoreScalar(m, id) { return false; }
+            for arg in call.arguments { if !child(arg) { return false; } }
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) { return false; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.exported || body.scheme.variables.len != 0 ||
+                tm.bodyParameters(body).len != call.arguments.len { return false; }
+            for i in 0..walk.count { if walk.targets[i] == target { return true; } }
+            if walk.count == 24 { walk.facts.exhausted = true; return false; }
+            walk.targets[walk.count] = target;
+            walk.count += 1;
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// For may-effects combined by union, the root fixed point is exactly
+// the union over reachable bodies. Visit every member once, including
+// back edges, and publish only the completed root (never a partial peer).
+fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFacts {
+    for i in 0..f.storage_facts_len {
+        let saved = f.storage_facts[i];
+        if saved.node == id && saved.unit == m.unit { return saved; }
+    }
+    var walk = StorageWalk {};
+    walk.facts.unit = m.unit;
+    walk.facts.node = id;
+    var ok = scanStorage(g, walk, m, id, 0);
+    var at: i64 = 0;
+    while ok && at < walk.count {
+        let target = walk.targets[at];
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if !body { ok = false; break; }
+        ok = scanStorage(g, walk, tm, body.root, 0);
+        at += 1;
+    }
+    walk.facts.unknown = !ok;
+    if ok {
+        for i in 0..walk.count {
+            let target = walk.targets[i];
+            g.recordInlined(target.unit, target.binding);
+        }
+    }
+    if f.storage_facts_len < 16 {
+        f.storage_facts[f.storage_facts_len] = walk.facts;
+        f.storage_facts_len += 1;
+    }
+    reportDecision(g, f, id, "storage", if ok { "stable-length" } else { "declined" },
+        if !ok { if walk.facts.exhausted { "budget" } else { "unsupported-operation" } }
+        else if walk.facts.writes { "element-write" } else if walk.facts.reads { "read-only" } else { "scalar" });
+    return walk.facts;
 }
 
 struct ResizeClosureBindings {
@@ -19436,6 +19562,9 @@ recursive fn emitLoopCore(
                 item = valOf1(g, item_ty, current);
             }
             if info.pattern != 0 {
+                if info.kind == core::LoopKind.array && item.len == 2 && tagOf(g, item.ty) == wasmty::Tag.function {
+                    noteCallbackElement(g, f, info.first, item, id);
+                }
                 let tested = test_(g, f, info.pattern, item, false, 0, id);
                 if tested != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return tested; }
             }
@@ -19459,6 +19588,9 @@ recursive fn emitLoopCore(
             var no_alloc_budget: i64 = 2048;
             if bodyNoAlloc(g, f.env, m, info.body, no_alloc_budget) {
                 release = false;
+            } else {
+                let facts = storageFacts(g, f, m, info.body);
+                if !facts.unknown && !facts.may_allocate { release = false; }
             }
         }
     }
@@ -20567,7 +20699,8 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var zipped_starts = Words {};
     var range = CheckedRange {};
     var body_no_resize_budget: i64 = 2048;
-    let body_no_resize = noStorageResizeInFn(g, f, m, info.body, body_no_resize_budget);
+    let body_no_resize = noStorageResizeInFn(g, f, m, info.body, body_no_resize_budget) ||
+        !storageFacts(g, f, m, info.body).unknown;
     var resized_bindings: u32[16] = [0; 16];
     var resized_len: i64 = 0;
     var selective_resize = body_no_resize;

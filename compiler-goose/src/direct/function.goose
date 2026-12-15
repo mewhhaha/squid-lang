@@ -227,6 +227,8 @@ struct CheckedSub1 {
 struct CheckedGeConst {
     local: u32 = 0,
     min_const: u32 = 0,
+    origin_unit: u32 = 0,
+    origin_node: u32 = 0,
     depth: u32 = 0,
 }
 struct PackedF32x4 {
@@ -475,6 +477,12 @@ struct Fn {
     defer_f32_nan: bool = false,
     // Non-zero while emitting an inlined function body via `inlineSmall`.
     inlined_body_binding: u32 = 0,
+    // Source of arguments for this exact inline expansion.
+    inline_call_unit: u32 = 0,
+    inline_call_node: u32 = 0,
+    // Facts belong to this emitted instance. No node ids survive an edit.
+    storage_facts: StorageFacts[16] = [StorageFacts {}; 16],
+    storage_facts_len: i64 = 0,
     // Non-zero while emitting an inlined lambda/const body root in `f.unit`.
     inlined_body_root: u32 = 0,
     known_closures: KnownClosure[64] = [KnownClosure {}; 64],
@@ -1712,14 +1720,18 @@ fn findCheckedGeConst(f: const Fn&, loc: u32, min_c: u32) -> bool {
     while i > 0 {
         i -= 1;
         let entry = f.checked_ge_const[i];
-        if entry.local == loc && entry.min_const >= min_c { return true; }
+        if entry.local == loc && entry.min_const >= min_c {
+            // A fixed-width edit of the guard can invalidate this use.
+            if entry.origin_node != 0 { reloc::unpatchableOperand(entry.origin_unit, entry.origin_node); }
+            return true;
+        }
     }
     return false;
 }
-fn recordCheckedGeConst(f: Fn&, loc: u32, min_c: u32) {
+fn recordCheckedGeConst(f: Fn&, loc: u32, min_c: u32, unit: u32, node: u32) {
     if min_c == 0 || findCheckedGeConst(f, loc, min_c) { return; }
     if f.checked_ge_const_len >= 16 { return; }
-    f.checked_ge_const[f.checked_ge_const_len] = CheckedGeConst { local: loc, min_const: min_c, depth: f.depth };
+    f.checked_ge_const[f.checked_ge_const_len] = CheckedGeConst { local: loc, min_const: min_c, origin_unit: unit, origin_node: node, depth: f.depth };
     f.checked_ge_const_len += 1;
 }
 fn findCheckedLe2(f: const Fn&, a: u32, b: u32) -> bool {
