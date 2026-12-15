@@ -23,8 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GOOSEW_VERSION: v2026.5-4
-  WTIME_VERSION: v0.1.20
+  GOOSEW_VERSION: v2026.6-2
+  WTIME_VERSION: v0.15.0
 
 jobs:
   build-linux:
@@ -36,13 +36,13 @@ jobs:
           - arch: x64
             runner: ubuntu-24.04
             wtime_target: x86_64-unknown-linux-gnu
-            wtime_cli_sha: 29adf9d3c4d34d111d6b90e2125b2fda11a06a72e99518384ec6d303907893ad
-            wtime_aot_sha: 2a5da797e57a10f838e03255450fa5238e5a374bc28a27fdb84da50367a3f627
+            wtime_cli_sha: 9e4d27bb170e9ecd5cbcb49c4efbc7b92ae8c70bd506fd3567d6d675e5b9ab67
+            wtime_aot_sha: 0ec7ba886a77eda9b63fe5234d31266fb504539a07a48f9455d504d1df58d38e
           - arch: arm64
             runner: ubuntu-24.04-arm
             wtime_target: aarch64-unknown-linux-gnu
-            wtime_cli_sha: 3dbdff9562086951e55149136117411410a1c70bb349643121e5eca2ef49db8e
-            wtime_aot_sha: d6a08265816cdd523594612d4e554d8a38e552b132b0b06a6824a7ada2d31ca3
+            wtime_cli_sha: 3c9e992e52a3070e75f2276510274af4122b5f9350b0b6b7daacd09ecc0939e9
+            wtime_aot_sha: 80b0601622141cdff93407ef781b5e0873bf115a96f7a3824861bee4072a7341
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -56,6 +56,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang
+          if [ "${{ matrix.arch }}" = x64 ]; then
+            sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+            echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          fi
       - name: Cache goosew toolchain
         uses: actions/cache@v4
         with:
@@ -63,7 +67,11 @@ jobs:
           key: goosew-linux-${{ matrix.arch }}-${{ env.GOOSEW_VERSION }}
       - name: Build squidc with goosew and verify references
         run: |
-          sh compiler-goose/build.sh --release
+          if [ "${{ matrix.arch }}" = x64 ]; then
+            sh compiler-goose/build.sh --pgo --output "$PWD/compiler-goose/build/squidc-goose"
+          else
+            sh compiler-goose/build.sh --release
+          fi
           python3 compiler-goose/tools/test_direct.py
           python3 compiler-goose/tools/test_uniqueness.py
           python3 compiler-goose/tools/test_fixtures.py
@@ -120,6 +128,7 @@ jobs:
           "$STAGE/bin/wtime-cli" check /tmp/smoke.wasm
           test "$("$STAGE/bin/wtime-cli" run /tmp/smoke.wasm answer i32:2)" = "I32(42)"
           "$STAGE/bin/wtime-aot" --help >/dev/null
+          test "$("$STAGE/bin/squid" run --aot /tmp/smoke.sq answer 2)" = "42"
           "$STAGE/bin/squid" test tests/std
 
           tar -czf "dist/${PKG}.tar.gz" -C /tmp "$PKG"
@@ -253,9 +262,9 @@ jobs:
           $url = "https://github.com/mewhhaha/goose-to-wasm/releases/download/$ver/$zip"
           $zipPath = Join-Path $env:TEMP $zip
           Invoke-WebRequest -Uri $url -OutFile $zipPath
-          if ($ver -eq "v2026.5-4") {
+          if ($ver -eq "v2026.6-2") {
             $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-            if ($hash -ne "1e89b93d0963528f0a73f1299218e88407827411535290f0f7c6c96f25598b87") {
+            if ($hash -ne "11c4d3308b9bd799273a8ada5e1507aed65a8b5b76190bcf3f285475156f6621") {
               throw "SHA-256 mismatch for ${zip}: $hash"
             }
           }
@@ -403,18 +412,16 @@ jobs:
           - `std/` — the Squid standard library
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
-          ### Compiler concurrency and performance
-          - Replaced wave barriers in the parallel direct backend (`emit_pool`) with a lock-free append-only streaming sync-chunk and job ring, added deduplicated per-wave type/spelling delta syncing (`O(1)` parent↔worker ID maps), worker-side `<=16B` `.rodata`, and `recursive_globals` SCC fast paths.
-          - Added multi-version demand-driven `DeclarationBatch` snapshots (`kind=3`) with atomic `wanted_binding` hints, two-tier priority scheduling, COW-shared pre-decoded `std/prelude`, 2-level parallel `fork()` trees, and SMT-aware automatic worker sizing (`1.5×` physical cores, capped at 16).
-          - Overlapped `direct.lambda_sets` pre-scanning (`PreLss`) with the parallel check phase during `gatherPersistent`, deferred parallel AST decoding and symbol relocation from the coordinator into check workers via compact unit summaries, and cut checker worker CPU and allocator churn across type resolution, snapshots, and scheme imports.
-          - On a Ryzen 7 7800X3D (8C/16T), paired cold Gdev builds (339 modules, 4.20 MB source, 7.3 MB Wasm) drop from **439.8 ms → 352.0 ms** median at 12 workers (**1.25×** vs `main`, **4.51×** vs `w=1`, `332.7–337.3 ms` with Clang IR PGO + `znver4`), while all 16 Suite 1 programs and `w=1` Gdev emit bit-for-bit identical Wasm. The guest ABI remains at 8 and the project session protocol remains at 2.
+          ### What's new
 
-          ### Upgrading from 0.14.0
-          - `squid fmt` no longer inserts `if` after `else`. This preserves conditional expressions followed by another record field.
-          - When splitting a comprehension across lines, the formatter keeps `case` arms indented under their header.
-          - For sources predating 0.14.0, write `else if condition:` in statement chains. Expression conditionals still use `if ... then ... else ...`. See the [0.14.0 upgrade notes](https://github.com/mewhhaha/squid-lang/releases/tag/v0.14.0) for other changes.
+          - Retained builds share unchanged source buffers and patch fixed-width constants in place. Build statistics now show whether the compiler relocated operands, replayed bodies or emitted a fresh module.
+          - The compiler validates callback sets, storage summaries and bounds checks across eligible edits. It can specialize lexical handlers and vectorize more offset reductions.
+          - Loops carrying large records skip unchanged 32-byte blocks while checking the lifetime of new values.
+          - Flat records with 64-bit fields now use natural alignment. Rebuild generated modules and review any hand-written record layouts. The guest ABI stays at 8 and the project session protocol stays at 2.
+          - The Linux x64 compiler uses profile-guided optimization trained on five Squid programs.
+          - The bundled native compiler supports the current `--cdylib` interface used by `squid run --aot`.
 
-          [Language guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.14.0...v__VER__)
+          [Performance measurements](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Language guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.15.0...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

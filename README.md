@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Compiling Gdev with Squid 0.15.0: Squid to Wasm and wtime-aot to native x64](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/overview.svg)
+![Squid 0.16.0 builds Gdev in 378 ms to Wasm and 552 ms to native x64. The lighting edit takes 18 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
-**Squid 0.15.0 compiled all 339 Gdev modules (4.20 MB source) to native x64 in 624 ms** from scratch — **386 ms** for Squid to emit `7.31 MB` of WebAssembly plus **235 ms** for `wtime-aot` to produce a `10.78 MB` native library (medians across 10 cold runs; **381 ms** standalone Wasm at default `auto` workers, **373 ms** at 12 workers). [Full measurements and scaling comparisons](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md)
+**[Squid 0.16.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0) rebuilt a lighting change in 18 ms.** Starting from scratch, it compiled the 339 modules of Gdev to WebAssembly in **378 ms**, or **552 ms** including native x64 compilation. These are medians on a Ryzen 7 7800X3D running Linux. [Measurements and reproduction steps](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -236,9 +236,18 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 ## Performance
 
-### Gdev compilation in 0.15.0
+### Gdev in 0.16.0
 
-Squid **0.15.0** compiles all 339 Gdev modules from source to WebAssembly in **381 ms** median with default `auto` workers (**373 ms** at 12 workers, **374 ms** at 8 workers; −14.1% to −18.2% vs `0.14.0`, 10/10 pairs) and end-to-end through `wtime-aot` to native x64 in **624 ms** (**386 ms** Squid → Wasm + **235 ms** `wtime-aot` → native x64, 10 cold runs; `16/16` Suite 1 Wasm outputs byte-identical to `0.14.0`). [Full measurements and scaling comparisons](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md) · [Historical Gdev series](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
+| Workload | Before (`6b57a7a6`) | 0.16.0 | Change |
+| --- | ---: | ---: | ---: |
+| Lighting edit in an open project, one worker | 24.46 ms | 17.77 ms | 27% less time |
+| Fresh Wasm build, eight workers | 381 ms | 350 ms | 8% less time |
+| Replay of 180 frames in V8, thread CPU | 26.29 ms | 7.97 ms | 3.30× faster |
+| Replay of 180 frames on native x64, thread CPU | 25.88 ms | 8.23 ms | 3.15× faster |
+
+The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The fresh builds above used eight workers for both compilers. The headline uses automatic worker selection.
+
+The replay measures game logic, protocol handling and hashing. It excludes GPU rendering. The first hardware-rendered frame and its trace also matched the baseline byte for byte. [Gdev study](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Historical results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
 ### Runtime benchmarks
 
