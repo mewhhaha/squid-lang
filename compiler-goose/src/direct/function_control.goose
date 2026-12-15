@@ -8023,6 +8023,35 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         i32Const(g, scan_bytes);
         op(g, OP_i32_ge_u);
         br(g, f, OP_br_if, done);
+        // A loop may update just one field of a large record. Skip
+        // identical 32-byte windows before evaluating the address mask.
+        // On any difference advance only one word through the ordinary
+        // check below. Both blocks contain scan_bytes accessible bytes.
+        if scan_bytes >= 128 {
+            lget(g, cursor);
+            i32Const(g, scan_bytes - 32);
+            op(g, OP_i32_le_u);
+            let full_window = open(g, f, OP_if_);
+            for offset in [0, 8, 16, 24] {
+                for base in [w(g, target, 0), w(g, value, 0)] {
+                    lget(g, base);
+                    lget(g, cursor);
+                    op(g, OP_i32_add);
+                    memOp(g, OP_i64_load, 2, offset as u32);
+                }
+                op(g, OP_i64_xor);
+                if offset != 0 { op(g, OP_i64_or); }
+            }
+            op(g, OP_i64_eqz);
+            let equal = open(g, f, OP_if_);
+            lget(g, cursor);
+            i32Const(g, 32);
+            op(g, OP_i32_add);
+            lset(g, cursor);
+            br(g, f, OP_br, again);
+            close(g, f);
+            close(g, f);
+        }
         lget(g, w(g, target, 0));
         lget(g, cursor);
         op(g, OP_i32_add);
@@ -8287,24 +8316,7 @@ fn rangeSizedLength(g: Generator&, f: Fn&, info: core::LoopInfo) -> TId {
 // A bounded, context-independent subset of Core. Only fully applied
 // monomorphic named calls are admitted. Unsupported operations lose every
 // guarantee, including when reached through an edge of a recursive cycle.
-struct StorageFacts {
-    unit: u32 = 0,
-    node: u32 = 0,
-    reads: bool = false,
-    writes: bool = false,
-    may_allocate: bool = false,
-    unknown: bool = false,
-    exhausted: bool = false,
-    division: bool = false,
-    indirect: bool = false,
-    grows: bool = false,
-    may_trap: bool = false,
-    effectful: bool = false,
-    open_row: bool = false,
-    callback: bool = false,
-    owner_allocation: bool = false,
-    shared_allocation: bool = false,
-}
+type StorageFacts = emit::StorageFacts;
 struct StorageWalk {
     targets: BindingRef[32] = [BindingRef { 0, 0 }; 32],
     count: i64 = 0,
@@ -8443,6 +8455,23 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
         let saved = f.storage_facts[i];
         if saved.node == id && saved.unit == m.unit { return saved; }
     }
+    // A replay hit must reproduce the same dependency edges as a walk.
+    // The instance includes concrete types and evidence context.
+    if g.s.replaying && g.s.reuse_analysis {
+        for saved in g.s.storage_summaries {
+            if saved.instance != f.instance_id || saved.facts.node != id || saved.facts.unit != m.unit { continue; }
+            for i in 0..saved.count {
+                let target = saved.targets[i];
+                g.recordInlined(target.unit, target.binding);
+            }
+            g.s.storage_hits += 1;
+            if f.storage_facts_len < 16 {
+                f.storage_facts[f.storage_facts_len] = saved.facts;
+                f.storage_facts_len += 1;
+            }
+            return saved.facts;
+        }
+    }
     var walk = StorageWalk {};
     walk.facts.unit = m.unit;
     walk.facts.node = id;
@@ -8470,6 +8499,9 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
         line.push('\n'); wasm::emitAllocReport(line[..]);
     }
     if ok {
+        if g.s.track_deps && !g.s.replaying && !g.s.parallel_readonly && g.s.storage_summaries.len < 128 {
+            g.s.storage_summaries.push(emit::StorageSummary {f.instance_id, walk.facts, walk.targets, walk.count});
+        }
         for i in 0..walk.count {
             let target = walk.targets[i];
             g.recordInlined(target.unit, target.binding);

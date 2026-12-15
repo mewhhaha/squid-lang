@@ -239,6 +239,7 @@ fn build_rejection_details_revisions_and_close() {
     fields(
         stats,
         &[
+            "analysis",
             "sourceBytes",
             "sourceLoad",
             "freshModules",
@@ -259,6 +260,10 @@ fn build_rejection_details_revisions_and_close() {
     for key in ["frontend", "phaseProfile"] {
         stats.at(key).as_object().unwrap();
     }
+    assert_eq!(
+        stats.at("analysis"),
+        &json(r#"{"path":"fresh","lambdaSetsReused":false,"storageHits":0,"proofSites":0}"#)
+    );
     assert_eq!(
         stats.at("sourceLoad"),
         &json(r#"{"sourceReads":1,"reusedSyntaxModules":0}"#)

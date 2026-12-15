@@ -106,10 +106,10 @@ fn entryOnlyEdit(source:const Project&,previous:const Retained&)->bool {
  if previous.packets.len==0 || old.lease==0 || source.entry==0 || source.entry!=old.entry ||
     source.units.len!=old.units.len || project::entryPacket(source).len==0 ||
     project::entryPacket(old).len==0 {return false;}
- if source.unit(source.entry).source==old.unit(old.entry).source ||
+ if project::sameSource(source.unit(source.entry),old.unit(old.entry)) ||
     source.unit(source.entry).parse_start!=old.unit(old.entry).parse_start {return false;}
  for unit,i in source.units.items {
-  if i+1!=source.entry && unit.source!=old.units.items[i].source {return false;}
+  if i+1!=source.entry && !project::sameSource(unit,old.units.items[i]) {return false;}
  }
  return true;
 }
@@ -238,7 +238,7 @@ fn planModules(source:const Project&,previous:const Project&,changed:bool[:],pro
  for unit,index in source.units.items {
   let old:const Unit& =previous.units.items[index];
   value_observer=value_observer || unitNeedsLiveValues(unit,source.symbols);
-  if unit.source==old.source {continue;}
+  if project::sameSource(unit,old) {continue;}
   let uid=(index+1) as u32;
   if previous.isDeferred(uid) && previous.materializeUnit(uid)!=Error.none {return false,false;}
   if source.isDeferred(uid) && source.materializeUnit(uid)!=Error.none {return false,false;}
@@ -828,7 +828,7 @@ fn rebuildRetainedPersistent(engine:project_check::Engine&,previous:const Retain
   if changed[index] {
    if engine.source.unit(unit).implicit_prelude {inherited=propagated[engine.source.prelude_unit-1];}
    for edge in engine.source.unitImports(unit) {if propagated[edge.target-1] {inherited=true;break;}}
-   changed[index]=affected[index] || inherited || engine.source.unit(unit).source!=previous.source.unit(unit).source;
+   changed[index]=affected[index] || inherited || !project::sameSource(engine.source.unit(unit),previous.source.unit(unit));
   }
   var literal:u32=0;
   var bits:u32=0;

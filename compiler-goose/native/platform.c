@@ -67,6 +67,9 @@ void squid_copy_u32(uint32_t *dst, const uint8_t *src, uint64_t count) {
 void squid_copy_u8(uint8_t *dst, const uint8_t *src, uint64_t count) {
     if (count) memcpy(dst, src, (size_t)count);
 }
+_Bool squid_equal_bytes(const uint8_t *left, const uint8_t *right, uint64_t count) {
+    return memcmp(left, right, (size_t)count) == 0;
+}
 void squid_copy_flat(const uint8_t *dst, const uint8_t *src, uint64_t count) {
     if (count) memcpy((void *)dst, src, (size_t)count);
 }

@@ -202,12 +202,17 @@ fn resolve(self_:Snapshot&,source:const u8[:],request:const u8[:])->const u8[:],
  let position=self_.state().imports.items.len as u32;let owned_source=own(source);let owned_request=own(request);let error=pushResolution(self_.state().imports,Resolution{owned_source,owned_request,result});if error!=Error.none {free(owned_source);free(owned_request);let __cleanup_result_3_0: const u8[:] = default<const u8[:]>(); let __cleanup_result_3_1: Error = error; {if !published {result.deinit();}} return __cleanup_result_3_0, __cleanup_result_3_1;}self_.state().import_index.insert(own(key[..]),position,index_pool);published=true;let __cleanup_result_4_0, __cleanup_result_4_1 = value(result); {if !published {result.deinit();}} return __cleanup_result_4_0, __cleanup_result_4_1;
  {if !published {result.deinit();}} }
 fn sourceDigest(self_:Snapshot&,path:const u8[:],bytes:const u8[:])->Digest,Error {assert(self_.valid());let position .= self_.state().file_index.get(path);if !position {return squid_support_goosehash::hash256(bytes),Error.none;}match self_.state().files.items[position].result {bytes payload=>{assert(opt::same_slice_identity(payload.value,bytes));},_=>{abort("digest requires successful captured source");}}let position_value:u32=position;let found .= self_.state().digests.get(position_value);if found {return found,Error.none;}let digest=squid_support_goosehash::hash256(bytes);self_.state().digests.insert(position_value,digest,digest_pool);return digest,Error.none;}
-struct Provider {snapshot:Snapshot=Snapshot{}}
-fn provider(self_:Snapshot&)->Provider {assert(self_.valid());return Provider{self_};}
+struct Provider {snapshot:Snapshot=Snapshot{},record_imports:bool=true}
+fn provider(self_:Snapshot&)->Provider {assert(self_.valid());return Provider{self_,..};}
 fn canonical(self_:Provider&,path:const u8[:],output:u8[>..<]&)->Error {let bytes,error=self_.snapshot.canonical(path);if error!=Error.none {return error;}output.append(bytes);return Error.none;}
 fn read(self_:Provider&,path:const u8[:],limit:i64,output:u8[>..<]&)->Error {let bytes,error=self_.snapshot.read(path);if error!=Error.none {return error;}if bytes.len>limit {self_.snapshot.setCause("StreamTooLong");return Error.stream_too_long;}output.append(bytes);return Error.none;}
 fn readView(self_:Provider&,path:const u8[:],limit:i64,scratch:u8[>..<]&)->const u8[:],Error {let bytes,error=self_.snapshot.read(path);if error!=Error.none {return default<const u8[:]>(),error;}if bytes.len>limit {self_.snapshot.setCause("StreamTooLong");return default<const u8[:]>(),Error.stream_too_long;}return bytes,Error.none;}
-fn resolve(self_:Provider&,source:const u8[:],request:const u8[:],options:Options,output:u8[>..<]&)->Error {let bytes,error=self_.snapshot.resolve(source,request);if error!=Error.none {return error;}output.append(bytes);return Error.none;}
+fn resolve(self_:Provider&,source:const u8[:],request:const u8[:],options:Options,output:u8[>..<]&)->Error {
+    // Serve-project builds consume only path and content observations.
+    // Resolution is pure in these immutable options. Don't allocate a
+    // second manifest of import edges already owned by the loaded project.
+    if !self_.record_imports {return project::resolveImportPath(source,request,options,output);}
+    let bytes,error=self_.snapshot.resolve(source,request);if error!=Error.none {return error;}output.append(bytes);return Error.none;}
 // Discovery borrows overlay bytes and samples ordinary files. The loader
 // alone records canonical names, reads, import decisions and error causes.
 fn probeSource(self_:Provider&,path:const u8[:],maximum:i64,name:u8[>..<]&,bytes:u8[>..<]&)->bool {

@@ -367,6 +367,7 @@ the reference client rejects an empty or invalid module.
     "frontend": {},
     "sourceBytes": 0,
     "sourceLoad": { "sourceReads": 0, "reusedSyntaxModules": 0 },
+    "analysis": { "path": "fresh", "lambdaSetsReused": false, "storageHits": 0, "proofSites": 0 },
     "freshModules": 0,
     "cachedModules": 0,
     "emittedFunctions": 0,
@@ -401,6 +402,15 @@ Successful builds report the following work in `stats`.
   omit `sourceLoad`.
 - `phaseProfile`: an object, empty unless the session opened with
   `profileBackend`.
+
+For builds that enter the backend, `analysis.path` reports `fresh` for full
+emission, `replay` for selective body emission or `relocate` for a validated
+image patch. Frontend reuse is independent of this choice.
+`lambdaSetsReused` indicates that the retained callback analysis was available
+on the reuse path. `storageHits` counts reused storage walks during replay.
+`proofSites` counts the current runtime index proof marks, including marks
+recomputed on this build. Clients should allow this object to be absent on
+disk hits and from older compilers.
 
 A build served from disk reports `artifactHit: true`, zero fresh modules
 and zero frontend work. Its profiled load time includes input verification

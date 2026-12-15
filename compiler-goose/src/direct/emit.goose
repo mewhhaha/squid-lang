@@ -364,6 +364,31 @@ struct SysSplitTask {
     captures: Tys = Tys {},
 }
 
+struct StorageFacts {
+    unit: u32 = 0,
+    node: u32 = 0,
+    reads: bool = false,
+    writes: bool = false,
+    may_allocate: bool = false,
+    unknown: bool = false,
+    exhausted: bool = false,
+    division: bool = false,
+    indirect: bool = false,
+    grows: bool = false,
+    may_trap: bool = false,
+    effectful: bool = false,
+    open_row: bool = false,
+    callback: bool = false,
+    owner_allocation: bool = false,
+    shared_allocation: bool = false,
+}
+struct StorageSummary {
+    instance: u32,
+    facts: StorageFacts,
+    targets: BindingRef[32],
+    count: i64,
+}
+
 root struct State {
     instances: Instance[>..] = [],
     // Hash of a key to its newest index node (id + 1).
@@ -556,6 +581,9 @@ root struct State {
     reported_known: u32 = 0,
     reported_declined: u32 = 0,
     reported_budget: u32 = 0,
+    reuse_analysis: bool = false,
+    storage_summaries: StorageSummary[>..] = [],
+    storage_hits: u32 = 0,
     ls_ready: bool = false,
     ls_nodes: U64Map = U64Map {},
     ls_globals: U64Map = U64Map {},
@@ -644,8 +672,10 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     s.assoc_indexed = false;
     s.assoc_unit_heads.clear();
     s.assoc_global_heads.clear();
-    s.ls_ready = false;
-    s.recursive_globals.clear();
+    if !s.reuse_analysis {
+        s.ls_ready = false;
+        s.recursive_globals.clear();
+    }
     s.sys_split_cache.clear();
 }
 

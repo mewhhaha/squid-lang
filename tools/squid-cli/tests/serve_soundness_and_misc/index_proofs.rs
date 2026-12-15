@@ -2999,6 +2999,12 @@ io run (xs: #[U32]): U32 =>
     let mut vm = guest(&first);
     assert_eq!(call(&mut vm, "run", array([0, 5])), U32(5));
     vm.call_expect_trap("run", array([7, 5]));
+    let safe = update(&mut client, &source.replace("return 0", "return 8"));
+    let stats = safe.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    assert_eq!(analysis.get("proofSites").unwrap().as_u64(), Some(1));
+    assert_eq!(analysis.get("path").unwrap().as_str(), Some("relocate"));
+    assert_eq!(call(&mut guest(&safe), "run", array([0])), U32(8));
     for broken in [
         source.replace(">= 2", ">= 1"),
         source.replace("return 0", "return read xs"),

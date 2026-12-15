@@ -152,7 +152,7 @@ fn prepare(self_:OpenProject&,snapshot:squid_reuse_revision_inputs::Snapshot&,ca
     if self_.seed.present {let seeded,error=prepareSeeded(self_,snapshot);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}match seeded {ready payload=>{return seeded,Error.none;},_=>{var unused=seeded;unused.deinit();}}}
     var previous:const project::Project?=null;
     if allow_reuse && !self_.seed.present && self_.checked.source.lease!=0 {previous .= self_.checked.source;}
-    var provider=snapshot.provider();let loaded,error=project::loadWithParseWorkers(self_.entry,snapshot.options(),provider,self_.policy.frontend_workers,previous);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}var source=loaded;self_.configure(source);
+    var provider=snapshot.provider();provider.record_imports=false;let loaded,error=project::loadWithParseWorkers(self_.entry,snapshot.options(),provider,self_.policy.frontend_workers,previous);if error!=Error.none {return squid_reuse_partial_dependency::Preparation.inactive,error;}var source=loaded;self_.configure(source);
     reused_syntax=source.reused_syntax;
     if self_.seed.present {
         let value,failure=squid_reuse_partial_dependency::prepareProject(source,self_.entry,opt::none<const u8[:]>());source.deinit();return value,failure;

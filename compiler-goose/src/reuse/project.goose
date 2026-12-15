@@ -69,10 +69,26 @@ fn message(self_: Diagnostic) -> const u8[:] {
 }
 struct Import { declaration: DeclarationId, target: UnitId=0, path: Symbol, namespace_: Symbol, bindings: ast::List, span: Span }
 struct Unit {
-    filename: Symbol, source: const u8[:], tree: ast::Tree, imports: Range=Range {..}, implicit_prelude: bool=false, is_std: bool=false,
+    filename: Symbol, source: const u8[:], source_slot:u32=0, tree: ast::Tree, imports: Range=Range {..}, implicit_prelude: bool=false, is_std: bool=false,
     parse_start:i64=0, parse_end:i64=0, parse_names:const u32[:]=default<const u32[:]>(), visible_names:i64=0,
     deferred_parse_id:u32=0, deferred_node_count:i64=0, deferred_live_values:bool=false,
     deferred_imports:Range=Range{..}, deferred_contracts:Range=Range{..}, deferred_gen_pairs:Range=Range{..},
+}
+// A retained project and its speculative successor may share immutable
+// source runs. Either can be destroyed first, including on a failed build.
+reusable var source_refs:u32[>..]=[];
+fn shareSource(old:const Unit&,bytes:const u8[:])->const u8[:],u32 {
+    if old.source_slot==0 || !squid_native::sameBytes(old.source,bytes) {
+        return default<const u8[:]>(),0;
+    }
+    let at=old.source_slot-1;
+    assert(source_refs[at]>0 && source_refs[at]<0xffffffff);
+    source_refs[at]++;
+    return owned_source.realloc_slice(old.source,old.source.len),old.source_slot;
+}
+fn sameSource(left:const Unit&,right:const Unit&)->bool {
+    return (left.source_slot!=0 && left.source_slot==right.source_slot) ||
+        squid_native::sameBytes(left.source,right.source);
 }
 reusable[] var owned_source: u8[>..]=[];
 reusable[] var owned_lexical: squid_parse_lexer::Diagnostic[>..]=[];
@@ -95,7 +111,7 @@ fn canonicalOwnedDiagnostic(value:Diagnostic)->Diagnostic {
  return Diagnostic{unit:value.unit,span:value.span,code:value.code,target:value.target,cause:cause,lex_code:value.lex_code,parse_code:value.parse_code,publication:publication,parse_detail:value.parse_detail,lexical_details:lexical};
 }
 fn deinit(self_:Diagnostic&) {if self_.cause.present {releaseSource(self_.cause.value);}if self_.publication.present {releaseSource(self_.publication.value.code);releaseSource(self_.publication.value.message);}releaseLexical(self_.lexical_details);self_=default<Diagnostic>();}
-fn canonicalUnit(value:Unit)->Unit {return Unit{filename:value.filename,source:owned_source.realloc_slice(value.source,value.source.len),tree:ast::canonical(value.tree),imports:value.imports,implicit_prelude:value.implicit_prelude,is_std:value.is_std,parse_start:value.parse_start,parse_end:value.parse_end,parse_names:value.parse_names,visible_names:value.visible_names,deferred_parse_id:value.deferred_parse_id,deferred_node_count:value.deferred_node_count,deferred_live_values:value.deferred_live_values,deferred_imports:value.deferred_imports,deferred_contracts:value.deferred_contracts,deferred_gen_pairs:value.deferred_gen_pairs};}
+fn canonicalUnit(value:Unit)->Unit {return Unit{filename:value.filename,source:owned_source.realloc_slice(value.source,value.source.len),source_slot:value.source_slot,tree:ast::canonical(value.tree),imports:value.imports,implicit_prelude:value.implicit_prelude,is_std:value.is_std,parse_start:value.parse_start,parse_end:value.parse_end,parse_names:value.parse_names,visible_names:value.visible_names,deferred_parse_id:value.deferred_parse_id,deferred_node_count:value.deferred_node_count,deferred_live_values:value.deferred_live_values,deferred_imports:value.deferred_imports,deferred_contracts:value.deferred_contracts,deferred_gen_pairs:value.deferred_gen_pairs};}
 fn isPathSep(byte:u8)->bool {return byte=='/' as u8 || byte=='\\' as u8;}
 fn pathUnderRoot(canonical:const u8[:],root:const u8[:])->bool {
     if root.len==0 || canonical.len<=root.len {return false;}
@@ -107,7 +123,17 @@ fn isStdPath(canonical:const u8[:],options:Options,canonical_std_root:const u8[:
     if !options.std_root.present {return false;}
     return pathUnderRoot(canonical,options.std_root.value);
 }
-fn deinit(self_: Unit&) {self_.tree.deinit();project_check::releaseOwned(self_.parse_names);releaseSource(self_.source);self_.source=default<const u8[:]>();}
+fn deinit(self_: Unit&) {self_.tree.deinit();project_check::releaseOwned(self_.parse_names);
+    if self_.source_slot==0 {releaseSource(self_.source);}
+    else {
+        let at=self_.source_slot-1;
+        assert(source_refs[at]>0);
+        source_refs[at]--;
+        if source_refs[at]==0 {releaseSource(self_.source);source_refs.free(at);}
+        self_.source_slot=0;
+    }
+    self_.source=default<const u8[:]>();
+}
 struct UnitBuffer {storage:Unit[:]=default<Unit[:]>(),items:Unit[:]=default<Unit[:]>(),len:i64=0,failure:Error=Error.none}
 reusable[] var project_UnitBuffer_runs:Unit[>..]=[];
 var inactive_UnitBuffer:UnitBuffer=UnitBuffer {..};
@@ -670,7 +696,7 @@ fn reuseSyntax<P>(
     if index+1==previous.entry && entryPacket(previous).len!=0 {return false,Error.none;}
     let old=previous.units.items[index];
     let symbols .= loader.project.symbols;
-    if old.implicit_prelude!=loader.prelude_ready || old.source!=source ||
+    if old.implicit_prelude!=loader.prelude_ready || !squid_native::sameBytes(old.source,source) ||
        previous.filename((index+1) as u32)!=symbols.get(filename) {return false,Error.none;}
     let ids=projects[previous.lease-1].checking_ids;
     // Without a deferred entry there is no later linking pass. Translate
@@ -790,7 +816,7 @@ fn readEntryPacket<P>(loader:Loader<P>&,filename:Symbol,source:const u8[:],tree:
     let symbols .= loader.project.symbols;
     let previous .= loader.previous;
     if previous && previous.entry!=0 && previous.filename(previous.entry)==symbols.get(filename) &&
-       previous.unit(previous.entry).source==source {
+       squid_native::sameBytes(previous.unit(previous.entry).source,source) {
         let packet=entryPacket(previous);
         if packet.len>=9 && squid_bytes::get_u32(packet,0)==symbols.entries.len &&
            sameParserPrefix(loader,previous,symbols.entries.len) && squid_reuse_parse_packet::decode(packet,symbols,tree) {
@@ -910,9 +936,18 @@ fn readSource<P>(self_:Loader<P>&,filename:Symbol,reserved:opt::Option<UnitId>,c
     if recorded.failure!=Error.none {let error=recorded.failure;recorded.deinit();tree.deinit();return no,error;}
     var owned_src=default<const u8[:]>();
     let taken_src,was_taken=self_.parse_batch.takeSource(canonical,source);
-    if was_taken {owned_src=taken_src;} else {owned_src=copySource(source);}
+    var source_slot:u32=0;
+    let prior .= self_.previous;
+    if was_taken {owned_src=taken_src;}
+    else if prior && id<=prior.units.len {
+        owned_src,source_slot=shareSource(prior.unit(id),source);
+    }
+    if source_slot==0 && source.len!=0 {
+        if !was_taken {owned_src=copySource(source);}
+        source_slot=(source_refs.alloc_index(1)+1) as u32;
+    }
     var loaded=Unit {
-        filename:filename,source:owned_src,tree:tree,implicit_prelude:self_.prelude_ready,
+        filename:filename,source:owned_src,source_slot:source_slot,tree:tree,implicit_prelude:self_.prelude_ready,
         is_std:(self_.options.prelude_path.present && !self_.prelude_ready) || isStdPath(canonical,self_.options,self_.canonical_std_root),
         parse_start:parse_start,parse_end:self_.project.symbols.entries.len,parse_names:project_check::copyOwned(recorded.items),
         deferred_parse_id:def_id,deferred_node_count:def_nodes,deferred_live_values:def_live,
@@ -1015,7 +1050,17 @@ fn withLoader<P,F>(options:Options,inputs:P&,context:LoadContext&)->Error {
         }
     }
     var loader=Loader<P> {previous:context.previous,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
-    var failure=F(context,loader);scope.exit();
+    var failure=Error.none;
+    let prior .= context.previous;
+    if prior {
+        failure=loader.project.units.ensure(prior.units.len);
+        if failure==Error.none {failure=loader.project.imports.ensure(prior.imports.len);}
+        if failure==Error.none {failure=loader.project.order.ensure(prior.order.len);}
+        let pool .= parserSymbols(prior);
+        if failure==Error.none {failure=loader.project.symbols.reserve(pool.entries.len,pool.bytes.len);}
+    }
+    if failure==Error.none {failure=F(context,loader);}
+    scope.exit();
     if failure==Error.none && loader.project.diagnostics.len==0 && loader.parse_batch.shared!=0 &&
        projects[loader.project.lease-1].parse_shared==0 {
         var any_deferred=false;
@@ -1068,7 +1113,7 @@ fn loadSourceUsing<P,F>(context:LoadContext&,loader:Loader<P>&)->Error {
         if loader.options.input_mode==InputMode.source&&loader.project.diagnostics.len!=0 {return Error.none;}
         let previous .= loader.previous;
         if previous && (!loader.stable_prefix || previous.prelude_unit!=prelude.value ||
-            previous.unit(prelude.value).source!=loader.project.unit(prelude.value).source ||
+            !squid_native::sameBytes(previous.unit(prelude.value).source,loader.project.unit(prelude.value).source) ||
             previous.filename(prelude.value)!=loader.project.filename(prelude.value)) {loader.previous .= null;}
         // Keep generated prelude names in the same prefix as parsed names.
         // Otherwise their IDs depend on every subsequent project import.
@@ -1139,7 +1184,7 @@ fn checkingOrder(project:const Project&,order:u32[>..]&) {
 
 fn sameSymbolPool(a:const squid_parse_symbols::Pool&,b:const squid_parse_symbols::Pool&)->bool {
     if a.entries.len!=b.entries.len || a.bytes.len!=b.bytes.len {return false;}
-    if a.bytes.items!=b.bytes.items {return false;}
+    if !squid_native::sameBytes(a.bytes.items,b.bytes.items) {return false;}
     for i in 0..a.entries.len {
         let ea=a.entries.items[i];
         let eb=b.entries.items[i];
@@ -1169,7 +1214,7 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
                 if id as u32==entry {continue;}
                 let u .= project.units.items[id-1];
                 let pu .= previous.units.items[id-1];
-                let same_seed=pu.parse_end<=projects[previous.lease-1].parser_seed && pu.source==u.source;
+                let same_seed=pu.parse_end<=projects[previous.lease-1].parser_seed && sameSource(pu,u);
                 let same_deferred=pu.tree.lease==0 && u.tree.lease==0 &&
                     pu.deferred_parse_id!=0 && pu.deferred_parse_id==u.deferred_parse_id &&
                     projects[previous.lease-1].parse_shared!=0 &&
@@ -1253,7 +1298,7 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
             if id==entry {continue;}
             let unit .= project.units.items[id-1];
             let prev_u .= previous.units.items[id-1];
-            let unchanged_tree=prev_u.source==unit.source && prev_u.implicit_prelude==unit.implicit_prelude &&
+            let unchanged_tree=sameSource(prev_u,unit) && prev_u.implicit_prelude==unit.implicit_prelude &&
                 prev_u.filename==unit.filename && prev_u.visible_names!=0 &&
                 (prev_u.tree.lease!=0 || (prev_u.deferred_parse_id!=0 && unit.deferred_parse_id==prev_u.deferred_parse_id &&
                  projects[project.lease-1].parse_shared!=0 &&

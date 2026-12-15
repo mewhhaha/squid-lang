@@ -240,7 +240,7 @@ fn probeStagedInputs(c:Candidate&,last:const Candidate&,borrowed:const bool[:])-
             c.modules.items[index].bytes=registeredText(c.texts,bytes);
             c.modules.items[index].overlaid=true;
         }
-        if c.modules.items[index].bytes!=previous.bytes {return false;}
+        if !squid_native::sameBytes(c.modules.items[index].bytes,previous.bytes) {return false;}
     }
     return true;
 }
@@ -275,7 +275,7 @@ fn reuseStagedWasm(c:Candidate&,last:const Candidate&,has_external_wasm:bool=fal
             c.modules.items[index].bytes=registeredText(c.texts,bytes);
             c.modules.items[index].overlaid=true;
         }
-        if c.modules.items[index].bytes!=previous.bytes {return false;}
+        if !squid_native::sameBytes(c.modules.items[index].bytes,previous.bytes) {return false;}
     }
     if !commitStagedInputs(c,last) {return false;}
     c.reused_wasm=true;
@@ -449,7 +449,7 @@ fn prepare(self_: Session&,entry: const u8[:],sources: const Source[:],asset_sou
                 let pi .= prev_by_module.get(module_path);
                 if pi {
                     let prev_m = prev_last.modules.items[pi];
-                    if prev_m.definition.kind == definition.kind && prev_m.canonical == input_path && prev_m.bytes == loaded_bytes {
+                    if prev_m.definition.kind == definition.kind && prev_m.canonical == input_path && squid_native::sameBytes(prev_m.bytes,loaded_bytes) {
                         old = opt::some<Module>(prev_m);
                     }
                 }

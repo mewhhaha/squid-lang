@@ -38,7 +38,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 LAWS = ROOT / "tests/direct"
-GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.5-4")
+GOOSEW_VERSION = os.environ.get("GOOSEW_VERSION", "v2026.6-2")
 
 
 def default_goose() -> Path | None:

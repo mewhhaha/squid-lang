@@ -8,7 +8,8 @@ use squid_cli::test_harness::{
 fn boxed_carry_ignores_scalar_bits_but_retains_a_replaced_owner() {
     let result = build(
         r#"
-type Pad = (U32, U32, U32, U32)
+type Block = (U32, U32, U32, U32)
+type Pad = (Block, Block, Block)
 type State is data = $State { n: U32, time: F32, xs: #[U32], pad: (Pad, Pad, Pad, Pad) }
 @[noinline]
 func tick (s: own State) -> (i: U32): State =>
@@ -16,7 +17,8 @@ func tick (s: own State) -> (i: U32): State =>
 @[noinline]
 func fetch (xs: #[U32]) -> (i: U32): U32 => xs.at i
 io carry (count: U32): U32 =>
-  let z = (0, 0, 0, 0)
+  let b = (0, 0, 0, 0)
+  let z = (b, b, b)
   let s = $State { n: 0, time: 0.0, xs: #[3], pad: (z, z, z, z) }
   let total = 0
   for i in 0..count:
@@ -34,7 +36,8 @@ io carry (count: U32): U32 =>
 func replace (s: own State) -> (i: U32): State =>
   return $State { n: i, time: s.time, xs: @array.fill 32 i, pad: s.pad }
 io retain (): U32 =>
-  let z = (0, 0, 0, 0)
+  let b = (0, 0, 0, 0)
+  let z = (b, b, b)
   let s = $State { n: 0, time: 0.0, xs: #[0], pad: (z, z, z, z) }
   let sum = 0
   for i in 1..128:

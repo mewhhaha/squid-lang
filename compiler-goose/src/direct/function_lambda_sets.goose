@@ -347,7 +347,7 @@ fn getOrCreateCanonicalLambda(g: Generator&, f: Fn&, unit: u32, node: u32, ty: T
 // Attaches a lazy `KnownClosure` (zero Wasm emitted!) for a singleton `lambda`
 // at `(fn_local, env_local)` of concrete function type `ty`.
 fn recordSingletonLambda(g: Generator&, f: Fn&, lambda: u32, fn_local: u32, env_local: u32, ty: Ty, id: u32) {
-    if f.known_closures_len >= 64 || g.s.replaying { return; }
+    if f.known_closures_len >= 64 || (g.s.replaying && !g.s.reuse_analysis) { return; }
     if tagOf(g, ty) != wasmty::Tag.function { return; }
     if findKnownClosure(f, fn_local, env_local) >= 0 { return; }
     let kind = squid_direct_lambda_sets::lambdaKind(g, lambda);
@@ -427,7 +427,7 @@ fn recordSingletonLambda(g: Generator&, f: Fn&, lambda: u32, fn_local: u32, env_
 
 // Checks whether a lambda set narrows to a single type-compatible member at `ty`.
 fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn_local: u32, env_local: u32, ty: Ty, id: u32) {
-    if set_len == 0 || f.known_closures_len >= 64 || g.s.replaying { return; }
+    if set_len == 0 || f.known_closures_len >= 64 || (g.s.replaying && !g.s.reuse_analysis) { return; }
     if set_len == 1 {
         recordSingletonLambda(g, f, squid_direct_lambda_sets::setMember(g, set_off, 0), fn_local, env_local, ty, id);
         return;
@@ -633,7 +633,7 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
 // Direct-call fallback for a canonical `KIND_CLOSURE` when `tryInlineKnownLambda`
 // declines (e.g. body > 256 nodes or inline depth exceeded).
 recursive fn tryDirectCallCanonicalClosure(g: Generator&, f: Fn&, head_val: Val, kc: KnownClosure, eval_args: Vals, id: u32, is_tail: bool) -> Val, bool, Error {
-    if kc.kind != 2 || g.s.replaying || eval_args.len == 0 { return neverVal(), false, Error.none; }
+    if kc.kind != 2 || (g.s.replaying && !g.s.reuse_analysis) || eval_args.len == 0 { return neverVal(), false, Error.none; }
     if !squid_direct_lambda_sets::isCanonicalClosure(g, kc.unit, kc.id) { return neverVal(), false, Error.none; }
     if !g.hasUnit(kc.unit) { return neverVal(), false, Error.none; }
     let cm .= g.units[kc.unit - 1];
@@ -827,7 +827,7 @@ recursive fn emitDispatchArm(
 // into a chain of `if fn_local == slot_i` direct calls / inline arms (filtering out
 // members whose declared type is provably incompatible with `head_val.ty`).
 recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, set_off: u32, set_len: u32, id: u32, is_tail: bool) -> Val, bool, Error {
-    if set_len < 2 || set_len > squid_direct_lambda_sets::DISPATCH_LIMIT || g.s.replaying || eval_args.len == 0 {
+    if set_len < 2 || set_len > squid_direct_lambda_sets::DISPATCH_LIMIT || (g.s.replaying && !g.s.reuse_analysis) || eval_args.len == 0 {
         return neverVal(), false, Error.none;
     }
     if g.s.instances[f.instance_id].inferring || f.inline_depth >= 12 {

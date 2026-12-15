@@ -16,6 +16,7 @@ import reuse.dependency_consumer;
 import reuse.partial_dependency;
 import reuse.principal_interface;
 import direct.direct;
+import direct.proven;
 import direct.emit;
 import direct.lambda_sets;
 import direct.function;
@@ -32,7 +33,8 @@ type Prepared=squid_reuse_partial_dependency::Prepared;
 type Emission=squid_reuse_partial_dependency::Result;
 
 struct LayoutReceipt {
-    runtime_proofs:bool=false,
+    analysis_version:u32=0,
+    proof_sites:u32[:]=default<u32[:]>(),
     valid:bool=false,
     non_staged:squid_check_wire_schema::NonStagedReceipt=squid_check_wire_schema::NonStagedReceipt{},
     staged_dep_units_valid:bool=false,
@@ -41,10 +43,37 @@ struct LayoutReceipt {
     kernel_dep_units:u32[:]=default<u32[:]>(),
 }
 fn deinitLayoutReceipt(receipt:LayoutReceipt&) {
+    squid_reuse_dependency_consumer::freeU32s(receipt.proof_sites);
     squid_reuse_dependency_consumer::freeU32s(receipt.staged_dep_units);
     squid_reuse_dependency_consumer::freeU32s(receipt.kernel_dep_units);
     receipt=LayoutReceipt{};
 }
+// Receipts live in one open session with immutable compiler options. Node
+// coordinates are valid only after comparing every non-borrowed Core module,
+// including types, call edges, captures, handler evidence and layouts. LSS
+// and finite storage walks ignore scalar payloads. Bounds proofs do not.
+let analysis_version:u32=1;
+fn sameAnalysisInputs(previous:const Prepared&,next:const Prepared&)->bool {
+    if previous.entry!=next.entry || previous.units.len!=next.units.len {return false;}
+    for unit,i in next.units {
+        if next.borrowed[i] {continue;}
+        if previous.paths[i]!=next.paths[i] ||
+           !squid_reuse_body_shape::same_check_core_Module(previous.units[i],unit) {return false;}
+    }
+    return true;
+}
+fn collectProofSites(sites:u32[>..<]&) {
+    for offset,i in squid_direct_proven::unit_offsets {
+        if offset<0 {continue;}
+        for node in 0..squid_direct_proven::unit_lengths[i] {
+            if squid_direct_proven::bits[offset+node]!=0 {
+                sites.push((i+1) as u32);
+                sites.push(node as u32);
+            }
+        }
+    }
+}
+
 fn canSkipWireSchema(prev_receipt:const LayoutReceipt&,prev_core:const Prepared&,next:const Prepared&)->bool {
     if !prev_receipt.valid || prev_core.entry!=next.entry || prev_core.units.len!=next.units.len { return false; }
     if !next.borrowed[next.entry-1] { return false; }
@@ -126,22 +155,20 @@ fn isSafeF32Relocation(old_bits:u32,new_bits:u32)->bool {
     return old_bf==new_bf;
 }
 
-fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&)->u8[:],i64 {
-    if image.bytes.len==0 || previous.entry!=next.entry || previous.units.len!=next.units.len { return default<u8[:]>(),-1; }
+fn relocate(image:Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,edits:u32[>..<]&)->i64 {
+    if image.bytes.len==0 { return -1; }
     var changed=squid_direct_map::U64Map{};
     for unit,i in next.units {
         if next.borrowed[i] { continue; }
         let old .= previous.units[i];
-        if previous.paths[i]!=next.paths[i] || !squid_reuse_body_shape::same_check_core_Module(old,unit) { return default<u8[:]>(),-1; }
         for node,id in unit.nodes {
             if node.tag==core::Tag.constant && node.a!=old.nodes[id].a {
-                if node.ty==squid_check_types::f32_type && !isSafeF32Relocation(old.nodes[id].a,node.a) { return default<u8[:]>(),-1; }
+                if node.ty==squid_check_types::f32_type && !isSafeF32Relocation(old.nodes[id].a,node.a) { return -1; }
                 changed.put(((unit.unit as u64)<<32) | id as u32,0);
             }
         }
     }
-    if changed.count==0 { return squid_reuse_dependency_consumer::ownBytes(image.bytes),0; }
-    var edits:u32[>..<]=[];
+    if changed.count==0 { return 0; }
     var old_bytes:u8[>..<]=[];
     var new_bytes:u8[>..<]=[];
     var covered:u32=0;
@@ -149,21 +176,30 @@ fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,rep
         let key=((site.unit as u64)<<32) | site.node;
         let count,found=changed.get(key);
         if !found { continue; }
-        if site.offset<0 || site.offset>=image.bytes.len { return default<u8[:]>(),-1; }
+        if site.offset<0 || site.offset>=image.bytes.len { return -1; }
         let opcode=image.bytes[site.offset];
         let old_val=previous.units[site.unit-1].nodes[site.node].a;
         let new_val=next.units[site.unit-1].nodes[site.node].a;
-        if opcode==wasm::OP_f32_const && !isSafeF32Relocation(old_val,new_val) { return default<u8[:]>(),-1; }
+        if opcode==wasm::OP_f32_const && !isSafeF32Relocation(old_val,new_val) { return -1; }
         old_bytes.clear();new_bytes.clear();
-        if !encode(old_bytes,opcode,old_val) { return default<u8[:]>(),-1; }
+        if !encode(old_bytes,opcode,old_val) { return -1; }
         let encoded=encode(new_bytes,opcode,new_val);
         let start=site.offset+1;
-        if new_bytes.len!=old_bytes.len || start+old_bytes.len>image.bytes.len || image.bytes[start..start+old_bytes.len]!=old_bytes[..] { return default<u8[:]>(),-1; }
+        if new_bytes.len!=old_bytes.len || start+old_bytes.len>image.bytes.len || image.bytes[start..start+old_bytes.len]!=old_bytes[..] { return -1; }
         edits.push(i as u32);
         if count==0 { covered++;changed.put(key,1); }
     }
-    if covered!=changed.count { return default<u8[:]>(),-1; }
-    let out=squid_reuse_dependency_consumer::ownBytes(image.bytes);
+    if covered!=changed.count { return -1; }
+    applyOperands(image,next,replay,edits[..]);
+    return edits.len;
+}
+
+// All widths, offsets and old encodings were validated before the first
+// write. The session owns both buffers exclusively until sendBuild commits.
+// Reapply the previous Core values if staging or reply validation declines.
+fn applyOperands(image:Image&,next:const Prepared&,replay:Replay&,edits:const u32[:]) {
+    let out=image.bytes;
+    var new_bytes:u8[>..<]=[];
     for i in edits {
         let site=image.layout.sites[i];
         new_bytes.clear();
@@ -185,7 +221,6 @@ fn relocate(image:const Image&,previous:const Prepared&,next:const Prepared&,rep
             }
         }
     }
-    return out,edits.len;
 }
 
 // --- Structural per-body replay -----------------------------------------
@@ -777,7 +812,7 @@ fn hasStagedUnit(sites:const reloc::Site[:],unit:u32)->bool {
     return false;
 }
 
-fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
+fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
     if !replay.valid || image.bytes.len==0 { return false; }
     if previous.entry!=next.entry || previous.units.len!=next.units.len { return false; }
     var differing:u32[>..<]=[];
@@ -941,6 +976,8 @@ fn replayEdits(image:const Image&,previous:const Prepared&,next:const Prepared&,
         }
     }
 
+    s.reuse_analysis=same_inputs && s.ls_ready;
+    s.storage_hits=0;
     // If no edited binding has any emitted instance, the Wasm bytes are unchanged!
     if to_replay.len==0 {
         replay.types.units=next.catalog_owner.mutable(next.units);

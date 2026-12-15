@@ -10,10 +10,17 @@ struct AssetRange {id:u32,path:const u8[:],mediaType:const u8[:],sha256:const u8
 struct AssetDependency {path:const u8[:],sha256:Text}
 struct DefinitionRead {filename:const u8[:],start:u32,end:u32}
 struct SourceLoad {sourceReads:i64=0,reusedSyntaxModules:i64=0}
-struct BuildStats {artifactHit:bool=false,sourceLoad:SourceLoad=SourceLoad{},relocatedOperands:i64=-1,reusedStagedWasm:bool=false,stagedDefinitions:const DefinitionRead[:]=default<const DefinitionRead[:]>(),frontend:squid_reuse_dependency_consumer::Stats,sourceBytes:i64,freshModules:i64,cachedModules:i64,emittedFunctions:i64,sparksVectorized:i64=0,sparksScalarFallback:i64=0,phaseProfile:squid_phase_profile::Record}
+struct AnalysisStats {
+    path:const u8[:]="fresh",
+    lambdaSetsReused:bool=false,
+    storageHits:u32=0,
+    proofSites:i64=0,
+}
+struct BuildStats {analysis:AnalysisStats=AnalysisStats{},artifactHit:bool=false,sourceLoad:SourceLoad=SourceLoad{},relocatedOperands:i64=-1,reusedStagedWasm:bool=false,stagedDefinitions:const DefinitionRead[:]=default<const DefinitionRead[:]>(),frontend:squid_reuse_dependency_consumer::Stats,sourceBytes:i64,freshModules:i64,cachedModules:i64,emittedFunctions:i64,sparksVectorized:i64=0,sparksScalarFallback:i64=0,phaseProfile:squid_phase_profile::Record}
 struct BuildReply {id:u32,revision:u64,stats:BuildStats,wasm_bytes:i64,ranges:const AssetRange[:]=default<const AssetRange[:]>(),dependencies:const AssetDependency[:]=default<const AssetDependency[:]>(),assets:squid_backend_native_assets::Candidate?=null}
 fn jsonStringify(self_:BuildReply,writer:Writer&)->Error {writer.beginObject();writer.field("kind","build");writer.field("id",self_.id);writer.field("epoch",epoch);writer.field("revision",self_.revision);writer.field("success",true);writer.key("stats");writer.beginObject();
     if self_.stats.artifactHit {writer.field("artifactHit",true);}
+    if !self_.stats.artifactHit {writer.field("analysis",self_.stats.analysis);}
     writer.field("frontend",self_.stats.frontend);writer.field("sourceBytes",self_.stats.sourceBytes);
     writer.field("freshModules",self_.stats.freshModules);writer.field("cachedModules",self_.stats.cachedModules);
     writer.field("sourceLoad",self_.stats.sourceLoad);
@@ -180,19 +187,25 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 previous_assets .= opened.assets.value.last;
                 staged_inputs_ok = previous_assets!=null && assets.probeStagedInputs(previous_assets,payload.value.borrowed);
             }
-            // Edits can change a proof with no change in signature or layout.
-            // Neither old nor new proof-bearing images permit scalar patching.
-            let proof_safe=all_cached || (!runtime_proofs && !opened.image.receipt.runtime_proofs);
+            var sites:u32[>..<]=[];
+            if runtime_proofs {squid_reuse_body_image::collectProofSites(sites);}
+            let version_ok=opened.image.receipt.analysis_version==squid_reuse_body_image::analysis_version;
+            let same_inputs=track && reused && version_ok && squid_reuse_body_image::sameAnalysisInputs(opened.core,payload.value);
+            let old_sites=opened.image.receipt.proof_sites;
+            let proof_safe=version_ok && ((sites.len==0 && old_sites.len==0) || (same_inputs && sites[..]==old_sites));
             let can_reuse_image=proof_safe && track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
+            var edits:u32[>..<]=[];
             if can_reuse_image {
-                bytes,operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay);
+                if same_inputs {operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay,edits);}
                 if operands<0 && replay.valid {
-                    replayed=squid_reuse_body_image::replayEdits(opened.image,opened.core,payload.value,replay,bytes,pending);
+                    replayed=squid_reuse_body_image::replayEdits(same_inputs,opened.image,opened.core,payload.value,replay,bytes,pending);
                 }
                 if (operands>=0 || replayed) && assets && assets.tracks_inputs {
                     assert(previous_assets!=null);
                     if !assets.commitStagedInputs(previous_assets) {
-                        squid_reuse_dependency_consumer::freeBytes(bytes);
+                        if operands>=0 {
+                            squid_reuse_body_image::applyOperands(opened.image,opened.core,replay,edits[..]);
+                        } else {squid_reuse_dependency_consumer::freeBytes(bytes);}
                         bytes=default<u8[:]>();
                         operands=-1;
                         replayed=false;
@@ -202,7 +215,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             var result=Emission{};
             if operands>=0 || replayed {
-                let compiled=squid_reuse_dependency_consumer::Compiled{bytes:bytes,emitted_functions:opened.image.functions,sparks_vectorized:opened.image.sparks_vectorized,sparks_scalar_fallback:opened.image.sparks_scalar_fallback,..};
+                let compiled=squid_reuse_dependency_consumer::Compiled{bytes:if operands>=0 {opened.image.bytes} else {bytes},emitted_functions:opened.image.functions,sparks_vectorized:opened.image.sparks_vectorized,sparks_scalar_fallback:opened.image.sparks_scalar_fallback,..};
                 let cached=payload.value.cachedCount();
                 result=Emission{result:squid_reuse_dependency_consumer::Result{compiled:compiled,stats:payload.value.stats,..},source_bytes:payload.value.source_bytes,fresh_modules:payload.value.units.len-cached,cached_modules:cached,..};
             } else {
@@ -227,7 +240,18 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             timing.exit();
             if reused && result.result.compiled.failed { if replay.used { replay.valid=false; replay.needs_reset=true; } pending.deinit();result.deinit();retry=true;return false,Error.none; }
-            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,snapshot);
+            let analysis=AnalysisStats{
+                path:if operands>=0 {"relocate"} else if replayed {"replay"} else {"fresh"},
+                lambdaSetsReused:(replayed || operands>=0) && replay.valid && replay.state.ls_ready,
+                storageHits:if replayed {replay.state.storage_hits} else {0},
+                proofSites:sites.len/2,
+            };
+            let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,snapshot,analysis);
+            if operands>=0 {
+                // Relocations borrow the image. Never transfer or free it.
+                result.result.compiled.bytes=default<u8[:]>();
+                if !committed {squid_reuse_body_image::applyOperands(opened.image,opened.core,replay,edits[..]);}
+            }
             if committed {
                 if operands<0 {
                     var preserved_receipt=squid_reuse_body_image::LayoutReceipt{};
@@ -242,7 +266,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                         opened.image.receipt=preserved_receipt;
                     }
                 }
-                if track {
+                if track && operands<0 {
                     squid_reuse_dependency_consumer::freeBytes(opened.image.bytes);
                     opened.image.bytes=result.result.compiled.bytes;
                     result.result.compiled.bytes=default<u8[:]>();
@@ -252,8 +276,9 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                     if operands<0 && !replayed {
                         squid_reuse_body_image::deinitLayoutReceipt(opened.image.receipt);
                         opened.image.receipt=squid_reuse_body_image::LayoutReceipt{
+                            analysis_version:squid_reuse_body_image::analysis_version,
+                            proof_sites:squid_reuse_dependency_consumer::ownU32s(sites[..]),
                             valid:true,
-                            runtime_proofs:runtime_proofs,
                             non_staged:current_non_staged,
                             staged_dep_units_valid:result.result.compiled.staged_dep_units_valid,
                             staged_dep_units:result.result.compiled.staged_dep_units,
@@ -271,7 +296,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
         }
     }
 }
-fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1,store_staged_wasm:bool=true,snapshot:const squid_reuse_revision_inputs::Snapshot?=null)->bool,Error {
+fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,profile:squid_phase_profile::Profile&,result:const Emission&,prepared:const squid_reuse_partial_dependency::Prepared&,load:SourceLoad,receipt:squid_check_wire_schema::NonStagedReceipt,operands:i64=-1,store_staged_wasm:bool=true,snapshot:const squid_reuse_revision_inputs::Snapshot?=null,analysis:AnalysisStats=AnalysisStats{})->bool,Error {
     if result.result.compiled.failed {let diagnostic,error=issue(result,opened.entry);if error!=Error.none {return false,error;}return false,reject(writer,id,opened.revisions,diagnostic);}
     let wasm:const u8[:]=result.result.compiled.bytes;var phases=squid_phase_profile::Record{..};if profile.key.slot!=0 {phases=profile.record();}
     var reads:DefinitionRead[>..]=[];var reused_wasm=false;
@@ -283,7 +308,7 @@ fn buildEmitted(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_
         }
         let saved=assets.keepStagedWasm(wasm,result.result.compiled.emitted_functions,receipt,store_staged_wasm);if saved!=Error.none {return false,saved;}
     }
-    let stats=BuildStats{sourceLoad:load,relocatedOperands:operands,reusedStagedWasm:reused_wasm,stagedDefinitions:reads[..],frontend:result.result.stats,sourceBytes:result.source_bytes,freshModules:result.fresh_modules,cachedModules:result.cached_modules,emittedFunctions:result.result.compiled.emitted_functions,sparksVectorized:result.result.compiled.sparks_vectorized,sparksScalarFallback:result.result.compiled.sparks_scalar_fallback,phaseProfile:phases};
+    let stats=BuildStats{analysis:analysis,sourceLoad:load,relocatedOperands:operands,reusedStagedWasm:reused_wasm,stagedDefinitions:reads[..],frontend:result.result.stats,sourceBytes:result.source_bytes,freshModules:result.fresh_modules,cachedModules:result.cached_modules,emittedFunctions:result.result.compiled.emitted_functions,sparksVectorized:result.result.compiled.sparks_vectorized,sparksScalarFallback:result.result.compiled.sparks_scalar_fallback,phaseProfile:phases};
     return sendBuild(writer,opened,id,assets,stats,wasm,snapshot);
 }
 fn sendBuild(writer:squid_io::Writer,opened:OpenProject&,id:u32,assets:squid_backend_native_assets::Candidate?,stats:BuildStats,wasm:const u8[:],snapshot:const squid_reuse_revision_inputs::Snapshot?)->bool,Error {

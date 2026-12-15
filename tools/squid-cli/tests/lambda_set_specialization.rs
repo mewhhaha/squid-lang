@@ -146,12 +146,77 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
     assert_eq!(call_u32(b1.wasm(), "run", 2), 4);
     assert_eq!(call_u32(b1.wasm(), "run", 5), 15);
 
-    // Edit helper.sq and trigger incremental replay; results must reflect v2.
+    // A same-width literal preserves the dispatch graph and both arms.
+    client.update("helper.sq", &helper_v1.replace("+ 10", "+ 11"));
+    let patched = client.build().unwrap();
+    patched.assert_ok();
+    let stats = patched.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    assert_eq!(analysis.get("path").unwrap().as_str(), Some("relocate"));
+    assert_eq!(
+        analysis.get("lambdaSetsReused").unwrap().as_bool(),
+        Some(true)
+    );
+    assert!(!disassemble(patched.wasm()).contains("call_indirect"));
+    assert_eq!(call_u32(patched.wasm(), "run", 5), 16);
+
     client.update("helper.sq", helper_v2);
     let b2 = client.build().unwrap();
     b2.assert_ok();
+    let stats = b2.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    // The widened constant requires new closure instances in this example.
+    assert_eq!(analysis.get("path").unwrap().as_str(), Some("fresh"));
+    assert!(!disassemble(b2.wasm()).contains("call_indirect"));
     assert_eq!(call_u32(b2.wasm(), "run", 2), 10);
     assert_eq!(call_u32(b2.wasm(), "run", 5), 105);
+    client.close().unwrap();
+}
+
+#[test]
+fn replay_reuses_storage_only_with_matching_callback_inputs() {
+    let source = r#"func plus (x: U32): U32 => x + 1
+@[noinline]
+func apply (f: U32 -> U32) -> (n: U32): U32 =>
+  let sum = 0
+  for i in 0..n:
+    sum := self + f i + 4
+  return sum
+io run (n: U32): U32 => apply plus n
+"#;
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", source).unwrap();
+    let options = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
+    client.build().unwrap().assert_ok();
+    let wide = source.replace("+ 4", "+ 400");
+    client.update(&entry, &wide);
+    let result = client.build().unwrap();
+    result.assert_ok();
+    let stats = result.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    assert_eq!(analysis.get("path").unwrap().as_str(), Some("replay"));
+    assert_eq!(analysis.get("storageHits").unwrap().as_u64(), Some(1));
+    assert_eq!(call_u32(result.wasm(), "run", 3), 1206);
+
+    // Rejected revisions cannot commit analysis or partially patched bytes.
+    client.update(&entry, "io run (x: U32): U32 => #[]");
+    assert!(!client.build().unwrap().ok);
+    let allocating = wide.replace("x + 1", "(@array.fill 2 (x * 2))[0]");
+    client.update(&entry, &allocating);
+    let changed = client.build().unwrap();
+    changed.assert_ok();
+    let stats = changed.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    assert_eq!(analysis.get("storageHits").unwrap().as_u64(), Some(0));
+    assert_eq!(
+        analysis.get("lambdaSetsReused").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(call_u32(changed.wasm(), "run", 4), 1612);
     client.close().unwrap();
 }
 
