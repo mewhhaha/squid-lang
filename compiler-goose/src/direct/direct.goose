@@ -170,6 +170,17 @@ fn emitColdMetadata(g: Generator&) {
             funcs.push(inst.function);
         }
     }
+    for sp in g.s.worker_specs {
+        if !g.hasUnit(sp.unit) { continue; }
+        let unit .= g.units[sp.unit - 1];
+        for si in 0..(sp.scc_len as i64) {
+            let bid = sp.scc_bindings[si];
+            if bid >= unit.bindings.len { continue; }
+            if unit.binding(bid).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+                funcs.push(sp.scc_fns[si]);
+            }
+        }
+    }
     if funcs.len == 0 { return; }
     var section: u8[>..<] = [];
     section.push(1);

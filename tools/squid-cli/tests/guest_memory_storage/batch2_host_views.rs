@@ -665,4 +665,19 @@ io run_all (input: &[U8]): U64 =>
         hot_worker.contains("call $worker."),
         "hot_update $worker must call @[cold] helpers directly via external worker calls:\n{hot_worker}"
     );
+
+    // 3. `squid:cold` custom section must mark BOTH named wrappers AND specialized `$worker`s
+    //    for `@[cold]` functions (2 cold helpers -> at least 4 cold function indices).
+    let needle = b"squid:cold";
+    let pos = wasm
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("squid:cold custom section must be present");
+    let cold_version = wasm[pos + needle.len()];
+    let cold_count = wasm[pos + needle.len() + 1];
+    assert_eq!(cold_version, 1, "expected squid:cold section version 1");
+    assert!(
+        cold_count >= 4,
+        "squid:cold must include specialized @[cold] workers as well as wrappers (got {cold_count})"
+    );
 }
