@@ -956,7 +956,14 @@ inline fn op(g: Generator&, value: u8) {
     }
     g.s.code.push(value);
 }
+inline fn invalidatePackedPair(g: Generator&, index: u32) {
+    if g.s.packed_pair.epoch != 0 && (index == g.s.packed_pair.first ||
+        index == g.s.packed_pair.second || index == g.s.packed_pair.vloc) {
+        g.s.packed_pair.epoch = 0;
+    }
+}
 fn opIndex(g: Generator&, value: u8, index: u32) {
+    if value == OP_local_set || value == OP_local_tee { invalidatePackedPair(g, index); }
     if value == OP_local_get && isShadowWord(index) { lget(g, index); return; }
     g.s.code.push(value);
     if g.s.parallel_readonly {
@@ -969,6 +976,7 @@ inline fn uleb(g: Generator&, value: u32) {
     if value < 128 { g.s.code.push(value as u8); } else { wasm::uleb(g.s.code, value); }
 }
 inline fn opIndexRaw(g: Generator&, value: u8, index: u32) {
+    if value == OP_local_set || value == OP_local_tee { invalidatePackedPair(g, index); }
     g.s.code.push(value);
     if index < 128 { g.s.code.push(index as u8); } else { wasm::uleb(g.s.code, index); }
 }
@@ -985,26 +993,21 @@ fn lget(g: Generator&, id: u32) {
     }
     let at = shadowIndex(id);
     let shadow = g.s.v128_shadows[at];
-    if shadow.materialized_at != g.s.shadow_epoch {
+    let lane = id & 3;
+    let bit: u32 = 1 << lane;
+    let available = if shadow.materialized_at == g.s.shadow_epoch { shadow.materialized_lanes } else { 0 };
+    if (available & bit) == 0 {
+        var opcode = if shadow.is_float { SIMD_f32x4_extract_lane } else { SIMD_i32x4_extract_lane };
         if shadow.is_wide {
-            let opcode = if shadow.is_float { SIMD_f64x2_extract_lane } else { SIMD_i64x2_extract_lane };
-            for lane in 0..2 {
-                opIndexRaw(g, OP_local_get, shadow.vloc);
-                simdLaneOp(g, opcode, lane as u8);
-                lset(g, shadow.w0 + (lane as u32));
-            }
-        } else {
-            var opcode = SIMD_i32x4_extract_lane;
-            if shadow.is_float { opcode = SIMD_f32x4_extract_lane; }
-            for lane in 0..4 {
-                opIndexRaw(g, OP_local_get, shadow.vloc);
-                simdLaneOp(g, opcode, lane as u8);
-                lset(g, shadow.w0 + (lane as u32));
-            }
+            opcode = if shadow.is_float { SIMD_f64x2_extract_lane } else { SIMD_i64x2_extract_lane };
         }
+        opIndexRaw(g, OP_local_get, shadow.vloc);
+        simdLaneOp(g, opcode, lane as u8);
+        lset(g, shadow.w0 + lane);
         g.s.v128_shadows[at].materialized_at = g.s.shadow_epoch;
+        g.s.v128_shadows[at].materialized_lanes = available | bit;
     }
-    opIndexRaw(g, OP_local_get, shadow.w0 + (id & 3));
+    opIndexRaw(g, OP_local_get, shadow.w0 + lane);
 }
 fn lset(g: Generator&, id: u32) { opIndexRaw(g, OP_local_set, id); }
 fn ltee(g: Generator&, id: u32) { opIndexRaw(g, OP_local_tee, id); }

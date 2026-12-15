@@ -2,6 +2,10 @@ import * as array from "std/array"
 import * as simd from "std/simd"
 import * as test from "std/test"
 
+@[noinline]
+func shuffle_bytes (mask: simd.U8x16) -> (a: simd.U8x16) -> (b: simd.U8x16): simd.U8x16 =>
+  return simd.u8_shuffle mask a b
+
 func sum_iv_rem (start: U32) -> (end: U32) -> (d: U32): U32 =>
   let acc: U32 = 0
   for j in start .. end:
@@ -225,6 +229,32 @@ func simd_checks (): Unit ! { test.Test } =>
   let shuf_dyn = simd.u8_shuffle dyn_mask bytes_v bytes_hi
   let (sd0, sd1) = shuf_dyn
   use test.holds "u8_shuffle dynamic" (sd0 == sc0 and sd1 == sc1)
+
+  // Check both forms of constant mask against the dynamic shuffle.
+  let mixed = simd.u8x16 #[
+    1u8,
+    15u8,
+    16u8,
+    31u8,
+    32u8,
+    33u8,
+    127u8,
+    255u8,
+    128u8,
+    254u8,
+    31u8,
+    2u8,
+    3u8,
+    4u8,
+    5u8,
+    6u8,
+  ]
+  let (ml, mh) = simd.u8_shuffle mixed bytes_v bytes_hi
+  let (tl, th) = simd.u8_shuffle (0xff7f_2120_1f10_0f01u64, 0x0605_0403_021f_fe80u64) bytes_v bytes_hi
+  let (dl, dh) = shuffle_bytes mixed bytes_v bytes_hi
+  use test.holds "u8_shuffle zero fill" (dl == 0x1f10_0f01u64 and dh == 0x0605_0403_021f_0000u64)
+  use test.holds "u8_shuffle constant vector" (ml == dl and mh == dh)
+  use test.holds "u8_shuffle literal words" (tl == dl and th == dh)
 
   let u4: simd.U32x4 = (42, 7, 99, 13)
   use test.eq "u32_min_all" 7 (simd.u32_min_all u4)

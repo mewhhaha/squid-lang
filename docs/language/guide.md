@@ -2110,6 +2110,8 @@ and lane operands come last, so `lanes |> simd.u32_shl 13` pipelines.
   (`u16_extadd_pairwise`, `u32_extadd_pairwise_u16`, `i32_dot_i16`) and
   horizontal reductions (`u8_min_all`/`max_all`/`sum_all`,
   `u16_min_all`/`max_all`/`sum_all`) lower directly to Wasm SIMD 1.0 ops.
+  `u8_shuffle selectors left right` selects bytes 0–15 from `left` and
+  16–31 from `right`. Selectors 32–255 produce zero, including in constant masks.
   Constant-table builders `simd.u8x16 #[b0, ..., b15]`,
   `simd.u16x8 #[w0, ..., w7]`, and `simd.i16x8 #[w0, ..., w7]` fold to
   `v128.const`. `simd.u8x16_slice_u64 byte_off lanes` and

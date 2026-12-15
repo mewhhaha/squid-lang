@@ -4419,8 +4419,18 @@ fn finish(g: Generator&, function: u32, f: const Fn&) {
 var finish_body_scratch: u8[>..<] = [];
 var fwd_reads: u32[>..] = [];
 var fwd_epoch: u32 = 0;
-var fwd_candidates: wasm::Range[>..] = [];
-var fwd_cand_locals: u32[>..] = [];
+struct LocalCandidate {
+    start: i64,
+    end: i64,
+    index: u32,
+    expected_reads: u32,
+}
+var fwd_candidates: LocalCandidate[>..] = [];
+fn addLocalCandidate(count: i64&, candidate: LocalCandidate) {
+    if count < fwd_candidates.len { fwd_candidates[count] = candidate; }
+    else { fwd_candidates.push(candidate); }
+    count += 1;
+}
 var fwd_ends: i64[>..] = [];
 var fwd_removed: i64[>..] = [];
 
@@ -4468,6 +4478,8 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     let ep_base = fwd_epoch << 2;
     var cand_len: i64 = 0;
     var at = f.code_base;
+    var const_start: i64 = -1;
+    var const_end: i64 = -1;
     var prev_set: i64 = -1;
     var prev_local: u32 = 0;
     while at < end {
@@ -4491,6 +4503,11 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
             }
             if (index as i64) >= local_count { return; }
             if opcode == OP_local_set {
+                // A constant selector can become a shuffle immediate. Remove
+                // its original pure producer only if no path reads the local.
+                if start == const_end {
+                    addLocalCandidate(cand_len, LocalCandidate { const_start, at, index, 0 });
+                }
                 prev_set = start;
                 prev_local = index;
                 continue;
@@ -4499,15 +4516,7 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
             let cnt = if (cur & 0xfffffffc) == ep_base { cur & 3 } else { 0 };
             if cnt < 2 { fwd_reads[index] = ep_base | (cnt + 1); }
             if prev_set >= 0 && prev_local == index {
-                let r = wasm::Range { start: prev_set, len: at - prev_set };
-                if cand_len < fwd_candidates.len {
-                    fwd_candidates[cand_len] = r;
-                    fwd_cand_locals[cand_len] = index;
-                } else {
-                    fwd_candidates.push(r);
-                    fwd_cand_locals.push(index);
-                }
-                cand_len += 1;
+                addLocalCandidate(cand_len, LocalCandidate { prev_set, at, index, 1 });
             }
             prev_set = -1;
             continue;
@@ -4532,6 +4541,9 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
             if at > end { return; }
         } else if !wasm::skipCodeOperand(code, at, opcode) {
             return;
+        } else if opcode == OP_prefix_fd && code[start + 1] == SIMD_v128_const {
+            const_start = start;
+            const_end = at;
         }
         prev_set = -1;
     }
@@ -4541,15 +4553,16 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     var read = f.code_base;
     var write = read;
     for ci in 0..cand_len {
-        let index = fwd_cand_locals[ci];
-        if fwd_reads[index] != (ep_base | 1) { continue; }
         let candidate = fwd_candidates[ci];
+        let reads = fwd_reads[candidate.index];
+        let count = if (reads & 0xfffffffc) == ep_base { reads & 3 } else { 0 };
+        if count != candidate.expected_reads { continue; }
         let kept = candidate.start - read;
         if read != write && kept != 0 {
             code[write..write + kept].move_from(code[read..candidate.start]);
         }
         write += kept;
-        read = candidate.start + candidate.len;
+        read = candidate.end;
         if rem_len < fwd_ends.len {
             fwd_ends[rem_len] = read;
             fwd_removed[rem_len] = read - write;

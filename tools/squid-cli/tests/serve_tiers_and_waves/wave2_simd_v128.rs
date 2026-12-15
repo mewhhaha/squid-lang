@@ -547,6 +547,33 @@ io chain (input: #[F32]): #[F32] =>
 }
 
 #[test]
+fn repeated_lane_pair_reuses_one_pack_and_extracts_only_the_result() {
+    let built = compile(
+        &r###"${importSimd}
+io combine (input: #[U32]): #[U32] =>
+  let pair = ((input.at 0).to_u64, (input.at 1).to_u64)
+  let swap = simd.u8x16 #[8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8]
+  let flipped = simd.u8_shuffle swap pair pair
+  let (sum, _) = simd.u64_add pair flipped
+  return #[sum.to_u32]
+"###
+        .replace("${importSimd}", SIMD),
+    );
+    assert_eq!(lanes(&mut guest(&built), "combine", [11, 22, 33, 44]), [33]);
+    let wat = super::helpers::disassemble(built.wasm());
+    let kernel = wat
+        .split("\n  (func ")
+        .find(|body| body.contains("i8x16.shuffle"))
+        .unwrap();
+    assert_eq!(kernel.matches("i64x2.replace_lane").count(), 1);
+    assert_eq!(kernel.matches("i64x2.extract_lane").count(), 1);
+    assert!(
+        !kernel.contains("v128.const"),
+        "mask is already an immediate"
+    );
+}
+
+#[test]
 fn byte_shuffles_after_scalar_fact_table_fills() {
     let padding = (0..40)
         .map(|i| i.to_string())

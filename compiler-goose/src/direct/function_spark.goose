@@ -187,7 +187,7 @@ fn simdOp(g: Generator&, sub: u32) {
 fn simdLaneOp(g: Generator&, sub: u32, lane: u8) {
     op(g, OP_prefix_fd);
     uleb(g, sub);
-    op(g, lane);
+    g.s.code.push(lane);
 }
 fn simdMemOp(g: Generator&, sub: u32, align: u32, offset: u32) {
     op(g, OP_prefix_fd);
@@ -200,7 +200,7 @@ fn simdLaneMemOp(g: Generator&, sub: u32, align: u32, offset: u32, lane: u8) {
     uleb(g, sub);
     uleb(g, align);
     uleb(g, offset);
-    op(g, lane);
+    g.s.code.push(lane);
 }
 fn emitShuffleLaneBytes(g: Generator&, lane: u32) {
     let base_b = lane * 4;

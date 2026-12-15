@@ -2157,11 +2157,11 @@
      "syntax_nodes": 13825,
      "type_nodes": 28787,
      "type_versions": 4625,
-     "wasm_bytes": 5084
+     "wasm_bytes": 5051
     }
    ],
-   "wasm_bytes": 5084,
-   "wasm_sha256": "8062fe33a0808f7e91f7d5a8bf926d086289cdeabeccf6d4354fbf5f955b7281"
+   "wasm_bytes": 5051,
+   "wasm_sha256": "4133066a1cc63febe62a8eb53f2a80dafda56d4913fe54d88268264a9b830c15"
   },
   "direct/simd_lanes.sq": {
    "exit": 0,
@@ -2197,11 +2197,11 @@
      "syntax_nodes": 13900,
      "type_nodes": 28955,
      "type_versions": 4669,
-     "wasm_bytes": 5605
+     "wasm_bytes": 5541
     }
    ],
-   "wasm_bytes": 5605,
-   "wasm_sha256": "4571973c95401ce4b74cc36934919c00293cf3ad082b5e4ca6fd8e52fb842623"
+   "wasm_bytes": 5541,
+   "wasm_sha256": "ef83054f68d018cd42fb25bfbcc84596b185242b1e5ebce1fc52972126fddd53"
   },
   "direct/staged-array-rodata.sq": {
    "exit": 0,

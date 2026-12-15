@@ -289,9 +289,19 @@ struct V128Shadow {
     is_wide: bool = false,
     depth: u32,
     materialized_at: u64 = 0,
+    materialized_lanes: u32 = 0,
     has_const: bool = false,
     const_lo: u64 = 0,
     const_hi: u64 = 0,
+}
+// Only plain scalar locals are eligible. A control boundary or a write
+// to either source ends the lifetime of the cached vector.
+struct PackedPair {
+    epoch: u64 = 0,
+    serial: u32 = 0,
+    first: u32 = 0,
+    second: u32 = 0,
+    vloc: u32 = 0,
 }
 // Outlined pure chunk worker queued for a `par_spark` or `par_reduce`.
 struct ParWorkerTask {
@@ -435,6 +445,7 @@ root struct State {
     locals: ValType[>..<] = [],
     v128_shadows: V128Shadow[>..<] = [],
     shadow_epoch: u64 = 1,
+    packed_pair: PackedPair = PackedPair {},
     labels: Label[>..<] = [],
     handles: Handle[>..<] = [],
     handle_cells: HandleCell[>..] = [],

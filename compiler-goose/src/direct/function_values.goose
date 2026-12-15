@@ -1382,6 +1382,11 @@ fn ensureV128(g: Generator&, f: const Fn&, value: Val) -> u32 {
             assert(at >= f.shadows_base && shadow.depth <= f.depth && shadow.is_wide);
             return shadow.vloc;
         }
+        let pair = g.s.packed_pair;
+        if pair.epoch == g.s.shadow_epoch && pair.serial == f.serial &&
+            pair.first == first && pair.second == second {
+            return pair.vloc;
+        }
         let float = localType(g, f, first) == VT_f64;
         lget(g, first);
         if float { simdOp(g, SIMD_f64x2_splat); } else { simdOp(g, SIMD_i64x2_splat); }
@@ -1391,6 +1396,9 @@ fn ensureV128(g: Generator&, f: const Fn&, value: Val) -> u32 {
         }
         let vloc = local(g, f, VT_v128);
         lset(g, vloc);
+        if !isShadowWord(first) && !isShadowWord(second) {
+            g.s.packed_pair = squid_direct_emit::PackedPair { g.s.shadow_epoch, f.serial, first, second, vloc };
+        }
         return vloc;
     }
     let first = w(g, value, 0);
@@ -1572,38 +1580,39 @@ fn literalU64LaneSelector(m: const Module&, selectors: u32, lane: i64) -> ConstU
     return ConstU64 { value: (literal.a as u64) | ((literal.b as u64) << 32), unit: m.unit, node: source }, true;
 }
 fn wideLaneByteShuffle(g: Generator&, f: Fn&, selectors: Val, candidates: Val, result_ty: Ty, id: u32, selector_node: u32) -> Val, Error {
+    var words: u64[2] = [0; 2];
+    var facts: ConstU64[2] = [ConstU64 {}; 2];
+    var constant = false;
     if isShadowVal(g, selectors) {
         let sh = g.s.v128_shadows[shadowIndex(w(g, selectors, 0))];
         if sh.has_const {
-            let first = ensureV128(g, f, Val { candidates.ty, candidates.start, 2 });
-            let second = ensureV128(g, f, Val { candidates.ty, candidates.start + 2, 2 });
-            lget(g, first);
-            lget(g, second);
-            simdOp(g, SIMD_i8x16_shuffle);
-            for b in 0..8 { op(g, ((sh.const_lo >> ((b as u32) * 8)) & 31) as u8); }
-            for b in 0..8 { op(g, ((sh.const_hi >> ((b as u32) * 8)) & 31) as u8); }
-            return popV128(g, f, result_ty), Error.none;
+            words[0] = sh.const_lo;
+            words[1] = sh.const_hi;
+            constant = true;
         }
-    }
-    var words: u64[2] = [0; 2];
-    var facts: ConstU64[2] = [ConstU64 {}; 2];
-    var constant = true;
-    for lane in 0..2 {
-        var fact, known = literalU64LaneSelector(g.units[f.unit - 1], selector_node, lane);
-        if !known { fact, known = constU64(f, w(g, selectors, lane), true); }
-        if !known { constant = false; break; }
-        facts[lane] = fact;
-        words[lane] = fact.value;
+    } else {
+        constant = true;
+        for lane in 0..2 {
+            var fact, known = literalU64LaneSelector(g.units[f.unit - 1], selector_node, lane);
+            if !known { fact, known = constU64(f, w(g, selectors, lane), true); }
+            if !known { constant = false; break; }
+            facts[lane] = fact;
+            words[lane] = fact.value;
+        }
     }
     let first = ensureV128(g, f, Val { candidates.ty, candidates.start, 2 });
     let second = ensureV128(g, f, Val { candidates.ty, candidates.start + 2, 2 });
-    if constant {
+    // Wasm shuffle immediates must be below 32. The two swizzles below
+    // naturally zero out-of-range bytes, including in a constant mask.
+    if constant && ((words[0] | words[1]) & 0xe0e0e0e0e0e0e0e0) == 0 {
         for fact in facts { useConstU64(fact); }
         lget(g, first);
         lget(g, second);
         simdOp(g, SIMD_i8x16_shuffle);
-        for b in 0..8 { op(g, ((words[0] >> ((b as u32) * 8)) & 31) as u8); }
-        for b in 0..8 { op(g, ((words[1] >> ((b as u32) * 8)) & 31) as u8); }
+        for word in words {
+            wasm::word(g.s.code, (word & 0xffffffff) as u32);
+            wasm::word(g.s.code, (word >> 32) as u32);
+        }
         return popV128(g, f, result_ty), Error.none;
     }
     let mask_v = ensureV128(g, f, selectors);
