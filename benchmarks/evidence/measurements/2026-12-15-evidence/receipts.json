@@ -1,0 +1,1167 @@
+{
+  "compiler": "e69b52259c8b63b87f81a4ac9a5b214eb40f4267de9ca7ebe6cc90eb62bd8b14:runtime-index",
+  "edits": [
+    {
+      "step": "scalar",
+      "buildUs": 7048,
+      "checkUs": 3013,
+      "peakRssKiB": 19988,
+      "backendUs": 1229,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        4,
+        5,
+        11,
+        36
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0b38bf50e0133062e57dede6d261b87819985626f9f4e0b668c09ee085a82231",
+      "bytes": 4743,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "799ec02cc4afbb8944503b7318ea585ba3d535028b1b9fd51fe124437badc253",
+        "$named.run#0": "12604a7ea2811e9c03c30e64156b6a7b6a39c7637dd9b1d08b67f76ef2ad0e8e"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "unchanged",
+      "buildUs": 780,
+      "checkUs": 2587,
+      "peakRssKiB": 20700,
+      "backendUs": 9,
+      "relocatedOperands": 0,
+      "lowered": 0,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        4,
+        5,
+        11,
+        36
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0b38bf50e0133062e57dede6d261b87819985626f9f4e0b668c09ee085a82231",
+      "bytes": 4743,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "799ec02cc4afbb8944503b7318ea585ba3d535028b1b9fd51fe124437badc253",
+        "$named.run#0": "12604a7ea2811e9c03c30e64156b6a7b6a39c7637dd9b1d08b67f76ef2ad0e8e"
+      },
+      "reused": [
+        "$named.apply#33",
+        "$named.run#0"
+      ],
+      "recomputed": []
+    },
+    {
+      "step": "literal",
+      "buildUs": 2060,
+      "checkUs": 2663,
+      "peakRssKiB": 21680,
+      "backendUs": 15,
+      "relocatedOperands": 1,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        5,
+        6,
+        12,
+        37
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0e16e95d3f76fcb119888327543612f097e9655ff31697c8c6d6a8cad6eb6def",
+      "bytes": 4743,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "14ce01aa3176297337ba0cfe25f2f264c159067fe05d8dc107455bc1efa48c2b",
+        "$named.run#0": "2a8b62b4c6fb65ed077662943408ac9290f7a6d6aa35c47444fcac630d7b8941"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "siblings",
+      "buildUs": 3822,
+      "checkUs": 3056,
+      "peakRssKiB": 23844,
+      "backendUs": 1395,
+      "relocatedOperands": null,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        4,
+        8,
+        32,
+        132
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "ee021814f1e8929b4478d1628a1c0cb85ffba3d6fb054d577d7e76b30d25bb6c",
+      "bytes": 4792,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "799ec02cc4afbb8944503b7318ea585ba3d535028b1b9fd51fe124437badc253",
+        "$named.sibling#34": "77475db1aac9e6f1ef1b1b5e7ad815ec7619feab9c06628c2ce1d2383b091af0",
+        "$named.run#0": "ee60d454e0d90804bef0910f74be97037d5855f3d4153803681069733876234c"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.sibling#34",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "one-leaf",
+      "buildUs": 1479,
+      "checkUs": 2972,
+      "peakRssKiB": 23904,
+      "backendUs": 15,
+      "relocatedOperands": 1,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        5,
+        9,
+        33,
+        133
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "ea7a6311721ffffcaecc94ffc46655ac80671dfb155924ce9e3d31e8ee27255e",
+      "bytes": 4792,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "14ce01aa3176297337ba0cfe25f2f264c159067fe05d8dc107455bc1efa48c2b",
+        "$named.sibling#34": "77475db1aac9e6f1ef1b1b5e7ad815ec7619feab9c06628c2ce1d2383b091af0",
+        "$named.run#0": "612ba0532c9f75cc5605bdd04b9e72a0eedc22700507106142aa051660e65f0d"
+      },
+      "reused": [
+        "$named.sibling#34"
+      ],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "push",
+      "buildUs": 2538,
+      "checkUs": 2835,
+      "peakRssKiB": 25284,
+      "backendUs": 563,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0a7a97756b37b00d02b558d5b600aea3001fb8e415c75fe61461a40c11fab862",
+      "bytes": 4948,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 3 call $named.apply#33",
+            "$named.apply#33 op 24 call $runtime.open_array"
+          ]
+        },
+        "no-owner": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 3 call $named.apply#33",
+            "$named.apply#33 op 24 call $runtime.open_array"
+          ]
+        },
+        "no-growth": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 3 call $named.apply#33",
+            "$named.apply#33 op 59 call 32"
+          ]
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 3 call $named.apply#33",
+            "$named.apply#33 op 18 unreachable (explicit trap)"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": null,
+        "journal": null
+      },
+      "unknownCosts": {
+        "scratch": [
+          "$named.run#0 op 3 call $named.apply#33",
+          "$named.apply#33 op 59 call 32"
+        ],
+        "journal": [
+          "$named.run#0 op 3 call $named.apply#33",
+          "$named.apply#33 op 59 call 32"
+        ]
+      },
+      "dependencies": {
+        "$named.apply#33": "4dd30f9fc6ec9ee4f4549c237dc4311c6d5e7fb9fc18ec0eb85a67484613a81f",
+        "$named.run#0": "0dd1e6f1f67e0a958bc829acde14d1e3e2d77bb1c3cb77d6d414c81a2cd8a541"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "repair",
+      "buildUs": 2220,
+      "checkUs": 3261,
+      "peakRssKiB": 25284,
+      "backendUs": 471,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        4,
+        5,
+        11,
+        36
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0b38bf50e0133062e57dede6d261b87819985626f9f4e0b668c09ee085a82231",
+      "bytes": 4743,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "799ec02cc4afbb8944503b7318ea585ba3d535028b1b9fd51fe124437badc253",
+        "$named.run#0": "12604a7ea2811e9c03c30e64156b6a7b6a39c7637dd9b1d08b67f76ef2ad0e8e"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "direct",
+      "buildUs": 2470,
+      "checkUs": 3541,
+      "peakRssKiB": 26668,
+      "backendUs": 596,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "results": [
+        0,
+        4,
+        16402,
+        886501216
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "5e43dbe8ada823f47c1be25f03a0ece23bab8cf4c4ef8e552c73c210804a9d10",
+      "bytes": 4791,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.step#33": "ae627063069d0cfaf55449f175e28042c9cb72acaf75104bed3a4e881f0aab40",
+        "$named.run#0": "f6f09be31c5d0009b9026a322581879104e98d667590ca640f20740a885d4013"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.step#33",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "nested",
+      "buildUs": 2942,
+      "checkUs": 3017,
+      "peakRssKiB": 26888,
+      "backendUs": 594,
+      "relocatedOperands": null,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {
+        "scratch": 32,
+        "journal": 0
+      },
+      "results": [
+        0,
+        3,
+        21,
+        96
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "4c520e6e318ea38589103ba6466b211fd48816d3fa9fec2feb46408ebb5f3678",
+      "bytes": 5098,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 43 call $runtime.stack"
+          ]
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 32,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.inner#36": "c6f2f3183e5c051664889e24661ceb2b9327f75c15d40cde23b84b5cbebd54f0",
+        "$partial.inner#34": "7162f0b4d423099cd1e8427c428d1040bd3f7ff251963b34fe4df78c2c9155ea",
+        "$named.run#0": "ce1e5a635fcc701b0f7ee2c3ccb6df97b96952b5da037b2aeaa85a6f07cbf1ca"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.inner#36",
+        "$partial.inner#34",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "forward",
+      "buildUs": 1830,
+      "checkUs": 2897,
+      "peakRssKiB": 27008,
+      "backendUs": 498,
+      "relocatedOperands": null,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        21,
+        24,
+        42,
+        117
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "731702bf6ba3af903b09c1cc0f41e3b73df2478771c5727fb636de1814cb32b8",
+      "bytes": 5204,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 43 call $runtime.stack"
+          ]
+        },
+        "no-owner": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call $partial.inner#34",
+            "$partial.inner#34 op 3 call $named.inner#36",
+            "$named.inner#36 op 9 call_indirect (type 5"
+          ]
+        },
+        "no-growth": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call $partial.inner#34",
+            "$partial.inner#34 op 3 call $named.inner#36",
+            "$named.inner#36 op 9 call_indirect (type 5"
+          ]
+        },
+        "no-indirect": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 68 call $partial.inner#34",
+            "$partial.inner#34 op 3 call $named.inner#36",
+            "$named.inner#36 op 9 call_indirect (type 5"
+          ]
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call $partial.inner#34",
+            "$partial.inner#34 op 3 call $named.inner#36",
+            "$named.inner#36 op 9 call_indirect (type 5"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": null,
+        "journal": null
+      },
+      "unknownCosts": {
+        "scratch": [
+          "$named.run#0 op 68 call $partial.inner#34",
+          "$partial.inner#34 op 3 call $named.inner#36",
+          "$named.inner#36 op 9 call_indirect (type 5"
+        ],
+        "journal": [
+          "$named.run#0 op 68 call $partial.inner#34",
+          "$partial.inner#34 op 3 call $named.inner#36",
+          "$named.inner#36 op 9 call_indirect (type 5"
+        ]
+      },
+      "dependencies": {
+        "$named.inner#36": "43b679686d1b9a32f998d963a30c0396411bca41bd6ae1aaec219d0313f8a2d9",
+        "$partial.inner#34": "3af11ea0fb16a331f01c0700ff19770e99ca8c377c05e1ac0d4ca3924450e0f4",
+        "$named.run#0": "72617a2f37d48d3085468ee9b6b3920221f7c8fad69ae82a433c05d18dd3d3ee"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.inner#36",
+        "$partial.inner#34",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "opaque",
+      "buildUs": 2532,
+      "checkUs": 3301,
+      "peakRssKiB": 27052,
+      "backendUs": 412,
+      "relocatedOperands": null,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        0,
+        2,
+        14,
+        33
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "2ae3e1e609cd47f39db675fe4ae47e1644a1b7e5e93ce88b8e316a758e42e8ec",
+      "bytes": 5069,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 37 call $runtime.stack"
+          ]
+        },
+        "no-owner": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-growth": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-indirect": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": null,
+        "journal": null
+      },
+      "unknownCosts": {
+        "scratch": [
+          "$named.run#0 op 68 call_indirect (type 5"
+        ],
+        "journal": [
+          "$named.run#0 op 68 call_indirect (type 5"
+        ]
+      },
+      "dependencies": {
+        "$named.run#0": "d930f2f12669bc8b59b4f666a77a68ac19a8437968e86118a510337c267d662a"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "redirect",
+      "buildUs": 1851,
+      "checkUs": 3144,
+      "peakRssKiB": 27056,
+      "backendUs": 17,
+      "relocatedOperands": 1,
+      "lowered": 3,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        0,
+        2,
+        14,
+        39
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "f633262fd5db1bf736f269370762b6505be0abd0d74d8a2b098e7406ed840a67",
+      "bytes": 5069,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 37 call $runtime.stack"
+          ]
+        },
+        "no-owner": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-growth": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-indirect": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 68 call_indirect (type 5"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": null,
+        "journal": null
+      },
+      "unknownCosts": {
+        "scratch": [
+          "$named.run#0 op 68 call_indirect (type 5"
+        ],
+        "journal": [
+          "$named.run#0 op 68 call_indirect (type 5"
+        ]
+      },
+      "dependencies": {
+        "$named.run#0": "d930f2f12669bc8b59b4f666a77a68ac19a8437968e86118a510337c267d662a"
+      },
+      "reused": [
+        "$named.run#0"
+      ],
+      "recomputed": []
+    },
+    {
+      "step": "state",
+      "buildUs": 2371,
+      "checkUs": 3098,
+      "peakRssKiB": 27164,
+      "backendUs": 460,
+      "relocatedOperands": null,
+      "lowered": 1,
+      "sameBytes": true,
+      "measured": {
+        "scratch": 48,
+        "journal": 0
+      },
+      "results": [
+        7,
+        21,
+        15852,
+        660292887
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "bb0506205d502d2936adb523340c11f8e89b1fe6a1cb4362ad943941cae80b7b",
+      "bytes": 5045,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 46 call $runtime.stack"
+          ]
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 48,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "33": "f3bf5e340b33710ca417cedde8c4085787d9ff00db915469294b821918db16a0",
+        "34": "4840642107979c4ec1345c3dc2e35b02ed6cf1188dcccd2cc4b0ce5d239d2b9f",
+        "$named.run#0": "0c3ede9189bd91c4fbe40fd4e1ada68764d6984eeec96657c49a4690bd45299b"
+      },
+      "reused": [],
+      "recomputed": [
+        "33",
+        "34",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "bounds",
+      "buildUs": 2586,
+      "checkUs": 3318,
+      "peakRssKiB": 27476,
+      "backendUs": 599,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        1,
+        2,
+        "trap",
+        "trap"
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "af9b8c181450702396a19e16855fbe4b7235defa53226fbd9743335b6a33c701",
+      "bytes": 4924,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 28 call $runtime.open_array"
+          ]
+        },
+        "no-owner": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 28 call $runtime.open_array"
+          ]
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 41 call $worker",
+            "$worker op 6 unreachable (unsigned guard)"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": 16,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$worker": "3902cffafd62f7ff285952ffc42183dbbf004eeb347fc68e273f9cdb12dc5fb7",
+        "$named.run#0": "1057d6e7b40a59faf02f1ad1e45502d0c89524536d3633d17806caa94e508c95"
+      },
+      "reused": [],
+      "recomputed": [
+        "$worker",
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "fork",
+      "buildUs": 1812,
+      "checkUs": 3542,
+      "peakRssKiB": 27568,
+      "backendUs": 334,
+      "relocatedOperands": null,
+      "lowered": 1,
+      "sameBytes": true,
+      "measured": {
+        "scratch": 16,
+        "journal": 24
+      },
+      "results": [
+        53,
+        54,
+        60,
+        85
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "089e794622eb97b9bfa297f69e826fe49d2868d04b4579ba409dfb5cf063805a",
+      "bytes": 5703,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 26 call $runtime.open_array"
+          ]
+        },
+        "no-owner": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 26 call $runtime.open_array"
+          ]
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 20 unreachable (explicit trap)"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": 16,
+        "journal": 24
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.run#0": "35a0ba5f47b14aa7ca72d25dffeac51a43b610b5aaa6f8d32d9549f5dedb0e18"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "layout",
+      "buildUs": 2052,
+      "checkUs": 4111,
+      "peakRssKiB": 27596,
+      "backendUs": 234,
+      "relocatedOperands": null,
+      "lowered": 1,
+      "sameBytes": true,
+      "measured": {
+        "scratch": 16,
+        "journal": 24
+      },
+      "results": [
+        53,
+        54,
+        60,
+        85
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "06615c5132aab366304016dad02d79f758f0cef5a590a975ae1fc84aca83f1cb",
+      "bytes": 5714,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 28 call $runtime.open_array"
+          ]
+        },
+        "no-owner": {
+          "status": "violated",
+          "path": [
+            "$named.run#0 op 28 call $runtime.open_array"
+          ]
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.run#0 op 22 unreachable (explicit trap)"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": 16,
+        "journal": 24
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.run#0": "9b7a0a87d06a8371933ffd59532523f076d2eb7086b15116b3a75862f8dc9b8e"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.run#0"
+      ]
+    },
+    {
+      "step": "recursive",
+      "buildUs": 2482,
+      "checkUs": 2929,
+      "peakRssKiB": 27648,
+      "backendUs": 503,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        0,
+        100,
+        100,
+        0
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "acc1e945f83bb16e499e0785c441a99c45b06bec71c45ffe7956b4f1317cec17",
+      "bytes": 4787,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "unknown",
+          "path": [
+            "$named.again#33 recursion or function budget"
+          ]
+        },
+        "no-owner": {
+          "status": "unknown",
+          "path": [
+            "$named.again#33 recursion or function budget"
+          ]
+        },
+        "no-growth": {
+          "status": "unknown",
+          "path": [
+            "$named.again#33 recursion or function budget"
+          ]
+        },
+        "no-indirect": {
+          "status": "unknown",
+          "path": [
+            "$named.again#33 recursion or function budget"
+          ]
+        },
+        "no-bounds": {
+          "status": "unknown",
+          "path": [
+            "$named.again#33 recursion or function budget"
+          ]
+        }
+      },
+      "upperBytes": {
+        "scratch": null,
+        "journal": null
+      },
+      "unknownCosts": {
+        "scratch": [
+          "$named.again#33 recursion or function budget"
+        ],
+        "journal": [
+          "$named.again#33 recursion or function budget"
+        ]
+      },
+      "dependencies": {},
+      "reused": [],
+      "recomputed": []
+    },
+    {
+      "step": "revert",
+      "buildUs": 1902,
+      "checkUs": 3756,
+      "peakRssKiB": 27648,
+      "backendUs": 298,
+      "relocatedOperands": null,
+      "lowered": 2,
+      "sameBytes": true,
+      "measured": {},
+      "results": [
+        4,
+        5,
+        11,
+        36
+      ],
+      "version": "squid-abi8-regions-v1",
+      "wasm": "0b38bf50e0133062e57dede6d261b87819985626f9f4e0b668c09ee085a82231",
+      "bytes": 4743,
+      "root": "$named.run#0",
+      "properties": {
+        "no-scratch": {
+          "status": "proved",
+          "path": []
+        },
+        "no-owner": {
+          "status": "proved",
+          "path": []
+        },
+        "no-growth": {
+          "status": "proved",
+          "path": []
+        },
+        "no-indirect": {
+          "status": "proved",
+          "path": []
+        },
+        "no-bounds": {
+          "status": "proved",
+          "path": []
+        }
+      },
+      "upperBytes": {
+        "scratch": 0,
+        "journal": 0
+      },
+      "unknownCosts": {},
+      "dependencies": {
+        "$named.apply#33": "799ec02cc4afbb8944503b7318ea585ba3d535028b1b9fd51fe124437badc253",
+        "$named.run#0": "12604a7ea2811e9c03c30e64156b6a7b6a39c7637dd9b1d08b67f76ef2ad0e8e"
+      },
+      "reused": [],
+      "recomputed": [
+        "$named.apply#33",
+        "$named.run#0"
+      ]
+    }
+  ]
+}

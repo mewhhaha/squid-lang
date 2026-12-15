@@ -1,0 +1,511 @@
+[
+  {
+    "group": "handler",
+    "variant": "provider",
+    "compiler": "baseline",
+    "repeat": 128,
+    "bytes": 5075,
+    "indirect": 2,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 3124592640,
+    "samples": [
+      193.4765625,
+      155.2578125,
+      154.953125,
+      150.734375,
+      154.1953125,
+      146.5078125,
+      146.6015625,
+      147.9921875,
+      140.2265625
+    ]
+  },
+  {
+    "group": "handler",
+    "variant": "provider",
+    "compiler": "candidate",
+    "repeat": 128,
+    "bytes": 5002,
+    "indirect": 0,
+    "decisions": [
+      "opt: handler unit=2 offset=196 instance=0 outcome=known reason=lexical-target"
+    ],
+    "n": 32768,
+    "checksum": 3124592640,
+    "samples": [
+      77.8359375,
+      76.8125,
+      77.7578125,
+      78.015625,
+      77.84375,
+      85.484375,
+      77.78125,
+      77.9921875,
+      77.9609375
+    ]
+  },
+  {
+    "group": "handler",
+    "variant": "direct",
+    "compiler": "baseline",
+    "repeat": 512,
+    "bytes": 4791,
+    "indirect": 0,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 3124592640,
+    "samples": [
+      15.3984375,
+      13.486328125,
+      13.640625,
+      13.609375,
+      13.568359375,
+      12.19921875,
+      13.642578125,
+      13.53125,
+      13.6640625
+    ]
+  },
+  {
+    "group": "handler",
+    "variant": "direct",
+    "compiler": "candidate",
+    "repeat": 512,
+    "bytes": 4791,
+    "indirect": 0,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 3124592640,
+    "samples": [
+      13.6171875,
+      13.43359375,
+      13.521484375,
+      13.6328125,
+      13.65625,
+      14.654296875,
+      13.62109375,
+      13.6484375,
+      13.640625
+    ]
+  },
+  {
+    "group": "state",
+    "variant": "state",
+    "compiler": "baseline",
+    "repeat": 64,
+    "bytes": 5193,
+    "indirect": 4,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 208945159,
+    "samples": [
+      447.875,
+      467.828125,
+      460.171875,
+      466.265625,
+      466.75,
+      467.640625,
+      463.0625,
+      483.25,
+      467.609375
+    ]
+  },
+  {
+    "group": "state",
+    "variant": "state",
+    "compiler": "candidate",
+    "repeat": 64,
+    "bytes": 5045,
+    "indirect": 0,
+    "decisions": [
+      "opt: handler unit=2 offset=211 instance=0 outcome=known reason=lexical-target",
+      "opt: handler unit=2 offset=238 instance=0 outcome=known reason=lexical-target"
+    ],
+    "n": 32768,
+    "checksum": 208945159,
+    "samples": [
+      155.171875,
+      155.1875,
+      154.765625,
+      155.390625,
+      140.203125,
+      152.25,
+      155.890625,
+      140.5,
+      140.390625
+    ]
+  },
+  {
+    "group": "nested",
+    "variant": "nested",
+    "compiler": "baseline",
+    "repeat": 262144,
+    "bytes": 5189,
+    "indirect": 3,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 98325,
+    "samples": [
+      0.06671905517578125,
+      0.0606842041015625,
+      0.06441879272460938,
+      0.0607452392578125,
+      0.06451034545898438,
+      0.06432342529296875,
+      0.060649871826171875,
+      0.060634613037109375,
+      0.06646347045898438
+    ]
+  },
+  {
+    "group": "nested",
+    "variant": "nested",
+    "compiler": "candidate",
+    "repeat": 262144,
+    "bytes": 5204,
+    "indirect": 2,
+    "decisions": [
+      "opt: handler unit=2 offset=248 instance=0 outcome=known reason=lexical-target"
+    ],
+    "n": 32768,
+    "checksum": 98325,
+    "samples": [
+      0.05478668212890625,
+      0.057003021240234375,
+      0.053615570068359375,
+      0.053256988525390625,
+      0.05702972412109375,
+      0.053066253662109375,
+      0.056819915771484375,
+      0.055393218994140625,
+      0.054779052734375
+    ]
+  },
+  {
+    "group": "dyn",
+    "variant": "dyn",
+    "compiler": "baseline",
+    "repeat": 262144,
+    "bytes": 5128,
+    "indirect": 2,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 32769,
+    "samples": [
+      0.0602264404296875,
+      0.053180694580078125,
+      0.05609893798828125,
+      0.056964874267578125,
+      0.05322265625,
+      0.056766510009765625,
+      0.057720184326171875,
+      0.054759979248046875,
+      0.056865692138671875
+    ]
+  },
+  {
+    "group": "dyn",
+    "variant": "dyn",
+    "compiler": "candidate",
+    "repeat": 262144,
+    "bytes": 5069,
+    "indirect": 1,
+    "decisions": [
+      "opt: handler unit=2 offset=222 instance=0 outcome=known reason=lexical-frame"
+    ],
+    "n": 32768,
+    "checksum": 32769,
+    "samples": [
+      0.052753448486328125,
+      0.049343109130859375,
+      0.049388885498046875,
+      0.045635223388671875,
+      0.04561614990234375,
+      0.04929351806640625,
+      0.04930877685546875,
+      0.049358367919921875,
+      0.045246124267578125
+    ]
+  },
+  {
+    "group": "fork",
+    "variant": "fork",
+    "compiler": "baseline",
+    "repeat": 262144,
+    "bytes": 5703,
+    "indirect": 0,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 32821,
+    "samples": [
+      0.08411026000976562,
+      0.09555816650390625,
+      0.08615875244140625,
+      0.08725357055664062,
+      0.08733749389648438,
+      0.1062774658203125,
+      0.09103775024414062,
+      0.08747482299804688,
+      0.0963134765625
+    ]
+  },
+  {
+    "group": "fork",
+    "variant": "fork",
+    "compiler": "candidate",
+    "repeat": 262144,
+    "bytes": 5703,
+    "indirect": 0,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 32821,
+    "samples": [
+      0.08700180053710938,
+      0.0901336669921875,
+      0.08475875854492188,
+      0.10991668701171875,
+      0.08744049072265625,
+      0.11005783081054688,
+      0.08356857299804688,
+      0.08359909057617188,
+      0.083648681640625
+    ]
+  },
+  {
+    "group": "record7",
+    "variant": "captured",
+    "compiler": "baseline",
+    "repeat": 32768,
+    "bytes": 11540,
+    "indirect": 31,
+    "decisions": [],
+    "n": 32768,
+    "checksum": 2328943,
+    "samples": [
+      0.30206298828125,
+      0.345306396484375,
+      0.33319091796875,
+      0.3392333984375,
+      0.3037109375,
+      0.35797119140625,
+      0.301513671875,
+      0.334869384765625,
+      0.334625244140625
+    ]
+  },
+  {
+    "group": "record7",
+    "variant": "captured",
+    "compiler": "candidate",
+    "repeat": 32768,
+    "bytes": 11788,
+    "indirect": 7,
+    "decisions": [
+      "opt: callback-context unit=2 offset=2763 instance=0 outcome=declined reason=budget",
+      "opt: callback-context unit=2 offset=2788 instance=0 outcome=declined reason=budget",
+      "target-set: instance=71 offset=218 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=238 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=258 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=278 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=298 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=318 closed=10 dispatch=over-limit storage=unknown division=unknown",
+      "target-set: instance=71 offset=338 closed=10 dispatch=over-limit storage=unknown division=unknown"
+    ],
+    "n": 32768,
+    "checksum": 2328943,
+    "samples": [
+      0.271697998046875,
+      0.261962890625,
+      0.242889404296875,
+      0.287933349609375,
+      0.29095458984375,
+      0.27734375,
+      0.24395751953125,
+      0.243621826171875,
+      0.243927001953125
+    ]
+  },
+  {
+    "group": "fanout9",
+    "variant": "whole",
+    "compiler": "baseline",
+    "repeat": 32,
+    "bytes": 5762,
+    "indirect": 1,
+    "decisions": [],
+    "n": 4096,
+    "checksum": 1654468608,
+    "samples": [
+      186.28125,
+      217.78125,
+      247.46875,
+      185.5,
+      169.46875,
+      248.34375,
+      280.40625,
+      217.96875,
+      249.5
+    ]
+  },
+  {
+    "group": "fanout9",
+    "variant": "whole",
+    "compiler": "candidate",
+    "repeat": 32,
+    "bytes": 5762,
+    "indirect": 1,
+    "decisions": [
+      "target-set: instance=0 offset=529 closed=9 dispatch=over-limit storage=stable-length division=absent"
+    ],
+    "n": 4096,
+    "checksum": 1654468608,
+    "samples": [
+      184.40625,
+      216.625,
+      219.28125,
+      190.40625,
+      218.0625,
+      248.09375,
+      279.75,
+      217.03125,
+      280.65625
+    ]
+  },
+  {
+    "group": "fanout16",
+    "variant": "whole",
+    "compiler": "baseline",
+    "repeat": 32,
+    "bytes": 6397,
+    "indirect": 1,
+    "decisions": [],
+    "n": 4096,
+    "checksum": 210145280,
+    "samples": [
+      434.625,
+      404.3125,
+      493.84375,
+      490.34375,
+      466.875,
+      434.71875,
+      436.625,
+      435.53125,
+      529.46875
+    ]
+  },
+  {
+    "group": "fanout16",
+    "variant": "whole",
+    "compiler": "candidate",
+    "repeat": 32,
+    "bytes": 6397,
+    "indirect": 1,
+    "decisions": [
+      "target-set: instance=0 offset=870 closed=16 dispatch=over-limit storage=stable-length division=absent"
+    ],
+    "n": 4096,
+    "checksum": 210145280,
+    "samples": [
+      408.75,
+      435.53125,
+      502.84375,
+      497.5625,
+      404.34375,
+      428.21875,
+      436.6875,
+      436.5,
+      468.03125
+    ]
+  },
+  {
+    "group": "fanout32",
+    "variant": "whole",
+    "compiler": "baseline",
+    "repeat": 32,
+    "bytes": 7885,
+    "indirect": 1,
+    "decisions": [],
+    "n": 4096,
+    "checksum": 1017974784,
+    "samples": [
+      983.34375,
+      836.65625,
+      922.1875,
+      1107.59375,
+      936.375,
+      877.59375,
+      836.78125,
+      873.09375,
+      871.65625
+    ]
+  },
+  {
+    "group": "fanout32",
+    "variant": "whole",
+    "compiler": "candidate",
+    "repeat": 32,
+    "bytes": 7885,
+    "indirect": 1,
+    "decisions": [
+      "target-set: instance=0 offset=1654 closed=32 dispatch=over-limit storage=stable-length division=absent"
+    ],
+    "n": 4096,
+    "checksum": 1017974784,
+    "samples": [
+      839.59375,
+      857.3125,
+      841.3125,
+      1081.71875,
+      838.4375,
+      963.71875,
+      775.71875,
+      841.03125,
+      809.65625
+    ]
+  },
+  {
+    "group": "fanout33",
+    "variant": "whole",
+    "compiler": "baseline",
+    "repeat": 32,
+    "bytes": 7978,
+    "indirect": 1,
+    "decisions": [],
+    "n": 4096,
+    "checksum": 1609412608,
+    "samples": [
+      776.5,
+      838.59375,
+      777.15625,
+      809.40625,
+      803.28125,
+      682.1875,
+      872.28125,
+      653.65625,
+      757.59375
+    ]
+  },
+  {
+    "group": "fanout33",
+    "variant": "whole",
+    "compiler": "candidate",
+    "repeat": 32,
+    "bytes": 7978,
+    "indirect": 1,
+    "decisions": [],
+    "n": 4096,
+    "checksum": 1609412608,
+    "samples": [
+      807.125,
+      807.375,
+      683,
+      668.5,
+      775.40625,
+      651.4375,
+      686.125,
+      715.6875,
+      810.15625
+    ]
+  }
+]

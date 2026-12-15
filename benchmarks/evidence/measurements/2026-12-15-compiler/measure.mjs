@@ -4,6 +4,15 @@ import { strictEqual } from "node:assert";
 // Run each program against an independent wrapping U32 reference, including
 // the empty and one-element cases, before timing the steady-state loop.
 function expected(group, n) {
+  if (group === "record7") return 71 * n + 2415;
+  if (group === "state") {
+    let v = 7;
+    for (let i = 0; i < n; i++) v = (v * 3 + i) >>> 0;
+    return v;
+  }
+  if (group === "nested") return (n + 7) * 3;
+  if (group === "dyn") return n > 10 ? n + 1 : n * 2;
+  if (group === "fork") return n + 53;
   if (group === "literal16") return (n + 136) >>> 0;
   if (group === "guard") return n % 3 === 2 ? 2 * n : 0;
   if (group === "recursive") return (n * (n - 1) / 2 + 6 * n) >>> 0;

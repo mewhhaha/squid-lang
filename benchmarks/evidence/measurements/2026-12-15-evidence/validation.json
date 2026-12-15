@@ -1,0 +1,83 @@
+{
+  "semantics": "squid-i32-shuffle-v1",
+  "compiler": "e69b52259c8b63b87f81a4ac9a5b214eb40f4267de9ca7ebe6cc90eb62bd8b14",
+  "source": "866d2b3cb01e4061532844a8c297857e6d970b164455ae4f9d63cc98382738b4",
+  "wasm": "643528593cb35de69970983f4c8a5f308fd9047b491f10285b2814681dcd852f",
+  "z3": "5.5.0",
+  "executions": 61,
+  "cases": {
+    "times": {
+      "us": 3973,
+      "verdict": "proved",
+      "body": "9e018a9e542e4c643918ef495deb64cabbcb9e02b35ca3fa1217fc72dcc065a4",
+      "mutation": {
+        "us": 6408,
+        "verdict": "counterexample",
+        "x": 268435456,
+        "before": "i32.const 3",
+        "after": "i32.const 4"
+      }
+    },
+    "shift": {
+      "us": 111,
+      "verdict": "proved",
+      "body": "625bf6500b5f75576f02b4e3eede4d565c14fea1661df738035cd17116286822",
+      "mutation": {
+        "us": 1114,
+        "verdict": "counterexample",
+        "x": 2147483648,
+        "before": "i32.shr_u",
+        "after": "i32.shr_s"
+      }
+    },
+    "mask": {
+      "us": 95,
+      "verdict": "proved",
+      "body": "3e8e523a3e8137e166c598babfd1427fd3ec0f49703cb6b65452e3b278f7acc0",
+      "mutation": {
+        "us": 658,
+        "verdict": "counterexample",
+        "x": 1,
+        "before": "i32.const 15",
+        "after": "i32.const 14"
+      }
+    },
+    "divide": {
+      "us": 79,
+      "verdict": "proved",
+      "body": "4c44bcb224eb6e4ba445909d3ca7c4c8a78c455faaf1c06662a04189bcb5086e",
+      "mutation": {
+        "us": 140761,
+        "verdict": "counterexample",
+        "x": 0,
+        "before": "i32.div_u",
+        "after": "local.get 0 i32.eqz i32.or i32.div_u"
+      }
+    },
+    "signed": {
+      "us": 14519,
+      "verdict": "proved",
+      "body": "e619e627a607965cd253ac9b86d4e94f3f824f80adfe1a007a78af7ebc41b8d2",
+      "mutation": {
+        "us": 2095,
+        "verdict": "counterexample",
+        "x": 4294967295,
+        "before": "i32.div_s",
+        "after": "mutant.div_no_overflow_trap"
+      }
+    },
+    "lanes": {
+      "us": 2295,
+      "verdict": "proved",
+      "body": "fdd8c89c113c271fae87964b73caad827665e9a87b1256e2d2066d34f5d59de8",
+      "mutation": {
+        "us": 1072,
+        "verdict": "counterexample",
+        "x": 0,
+        "before": "28 29 30 31",
+        "after": "24 25 26 27"
+      }
+    }
+  },
+  "wall_ms": 353.52
+}

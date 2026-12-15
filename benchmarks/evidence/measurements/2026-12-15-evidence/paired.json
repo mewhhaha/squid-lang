@@ -1,0 +1,133 @@
+{
+  "digest": "7aa02961e418073be818088a37d19fc1090724476da6c8beaf6f930d10c9ae4e",
+  "samples": [
+    {
+      "baselineUs": 27853,
+      "candidateUs": 33559
+    },
+    {
+      "candidateUs": 25842,
+      "baselineUs": 26850
+    },
+    {
+      "baselineUs": 25917,
+      "candidateUs": 25931
+    },
+    {
+      "candidateUs": 25909,
+      "baselineUs": 25911
+    },
+    {
+      "baselineUs": 25913,
+      "candidateUs": 25914
+    },
+    {
+      "candidateUs": 26809,
+      "baselineUs": 25903
+    },
+    {
+      "baselineUs": 25724,
+      "candidateUs": 25932
+    },
+    {
+      "candidateUs": 25918,
+      "baselineUs": 26834
+    },
+    {
+      "baselineUs": 26888,
+      "candidateUs": 25879
+    },
+    {
+      "candidateUs": 25923,
+      "baselineUs": 26885
+    },
+    {
+      "baselineUs": 25930,
+      "candidateUs": 26884
+    },
+    {
+      "candidateUs": 27618,
+      "baselineUs": 26961
+    },
+    {
+      "baselineUs": 26788,
+      "candidateUs": 25860
+    },
+    {
+      "candidateUs": 25947,
+      "baselineUs": 26924
+    },
+    {
+      "baselineUs": 25928,
+      "candidateUs": 26895
+    },
+    {
+      "candidateUs": 25925,
+      "baselineUs": 25935
+    },
+    {
+      "baselineUs": 25945,
+      "candidateUs": 25945
+    },
+    {
+      "candidateUs": 25922,
+      "baselineUs": 25936
+    },
+    {
+      "baselineUs": 25933,
+      "candidateUs": 25899
+    },
+    {
+      "candidateUs": 27143,
+      "baselineUs": 25733
+    },
+    {
+      "baselineUs": 26866,
+      "candidateUs": 26461
+    },
+    {
+      "candidateUs": 25784,
+      "baselineUs": 26827
+    },
+    {
+      "baselineUs": 25806,
+      "candidateUs": 25838
+    },
+    {
+      "candidateUs": 25831,
+      "baselineUs": 25860
+    },
+    {
+      "baselineUs": 25807,
+      "candidateUs": 24830
+    },
+    {
+      "candidateUs": 25875,
+      "baselineUs": 25918
+    },
+    {
+      "baselineUs": 24923,
+      "candidateUs": 25914
+    },
+    {
+      "candidateUs": 25857,
+      "baselineUs": 26589
+    },
+    {
+      "baselineUs": 25797,
+      "candidateUs": 26062
+    },
+    {
+      "candidateUs": 25875,
+      "baselineUs": 25758
+    },
+    {
+      "baselineUs": 25242,
+      "candidateUs": 25377
+    },
+    {
+      "candidateUs": 25893,
+      "baselineUs": 25853
+    }
+  ]
+}

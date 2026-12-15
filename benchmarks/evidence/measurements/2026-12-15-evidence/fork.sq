@@ -1,0 +1,9 @@
+io run (n: U32): U32 =>
+  let xs: #[U32] = #[n, 20]
+  let spec = fork xs:
+    xs[0] := 23
+    let inner = fork xs:
+      xs[1] := 10
+      return xs[0] + xs[1]
+    return inner + xs[1]
+  return spec + xs[0]

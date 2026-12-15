@@ -1,0 +1,6 @@
+@[noinline]
+func apply (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  xs := self.push n
+  return xs.length
+io run (n: U32): U32 => return apply n

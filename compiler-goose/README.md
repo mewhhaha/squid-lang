@@ -127,6 +127,18 @@ describes invalidation and the first edit after a hit.
 The retired patched C++ Goose bootstrap, its patches, and their tests are
 available in [the archived compiler tree](https://github.com/mewhhaha/squid-lang/tree/9be4210ab286141b31a23e4e6b2f4cf147efcc4b/compiler-goose).
 
+## Opt-in optimization checks
+
+From the repository root, run
+`uv run --no-project compiler-goose/tools/validation/check.py` to validate
+six integer and SIMD rewrites against their emitted Wasm. This uses
+WABT, Node and the pinned Z3 dependency in the script.
+
+Use [emitted-code receipts](../docs/compiler/RECEIPTS.md) to enforce a
+scratch or journal budget and check dispatch, growth and index guards.
+The [measurements and reproduction commands](../benchmarks/evidence/measurements/2026-12-15-evidence/README.md)
+include fresh and retained builds, negative tests and instrumented runs.
+
 ## Checking published types
 
 `build/squidc-goose check-exports FILE...` checks public value signatures from

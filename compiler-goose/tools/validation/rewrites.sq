@@ -1,0 +1,9 @@
+import * as simd from "std/simd"
+io times (x: U32): U32 => return x * 8
+io mask (x: U32): U32 => return x % 16
+io shift (x: U32): U32 => return x / 8
+io divide (x: U32): U32 => return 17 / x
+io lanes (x: U32): U32 =>
+  let (a,b,c,d) = simd.u32_shuffle (7,1,6,0) (x,2,3,4) (5,6,7,8)
+  return a + b * 3 + c * 5 + d * 7
+io signed (x: I32): I32 => return -2147483648 / x
