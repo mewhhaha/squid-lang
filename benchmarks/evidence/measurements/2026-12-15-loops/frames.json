@@ -1,0 +1,418 @@
+{
+  "digest": "7aa02961e418073be818088a37d19fc1090724476da6c8beaf6f930d10c9ae4e",
+  "samples": [
+    {
+      "label": "handshake and create",
+      "activeIndirectSites": 58,
+      "singleSlotExecutions": 37397,
+      "topIndirect": [
+        {
+          "site": 110,
+          "caller": "$named.encode#896",
+          "executions": 37249,
+          "firstSlot": 269,
+          "firstTarget": "$partial.identity#1189",
+          "deviations": 0
+        },
+        {
+          "site": 469,
+          "caller": "$named.map#1727",
+          "executions": 20,
+          "firstSlot": 548,
+          "firstTarget": "$lambda.lambda#2618",
+          "deviations": 0
+        },
+        {
+          "site": 639,
+          "caller": "$lambda.lambda#2618",
+          "executions": 20,
+          "firstSlot": 351,
+          "firstTarget": "$lambda.lambda#1728",
+          "deviations": 0
+        },
+        {
+          "site": 687,
+          "caller": "$named.map#3147",
+          "executions": 19,
+          "firstSlot": 769,
+          "firstTarget": "$lambda.lambda#3612",
+          "deviations": 0
+        },
+        {
+          "site": 804,
+          "caller": "$lambda.lambda#3612",
+          "executions": 19,
+          "firstSlot": 663,
+          "firstTarget": "$lambda.lambda#3148",
+          "deviations": 0
+        },
+        {
+          "site": 851,
+          "caller": "$named.map#3827",
+          "executions": 9,
+          "firstSlot": 898,
+          "firstTarget": "$lambda.lambda#4006",
+          "deviations": 0
+        },
+        {
+          "site": 894,
+          "caller": "$lambda.lambda#4006",
+          "executions": 9,
+          "firstSlot": 831,
+          "firstTarget": "$lambda.lambda#3828",
+          "deviations": 0
+        },
+        {
+          "site": 0,
+          "caller": "$named.run#56",
+          "executions": 2,
+          "firstSlot": 0,
+          "firstTarget": "$host.host#43",
+          "deviations": 0
+        },
+        {
+          "site": 1,
+          "caller": "$named.run#56",
+          "executions": 1,
+          "firstSlot": 3,
+          "firstTarget": "$lambda.lambda#76",
+          "deviations": 0
+        },
+        {
+          "site": 2,
+          "caller": "$named.run#56",
+          "executions": 1,
+          "firstSlot": 32,
+          "firstTarget": "$lambda.lambda#166",
+          "deviations": 0
+        }
+      ],
+      "executions": {
+        "otherUnsigned": 39193,
+        "capacity": 173,
+        "indirect": 37397,
+        "positiveOffset": 37
+      },
+      "distinctOffsetSites": 17,
+      "byOffset": {
+        "1": 11,
+        "2": 9,
+        "3": 9,
+        "4": 7,
+        "5": 1
+      }
+    },
+    {
+      "label": "frames 0-59",
+      "activeIndirectSites": 53,
+      "singleSlotExecutions": 66340,
+      "topIndirect": [
+        {
+          "site": 137,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 390,
+          "firstTarget": "$lambda.lambda#1789",
+          "deviations": 0
+        },
+        {
+          "site": 138,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 589,
+          "firstTarget": "$lambda.lambda#2668",
+          "deviations": 0
+        },
+        {
+          "site": 139,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 388,
+          "firstTarget": "$lambda.lambda#1787",
+          "deviations": 0
+        },
+        {
+          "site": 140,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 587,
+          "firstTarget": "$lambda.lambda#2666",
+          "deviations": 0
+        },
+        {
+          "site": 141,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 389,
+          "firstTarget": "$lambda.lambda#1788",
+          "deviations": 0
+        },
+        {
+          "site": 142,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7339,
+          "firstSlot": 588,
+          "firstTarget": "$lambda.lambda#2667",
+          "deviations": 0
+        },
+        {
+          "site": 667,
+          "caller": "$named.map#3014",
+          "executions": 7279,
+          "firstSlot": 746,
+          "firstTarget": "$lambda.lambda#3506",
+          "deviations": 0
+        },
+        {
+          "site": 783,
+          "caller": "$lambda.lambda#3506",
+          "executions": 7279,
+          "firstSlot": 624,
+          "firstTarget": "$lambda.lambda#3015",
+          "deviations": 0
+        },
+        {
+          "site": 470,
+          "caller": "$named.diffuse#1741",
+          "executions": 540,
+          "firstSlot": 550,
+          "firstTarget": "$lambda.lambda#2627",
+          "deviations": 0
+        },
+        {
+          "site": 113,
+          "caller": "$named.append_render_streams#947",
+          "executions": 420,
+          "firstSlot": 360,
+          "firstTarget": "$lambda.lambda#1759",
+          "deviations": 0
+        }
+      ],
+      "executions": {
+        "otherUnsigned": 100309,
+        "capacity": 7218,
+        "indirect": 66340,
+        "positiveOffset": 128
+      },
+      "distinctOffsetSites": 6,
+      "byOffset": {
+        "1": 2,
+        "2": 2,
+        "3": 2,
+        "4": 2,
+        "264": 60,
+        "265": 60
+      }
+    },
+    {
+      "label": "frames 60-179",
+      "activeIndirectSites": 53,
+      "singleSlotExecutions": 72560,
+      "topIndirect": [
+        {
+          "site": 137,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 390,
+          "firstTarget": "$lambda.lambda#1789",
+          "deviations": 0
+        },
+        {
+          "site": 138,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 589,
+          "firstTarget": "$lambda.lambda#2668",
+          "deviations": 0
+        },
+        {
+          "site": 139,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 388,
+          "firstTarget": "$lambda.lambda#1787",
+          "deviations": 0
+        },
+        {
+          "site": 140,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 587,
+          "firstTarget": "$lambda.lambda#2666",
+          "deviations": 0
+        },
+        {
+          "site": 141,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 389,
+          "firstTarget": "$lambda.lambda#1788",
+          "deviations": 0
+        },
+        {
+          "site": 142,
+          "caller": "$named.append_render_streams#947",
+          "executions": 7832,
+          "firstSlot": 588,
+          "firstTarget": "$lambda.lambda#2667",
+          "deviations": 0
+        },
+        {
+          "site": 667,
+          "caller": "$named.map#3014",
+          "executions": 4508,
+          "firstSlot": 746,
+          "firstTarget": "$lambda.lambda#3506",
+          "deviations": 0
+        },
+        {
+          "site": 783,
+          "caller": "$lambda.lambda#3506",
+          "executions": 4508,
+          "firstSlot": 624,
+          "firstTarget": "$lambda.lambda#3015",
+          "deviations": 0
+        },
+        {
+          "site": 470,
+          "caller": "$named.diffuse#1741",
+          "executions": 1080,
+          "firstSlot": 550,
+          "firstTarget": "$lambda.lambda#2627",
+          "deviations": 0
+        },
+        {
+          "site": 113,
+          "caller": "$named.append_render_streams#947",
+          "executions": 840,
+          "firstSlot": 360,
+          "firstTarget": "$lambda.lambda#1759",
+          "deviations": 0
+        }
+      ],
+      "executions": {
+        "otherUnsigned": 106394,
+        "capacity": 8401,
+        "indirect": 72560,
+        "positiveOffset": 244
+      },
+      "distinctOffsetSites": 6,
+      "byOffset": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "264": 120,
+        "265": 120
+      }
+    },
+    {
+      "label": "snapshot",
+      "activeIndirectSites": 48,
+      "singleSlotExecutions": 37334,
+      "topIndirect": [
+        {
+          "site": 110,
+          "caller": "$named.encode#896",
+          "executions": 37249,
+          "firstSlot": 269,
+          "firstTarget": "$partial.identity#1189",
+          "deviations": 0
+        },
+        {
+          "site": 469,
+          "caller": "$named.map#1727",
+          "executions": 20,
+          "firstSlot": 548,
+          "firstTarget": "$lambda.lambda#2618",
+          "deviations": 0
+        },
+        {
+          "site": 639,
+          "caller": "$lambda.lambda#2618",
+          "executions": 20,
+          "firstSlot": 351,
+          "firstTarget": "$lambda.lambda#1728",
+          "deviations": 0
+        },
+        {
+          "site": 0,
+          "caller": "$named.run#56",
+          "executions": 1,
+          "firstSlot": 0,
+          "firstTarget": "$host.host#43",
+          "deviations": 0
+        },
+        {
+          "site": 1,
+          "caller": "$named.run#56",
+          "executions": 1,
+          "firstSlot": 3,
+          "firstTarget": "$lambda.lambda#76",
+          "deviations": 0
+        },
+        {
+          "site": 2,
+          "caller": "$named.run#56",
+          "executions": 1,
+          "firstSlot": 32,
+          "firstTarget": "$lambda.lambda#166",
+          "deviations": 0
+        },
+        {
+          "site": 10,
+          "caller": "$named.execute#131",
+          "executions": 1,
+          "firstSlot": 8,
+          "firstTarget": "$lambda.lambda#81",
+          "deviations": 0
+        },
+        {
+          "site": 11,
+          "caller": "$named.execute#131",
+          "executions": 1,
+          "firstSlot": 37,
+          "firstTarget": "$lambda.lambda#171",
+          "deviations": 0
+        },
+        {
+          "site": 29,
+          "caller": "$named.encode_schema#228",
+          "executions": 1,
+          "firstSlot": 199,
+          "firstTarget": "$partial.live#559",
+          "deviations": 0
+        },
+        {
+          "site": 42,
+          "caller": "$named.write_resource#408",
+          "executions": 1,
+          "firstSlot": 129,
+          "firstTarget": "$partial.encode#407",
+          "deviations": 0
+        }
+      ],
+      "executions": {
+        "otherUnsigned": 38416,
+        "capacity": 173,
+        "indirect": 37334,
+        "positiveOffset": 49
+      },
+      "distinctOffsetSites": 20,
+      "byOffset": {
+        "1": 15,
+        "2": 13,
+        "3": 13,
+        "4": 7,
+        "5": 1
+      }
+    }
+  ],
+  "wasm": "e1c2e8e11de20d6637198a5eeb39c5504db6d44019871ae2c6f3353d730e12b4",
+  "sites": {
+    "positiveOffset": 1097,
+    "indirect": 924,
+    "otherUnsigned": 10046,
+    "capacity": 679
+  }
+}

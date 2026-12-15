@@ -25,9 +25,9 @@ const programs = JSON.parse(readFileSync(0, "utf8")).map(({ path, ...row }) => {
   const exports = new WebAssembly.Instance(wasm).exports;
   const n = row.group.startsWith("fanout") ? 4096 : 32768;
   // Keep even the shortest sample well above the thread CPU clock tick.
-  const repeat = row.group === "literal16" ? 131072 :
+  const repeat = row.repeat ?? (row.group === "literal16" ? 131072 :
     row.group === "window" || row.variant === "direct" || row.variant === "fixed" ? 2048 :
-    row.group.startsWith("fanout") ? 256 : 128;
+    row.group.startsWith("fanout") ? 256 : 128);
   const checksum = expected(row.group, n);
   function run(arg) {
     const result = exports.run(arg) >>> 0;

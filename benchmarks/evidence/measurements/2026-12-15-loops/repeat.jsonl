@@ -1,0 +1,34 @@
+{"inputs": "d9cb2c196651a175fb54706839a7084d48b1fd77111085093285c1f31a284bac", "binaries": {"baseline": "d309a7471d924d26c9cb9647ec1b10f83e17bdc95a0cae54425bc77f39041fee", "candidate": "668f6b0d7f236c4ecb99e085e19d1fb2e63de9c7a1401e72ba7980c946062e89"}}
+{"pair": 0, "tag": "baseline", "instructions": 21767597120, "ms": 441.766, "wasm": "bc02b1d50e1dd86b97f285a01b675699ff243068a21c4850fca7371bacda4359", "modules": 339, "sourceBytes": 4201054}
+{"pair": 0, "tag": "candidate", "instructions": 21763096554, "ms": 468.672, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 1, "tag": "candidate", "instructions": 21771470331, "ms": 487.687, "wasm": "bc02b1d50e1dd86b97f285a01b675699ff243068a21c4850fca7371bacda4359", "modules": 339, "sourceBytes": 4201054}
+{"pair": 1, "tag": "baseline", "instructions": 21709843472, "ms": 484.572, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 2, "tag": "baseline", "instructions": 21672868672, "ms": 429.478, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 2, "tag": "candidate", "instructions": 21700970654, "ms": 459.864, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 3, "tag": "candidate", "instructions": 21664315634, "ms": 413.731, "wasm": "eb0b48da0c5f68682527db7d0980a71d99f8d7271cabcded9b7bd03f12d6216b", "modules": 339, "sourceBytes": 4201054}
+{"pair": 3, "tag": "baseline", "instructions": 21679330615, "ms": 411.817, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 4, "tag": "baseline", "instructions": 21734858939, "ms": 422.405, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 4, "tag": "candidate", "instructions": 21707745600, "ms": 444.338, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 5, "tag": "candidate", "instructions": 21694640306, "ms": 411.277, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 5, "tag": "baseline", "instructions": 21683588928, "ms": 446.917, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 6, "tag": "baseline", "instructions": 21698285458, "ms": 457.741, "wasm": "bc02b1d50e1dd86b97f285a01b675699ff243068a21c4850fca7371bacda4359", "modules": 339, "sourceBytes": 4201054}
+{"pair": 6, "tag": "candidate", "instructions": 21643690405, "ms": 458.14, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 7, "tag": "candidate", "instructions": 21705945855, "ms": 467.156, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 7, "tag": "baseline", "instructions": 21647964811, "ms": 453.985, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 8, "tag": "baseline", "instructions": 21741258965, "ms": 597.756, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 8, "tag": "candidate", "instructions": 21687205645, "ms": 632.262, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 9, "tag": "candidate", "instructions": 21688819556, "ms": 615.693, "wasm": "bc02b1d50e1dd86b97f285a01b675699ff243068a21c4850fca7371bacda4359", "modules": 339, "sourceBytes": 4201054}
+{"pair": 9, "tag": "baseline", "instructions": 21717100415, "ms": 552.124, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 10, "tag": "baseline", "instructions": 21679713670, "ms": 553.532, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 10, "tag": "candidate", "instructions": 21672167681, "ms": 496.253, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 11, "tag": "candidate", "instructions": 21759128199, "ms": 395.89, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 11, "tag": "baseline", "instructions": 21753136125, "ms": 396.951, "wasm": "eb0b48da0c5f68682527db7d0980a71d99f8d7271cabcded9b7bd03f12d6216b", "modules": 339, "sourceBytes": 4201054}
+{"pair": 12, "tag": "baseline", "instructions": 21702825596, "ms": 395.109, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 12, "tag": "candidate", "instructions": 21721021772, "ms": 430.964, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 13, "tag": "candidate", "instructions": 21697628262, "ms": 440.007, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 13, "tag": "baseline", "instructions": 21719091652, "ms": 433.447, "wasm": "04ee75cbb9563ccdd4024299215a7e0f72ccb85749bbc7355600643ea18e4a0d", "modules": 339, "sourceBytes": 4201054}
+{"pair": 14, "tag": "baseline", "instructions": 21765027821, "ms": 462.551, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 14, "tag": "candidate", "instructions": 21695003167, "ms": 420.895, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 15, "tag": "candidate", "instructions": 21762252041, "ms": 428.374, "wasm": "8248e0e7fbd33deae12f513171c0f17393379ce22cf984a152b41625c8e3a15a", "modules": 339, "sourceBytes": 4201054}
+{"pair": 15, "tag": "baseline", "instructions": 21761689397, "ms": 691.637, "wasm": "eb0b48da0c5f68682527db7d0980a71d99f8d7271cabcded9b7bd03f12d6216b", "modules": 339, "sourceBytes": 4201054}
+{"inputs": "d9cb2c196651a175fb54706839a7084d48b1fd77111085093285c1f31a284bac"}
