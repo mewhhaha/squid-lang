@@ -143,6 +143,10 @@ fn lambdaLoadCaptures(g: Generator&, f: Fn&, env_local: u32, tys: const Ty[4]&, 
 fn resolveNamedLambda(g: Generator&, lambda: u32, ty: Ty, full_out: Ty&, cap_tys: Ty[4]&, cap_count_out: u8&) -> u8 {
     let target = BindingRef { squid_direct_lambda_sets::lambdaUnit(g, lambda), squid_direct_lambda_sets::lambdaId(g, lambda) };
     let k = squid_direct_lambda_sets::lambdaArity(g, lambda) as i64;
+    return resolveNamedTarget(g, target, k, ty, full_out, cap_tys, cap_count_out);
+}
+
+fn resolveNamedTarget(g: Generator&, target: BindingRef, k: i64, ty: Ty, full_out: Ty&, cap_tys: Ty[4]&, cap_count_out: u8&) -> u8 {
     if !g.hasUnit(target.unit) || !g.types.concrete(ty, 0) { return RES_INELIGIBLE; }
     let tm .= g.units[target.unit - 1];
     if target.binding == 0 || target.binding >= (tm.bindings.len as u32) { return RES_INELIGIBLE; }
@@ -464,7 +468,8 @@ fn recordFilteredSingleton(g: Generator&, f: Fn&, set_off: u32, set_len: u32, fn
 // Never transfer a fact to an owned update, a different SSA binding, or a
 // synthetic invocation whose arguments need not match the Core call.
 fn noteCallbackElement(g: Generator&, f: Fn&, source: u32, item: Val, id: u32) {
-    if g.s.replaying || !squid_direct_lambda_sets::active(g) || f.inline_call_node == 0 || f.inlined_body_binding == 0 { return; }
+    if f.inline_call_node == 0 || f.inlined_body_binding == 0 { return; }
+    if !g.s.replaying && !squid_direct_lambda_sets::active(g) { return; }
     let m .= g.units[f.unit - 1];
     let binding = localRef(m, source);
     if binding == 0 { return; }
@@ -484,6 +489,30 @@ fn noteCallbackElement(g: Generator&, f: Fn&, source: u32, item: Val, id: u32) {
         if cm.node(arg).tag != core::Tag.array { return; }
         let children = cm.children(arg);
         if children.len != 1 { return; }
+        // Replay has no current whole-program lambda sets. Resolve a
+        // capture-free named reference from the new call site alone.
+        // Dependency matching still rejects changes to the instance graph.
+        if g.s.replaying {
+            let child = children[0];
+            if cm.node(child).tag != core::Tag.reference ||
+                squid_direct_lambda_sets::disabledByEnvironment() { return; }
+            let named = g.resolve(cm, cm.reference(child));
+            if !g.hasUnit(named.unit) || named.binding == 0 { return; }
+            let tm .= g.units[named.unit - 1];
+            if named.binding >= (tm.bindings.len as u32) ||
+                tm.binding(named.binding).kind != squid_reuse_principal_interface::Kind.global { return; }
+            var full: Ty = 0;
+            var cap_tys: Ty[4] = [0; 4];
+            var count: u8 = 0;
+            if resolveNamedTarget(g, named, 0, item.ty, full, cap_tys, count) != RES_OK { return; }
+            recordKnownClosure(f, KnownClosure {
+                fn_local: w(g, item, 0), env_local: w(g, item, 1),
+                kind: 1, unit: named.unit, id: named.binding, full_ty: full,
+                depth: f.depth, materialized: true, site_id: id,
+                site_unit: f.unit, closure_ty: item.ty,
+            });
+            return;
+        }
         let off, count = squid_direct_lambda_sets::setOf(g, cm.unit, children[0]);
         if count != 1 {
             reportDecision(g, f, id, "callback", "dynamic", "unknown-or-multiple-targets");

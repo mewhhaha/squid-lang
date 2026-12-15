@@ -11163,9 +11163,85 @@ fn matchPushOnSet(
 }
 
 
-// Accept one unconditional append whose result flows straight back to the same owner.
-// Other expressions cannot read, rebind or pass that owner. Unknown syntax falls back.
-fn singleAppendBody(g: const Generator&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32) -> bool {
+// A conditional append may advance the live length by zero or one.
+// Restrict the predicate and element to scalar operations on other locals.
+// In particular, neither can indirectly append or replace the owner.
+recursive fn appendScalar(m: const Module&, id: u32, owner: u32, budget: i64&) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    if n.tag == core::Tag.constant { return isCoreScalar(m, id); }
+    if n.tag == core::Tag.reference {
+        let b = localRef(m, id);
+        return b != 0 && b != owner && isCoreScalar(m, id);
+    }
+    if !isScalarOrAssocOp(n) && n.tag != core::Tag.logical { return false; }
+    return isCoreScalar(m, id) && appendScalar(m, n.a, owner, budget) && appendScalar(m, n.b, owner, budget);
+}
+
+fn conditionalAppend(m: const Module&, id: u32, owner: u32, result: u32, budget: i64&) -> bool {
+    let n = m.node(id);
+    if n.tag == core::Tag.if_value && result == 0 {
+        if localRef(m, scratchReturned(m, n.c)) != owner { return false; }
+    } else if n.tag != core::Tag.if_stmt || n.c != 0 { return false; }
+    if !appendScalar(m, n.a, owner, budget) { return false; }
+    let stmt = unwrapSingleBody(m, n.b);
+    if stmt == 0 { return false; }
+    let leaf = m.node(stmt);
+    var push: u32 = 0;
+    if n.tag == core::Tag.if_value {
+        push = scratchReturned(m, stmt);
+    } else if result == 0 {
+        if leaf.tag != core::Tag.return_ { return false; }
+        push = leaf.a;
+    } else {
+        let merges = m.branchMerges(id);
+        if merges.len != 1 || merges[0].result != result || merges[0].else_binding != owner ||
+            leaf.tag != core::Tag.bind || leaf.c >= 2 || leaf.a != merges[0].then_binding { return false; }
+        push = leaf.b;
+    }
+    if push == 0 || m.node(push).tag != core::Tag.storage { return false; }
+    let op_kind, e = ops::opFromCode(m.node(push).c);
+    let args = m.children(push);
+    return e == err::Error.none && op_kind == ops::Op.push && args.len == 2 &&
+        localRef(m, args[0]) == owner && appendScalar(m, args[1], owner, budget);
+}
+
+// The helper must return the incoming owner on the skipped branch. A
+// same-signature edit that adds another append must invalidate the caller.
+fn conditionalAppendCall(g: Generator&, m: const Module&, call_id: u32, owner: u32, budget: i64&) -> bool {
+    let call = m.call(call_id);
+    if call.arguments.len != 2 || localRef(m, call.arguments[0]) != owner ||
+        !appendScalar(m, call.arguments[1], owner, budget) { return false; }
+    let target = g.resolve(m, call.target);
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.exported || body.scheme.variables.len != 0 { return false; }
+    let caps = tm.binding(target.binding).capability_parameters;
+    if ast::isNoInlineHint(caps.inline_hint) || (caps.own & 1) == 0 { return false; }
+    let params = tm.bodyParameters(body);
+    if params.len != 2 { return false; }
+    let outer = unwrapSingleBody(tm, body.root);
+    if outer == 0 { return false; }
+    var root = scratchReturned(tm, outer);
+    if root == 0 { return false; }
+    if tm.node(root).tag == core::Tag.block_ || tm.node(root).tag == core::Tag.suite {
+        let stmts = tm.children(root);
+        if stmts.len != 2 { return false; }
+        let last = tm.node(stmts[1]);
+        if last.tag != core::Tag.return_ || localRef(tm, last.a) != params[0].binding { return false; }
+        root = stmts[0];
+    } else if tm.node(root).tag != core::Tag.if_value { return false; }
+    if !conditionalAppend(tm, root, params[0].binding, 0, budget) { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+// The result must flow straight back to the same owner. Other expressions
+// cannot read, rebind or pass that owner. Unknown syntax falls back.
+fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32) -> bool {
     let body = m.node(id);
     if body.tag != core::Tag.block_ && body.tag != core::Tag.suite { return false; }
     var same: u32[64] = [0; 64];
@@ -11173,6 +11249,13 @@ fn singleAppendBody(g: const Generator&, m: const Module&, id: u32, ty: Ty, owne
     addBindingSet(same, count, owner);
     var found = false;
     var budget: i64 = 160;
+    if m.children(id).len == 1 && backedge != 0 {
+        let stmt = m.children(id)[0];
+        let n = m.node(stmt);
+        if n.tag == core::Tag.if_stmt { return conditionalAppend(m, stmt, owner, backedge, budget); }
+        if n.tag == core::Tag.bind && n.c < 2 && n.a == backedge && m.node(n.b).tag == core::Tag.call &&
+            conditionalAppendCall(g, m, n.b, owner, budget) { return true; }
+    }
     for stmt in m.children(id) {
         let n = m.node(stmt);
         let bind = n.tag == core::Tag.bind && n.c < 2;
@@ -20950,6 +21033,22 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if copied != Error.none { return neverVal(), copied; }
                     let fact, known = constU32(f, w(g, last, 0));
                     if known { recordConstU32(f, w(g, end, 0), fact.value, fact.unit, fact.node, fact.folded); }
+                    // Snapshot the non-wrapping relation along with the range limit.
+                    // The loop index is strictly below end, so i + k < length
+                    // for any k up to the amount subtracted from length.
+                    let limit_node = m.node(info.end);
+                    if body_no_resize && isScalarOrAssocOp(limit_node) && limit_node.op == core::Op.sub {
+                        let amount, literal = condConstU32(m, limit_node.b);
+                        let sub = findCheckedAdd(f, w(g, last, 0));
+                        if literal && amount > 0 && sub >= 0 {
+                            let delta = f.checked_adds[sub];
+                            if delta.neg && delta.base == 0xffffffff && delta.c == amount &&
+                                findCheckedGeConst(f, delta.idx, amount) {
+                                reloc::unpatchableOperand(m.unit, limit_node.b);
+                                recordCheckedAffine(f, 0xffffffff, w(g, end, 0), amount, delta.idx);
+                            }
+                        }
+                    }
                 }
             }
             range.length_ty = rangeSizedLength(g, f, info);

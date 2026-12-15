@@ -4355,6 +4355,7 @@ fn tryEmitVectorReductionLoop(
     if g.runtime_().has_fork || info.kind != core::LoopKind.range || info.pattern == 0 || info.body == 0 {
         return Error.none;
     }
+    var element_offset: u32 = 0;
     var is_masked = false;
     var is_f32_sum = false;
     var is_u8_sum = false;
@@ -4775,6 +4776,16 @@ fn tryEmitVectorReductionLoop(
                 arr_b = elem_alias_arr_b;
             } else if gok && localRef(m, ai_n) == iter_b {
                 arr_b = localRef(m, aa_n);
+            } else if gok && !is_f32_sum && !unwrapped_u8_conv {
+                let add = m.node(ai_n);
+                if !isScalarOrAssocOp(add) || add.op != core::Op.add || localRef(m, add.a) != iter_b {
+                    return Error.none;
+                }
+                let delta, literal = condConstU32(m, add.b);
+                if !literal || delta == 0 || delta > 16 { return Error.none; }
+                reloc::unpatchableOperand(m.unit, add.b);
+                element_offset = delta;
+                arr_b = localRef(m, aa_n);
             } else {
                 return Error.none;
             }
@@ -4877,13 +4888,23 @@ fn tryEmitVectorReductionLoop(
     lset(g, simd_n);
     close(g, f);
 
-    // Guard: simd_n > 0 && end_local <= arr_len (exact OOB trap order preserved in scalar fallback!)
+    // Widen before adding the offset. If the range could wrap or trap,
+    // execute the original scalar loop from its original starting index.
     lget(g, simd_n);
     i32Const(g, 0);
     op(g, OP_i32_gt_u);
     lget(g, end_local);
-    lget(g, arr_len);
-    op(g, OP_i32_le_u);
+    if element_offset != 0 {
+        op(g, wasm::OP_i64_extend_i32_u);
+        i64Const(g, element_offset as i64);
+        op(g, OP_i64_add);
+        lget(g, arr_len);
+        op(g, wasm::OP_i64_extend_i32_u);
+        op(g, wasm::OP_i64_le_u);
+    } else {
+        lget(g, arr_len);
+        op(g, OP_i32_le_u);
+    }
     op(g, OP_i32_and);
     if need_nonzero_base {
         lget(g, arr_base);
@@ -5237,6 +5258,10 @@ fn tryEmitVectorReductionLoop(
         let ptr = local32(g, f);
         lget(g, arr_base);
         lget(g, index);
+        if element_offset != 0 {
+            i32Const(g, element_offset);
+            op(g, OP_i32_add);
+        }
         i32Const(g, 2);
         op(g, OP_i32_shl);
         op(g, OP_i32_add);

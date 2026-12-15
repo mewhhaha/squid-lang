@@ -167,5 +167,13 @@ This preserves the exact target when many calls use different functions
 with the same signature. The emitter checks the named callee, arity,
 parameter binding and ownership before reusing the existing closure
 lowering. The call site is saved and restored around each expansion.
-Owned parameters, mixed arrays, unresolved targets and replay keep
-the general path. This leaves the eight-target dispatch limit unchanged.
+
+During retained replay the emitter has no current whole-program lambda
+sets. It can still resolve a single named global function directly from
+the current literal. The target must be capture-free, have a matching
+concrete closure type and need no evidence. Replay still checks the
+instance dependencies. An edit that mixes targets restores the general
+call, and reverting to the singleton restores the direct call.
+
+Owned parameters, mixed arrays and unresolved targets keep the general
+path. This leaves the eight-target dispatch limit unchanged.

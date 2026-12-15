@@ -326,3 +326,39 @@ io run (xs: #[U32]): U32 => return read xs
     assert!(stderr.contains("opt-totals: index_proven="), "{stderr}");
     assert_eq!(std::fs::read(output).unwrap(), bytes);
 }
+
+#[test]
+fn reverting_mixed_literals_restores_direct_calls_in_a_retained_session() {
+    let mut source = String::from(
+        "func apply (fs: #[U32 -> U32]) -> (x: U32): U32 =>\n  let acc = x\n  for f in fs:\n    acc := f acc\n  return acc\n",
+    );
+    for i in 1..=16 {
+        source.push_str(&format!("func f{i} (x: U32): U32 => return x + {i}\n"));
+    }
+    source.push_str("io run (x: U32): U32 =>\n  let acc = x\n");
+    for i in 1..=16 {
+        source.push_str(&format!("  acc := apply #[f{i}] acc\n"));
+    }
+    source.push_str("  return acc\n");
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", &source).unwrap();
+    let mut client = ProjectClient::open_with_compiler(
+        squidc_bin(),
+        &entry,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (targets, answer) in [("f1", 143), ("f2", 144), ("f1, f2", 145), ("f1", 143)] {
+        client.update(&entry, &source.replace("#[f1]", &format!("#[{targets}]")));
+        let built = client.build().unwrap();
+        built.assert_ok();
+        assert_eq!(call_u32(built.wasm(), "run", 7), answer);
+        if !targets.contains(',') {
+            assert!(!disassemble(built.wasm()).contains("call_indirect"));
+        }
+    }
+    client.close().unwrap();
+}

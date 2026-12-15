@@ -2852,3 +2852,84 @@ io run (xs: #[U32]): U32 =>
     let edited = update(&mut client, &changed);
     assert_eq!(call(&mut guest(&edited), "run", array([2, 4, 6])), U32(36));
 }
+
+#[test]
+fn guarded_offset_reduction_checks_tails_wraparound_and_retained_literals() {
+    let source = r#"io run (xs: #[U32]): U32 =>
+  let sum = 0
+  if xs.length >= 2:
+    for i in 0..(xs.length - 2):
+      sum := self + xs[i + 2]
+  return sum
+"#;
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let metadata = overlay_build(
+        source,
+        &BuildOptions {
+            emit_test_metadata: true,
+            ..opts.clone()
+        },
+        30,
+    );
+    metadata.assert_ok();
+    assert_no_bounds(&metadata, |_| true);
+    let (_project, mut client) = new_session(source, opts);
+    let built = client.build().unwrap();
+    let mut vm = guest(&built);
+    for n in [0u32, 1, 2, 3, 17, 18, 19, 34, 37] {
+        let expected = (2..n).fold(0u32, |s, i| s.wrapping_add(u32::MAX - i));
+        assert_eq!(
+            call(&mut vm, "run", array((0..n).map(|i| u32::MAX - i))),
+            U32(expected)
+        );
+    }
+    for edited in [
+        source.replace("i + 2", "i + 3"),
+        source.replace("length - 2", "length - 1"),
+        source.replace("length >= 2", "length >= 1"),
+    ] {
+        let n = if edited.contains(">= 1") { 1 } else { 35 };
+        let changed = update(&mut client, &edited);
+        guest(&changed).call_expect_trap("run", array(0..n));
+        let restored = update(&mut client, source);
+        assert_eq!(call(&mut guest(&restored), "run", array(0..4)), U32(5));
+    }
+}
+
+#[test]
+fn conditional_append_checks_capacity_and_invalidates_the_helper_summary() {
+    let source = r#"func append (xs: own #[U32]) -> (i: U32): #[U32] =>
+  if (i & 1) == 0:
+    return @storage.push xs i
+  return xs
+io run (n: U32): #[U32] =>
+  let xs: #[U32] = Array.with_capacity n
+  for i in 0..n:
+    xs := append self i
+  return xs
+"#;
+    let (_project, mut client) = new_session(source, BuildOptions::default());
+    let first = client.build().unwrap();
+    let mut vm = guest(&first);
+    for n in [0u32, 1, 2, 31, 32, 513] {
+        assert_eq!(call(&mut vm, "run", U32(n)), array((0..n).step_by(2)));
+    }
+    let small = source.replace("with_capacity n", "with_capacity 1");
+    let fallback = update(&mut client, &small);
+    assert_eq!(
+        call(&mut guest(&fallback), "run", U32(513)),
+        array((0..513).step_by(2))
+    );
+    let two = source.replace(
+        "return @storage.push xs i",
+        "let more = @storage.push xs i\n    return @storage.push more i",
+    );
+    let changed = update(&mut client, &two);
+    assert_eq!(
+        call(&mut guest(&changed), "run", U32(513)),
+        array((0..513).step_by(2).flat_map(|i| [i, i]))
+    );
+}

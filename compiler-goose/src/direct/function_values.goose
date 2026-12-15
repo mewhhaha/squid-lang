@@ -1200,7 +1200,11 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                 let ll = w(g, left, 0);
                 let rl = w(g, right, 0);
                 for ai in 0..f.checked_affines_len {
-                    if f.checked_affines[ai].base == ll {
+                    if f.checked_affines[ai].base == 0xffffffff {
+                        // A patched offset could exceed the range margin.
+                        if rk { useConstU32(rc); }
+                        if lk { useConstU32(lc); }
+                    } else if f.checked_affines[ai].base == ll {
                         recordCheckedAdd(f, w(g, popped, 0), ll, rl, 0, false);
                         matched_affine = true;
                         break;

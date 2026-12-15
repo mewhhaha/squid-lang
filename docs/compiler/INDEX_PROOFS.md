@@ -1007,3 +1007,27 @@ An element write can preserve length while still requiring allocation
 bookkeeping. Unknown dispatch, a possible resize, a generic callee or
 an exhausted budget leaves the original fallback in place. These facts
 do not establish termination, stack usage, or a public resource contract.
+
+### Guarded offsets and conditional appends
+
+For a range ending at `length - c`, the emitter can carry the subtraction
+through the copy of the range limit when a dominating check proves
+`length >= c` and the loop preserves length. Then `i < length - c` implies
+`i + k < length` for a nonnegative constant `k <= c`. The guard, margin
+and offset must be reconsidered when the corresponding literals change.
+
+The SIMD reduction path also recognizes U32 sums and XORs over
+`xs[i + k]` for constant offsets 1 through 16. It widens both operands
+before checking `end + k <= xs.length`. If this fails, the scalar loop
+runs from the original start. A successful vector loop leaves the
+original index expression in the scalar tail.
+
+For an owned array carried around a range loop, a conditional push can
+increase the length by at most one per iteration. The emitter recognizes
+a direct conditional and a two-argument helper that returns the original
+owner when it skips the push. The predicate and value must be scalar
+expressions independent of the owner. The caller records a dependency on
+the helper body so a same-signature edit can invalidate this bound.
+The existing widened capacity check uses the entire trip count as an
+upper bound. Insufficient capacity leaves the ordinary growing path in
+place. Explicit `@[noinline]` helpers keep their own checks.
