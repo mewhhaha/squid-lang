@@ -1,0 +1,9 @@
+io run (n: U32): U32 =>
+  let xs = @array.generate 5 (func (i: U32) => return i + 10)
+  let i = n & 7
+  let a = (n >> 3) & 7
+  let b = (n >> 6) & 7
+  let c = (n >> 9) & 7
+  if i < a and a < b and b < c and c <= xs.length:
+    return xs[i + 2]
+  return 0

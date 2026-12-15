@@ -1048,3 +1048,74 @@ only the currently live non-strict edges after the strict first step.
 The search follows each edge at most once, with up to 17 visits
 and 16 edge inspections per visit. There is no separate cache of transitive conclusions
 to survive a join, owner invalidation or a change to the guard.
+
+## Publishing facts in runtime-index builds
+
+Use `squid build entry.sq out.wasm --runtime-index-checks` for a project
+that permits unresolved indices. The default strict mode still diagnoses
+missing proofs. The two switches `--require-index-proofs` and
+`--runtime-index-checks` conflict.
+
+In both fresh and retained project builds, a small runtime-index project
+can use the project proof walk before emission. It starts with an empty
+table. Unknown accesses keep their checks. A compound update needs all
+of its selectors proved. An inferred helper requirement is provisional
+until the use inventory and visited calls agree, including transitively
+forwarded requirements. A missing caller, unresolved callback or failed
+precondition discards the provisional table. The compiler retries with
+inference disabled so independent proofs can survive. An unsuccessful
+retry leaves only the emitter's local optimizations.
+
+The walk skips projects above 64 modules, 65,536 total Core nodes or
+8,192 non-library nodes. It records at most 64 distinct requirements.
+These limits bound the work and leave the large game on the local path.
+With `--report-alloc`, `index-proof` gives candidate and published counts,
+whether caller evidence was rolled back and whether the project exceeded
+the size budget. Candidates count potentially relevant Core operations,
+including updates. They do not measure executed checks. A changed project
+with published marks in the old or new generation cannot reuse the old
+scalar patches. The table is recomputed for the current inputs.
+
+### Comparing nonzero offsets
+
+For `xs[i + k]`, a live unsigned comparison `a <= b` establishes a
+minimum distance of zero from a to b. Strict comparison contributes
+one. Reversing the operands handles greater-than comparisons. Starting
+at i, the pass adds distances along a path and keeps the larger of two
+known lower bounds. A path to the current length with distance greater
+than k proves both that addition cannot wrap and that the access fits.
+The pass never treats a wrapping sum as a mathematical ordering.
+
+The domain uses local U32 bindings and a current owner. It consumes
+facts already in scope, so a branch join only contributes comparisons
+still guaranteed on the continuation. Owner replacement disables the
+extra proof. No relation is carried to the next loop iteration by this
+search. It considers offsets below 16, at most 16 locals and 32 live
+facts, and stops after 16 rounds or at a fixed point. At most 512 edge
+visits are possible per search. It can stop early with a sufficient
+path. An incomplete search supplies no additional proof.
+
+### Recursive array parameters
+
+The worker and external helper checks use the same parameter footprint.
+They grow a set of possible aliases and union writes and resizes, then
+verify that loop-carried values belong to the same set. A result alias
+must agree across all returns and recursive members to remove a returned
+handle. Every recursive edge must forward the corresponding parameter or
+a tracked alias. Tail jumps bind worker locals directly and cannot use a
+new owner handle in place of its checked base and length.
+
+A footprint allows six scans of 2,048 nodes and a 1,024-step carry check.
+Filling the 64-binding table, running out of steps or failing to converge
+leaves ordinary parameter passing in place. `footprint` reports the
+parameter, number of aliases and recursive members, writes, resizes and
+return position when established. A possible escape or unsupported use
+and an exhausted budget have distinct outcomes.
+
+`storage-summary` reports observed operations, including possible reads,
+writes, owner creation, copying, growth, callbacks, traps and effects.
+When the walk stops early these are partial observations. An open effect
+row stays open even when all inspected bodies use only arithmetic.
+A length fact does not prove purity or termination. Unknown operations
+still prevent the length optimization. For concrete examples see the
+[qualification runs](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md).

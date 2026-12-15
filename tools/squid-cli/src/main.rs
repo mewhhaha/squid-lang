@@ -56,7 +56,7 @@ Project options:
   --std-root DIR            Standard library directory (defaults to bundled std/)
   --alias PREFIX/=DIR       Import path alias (repeatable)
   --dependencies FILE       Use a checked .sqdep bundle
-  --runtime-index-checks    Match a runtime-checked session when creating or using a bundle
+  --runtime-index-checks    Keep checks for unproved accesses in builds and bundles
   --require-index-proofs    Require bounds proofs for direct indexing in project source
   --input-mode project|source
   --stack-mb 1..1024        Wasm stack memory budget in MiB (default: 128)
@@ -65,6 +65,11 @@ Project options:
   --wasi                    Emit a WASI preview 1 _start module (stdin -> stdout)
   --wasi-buffered-stdin     Treat short WASI fd_read as EOF (avoids trailing EOF read on files/pipes)
   --wasm-opt[=LEVEL]        Run Binaryen wasm-opt (O2, O3, O4, Os, Oz, none; default: O2 guest, O4 with --wasi)
+  --function NAME           Check the emitted Wasm function (needs Python 3 and wasm2wat)
+  --require PROPERTY        Require no-indirect, no-growth, no-owner, no-scratch or no-bounds
+  --max-scratch BYTES       Limit additional temporary stack use
+  --max-payload BYTES       Limit cumulative scratch and array payload requests
+  --max-journal BYTES       Limit additional undo bytes
   --report-alloc            Print allocation tiers and optimization decisions to stderr (build)
   --export NAME             Target Squid export for --wasi (default: sole export, main, or solve)
   --relaxed-simd            Enable Wasm 3.0 relaxed SIMD (FMA, min/max, trunc)
@@ -462,6 +467,44 @@ impl StagedWasm {
         }
     }
 
+    // Keep diagnostics separate from the module. Only publish a checked
+    // build once the checker has accepted the exact staged bytes.
+    fn check_policy(
+        &self,
+        dest: &str,
+        entry: &str,
+        remarks: &str,
+        policy: &[String],
+        json: bool,
+    ) -> std::io::Result<i32> {
+        let log = Self::create(Path::new(dest))?;
+        fs::write(&log.0, remarks)?;
+        let result = Command::new("python3")
+            .args([
+                "-I",
+                "-c",
+                include_str!("../../../scripts/check_optimizations.py"),
+            ])
+            .arg(&self.0)
+            .arg("--report")
+            .arg(&log.0)
+            .arg("--entry")
+            .arg(entry)
+            .args(policy)
+            .output()?;
+        eprint!("{}", String::from_utf8_lossy(&result.stderr));
+        if result.status.success() {
+            let bytes = fs::copy(&self.0, dest)?;
+            if !json {
+                println!("{dest}: {bytes} bytes, optimization checks passed");
+            }
+        }
+        if json {
+            print!("{}", String::from_utf8_lossy(&result.stdout));
+        }
+        Ok(result.status.code().unwrap_or(1))
+    }
+
     fn finish_wasi(
         &self,
         dest: &str,
@@ -535,6 +578,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     let mut aot_out: Option<String> = None;
     let mut aot_opts = aot_run::AotBuildOptions::default();
     let mut aot_extra: Vec<String> = Vec::new();
+    let mut policy = Vec::new();
 
     let mut i = 1usize;
     while i < args.len() {
@@ -542,6 +586,18 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
         if arg == "--json" {
             json = true;
             i += 1;
+        } else if command == "build"
+            && matches!(
+                arg,
+                "--function" | "--require" | "--max-scratch" | "--max-journal" | "--max-payload"
+            )
+        {
+            let Some(value) = args.get(i + 1).filter(|v| !v.starts_with("--")) else {
+                eprintln!("Missing value for {arg}");
+                return 2;
+            };
+            policy.push(format!("{arg}={value}"));
+            i += 2;
         } else if command == "build" && arg == "--wasi" {
             wasi = true;
             i += 1;
@@ -677,11 +733,29 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     }
 
     if options.iter().any(|arg| arg == "--runtime-index-checks")
-        && (options.iter().any(|arg| arg == "--require-index-proofs")
-            || (command != "dependencies" && !options.iter().any(|arg| arg == "--dependencies")))
+        && options.iter().any(|arg| arg == "--require-index-proofs")
     {
-        eprintln!("--runtime-index-checks requires a dependency bundle and conflicts with --require-index-proofs");
+        eprintln!("--runtime-index-checks conflicts with --require-index-proofs");
         return 2;
+    }
+    let report = options.iter().any(|arg| arg == "--report-alloc");
+    if !policy.is_empty() {
+        if policy
+            .iter()
+            .filter(|arg| arg.starts_with("--function="))
+            .count()
+            != 1
+            || wasi
+            || wasm_opt
+            || aot
+            || options.iter().any(|arg| arg == "--dependencies")
+        {
+            eprintln!("Optimization checks require one --function and a plain Wasm project build");
+            return 2;
+        }
+        if !report {
+            options.push("--report-alloc".to_string());
+        }
     }
     if command == "dependencies" && destination.is_none() {
         eprintln!("Usage: squid dependencies <ENTRY.sq> <OUTPUT.sqdep> [project options]");
@@ -729,7 +803,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
     ];
     let mut staged_file = None;
     if let Some(dest) = &destination {
-        if wasi || wasm_opt {
+        if wasi || wasm_opt || !policy.is_empty() {
             let stage = match StagedWasm::create(Path::new(dest)) {
                 Ok(file) => file,
                 Err(e) => {
@@ -765,6 +839,21 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             return 1;
         }
     };
+
+    if res.success && !policy.is_empty() {
+        if report {
+            eprint!("{}", res.stderr);
+        }
+        let stage = staged_file.as_ref().unwrap();
+        let dest = destination.as_deref().unwrap();
+        return match stage.check_policy(dest, &entry, &res.stderr, &policy, json) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("Optimization check failed for {dest}: {error}");
+                1
+            }
+        };
+    }
 
     if json && ((!wasi && !wasm_opt) || !res.success) {
         if !res.stdout.is_empty() {

@@ -343,6 +343,18 @@ runs Binaryen's `wasm-opt` on both standard guest modules (default `O2`) and `--
 out-of-line. Pass `--report-alloc` to inspect static `.bss`, zero-copy `.rodata` view, stack, and
 heap storage placement decisions. Requires `wasm-opt` on your `PATH` when enabled.
 
+For a plain Wasm build, `--runtime-index-checks` permits unresolved array
+indices and keeps their runtime traps. To enforce a specific optimization,
+name an emitted function and request a property. A failed or inconclusive
+check leaves the previous module in place.
+
+```sh
+squid build examples/scalar.sq scalar.wasm --function answer --require no-indirect --json
+```
+
+[Optimization checks and byte limits](docs/compiler/RECEIPTS.md) use Python 3
+and WABT only when requested.
+
 ### Reuse a library across builds
 
 Create a small `library.sq` entry that imports the modules your apps share.

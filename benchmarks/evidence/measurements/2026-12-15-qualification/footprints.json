@@ -1,0 +1,184 @@
+[
+ {
+  "case": "pass",
+  "footprint": {
+   "kind": "footprint",
+   "unit": 2,
+   "offset": 65,
+   "parameter": 0,
+   "aliases": 1,
+   "members": 1,
+   "outcome": "bounded",
+   "write": "absent",
+   "resize": "absent",
+   "result": "owner"
+  },
+  "measured": [
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   },
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   }
+  ],
+  "bytes": 4936,
+  "freshUs": 4773,
+  "sessionUs": 7426,
+  "peakKiB": 22188
+ },
+ {
+  "case": "write",
+  "footprint": {
+   "kind": "footprint",
+   "unit": 2,
+   "offset": 65,
+   "parameter": 0,
+   "aliases": 2,
+   "members": 1,
+   "outcome": "bounded",
+   "write": "possible",
+   "resize": "absent",
+   "result": "owner"
+  },
+  "measured": [
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   },
+   {
+    "result": 8,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   }
+  ],
+  "bytes": 4953,
+  "freshUs": 5222,
+  "sessionUs": 3851,
+  "peakKiB": 24960
+ },
+ {
+  "case": "grow",
+  "footprint": {
+   "kind": "footprint",
+   "unit": 2,
+   "offset": 65,
+   "parameter": 0,
+   "aliases": 2,
+   "members": 1,
+   "outcome": "bounded",
+   "write": "possible",
+   "resize": "possible",
+   "result": "owner"
+  },
+  "measured": [
+   {
+    "result": 3,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   },
+   {
+    "result": 3,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   }
+  ],
+  "bytes": 5024,
+  "freshUs": 4899,
+  "sessionUs": 2471,
+  "peakKiB": 25856
+ },
+ {
+  "case": "escape",
+  "footprint": {
+   "kind": "footprint",
+   "unit": 2,
+   "offset": 65,
+   "parameter": 0,
+   "aliases": 1,
+   "members": 1,
+   "outcome": "escape-or-unsupported"
+  },
+  "measured": [
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   },
+   {
+    "result": 8,
+    "create": 0,
+    "open_array": 2,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   }
+  ],
+  "bytes": 5076,
+  "freshUs": 4651,
+  "sessionUs": 2292,
+  "peakKiB": 25880
+ },
+ {
+  "case": "restore",
+  "footprint": {
+   "kind": "footprint",
+   "unit": 2,
+   "offset": 65,
+   "parameter": 0,
+   "aliases": 1,
+   "members": 1,
+   "outcome": "bounded",
+   "write": "absent",
+   "resize": "absent",
+   "result": "owner"
+  },
+  "measured": [
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   },
+   {
+    "result": 2,
+    "create": 0,
+    "open_array": 1,
+    "push": 0,
+    "stack": 0,
+    "release": 3
+   }
+  ],
+  "bytes": 4936,
+  "freshUs": 5250,
+  "sessionUs": 2137,
+  "peakKiB": 25880
+ }
+]

@@ -1,11 +1,20 @@
 # Checking emitted code
 
-Use `scripts/check_optimizations.py` as a build step on an unmodified
-Squid ABI 8 module with its name section intact. It needs Python 3 and
-WABT. No checks run on an ordinary build. The tool writes one JSON receipt
-to stdout. A violated **or unknown** requirement exits 1 with the first
-relevant call path on stderr. A missing or ambiguous function fails the
-command. The receipt is about one concrete emitted function and the
+Run `squid build` with `--function` to check a plain project build.
+The CLI stages the unmodified ABI 8 module and checks it before copying
+it to the destination. A violation or unknown result for a required
+property exits 1 and leaves a previous output untouched. Use `--json`
+for one machine-readable receipt, including `success`, `failures`,
+and `sourceHints`. Without a requested property or limit, `--function`
+reports observations without rejecting unknown properties.
+
+Checks require Python 3 and WABT. The checker is embedded in the CLI.
+Ordinary builds do not launch it. WASI, AOT, Binaryen and dependency
+bundle builds are outside this command's scope. Use
+`scripts/check_optimizations.py` on an existing unmodified module with
+its name section intact.
+
+The receipt is about one concrete emitted function and the
 application code it directly or transitively calls, excluding the export
 wrapper. Give a source name such as `run` or an exact WAT symbol such as
 `'$named.run#0'` to select an instance.
@@ -17,15 +26,24 @@ its dispatch and scratch budgets.
 
 ```sh
 d=benchmarks/evidence/measurements/2026-12-15-evidence
+squid build "$d/state.sq" build/receipts/state.wasm --function run \
+  --require no-indirect --max-scratch 48 --max-journal 0 --json
+```
+
+To run the same check in two steps, keep the compiler's diagnostics.
+
+```sh
 mkdir -p build/receipts
 compiler-goose/build/squidc-goose build-project "$d/state.sq" build/receipts/state.wasm \
   --std-root std --prelude std/prelude.sq --report-alloc 2>build/receipts/state.log
 python3 scripts/check_optimizations.py build/receipts/state.wasm --function run \
-  --report build/receipts/state.log --require no-indirect --max-scratch 48
+  --report build/receipts/state.log --entry "$d/state.sq" \
+  --require no-indirect --max-scratch 48 --max-journal 0
 ```
 
-A limit of 47 fails. One state cell and two frames each occupy a
-16-byte slot. Requiring `no-scratch` also fails and identifies a
+A limit of 47 fails with `scratch limit 47 B, upper bound 48 B`.
+The source hints identify state operations on lines 6 and 7. One state
+cell and two frames each occupy a 16-byte slot. Requiring `no-scratch` also fails and identifies a
 `runtime.stack` request. When only the final value matters and there
 are no other consumers of the state effect, the loop can use a scalar
 accumulator.
@@ -75,11 +93,48 @@ the entire aligned payload is charged even if the runtime chooses a heap
 fallback. An undo record costs its payload rounded up to 4, plus 8 for
 address and size. The journal's backing reservation, stack chunk capacity,
 native call stack, persistent and heap bytes are separate. A zero journal
-bound permits no undo records. Both branches and all sequential charges
-are summed without credit for rewind, which is conservative across early
-exits and nested rollback. A dynamic size, positive charge in a loop,
+bound permits no undo records. The model takes the larger of two
+`if` arms and sums sequential charges without credit for rewind.
+It can overestimate peaks across early returns and nested rollback.
+`--max-payload` bounds cumulative logical payload bytes requested by
+stack and literal-array allocations. A stack-backed array counts once.
+A fallback to heap uses the same payload charge. Allocator headers,
+owner descriptors, undo storage and reserved chunks are outside it. A dynamic size, positive charge in a loop,
 recursion or an unsupported operation can produce a null bound. These
 checks do not infer a general allocation-volume bound.
+
+### Input-dependent allocation
+
+Version 2 receipts can also give `symbolicBytes` for checked array
+allocations whose lengths are unmodified i32 arguments of the selected
+Wasm function. The parameter number is zero-based in the emitted signature.
+Interpret the argument as unsigned. Add the constant to the sum of each
+parameter times its stride, rounding each product up to its alignment.
+For example, the [two-branch case](../../benchmarks/evidence/measurements/2026-12-15-qualification/dynamic.sq)
+gives `16 + align16(4 * n)`. The 16-byte fixed branch and the variable
+branch are mutually exclusive. Counting both is conservative.
+
+The checker requires an explicit unsigned length guard before shifting
+the size, with a product within the runtime's capacity mask. It declines
+unknown size producers, repeated charges inside loops and symbolic
+parameters that would need substitution from a callee. Only numeric
+bounds can satisfy an unconditional command-line limit.
+
+### Conditional capacity
+
+For a recognized loop carrying one owner through a conditional append,
+the `capacity` remark includes an upper bound in bytes. At stride four
+a loop over 2..7 with three live elements needs at most 32 bytes.
+The fast branch uses the widened comparison and makes no growth requests.
+If space is insufficient the original checked path can still grow.
+A second push or an unrecognized helper loses the formula.
+
+`append_bound(stride, start, end, length, capacity)` evaluates this
+formula with unbounded Python integers for U32 range limits and a
+30-bit byte capacity. Its `fits` result applies only to the loop entry
+state supplied. It cannot certify the module-wide `no-growth` policy.
+The [measured cases](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
+exercise reversed ranges, exact fit, insufficient capacity and overflow.
 
 ## Dependencies and diagnostics
 
@@ -98,6 +153,9 @@ A receipt lists dependency digests, reused and recomputed bodies, and
 the status and call path for each property. Operation numbers are
 one-based WABT instructions within a function. `--report` includes the
 compiler's module-wide decision hints with source unit, byte offset
-and instance. They are advisory and may include other functions. The
+and instance. For an explicit `--entry` the checker also resolves that
+file's offsets to one-based lines and Unicode columns. It only opens the
+specified source file. Other units retain byte offsets. Source hints
+filter by operation and instance and can include inlined calls. The
 checker never uses the log as proof or assumes an exact source mapping
 for a generated instruction.

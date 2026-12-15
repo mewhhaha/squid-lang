@@ -205,3 +205,21 @@ First-class operation values, operations in separately emitted helpers
 without a local frame, and deeper stacks use the usual runtime lookup.
 `--report-alloc` identifies `lexical-frame` and `lexical-target` decisions
 by unit, byte offset and emitting instance.
+
+## Checking decisions after edits
+
+For large sets, `--report-alloc` reports the number of members, the
+decision to keep an indirect call and the result of the storage and
+division checks separately. An open ambient effect row can occur on a
+pure arithmetic body. The compiler keeps that row open and scans the
+actual operations of every member to establish the narrower properties.
+A call outside the analyzed set or an unsupported operation prevents
+a positive conclusion. `SQUID_LSS_TRACE=1` logs the seven phase durations
+in microseconds, and `membership_bytes` counts the retained set entries
+alone. The [edit study](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
+compares fresh, retained and disabled-specialization execution.
+
+Handler diagnostics now distinguish a missing lexical context, a depth
+limit and a missing matching frame. A dynamic handler can still avoid
+the frame search while keeping an indirect call. Inspect the final
+module with [optimization checks](RECEIPTS.md) to enforce a requirement.

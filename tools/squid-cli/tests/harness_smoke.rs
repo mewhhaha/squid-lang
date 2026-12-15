@@ -511,3 +511,115 @@ fn fresh_process_validates_project_artifact_before_reuse() {
     assert!(recovered.metrics.cache_misses.unwrap() > 0);
     assert_eq!(read_result(recovered.wasm()), AbiValue::U32(12));
 }
+
+#[test]
+fn build_policy_checks_the_delivered_wasm_and_preserves_a_good_output() {
+    let project = TempProject::new().unwrap();
+    let good = "io run (xs: #[U32]): U32 =>\n  if xs.length > 0:\n    return xs[0]\n  return 0\n";
+    let entry = project.write("main.sq", good).unwrap();
+    let dest = entry.with_extension("wasm");
+    let build = || {
+        run_squid([
+            "build",
+            entry.to_str().unwrap(),
+            dest.to_str().unwrap(),
+            "--runtime-index-checks",
+            "--function",
+            "run",
+            "--require",
+            "no-bounds",
+            "--require",
+            "no-indirect",
+            "--max-journal",
+            "0",
+            "--json",
+        ])
+        .unwrap()
+    };
+    let accepted = build();
+    assert!(accepted.assert_ok().stdout.contains("\"success\": true"));
+    let wasm = std::fs::read(&dest).unwrap();
+    assert!(wasm.starts_with(b"\0asm"));
+    project
+        .write("main.sq", "io run (xs: #[U32]): U32 => return xs[0]\n")
+        .unwrap();
+    let rejected = build();
+    assert_eq!(rejected.code, Some(1));
+    assert!(rejected.stdout.contains("\"success\": false"));
+    assert!(rejected.stderr.contains("no-bounds violated"));
+    assert!(rejected.stderr.contains("main.sq:1:36"));
+    assert_eq!(std::fs::read(&dest).unwrap(), wasm);
+}
+
+#[test]
+fn payload_contract_uses_the_larger_branch_and_rejects_an_unknown_size() {
+    let project = TempProject::new().unwrap();
+    let source = r#"@[noinline]
+func read (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+io run (n: U32): U32 =>
+  if n == 0:
+    let xs: #[U32] = #[n, 2]
+    return read xs n
+  else:
+    let ys: #[U32] = #[0, n, 2, 3, 4]
+    return read ys n
+"#;
+    let entry = project.write("main.sq", source).unwrap();
+    let dest = entry.with_extension("wasm");
+    let build = |limit| {
+        run_squid([
+            "build",
+            entry.to_str().unwrap(),
+            dest.to_str().unwrap(),
+            "--runtime-index-checks",
+            "--function",
+            "run",
+            "--max-payload",
+            limit,
+        ])
+        .unwrap()
+    };
+    build("32").assert_ok();
+    assert_eq!(build("31").code, Some(1));
+    project
+        .write(
+            "main.sq",
+            &source.replace("#[0, n, 2, 3, 4]", "@array.fill n 0u32"),
+        )
+        .unwrap();
+    let unknown = build("4096");
+    assert_eq!(unknown.code, Some(1));
+    assert!(unknown.stderr.contains("unknown via"), "{}", unknown.stderr);
+}
+
+#[test]
+fn build_policy_locates_growth_in_a_separately_emitted_helper() {
+    let project = TempProject::new().unwrap();
+    let entry = project
+        .write(
+            "main.sq",
+            r#"@[noinline]
+func apply (n: U32): U32 =>
+  let xs: #[U32] = #[n]
+  xs := self.push n
+  return xs.length
+io run (n: U32): U32 => return apply n
+"#,
+        )
+        .unwrap();
+    let dest = entry.with_extension("wasm");
+    let result = run_squid([
+        "build",
+        entry.to_str().unwrap(),
+        dest.to_str().unwrap(),
+        "--function",
+        "run",
+        "--require",
+        "no-growth",
+    ])
+    .unwrap();
+    assert_eq!(result.code, Some(1));
+    assert!(result.stderr.contains("$named.apply#"), "{}", result.stderr);
+    assert!(result.stderr.contains("main.sq:4:9"), "{}", result.stderr);
+    assert!(!dest.exists());
+}
