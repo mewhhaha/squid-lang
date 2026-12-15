@@ -62,16 +62,15 @@ function Home() {
           <div className="feature-text">
             <h2>Done before you look up.</h2>
             <p>
-              Squid {measurements.gdevVersion} compiled all {measurements.modules} modules of Gdev
-              from scratch in {measurements.coldMs} ms to WebAssembly on a Ryzen 7 7800X3D —{" "}
-              {measurements.fasterThanPrevPercent}% faster than {measurements.prevVersion} — and{" "}
-              {measurements.nativeMs} ms end-to-end to native x64 through <code>wtime-aot</code>.
+              Squid {VERSION} for Linux x64 compiled all {measurements.modules} modules of Gdev from
+              scratch in {measurements.coldMs} ms on a Ryzen 7 7800X3D. Taking that WebAssembly all
+              the way to a native x64 library with <code>wtime-aot</code> took{" "}
+              {measurements.nativeMs} ms in total.
             </p>
             <p>
-              In an earlier run with Squid 0.11.1, editing a lighting preset took{" "}
-              {measurements.editMs} ms to rebuild. Across 16 programs, that release used{" "}
-              {measurements.vsCpp} times as much CPU time as expert C++ at runtime, measured by
-              geometric mean.
+              With the project open, toggling the sun in a lighting preset took{" "}
+              {measurements.editMs} ms to rebuild. Squid checked the inputs again, reused{" "}
+              {measurements.modules - 1} modules and patched four constants in the WebAssembly.
             </p>
             <p className="small">
               Build times are medians. <a href={links.benchmarks}>See the measurements</a>.

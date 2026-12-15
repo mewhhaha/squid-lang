@@ -1,7 +1,6 @@
 import measurements from "./measurements.json";
 
-/** The release the site advertises. Bump it when a new Squid ships. */
-export const VERSION = "0.15.0";
+export const VERSION = measurements.gdevVersion;
 
 // Match the shake to the measured median cold Gdev build.
 export const GAME_BUILD_MS = measurements.coldMs;
@@ -16,7 +15,7 @@ export const links = {
   idioms: file("IDIOMS.md"),
   guide: file("docs/language/guide.md"),
   spec: file("docs/language/spec.md"),
-  benchmarks: file("BENCHMARK.md"),
+  benchmarks: file("benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md"),
   planets: file("website/src/planets/planets.sq"),
   samples: `${REPO}/tree/main/website/samples/tour`,
   license: file("LICENSE"),

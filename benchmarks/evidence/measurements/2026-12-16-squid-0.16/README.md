@@ -1,10 +1,19 @@
 # Gdev with Squid 0.16.0
 
-A lighting change took **17.77 ms** in an open project. From a new process with
-automatic worker selection, the compiler took **378 ms** to deliver the Wasm
-module and **552 ms** including x64 compilation. All three are wall time medians.
+The [Linux x64 release](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0)
+rebuilt a lighting change in **17.39 ms**. From a new process with automatic
+worker selection, the compiler took **393 ms** to deliver the Wasm module
+and **588 ms** including x64 compilation. All three are wall time medians.
 
 ![Gdev build times and 180-frame V8 replay](overview.svg)
+
+The [packaged compiler run](linux-x64.json) used GitHub Actions' Linux x64
+archive (SHA-256 `5a02e46b76bce529776df56f66871d0702a925a60e77ce09820511d908af89e5`).
+It reproduced both single-worker Wasm hashes from the local candidate.
+We used the same protocol as below, with 40 lighting toggles (p95 22.98 ms)
+and 11 fresh builds. For comparison, the local build gave 17.77 ms, 378 ms
+and 552 ms respectively. The chart combines the package build timings with
+the separate local replay experiment.
 
 ## What changed
 
@@ -30,7 +39,7 @@ billion user instructions respectively. Median elapsed time went from
 Goose binaries of the same version. PGO adds a training build and requires
 the matching LLVM profile tools.
 
-## Measurements
+## Local compiler comparison
 
 Linux x64, Ryzen 7 7800X3D, 16 logical CPUs. The baseline was the development
 compiler at `6b57a7a6`. The candidate used the 0.16.0 sources with Clang 23,
@@ -63,7 +72,7 @@ in [integration.json](integration.json) include sampled resident sizes.
 The eight-worker runs alternated order with a new compiler for each build.
 The candidate was faster in 12 of 12 pairs. Both revisions produced multiple
 parallel Wasm hashes. The correctness and runtime checks use single-worker
-modules. The default-worker numbers at the top use 11 additional candidate
+modules. The automatic worker measurements in each run use 11 additional candidate
 builds timed from process launch through the full Wasm reply, then through
 writing the module and running uncached `wtime-aot --backend x64 --cdylib
 --guard-pages`. Fresh processes can use the OS page cache.
@@ -95,7 +104,7 @@ limits was unchanged at 66,702 bytes.
 
 ## Remaining cost
 
-The edits are still 7.77 ms above 10 ms and the eight-worker build is 50.19 ms
+The local edits are still 7.77 ms above 10 ms and the eight-worker build is 50.19 ms
 above 300 ms. A separate instrumented run put about 10 ms in loading and
 about 2 ms in asset work. A low-effort follow-up is to batch file acquisition
 and reuse scratch space. Saving even a fifth of load time would recover about
@@ -120,6 +129,10 @@ NEW=compiler-goose/build/squidc-goose-pgo
 python3 "$D/measure.py" "$BASE" "$NEW" "$AOT" > "$D/builds.json"
 PYTHONPATH=. python3 "$M/2026-12-13-gdev-methods/instructions.py" "$BASE" "$NEW" --pairs 12 > pairs.jsonl
 ```
+
+To repeat the package measurements, run `measure.py` with the extracted
+`bin/squidc` and `bin/wtime-aot` in place of `NEW` and `AOT`, saving its
+output as `linux-x64.json`.
 
 The instruction counter requires Linux x86-64 with permission to count
 user instructions. For the integration summary, use the [integration

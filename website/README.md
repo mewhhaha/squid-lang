@@ -64,14 +64,12 @@ The code the page quotes is cut from `planets.sq` when the site is built, by
 the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
-The page shakes for the median cold Gdev build measured with the Squid
-version recorded in `gdevVersion` (`coldMs` in `src/measurements.json`, along
-with `nativeMs` for the end-to-end `wtime-aot` x64 build and
-`fasterThanPrevPercent` against `prevVersion`). The edit and runtime numbers
-and the three-way native build comparison still refer to the 0.11.1
-measurements.
-
-The version the pages advertise lives in `src/site.ts`.
+Set the advertised version and the measured Gdev build times together in
+`src/measurements.json`. Use the latest release only. The shake lasts
+`coldMs` milliseconds, the median fresh build to WebAssembly. The chart
+also shows `nativeMs` including x64 compilation and `editMs` for a lighting
+edit in an open project. Update the evidence link in `src/site.ts` and
+rebuild the planets with the same version.
 
 Pushing a change under `website/` to `main` runs
 `.github/workflows/pages.yml`, which checks the site and deploys it to GitHub

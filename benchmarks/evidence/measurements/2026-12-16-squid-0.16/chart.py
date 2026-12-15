@@ -4,7 +4,7 @@ from pathlib import Path
 from statistics import median
 
 root = Path(__file__).parent
-builds = json.loads((root / "builds.json").read_text())
+builds = json.loads((root / "linux-x64.json").read_text())
 replay = json.loads((root / "replay.json").read_text())
 rows = [
     ("Lighting edit", median(s["ms"] for p in builds["sessions"] for s in p["candidate"])),
@@ -18,7 +18,7 @@ svg = ['''<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="316" view
   <rect width="1000" height="316" rx="18" fill="#102535"/>
   <g font-family="system-ui, sans-serif" fill="#f3f7fa">
     <text x="32" y="46" font-weight="700" font-size="26">Building Gdev</text>
-    <text x="32" y="76" font-size="17" fill="#b9ccd7">339 modules · median wall time</text>
+    <text x="32" y="76" font-size="17" fill="#b9ccd7">339 modules · Linux x64 package</text>
     <path d="M624 30v254" stroke="#3c5766"/>
     <text x="654" y="46" font-weight="700" font-size="26">Replaying 180 frames</text>
     <text x="654" y="76" font-size="17" fill="#b9ccd7">V8 · median thread CPU time</text>''']

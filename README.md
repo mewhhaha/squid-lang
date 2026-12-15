@@ -18,9 +18,9 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
-![Squid 0.16.0 builds Gdev in 378 ms to Wasm and 552 ms to native x64. The lighting edit takes 18 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
+![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
-**[Squid 0.16.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0) rebuilt a lighting change in 18 ms.** Starting from scratch, it compiled the 339 modules of Gdev to WebAssembly in **378 ms**, or **552 ms** including native x64 compilation. These are medians on a Ryzen 7 7800X3D running Linux. [Measurements and reproduction steps](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md)
+**[Squid 0.16.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0) rebuilt a lighting change in 17 ms.** Starting from scratch, it compiled the 339 modules of Gdev to WebAssembly in **393 ms**, or **588 ms** including native x64 compilation. These are medians for the Linux x64 release package on a Ryzen 7 7800X3D. [Measurements and reproduction steps](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md)
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -245,7 +245,7 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 | Replay of 180 frames in V8, thread CPU | 26.29 ms | 7.97 ms | 3.30× faster |
 | Replay of 180 frames on native x64, thread CPU | 25.88 ms | 8.23 ms | 3.15× faster |
 
-The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The fresh builds above used eight workers for both compilers. The headline uses automatic worker selection.
+The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The table compares local builds using eight workers for fresh compilation. The headline uses the published Linux binary with automatic worker selection.
 
 The replay measures game logic, protocol handling and hashing. It excludes GPU rendering. The first hardware-rendered frame and its trace also matched the baseline byte for byte. [Gdev study](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Historical results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 

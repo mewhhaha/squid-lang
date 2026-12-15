@@ -549,7 +549,7 @@
     color: var(--fog);
   }
 
-  /* A race between compilers: bars that grow at one speed and stop when their build is done. */
+  /* Build times use bars that grow at one speed and stop when their build is done. */
 
   .race ol {
     display: grid;
@@ -609,18 +609,18 @@
     font-size: 0.875em;
   }
 
-  /* Every bar grows at the same speed, 20 times slower than its build ran, and shows its time when it stops. */
+  /* Every bar grows at the same speed, three times slower than its build ran, and shows its time when it stops. */
   @media (prefers-reduced-motion: no-preference) {
     .race [data-state="waiting"] :is(.race-bar, .race-time) {
       visibility: hidden;
     }
 
     .race [data-state="running"] .race-bar {
-      animation: race-grow calc(var(--ms) * 20ms) linear both;
+      animation: race-grow calc(var(--ms) * 3ms) linear both;
     }
 
     .race [data-state="running"] .race-time {
-      animation: race-stop 0.15s calc(var(--ms) * 20ms) both;
+      animation: race-stop 0.15s calc(var(--ms) * 3ms) both;
     }
   }
 

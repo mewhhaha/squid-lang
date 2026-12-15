@@ -1,15 +1,7 @@
 {
-  "gdevVersion": "0.15.0",
+  "gdevVersion": "0.16.0",
   "modules": 339,
-  "coldMs": 381,
-  "nativeMs": 624,
-  "fasterThanPrevPercent": 14.1,
-  "prevVersion": "0.14.0",
-  "editMs": 286,
-  "vsCpp": 0.6,
-  "buildCpuMs": {
-    "Squid": 52.9,
-    "Rust": 86.8,
-    "C++": 273.7
-  }
+  "coldMs": 393,
+  "nativeMs": 588,
+  "editMs": 17
 }

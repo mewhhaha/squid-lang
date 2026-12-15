@@ -2,12 +2,16 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import measurements from "../measurements.json";
 
-const RUNNERS = Object.entries(measurements.buildCpuMs).map(([name, ms]) => ({ name, ms }));
+const RUNNERS = [
+  { name: "Edit", ms: measurements.editMs },
+  { name: "Wasm", ms: measurements.coldMs },
+  { name: "x64", ms: measurements.nativeMs },
+];
 
 const SLOWEST = Math.max(...RUNNERS.map((runner) => runner.ms));
 
 /**
- * The three compilers as bars that grow at one speed and stop when their build
+ * The three build times as bars that grow at one speed and stop when their build
  * is done, slowed down so the difference can be watched. It runs once, when it
  * scrolls into view, and stands finished for anyone who asked for less motion.
  */
@@ -44,8 +48,8 @@ export function Race() {
         ))}
       </ol>
       <figcaption>
-        Squid 0.11.1, Rust and C++. Build CPU time from source to native code, geometric mean across
-        16 programs. The animation takes 20 ms per CPU millisecond.
+        Medians from 40 lighting changes with one worker and 11 fresh builds with automatic worker
+        selection. The x64 time includes the Wasm build.
       </figcaption>
     </figure>
   );

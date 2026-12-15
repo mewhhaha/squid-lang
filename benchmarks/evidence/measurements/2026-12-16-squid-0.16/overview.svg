@@ -4,19 +4,19 @@
   <rect width="1000" height="316" rx="18" fill="#102535"/>
   <g font-family="system-ui, sans-serif" fill="#f3f7fa">
     <text x="32" y="46" font-weight="700" font-size="26">Building Gdev</text>
-    <text x="32" y="76" font-size="17" fill="#b9ccd7">339 modules · median wall time</text>
+    <text x="32" y="76" font-size="17" fill="#b9ccd7">339 modules · Linux x64 package</text>
     <path d="M624 30v254" stroke="#3c5766"/>
     <text x="654" y="46" font-weight="700" font-size="26">Replaying 180 frames</text>
     <text x="654" y="76" font-size="17" fill="#b9ccd7">V8 · median thread CPU time</text>
     <text x="32" y="131" font-size="18">Lighting edit</text>
-    <rect x="202" y="113" width="9.46" height="22" rx="4" fill="#62e2ce"/>
-    <text x="590" y="131" font-size="19" font-weight="700" text-anchor="end">18 ms</text>
+    <rect x="202" y="113" width="8.70" height="22" rx="4" fill="#62e2ce"/>
+    <text x="590" y="131" font-size="19" font-weight="700" text-anchor="end">17 ms</text>
     <text x="32" y="185" font-size="18">Fresh Wasm</text>
-    <rect x="202" y="167" width="201.57" height="22" rx="4" fill="#93c3ff"/>
-    <text x="590" y="185" font-size="19" font-weight="700" text-anchor="end">378 ms</text>
+    <rect x="202" y="167" width="196.70" height="22" rx="4" fill="#93c3ff"/>
+    <text x="590" y="185" font-size="19" font-weight="700" text-anchor="end">393 ms</text>
     <text x="32" y="239" font-size="18">Fresh native x64</text>
     <rect x="202" y="221" width="294.00" height="22" rx="4" fill="#93c3ff"/>
-    <text x="590" y="239" font-size="19" font-weight="700" text-anchor="end">552 ms</text>
+    <text x="590" y="239" font-size="19" font-weight="700" text-anchor="end">588 ms</text>
     <text x="654" y="154" font-size="54" font-weight="750" fill="#62e2ce">3.30×</text>
     <text x="654" y="193" font-size="22">26.3 ms → 8.0 ms</text>
     <text x="654" y="231" font-size="17" fill="#b9ccd7">6b57a7a6 → Squid 0.16.0</text>
