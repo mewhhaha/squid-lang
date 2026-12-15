@@ -8298,6 +8298,12 @@ struct StorageFacts {
     division: bool = false,
     indirect: bool = false,
     grows: bool = false,
+    may_trap: bool = false,
+    effectful: bool = false,
+    open_row: bool = false,
+    callback: bool = false,
+    owner_allocation: bool = false,
+    shared_allocation: bool = false,
 }
 struct StorageWalk {
     targets: BindingRef[32] = [BindingRef { 0, 0 }; 32],
@@ -8316,6 +8322,20 @@ fn storageTarget(g: const Generator&, walk: StorageWalk&, target: BindingRef, ar
     // every operation independent of layout. Never infer no-allocation
     // for such a body or for a call through a closure.
     if body.scheme.variables.len != 0 { walk.facts.may_allocate = true; }
+    var arrow = tm.binding(target.binding).ty;
+    for i in 0..arity {
+        let node = tm.types.node(arrow);
+        if node.tag != types::Tag.function { break; }
+        if node.c != 0 {
+            let row = tm.types.row(node.c);
+            // An ambient row variable is also present on pure arithmetic
+            // under weakening. It precludes a closed effect claim, but
+            // every executed operation must still pass the body walk.
+            if row.tail != squid_check_effects::Tail.closed { walk.facts.open_row = true; }
+            if row.labels.len != 0 { walk.facts.effectful = true; }
+        }
+        arrow = node.b;
+    }
     for i in 0..walk.count { if walk.targets[i] == target { return true; } }
     if walk.count == 32 { walk.facts.exhausted = true; return false; }
     walk.targets[walk.count] = target;
@@ -8359,7 +8379,10 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
         if_value, if_stmt => { return child(n.a) && child(n.b) && child(n.c); },
         scalar, logical, associated => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
-            if n.op == core::Op.div || n.op == core::Op.rem { walk.facts.division = true; }
+            if n.op == core::Op.div || n.op == core::Op.rem {
+                walk.facts.division = true;
+                walk.facts.may_trap = true;
+            }
             return isCoreScalar(m, id) && child(n.a) && child(n.b);
         },
         array_op => {
@@ -8367,8 +8390,9 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
                 length, get => {
                     if !isCoreScalar(m, id) { return false; }
                     walk.facts.reads = true;
+                    if m.arrayOperation(id) == collections::Op.get { walk.facts.may_trap = true; }
                 },
-                set => { walk.facts.writes = true; walk.facts.may_allocate = true; },
+                set => { walk.facts.writes = true; walk.facts.may_allocate = true; walk.facts.may_trap = true; },
                 _ => { return false; },
             }
             for item in m.children(id) { if !child(item) { return false; } }
@@ -8379,6 +8403,7 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
             let steps = m.updateSelectors(id);
             if steps.len != 1 || steps[0].kind != core::UpdateKind.index { return false; }
             walk.facts.writes = true;
+            walk.facts.may_trap = true;
             walk.facts.may_allocate = true;
             return child(change.root) && child(steps[0].index) && child(change.value);
         },
@@ -8389,14 +8414,21 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
             return storageTarget(g, walk, g.resolve(m, call.target), call.arguments.len);
         },
         apply => {
+            walk.facts.callback = true;
             if g.s.replaying || !isCoreScalar(m, id) || m.node(n.a).tag != core::Tag.reference ||
                 localRef(m, n.a) == 0 || !child(n.b) { return false; }
             let off, count = squid_direct_lambda_sets::setOf(g, m.unit, n.a);
             return storageTargets(g, walk, off, count);
         },
+        array => { walk.facts.owner_allocation = true; return false; },
+        operation_value => { walk.facts.effectful = true; return false; },
+        panic => { walk.facts.may_trap = true; return false; },
         storage => {
             let code, e = ops::opFromCode(n.c);
-            if e == err::Error.none && code == ops::Op.push { walk.facts.grows = true; }
+            if e == err::Error.none {
+                if code == ops::Op.push || code == ops::Op.push_front || code == ops::Op.insert { walk.facts.grows = true; }
+                if code == ops::Op.copy { walk.facts.shared_allocation = true; }
+            }
             return false;
         },
         _ => { return false; },
@@ -8417,6 +8449,26 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
     let scanned = scanStorage(g, walk, m, id, 0);
     let ok = scanned && finishStorage(g, walk);
     walk.facts.unknown = !ok;
+    if wasm::reportAllocEnabled() && !g.s.parallel_readonly {
+        var line: u8[>..] = [];
+        line.append("storage-summary: unit="); appendU32Dec(line, m.unit);
+        line.append(" offset="); appendU32Dec(line, m.span(id).start);
+        line.append(" instance="); appendU32Dec(line, f.instance_id);
+        line.append(" nodes="); appendU32Dec(line, (512 - walk.left) as u32);
+        line.append(" targets="); appendU32Dec(line, walk.count as u32);
+        line.append(if ok { " complete=1" } else { " complete=0" });
+        if walk.facts.open_row { line.append(" effects=open"); }
+        else if walk.facts.effectful { line.append(" effects=possible"); }
+        if walk.facts.may_trap { line.append(" trap=possible"); }
+        if walk.facts.callback { line.append(" callback=possible"); }
+        if walk.facts.reads { line.append(" read=possible"); }
+        if walk.facts.writes { line.append(" write=possible"); }
+        if walk.facts.may_allocate { line.append(" scope=possible"); }
+        if walk.facts.owner_allocation { line.append(" owner=possible"); }
+        if walk.facts.shared_allocation { line.append(" copy=possible"); }
+        if walk.facts.grows { line.append(" growth=possible"); }
+        line.push('\n'); wasm::emitAllocReport(line[..]);
+    }
     if ok {
         for i in 0..walk.count {
             let target = walk.targets[i];
@@ -8428,7 +8480,9 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
         f.storage_facts_len += 1;
     }
     reportDecision(g, f, id, "storage", if ok { "stable-length" } else { "declined" },
-        if !ok { if walk.facts.exhausted { "budget" } else if walk.facts.grows { "push" } else { "unsupported-operation" } }
+        if !ok { if walk.facts.exhausted { "budget" } else if walk.facts.grows { "push" } else if walk.facts.open_row { "open-row" }
+            else if walk.facts.owner_allocation { "array" } else if walk.facts.shared_allocation { "copy" }
+            else { "unsupported-operation" } }
         else if walk.facts.writes { "element-write" } else if walk.facts.reads { "read-only" } else { "scalar" });
     return walk.facts;
 }
@@ -11396,6 +11450,15 @@ recursive fn tryEmitSingleAppendLoop(
     op(g, OP_i32_gt_u);
     op(g, OP_select);
     lset(g, trip);
+    if wasm::reportAllocEnabled() && !g.s.parallel_readonly {
+        var line: u8[>..] = [];
+        line.append("capacity: unit="); appendU32Dec(line, f.unit);
+        line.append(" offset="); appendU32Dec(line, m.span(id).start);
+        line.append(" instance="); appendU32Dec(line, f.instance_id);
+        line.append(" stride="); appendU32Dec(line, target_step);
+        line.append(" pushes_per_iteration=1 fast_growth_bytes=0 fallback=checked\n");
+        wasm::emitAllocReport(line[..]);
+    }
     // Widened u64 capacity guard: (orig_len + trip) * step <= cap_bytes
     lget(g, orig_len);
     op(g, wasm::OP_i64_extend_i32_u);

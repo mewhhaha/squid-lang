@@ -4661,6 +4661,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count: u32, clo
     return handle, true, Error.none;
 }
 fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, selective: bool = false) -> Val, Error {
+    reportDecision(g, f, id, "capacity", "checked", "push");
     if tagOf(g, container.ty) == wasmty::Tag.packed {
         return emitPackedPushVal(g, f, container, value, id, selective);
     }

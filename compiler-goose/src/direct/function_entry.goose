@@ -1749,31 +1749,74 @@ recursive fn analyzeExternalWorkerCallArg(
     // Scan `tbody.root` with `param_count = 0xff` sentinel to forbid nested external-callee recursion.
     var tmp_spec = emit::WorkerSpec { unit: target.unit, scc_len: 1, param_count: 0xff, .. };
     tmp_spec.scc_bindings[0] = target.binding;
-    let sp = tm.bodyParameters(tbody)[matched_arg].binding;
-    var same: u32[64] = [0; 64];
-    var same_len: i64 = 0;
-    addBindingSet(same, same_len, sp);
-    var written = false;
-    var resized = false;
-    var escaped = false;
-    var ret_pos: i64 = -2;
-    for iter in 0..6 {
-        var changed = false;
-        var bud: i64 = 2048;
-        ret_pos = -2;
-        escaped = false;
-        scanSccParamAliases(g, tm, tmp_spec, matched_arg, pty, is_own, tbody.root, same, same_len, changed, written, resized, escaped, ret_pos, bud);
-        if !changed { break; }
-    }
-    if escaped { return false; }
-    var vbud: i64 = 1024;
-    if !verifySccParamLoopCarries(tm, tbody.root, same, same_len, vbud) { return false; }
+    let footprint = parameterFootprint(g, tm, tmp_spec, matched_arg, pty, is_own, tbody, -2);
+    if footprint.unknown { return false; }
+    let written = footprint.writes;
+    let resized = footprint.resizes;
+    let ret_pos = footprint.return_slot;
     if want_mode == 1 {
         return !written && !resized && (ret_pos == -2 || ret_pos == -4);
     }
     return !resized && ret_pos == want_ret_pos;
 }
 
+// Shared by cross-component borrow checks and SCC worker selection.
+// A stable alias set is required even if no write has been seen yet.
+struct ParameterFootprint {
+    unknown: bool = true,
+    writes: bool = false,
+    resizes: bool = false,
+    return_slot: i64 = -2,
+}
+
+recursive fn parameterFootprint(g: Generator&, m: const Module&, spec: const emit::WorkerSpec&,
+        pi: i64, pty: Ty, own: bool, body: const core::Body&, previous: i64) -> ParameterFootprint {
+    var result = ParameterFootprint {};
+    var same: u32[64] = [0; 64];
+    var count: i64 = 0;
+    addBindingSet(same, count, m.bodyParameters(body)[pi].binding);
+    var exhausted = true;
+    for iter in 0..6 {
+        var changed = false;
+        var left: i64 = 2048;
+        var escapes = false;
+        result.return_slot = previous;
+        scanSccParamAliases(g, m, spec, pi, pty, own, body.root, same, count, changed,
+            result.writes, result.resizes, escapes, result.return_slot, left);
+        if left <= 0 || count >= 64 { break; }
+        if changed { continue; }
+        exhausted = false;
+        if escapes { break; }
+        var verify: i64 = 1024;
+        result.unknown = !verifySccParamLoopCarries(m, body.root, same, count, verify);
+        exhausted = verify <= 0;
+        if exhausted { result.unknown = true; }
+        break;
+    }
+    if wasm::reportAllocEnabled() && !g.s.parallel_readonly {
+        var line: u8[>..] = [];
+        line.append("footprint: unit="); appendU32Dec(line, m.unit);
+        line.append(" offset="); appendU32Dec(line, m.span(body.root).start);
+        line.append(" parameter="); appendU32Dec(line, pi as u32);
+        line.append(" aliases="); appendU32Dec(line, count as u32);
+        line.append(" members="); appendU32Dec(line, spec.scc_len);
+        if result.unknown { line.append(if exhausted { " outcome=budget" } else { " outcome=escape-or-unsupported" }); }
+        else {
+            line.append(" outcome=bounded");
+            line.append(if result.writes { " write=possible" } else { " write=absent" });
+            line.append(if result.resizes { " resize=possible" } else { " resize=absent" });
+            if result.return_slot == -1 { line.append(" result=owner"); }
+            else if result.return_slot >= 0 { line.append(" result_field="); appendU32Dec(line, result.return_slot as u32); }
+            else { line.append(" result=unconfirmed"); }
+        }
+        line.push('\n'); wasm::emitAllocReport(line[..]);
+    }
+    return result;
+}
+
+// All recursive edges must carry this parameter or a tracked alias.
+// In particular a tail jump rebinds worker locals directly. An arbitrary
+// owner handle cannot replace a worker's base/length or checked entry.
 // Track aliases and classify every use of array parameter `pi` across one SCC member.
 // `ret_pos`: -2 = unknown yet, -1 = sole return, 0..7 = tuple element index, -3 = conflict/not returned.
 recursive fn scanSccParamAliases(
@@ -1908,7 +1951,11 @@ recursive fn scanSccParamAliases(
                 }
                 let info = m.call(rhs);
                 let target = g.resolve(m, info.target);
-                if sccMemberIndex(spec, target) >= 0 && pi < info.arguments.len && inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                if sccMemberIndex(spec, target) >= 0 {
+                    if pi >= info.arguments.len || !inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                        escaped = true;
+                        return;
+                    }
                     for arg, ai in info.arguments {
                         if ai == pi { continue; }
                         scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
@@ -2035,7 +2082,11 @@ recursive fn scanSccParamAliases(
                 let target = g.resolve(m, info.target);
                 let pchildren = m.patternChildren(n.a);
                 // Tuple destructuring of an SCC call: `let (p1, l) = build_tree p (d - 1)`
-                if sccMemberIndex(spec, target) >= 0 && pi < info.arguments.len && inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                if sccMemberIndex(spec, target) >= 0 {
+                    if pi >= info.arguments.len || !inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                        escaped = true;
+                        return;
+                    }
                     for arg, ai in info.arguments {
                         if ai == pi { continue; }
                         scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
@@ -2230,7 +2281,11 @@ recursive fn scanSccParamAliases(
             if rn.tag == core::Tag.call {
                 let info = m.call(n.a);
                 let target = g.resolve(m, info.target);
-                if sccMemberIndex(spec, target) >= 0 && pi < info.arguments.len && inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                if sccMemberIndex(spec, target) >= 0 {
+                    if pi >= info.arguments.len || !inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                        escaped = true;
+                        return;
+                    }
                     for arg, ai in info.arguments {
                         if ai == pi { continue; }
                         scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
@@ -2280,7 +2335,11 @@ recursive fn scanSccParamAliases(
         call => {
             let info = m.call(id);
             let target = g.resolve(m, info.target);
-            if sccMemberIndex(spec, target) >= 0 && pi < info.arguments.len && inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+            if sccMemberIndex(spec, target) >= 0 {
+                if pi >= info.arguments.len || !inBindingSet(same, same_len, localRef(m, info.arguments[pi])) {
+                    escaped = true;
+                    return;
+                }
                 for arg, ai in info.arguments {
                     if ai == pi { continue; }
                     scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
@@ -2560,25 +2619,11 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
             let own_mask = m.binding(sb).capability_parameters.own;
             let own_param = ((own_mask >> (pi as u64)) & 1) != 0;
             if !own_param { own_all = false; }
-            let sp = m.bodyParameters(sb_body)[pi].binding;
-            var same: u32[64] = [0; 64];
-            var same_len: i64 = 0;
-            addBindingSet(same, same_len, sp);
-            let prev_ret_pos = ret_pos;
-            var sb_ret_pos = prev_ret_pos;
-            for iter in 0..6 {
-                var changed = false;
-                var bud: i64 = 2048;
-                sb_ret_pos = prev_ret_pos;
-                escaped = false;
-                scanSccParamAliases(g, m, spec, pi, pty, own_param, sb_body.root, same, same_len, changed, written, resized, escaped, sb_ret_pos, bud);
-                if !changed { break; }
-            }
-            ret_pos = sb_ret_pos;
-            if !escaped {
-                var vbud: i64 = 1024;
-                if !verifySccParamLoopCarries(m, sb_body.root, same, same_len, vbud) { escaped = true; }
-            }
+            let footprint = parameterFootprint(g, m, spec, pi, pty, own_param, sb_body, ret_pos);
+            written = written || footprint.writes;
+            resized = resized || footprint.resizes;
+            ret_pos = footprint.return_slot;
+            escaped = footprint.unknown;
             if escaped { break; }
         }
         if escaped { continue; }

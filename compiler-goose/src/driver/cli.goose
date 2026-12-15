@@ -243,12 +243,12 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
  if !project_command&&command!=Command.build {first_option=args.len;for arg,index in args[3..] {if starts(arg,"--") {first_option=index+3;break;}}}
  if project_command||first_option<args.len {
   if command==Command.lex {return false,Error.none;}
-  var aliases:project::Alias[>..]=[];var options=Options{..};var dependency_path=opt::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var runtime_indices=false;var custom_budgets=false;var policy=Policy{..};var at=first_option;
+  var aliases:project::Alias[>..]=[];var options=Options{..};var dependency_path=opt::none<const u8[:]>();var profile=false;var semantic_workers=false;var relaxed_simd=false;var tail_calls=false;var memory64=false;var single_shot=false;var report_alloc=false;var test_mode=false;var check_only=false;var stack_mb:u32=128;var heap_mb:u32=128;var transport_mb:u32=2;var runtime_indices=false;var explicit_proofs=false;var custom_budgets=false;var policy=Policy{..};var at=first_option;
   while at<args.len {
    let arg=args[at];
    // Boolean flags taking no value.
    if arg=="--runtime-index-checks" {runtime_indices=true;at+=1;continue;}
-   if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,Error.none;}require_index_proofs=true;at+=1;continue;}
+   if arg=="--require-index-proofs" {if !isBuild(command)&&command!=Command.check&&command!=Command.check_project {return false,Error.none;}explicit_proofs=true;at+=1;continue;}
    if arg=="--check-only" {if command!=Command.check&&command!=Command.check_project {return false,Error.none;}check_only=true;at+=1;continue;}
    if arg=="--profile" {if !isBuild(command) {return false,Error.none;}profile=true;at+=1;continue;}
    if arg=="--test" {if !isBuild(command) {return false,Error.none;}test_mode=true;at+=1;continue;}
@@ -280,7 +280,8 @@ fn run(args:const Argument[:],exiting:bool=false,prelude:const u8[:]=default<con
   squid_config_state::configureTestMode(test_mode);
   squid_config_state::configureMemoryBudgets(stack_mb,heap_mb,transport_mb);
   if runtime_indices {
-   if command!=Command.dependencies && !dependency_path.present {return false,Error.none;}
+   if explicit_proofs {return false,Error.none;}
+   if command!=Command.dependencies && command!=Command.build_project && !dependency_path.present {return false,Error.none;}
    squid_config_state::configureRuntimeIndexChecks(true);
   }
   options.aliases=aliases[..];

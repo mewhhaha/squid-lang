@@ -18,6 +18,8 @@ import check.core_builder;
 import check.wire_schema;
 import compile;
 import direct.writer;
+import direct.function;
+import config_state;
 import parse.ast;
 import parse.symbols;
 import reuse.project;
@@ -154,6 +156,21 @@ fn emitPrepared(writer:squid_io::Writer,output:Text,stats:ProjectStats&,loaded:P
  stats.write_us=elapsed(write_start);
  return true,Error.none;
 }
+fn reportSourcePaths(loaded: const Project&) {
+    if !squid_direct_writer::reportAllocEnabled() { return; }
+    for unit, i in loaded.units.items {
+        var line: u8[>..] = [];
+        line.append("source-unit: ");
+        squid_direct_function::appendU32Dec(line, (i+1) as u32);
+        line.push(' ');
+        for ch in loaded.filename((i+1) as u32) {
+            line.push(if ch == '\n' || ch == '\r' { 63 } else { ch });
+        }
+        line.push('\n');
+        squid_direct_writer::emitAllocReport(line[..]);
+    }
+}
+
 fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:],output:Text,stats:ProjectStats&,loaded:Project&,error_detail:u8[>..]&)->bool,bool,Error {
  let prep_start=now();
  var prep,error=squid_reuse_partial_dependency::preparePersistent(loaded,null);
@@ -168,7 +185,14 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
    stats.body_lowerings=prepared.stats.body_lowerings;
    for unit in prepared.units {if unit.nodes.len!=0 {stats.core_nodes+=unit.nodes.len-1;}}
    stats.check_us=elapsed(prep_start);
-   if require_index_proofs {
+   reportSourcePaths(loaded);
+   if squid_config_state::runtime_index_checks {
+    var optional_skip: bool[>..<] = [];
+    for lib, j in loaded.units.items {
+        optional_skip.push(lib.is_std || (j + 1) as u32 == loaded.prelude_unit);
+    }
+    squid_index_proofs::opportunistic(prepared.units, optional_skip[..]);
+ } else if require_index_proofs {
     var skip: bool[>..<] = [];
     for unit, index in loaded.units.items {
      skip.push(unit.is_std || (index + 1) as u32 == loaded.prelude_unit);
@@ -627,7 +651,14 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
   var lowered=owned;lowered.value.unit=id;units[index]=lowered.value;unit_owners.push(lowered.owner);stats.core_nodes+=units[index].nodes.len-1;stats.body_lowerings+=units[index].body_lowerings;
   if units[index].diagnostics.len!=0 {let error=lowerDiagnostics(writer,loaded.filename(id),units[index]);stats.lower_us=elapsed(lower_start);return false,error;}
   stats.lower_us=elapsed(lower_start);}
- if require_index_proofs {
+ reportSourcePaths(loaded);
+ if squid_config_state::runtime_index_checks {
+    var optional_skip: bool[>..<] = [];
+    for lib, j in loaded.units.items {
+        optional_skip.push(lib.is_std || (j + 1) as u32 == loaded.prelude_unit);
+    }
+    squid_index_proofs::opportunistic(units, optional_skip[..]);
+ } else if require_index_proofs {
   var skip: bool[>..<] = [];
   for unit, index in loaded.units.items {
    skip.push(unit.is_std || (index + 1) as u32 == loaded.prelude_unit);

@@ -189,12 +189,14 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
     if is_tail && f.assoc_tco_local == 0xffffffff && squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
         arrow.b == g.s.instances[f.instance_id].result &&
         g.s.instances[f.instance_id].result != wasmty::never {
+        reportDecision(g, f, id, "dispatch", "declined", "indirect");
         opIndex(g, OP_return_call_indirect, signature);
         uleb(g, 0);
         f.emitted_return_call = true;
         f.checked_elems_len = 0;
         return neverVal(), Error.none;
     }
+    reportDecision(g, f, id, "dispatch", "declined", "indirect");
     opIndex(g, OP_call_indirect, signature);
     uleb(g, 0);
     f.checked_elems_len = 0;
@@ -274,7 +276,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor);
     }
     let n = m.node(id);
-    if f.lexical_len > 0 && m.node(n.a).tag == core::Tag.operation_value {
+    if (f.lexical_len > 0 || squid_direct_writer::reportAllocEnabled()) && m.node(n.a).tag == core::Tag.operation_value {
         let result, handled, err = lexicalOperation(g, f, n.a, n.b, id);
         if handled { return result, err; }
     }

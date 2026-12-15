@@ -32,6 +32,7 @@ type Prepared=squid_reuse_partial_dependency::Prepared;
 type Emission=squid_reuse_partial_dependency::Result;
 
 struct LayoutReceipt {
+    runtime_proofs:bool=false,
     valid:bool=false,
     non_staged:squid_check_wire_schema::NonStagedReceipt=squid_check_wire_schema::NonStagedReceipt{},
     staged_dep_units_valid:bool=false,

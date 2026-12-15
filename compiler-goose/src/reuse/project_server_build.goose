@@ -97,8 +97,15 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             // purity, and NonStagedReceipt are identical without re-running.
             var inputs:i64=-1;
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
-            // Runtime mode leaves bounds checking to the ordinary Wasm emitter.
-            if !all_cached && !squid_config_state::runtime_index_checks {
+            var runtime_proofs = false;
+            if squid_config_state::runtime_index_checks {
+                let opts = opened.options_owner.options();
+                var skip: bool[>..<] = [];
+                for path in payload.value.paths {
+                    skip.push(squid_reuse_project::isStdPath(path, opts) || (opts.prelude_path.present && path == opts.prelude_path.value));
+                }
+                runtime_proofs = squid_index_proofs::opportunistic(payload.value.units, skip[..]);
+            } else if !all_cached {
                 let opts = opened.options_owner.options();
                 var skip: bool[>..<] = [];
                 for path in payload.value.paths {
@@ -173,7 +180,10 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 previous_assets .= opened.assets.value.last;
                 staged_inputs_ok = previous_assets!=null && assets.probeStagedInputs(previous_assets,payload.value.borrowed);
             }
-            let can_reuse_image=track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
+            // Edits can change a proof with no change in signature or layout.
+            // Neither old nor new proof-bearing images permit scalar patching.
+            let proof_safe=all_cached || (!runtime_proofs && !opened.image.receipt.runtime_proofs);
+            let can_reuse_image=proof_safe && track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
             if can_reuse_image {
                 bytes,operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay);
                 if operands<0 && replay.valid {
@@ -243,6 +253,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                         squid_reuse_body_image::deinitLayoutReceipt(opened.image.receipt);
                         opened.image.receipt=squid_reuse_body_image::LayoutReceipt{
                             valid:true,
+                            runtime_proofs:runtime_proofs,
                             non_staged:current_non_staged,
                             staged_dep_units_valid:result.result.compiled.staged_dep_units_valid,
                             staged_dep_units:result.result.compiled.staged_dep_units,

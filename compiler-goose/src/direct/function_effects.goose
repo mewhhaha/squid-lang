@@ -322,7 +322,10 @@ fn memoryOp(g: Generator&, code: u8, offset: u32) {
 // Only calls syntactically applying an operation may use this evidence.
 // First-class operation values keep their invocation-time lookup.
 fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
-    if f.lexical_len == 0 || f.lexical_len > 16 { return neverVal(), false, Error.none; }
+    if f.lexical_len == 0 || f.lexical_len > 16 {
+        reportDecision(g, f, id, "handler", "declined", if f.lexical_len > 16 { "budget" } else { "dynamic-context" });
+        return neverVal(), false, Error.none;
+    }
     let m .= g.units[f.unit - 1];
     let info = m.operationValue(head);
     let operation, err = operationType(g, f, info.identity, m.operationValueArguments(head), head);
@@ -361,6 +364,7 @@ fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val,
         lget(g, saved); gset(g, ctx);
         return result, true, error;
     }
+    reportDecision(g, f, id, "handler", "declined", "no-matching-frame");
     return neverVal(), false, Error.none;
 }
 

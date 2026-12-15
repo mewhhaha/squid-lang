@@ -2969,3 +2969,115 @@ fn transitive_guard_elides_only_the_related_access() {
     let broken = update(&mut client, &source.replace("a <= b", "b <= a"));
     guest(&broken).call_expect_trap("run", array([7, 8, 2, 4]));
 }
+
+#[test]
+fn runtime_publication_requires_all_callers_and_leaves_other_traps() {
+    let source = r#"@[noinline]
+func read (xs: #[U32]): U32 => return xs[1]
+io run (xs: #[U32]): U32 =>
+  let i = xs[0]
+  if xs.length >= 2:
+    return read xs + xs[i]
+  return 0
+"#;
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let metadata = overlay_build(
+        source,
+        &BuildOptions {
+            emit_test_metadata: true,
+            ..opts.clone()
+        },
+        30,
+    );
+    metadata.assert_ok();
+    assert_no_bounds(&metadata, |t| source_span(source, t).contains("xs[1]"));
+    let (_project, mut client) = new_session(source, opts);
+    let first = client.build().unwrap();
+    let mut vm = guest(&first);
+    assert_eq!(call(&mut vm, "run", array([0, 5])), U32(5));
+    vm.call_expect_trap("run", array([7, 5]));
+    for broken in [
+        source.replace(">= 2", ">= 1"),
+        source.replace("return 0", "return read xs"),
+    ] {
+        guest(&update(&mut client, &broken)).call_expect_trap("run", array([0]));
+        let repaired = update(&mut client, source);
+        assert_eq!(call(&mut guest(&repaired), "run", array([0])), U32(0));
+    }
+}
+
+#[test]
+fn runtime_publication_tracks_strict_steps_to_current_length() {
+    let source = r#"io run (xs: #[U32]): U32 =>
+  let i = xs[0]
+  let a = xs[1]
+  let b = xs[2]
+  let c = xs[3]
+  if i < a and a < b and b < c and c <= xs.length:
+    return xs[i + 2]
+  return 0
+"#;
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let metadata = overlay_build(
+        source,
+        &BuildOptions {
+            emit_test_metadata: true,
+            ..opts.clone()
+        },
+        30,
+    );
+    metadata.assert_ok();
+    assert_no_bounds(&metadata, |t| source_span(source, t).contains("xs[i + 2]"));
+    let (_project, mut client) = new_session(source, opts);
+    let first = client.build().unwrap();
+    let mut vm = guest(&first);
+    assert_eq!(call(&mut vm, "run", array([3, 4, 5, 6, 9, 888])), U32(888));
+    assert_eq!(call(&mut vm, "run", array([u32::MAX, 0, 1, 2])), U32(0));
+    let broken = update(&mut client, &source.replace("a < b", "a <= b"));
+    guest(&broken).call_expect_trap("run", array([4, 5, 5, 6, 9, 8]));
+}
+
+#[test]
+fn runtime_publication_rejects_bad_recursive_and_first_class_uses() {
+    let replace = r#"func first (xs: #[U32]) -> (i: U32): U32 =>
+  if i == 0:
+    return xs[0]
+  return first #[] (i - 1)
+io run (n: U32): U32 => first #[n] n
+"#;
+    let valid = replace.replace("first #[]", "first #[19]");
+    let options = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let (_project, mut client) = new_session(&valid, options.clone());
+    let first = client.build().unwrap();
+    assert_eq!(word(&mut guest(&first), "run", 1), 19);
+    guest(&update(&mut client, replace)).call_expect_trap("run", U32(1));
+    let restored = update(&mut client, &valid);
+    assert_eq!(word(&mut guest(&restored), "run", 1), 19);
+
+    for source in [
+        r#"func head xs: U32 => xs[0]
+func apply f -> v => f v
+io run (n: U32): U32 => head #[n] + apply head #[]
+"#,
+        r#"func head xs: U32 => xs[0]
+io run (n: U32): U32 =>
+  let a = #[n]
+  if n == 1:
+    a := #[]
+  return head a
+"#,
+    ] {
+        let build = overlay_build(source, &options, 30);
+        build.assert_ok();
+        guest(&build).call_expect_trap("run", U32(1));
+    }
+}

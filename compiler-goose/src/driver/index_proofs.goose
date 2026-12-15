@@ -14,6 +14,7 @@ import check.storage_types;
 import check.storage_ops;
 import direct.function;
 import direct.proven;
+import direct.writer;
 import check.types;
 import backend.collection_ops;
 import support.error;
@@ -3410,6 +3411,52 @@ fn provenViewSpan(units: const Module[:], m: const Module&, definitions: const u
     return false;
 }
 
+// An edge lo -> hi carries the guaranteed mathematical gap, zero
+// for <= and one for <. Only direct U32 bindings and this current owner
+// participate. Never infer ordering from a wrapping sum or stale length.
+fn guardedGap(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, index: u32, facts: const Fact[:]) -> bool {
+    if owner == 0 || facts.len < 2 || facts.len > 32 { return false; }
+    let base, offset, sum = matchAddConst(units, m, definitions, index);
+    if !sum || offset >= 16 { return false; }
+    let start = local(m, base);
+    if start == 0 { return false; }
+    var keys: u32[16] = [0; 16];
+    var gaps: u32[16] = [0; 16];
+    keys[0] = start;
+    var count: i64 = 1;
+    for round in 0..16 {
+        var changed = false;
+        for fact in facts {
+            let op = fact.comparison;
+            let reverse = op == core::Op.greater || op == core::Op.greater_equal;
+            if !reverse && op != core::Op.less && op != core::Op.less_equal { continue; }
+            let left = if reverse { fact.right } else { fact.left };
+            let right = if reverse { fact.left } else { fact.right };
+            if left == 0 || right == 0 || m.typeOf(left) != types::u32_type || m.typeOf(right) != types::u32_type { continue; }
+            let a = local(m, left);
+            if a == 0 { continue; }
+            var from: i64 = 0;
+            while from < count && keys[from] != a { from += 1; }
+            if from == count { continue; }
+            let gap = gaps[from] + (if op == core::Op.less || op == core::Op.greater { 1 } else { 0 });
+            if gap > offset && lengthOwner(units, m, right) == owner { return true; }
+            let b = local(m, right);
+            if b == 0 { continue; }
+            var to: i64 = 0;
+            while to < count && keys[to] != b { to += 1; }
+            if to == count {
+                if count == 16 { return false; }
+                keys[count] = b;
+                count += 1;
+            } else if gaps[to] >= gap { continue; }
+            gaps[to] = gap;
+            changed = true;
+        }
+        if !changed { break; }
+    }
+    return false;
+}
+
 fn access(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
     if owner != 0 {
         let owner_binding = local(m, owner);
@@ -3422,6 +3469,7 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
         }
         if proven(m, definitions, owner_binding, local(m, index), facts[start_fi..]) ||
             (inv_pos < 0 && provenArithmetic(units, m, definitions, owner, index, facts[start_fi..])) ||
+            (inv_pos < 0 && guardedGap(units, m, definitions, owner_binding, index, facts)) ||
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
@@ -5596,6 +5644,8 @@ struct Requirement {
 }
 
 struct ProofPass {
+    opportunistic: bool = false,
+    caller_facts: bool = true,
     units: const Module[:],
     needs: Requirement[>..<]&,
     heads: dictionary<BindingRef, i64>&,
@@ -5632,6 +5682,7 @@ fn recordRequirement(pass: ProofPass&, m: const Module&, ordinal: i64, item: Req
             old.indices == next.indices && old.stride == next.stride &&
             old.field == next.field && old.nested == next.nested && old.count >= next.count { return true; }
     }
+    if !pass.caller_facts || (pass.opportunistic && pass.needs.len >= 64) { return false; }
     pass.heads.insert(next.function, pass.needs.len);
     pass.needs.push(next);
     return true;
@@ -6100,11 +6151,61 @@ fn check(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
     return failure, error;
 }
 
-fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
+// Keep the speculative project pass off large builds. Candidate tables are
+// private until every caller obligation has been checked. A rejected pass
+// is rebuilt without inferred preconditions, including forwarded marks.
+fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
+    squid_direct_proven::reset();
+    var work: i64 = 0;
+    var total: i64 = 0;
+    var candidates: u32 = 0;
+    for m, i in units {
+        total += m.nodes.len;
+        if !skip[i] { work += m.nodes.len; }
+    }
+    let limited = work > 8192 || total > 65536 || units.len > 64;
+    if !limited {
+        for m, i in units {
+            if skip[i] { continue; }
+            for n, id in m.nodes {
+                if n.tag == core::Tag.array_op {
+                    let op = m.arrayOperation(id as u32);
+                    if op == collections::Op.get || op == collections::Op.set { candidates += 1; }
+                } else if n.tag == core::Tag.storage {
+                    let op, e = ops::opFromCode(n.c);
+                    if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view) { candidates += 1; }
+                } else if n.tag == core::Tag.update { candidates += 1; }
+            }
+        }
+    }
+    var rejected = false;
+    if candidates > 0 {
+        let failure, error = checkProject(units, skip, true, true);
+        if error != err::Error.none || failure.node != 0 {
+            rejected = true;
+            squid_direct_proven::reset();
+            let local_failure, local_error = checkProject(units, skip, true, false);
+            if local_error != err::Error.none || local_failure.node != 0 { squid_direct_proven::reset(); }
+        }
+    }
+    var published: u32 = 0;
+    for bit in squid_direct_proven::bits { if bit != 0 { published += 1; } }
+    if squid_direct_writer::reportAllocEnabled() {
+        var line: u8[>..] = [];
+        line.append("index-proof: candidates="); squid_direct_function::appendU32Dec(line, candidates);
+        line.append(" published="); squid_direct_function::appendU32Dec(line, published);
+        line.append(" caller_rollback="); line.append(if rejected { "1" } else { "0" });
+        line.append(" budget="); line.append(if limited { "1" } else { "0" });
+        line.push('\n'); squid_direct_writer::emitAllocReport(line[..]);
+    }
+    return published != 0;
+}
+
+fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode: bool = false, caller_facts: bool = true) -> Failure, err::Error {
     var needs: Requirement[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
-    var pass = ProofPass {units: units, needs: needs, heads: heads, visited: visited, ..};
+    var pass = ProofPass {opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
             if pass.end != 0 {
@@ -6135,7 +6236,7 @@ fn checkProject(units: const Module[:], skip: const bool[:]) -> Failure, err::Er
         }
         for need in needs[pass.start..pass.end] {
             // Even a generic requirement must be checked at every actual use.
-            if need.seen != need.uses || (need.uses == 0 && !generalizesMinimum(units, need)) {
+            if need.seen != need.uses || (need.uses == 0 && (pass.opportunistic || !generalizesMinimum(units, need))) {
                 return unproven(need), err::Error.none;
             }
         }
@@ -6845,8 +6946,9 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             if op == collections::Op.get || op == collections::Op.set {
                 let args = m.children(id);
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
-                if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) { return failed; }
-                squid_direct_proven::markProven(m.unit, id);
+                if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
+                    squid_direct_proven::markProven(m.unit, id);
+                } else if !pass.opportunistic { return failed; }
             } else {
                 let lc = simdOpLaneCount(op);
                 if lc != 0 {
@@ -6866,7 +6968,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 squid_direct_proven::markProven(m.unit, id);
             }
         }
-        if pass.end == 0 && n.tag == core::Tag.call {
+        if pass.end == 0 && !pass.opportunistic && n.tag == core::Tag.call {
             let ci = m.call(id);
             let target = referenceTarget(units, m, ci.target);
             if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
@@ -6927,15 +7029,16 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 operation == ops::Op.at || operation == ops::Op.link) {
                 let args = m.children(id);
                 let failed = access(units, m, definitions, id, args[0], args[1], facts[..]);
-                if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) { return failed; }
-                squid_direct_proven::markProven(m.unit, id);
+                if failed.node == 0 || (!failed.impossible && inferAccess(pass, m, definitions, args[0], args[1], facts[..], id)) {
+                    squid_direct_proven::markProven(m.unit, id);
+                } else if !pass.opportunistic { return failed; }
             }
             if pass.end == 0 && error == err::Error.none && operation == ops::Op.view {
                 let args = m.children(id);
                 if args.len >= 3 {
                     let failed = viewAccess(units, m, definitions, id, args[0], args[1], args[2], facts[..]);
-                    if failed.node != 0 { return failed; }
-                    squid_direct_proven::markProven(m.unit, id);
+                    if failed.node == 0 { squid_direct_proven::markProven(m.unit, id); }
+                    else if !pass.opportunistic { return failed; }
                 }
             }
             if error == err::Error.none {
@@ -6972,6 +7075,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             }
         }
         if pass.end == 0 && n.tag == core::Tag.update {
+            var complete = true;
             let root = m.updateInfo(id).root;
             let selectors = m.updateSelectors(id);
             for step, ordinal in selectors {
@@ -6979,7 +7083,10 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                     if ordinal == 0 {
                         if squid_direct_proven::isProven(m.unit, id) { continue; }
                         let failed = access(units, m, definitions, id, root, step.index, facts[..]);
-                        if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, root, step.index, facts[..], id)) { return failed; }
+                        if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, root, step.index, facts[..], id)) {
+                            if !pass.opportunistic { return failed; }
+                            complete = false;
+                        }
                     } else {
                         var step_ok = false;
                         let typed_idx = storage::indexLength(m.types, m.typeOf(step.index));
@@ -6993,7 +7100,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 var b: i64 = 128;
                                 let pos = numberRange(units, m, definitions, step.index, facts[..], [], b);
                                 if pos.hi < (lit_len as u64) { step_ok = true; }
-                                else if pos.lo >= (lit_len as u64) { return Failure {id, true, ..}; }
+                                else if pos.lo >= (lit_len as u64) && !pass.opportunistic { return Failure {id, true, ..}; }
                             }
                         }
                         if !step_ok {
@@ -7003,11 +7110,11 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 step_ok = true;
                             }
                         }
-                        if !step_ok { return Failure {id, false, ..}; }
+                        if !step_ok { if !pass.opportunistic { return Failure {id, false, ..}; } complete = false; }
                     }
                 }
             }
-            squid_direct_proven::markProven(m.unit, id);
+            if complete { squid_direct_proven::markProven(m.unit, id); }
         }
         if n.tag == core::Tag.logical {
             let lhs_fail = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
@@ -7311,7 +7418,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
             return failed, err::Error.none;
         }
     }
-    if pass.end != 0 { return Failure {..}, err::Error.none; }
+    if pass.end != 0 || pass.opportunistic { return Failure {..}, err::Error.none; }
     // Propagate proven-in-bounds facts to direct call sites of forwarded single-op getters.
     for n, nid in m.nodes {
         if n.tag != core::Tag.call { continue; }
