@@ -530,8 +530,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         u16_, i16_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 2; init_falign = 2; init_plain = 1; init_bbytes = 2; init_hmem = 1; },
         u32_, i32_ => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 4; init_falign = 4; init_plain = 2; init_bbytes = 4; init_hmem = 1; },
         cell => { init_flat = Slot { true, 0, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 4; init_falign = 4; init_plain = 2; init_bbytes = 4; init_hmem = 2; },
-        u64_, i64_ => { init_flat = Slot { true, 6, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 4; init_plain = 2; init_bbytes = 8; init_hmem = 1; },
-        f64_ => { init_flat = Slot { true, 7, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 4; init_plain = 2; init_bbytes = 8; init_hmem = 1; },
+        u64_, i64_ => { init_flat = Slot { true, 6, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 8; init_plain = 2; init_bbytes = 8; init_hmem = 1; },
+        f64_ => { init_flat = Slot { true, 7, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 8; init_plain = 2; init_bbytes = 8; init_hmem = 1; },
         f32_ => { init_flat = Slot { true, 1, 1 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 4; init_falign = 4; init_plain = 2; init_bbytes = 4; init_hmem = 1; },
         function, provider, array, packed, seq => { init_flat = Slot { true, 2, 2 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 8; init_falign = 4; init_plain = 2; init_bbytes = 8; init_hmem = 2; },
         ref, link => { init_flat = Slot { true, 2, 3 }; init_reg = init_flat; init_boxed = 1; init_fbytes = 12; init_falign = 4; init_plain = 2; init_bbytes = 12; init_hmem = 2; },
@@ -547,7 +547,7 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
             init_boxed = 1;
             init_fbytes = mbytes;
             init_bbytes = mbytes;
-            init_falign = if mbytes == 0 { 1 } else if mbytes >= 4 { 4 } else { mbytes as u8 };
+            init_falign = if mbytes == 0 { 1 } else if mbytes >= 8 { 8 } else if mbytes >= 4 { 4 } else { mbytes as u8 };
             init_plain = if mbytes == cbytes && cbytes >= 4 { 2 } else { 1 };
             init_hmem = 1;
         },
@@ -2113,7 +2113,7 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             var all_plain = true;
             var off: u32 = 0;
             var max_align: u32 = 1;
-            for tier in [4 as u8, 2 as u8, 1 as u8] {
+            for tier in [8 as u8, 4 as u8, 2 as u8, 1 as u8] {
                 for i in 0..count {
                     let fty = if n.tag == Tag.record {
                         self_.words[(n.a as i64) + i * 2 + 1]
@@ -2136,6 +2136,23 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 }
             }
             let total = alignUp(off, max_align);
+            if all_plain {
+                var seq_off: u32 = 0;
+                for i in 0..count {
+                    let fty = if n.tag == Tag.record {
+                        self_.words[(n.a as i64) + i * 2 + 1]
+                    } else {
+                        self_.words[(n.a as i64) + i]
+                    };
+                    let fsize = self_.meta[fty].flat_bytes;
+                    if fsize > 0 && self_.field_byte_offs[start + i] != seq_off {
+                        all_plain = false;
+                        break;
+                    }
+                    seq_off += fsize;
+                }
+                if seq_off != total { all_plain = false; }
+            }
             self_.meta[ty].field_byte_offs = Slot { true, start as u32, count as u32 };
             self_.meta[ty].flat_bytes = total;
             self_.meta[ty].flat_align = max_align as u8;
@@ -2150,7 +2167,7 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 let cbytes = self_.meta[ty].packed_carrier_bytes as u32;
                 self_.meta[ty].block_bytes = cbytes;
                 self_.meta[ty].flat_bytes = cbytes;
-                self_.meta[ty].flat_align = if cbytes >= 4 { 4 } else { cbytes as u8 };
+                self_.meta[ty].flat_align = if cbytes >= 8 { 8 } else if cbytes >= 4 { 4 } else { cbytes as u8 };
                 self_.meta[ty].plain_mem = if cbytes >= 4 { 2 } else { 1 };
                 return Error.none;
             }
@@ -2237,6 +2254,10 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
                 if max_tag <= 0xffff { tag_bytes = 2; }
                 sum_align = tag_bytes;
                 sum_size = alignUp(tag_bytes + max_psize, sum_align);
+            } else if max_palign == 8 {
+                tag_bytes = 4;
+                sum_align = 8;
+                sum_size = alignUp(8 + max_psize, 8);
             } else {
                 tag_bytes = 4;
                 sum_align = 4;
@@ -2244,7 +2265,7 @@ recursive fn computeMemLayoutBody(self_: Types&, ty: Ty, n: Node, is_rec: bool) 
             }
             let bwords, bwerr = blockFlat(self_, ty);
             if bwerr != Error.none { return bwerr; }
-            let sum_plain: u8 = if tag_bytes == 4 && all_pplain && wordBytes(bwords) == sum_size { 2 } else { 1 };
+            let sum_plain: u8 = if tag_bytes == 4 && sum_align == 4 && all_pplain && wordBytes(bwords) == sum_size { 2 } else { 1 };
             self_.meta[ty].block_bytes = sum_size;
             if !is_rec {
                 self_.meta[ty].flat_bytes = sum_size;

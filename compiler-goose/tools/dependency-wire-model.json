@@ -2186,6 +2186,31 @@
           "field_rebind",
           105,
           "field_rebind"
+        ],
+        [
+          "i64x2_bitmask",
+          106,
+          "i64x2_bitmask"
+        ],
+        [
+          "i64x2_extend_low_u",
+          107,
+          "i64x2_extend_low_u"
+        ],
+        [
+          "i64x2_extend_high_u",
+          108,
+          "i64x2_extend_high_u"
+        ],
+        [
+          "i64x2_extmul_low_u",
+          109,
+          "i64x2_extmul_low_u"
+        ],
+        [
+          "i64x2_extmul_high_u",
+          110,
+          "i64x2_extmul_high_u"
         ]
       ]
     },

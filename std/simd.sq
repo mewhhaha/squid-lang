@@ -177,6 +177,25 @@ pub func f64_dot (left: F64x2) -> (right: F64x2): F64 =>
   return a + b
 
 pub func u64_splat (value: U64): U64x2 => (value, value)
+pub func u64_add (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.add left right
+pub func u64_sub (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.sub left right
+pub func u64_mul (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.mul left right
+pub func u64_neg (lanes: U64x2): U64x2 => @simd.u64x2.neg lanes
+pub func i64_abs (lanes: U64x2): U64x2 => @simd.u64x2.abs lanes
+pub func u64_eq (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.eq left right
+pub func u64_ne (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.ne left right
+pub func i64_lt (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.lt_s left right
+pub func i64_le (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.le_s left right
+pub func i64_gt (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.gt_s left right
+pub func i64_ge (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.ge_s left right
+pub const u64_sign_mask: U64x2 = (0x8000000000000000u64, 0x8000000000000000u64)
+pub func u64_lt (left: U64x2) -> (right: U64x2): U64x2 => i64_lt (u64_xor left u64_sign_mask) (u64_xor right u64_sign_mask)
+pub func u64_le (left: U64x2) -> (right: U64x2): U64x2 => i64_le (u64_xor left u64_sign_mask) (u64_xor right u64_sign_mask)
+pub func u64_gt (left: U64x2) -> (right: U64x2): U64x2 => i64_gt (u64_xor left u64_sign_mask) (u64_xor right u64_sign_mask)
+pub func u64_ge (left: U64x2) -> (right: U64x2): U64x2 => i64_ge (u64_xor left u64_sign_mask) (u64_xor right u64_sign_mask)
+pub func u64_shl (count: U32) -> (lanes: U64x2): U64x2 => @simd.u64x2.shl lanes count
+pub func u64_shr (count: U32) -> (lanes: U64x2): U64x2 => @simd.u64x2.shr_u lanes count
+pub func i64_shr_s (count: U32) -> (lanes: U64x2): U64x2 => @simd.u64x2.shr_s lanes count
 pub func u64_and (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_and left right
 pub func u64_or (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_or left right
 pub func u64_xor (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.bit_xor left right
@@ -186,6 +205,11 @@ pub func u64_select (mask: U64x2) -> (yes: U64x2) -> (no: U64x2): U64x2 => @simd
 pub func u64_shuffle (lanes: (U32, U32)) -> (left: U64x2) -> (right: U64x2): U64x2 => @simd.u64x2.shuffle lanes (left, right)
 pub func u64_any_true (mask: U64x2): Bool => @simd.u64x2.any_true mask
 pub func u64_all_true (mask: U64x2): Bool => @simd.u64x2.all_true mask
+pub func u64_bitmask (lanes: U64x2): U32 => @simd.u64x2.bitmask lanes
+pub func u64_extend_low_u32 (lanes: U32x4): U64x2 => @simd.u32x4.extend_low_u64 lanes
+pub func u64_extend_high_u32 (lanes: U32x4): U64x2 => @simd.u32x4.extend_high_u64 lanes
+pub func u64_extmul_low_u32 (left: U32x4) -> (right: U32x4): U64x2 => @simd.u32x4.extmul_low_u64 left right
+pub func u64_extmul_high_u32 (left: U32x4) -> (right: U32x4): U64x2 => @simd.u32x4.extmul_high_u64 left right
 pub func u64_popcnt_all (lanes: U64x2): U32 =>
   let (a, b) = lanes
   return a.count_ones + b.count_ones

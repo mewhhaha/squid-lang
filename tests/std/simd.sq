@@ -379,6 +379,47 @@ func simd_checks (): Unit ! { test.Test } =>
   use test.eq "u8_slide_right_1 lane 1" 0u8 (simd.u8_extract 1 slid)
   use test.eq "u8_slide_right_1 lane 15" 14u8 (simd.u8_extract 15 slid)
   use test.eq "u32_bitmask" 0xau32 (simd.u32_bitmask (0u32, 0x8000_0000u32, 7u32, 0xffff_ffffu32))
+
+  // U64x2 / I64x2 arithmetic, shifts, comparisons, bitmask, and U32x4 -> U64x2 widening ops
+  let a64: simd.U64x2 = (10u64, 0xffff_ffff_ffff_fff6u64)
+  let b64_2: simd.U64x2 = (20u64, 5u64)
+  let (add64_0, add64_1) = simd.u64_add a64 b64_2
+  use test.holds "u64_add" (add64_0 == 30u64 and add64_1 == 0xffff_ffff_ffff_fffbu64)
+  let (sub64_0, sub64_1) = simd.u64_sub b64_2 a64
+  use test.holds "u64_sub" (sub64_0 == 10u64 and sub64_1 == 15u64)
+  let (mul64_0, mul64_1) = simd.u64_mul (1000000u64, 7u64) (2000000u64, 9u64)
+  use test.holds "u64_mul" (mul64_0 == 2000000000000u64 and mul64_1 == 63u64)
+  let (neg64_0, neg64_1) = simd.u64_neg (10u64, 0xffff_ffff_ffff_fff6u64)
+  use test.holds "u64_neg" (neg64_0 == 0xffff_ffff_ffff_fff6u64 and neg64_1 == 10u64)
+  let (abs64_0, abs64_1) = simd.i64_abs (10u64, 0xffff_ffff_ffff_fff6u64)
+  use test.holds "i64_abs" (abs64_0 == 10u64 and abs64_1 == 10u64)
+  use test.eq "u64_eq bitmask" 1u32 (simd.u64_bitmask (simd.u64_eq (5u64, 9u64) (5u64, 8u64)))
+  use test.eq "u64_ne bitmask" 2u32 (simd.u64_bitmask (simd.u64_ne (5u64, 9u64) (5u64, 8u64)))
+  use test.eq "i64_lt bitmask" 3u32 (simd.u64_bitmask (simd.i64_lt a64 b64_2))
+  use test.eq "i64_gt bitmask" 3u32 (simd.u64_bitmask (simd.i64_gt b64_2 a64))
+  use test.eq "i64_le bitmask" 3u32 (simd.u64_bitmask (simd.i64_le a64 b64_2))
+  use test.eq "i64_ge bitmask" 1u32 (simd.u64_bitmask (simd.i64_ge (5u64, 0xffff_ffff_ffff_ffffu64) (5u64, 0u64)))
+  use test.eq "u64_lt bitmask" 1u32 (simd.u64_bitmask (simd.u64_lt a64 b64_2))
+  use test.eq "u64_gt bitmask" 2u32 (simd.u64_bitmask (simd.u64_gt a64 b64_2))
+  use test.eq "u64_le bitmask" 1u32 (simd.u64_bitmask (simd.u64_le a64 b64_2))
+  use test.eq "u64_ge bitmask" 2u32 (simd.u64_bitmask (simd.u64_ge a64 b64_2))
+  let (shl64_0, shl64_1) = simd.u64_shl 4u32 (1u64, 0x1234u64)
+  use test.holds "u64_shl" (shl64_0 == 16u64 and shl64_1 == 0x12340u64)
+  let (shr64_0, shr64_1) = simd.u64_shr 4u32 (0x100u64, 0x8000_0000_0000_0000u64)
+  use test.holds "u64_shr" (shr64_0 == 0x10u64 and shr64_1 == 0x0800_0000_0000_0000u64)
+  let (srs64_0, srs64_1) = simd.i64_shr_s 4u32 (0x100u64, 0x8000_0000_0000_0000u64)
+  use test.holds "i64_shr_s" (srs64_0 == 0x10u64 and srs64_1 == 0xf800_0000_0000_0000u64)
+  use test.eq "u64_bitmask" 2u32 (simd.u64_bitmask (0x7fff_ffff_ffff_ffffu64, 0x8000_0000_0000_0000u64))
+  let ext_src: simd.U32x4 = (100000u32, 200000u32, 300000u32, 400000u32)
+  let ext_mul: simd.U32x4 = (50000u32, 60000u32, 70000u32, 80000u32)
+  let (el0, el1) = simd.u64_extend_low_u32 ext_src
+  use test.holds "u64_extend_low_u32" (el0 == 100000u64 and el1 == 200000u64)
+  let (eh0, eh1) = simd.u64_extend_high_u32 ext_src
+  use test.holds "u64_extend_high_u32" (eh0 == 300000u64 and eh1 == 400000u64)
+  let (eml0, eml1) = simd.u64_extmul_low_u32 ext_src ext_mul
+  use test.holds "u64_extmul_low_u32" (eml0 == 5000000000u64 and eml1 == 12000000000u64)
+  let (emh0, emh1) = simd.u64_extmul_high_u32 ext_src ext_mul
+  use test.holds "u64_extmul_high_u32" (emh0 == 21000000000u64 and emh1 == 32000000000u64)
   return ()
 
 io test_simd (): test.Report => test.run simd_checks

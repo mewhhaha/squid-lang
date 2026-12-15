@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Embedded C runner for cached `wtime-aot --blot-cdylib` native shared libraries.
+// Embedded C runner for cached `wtime-aot --cdylib` native shared libraries.
 // Keeps `squid-cli` 100% `#![forbid(unsafe_code)]` while supporting native AOT execution
-// including zero-copy `squid:host_ro` memory binding (`blot_aot_bind_ro_memory`).
+// including zero-copy `squid:host_ro` memory binding (`wtime_aot_bind_ro_memory`).
 const AOT_RUNNER_C: &str = r##"
 #include <dlfcn.h>
 #include <inttypes.h>
@@ -282,20 +282,20 @@ int main(int argc, char **argv) {
         fprintf(stderr, "dlopen(%s): %s\n", lib_path, dlerror());
         return 1;
     }
-    fn_new inst_new = (fn_new)dlsym(dl, "blot_aot_new");
-    fn_drop inst_drop = (fn_drop)dlsym(dl, "blot_aot_drop");
-    fn_imp_count imp_count = (fn_imp_count)dlsym(dl, "blot_aot_import_count");
-    fn_imp_name imp_name = (fn_imp_name)dlsym(dl, "blot_aot_import_name");
-    fn_call_export call_export = (fn_call_export)dlsym(dl, "blot_aot_call_export");
-    fn_call_finish call_finish = (fn_call_finish)dlsym(dl, "blot_aot_call_finish_invocation");
-    fn_mem_data mem_data = (fn_mem_data)dlsym(dl, "blot_aot_mem_data");
-    fn_alloc call_alloc = (fn_alloc)dlsym(dl, "blot_aot_call_allocate");
-    fn_trap_msg trap_msg = (fn_trap_msg)dlsym(dl, "blot_aot_trap_message");
-    fn_bind_ro bind_ro = (fn_bind_ro)dlsym(dl, "blot_aot_bind_ro_memory");
-    fn_unbind_ro unbind_ro = (fn_unbind_ro)dlsym(dl, "blot_aot_unbind_ro_memory");
-    fn_pure_worker pure_worker = (fn_pure_worker)dlsym(dl, "blot_aot_call_pure_worker");
+    fn_new inst_new = (fn_new)dlsym(dl, "wtime_aot_new");
+    fn_drop inst_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
+    fn_imp_count imp_count = (fn_imp_count)dlsym(dl, "wtime_aot_import_count");
+    fn_imp_name imp_name = (fn_imp_name)dlsym(dl, "wtime_aot_import_name");
+    fn_call_export call_export = (fn_call_export)dlsym(dl, "wtime_aot_call_export");
+    fn_call_finish call_finish = (fn_call_finish)dlsym(dl, "wtime_aot_call_finish_invocation");
+    fn_mem_data mem_data = (fn_mem_data)dlsym(dl, "wtime_aot_mem_data");
+    fn_alloc call_alloc = (fn_alloc)dlsym(dl, "wtime_aot_call_allocate");
+    fn_trap_msg trap_msg = (fn_trap_msg)dlsym(dl, "wtime_aot_trap_message");
+    fn_bind_ro bind_ro = (fn_bind_ro)dlsym(dl, "wtime_aot_bind_ro_memory");
+    fn_unbind_ro unbind_ro = (fn_unbind_ro)dlsym(dl, "wtime_aot_unbind_ro_memory");
+    fn_pure_worker pure_worker = (fn_pure_worker)dlsym(dl, "wtime_aot_call_pure_worker");
     if (!inst_new || !inst_drop || !call_export || !mem_data) {
-        fprintf(stderr, "missing blot_aot symbols in %s\n", lib_path);
+        fprintf(stderr, "missing wtime_aot symbols in %s\n", lib_path);
         dlclose(dl);
         return 1;
     }
@@ -327,7 +327,7 @@ int main(int argc, char **argv) {
         &trap
     );
     if (!inst) {
-        fprintf(stderr, "blot_aot_new failed (trap=%u)\n", (unsigned)trap);
+        fprintf(stderr, "wtime_aot_new failed (trap=%u)\n", (unsigned)trap);
         dlclose(dl);
         return 1;
     }
@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
         arg_bits = f64_to_bits(strtod(arg_val, NULL));
     } else if (strcmp(arg_kind, "view_hex") == 0) {
         if (!bind_ro || !unbind_ro) {
-            fprintf(stderr, "module missing blot_aot_bind_ro_memory symbols\n");
+            fprintf(stderr, "module missing wtime_aot_bind_ro_memory symbols\n");
             inst_drop(inst);
             dlclose(dl);
             return 1;
@@ -360,7 +360,7 @@ int main(int argc, char **argv) {
         }
         uint64_t elem_count = argc >= 7 ? strtoull(argv[6], NULL, 10) : (uint64_t)byte_len;
         if (bind_ro(inst, 1, ro_buf, byte_len) != 0) {
-            fprintf(stderr, "blot_aot_bind_ro_memory failed\n");
+            fprintf(stderr, "wtime_aot_bind_ro_memory failed\n");
             free(ro_buf);
             inst_drop(inst);
             dlclose(dl);
@@ -521,12 +521,12 @@ fn ensure_runner_bin(cache_dir: &Path) -> Result<PathBuf, String> {
     if cfg!(windows) {
         return Err("`squid run --aot` requires POSIX dlopen; use `squid run` or `squid build --aot` on Windows".to_string());
     }
-    let runner_bin = cache_dir.join("squid-aot-runner-v3");
+    let runner_bin = cache_dir.join("squid-aot-runner-v4");
     if runner_bin.is_file() {
         return Ok(runner_bin);
     }
     fs::create_dir_all(cache_dir).map_err(|e| format!("Failed to create AOT cache dir: {e}"))?;
-    let src_path = cache_dir.join("squid-aot-runner-v3.c");
+    let src_path = cache_dir.join("squid-aot-runner-v4.c");
     fs::write(&src_path, AOT_RUNNER_C).map_err(|e| format!("Failed to write AOT runner source: {e}"))?;
     let cc = ["clang", "cc", "gcc"]
         .iter()
@@ -707,20 +707,18 @@ pub fn resolve_wtime_aot_build_args(opts: &AotBuildOptions) -> Result<Vec<String
                 .to_string(),
         );
     }
-    if backend == "c" && opts.guard_pages {
-        return Err("--guard-pages cannot be combined with --opt=peak (--backend c)".to_string());
-    }
     if opts.c_opt.is_some() && backend != "c" {
         return Err("--c-opt requires --opt=peak or --backend c".to_string());
     }
     let mut args = vec![
-        "--blot-cdylib".to_string(),
+        "--cdylib".to_string(),
         "--backend".to_string(),
         backend.clone(),
     ];
-    if matches!(backend.as_str(), "x64" | "aarch64") {
+    if matches!(backend.as_str(), "x64" | "aarch64") || opts.guard_pages {
         args.push("--guard-pages".to_string());
-    } else if backend == "c" {
+    }
+    if backend == "c" {
         args.push("--c-opt".to_string());
         args.push(opts.c_opt.clone().unwrap_or_else(|| "O2".to_string()));
     }
@@ -842,7 +840,7 @@ mod tests {
         assert_eq!(
             args,
             vec![
-                "--blot-cdylib",
+                "--cdylib",
                 "--backend",
                 "c",
                 "--c-opt",
@@ -854,6 +852,21 @@ mod tests {
     }
 
     #[test]
+    fn resolve_peak_args_allows_guard_pages() {
+        let opts = AotBuildOptions {
+            opt: Some(AotOptTier::Peak),
+            guard_pages: true,
+            c_opt: Some("O3".to_string()),
+            ..Default::default()
+        };
+        let args = resolve_wtime_aot_build_args(&opts).unwrap();
+        assert_eq!(
+            args,
+            vec!["--cdylib", "--backend", "c", "--guard-pages", "--c-opt", "O3"]
+        );
+    }
+
+    #[test]
     fn resolve_fast_args_uses_native_backend_with_guard_pages_and_pgo() {
         let opts = AotBuildOptions {
             opt: Some(AotOptTier::Fast),
@@ -861,7 +874,7 @@ mod tests {
             ..Default::default()
         };
         let args = resolve_wtime_aot_build_args(&opts).unwrap();
-        assert!(args.contains(&"--blot-cdylib".to_string()));
+        assert!(args.contains(&"--cdylib".to_string()));
         assert!(args.contains(&"--guard-pages".to_string()));
         assert!(args.contains(&"--pgo-use".to_string()));
         assert!(args.contains(&"/tmp/prof.wtpgo".to_string()));

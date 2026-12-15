@@ -1656,6 +1656,124 @@ fn canInlineWorkerHelper(g: Generator&, target: BindingRef, arg_count: i64) -> b
     return bodyOnlyUsesWorkerMOps(tm, tbody.root, wbud);
 }
 
+// Check whether non-inlined `target` (e.g. `@[cold]` or `@[noinline]`) qualifies for an
+// external Mode-1 (read-only borrow, `want_mode == 1`) or Mode-2 (mutable non-resizing own
+// pass-through, `want_mode == 2`, returning the array at `want_ret_pos`: -1 sole / >=0 tuple)
+// worker on parameter `matched_arg`.
+recursive fn analyzeExternalWorkerCallArg(
+    g: Generator&,
+    spec: const emit::WorkerSpec&,
+    target: BindingRef,
+    arg_count: i64,
+    matched_arg: i64,
+    want_mode: u8,
+    want_ret_pos: i64,
+) -> bool {
+    if spec.param_count == 0xff { return false; }
+    if g.s.has_rt && g.s.rt.has_fork { return false; }
+    if !g.hasUnit(target.unit) || sccMemberIndex(spec, target) >= 0 { return false; }
+    if arg_count <= 0 || arg_count > 8 || matched_arg < 0 || matched_arg >= arg_count { return false; }
+    if requiresEvidence(g, target) { return false; }
+    if canInlineTarget(g, target, 0) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let tbody .= tm.body(target.binding);
+    if !tbody || !tbody.is_function || tbody.exported { return false; }
+    if tm.bodyParameters(tbody).len != arg_count { return false; }
+    if tbody.scheme.variables.len != 0 || tbody.scheme.obligations.len != 0 { return false; }
+    // Ensure `target` is non-recursive (single-member SCC, compatible with view-only specializations).
+    if !g.s.ls_ready || g.s.recursive_globals.contains(emit::key64(target.unit, target.binding)) {
+        var calls: u32[8] = [0; 8];
+        var calls_len: i64 = 0;
+        var cbud: i64 = 512;
+        collectSameSigCalls(g, tm, tbody.root, arg_count, calls, calls_len, cbud);
+        if cbud <= 0 || calls_len > 0 { return false; }
+    }
+    let fn_ty, ferr = g.types.lower(tm, tm.binding(target.binding).ty, Env {});
+    if ferr != Error.none { g.dropFailure(); return false; }
+    var param_tys: Ty[8] = [0; 8];
+    var cur_ty = fn_ty;
+    for pi in 0..arg_count {
+        if tagOf(g, cur_ty) != wasmty::Tag.function { return false; }
+        param_tys[pi] = g.types.node(cur_ty).a;
+        cur_ty = g.types.node(cur_ty).b;
+    }
+    let res_ty = cur_ty;
+    if !g.types.concrete(fn_ty, 0) || !g.types.concrete(res_ty, 0) { return false; }
+    if tagOf(g, res_ty) == wasmty::Tag.never { return false; }
+    let pty = param_tys[matched_arg];
+    if tagOf(g, pty) != wasmty::Tag.array { return false; }
+    let elem_holds, herr = g.contentsHoldMemory(g.types.node(pty).a);
+    if herr != Error.none || elem_holds { return false; }
+
+    let own_mask = tm.binding(target.binding).capability_parameters.own;
+    let is_own = ((own_mask >> (matched_arg as u64)) & 1) != 0;
+    if want_mode == 1 && is_own { return false; }
+    if want_mode == 2 {
+        if !is_own { return false; }
+        // Must be the first `own` plain-element array param so `chosen_drop` picks `matched_arg`.
+        for prev in 0..matched_arg {
+            if ((own_mask >> (prev as u64)) & 1) != 0 && tagOf(g, param_tys[prev]) == wasmty::Tag.array {
+                let ph, pherr = g.contentsHoldMemory(g.types.node(param_tys[prev]).a);
+                if pherr == Error.none && !ph { return false; }
+            }
+        }
+        // Verify result layout puts `pty` at `want_ret_pos` (same check as `analyzeWorkerSCC`).
+        var ret_ok = false;
+        if want_ret_pos == -1 {
+            ret_ok = res_ty == pty;
+        } else if want_ret_pos >= 0 && tagOf(g, res_ty) == wasmty::Tag.tuple {
+            let res_boxed, rberr = g.types.boxed(res_ty);
+            if rberr != Error.none { g.dropFailure(); }
+            else if !res_boxed {
+                let tn = g.types.node(res_ty);
+                if want_ret_pos < (tn.b as i64) && g.types.words[tn.a + want_ret_pos] == pty {
+                    ret_ok = true;
+                }
+            }
+        }
+        if !ret_ok { return false; }
+    }
+
+    // If an unspecialized instance was already emitted, confirm it registered a matching worker.
+    let probe_key = emit::InstanceKey { emit::InstanceKind.named, target.unit, target.binding, fn_ty, 0, 0 };
+    let probe_inst, probe_found = g.find(probe_key);
+    if probe_found && g.s.instances[probe_inst].emitted {
+        let ew, has_w = g.s.worker_map.get(probe_inst as u64);
+        if !has_w || ew == 0 { return false; }
+        let tsp = g.s.worker_specs[(ew - 1) as i64];
+        if tsp.param_modes[matched_arg] != want_mode { return false; }
+        if want_mode == 2 && (tsp.drop_param != (matched_arg as u8) || (tsp.drop_ret_pos as i64) != want_ret_pos) { return false; }
+        return true;
+    }
+
+    // Scan `tbody.root` with `param_count = 0xff` sentinel to forbid nested external-callee recursion.
+    var tmp_spec = emit::WorkerSpec { unit: target.unit, scc_len: 1, param_count: 0xff, .. };
+    tmp_spec.scc_bindings[0] = target.binding;
+    let sp = tm.bodyParameters(tbody)[matched_arg].binding;
+    var same: u32[64] = [0; 64];
+    var same_len: i64 = 0;
+    addBindingSet(same, same_len, sp);
+    var written = false;
+    var resized = false;
+    var escaped = false;
+    var ret_pos: i64 = -2;
+    for iter in 0..6 {
+        var changed = false;
+        var bud: i64 = 2048;
+        ret_pos = -2;
+        escaped = false;
+        scanSccParamAliases(g, tm, tmp_spec, matched_arg, pty, is_own, tbody.root, same, same_len, changed, written, resized, escaped, ret_pos, bud);
+        if !changed { break; }
+    }
+    if escaped { return false; }
+    var vbud: i64 = 1024;
+    if !verifySccParamLoopCarries(tm, tbody.root, same, same_len, vbud) { return false; }
+    if want_mode == 1 {
+        return !written && !resized && (ret_pos == -2 || ret_pos == -4);
+    }
+    return !resized && ret_pos == want_ret_pos;
+}
+
 // Track aliases and classify every use of array parameter `pi` across one SCC member.
 // `ret_pos`: -2 = unknown yet, -1 = sole return, 0..7 = tuple element index, -3 = conflict/not returned.
 recursive fn scanSccParamAliases(
@@ -1802,22 +1920,25 @@ recursive fn scanSccParamAliases(
                     // Otherwise handled via pattern_bind or non-returning Mode R!
                     return;
                 }
-                if own_param && m.types.node(m.typeOf(rhs)).tag == types::Tag.array &&
-                    canInlineWorkerHelper(g, target, info.arguments.len) {
-                    let tm .= g.units[target.unit - 1];
-                    let tbody .= tm.body(target.binding);
-                    if tbody {
-                        let tparams = tm.bodyParameters(tbody);
-                        var matched_arg: i64 = -1;
-                        for arg, ai in info.arguments {
-                            if inBindingSet(same, same_len, localRef(m, arg)) {
-                                if matched_arg >= 0 { escaped = true; return; }
-                                matched_arg = ai;
-                            } else {
-                                scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
-                            }
+                if own_param && m.types.node(m.typeOf(rhs)).tag == types::Tag.array {
+                    var matched_arg: i64 = -1;
+                    var multi_match = false;
+                    for arg, ai in info.arguments {
+                        if inBindingSet(same, same_len, localRef(m, arg)) {
+                            if matched_arg >= 0 { multi_match = true; break; }
+                            matched_arg = ai;
                         }
-                        if matched_arg >= 0 {
+                    }
+                    if multi_match { escaped = true; return; }
+                    if matched_arg >= 0 && canInlineWorkerHelper(g, target, info.arguments.len) {
+                        for arg, ai in info.arguments {
+                            if ai == matched_arg { continue; }
+                            scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                        }
+                        let tm .= g.units[target.unit - 1];
+                        let tbody .= tm.body(target.binding);
+                        if tbody {
+                            let tparams = tm.bodyParameters(tbody);
                             if calleeReturnsParamHandle(g, tm, tbody.root, tparams[matched_arg].binding, 0) {
                                 var hbud: i64 = 256;
                                 if !noStorageResize(g, tm, tbody.root, hbud) { written = true; resized = true; }
@@ -1828,6 +1949,14 @@ recursive fn scanSccParamAliases(
                             escaped = true;
                             return;
                         }
+                    } else if matched_arg >= 0 && analyzeExternalWorkerCallArg(g, spec, target, info.arguments.len, matched_arg, 2, -1) {
+                        for arg, ai in info.arguments {
+                            if ai == matched_arg { continue; }
+                            scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                        }
+                        written = true;
+                        if !inBindingSet(same, same_len, n.a) { addBindingSet(same, same_len, n.a); changed = true; }
+                        return;
                     }
                 }
             }
@@ -1934,23 +2063,27 @@ recursive fn scanSccParamAliases(
                     scanSccParamAliases(g, m, spec, pi, pty, own_param, n.c, same, same_len, changed, written, resized, escaped, ret_pos, budget);
                     return;
                 }
-                // Tuple destructuring of a small inlined helper (e.g. `let (t1, l1) = push_ch text tlen ch`)
-                if m.types.node(m.typeOf(rhs)).tag != types::Tag.never &&
-                    canInlineWorkerHelper(g, target, info.arguments.len) {
-                    let tm .= g.units[target.unit - 1];
-                    let tbody .= tm.body(target.binding);
-                    if tbody {
-                        let tparams = tm.bodyParameters(tbody);
-                        var matched_arg: i64 = -1;
-                        for arg, ai in info.arguments {
-                            if inBindingSet(same, same_len, localRef(m, arg)) {
-                                if matched_arg >= 0 { escaped = true; return; }
-                                matched_arg = ai;
-                            } else {
-                                scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
-                            }
+                // Tuple destructuring of an inlined helper or non-inlined Mode-2 worker
+                // (e.g. `let (t1, l1) = push_ch text tlen ch` or `@[cold]` pass-through).
+                if m.types.node(m.typeOf(rhs)).tag != types::Tag.never {
+                    var matched_arg: i64 = -1;
+                    var multi_match = false;
+                    for arg, ai in info.arguments {
+                        if inBindingSet(same, same_len, localRef(m, arg)) {
+                            if matched_arg >= 0 { multi_match = true; break; }
+                            matched_arg = ai;
                         }
-                        if matched_arg >= 0 {
+                    }
+                    if multi_match { escaped = true; return; }
+                    if matched_arg >= 0 && canInlineWorkerHelper(g, target, info.arguments.len) {
+                        for arg, ai in info.arguments {
+                            if ai == matched_arg { continue; }
+                            scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                        }
+                        let tm .= g.units[target.unit - 1];
+                        let tbody .= tm.body(target.binding);
+                        if tbody {
+                            let tparams = tm.bodyParameters(tbody);
                             var found_ret: i64 = -1;
                             for pc, pci in pchildren {
                                 if m.pattern(pc).tag == core::PatternTag.bind &&
@@ -1965,6 +2098,26 @@ recursive fn scanSccParamAliases(
                             var hbud: i64 = 256;
                             if !noStorageResize(g, tm, tbody.root, hbud) { written = true; resized = true; }
                             else { written = true; }
+                            scanSccParamAliases(g, m, spec, pi, pty, own_param, n.c, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                            return;
+                        }
+                    } else if matched_arg >= 0 && own_param {
+                        var ext_ret: i64 = -1;
+                        for pc, pci in pchildren {
+                            if m.pattern(pc).tag == core::PatternTag.bind &&
+                                analyzeExternalWorkerCallArg(g, spec, target, info.arguments.len, matched_arg, 2, pci) {
+                                ext_ret = pci;
+                                let nb = m.pattern(pc).a;
+                                if !inBindingSet(same, same_len, nb) { addBindingSet(same, same_len, nb); changed = true; }
+                                break;
+                            }
+                        }
+                        if ext_ret >= 0 {
+                            for arg, ai in info.arguments {
+                                if ai == matched_arg { continue; }
+                                scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                            }
+                            written = true;
                             scanSccParamAliases(g, m, spec, pi, pty, own_param, n.c, same, same_len, changed, written, resized, escaped, ret_pos, budget);
                             return;
                         }
@@ -2144,21 +2297,39 @@ recursive fn scanSccParamAliases(
                 }
                 return;
             }
-            // Read-only non-escaping inlined helper call (e.g. `skip text tlen pos`)
+            // Read-only non-escaping helper call (inlined or external `@[cold]`/`@[noinline]` Mode-1 worker)
             if m.types.node(m.typeOf(id)).tag != types::Tag.never &&
-                m.types.node(m.typeOf(id)).tag != types::Tag.array &&
-                canInlineWorkerHelper(g, target, info.arguments.len) {
-                let tm .= g.units[target.unit - 1];
-                let tbody .= tm.body(target.binding);
-                if tbody && tm.binding(tbody.binding).capability_parameters.own == 0 {
-                    var nrb: i64 = 256;
-                    if noStorageResize(g, tm, tbody.root, nrb) {
-                        var has_alias_arg = false;
-                        for arg in info.arguments {
-                            if inBindingSet(same, same_len, localRef(m, arg)) { has_alias_arg = true; }
-                            else { scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget); }
+                m.types.node(m.typeOf(id)).tag != types::Tag.array {
+                if canInlineWorkerHelper(g, target, info.arguments.len) {
+                    let tm .= g.units[target.unit - 1];
+                    let tbody .= tm.body(target.binding);
+                    if tbody && tm.binding(tbody.binding).capability_parameters.own == 0 {
+                        var nrb: i64 = 256;
+                        if noStorageResize(g, tm, tbody.root, nrb) {
+                            var has_alias_arg = false;
+                            for arg in info.arguments {
+                                if inBindingSet(same, same_len, localRef(m, arg)) { has_alias_arg = true; }
+                                else { scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget); }
+                            }
+                            if has_alias_arg { return; }
                         }
-                        if has_alias_arg { return; }
+                    }
+                } else {
+                    var matched_ro: i64 = -1;
+                    var multi_ro = false;
+                    for arg, ai in info.arguments {
+                        if inBindingSet(same, same_len, localRef(m, arg)) {
+                            if matched_ro >= 0 { multi_ro = true; break; }
+                            matched_ro = ai;
+                        }
+                    }
+                    if !multi_ro && matched_ro >= 0 &&
+                        analyzeExternalWorkerCallArg(g, spec, target, info.arguments.len, matched_ro, 1, -2) {
+                        for arg, ai in info.arguments {
+                            if ai == matched_ro { continue; }
+                            scanSccParamAliases(g, m, spec, pi, pty, own_param, arg, same, same_len, changed, written, resized, escaped, ret_pos, budget);
+                        }
+                        return;
                     }
                 }
             }
@@ -2347,20 +2518,11 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     // Collect SCC of node 0 (capped at 4 members).
     // Non-recursive helpers (`!is_recursive`) are also eligible for validated
     // Mode 1/2/3 array-descriptor workers when they are not inlined leaf functions
-    // (either mutating/resizing an `own #[T]` param or looping over a `#[T]` param).
+    // (looping over a `#[T]` param or non-inlined `@[cold]`/`@[noinline]` helpers).
     if !is_recursive {
         var ast_cnt: i64 = 0;
         var has_lp = false;
         countAstNodesAndLoops(m, body.root, ast_cnt, has_lp);
-        let own_mask0 = m.binding(key.id).capability_parameters.own;
-        var has_own_arr = false;
-        for pi in 0..param_count {
-            if pi < 64 && ((own_mask0 >> (pi as u64)) & 1) != 0 {
-                let pty = g.s.tys[inst.parameters.start + pi];
-                if tagOf(g, pty) == wasmty::Tag.array { has_own_arr = true; break; }
-            }
-        }
-        if !has_own_arr && !has_lp { return spec, false; }
         if !has_lp && canInlineTarget(g, BindingRef { key.unit, key.id }, 0) { return spec, false; }
     }
     spec.unit = key.unit;
@@ -2496,6 +2658,57 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     }
     spec.no_scope_alloc = nsa;
     return spec, true;
+}
+
+recursive fn countAstNodesBounded(m: const Module&, id: u32, count: i64&, limit: i64) {
+    if id == 0 || count >= limit { return; }
+    count += 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, block_, product, record, array, array_op, storage, break_ => {
+            for c in m.children(id) { countAstNodesBounded(m, c, count, limit); }
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            countAstNodesBounded(m, linfo.first, count, limit);
+            countAstNodesBounded(m, linfo.end, count, limit);
+            countAstNodesBounded(m, linfo.body, count, limit);
+        },
+        bind, construct => { countAstNodesBounded(m, n.b, count, limit); },
+        return_, project => { countAstNodesBounded(m, n.a, count, limit); },
+        scalar, logical, associated, apply => {
+            countAstNodesBounded(m, n.a, count, limit);
+            countAstNodesBounded(m, n.b, count, limit);
+        },
+        pattern_bind => {
+            countAstNodesBounded(m, n.b, count, limit);
+            countAstNodesBounded(m, n.c, count, limit);
+        },
+        if_stmt, if_value => {
+            countAstNodesBounded(m, n.a, count, limit);
+            countAstNodesBounded(m, n.b, count, limit);
+            countAstNodesBounded(m, n.c, count, limit);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { countAstNodesBounded(m, inp, count, limit); }
+            for arm in m.matchArms(id) {
+                countAstNodesBounded(m, arm.guard_, count, limit);
+                countAstNodesBounded(m, arm.body, count, limit);
+            }
+        },
+        call => {
+            for arg in m.call(id).arguments { countAstNodesBounded(m, arg, count, limit); }
+        },
+        update => {
+            let u = m.updateInfo(id);
+            countAstNodesBounded(m, u.root, count, limit);
+            countAstNodesBounded(m, u.value, count, limit);
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index { countAstNodesBounded(m, sel.index, count, limit); }
+            }
+        },
+        _ => {},
+    }
 }
 
 recursive fn countAstNodesAndLoops(m: const Module&, id: u32, count: i64&, has_loop: bool&) {

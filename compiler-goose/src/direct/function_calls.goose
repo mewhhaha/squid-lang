@@ -3338,11 +3338,27 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             }
             let body_span = tm.span(body.root);
             let body_span_bytes: u32 = if body_span.end > body_span.start { body_span.end - body_span.start } else { 0 };
+            var body_nodes: i64 = 0;
+            if !body.exported && evidence_context == 0 && !caller_inferring && (g.module.has_host_ro || body_span_bytes > 4096) {
+                countAstNodesBounded(tm, body.root, body_nodes, 2049);
+            }
+            var has_worker_arr_arg = false;
+            if f.worker_spec >= 0 {
+                for at in 0..(direct.len as i64) {
+                    let arg_v = g.s.vals[direct.start + at];
+                    if tagOf(g, arg_v.ty) == wasmty::Tag.array &&
+                        (findWorkerR(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
+                         findWorkerM(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
+                        has_worker_arr_arg = true;
+                        break;
+                    }
+                }
+            }
             if !body.exported && evidence_context == 0 &&
                 (f.const_u32_len > 0 || (!caller_inferring && (g.module.has_host_ro || (f.call_spec_depth < 3 && f.known_closures_len > 0)))) {
                 var small_range = false;
-                let allow_cc = !caller_inferring && f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0);
-                let allow_view_spec = !caller_inferring && g.module.has_host_ro && body_span_bytes <= 4096;
+                let allow_cc = !caller_inferring && !has_worker_arr_arg && f.call_spec_depth < 3 && (f.known_closures_len > 0 || f.const_u32_len > 0);
+                let allow_view_spec = !caller_inferring && g.module.has_host_ro && body_nodes <= 2048;
                 for at in 0..(direct.len as i64) {
                     if at >= 32 { break; }
                     let arg_v = g.s.vals[direct.start + at];
@@ -3354,7 +3370,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                             call_spec.guest_view_mask |= (1 as u32) << (at as u32);
                         }
                     }
-                    if arg_v.ty == wasmty::u32_ && call_spec.constants_len < 4 && f.const_u32_len > 0 {
+                    if !has_worker_arr_arg && arg_v.ty == wasmty::u32_ && call_spec.constants_len < 4 && f.const_u32_len > 0 {
                         let fact, known = constU32(f, w(g, arg_v, 0), true);
                         var ct_budget: i64 = 256;
                         let used_comptime = known && fact.value <= 256 &&
@@ -3444,7 +3460,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if !reused_inst {
                         let fn_key = (((target.unit as u64) << 32) | (target.binding as u64));
                         let cnt, _ = g.s.call_spec_counts.get(fn_key);
-                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else if body_span_bytes > 4096 && !any_comptime_u32 { 2 } else { 8 };
+                        let view_only_spec = call_spec.len == 0 && call_spec.constants_len == 0 && (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
+                        let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else if !view_only_spec && body_nodes > 1024 && !any_comptime_u32 { 2 } else { 8 };
                         if cnt < limit {
                             spec_id = g.internCallSpec(call_spec);
                             g.s.call_spec_counts.put(fn_key, cnt + 1);
@@ -3607,7 +3624,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         let pmode = if at < 8 { sp.param_modes[at] } else { 0 };
                         if pmode == 1 || pmode == 2 || pmode == 3 {
                             let av = g.s.vals[direct.start + at];
-                            if tagOf(g, av.ty) != wasmty::Tag.array || findDirectArrayBySlot(f, w(g, av, 0)) >= 0 {
+                            let da_i = findDirectArrayBySlot(f, w(g, av, 0));
+                            if tagOf(g, av.ty) != wasmty::Tag.array || (da_i >= 0 && (pmode == 3 || f.direct_arrays[da_i].scalar_packed)) {
                                 ext_ok = false;
                                 break;
                             }

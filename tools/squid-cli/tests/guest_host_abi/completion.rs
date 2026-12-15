@@ -292,7 +292,9 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
         r#"{{"kind":"complete","id":2,"revision":0,"epoch":"1","snapshot":7,"filename":{},"position":3,"success":true,"replace":{{"start":3,"end":3}},"context":null,"items":[{{"label":"value","insertText":"value","kind":"value","detail":"U32","match":"exact"}}],"truncated":false,"diagnostics":[]}}"#,
         json_escape(entry.to_str().unwrap())
     );
-    let script = |reply: &str, payload: &[u8]| {
+    let mut script_id = 0usize;
+    let mut script = |reply: &str, payload: &[u8]| {
+        script_id += 1;
         let frames = [
             encode_frame(hello.as_bytes(), &[]).unwrap(),
             encode_frame(open, &[]).unwrap(),
@@ -303,12 +305,26 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
             write!(script, "\\{byte:03o}").unwrap();
         }
         script.push_str("'\ncat >/dev/null\n");
-        let path = project.write("fake-compiler", script).unwrap();
+        let path = project
+            .write(format!("fake-compiler-{script_id}"), script)
+            .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
     };
+    let open_fake = |path: &std::path::Path| {
+        for attempt in 0..10 {
+            match ProjectClient::open_with_compiler(path, &entry, no_prelude()) {
+                Ok(client) => return client,
+                Err(err) if attempt < 9 && err.contains("Text file busy") => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(err) => panic!("open_with_compiler failed: {err}"),
+            }
+        }
+        unreachable!()
+    };
     let path = script(&valid, &[]);
-    let mut client = ProjectClient::open_with_compiler(&path, &entry, no_prelude()).unwrap();
+    let mut client = open_fake(&path);
     client.update("main.sq", "雪\n");
     assert_eq!(
         client.complete("main.sq", 3, 7).unwrap(),
@@ -327,7 +343,7 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
             &format!(r#""{field}":{new}"#),
         );
         let path = script(&bad, &[]);
-        let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+        let mut client = open_fake(&path);
         let error = client.complete("main.sq", 3, 7).unwrap_err();
         assert!(error.contains(expected), "{field}: {error}");
         assert!(client.pid().is_none());
@@ -340,7 +356,7 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
     );
     let valid_graph = valid.replace(r#""context":null"#, &format!(r#""context":{graph}"#));
     let path = script(&valid_graph, &[]);
-    let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+    let mut client = open_fake(&path);
     client.update("main.sq", "雪\n");
     assert_eq!(
         client.complete("main.sq", 3, 7).unwrap(),
@@ -376,14 +392,14 @@ fn completion_client_checks_reply_kind_id_epoch_revision_snapshot_and_payload() 
         valid.replace(r#""success":true"#, r#""success":false"#),
     ] {
         let path = script(&bad, &[]);
-        let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+        let mut client = open_fake(&path);
         client.update("main.sq", "雪\n");
         assert!(client.complete("main.sq", 3, 7).is_err(), "{bad}");
         assert!(client.pid().is_none(), "{bad}");
     }
 
     let path = script(&valid, &[1]);
-    let mut client = ProjectClient::open_with_compiler(path, &entry, no_prelude()).unwrap();
+    let mut client = open_fake(&path);
     let error = client.complete("main.sq", 3, 7).unwrap_err();
     assert!(error.contains("invalid completion reply"), "{error}");
 }

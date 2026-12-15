@@ -412,11 +412,11 @@ typedef int32_t (*fn_unbind_ro)(void *, uint32_t);
 int main(int argc, char **argv) {
     void *dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!dl) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
-    fn_new inst_new = (fn_new)dlsym(dl, "blot_aot_new");
-    fn_drop inst_drop = (fn_drop)dlsym(dl, "blot_aot_drop");
-    fn_call_export call_exp = (fn_call_export)dlsym(dl, "blot_aot_call_export");
-    fn_bind_ro bind_ro = (fn_bind_ro)dlsym(dl, "blot_aot_bind_ro_memory");
-    fn_unbind_ro unbind_ro = (fn_unbind_ro)dlsym(dl, "blot_aot_unbind_ro_memory");
+    fn_new inst_new = (fn_new)dlsym(dl, "wtime_aot_new");
+    fn_drop inst_drop = (fn_drop)dlsym(dl, "wtime_aot_drop");
+    fn_call_export call_exp = (fn_call_export)dlsym(dl, "wtime_aot_call_export");
+    fn_bind_ro bind_ro = (fn_bind_ro)dlsym(dl, "wtime_aot_bind_ro_memory");
+    fn_unbind_ro unbind_ro = (fn_unbind_ro)dlsym(dl, "wtime_aot_unbind_ro_memory");
     if (!inst_new || !inst_drop || !call_exp || !bind_ro || !unbind_ro) return 2;
 
     uint8_t trap = 0;
@@ -465,7 +465,10 @@ int main(int argc, char **argv) {
         String::from_utf8_lossy(&cc.stderr)
     );
 
-    for (backend, extra) in [("x64", &["--guard-pages"][..]), ("c", &[][..])] {
+    for (backend, extra) in [
+        ("x64", &["--guard-pages"][..]),
+        ("c", &["--guard-pages"][..]),
+    ] {
         let cache = project.path().join(format!("cache_{backend}"));
         std::fs::create_dir(&cache).unwrap();
         let build = Command::new(&wtime_aot)
@@ -473,7 +476,7 @@ int main(int argc, char **argv) {
             .arg(&wasm_path)
             .arg("--cache")
             .arg(cache)
-            .args(["--blot-cdylib", "--backend", backend])
+            .args(["--cdylib", "--backend", backend])
             .args(extra)
             .output()
             .unwrap();
@@ -492,4 +495,174 @@ int main(int argc, char **argv) {
             String::from_utf8_lossy(&execution.stderr)
         );
     }
+}
+
+#[test]
+fn host_ro_view_spec_comment_budget_record_align8_and_cold_mode2_borrow() {
+    let mut big_comment = String::new();
+    for i in 0..90 {
+        big_comment.push_str(&format!(
+            "  // padding comment line {i:03}: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+        ));
+    }
+    assert!(big_comment.len() > 5000);
+
+    let source = format!(
+        r#"
+type Entry is data = $Entry {{
+  count: U32,
+  k0: U64,
+  flag: Bool,
+  sum: I64,
+  max_t: I32,
+}}
+
+@[noinline]
+func scan_commented (input: &[U8]): U64 =>
+{big_comment}
+  let acc: U64 = 0u64
+  for i in 0..input.length:
+    acc := self + U32.to_u64 (U8.to_u32 input[i])
+  return acc
+
+@[cold]
+func cold_ro_sum (entries: #[4; Entry]): U64 =>
+  return entries[0].k0 + entries[1].k0 + entries[2].k0 + entries[3].k0
+
+@[cold]
+func cold_mut_bump (entries: own #[4; Entry]) -> (idx: U32) -> (delta: I64): (U64, #[4; Entry]) =>
+  let slot = idx & 3u32
+  entries[slot].sum := self + delta
+  entries[slot].count := self + 1u32
+  return (entries[slot].k0, entries)
+
+@[noinline]
+func hot_update (input: &[U8]) -> (entries: own #[4; Entry]): (U64, #[4; Entry]) =>
+  let total: U64 = 0u64
+  let n = input.length
+  let i = 0u32
+  while i < n:
+    let b = U8.to_u32 input[i]
+    let slot = b & 3u32
+    entries[slot].k0 := self + U32.to_u64 b
+    entries[slot].sum := self + U32.to_i64 b
+    entries[slot].count := self + 1u32
+    entries[slot].max_t := U32.to_i32 b
+    entries[slot].flag := (b & 1u32) != 0u32
+    if b == 7u32:
+      total := self + cold_ro_sum entries
+    if b == 9u32:
+      let (k, next_e) = cold_mut_bump entries slot 10i64
+      entries := next_e
+      total := self + k
+    i := self + 1u32
+  return (total, entries)
+
+io run_all (input: &[U8]): U64 =>
+  let entries: #[4; Entry] = Array.create 4 ($Entry {{
+    count: 0u32,
+    k0: 0u64,
+    flag: false,
+    sum: 0i64,
+    max_t: 0i32,
+  }})
+  let s1 = scan_commented input
+  let (s2, out_e) = hot_update input entries
+  let acc: U64 = s1 + s2
+  for i in 0..4:
+    let e = out_e[i]
+    acc := self + e.k0 + U32.to_u64 e.count + I64.to_u64 e.sum + U32.to_u64 (I32.to_u32 e.max_t) + (if e.flag then 1u64 else 0u64)
+  return acc
+"#
+    );
+
+    let built = build(&source, &BuildOptions::default());
+    let wasm = built.wasm.expect("expected compiled wasm");
+    let mut guest = GuestInstance::new(&wasm).unwrap();
+    let payload = vec![1u8, 2, 7, 9, 3, 7, 9, 4];
+    // Verify execution semantics match exact reference computation.
+    let s1: u64 = payload.iter().map(|&b| u64::from(b)).sum();
+    let mut k0 = [0u64; 4];
+    let mut sum = [0i64; 4];
+    let mut count = [0u32; 4];
+    let mut max_t = [0i32; 4];
+    let mut flag = [false; 4];
+    let mut s2 = 0u64;
+    for &b in &payload {
+        let slot = (b & 3) as usize;
+        k0[slot] += u64::from(b);
+        sum[slot] += i64::from(b);
+        count[slot] += 1;
+        max_t[slot] = i32::from(b);
+        flag[slot] = (b & 1) != 0;
+        if b == 7 {
+            s2 += k0.iter().sum::<u64>();
+        }
+        if b == 9 {
+            sum[slot] += 10;
+            count[slot] += 1;
+            s2 += k0[slot];
+        }
+    }
+    let mut expected = s1 + s2;
+    for i in 0..4 {
+        expected = expected
+            .wrapping_add(k0[i])
+            .wrapping_add(u64::from(count[i]))
+            .wrapping_add(sum[i] as u64)
+            .wrapping_add(u64::from(max_t[i] as u32))
+            .wrapping_add(u64::from(flag[i]));
+    }
+    assert_eq!(guest.call("run_all", Bytes(payload)).unwrap(), U64(expected));
+
+    // Disassemble with wasm2wat to assert all 3 compiler improvements took effect:
+    let project = TempProject::new().unwrap();
+    let wasm_path = project.path().join("check.wasm");
+    std::fs::write(&wasm_path, &wasm).unwrap();
+    let wat_out = Command::new("wasm2wat").arg(&wasm_path).output().unwrap();
+    assert!(
+        wat_out.status.success(),
+        "wasm2wat failed: {}",
+        String::from_utf8_lossy(&wat_out.stderr)
+    );
+    let wat = String::from_utf8(wat_out.stdout).unwrap();
+
+    // 1. AST-node view-spec gate: `scan_commented` (>5 KB of comments) must specialize to mem 1.
+    let scan_fn = wat
+        .split("(func ")
+        .find(|f| f.starts_with("$named.scan_commented"))
+        .expect("scan_commented function in wat");
+    assert!(
+        scan_fn.contains("i32.load8_u 1"),
+        "scan_commented with >5KB comments must still specialize to host_ro memory 1:\n{scan_fn}"
+    );
+
+    // 2. Mode-2 `$worker` across `@[cold]` read-only & mutable helpers: `hot_update`'s worker
+    //    must contain zero `call $runtime.check` and use 32-byte (8B-aligned) Entry stride (`shl 5`).
+    let workers: Vec<&str> = wat
+        .split("(func ")
+        .filter(|f| f.starts_with("$worker"))
+        .collect();
+    let hot_worker = workers
+        .iter()
+        .copied()
+        .find(|f| f.contains("i32.load8_u 1") && f.contains("i64.store"))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Mode-2 $worker for hot_update reading host_ro mem 1; workers={}",
+                workers.len()
+            )
+        });
+    assert!(
+        !hot_worker.contains("call $runtime.check"),
+        "Mode-2 hot_update $worker calling @[cold] helpers must have zero runtime.check:\n{hot_worker}"
+    );
+    assert!(
+        hot_worker.contains("i32.const 32") && hot_worker.contains("i64.store offset=8"),
+        "Entry with U64/I64/U32/I32/Bool must have 8-byte-aligned 32-byte stride and 64-bit fields at 0 & 8:\n{hot_worker}"
+    );
+    assert!(
+        hot_worker.contains("call $worker."),
+        "hot_update $worker must call @[cold] helpers directly via external worker calls:\n{hot_worker}"
+    );
 }

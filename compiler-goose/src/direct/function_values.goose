@@ -1424,24 +1424,27 @@ fn ensureV128(g: Generator&, f: const Fn&, value: Val) -> u32 {
 
 fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
     match op_ {
-        add => { if float { return SIMD_f64x2_add; } return 0; },
-        sub => { if float { return SIMD_f64x2_sub; } return 0; },
-        mul => { if float { return SIMD_f64x2_mul; } return 0; },
+        add => { if float { return SIMD_f64x2_add; } return SIMD_i64x2_add; },
+        sub => { if float { return SIMD_f64x2_sub; } return SIMD_i64x2_sub; },
+        mul => { if float { return SIMD_f64x2_mul; } return SIMD_i64x2_mul; },
         div => { if float { return SIMD_f64x2_div; } return 0; },
-        abs => { if float { return SIMD_f64x2_abs; } return 0; },
-        neg => { if float { return SIMD_f64x2_neg; } return 0; },
+        abs => { if float { return SIMD_f64x2_abs; } return SIMD_i64x2_abs; },
+        neg => { if float { return SIMD_f64x2_neg; } return SIMD_i64x2_neg; },
         ceil => { if float { return SIMD_f64x2_ceil; } return 0; },
         floor => { if float { return SIMD_f64x2_floor; } return 0; },
         trunc => { if float { return SIMD_f64x2_trunc; } return 0; },
         sqrt => { if float { return SIMD_f64x2_sqrt; } return 0; },
         min => { if float { return SIMD_f64x2_lt; } return 0; },
         max => { if float { return SIMD_f64x2_gt; } return 0; },
-        equal => { if float { return SIMD_f64x2_eq; } return 0; },
-        not_equal => { if float { return SIMD_f64x2_ne; } return 0; },
-        less => { if float { return SIMD_f64x2_lt; } return 0; },
-        less_equal => { if float { return SIMD_f64x2_le; } return 0; },
-        greater => { if float { return SIMD_f64x2_gt; } return 0; },
-        greater_equal => { if float { return SIMD_f64x2_ge; } return 0; },
+        equal => { if float { return SIMD_f64x2_eq; } return SIMD_i64x2_eq; },
+        not_equal => { if float { return SIMD_f64x2_ne; } return SIMD_i64x2_ne; },
+        less => { if float { return SIMD_f64x2_lt; } return SIMD_i64x2_lt_s; },
+        less_equal => { if float { return SIMD_f64x2_le; } return SIMD_i64x2_le_s; },
+        greater => { if float { return SIMD_f64x2_gt; } return SIMD_i64x2_gt_s; },
+        greater_equal => { if float { return SIMD_f64x2_ge; } return SIMD_i64x2_ge_s; },
+        shift_left => { return SIMD_i64x2_shl; },
+        shift_right => { return SIMD_i64x2_shr_u; },
+        shift_right_signed => { return SIMD_i64x2_shr_s; },
         bit_and => { return SIMD_v128_and; },
         bit_or => { return SIMD_v128_or; },
         bit_xor => { return SIMD_v128_xor; },
@@ -1449,6 +1452,7 @@ fn wideLaneOpcode(op_: Op, float: bool) -> u32 {
         bit_andnot => { return SIMD_v128_andnot; },
         any_true => { return SIMD_v128_any_true; },
         all_true => { return SIMD_i64x2_all_true; },
+        i64x2_bitmask => { return SIMD_i64x2_bitmask; },
         i8x16_add => { return SIMD_i8x16_add; },
         i8x16_sub => { return SIMD_i8x16_sub; },
         i8x16_min_u => { return SIMD_i8x16_min_u; },
@@ -1528,6 +1532,10 @@ fn laneOpcode(op_: Op, float: bool) -> u32 {
         any_true => { return SIMD_v128_any_true; },
         all_true => { return SIMD_i32x4_all_true; },
         i32x4_bitmask => { return SIMD_i32x4_bitmask; },
+        i64x2_extend_low_u => { return SIMD_i64x2_extend_low_i32x4_u; },
+        i64x2_extend_high_u => { return SIMD_i64x2_extend_high_i32x4_u; },
+        i64x2_extmul_low_u => { return SIMD_i64x2_extmul_low_i32x4_u; },
+        i64x2_extmul_high_u => { return SIMD_i64x2_extmul_high_i32x4_u; },
         convert_u32_f32 => { return SIMD_f32x4_convert_i32x4_u; },
         convert_i32_f32 => { return SIMD_f32x4_convert_i32x4_s; },
         convert_f32_u32 => { return SIMD_i32x4_trunc_sat_f32x4_u; },
@@ -1789,13 +1797,16 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         }
         if op_ == core::Op.any_true || op_ == core::Op.all_true ||
             op_ == core::Op.i8x16_all_true || op_ == core::Op.i16x8_all_true ||
-            op_ == core::Op.i8x16_bitmask || op_ == core::Op.i16x8_bitmask {
+            op_ == core::Op.i8x16_bitmask || op_ == core::Op.i16x8_bitmask ||
+            op_ == core::Op.i64x2_bitmask {
             let popped, perr = pop(g, f, result_ty, id);
             if perr == Error.none && popped.len == 1 {
                 if op_ == core::Op.i8x16_bitmask {
                     recordTighterConstMask(f, w(g, popped, 0), 65535);
                 } else if op_ == core::Op.i16x8_bitmask {
                     recordTighterConstMask(f, w(g, popped, 0), 255);
+                } else if op_ == core::Op.i64x2_bitmask {
+                    recordTighterConstMask(f, w(g, popped, 0), 3);
                 }
             }
             return popped, perr;

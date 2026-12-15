@@ -6,7 +6,7 @@ import check.core;
 import support.option;
 
 enum Lane { unsigned, floating }
-enum Shape { unary, convert, binary, binary_to_u32x4, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask, bitcast_to_u32x4, bitcast_to_u64x2, extract_u8, extract_u16 }
+enum Shape { unary, convert, binary, binary_to_u32x4, binary_to_u64x2, compare, shift, reduce, select, madd, shuffle, shuffle_u8, swizzle, broadcast, splat_u8, splat_u32, bitmask, bitcast_to_u32x4, bitcast_to_u64x2, extract_u8, extract_u16 }
 struct Intrinsic { op: core::Op, arity: u8 = 0, floating: bool = false, wide: bool = false, shape: Shape = Shape.unary }
 struct Entry { name: const u8[:], op: core::Op, shape: Shape }
 fn lane(value: Intrinsic) -> Lane { if value.floating { return Lane.floating; } return Lane.unsigned; }
@@ -63,6 +63,10 @@ let integer_only = [
     Entry { "bitmask", core::Op.i32x4_bitmask, Shape.bitmask , ..},
     Entry { "to_f32_signed", core::Op.convert_i32_f32, Shape.convert , ..},
     Entry { "as_u64x2", core::Op.v128_bitcast, Shape.bitcast_to_u64x2 , ..},
+    Entry { "extend_low_u64", core::Op.i64x2_extend_low_u, Shape.bitcast_to_u64x2 , ..},
+    Entry { "extend_high_u64", core::Op.i64x2_extend_high_u, Shape.bitcast_to_u64x2 , ..},
+    Entry { "extmul_low_u64", core::Op.i64x2_extmul_low_u, Shape.binary_to_u64x2 , ..},
+    Entry { "extmul_high_u64", core::Op.i64x2_extmul_high_u, Shape.binary_to_u64x2 , ..},
 ];
 let f64x2_ops = [
     Entry { "add", core::Op.add, Shape.binary , ..},
@@ -90,6 +94,20 @@ let f64x2_ops = [
     Entry { "relaxed_nmadd", core::Op.relaxed_nmadd, Shape.madd , ..},
 ];
 let u64x2_ops = [
+    Entry { "add", core::Op.add, Shape.binary , ..},
+    Entry { "sub", core::Op.sub, Shape.binary , ..},
+    Entry { "mul", core::Op.mul, Shape.binary , ..},
+    Entry { "neg", core::Op.neg, Shape.unary , ..},
+    Entry { "abs", core::Op.abs, Shape.unary , ..},
+    Entry { "eq", core::Op.equal, Shape.compare , ..},
+    Entry { "ne", core::Op.not_equal, Shape.compare , ..},
+    Entry { "lt_s", core::Op.less, Shape.compare , ..},
+    Entry { "le_s", core::Op.less_equal, Shape.compare , ..},
+    Entry { "gt_s", core::Op.greater, Shape.compare , ..},
+    Entry { "ge_s", core::Op.greater_equal, Shape.compare , ..},
+    Entry { "shl", core::Op.shift_left, Shape.shift , ..},
+    Entry { "shr_u", core::Op.shift_right, Shape.shift , ..},
+    Entry { "shr_s", core::Op.shift_right_signed, Shape.shift , ..},
     Entry { "bit_and", core::Op.bit_and, Shape.binary , ..},
     Entry { "bit_or", core::Op.bit_or, Shape.binary , ..},
     Entry { "bit_xor", core::Op.bit_xor, Shape.binary , ..},
@@ -99,7 +117,7 @@ let u64x2_ops = [
     Entry { "shuffle", core::Op.shuffle, Shape.shuffle , ..},
     Entry { "any_true", core::Op.any_true, Shape.reduce , ..},
     Entry { "all_true", core::Op.all_true, Shape.reduce , ..},
-    Entry { "bitmask", core::Op.i32x4_bitmask, Shape.bitmask , ..},
+    Entry { "bitmask", core::Op.i64x2_bitmask, Shape.bitmask , ..},
     Entry { "from_bits", core::Op.from_bits, Shape.convert , ..},
     Entry { "as_u32x4", core::Op.v128_bitcast, Shape.bitcast_to_u32x4 , ..},
 ];

@@ -618,7 +618,7 @@ fn cmd_check_or_build(tc: &Toolchain, command: &str, args: &[String]) -> i32 {
             aot_opts.guard_pages = true;
             aot_extra.push(arg.to_string());
             i += 1;
-        } else if command == "build" && arg == "--blot-cdylib" {
+        } else if command == "build" && arg == "--cdylib" {
             aot = true;
             aot_extra.push(arg.to_string());
             i += 1;
