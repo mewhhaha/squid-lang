@@ -1152,6 +1152,31 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                 recordCheckedMask(f, ploc, me.max_local, me.max_const, me.has_const);
             }
         }
+    } else if !has_right && rcar == wasmty::u32_ && popped.len == 1 &&
+        (machine == core::Op.trailing_zeros || machine == core::Op.leading_zeros || machine == core::Op.popcnt) {
+        let ploc = w(g, popped, 0);
+        if machine == core::Op.trailing_zeros && lcar == wasmty::u32_ && left.len == 1 {
+            var max_tz: u32 = 32;
+            let ll = w(g, left, 0);
+            if findCheckedBound(f, 0xfffffffe, ll) >= 0 {
+                max_tz = 31;
+                let cm = findCheckedMask(f, ll);
+                if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const > 0 {
+                    var mc = f.checked_masks[cm].max_const;
+                    var hi_bit: u32 = 0;
+                    while mc > 1 {
+                        mc >>= 1;
+                        hi_bit += 1;
+                    }
+                    if hi_bit < max_tz { max_tz = hi_bit; }
+                }
+            }
+            recordTighterConstMask(f, ploc, max_tz);
+        } else if lcar == wasmty::u32_ || lcar == wasmty::i32_ {
+            recordTighterConstMask(f, ploc, 32);
+        } else if lcar == wasmty::u64_ || lcar == wasmty::i64_ {
+            recordTighterConstMask(f, ploc, 64);
+        }
     } else if has_right && rcar == wasmty::u64_ && lcar == wasmty::u64_ {
         recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
     } else if has_right && rcar == wasmty::u32_ && lcar == wasmty::u32_ {
@@ -1247,6 +1272,10 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                         recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, rc.value, true);
                         recorded_sub = true;
                     }
+                }
+                if !recorded_sub && rc.value >= 1 && rc.value <= simd_window_max_delta && findCheckedGeConst(f, ll, rc.value) {
+                    recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, rc.value, true);
+                    recorded_sub = true;
                 }
                 if !recorded_sub && rc.value == 1 && !f.checked_range.is_view && f.checked_range.end_local != 0xffffffff && ll == f.checked_range.index {
                     recordCheckedAdd(f, w(g, popped, 0), 0xffffffff, ll, 1, true);
@@ -1761,7 +1790,15 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         if op_ == core::Op.any_true || op_ == core::Op.all_true ||
             op_ == core::Op.i8x16_all_true || op_ == core::Op.i16x8_all_true ||
             op_ == core::Op.i8x16_bitmask || op_ == core::Op.i16x8_bitmask {
-            return pop(g, f, result_ty, id);
+            let popped, perr = pop(g, f, result_ty, id);
+            if perr == Error.none && popped.len == 1 {
+                if op_ == core::Op.i8x16_bitmask {
+                    recordTighterConstMask(f, w(g, popped, 0), 65535);
+                } else if op_ == core::Op.i16x8_bitmask {
+                    recordTighterConstMask(f, w(g, popped, 0), 255);
+                }
+            }
+            return popped, perr;
         }
         if !elide_nan && !f.defer_f32_nan && canonicalV128Producer(op_) && localType(g, f, w(g, left, 0)) == VT_f64 {
             canonicalizeF64x2(g, f);
@@ -1820,7 +1857,11 @@ fn lanes(g: Generator&, f: Fn&, op_: Op, left: Val, right: Val, result_ty: Ty, i
         if float_minmax { simdOp(g, SIMD_v128_bitselect); }
     }
     if op_ == core::Op.any_true || op_ == core::Op.all_true || op_ == core::Op.i32x4_bitmask {
-        return pop(g, f, result_ty, id);
+        let popped, perr = pop(g, f, result_ty, id);
+        if perr == Error.none && popped.len == 1 && op_ == core::Op.i32x4_bitmask {
+            recordTighterConstMask(f, w(g, popped, 0), 15);
+        }
+        return popped, perr;
     }
     if !elide_nan && !f.defer_f32_nan && canonicalV128Producer(op_) && localType(g, f, w(g, left, 0)) == VT_f32 {
         canonicalizeF32x4(g, f, 0xffffffff);

@@ -995,7 +995,7 @@ recursive fn checkVecCall(
     if inline_depth >= 4 { return false; }
     let body .= tm.body(target.binding);
     if !body || !body.is_function || body.runtime { return false; }
-    if tm.binding(target.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold { return false; }
+    if squid_parse_ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) { return false; }
     let params = tm.bodyParameters(body);
     if params.len != arg_ids.len || params.len == 0 || params.len > 8 { return false; }
     // Lower callee function type from concrete argument and result types.
@@ -16182,7 +16182,7 @@ fn prepareThresholdSkipLoop(
     if f.instance_id < g.s.instances.len {
         let ikey = g.s.instances[f.instance_id].key;
         if ikey.kind == squid_direct_emit::InstanceKind.named && ikey.unit > 0 &&
-            g.units[ikey.unit - 1].binding(ikey.id).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_cold {
+            squid_parse_ast::isNoInlineHint(g.units[ikey.unit - 1].binding(ikey.id).capability_parameters.inline_hint) {
             return plan;
         }
     }

@@ -107,6 +107,7 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
     let klo, is_klo = condConstU32(m, lo_node);
     if is_klo && klo >= 1 && ok_hi {
         recordCheckedBound(f, 0xfffffffe, hi_loc);
+        recordCheckedGeConst(f, hi_loc, klo);
     }
     // Span Form A: `limit <= len - base` where `base <= len` is already known -> `CheckedAffineBound(base, limit, 0, len)`.
     if hi_node != 0 {
@@ -127,6 +128,24 @@ fn recordCondSpanLe(g: Generator&, f: Fn&, m: const Module&, lo_node: u32, hi_no
                 if klen && clen.value >= khsub {
                     useConstU32(clen);
                     recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, khsub as i32);
+                } else if findCheckedGeConst(f, len_loc, khsub) {
+                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, khsub as i32);
+                }
+            }
+        }
+    }
+    if ok_lo && ok_hi {
+        let prev_hi = findCheckedAdd(f, hi_loc);
+        if prev_hi >= 0 && f.checked_adds[prev_hi].neg && f.checked_adds[prev_hi].base == 0xffffffff {
+            let kh = f.checked_adds[prev_hi].c;
+            let len_loc = f.checked_adds[prev_hi].idx;
+            if kh >= 1 && kh <= 0x3fffffff {
+                let clen, klen = constU32(f, len_loc);
+                if klen && clen.value >= kh {
+                    useConstU32(clen);
+                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, kh as i32);
+                } else if findCheckedGeConst(f, len_loc, kh) {
+                    recordCheckedSimdWindow(f, 0xffffffff, len_loc, 0xffffffff, lo_loc, 0, kh as i32);
                 }
             }
         }
@@ -1733,7 +1752,7 @@ fn matchDirectArrayForwardCall(
     let tm .= g.units[target.unit - 1];
     let tbody .= tm.body(target.binding);
     if !tbody || !tbody.is_function { return false; }
-    if tm.binding(target.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
+    if ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
         return false;
     }
     let params = tm.bodyParameters(tbody);
@@ -2218,7 +2237,7 @@ recursive fn collectDirectArrayAliases(
                             let tbody .= tm.body(target.binding);
                             if tbody && tbody.is_function &&
                                 tbody.scheme.variables.len == 0 && tbody.scheme.obligations.len == 0 &&
-                                tm.binding(target.binding).capability_parameters.inline_hint != ast::compiler_hint_cold {
+                                !ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
                                 let params = tm.bodyParameters(tbody);
                                 if params.len <= 16 && params.len == ci.arguments.len {
                                     if storage::arrayElement(m.types, m.typeOf(rhs_id)).present {
@@ -2378,7 +2397,7 @@ recursive fn collectDirectArrayAliases(
                             let tbody .= tm.body(target.binding);
                             if tbody && tbody.is_function &&
                                 tbody.scheme.variables.len == 0 && tbody.scheme.obligations.len == 0 &&
-                                tm.binding(target.binding).capability_parameters.inline_hint != ast::compiler_hint_cold {
+                                !ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
                                 let params = tm.bodyParameters(tbody);
                                 if params.len <= 16 && params.len == ci.arguments.len {
                                     for arg, ai in ci.arguments {
@@ -2510,7 +2529,7 @@ recursive fn checkDirectArrayHelperCall(
     let tbody .= tm.body(target.binding);
     if !tbody || !tbody.is_function { return false; }
     let ihint = tm.binding(target.binding).capability_parameters.inline_hint;
-    if ihint == ast::compiler_hint_cold { return false; }
+    if ast::isNoInlineHint(ihint) { return false; }
     if tbody.scheme.variables.len != 0 || tbody.scheme.obligations.len != 0 { return false; }
     let ret_tag = m.types.node(m.typeOf(call_id)).tag;
     if ret_tag == types::Tag.never || ret_tag == types::Tag.function { return false; }
@@ -11619,6 +11638,35 @@ fn coreTypeUnboxed(g: Generator&, env: Env, m: const Module&, tid: TId) -> bool 
     return true;
 }
 
+// Conservative check: true when `id` is a reference to a module-level constant
+// scalar array literal that `arrayOp` lowers to a direct `.rodata` table load
+// without ever calling a lazy pool initializer or allocating scope memory.
+fn isConstScalarArrayRef(g: const Generator&, m: const Module&, id: u32) -> bool {
+    if id == 0 || m.node(id).tag != core::Tag.reference { return false; }
+    let ref = m.reference(id);
+    if ref.unit == 0 || ref.unit == m.unit {
+        let kind = m.binding(ref.binding).kind;
+        if kind == iface::Kind.local || kind == iface::Kind.parameter { return false; }
+    }
+    let target = g.resolve(m, ref);
+    if !g.hasUnit(target.unit) { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || body.is_function || body.scheme.variables.len != 0 { return false; }
+    let root = unwrapSingleBody(tm, body.root);
+    if root == 0 { return false; }
+    let rnode = tm.node(root);
+    if rnode.tag != core::Tag.array { return false; }
+    let ch = tm.children(root);
+    if ch.len == 0 || ch.len > 65536 { return false; }
+    let elem_tag = tm.types.node(tm.typeOf(ch[0])).tag;
+    if !types::isNumeric(elem_tag) && elem_tag != types::Tag.boolean { return false; }
+    for item in ch {
+        if tm.node(item).tag != core::Tag.constant { return false; }
+    }
+    return true;
+}
+
 // Conservative pre-check: true only when evaluating `id` cannot allocate any
 // scope memory or owners (allows skipping per-iteration release marks and
 // `escape_min_slot` churn on non-allocating loops).
@@ -11721,10 +11769,46 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
             if isPureScalarProject(g, m, id) { return bodyNoAlloc(g, env, m, n.a, left, call_depth); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            if variants.len != 0 { return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.a, left, call_depth); }
-            let receiver_ty = m.types.node(m.typeOf(n.a)).tag;
-            if receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
-                return coreTypeUnboxed(g, env, m, m.typeOf(id)) && bodyNoAlloc(g, env, m, n.a, left, call_depth);
+            let receiver_node = m.types.node(m.typeOf(n.a));
+            let receiver_ty = receiver_node.tag;
+            if variants.len != 0 || receiver_ty == types::Tag.record || receiver_ty == types::Tag.product {
+                if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
+                // Direct field projection out of a boxed array element (`entries[slot].name_len`)
+                // is emitted in-place by `tryProjectBoxedArrayElement` without boxing the element.
+                let inner = m.node(n.a);
+                if inner.tag == core::Tag.array_op && m.arrayOperation(n.a) == collections::Op.get {
+                    let ich = m.children(n.a);
+                    for ch, ci in ich {
+                        if ci == 0 && isConstScalarArrayRef(g, m, ch) { continue; }
+                        if !bodyNoAlloc(g, env, m, ch, left, call_depth) { return false; }
+                    }
+                    return true;
+                }
+                if inner.tag == core::Tag.storage {
+                    let op_k, ok = ops::opFromCode(inner.c);
+                    if ok == err::Error.none && op_k == ops::Op.read {
+                        for ch in m.children(n.a) {
+                            if !bodyNoAlloc(g, env, m, ch, left, call_depth) { return false; }
+                        }
+                        return true;
+                    }
+                }
+                return bodyNoAlloc(g, env, m, n.a, left, call_depth);
+            }
+            if (types::isNumeric(receiver_ty) || receiver_ty == types::Tag.boolean) && call_depth < 3 {
+                let ident = types::receiverIdentity(receiver_node);
+                if ident.present {
+                    let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
+                    if has_target && g.hasUnit(target.unit) {
+                        let tm .= g.units[target.unit - 1];
+                        let tbody .= tm.body(target.binding);
+                        if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
+                            tm.bodyParameters(tbody).len == 1 &&
+                            bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1) {
+                            return bodyNoAlloc(g, env, m, n.a, left, call_depth);
+                        }
+                    }
+                }
             }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
@@ -11743,14 +11827,25 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
                 if !found { return false; }
                 let operands: u32[2] = [n.a, n.b];
                 let count = if n.b == 0 { 1 } else { 2 };
-                if !scratchScalarCallee(g, m, core::Call { target: target, arguments: operands[..count], .. }) { return false; }
+                if !scratchScalarCallee(g, m, core::Call { target: target, arguments: operands[..count], .. }) {
+                    var assoc_ok = false;
+                    if call_depth < 3 && g.hasUnit(target.unit) {
+                        let tm .= g.units[target.unit - 1];
+                        let tbody .= tm.body(target.binding);
+                        if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
+                            tm.bodyParameters(tbody).len == count {
+                            assoc_ok = bodyNoAlloc(g, Env {}, tm, tbody.root, left, call_depth + 1);
+                        }
+                    }
+                    if !assoc_ok { return false; }
+                }
             }
             return bodyNoAlloc(g, env, m, n.a, left, call_depth) && bodyNoAlloc(g, env, m, n.b, left, call_depth);
         },
         call => {
             let call = m.call(id);
             var callee_ok = scratchScalarCallee(g, m, call);
-            if !callee_ok && call_depth < 2 {
+            if !callee_ok && call_depth < 3 {
                 let target = g.resolve(m, call.target);
                 if g.hasUnit(target.unit) {
                     let tm .= g.units[target.unit - 1];
@@ -11819,14 +11914,16 @@ recursive fn bodyNoAlloc(g: Generator&, env: Env, m: const Module&, id: u32, lef
         array_op => {
             match m.arrayOperation(id) {
                 length => {
-                    for child in m.children(id) {
+                    for child, ci in m.children(id) {
+                        if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
                         if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;
                 },
                 get => {
                     if !coreTypeUnboxed(g, env, m, m.typeOf(id)) { return false; }
-                    for child in m.children(id) {
+                    for child, ci in m.children(id) {
+                        if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
                         if !bodyNoAlloc(g, env, m, child, left, call_depth) { return false; }
                     }
                     return true;

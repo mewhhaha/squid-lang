@@ -1735,6 +1735,16 @@ fn hostRoSimdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u3
                 if findCheckedSimdWindow(f, vstart, vlen, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 ||
                     findCheckedSimdWindow(f, 0xffffffff, vlen, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 {
                     in_window = true;
+                } else if !ae.neg && ae.base != 0xffffffff {
+                    let bcm = findCheckedMask(f, ae.base);
+                    if bcm >= 0 && f.checked_masks[bcm].has_const && f.checked_masks[bcm].max_const <= simd_window_max_delta {
+                        let hi_delta = delta + (f.checked_masks[bcm].max_const as i32);
+                        if hi_delta >= delta &&
+                            (findCheckedSimdWindow(f, vstart, vlen, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0 ||
+                             findCheckedSimdWindow(f, 0xffffffff, vlen, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0) {
+                            in_window = true;
+                        }
+                    }
                 }
             }
         }
@@ -3835,6 +3845,16 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
                     if findCheckedSimdWindow(f, slot, gen, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 ||
                         findCheckedSimdWindow(f, 0xffffffff, len, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 {
                         in_window = true;
+                    } else if !ae.neg && ae.base != 0xffffffff {
+                        let bcm = findCheckedMask(f, ae.base);
+                        if bcm >= 0 && f.checked_masks[bcm].has_const && f.checked_masks[bcm].max_const <= simd_window_max_delta {
+                            let hi_delta = delta + (f.checked_masks[bcm].max_const as i32);
+                            if hi_delta >= delta &&
+                                (findCheckedSimdWindow(f, slot, gen, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0 ||
+                                 findCheckedSimdWindow(f, 0xffffffff, len, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0) {
+                                in_window = true;
+                            }
+                        }
                     }
                 }
             }
@@ -3881,6 +3901,16 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
                     if findCheckedSimdWindow(f, vstart, vlen, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 ||
                         findCheckedSimdWindow(f, 0xffffffff, vlen, ae.base, ae.idx, delta, delta + (lane_count as i32)) >= 0 {
                         in_window = true;
+                    } else if !ae.neg && ae.base != 0xffffffff {
+                        let bcm = findCheckedMask(f, ae.base);
+                        if bcm >= 0 && f.checked_masks[bcm].has_const && f.checked_masks[bcm].max_const <= simd_window_max_delta {
+                            let hi_delta = delta + (f.checked_masks[bcm].max_const as i32);
+                            if hi_delta >= delta &&
+                                (findCheckedSimdWindow(f, vstart, vlen, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0 ||
+                                 findCheckedSimdWindow(f, 0xffffffff, vlen, 0xffffffff, ae.idx, delta, hi_delta + (lane_count as i32)) >= 0) {
+                                in_window = true;
+                            }
+                        }
                     }
                 }
             }

@@ -224,6 +224,11 @@ struct CheckedSub1 {
     src: u32 = 0,
     depth: u32 = 0,
 }
+struct CheckedGeConst {
+    local: u32 = 0,
+    min_const: u32 = 0,
+    depth: u32 = 0,
+}
 struct PackedF32x4 {
     w0: u32 = 0,
     w1: u32 = 0,
@@ -354,6 +359,8 @@ struct Fn {
     checked_bounds_len: i64 = 0,
     checked_le: CheckedLeBound[16] = [CheckedLeBound {}; 16],
     checked_le_len: i64 = 0,
+    checked_ge_const: CheckedGeConst[16] = [CheckedGeConst {}; 16],
+    checked_ge_const_len: i64 = 0,
     checked_masks: CheckedMask[32] = [CheckedMask {}; 32],
     checked_masks_len: i64 = 0,
     checked_adds: CheckedAdd[32] = [CheckedAdd {}; 32],
@@ -1074,6 +1081,9 @@ fn popCheckedArrays(f: Fn&, max_depth: u32) {
     while f.checked_le_len > 0 && f.checked_le[f.checked_le_len - 1].depth > max_depth {
         f.checked_le_len -= 1;
     }
+    while f.checked_ge_const_len > 0 && f.checked_ge_const[f.checked_ge_const_len - 1].depth > max_depth {
+        f.checked_ge_const_len -= 1;
+    }
     while f.const_tags_len > 0 && f.const_tags[f.const_tags_len - 1].depth > max_depth {
         f.const_tags_len -= 1;
     }
@@ -1123,6 +1133,9 @@ fn popCheckedArraysAt(f: Fn&, depth: u32) {
     }
     while f.checked_le_len > 0 && f.checked_le[f.checked_le_len - 1].depth >= depth {
         f.checked_le_len -= 1;
+    }
+    while f.checked_ge_const_len > 0 && f.checked_ge_const[f.checked_ge_const_len - 1].depth >= depth {
+        f.checked_ge_const_len -= 1;
     }
     while f.const_tags_len > 0 && f.const_tags[f.const_tags_len - 1].depth >= depth {
         f.const_tags_len -= 1;
@@ -1644,6 +1657,17 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
                     }
                     f.checked_le_len = lout;
                 }
+                if f.checked_ge_const_len != 0 {
+                    var gout: i64 = 0;
+                    for gi in 0..f.checked_ge_const_len {
+                        let gentry = f.checked_ge_const[gi];
+                        if gentry.local != entry.length {
+                            f.checked_ge_const[gout] = gentry;
+                            gout += 1;
+                        }
+                    }
+                    f.checked_ge_const_len = gout;
+                }
             } else {
                 f.checked_arrays[out] = entry;
                 out += 1;
@@ -1679,6 +1703,21 @@ fn recordCheckedLe(f: Fn&, a: u32, b: u32) {
     if f.checked_le_len >= 16 { return; }
     f.checked_le[f.checked_le_len] = CheckedLeBound { a: a, b: b, depth: f.depth };
     f.checked_le_len += 1;
+}
+fn findCheckedGeConst(f: const Fn&, loc: u32, min_c: u32) -> bool {
+    var i = f.checked_ge_const_len;
+    while i > 0 {
+        i -= 1;
+        let entry = f.checked_ge_const[i];
+        if entry.local == loc && entry.min_const >= min_c { return true; }
+    }
+    return false;
+}
+fn recordCheckedGeConst(f: Fn&, loc: u32, min_c: u32) {
+    if min_c == 0 || findCheckedGeConst(f, loc, min_c) { return; }
+    if f.checked_ge_const_len >= 16 { return; }
+    f.checked_ge_const[f.checked_ge_const_len] = CheckedGeConst { local: loc, min_const: min_c, depth: f.depth };
+    f.checked_ge_const_len += 1;
 }
 fn findCheckedLe2(f: const Fn&, a: u32, b: u32) -> bool {
     if a == b || findCheckedLe(f, a, b) >= 0 { return true; }
@@ -1733,6 +1772,7 @@ fn invalidateCheckedContainers(f: Fn&) {
     f.checked_field_vals_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;
+    f.checked_ge_const_len = 0;
     f.checked_affines_len = 0;
     f.checked_simd_len = 0;
 }
@@ -1897,6 +1937,24 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
             }
         }
         f.checked_le_len = out;
+    }
+    if f.checked_ge_const_len != 0 {
+        var out: i64 = 0;
+        for i in 0..f.checked_ge_const_len {
+            let entry = f.checked_ge_const[i];
+            var hit = false;
+            for at in 0..(value.len as i64) {
+                if g.s.words[value.start + at] == entry.local {
+                    hit = true;
+                    break;
+                }
+            }
+            if !hit {
+                f.checked_ge_const[out] = entry;
+                out += 1;
+            }
+        }
+        f.checked_ge_const_len = out;
     }
     if f.const_tags_len != 0 {
         var out: i64 = 0;

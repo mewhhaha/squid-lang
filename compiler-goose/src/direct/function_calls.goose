@@ -1958,13 +1958,13 @@ fn tryFoldU8ShrMask(g: Generator&, f: Fn&, target: BindingRef, arg0: u32, arg1: 
 fn isColdBindingTarget(g: Generator&, target: BindingRef) -> bool {
     if !g.hasUnit(target.unit) { return false; }
     let tm .= g.units[target.unit - 1];
-    if target.binding < tm.bindings.len && tm.binding(target.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
+    if target.binding < tm.bindings.len && ast::isNoInlineHint(tm.binding(target.binding).capability_parameters.inline_hint) {
         return true;
     }
     let resolved = followAliasTarget(g, target);
     if g.hasUnit(resolved.unit) {
         let rm .= g.units[resolved.unit - 1];
-        if resolved.binding < rm.bindings.len && rm.binding(resolved.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
+        if resolved.binding < rm.bindings.len && ast::isNoInlineHint(rm.binding(resolved.binding).capability_parameters.inline_hint) {
             return true;
         }
     }
@@ -3263,7 +3263,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         }
         let inline_hint = tm.binding(target.binding).capability_parameters.inline_hint;
         let is_force_inline = inline_hint == ast::compiler_hint_inline;
-        let is_cold = inline_hint == ast::compiler_hint_cold;
+        let is_cold = ast::isNoInlineHint(inline_hint);
         var caller_is_cold = false;
         let caller_key = g.s.instances[f.instance_id].key;
         if caller_key.kind == emit::InstanceKind.named && g.hasUnit(caller_key.unit) {
@@ -3580,6 +3580,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 f.checked_elems_len = 0;
                 f.checked_bounds_len = 0;
                 f.checked_le_len = 0;
+                f.checked_ge_const_len = 0;
                 f.const_tags_len = 0;
                 br(g, f, OP_br, f.self_tco_loop);
                 return neverVal(), Error.none;
@@ -4032,7 +4033,7 @@ fn canInlineBody(g: const Generator&, tm: const Module&, id: u32, target: Bindin
 
 fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_caller: bool = false) -> bool {
     let uid = (target.unit - 1) as i64;
-    if g.units[uid].binding(target.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
+    if ast::isNoInlineHint(g.units[uid].binding(target.binding).capability_parameters.inline_hint) {
         return false;
     }
     while g.s.inline_ok_base.len < g.units.len { g.s.inline_ok_base.push(0xffffffff); }
@@ -4094,7 +4095,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             }
         }
     }
-    if g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint == ast::compiler_hint_cold {
+    if ast::isNoInlineHint(g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint) {
         return neverVal(), false, Error.none;
     }
     if !force_inline && fn_ret && !canInlineTarget(g, target, 2) {

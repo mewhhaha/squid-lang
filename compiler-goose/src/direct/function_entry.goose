@@ -1231,14 +1231,16 @@ recursive fn bodyNoScopeAlloc(
             if isPureScalarProject(g, m, id) { return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root); }
             let proj = m.projection(n.b);
             let variants = m.projectionVariants(n.b);
-            let recv_tag = m.types.node(m.typeOf(n.a)).tag;
+            let recv_node = m.types.node(m.typeOf(n.a));
+            let recv_tag = recv_node.tag;
             if variants.len != 0 || recv_tag == types::Tag.record || recv_tag == types::Tag.product {
                 if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
                 // Direct field projection out of a boxed array element (`pool[idx].local`)
                 // is emitted in-place by `tryProjectBoxedArrayElement` without boxing the element.
                 let inner = m.node(n.a);
                 if inner.tag == core::Tag.array_op && m.arrayOperation(n.a) == collections::Op.get {
-                    for ch in m.children(n.a) {
+                    for ch, ci in m.children(n.a) {
+                        if ci == 0 && isConstScalarArrayRef(g, m, ch) { continue; }
                         if !bodyNoScopeAlloc(g, f, m, ch, visited, visited_len, left, body_root) { return false; }
                     }
                     return true;
@@ -1254,6 +1256,34 @@ recursive fn bodyNoScopeAlloc(
                 }
                 return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
             }
+            if types::isNumeric(recv_tag) || recv_tag == types::Tag.boolean {
+                let ident = types::receiverIdentity(recv_node);
+                if ident.present {
+                    let target, has_target = g.dispatchTarget(m, ident.value, proj.field, types::Operator.none);
+                    if has_target && g.hasUnit(target.unit) {
+                        var already = false;
+                        for vi in 0..visited_len {
+                            if visited[vi] == target { already = true; break; }
+                        }
+                        if already {
+                            return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
+                        }
+                        if visited_len < 16 {
+                            let tm .= g.units[target.unit - 1];
+                            let tbody .= tm.body(target.binding);
+                            if tbody && tbody.is_function && !tbody.exported && tbody.scheme.variables.len == 0 &&
+                                tm.bodyParameters(tbody).len == 1 {
+                                visited[visited_len] = target;
+                                visited_len += 1;
+                                var nf_env = Fn { unit: target.unit, .. };
+                                if bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root) {
+                                    return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let sp = m.fieldSpelling(proj.field);
             if sp.present && sp.value == "length" {
                 return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
@@ -1268,13 +1298,21 @@ recursive fn bodyNoScopeAlloc(
         array_op => {
             match m.arrayOperation(id) {
                 length => {
-                    for child in m.children(id) {
+                    for child, ci in m.children(id) {
+                        if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
                         if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
                     }
                     return true;
                 },
                 get => {
                     if !coreTypeUnboxed(g, f.env, m, m.typeOf(id)) { return false; }
+                    for child, ci in m.children(id) {
+                        if ci == 0 && isConstScalarArrayRef(g, m, child) { continue; }
+                        if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
+                    }
+                    return true;
+                },
+                simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
                         if !bodyNoScopeAlloc(g, f, m, child, visited, visited_len, left, body_root) { return false; }
                     }
@@ -1343,7 +1381,18 @@ recursive fn bodyNoScopeAlloc(
             let tbody .= tm.body(target.binding);
             if !tbody || !tbody.is_function || tbody.exported { return false; }
             if tm.bodyParameters(tbody).len != info.arguments.len { return false; }
-            if tbody.scheme.variables.len != 0 { return false; }
+            if tbody.scheme.variables.len != 0 {
+                let inner = scratchReturned(tm, unwrapSingleBody(tm, tbody.root));
+                if inner != 0 && tm.node(inner).tag == core::Tag.array_op {
+                    match tm.arrayOperation(inner) {
+                        simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
+                            return true;
+                        },
+                        _ => {},
+                    }
+                }
+                return false;
+            }
             visited[visited_len] = target;
             visited_len += 1;
             var nf_env = Fn { unit: target.unit, .. };
@@ -3386,6 +3435,32 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             }
         }
     }
+    if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
+        let call_spec = g.s.call_specs[(key.parent - 1) as i64];
+        f.call_spec_depth = call_spec.depth;
+        if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
+            for pi in 0..(inputs.len as i64) {
+                if pi >= 32 { break; }
+                let bit = (1 as u32) << (pi as u32);
+                let pval = g.s.vals[inputs.start + pi];
+                if (call_spec.host_ro_mask & bit) != 0 {
+                    if tagOf(g, pval.ty) == wasmty::Tag.view {
+                        recordViewMem(f, w(g, pval, 0), 1);
+                    } else if tagOf(g, pval.ty) == wasmty::Tag.tuple {
+                        let items = g.types.tupleItems(pval.ty);
+                        if items.len == 2 && tagOf(g, items[1]) == wasmty::Tag.view {
+                            let off0, oerr = layoutLen(g, f, items[0], 0);
+                            if oerr == Error.none && off0 < pval.len {
+                                recordViewMem(f, w(g, pval, off0 as i64), 1);
+                            }
+                        }
+                    }
+                } else if (call_spec.guest_view_mask & bit) != 0 && tagOf(g, pval.ty) == wasmty::Tag.view {
+                    recordViewMem(f, w(g, pval, 0), 0);
+                }
+            }
+        }
+    }
     let root = body.root;
     let slot = g.newSlot();
     let made, merr = fresh(g, f, g.s.instances[id].result, root);
@@ -3590,8 +3665,18 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
 // Looks up or lazily registers a specialized recursive worker SCC for named instance `id`.
 fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     let key = g.s.instances[id].key;
-    if key.kind != emit::InstanceKind.named || key.parent != 0 || g.s.instances[id].closure || g.s.instances[id].inferring {
+    if key.kind != emit::InstanceKind.named || g.s.instances[id].closure || g.s.instances[id].inferring {
         return -1, -1;
+    }
+    var view_only_parent = false;
+    if key.parent != 0 {
+        if ((key.parent - 1) as i64) >= g.s.call_specs.len { return -1, -1; }
+        let cs = g.s.call_specs[(key.parent - 1) as i64];
+        if cs.len != 0 || cs.constants_len != 0 || cs.effect_vars_len != 0 ||
+            (cs.host_ro_mask == 0 && cs.guest_view_mask == 0) {
+            return -1, -1;
+        }
+        view_only_parent = true;
     }
     let existing_w, has_w = g.s.worker_map.get(id as u64);
     if has_w && existing_w != 0 {
@@ -3611,6 +3696,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     }
     let new_spec, ok_spec = analyzeWorkerSCC(g, id);
     if !ok_spec { return -1, -1; }
+    if view_only_parent && new_spec.scc_len != 1 { return -1, -1; }
     // Workers can rule out specialization using their own type tables.
     // The parent alone registers specialized wrappers and functions.
     if g.s.parallel_readonly {
@@ -3782,7 +3868,7 @@ fn emitWorkerWrapper(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Err
 recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     let key = g.s.instances[id].key;
     // Check if this named instance belongs to a specialized recursive worker SCC.
-    if key.kind == emit::InstanceKind.named && key.parent == 0 && !g.s.instances[id].closure && !g.s.instances[id].inferring {
+    if key.kind == emit::InstanceKind.named && !g.s.instances[id].closure && !g.s.instances[id].inferring {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);
         if g.s.parallel_aborted { return Error.unsupported; }
         if spec_idx >= 0 && scc_idx >= 0 {

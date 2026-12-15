@@ -5276,6 +5276,7 @@ recursive fn emitSeqLoopCore(
     let saved_ce_len = f.checked_elems_len;
     let saved_cb_len = f.checked_bounds_len;
     let saved_cl_len = f.checked_le_len;
+    let saved_cgc_len = f.checked_ge_const_len;
     let saved_cm_len = f.checked_masks_len;
     let saved_cadd_len = f.checked_adds_len;
     let saved_caff_len = f.checked_affines_len;
@@ -5390,7 +5391,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;
@@ -5519,7 +5520,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;
@@ -5580,7 +5581,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;
@@ -5673,7 +5674,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;
@@ -5727,7 +5728,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;
@@ -5894,7 +5895,7 @@ recursive fn emitSeqLoopCore(
             f.checked_grows = saved_cg; f.checked_grows_len = saved_cg_len;
             f.checked_views = saved_cv; f.checked_views_len = saved_cv_len;
             f.checked_elems = saved_ce; f.checked_elems_len = saved_ce_len;
-            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_masks_len = saved_cm_len;
+            f.checked_bounds_len = saved_cb_len; f.checked_le_len = saved_cl_len; f.checked_ge_const_len = saved_cgc_len; f.checked_masks_len = saved_cm_len;
             f.checked_adds_len = saved_cadd_len; f.checked_affines_len = saved_caff_len; f.checked_sub1_len = saved_csub_len;
             f.const_u32_len = saved_cu32_len; f.const_u64_len = saved_cu64_len; f.ext_u32_u64_len = saved_ext_len;
             f.known_mutable_len = saved_km_len; f.const_tags_len = saved_ct_len;

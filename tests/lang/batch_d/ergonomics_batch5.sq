@@ -17,6 +17,42 @@ func noinline_add (a: U32) -> (b: U32): U32 => a + b * 3
 @[cold]
 func cold_fallback (x: U32): U32 => x * 7 + 1
 
+const MASK_U64: #[16; U64] = #[
+  0x0000000000000000u64, 0x00000000000000ffu64, 0x000000000000ffffu64, 0x0000000000ffffffu64,
+  0x00000000ffffffffu64, 0x000000ffffffffffu64, 0x0000ffffffffffffu64, 0x00ffffffffffffffu64,
+  0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
+  0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
+]
+
+type ProofRow is data = $ProofRow {
+  tag: U32,
+  acc: U64,
+}
+
+// Exercises non-allocating `while pos <= limit` window proof, bitmask+ctz
+// bounded offset proof (`pos + len + 1`), and Mode-2 worker specialization
+// on a `@[noinline]` helper taking a view and an owned fixed array.
+@[noinline]
+func scan_semi_window (src: &[U8]) -> (rows: own #[4; ProofRow]): (U32, #[4; ProofRow]) =>
+  let n = src.length
+  let semi = simd.u8_splat ';'
+  let pos = 0u32
+  if n >= 24:
+    let limit = n - 24
+    while pos <= limit:
+      let chunk = simd.load_u8x16 pos src
+      let mask = simd.u8_bitmask (simd.u8_eq chunk semi)
+      if mask == 0:
+        break
+      let len = mask.trailing_zeros
+      let w = bytes.read_u64_le_view (pos + len + 1) src
+      let (lo, _hi) = chunk
+      let idx: 0..4 = len & 3u32
+      rows[idx].acc := self + (lo & MASK_U64[len & 15u32]) + (w & 0xffu64)
+      rows[idx].tag := self + 1
+      pos := self + len + 2
+  return (pos, rows)
+
 func sum_view_helper (v: &[U8]) -> (n: U32): U32 =>
   let total = 0u32
   let i = 0u32
@@ -230,3 +266,17 @@ test "noinline, cold, const rodata views, direct work views, and SIMD loop proof
   let work = array.fill 2048u32 0u8
   let res = simd_fill_and_sum work 256u32
   use test.eq "simd_fill_and_sum" 48u32 res
+
+  let sample: #[U8] = #[
+    'a', ';', '1', 'b', 'c', ';', '2', 'x',
+    'y', 'z', ';', '3', 'p', 'q', 'r', 's',
+    ';', '4', '0', '1', '2', '3', '4', '5',
+    '6', '7', '8', '9', 'a', 'b', 'c', 'd',
+  ]
+  let rows: #[4; ProofRow] = Array.create 4 ($ProofRow { tag: 0u32, acc: 0u64 })
+  let (end_pos, out_rows) = scan_semi_window (&sample[..]) rows
+  use test.eq "scan_semi_window pos" 12u32 end_pos
+  use test.eq "scan_semi_window tag1" 1u32 out_rows[1].tag
+  use test.eq "scan_semi_window tag2" 1u32 out_rows[2].tag
+  use test.eq "scan_semi_window tag3" 1u32 out_rows[3].tag
+  use test.eq "scan_semi_window acc1" (97u64 + 49u64) out_rows[1].acc

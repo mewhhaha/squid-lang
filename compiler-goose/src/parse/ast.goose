@@ -611,6 +611,11 @@ fn code_name(code: Code) -> const u8[:] {
 let compiler_hint_none: u8 = 0;
 let compiler_hint_inline: u8 = 1;
 let compiler_hint_cold: u8 = 2;
+let compiler_hint_noinline: u8 = 3;
+
+fn isNoInlineHint(h: u8) -> bool {
+ return h == compiler_hint_cold || h == compiler_hint_noinline;
+}
 
 fn compilerHintAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, attr_id: Id) -> u8 {
  if attr_id == 0 || node(tree, attr_id).tag != tag_attribute { return compiler_hint_none; }
@@ -618,7 +623,8 @@ fn compilerHintAttr(tree: const Tree&, pool: const squid_parse_symbols::Pool&, a
  if payload == 0 || node(tree, payload).tag != tag_name { return compiler_hint_none; }
  let text = pool.get(node(tree, payload).a);
  if text == "inline" { return compiler_hint_inline; }
- if text == "cold" || text == "noinline" { return compiler_hint_cold; }
+ if text == "cold" { return compiler_hint_cold; }
+ if text == "noinline" { return compiler_hint_noinline; }
  return compiler_hint_none;
 }
 
