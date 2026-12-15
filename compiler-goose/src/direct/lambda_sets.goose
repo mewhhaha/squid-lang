@@ -64,7 +64,9 @@ let GLOBAL_CONST: u8 = 2;
 let GLOBAL_PRIMITIVE: u8 = 3;
 
 // Sets larger than this are not dispatched.
-let SET_LIMIT: u32 = 8;
+let DISPATCH_LIMIT: u32 = 8;
+// Retain closed membership independently of the size of emitted switches.
+let FACT_LIMIT: u32 = 32;
 let VERTEX_BUDGET: i64 = 16000000;
 
 // Packed union-find vertex, ring nodes, touched-node list, and final-set entry.
@@ -88,7 +90,8 @@ struct FinEntry {
     top: bool = false,
     count: u32 = 0,
     out_off: u32 = 0,
-    members: u32[8] = [0; 8],
+    members: u32[32] = [0; 32],
+    loss: u8 = 0,
 }
 
 struct Global {
@@ -2958,6 +2961,7 @@ fn analyze(g: Generator&, entry: u32) {
     }
     if a.over_budget {
         if do_trace { squid_native::debug_write("lss: vertex budget exceeded; disabled\n"); }
+        if squid_direct_writer::reportAllocEnabled() { squid_direct_writer::emitAllocReport("target-sets: unknown=vertex-budget\n"); }
         region.exit();
         return;
     }
@@ -2967,6 +2971,26 @@ fn analyze(g: Generator&, entry: u32) {
     let t6 = if do_trace { squid_native::clock_ns() } else { 0 };
     extract(a, g);
     let t7 = if do_trace { squid_native::clock_ns() } else { 0 };
+    if squid_direct_writer::reportAllocEnabled() {
+        var line: u8[>..] = [];
+        var counts: u64[6] = [0; 6];
+        for entry in a.fins {
+            var reason = entry.loss;
+            if reason == 0 && entry.count > 0 {
+                reason = if entry.count > DISPATCH_LIMIT { 5 } else { 4 };
+            }
+            counts[reason] += 1;
+        }
+        line.append("target-sets: empty="); emit::putInt(line, counts[0]);
+        line.append(" open_or_opaque="); emit::putInt(line, counts[1]);
+        line.append(" budget="); emit::putInt(line, counts[2]);
+        line.append(" cycle="); emit::putInt(line, counts[3]);
+        line.append(" closed_small="); emit::putInt(line, counts[4]);
+        line.append(" closed_large="); emit::putInt(line, counts[5]);
+        line.append(" membership_bytes="); emit::putInt(line, (g.s.ls_sets.len as u64) * 4);
+        line.push('\n');
+        squid_direct_writer::emitAllocReport(line[..]);
+    }
     if do_trace {
         var line: u8[>..] = [];
         line.append("lss: vertices=");
@@ -3078,6 +3102,7 @@ recursive fn finalOf(a: Analyzer&, root: u32, depth: i64) -> i64 {
     a.fins.push(FinEntry { state: 1 });
     a.verts[root as i64].fin = (index as u32) + 1;
     if depth > 256 || (a.verts[root as i64].flags & FLAG_TOP) != 0 {
+        a.fins[index].loss = if depth > 256 { 2 } else { 1 };
         a.fins[index].top = true; a.fins[index].state = 2; return index;
     }
     let mring = a.verts[root as i64].members;
@@ -3100,6 +3125,7 @@ recursive fn finalOf(a: Analyzer&, root: u32, depth: i64) -> i64 {
             if copy_root != root {
                 let other = finalOf(a, copy_root, depth + 1);
                 if a.fins[other].state == 1 || a.fins[other].top {
+                    a.fins[index].loss = if a.fins[other].state == 1 { 3 } else { a.fins[other].loss };
                     a.fins[index].top = true; a.fins[index].state = 2; return index;
                 }
                 let ocnt = a.fins[other].count as i64;
@@ -3118,7 +3144,7 @@ recursive fn finalOf(a: Analyzer&, root: u32, depth: i64) -> i64 {
 fn finAdd(a: Analyzer&, index: i64, lambda: u32) {
     let count = a.fins[index].count;
     for at in 0..(count as i64) { if a.fins[index].members[at] == lambda { return; } }
-    if count >= SET_LIMIT { a.fins[index].top = true; return; }
+    if count >= FACT_LIMIT { a.fins[index].top = true; a.fins[index].loss = 2; return; }
     a.fins[index].members[count as i64] = lambda;
     a.fins[index].count = count + 1;
 }

@@ -1257,7 +1257,7 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         if index == range.index && !range.is_view {
             if range.slot != 0xffffffff && slot == range.slot && gen == range.generation {
                 in_bounds = true;
-            } else if range.end_local != 0xffffffff && (len == range.end_local || findCheckedLe(f, range.end_local, len) >= 0) {
+            } else if range.end_local != 0xffffffff && provesUnsignedLe(f, range.end_local, len) {
                 in_bounds = true;
             } else if range.length_ty != 0 && arr_len_ty != 0 {
                 let m .= g.units[f.unit - 1];
@@ -1297,7 +1297,7 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
                 while bi > 0 {
                     bi -= 1;
                     let be = f.checked_bounds[bi];
-                    if be.bound != 0xffffffff && findCheckedLe2(f, be.bound, len) {
+                    if be.bound != 0xffffffff && provesUnsignedLe(f, be.bound, len) {
                         useConstU32(pos0);
                         in_bounds = true;
                         break;
@@ -1388,7 +1388,7 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
                     if findCheckedBound(f, add_e.idx, len) >= 0 {
                         in_bounds = true;
                     } else if !range.is_view && range.end_local != 0xffffffff && add_e.idx == range.index &&
-                        (len == range.end_local || findCheckedLe2(f, range.end_local, len)) {
+                        (len == range.end_local || provesUnsignedLe(f, range.end_local, len)) {
                         in_bounds = true;
                     }
                 } else if add_e.base != 0xffffffff && add_e.c == 1 && findCheckedBound(f, 0xfffffffe, add_e.idx) >= 0 {
@@ -1696,7 +1696,7 @@ fn hostRoViewAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u3
                 if findCheckedBound(f, add_e.idx, vlen) >= 0 {
                     in_bounds = true;
                 } else if range.end_local != 0xffffffff && add_e.idx == range.index &&
-                    (vlen == range.end_local || findCheckedLe2(f, range.end_local, vlen) || findCheckedBound(f, range.end_local, vlen) >= 0) {
+                    (vlen == range.end_local || provesUnsignedLe(f, range.end_local, vlen) || findCheckedBound(f, range.end_local, vlen) >= 0) {
                     in_bounds = true;
                 }
             }
@@ -4781,8 +4781,8 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
     let length, error = lengthOf(g, f, container, id);
     if error != Error.none { return neverVal(), error; }
     let proven_view = squid_direct_proven::isProven(f.unit, id);
-    var start_le_end = proven_view || start == end || findCheckedLe2(f, start, end) || findCheckedBound(f, start, end) >= 0;
-    var end_le_len = proven_view || end == length || findCheckedLe2(f, end, length) || findCheckedBound(f, end, length) >= 0;
+    var start_le_end = proven_view || start == end || provesUnsignedLe(f, start, end) || findCheckedBound(f, start, end) >= 0;
+    var end_le_len = proven_view || end == length || provesUnsignedLe(f, end, length) || findCheckedBound(f, end, length) >= 0;
     let cs, ks = constU32(f, start);
     let ce, ke = constU32(f, end);
     let cl, kl = constU32(f, length);

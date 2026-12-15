@@ -93,7 +93,11 @@ emission, next to `squid_check_wire_schema::analyze`.
   function-bearing composite field, the union of its class's set over every
   instantiation (copies are merged across `unify` via a circular ring), or
   *unknown* when any contributing class is `top`, cyclic, empty, or larger
-  than `SET_LIMIT` (8).
+  than `FACT_LIMIT` (32). `--report-alloc` separates empty, opaque,
+  cyclic and budget losses from closed sets by size. Sets of 9–32
+  members are available to the storage analysis. Code generation
+  still caps dispatch at `DISPATCH_LIMIT` (8), keeping dynamic calls
+  and their original evaluation order beyond that limit.
 
 The result is sound for every backend instance, because a node's set is the
 union over all of its contexts.
@@ -177,3 +181,27 @@ call, and reverting to the singleton restores the direct call.
 
 Owned parameters, mixed arrays and unresolved targets keep the general
 path. This leaves the eight-target dispatch limit unchanged.
+
+## Specialization of flat arguments
+
+A concrete call context can carry eight callable pairs within the
+16-word flat argument limit. The key distinguishes closure instances
+in each slot. Captured values still travel in the environment at run
+time. The existing per-callee context budget and depth limit apply.
+When a further context exceeds the budget, the shared body handles it
+and `--report-alloc` reports a `callback-context` decline.
+
+## Lexically available handlers
+
+During emission of a handler body the compiler tracks up to 16 live
+operation frames. An explicit application can use the innermost matching
+frame local, even if its handler slot is dynamic. A known slot additionally
+allows a direct adapter call. This includes state get and set adapters.
+The argument runs in the caller's context. The handler runs in the
+saved outer context of its frame, allowing forwarding to a shadowed
+handler. The caller's context is restored before continuing.
+
+First-class operation values, operations in separately emitted helpers
+without a local frame, and deeper stacks use the usual runtime lookup.
+`--report-alloc` identifies `lexical-frame` and `lexical-target` decisions
+by unit, byte offset and emitting instance.

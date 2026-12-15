@@ -315,7 +315,12 @@ struct FlatSumDest {
     returned_null: bool = false,
     is_flat_nominal: bool = false,
 }
+// An entry names the actual frame local, never the source binding that
+// supplied it. Beyond the depth limit use the existing dynamic lookup.
+struct LexicalFrame { operation: u32 = 0, address: u32 = 0, instance: u32 = 0 }
 struct Fn {
+    lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
+    lexical_len: i64 = 0,
     response_allocation: u32 = 0,
     // Valid only during emission of a straight-line, pre-sized append loop.
     append_slot: u32 = 0xffffffff,
@@ -1734,13 +1739,29 @@ fn recordCheckedGeConst(f: Fn&, loc: u32, min_c: u32, unit: u32, node: u32) {
     f.checked_ge_const[f.checked_ge_const_len] = CheckedGeConst { local: loc, min_const: min_c, origin_unit: unit, origin_node: node, depth: f.depth };
     f.checked_ge_const_len += 1;
 }
-fn findCheckedLe2(f: const Fn&, a: u32, b: u32) -> bool {
+fn provesUnsignedLe(f: const Fn&, a: u32, b: u32) -> bool {
     if a == b || findCheckedLe(f, a, b) >= 0 { return true; }
-    var i = f.checked_le_len;
-    while i > 0 {
-        i -= 1;
-        let entry = f.checked_le[i];
-        if entry.a == a && findCheckedLe(f, entry.b, b) >= 0 { return true; }
+    if a == 0xffffffff || b == 0xffffffff || f.checked_le_len < 2 { return false; }
+    // Monotone reachability in the live unsigned inequalities. Each of
+    // the 16 edges can fire once, including in cyclic packs.
+    var reached: u32[17] = [0; 17];
+    reached[0] = a;
+    var queued: i64 = 1;
+    var cursor: i64 = 0;
+    var used: u32 = 0;
+    while cursor < queued {
+        let from_local = reached[cursor];
+        cursor += 1;
+        for i in 0..f.checked_le_len {
+            let edge = f.checked_le[i];
+            if edge.a != from_local || edge.b == 0xffffffff { continue; }
+            if edge.b == b { return true; }
+            let mask = (1 as u32) << (i as u32);
+            if (used & mask) != 0 { continue; }
+            used = used | mask;
+            reached[queued] = edge.b;
+            queued += 1;
+        }
     }
     return false;
 }
@@ -1750,7 +1771,7 @@ fn findCheckedBound(f: const Fn&, index: u32, bound: u32) -> i64 {
     while i > 0 {
         i -= 1;
         let entry = f.checked_bounds[i];
-        if entry.index == index && entry.bound != 0xffffffff && findCheckedLe2(f, entry.bound, bound) { return i; }
+        if entry.index == index && entry.bound != 0xffffffff && provesUnsignedLe(f, entry.bound, bound) { return i; }
     }
     return -1;
 }

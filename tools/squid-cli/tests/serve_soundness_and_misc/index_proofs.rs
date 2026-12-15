@@ -2933,3 +2933,39 @@ io run (n: U32): #[U32] =>
         array((0..513).step_by(2).flat_map(|i| [i, i]))
     );
 }
+
+#[test]
+fn transitive_guard_elides_only_the_related_access() {
+    let source = r#"io run (xs: #[U32]): U32 =>
+  let i = xs[0]
+  let a = xs[1]
+  let b = xs[2]
+  let c = xs[3]
+  if i < a and a <= b and b <= c and c <= xs.length:
+    return xs[i]
+  return 0
+"#;
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let metadata = overlay_build(
+        source,
+        &BuildOptions {
+            emit_test_metadata: true,
+            ..opts.clone()
+        },
+        30,
+    );
+    metadata.assert_ok();
+    assert_no_bounds(&metadata, |trap| {
+        source_span(source, trap).contains("xs[i]")
+    });
+    let (_project, mut client) = new_session(source, opts);
+    let ok = client.build().unwrap();
+    let mut vm = guest(&ok);
+    assert_eq!(call(&mut vm, "run", array([4, 5, 5, 5, 123])), U32(123));
+    vm.call_expect_trap("run", array([1, 2]));
+    let broken = update(&mut client, &source.replace("a <= b", "b <= a"));
+    guest(&broken).call_expect_trap("run", array([7, 8, 2, 4]));
+}

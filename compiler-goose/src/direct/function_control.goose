@@ -387,7 +387,7 @@ fn recordSelectSub1Bounds(g: Generator&, f: Fn&, m: const Module&, cond_id: u32,
     recordCheckedLe(f, out_loc, x_loc);
     for li in 0..lowers_len {
         let lo_loc = lowers[li];
-        if findCheckedLe2(f, lo_loc, x_loc) {
+        if provesUnsignedLe(f, lo_loc, x_loc) {
             recordCheckedLe(f, lo_loc, out_loc);
         }
     }
@@ -8295,12 +8295,47 @@ struct StorageFacts {
     may_allocate: bool = false,
     unknown: bool = false,
     exhausted: bool = false,
+    division: bool = false,
+    indirect: bool = false,
+    grows: bool = false,
 }
 struct StorageWalk {
-    targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
+    targets: BindingRef[32] = [BindingRef { 0, 0 }; 32],
     count: i64 = 0,
     left: i64 = 512,
     facts: StorageFacts = StorageFacts {},
+}
+
+fn storageTarget(g: const Generator&, walk: StorageWalk&, target: BindingRef, arity: i64) -> bool {
+    if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.exported || body.scheme.obligations.len != 0 ||
+        tm.bodyParameters(body).len != arity { return false; }
+    // A polymorphic body is safe to share only if the walk understands
+    // every operation independent of layout. Never infer no-allocation
+    // for such a body or for a call through a closure.
+    if body.scheme.variables.len != 0 { walk.facts.may_allocate = true; }
+    for i in 0..walk.count { if walk.targets[i] == target { return true; } }
+    if walk.count == 32 { walk.facts.exhausted = true; return false; }
+    walk.targets[walk.count] = target;
+    walk.count += 1;
+    return true;
+}
+
+fn storageTargets(g: const Generator&, walk: StorageWalk&, off: u32, count: u32) -> bool {
+    if count == 0 || count > 32 { return false; }
+    walk.facts.indirect = true;
+    walk.facts.may_allocate = true;
+    for i in 0..count {
+        let lam = squid_direct_lambda_sets::setMember(g, off, i);
+        if squid_direct_lambda_sets::lambdaKind(g, lam) != squid_direct_lambda_sets::KIND_NAMED ||
+            squid_direct_lambda_sets::lambdaArity(g, lam) != 0 { return false; }
+        let target = BindingRef { squid_direct_lambda_sets::lambdaUnit(g, lam),
+                                  squid_direct_lambda_sets::lambdaId(g, lam) };
+        if !storageTarget(g, walk, target, 1) { return false; }
+    }
+    return true;
 }
 
 recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id: u32, depth: u32) -> bool {
@@ -8324,6 +8359,7 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
         if_value, if_stmt => { return child(n.a) && child(n.b) && child(n.c); },
         scalar, logical, associated => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
+            if n.op == core::Op.div || n.op == core::Op.rem { walk.facts.division = true; }
             return isCoreScalar(m, id) && child(n.a) && child(n.b);
         },
         array_op => {
@@ -8350,17 +8386,18 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
             let call = m.call(id);
             if !isCoreScalar(m, id) { return false; }
             for arg in call.arguments { if !child(arg) { return false; } }
-            let target = g.resolve(m, call.target);
-            if !g.hasUnit(target.unit) { return false; }
-            let tm .= g.units[target.unit - 1];
-            let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.exported || body.scheme.variables.len != 0 ||
-                tm.bodyParameters(body).len != call.arguments.len { return false; }
-            for i in 0..walk.count { if walk.targets[i] == target { return true; } }
-            if walk.count == 24 { walk.facts.exhausted = true; return false; }
-            walk.targets[walk.count] = target;
-            walk.count += 1;
-            return true;
+            return storageTarget(g, walk, g.resolve(m, call.target), call.arguments.len);
+        },
+        apply => {
+            if g.s.replaying || !isCoreScalar(m, id) || m.node(n.a).tag != core::Tag.reference ||
+                localRef(m, n.a) == 0 || !child(n.b) { return false; }
+            let off, count = squid_direct_lambda_sets::setOf(g, m.unit, n.a);
+            return storageTargets(g, walk, off, count);
+        },
+        storage => {
+            let code, e = ops::opFromCode(n.c);
+            if e == err::Error.none && code == ops::Op.push { walk.facts.grows = true; }
+            return false;
         },
         _ => { return false; },
     }
@@ -8377,16 +8414,8 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
     var walk = StorageWalk {};
     walk.facts.unit = m.unit;
     walk.facts.node = id;
-    var ok = scanStorage(g, walk, m, id, 0);
-    var at: i64 = 0;
-    while ok && at < walk.count {
-        let target = walk.targets[at];
-        let tm .= g.units[target.unit - 1];
-        let body .= tm.body(target.binding);
-        if !body { ok = false; break; }
-        ok = scanStorage(g, walk, tm, body.root, 0);
-        at += 1;
-    }
+    let scanned = scanStorage(g, walk, m, id, 0);
+    let ok = scanned && finishStorage(g, walk);
     walk.facts.unknown = !ok;
     if ok {
         for i in 0..walk.count {
@@ -8399,9 +8428,43 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
         f.storage_facts_len += 1;
     }
     reportDecision(g, f, id, "storage", if ok { "stable-length" } else { "declined" },
-        if !ok { if walk.facts.exhausted { "budget" } else { "unsupported-operation" } }
+        if !ok { if walk.facts.exhausted { "budget" } else if walk.facts.grows { "push" } else { "unsupported-operation" } }
         else if walk.facts.writes { "element-write" } else if walk.facts.reads { "read-only" } else { "scalar" });
     return walk.facts;
+}
+
+fn finishStorage(g: Generator&, walk: StorageWalk&) -> bool {
+    var ok = true;
+    var at: i64 = 0;
+    while ok && at < walk.count {
+        let target = walk.targets[at];
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if !body { ok = false; break; }
+        ok = scanStorage(g, walk, tm, body.root, 0);
+        at += 1;
+    }
+    return ok;
+}
+
+// Reporting consumes the same closed-target join as loop lowering. No
+// precision is inferred from a prefix of a set or an opaque call.
+fn reportTargetFacts(g: Generator&, f: Fn&, id: u32, off: u32, count: u32) {
+    var walk = StorageWalk {};
+    let ok = storageTargets(g, walk, off, count) && finishStorage(g, walk);
+    var line: u8[>..] = [];
+    line.append("target-set: instance="); appendU32Dec(line, f.instance_id);
+    line.append(" offset="); appendU32Dec(line, g.units[f.unit - 1].span(id).start);
+    line.append(" closed="); appendU32Dec(line, count);
+    line.append(" dispatch=over-limit storage=");
+    if ok { line.append("stable-length"); }
+    else if walk.facts.exhausted { line.append("budget"); }
+    else { line.append("unknown"); }
+    if !ok { line.append(" division=unknown"); }
+    else if walk.facts.division { line.append(" division=possible"); }
+    else { line.append(" division=absent"); }
+    line.push('\n');
+    wasm::emitAllocReport(line[..]);
 }
 
 struct ResizeClosureBindings {
@@ -10861,7 +10924,7 @@ fn matchWideByteSpanRead(
         }
     }
     if localRef(m, idx_n) == idx_b {
-        if !findCheckedLe2(f, end_loc, len_loc) { return false; }
+        if !provesUnsignedLe(f, end_loc, len_loc) { return false; }
         out_base = base_loc;
         out_offset = 0xffffffff;
         out_mem = mem_idx;
@@ -21055,7 +21118,7 @@ recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind && info.first != 0 {
                 let first_loc, fok = resolveBoundLocal(g, f, m, info.first);
                 let end_loc_r = w(g, end, 0);
-                if fok && (first_loc == end_loc_r || findCheckedLe2(f, first_loc, end_loc_r) || findCheckedBound(f, first_loc, end_loc_r) >= 0) {
+                if fok && (first_loc == end_loc_r || provesUnsignedLe(f, first_loc, end_loc_r) || findCheckedBound(f, first_loc, end_loc_r) >= 0) {
                     let iv_b = m.pattern(info.pattern).a;
                     for carry, ci in carries {
                         if ci >= 64 || carry_incoming_u32[ci] != first_loc { continue; }

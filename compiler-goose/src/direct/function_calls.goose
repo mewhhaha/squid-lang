@@ -274,6 +274,10 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor);
     }
     let n = m.node(id);
+    if f.lexical_len > 0 && m.node(n.a).tag == core::Tag.operation_value {
+        let result, handled, err = lexicalOperation(g, f, n.a, n.b, id);
+        if handled { return result, err; }
+    }
     let callee, error = expr(g, f, n.a);
     if error != Error.none { return callee, error; }
     let argument, error = expr(g, f, n.b);
@@ -374,7 +378,13 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
     if head_node != 0 && head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function &&
         squid_direct_lambda_sets::active(g) && !g.s.replaying {
         let set_off, set_len = squid_direct_lambda_sets::setOf(g, f.unit, head_node);
-        if set_len >= 2 {
+        if set_len > squid_direct_lambda_sets::DISPATCH_LIMIT {
+            // Fall through to ordinary curried evaluation. Retaining a
+            // large set must not evaluate later arguments any earlier.
+            if squid_direct_writer::reportAllocEnabled() {
+                reportTargetFacts(g, f, id, set_off, set_len);
+            }
+        } else if set_len >= 2 {
             let dispatch_n = if lambdaSetCanTakeAllArgs(g, set_off, set_len, chain_len) { chain_len } else { 1 };
             let eval_args = g.reserveVals(dispatch_n);
             for step in 0..dispatch_n {
@@ -3390,9 +3400,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         }
                     }
                     if !allow_cc { continue; }
-                    if call_spec.len >= 4 || arg_v.len < 2 || arg_v.len > 16 { continue; }
+                    if call_spec.len >= 8 || arg_v.len < 2 || arg_v.len > 16 { continue; }
                     var off: i64 = 0;
-                    while off + 1 < (arg_v.len as i64) && (call_spec.len as i64) < 4 {
+                    while off + 1 < (arg_v.len as i64) && (call_spec.len as i64) < 8 {
                         let kci = findKnownClosure(f, w(g, arg_v, off), w(g, arg_v, off + 1));
                         if kci >= 0 {
                             let kc = f.known_closures[kci];
@@ -3462,6 +3472,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         let cnt, _ = g.s.call_spec_counts.get(fn_key);
                         let view_only_spec = call_spec.len == 0 && call_spec.constants_len == 0 && (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
                         let limit: u64 = if call_spec.constants_len > 0 && !any_comptime_u32 { 4 } else if !view_only_spec && body_nodes > 1024 && !any_comptime_u32 { 2 } else { 8 };
+                        if cnt >= limit && call_spec.len > 0 {
+                            reportDecision(g, f, id, "callback-context", "declined", "budget");
+                        }
                         if cnt < limit {
                             spec_id = g.internCallSpec(call_spec);
                             g.s.call_spec_counts.put(fn_key, cnt + 1);

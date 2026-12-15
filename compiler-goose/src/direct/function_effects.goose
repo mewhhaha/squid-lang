@@ -92,6 +92,13 @@ fn pushHandle(g: Generator&, f: Fn&, saved: u32, depth: u32) {
 // outer locals, pushes provider frames, runs `suite`, and reads final cell
 // values into the post-`with` bindings.
 recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let mark = f.lexical_len;
+    let value, error = withHandleNodeBody(g, f, id);
+    f.lexical_len = mark;
+    return value, error;
+}
+
+recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let n = g.units[f.unit - 1].node(id);
     let effect_context = g.runtime_().effect_context;
     let saved = local32(g, f);
@@ -231,6 +238,13 @@ recursive fn withHandleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // `do provider: inner`: installs the provider's frames around `inner`. A
 // state provider's block yields (final state, inner result).
 recursive fn handleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let mark = f.lexical_len;
+    let value, error = handleNodeBody(g, f, id);
+    f.lexical_len = mark;
+    return value, error;
+}
+
+recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     let provider, error = expr(g, f, n.a);
@@ -261,15 +275,17 @@ recursive fn handleNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if written != Error.none { return neverVal(), written; }
             has_cell = true;
             cell = address;
-            let get, error = stateAccessor(g, f, emit::InstanceKind.state_get, state, id);
+            let get, get_target, error = stateAccessor(g, f, emit::InstanceKind.state_get, state, id);
             if error != Error.none { return neverVal(), error; }
-            let set, error = stateAccessor(g, f, emit::InstanceKind.state_set, state, id);
+            let set, set_target, error = stateAccessor(g, f, emit::InstanceKind.state_set, state, id);
             if error != Error.none { return neverVal(), error; }
             let frame = local32(g, f);
             pushFrame(g, f, g.operationId(get_operation), get, address, saved);
+            if f.lexical_len <= 16 { f.lexical[f.lexical_len - 1].instance = get_target; }
             opIndex(g, OP_global_get, effect_context);
             opIndex(g, OP_local_set, frame);
             pushFrame(g, f, g.operationId(set_operation), set, address, frame);
+            if f.lexical_len <= 16 { f.lexical[f.lexical_len - 1].instance = set_target; }
         },
         _ => {
             g.failOpen(m, id);
@@ -303,6 +319,51 @@ fn memoryOp(g: Generator&, code: u8, offset: u32) {
     uleb(g, 2);
     uleb(g, offset);
 }
+// Only calls syntactically applying an operation may use this evidence.
+// First-class operation values keep their invocation-time lookup.
+fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u32) -> Val, bool, Error {
+    if f.lexical_len == 0 || f.lexical_len > 16 { return neverVal(), false, Error.none; }
+    let m .= g.units[f.unit - 1];
+    let info = m.operationValue(head);
+    let operation, err = operationType(g, f, info.identity, m.operationValueArguments(head), head);
+    if err != Error.none { return neverVal(), true, err; }
+    let op_id = g.operationId(operation);
+    var at = f.lexical_len;
+    while at > 0 {
+        at -= 1;
+        let known = f.lexical[at];
+        if known.operation != op_id { continue; }
+        let signature, serr = lower(g, f, info.signature, head);
+        if serr != Error.none { return neverVal(), true, serr; }
+        let argument, aerr = expr(g, f, arg);
+        if aerr != Error.none || argument.ty == wasmty::never { return argument, true, aerr; }
+        let noted = noteStore(g, f, argument);
+        if noted != Error.none { return neverVal(), true, noted; }
+        // As in the trampoline, the handler sees its defining outer
+        // context. Evaluate the argument before switching, and never tail
+        // call across the restore.
+        let ctx = g.runtime_().effect_context;
+        let saved = local32(g, f);
+        gget(g, ctx); lset(g, saved);
+        lget(g, known.address); loadI32(g, 12); gset(g, ctx);
+        let env = local32(g, f);
+        lget(g, known.address); loadI32(g, 8); lset(g, env);
+        if known.instance != 0 {
+            reportDecision(g, f, id, "handler", "known", "lexical-target");
+            let result, error = callClosureInstanceDirect(g, f, known.instance, env, signature, argument, id, false);
+            lget(g, saved); gset(g, ctx);
+            return result, true, error;
+        }
+        reportDecision(g, f, id, "handler", "known", "lexical-frame");
+        let slot = local32(g, f);
+        lget(g, known.address); loadI32(g, 4); lset(g, slot);
+        let result, error = applyClosure(g, f, valOf2(g, signature, slot, env), argument, id);
+        lget(g, saved); gset(g, ctx);
+        return result, true, error;
+    }
+    return neverVal(), false, Error.none;
+}
+
 // Pushes a frame {operation, slot, environment, previous[, enc_slot, dec_slot]}
 // and makes it the effect context. `slot` and `environment` are locals.
 // Uses 24 bytes only when `std/sys_wire` is loaded (preserving 16-byte layout
@@ -327,12 +388,19 @@ fn pushFrameWithBatch(g: Generator&, f: Fn&, operation_id: u32, slot: u32, envir
     }
     opIndex(g, OP_local_get, frame);
     opIndex(g, OP_global_set, effect_context);
+    if f.lexical_len < 16 {
+        let index = findKnownClosure(f, slot, environment);
+        var instance: u32 = 0;
+        if index >= 0 { instance = f.known_closures[index].instance_id; }
+        f.lexical[f.lexical_len] = LexicalFrame { operation_id, frame, instance };
+    }
+    f.lexical_len += 1;
 }
 fn pushFrame(g: Generator&, f: Fn&, operation_id: u32, slot: u32, environment: u32, previous: u32) {
     pushFrameWithBatch(g, f, operation_id, slot, environment, previous, 0, 0);
 }
 // A local holding the table slot of a state cell accessor closure.
-fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, Error {
+fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, u32, Error {
     let key = InstanceKey { kind, 0, 0, state, 0, 0 };
     var parameter = state;
     var result = wasmty::unit;
@@ -340,13 +408,13 @@ fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) 
     var instance, present = g.find(key);
     if !present {
         let made, error = g.addInstanceWith(key, Env {}, g.saveTys([parameter]), result, true, Tys {}, g.units[f.unit - 1], id);
-        if error != Error.none { return 0, error; }
+        if error != Error.none { return 0, 0, error; }
         instance = made;
     }
     let slot = local32(g, f);
     i32Const(g, g.s.instances[instance].slot);
     opIndex(g, OP_local_set, slot);
-    return slot, Error.none;
+    return slot, instance, Error.none;
 }
 // Restores the effect context (and writes back any `with` handler cells)
 // when control leaves installed providers for a block at `depth` or outside.

@@ -362,3 +362,184 @@ fn reverting_mixed_literals_restores_direct_calls_in_a_retained_session() {
     }
     client.close().unwrap();
 }
+
+#[test]
+fn lexical_frames_preserve_shadowing_forwarding_dynamic_choices_and_state() {
+    for (source, expected_calls, check) in [
+        (
+            r#"effect Tick: U32 -> U32
+func outer (x: U32): U32 => return x + 7
+func inner (x: U32) =>
+  use y <- Tick x
+  return y * 3
+io run (n: U32): U32 =>
+  return do (@effect.provider Tick outer):
+    return do (@effect.provider Tick inner):
+      use y <- Tick n
+      return y
+"#,
+            2,
+            (|n: u32| (n + 7) * 3) as fn(u32) -> u32,
+        ),
+        (
+            r#"effect Tick: U32 -> U32
+func one (x: U32): U32 => return x + 1
+func two (x: U32): U32 => return x * 2
+io run (n: U32): U32 =>
+  let impl = if n > 10 then one else two
+  return do (@effect.provider Tick impl):
+    use x <- Tick n
+    return x
+"#,
+            1,
+            |n| if n > 10 { n + 1 } else { n * 2 },
+        ),
+        (
+            r#"type State a is effect = {get: Unit -> a, set: a -> Unit}
+io run (n: U32): U32 =>
+  let local = @effect.state (State.get U32) (State.set U32) 7
+  let (total, _) = do local:
+    for i in 0..n:
+      use value <- State.get U32 ()
+      use State.set U32 (value * 3 + i)
+    break ()
+  return total
+"#,
+            0,
+            |n| (0..n).fold(7u32, |a, i| a.wrapping_mul(3).wrapping_add(i)),
+        ),
+    ] {
+        let built =
+            compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+        built.assert_ok();
+        let wat = disassemble(built.wasm());
+        assert_eq!(wat.matches("call_indirect").count(), expected_calls);
+        for n in [0, 5, 11, 101] {
+            assert_eq!(call_u32(built.wasm(), "run", n), check(n));
+        }
+    }
+}
+
+#[test]
+fn captured_fields_beyond_four_specialize_and_context_overflow_falls_back() {
+    let mut source = String::from("type Codec is data = $Codec {");
+    for i in 0..7 {
+        source.push_str(&format!("f{i}: U32 -> U32, "));
+    }
+    source.push_str("}\n@[noinline]\nfunc fold (fs: Codec) -> (x: U32): U32 =>\n  let acc = x\n");
+    for i in 0..7 {
+        source.push_str(&format!("  acc := fs.f{i} self\n"));
+    }
+    source.push_str("  return acc\nio run (n: U32): U32 =>\n");
+    for j in 0..10 {
+        source.push_str(&format!("  let fs{j} = $Codec {{"));
+        for k in 0..7 {
+            source.push_str(&format!("f{k}: (func x => x + n + {}), ", j * 7 + k));
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("  let total = n\n");
+    for j in 0..10 {
+        source.push_str(&format!("  total := fold fs{j} self\n"));
+    }
+    source.push_str("  return total\n");
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", &source).unwrap();
+    let opts = BuildOptions::default();
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, opts.clone()).unwrap();
+    for (text, extra) in [
+        (&source, 0),
+        (&source.replace("x + n + 4)", "x + n + 404)"), 400),
+        (&source, 0),
+    ] {
+        client.update(&entry, text);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        let fresh = compile_source_with(text, &opts, CompilerMode::Session).unwrap();
+        fresh.assert_ok();
+        for bytes in [fresh.wasm(), built.wasm()] {
+            assert_eq!(call_u32(bytes, "run", 3), 71 * 3 + 69 * 70 / 2 + extra);
+            let wat = disassemble(bytes);
+            // Eight specialized bodies and one shared fallback.
+            assert_eq!(wat.matches("call_indirect").count(), 7);
+        }
+    }
+    client.close().unwrap();
+}
+
+#[test]
+fn large_sets_keep_all_targets_without_expanding_dispatch() {
+    let project = TempProject::new().unwrap();
+    let std_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for count in [9u32, 16, 32, 33] {
+        let mut source = String::new();
+        for i in 0..count {
+            source.push_str(&format!("func f{i} (x: U32): U32 => return x + {i}\n"));
+        }
+        let names = (0..count)
+            .map(|i| format!("f{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        source.push_str(&format!("io run (n: U32): U32 =>\n  let fs: #[U32 -> U32] = #[{names}]\n  let a = n\n  for f in fs:\n    a := f self\n  return a\n"));
+        for changed in [false, true] {
+            let code = if changed {
+                source.replace(&format!("x + {}\n", count - 1), "1000 / x\n")
+            } else {
+                source.clone()
+            };
+            let entry = project.write("main.sq", &code).unwrap();
+            let output = entry.with_extension("wasm");
+            let mut command = std::process::Command::new(squidc_bin());
+            command
+                .arg("build-project")
+                .arg(entry)
+                .arg(&output)
+                .arg("--std-root")
+                .arg(&std_root)
+                .arg("--prelude")
+                .arg(std_root.join("prelude.sq"))
+                .arg("--report-alloc");
+            let result = command.output().unwrap();
+            assert!(result.status.success());
+            let text = String::from_utf8_lossy(&result.stderr);
+            if count <= 32 {
+                assert!(
+                    text.contains(&format!("closed={count} dispatch=over-limit")),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(if changed {
+                        "division=possible"
+                    } else {
+                        "division=absent"
+                    }),
+                    "{text}"
+                );
+            } else {
+                assert!(!text.contains("closed=32"));
+                assert!(text.contains("budget=1 "), "{text}");
+            }
+            let bytes = std::fs::read(&output).unwrap();
+            assert_eq!(disassemble(&bytes).matches("call_indirect").count(), 1);
+            let answer = call_u32(&bytes, "run", 3);
+            let before_last = 3 + (count - 2) * (count - 1) / 2;
+            assert_eq!(
+                answer,
+                if changed {
+                    1000 / before_last
+                } else {
+                    before_last + count - 1
+                }
+            );
+            assert!(
+                command
+                    .env("SQUID_NO_LSS", "1")
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+            assert_eq!(call_u32(&std::fs::read(&output).unwrap(), "run", 3), answer);
+        }
+    }
+}

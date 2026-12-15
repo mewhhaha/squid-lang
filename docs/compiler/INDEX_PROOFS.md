@@ -997,15 +997,22 @@ Loop lowering asks a bounded analysis for a second opinion when its
 existing checks cannot establish length stability or absence of scope
 allocation. Each emitted function caches up to 16 answers by Core unit
 and root. A walk visits at most 512 nodes at depth below 64 and follows
-up to 24 concrete named helpers. The result combines possible reads,
+up to 32 named helpers. The result combines possible reads,
 element writes and allocation over all reachable bodies. For these
 union properties, visiting each reachable helper once includes the
 entire recursive component. The compiler records each dependency with
 the retained body and only publishes a completed root.
 
 An element write can preserve length while still requiring allocation
-bookkeeping. Unknown dispatch, a possible resize, a generic callee or
-an exhausted budget leaves the original fallback in place. These facts
+bookkeeping. The walk accepts a generic helper only where it can
+classify the operations independently of layout. Generic helpers and
+calls through closure values always retain allocation bookkeeping.
+An unresolved call, a possible resize or an exhausted budget leaves
+the original fallback in place. A fresh build can follow a local
+application when every member of its closed target set is a unary
+named function without partial arguments. This can establish length
+stability and absence of division even above the dispatch budget.
+Replay without those facts falls back conservatively. These facts
 do not establish termination, stack usage, or a public resource contract.
 
 ### Guarded offsets and conditional appends
@@ -1031,3 +1038,13 @@ the helper body so a same-signature edit can invalidate this bound.
 The existing widened capacity check uses the entire trip count as an
 upper bound. Insufficient capacity leaves the ordinary growing path in
 place. Explicit `@[noinline]` helpers keep their own checks.
+
+
+### Chained comparisons
+
+For unsigned comparisons the emitter can reach a cached owner length
+through a chain such as `i < a <= b <= c <= xs.length`. It follows
+only the currently live non-strict edges after the strict first step.
+The search follows each edge at most once, with up to 17 visits
+and 16 edge inspections per visit. There is no separate cache of transitive conclusions
+to survive a join, owner invalidation or a change to the guard.

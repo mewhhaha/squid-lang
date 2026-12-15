@@ -143,7 +143,7 @@
      },
      "core_nodes": 4485,
      "effect_rows": 34,
-     "emitted_functions": 37,
+     "emitted_functions": 36,
      "filename": "callback-fixtures/capture.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -155,11 +155,11 @@
      "syntax_nodes": 55,
      "type_nodes": 181,
      "type_versions": 8,
-     "wasm_bytes": 5197
+     "wasm_bytes": 5116
     }
    ],
-   "wasm_bytes": 5197,
-   "wasm_sha256": "3f203b0a700b054f93ac3bd96d20c2c6d2cdb8c72e30f33561f15ae8153b0707"
+   "wasm_bytes": 5116,
+   "wasm_sha256": "d64f47772ec32c5dc1142e8097361a000bbc1d802d1cb56448ad4b7be157fad8"
   },
   "callback-fixtures/parameter.sq": {
    "exit": 0,
@@ -183,7 +183,7 @@
      },
      "core_nodes": 4478,
      "effect_rows": 26,
-     "emitted_functions": 37,
+     "emitted_functions": 36,
      "filename": "callback-fixtures/parameter.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -195,11 +195,11 @@
      "syntax_nodes": 46,
      "type_nodes": 171,
      "type_versions": 6,
-     "wasm_bytes": 5185
+     "wasm_bytes": 5104
     }
    ],
-   "wasm_bytes": 5185,
-   "wasm_sha256": "d56335555c07e940394baf72cf4519bc98f3589a97cbeefc4f8d15ccda8a73eb"
+   "wasm_bytes": 5104,
+   "wasm_sha256": "f0025a111be2bb309f13ff8cbb87f6d7d8ebe119db67cf9237e976aaf2ba9c06"
   },
   "callback-fixtures/record.sq": {
    "exit": 0,
@@ -223,7 +223,7 @@
      },
      "core_nodes": 4485,
      "effect_rows": 32,
-     "emitted_functions": 37,
+     "emitted_functions": 36,
      "filename": "callback-fixtures/record.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -235,11 +235,11 @@
      "syntax_nodes": 63,
      "type_nodes": 180,
      "type_versions": 7,
-     "wasm_bytes": 5194
+     "wasm_bytes": 5113
     }
    ],
-   "wasm_bytes": 5194,
-   "wasm_sha256": "7c2eab1870e323d360ad939ff5059bfb16cf0fcf9683c08966f18a66c20d099d"
+   "wasm_bytes": 5113,
+   "wasm_sha256": "e062381814e52ad6ab202ed28aaa98ac15f8fec1f5513036399d3ca644b23d03"
   },
   "caller_minimum.sq": {
    "exit": 0,
@@ -637,7 +637,7 @@
      },
      "core_nodes": 4500,
      "effect_rows": 6698,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "closure-fixtures/main.sq",
      "files": 5,
      "imported_schemes": 8,
@@ -649,11 +649,11 @@
      "syntax_nodes": 9780,
      "type_nodes": 19760,
      "type_versions": 3125,
-     "wasm_bytes": 5231
+     "wasm_bytes": 5170
     }
    ],
-   "wasm_bytes": 5231,
-   "wasm_sha256": "1792062ef164d240c046fdb668df8a0d6cb7db55f307cb9797f706d4ffcfc986"
+   "wasm_bytes": 5170,
+   "wasm_sha256": "3d0c03230dfdfdf85e47a1ce6fbbe186bc61f82f75866110c630fe6693e4225e"
   },
   "closure-fixtures/right.sq": {
    "exit": 1,
@@ -1917,11 +1917,11 @@
      "syntax_nodes": 223,
      "type_nodes": 430,
      "type_versions": 54,
-     "wasm_bytes": 6522
+     "wasm_bytes": 6576
     }
    ],
-   "wasm_bytes": 6522,
-   "wasm_sha256": "f57bfe19678478d6d66662b245c65bfde4891f064b45e302b364fb126a175047"
+   "wasm_bytes": 6576,
+   "wasm_sha256": "e0253c4f551fa1859534d8d606bc7fe4486e00ef172fa38c7acb19fff3daa627"
   },
   "direct/recursive_data.sq": {
    "exit": 0,
@@ -3934,7 +3934,7 @@
      },
      "core_nodes": 4482,
      "effect_rows": 37,
-     "emitted_functions": 40,
+     "emitted_functions": 39,
      "filename": "named-closure-parameter-fixtures/applied-provider-capture.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -3946,11 +3946,11 @@
      "syntax_nodes": 46,
      "type_nodes": 198,
      "type_versions": 10,
-     "wasm_bytes": 5229
+     "wasm_bytes": 5168
     }
    ],
-   "wasm_bytes": 5229,
-   "wasm_sha256": "8784e6937c2e617773bf82475cef70a277456ca40ce005beef3d6b0df42081bd"
+   "wasm_bytes": 5168,
+   "wasm_sha256": "8fe55f99be69d4cdc2fed0f962df4b8723ff11c72a9c54981e1132cfe1879a58"
   },
   "named-closure-parameter-fixtures/direct-cell-cycle.sq": {
    "exit": 0,
@@ -4720,7 +4720,7 @@
      },
      "core_nodes": 4534,
      "effect_rows": 6701,
-     "emitted_functions": 52,
+     "emitted_functions": 49,
      "filename": "partial-runtime-fixtures/namespace-ab.sq",
      "files": 4,
      "imported_schemes": 2,
@@ -4732,11 +4732,11 @@
      "syntax_nodes": 9758,
      "type_nodes": 19509,
      "type_versions": 3107,
-     "wasm_bytes": 6117
+     "wasm_bytes": 5928
     }
    ],
-   "wasm_bytes": 6117,
-   "wasm_sha256": "5c3c5d0958cdf3e28060f1e8b8b8d0b098ec54e560ff0fb1f617f71c538b5089"
+   "wasm_bytes": 5928,
+   "wasm_sha256": "45a55fe0bd6d71e6da5980495f7ab65a168aa7e9c6598fcfd4ab9a208914ce13"
   },
   "primitive-aliases.sq": {
    "exit": 0,

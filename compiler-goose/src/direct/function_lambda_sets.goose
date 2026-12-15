@@ -7,7 +7,7 @@
 //    `callTarget` / `tryInlineKnownLambda` / canonical direct calls, and
 //    `CallSpec` specializes callees per lambda (including functions stored in
 //    unboxed records/tuples such as `Codec` values).
-// 2. Small sets (`2 <= |S| <= SET_LIMIT` after type-compatibility filtering):
+// 2. Small sets (`2 <= |S| <= DISPATCH_LIMIT` after type-compatibility filtering):
 //    defunctionalized `if / else if / else` dispatch comparing the closure's
 //    table slot (`fn_local`) against each member's deterministic adapter or
 //    canonical lambda slot, turning dynamic `call_indirect` into direct calls
@@ -827,7 +827,7 @@ recursive fn emitDispatchArm(
 // into a chain of `if fn_local == slot_i` direct calls / inline arms (filtering out
 // members whose declared type is provably incompatible with `head_val.ty`).
 recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, set_off: u32, set_len: u32, id: u32, is_tail: bool) -> Val, bool, Error {
-    if set_len < 2 || set_len > 8 || g.s.replaying || eval_args.len == 0 {
+    if set_len < 2 || set_len > squid_direct_lambda_sets::DISPATCH_LIMIT || g.s.replaying || eval_args.len == 0 {
         return neverVal(), false, Error.none;
     }
     if g.s.instances[f.instance_id].inferring || f.inline_depth >= 12 {

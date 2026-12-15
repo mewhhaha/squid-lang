@@ -271,7 +271,8 @@ struct ConstantArgument {
 struct CallSpec {
     len: u8 = 0,
     depth: u8 = 0,
-    slots: ClosureSpecSlot[4] = [ClosureSpecSlot {}; 4],
+    // A flat argument can carry 16 words, i.e. eight callable pairs.
+    slots: ClosureSpecSlot[8] = [ClosureSpecSlot {}; 8],
     constants_len: u8 = 0,
     constants: ConstantArgument[4] = [ConstantArgument {}; 4],
     host_ro_mask: u32 = 0,
@@ -3037,7 +3038,7 @@ fn unpackCallSpec(
     cs.host_ro_mask = squid_bytes::get_u32(pkt, pos + 4);
     cs.guest_view_mask = squid_bytes::get_u32(pkt, pos + 8);
     pos += 12;
-    if cs.len > 4 || cs.constants_len > 4 || cs.effect_vars_len > 8 { ok = false; return cs; }
+    if cs.len > 8 || cs.constants_len > 4 || cs.effect_vars_len > 8 { ok = false; return cs; }
     for si in 0..(cs.len as i64) {
         if pos + 12 > pkt.len { ok = false; return cs; }
         var sl = ClosureSpecSlot {
