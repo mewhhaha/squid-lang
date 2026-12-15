@@ -1,0 +1,98 @@
+[
+  {
+    "group": "handler",
+    "variant": "provider",
+    "counters": [
+      "indirect"
+    ],
+    "n": 32768,
+    "calls": {
+      "indirect": 65536
+    }
+  },
+  {
+    "group": "handler",
+    "variant": "direct",
+    "counters": [
+      "indirect"
+    ],
+    "n": 32768,
+    "calls": {
+      "indirect": 0
+    }
+  },
+  {
+    "group": "window",
+    "variant": "offset",
+    "counters": [
+      "guard"
+    ],
+    "n": 32768,
+    "calls": {
+      "guard": 32767
+    }
+  },
+  {
+    "group": "window",
+    "variant": "shifted",
+    "counters": [
+      "guard"
+    ],
+    "n": 32768,
+    "calls": {
+      "guard": 0
+    }
+  },
+  {
+    "group": "builder",
+    "variant": "grow",
+    "counters": [
+      "growth",
+      "capacity"
+    ],
+    "n": 32768,
+    "calls": {
+      "growth": 13,
+      "capacity": 16384
+    }
+  },
+  {
+    "group": "builder",
+    "variant": "reserve",
+    "counters": [
+      "growth",
+      "capacity"
+    ],
+    "n": 32768,
+    "calls": {
+      "growth": 0,
+      "capacity": 16384
+    }
+  },
+  {
+    "group": "builder",
+    "variant": "reserve-inline",
+    "counters": [
+      "growth",
+      "capacity"
+    ],
+    "n": 32768,
+    "calls": {
+      "growth": 0,
+      "capacity": 16384
+    }
+  },
+  {
+    "group": "builder",
+    "variant": "fixed",
+    "counters": [
+      "growth",
+      "capacity"
+    ],
+    "n": 32768,
+    "calls": {
+      "growth": 0,
+      "capacity": 0
+    }
+  }
+]
