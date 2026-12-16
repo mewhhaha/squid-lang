@@ -1,0 +1,29 @@
+import * as iter from "std/iter"
+
+type Exit is data = $Tail | $NextGroup | $EndGroups | $Cancelled
+
+io trace (mode: U32): U32 =>
+  let at_child = if mode <= 5 then 2u32 else 1u32
+  let op = if mode <= 5 then mode else mode - 5
+  let groups = iter.range 1 4
+  let result = groups (func (acc: own (U32, Bool)) -> g =>
+    let (digits, _) = acc
+    let children = iter.range 1 5 |> iter.take 2
+    let child = children (func (inner: own (U32, Exit)) -> c =>
+      let (d, _) = inner
+      if g == 1 and c == at_child:
+        if op == 5: return continue_with (d, $Tail)
+        if op == 1: return stop_with (d, $Tail)
+        if op == 2: return stop_with (d, $NextGroup)
+        if op == 3: return stop_with (d, $EndGroups)
+        if op == 4: return stop_with (10 * d + g, $Cancelled)
+      return continue_with (10 * d + g, $Tail)) (digits, $Tail)
+    if g == 1 and child.more != (op == 0 or op == 5): @panic "wrong stop"
+    let (out, target) = child.value
+    return case target of
+      $Tail => continue_with (10 * out + 8, false)
+      $NextGroup => continue_with (out, false)
+      $EndGroups => stop_with (out, false)
+      $Cancelled => stop_with (out, true)) (0u32, false)
+  let (out, cancelled) = result.value
+  return if cancelled then out else 10 * out + 9

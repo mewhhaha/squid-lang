@@ -3681,6 +3681,12 @@ fn hasComptimeReflect(self_: Analyzer&, m: const Module&, binding: u32) -> bool 
     }
     return false;
 }
+// Reader analysis walks the entire arrow chain, including callbacks
+// returned by a factory. The declaration mask covers its written parameters
+// only. Include the same owned arguments that apply consumes by type.
+fn readerOwnMask(m: const Module&, binding: u32) -> u32 {
+    return m.bindings[binding].capability_parameters.own | (typeTaking(m, m.bindings[binding].scheme.root) as! u32);
+}
 // Whether `binding` is a generic function that may return what it was lent:
 // a type variable of its scheme occurs in its result and, as data, in a
 // parameter it does not take over. Also sets how many arguments its type
@@ -3692,7 +3698,7 @@ fn reader(self_: Analyzer&, m: const Module&, binding: u32) -> bool {
     self_.reader_state[binding] = 1;
     let scheme = m.bindings[binding].scheme;
     if scheme.root == 0 || scheme.root >= m.types.nodes.len { return false; }
-    let own = m.bindings[binding].capability_parameters.own;
+    let own = readerOwnMask(m, binding);
     var result = scheme.root;
     var arity: u32 = 0;
     while arity < 255 && m.types.node(result).tag == types::Tag.function { result = m.types.node(result).b; arity += 1; }
@@ -3790,7 +3796,7 @@ recursive fn instanceOwnsNode(self_: Analyzer&, m: const Module&, pattern: u32, 
 // make it a reader stands for a type that owns an array here.
 fn lentHereCompute(self_: Analyzer&, m: const Module&, binding: u32, actual: u32) -> bool {
     let scheme = m.bindings[binding].scheme;
-    let own = m.bindings[binding].capability_parameters.own;
+    let own = readerOwnMask(m, binding);
     let arity = self_.reader_arity[binding] as i64;
     let comptime = hasComptimeReflect(self_, m, binding);
     var lent_param_owns = false;

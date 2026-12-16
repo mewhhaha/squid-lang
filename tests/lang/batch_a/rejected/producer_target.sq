@@ -1,0 +1,10 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+import * as iter from "std/iter"
+
+io trace (): U32 =>
+  let xs = produce[outer] iter.collect_array:
+    let ys = produce iter.collect_array:
+      yield[outer] 1u32
+      yield 2u32
+    yield ys.length
+  return xs.length

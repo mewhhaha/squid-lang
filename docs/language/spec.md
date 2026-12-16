@@ -103,8 +103,8 @@ UpperName = [A-Z] [A-Za-z0-9_]*
 Reserved everywhere:
 ```
 and  as  break  case  const  continue  data  effect  else  ever  false  for
-fork  func  if  import  in  is  let  not  of  or  return  spark  then  true
-type  use  while
+fork  func  if  import  in  is  let  not  of  or  produce  return  spark  then
+true  type  use  while
 ```
 
 Contextual keywords (ordinary names elsewhere): `opaque`, `trait` (after `is`);
@@ -775,6 +775,45 @@ Range       = Expression ".." Expression
   guards, and result during traversal without building an intermediate
   collection. If a consumer stops early, the source returns immediately without
   evaluating any further qualifiers.
+- `produce:` evaluates to a lazy push source with the same callback and
+  owned initial accumulator as a stream comprehension. Its body runs only
+  during traversal. This form requires no builder or module import.
+  `produce builder:` applies the builder expression to that source once.
+  The builder controls when to run the source and determines the result type.
+  Any function accepting that source can serve as the builder. Both forms
+  accept an optional lexical destination, as in `produce[label]:` and
+  `produce[label] builder:`. The opening bracket must touch `produce`.
+  A label introduces no value binding. A `do adapter:` block retains its
+  ordinary `use` semantics.
+- In the producer's statement suite, including loops and conditional branches,
+  `yield item` and `yield[label] item` evaluate one item and invoke the step
+  once. The returned `Step` replaces the current state. If `more` is false,
+  the producer returns that state immediately. Falling through or executing
+  `return ()` finishes with the current state. Loop exits keep their usual
+  targets. The source starts with `continue_with init`.
+- In a `let` statement, `produce scoped descriptor:` or the labeled form
+  `produce[label] scoped descriptor:` runs an eager
+  builder. Evaluate the descriptor once to obtain a seed, a consumer
+  `own state -> item -> Step state` and a finalizer `own state -> result`.
+  The block starts with `continue_with seed`. Fallthrough, `return ()` or
+  a stop by its consumer passes the latest state to the finalizer exactly
+  once. A jump or cancellation that exits an enclosing destination skips
+  the rest of each crossed block, including its finalizer. A scoped builder
+  does not supply a target for bare `break` or `continue`. Use a loop label
+  to address a surrounding loop.
+- A scoped builder retains the surrounding producer destinations. `yield`
+  selects the nearest one and `yield[label]` selects the innermost matching
+  label. Both `produce:` and `produce builder:` start a fresh scope because
+  the source may run later. Neither a nested function nor an expression
+  suite has implicit access to a caller's emitter.
+- A helper is an ordinary function returning a push source. At the head of
+  a producer statement, `helper yield args` or `helper yield[label] args`
+  applies the helper to its arguments and runs its result with the consumer
+  and the current accumulator. A normal return transfers the successor
+  back to the caller. A stop transfers the same successor directly to the
+  chosen destination, skipping the rest of the call chain. The emitter
+  argument is lexical syntax and creates no storable value. A helper can
+  forward its own emitter but cannot look up a label in its caller.
 - `@spark #[body | pat <- source]` and `@spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable
@@ -1046,8 +1085,20 @@ let score = fork world:
     The usual ownership and borrowing rules apply to the entire transfer.
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
-    `for[label]? pat in range_or_collection:`. The pattern binds names for
-    matching elements; nonmatching elements are skipped.
+    `for[label]? pat in source:`. The pattern binds names for matching
+    elements. Nonmatching elements are skipped.
+  - A source whose inferred type is a function must accept a consumer
+    `own acc -> (item -> Step acc ! { | e })` and an owned initial
+    accumulator and produce `Step acc`. The loop evaluates the source once
+    and invokes it with the loop body as the consumer. Rebound locals
+    travel in the accumulator. Fallthrough, a pattern miss and `continue`
+    request another item. A local `break` stops this producer. A jump to
+    an enclosing loop or an early function return stops each intervening
+    push traversal and resumes at its lexical destination. Producers must
+    propagate a consumer stop before producing another item.
+  - Protocol selection uses the source type at loop checking time. An
+    unconstrained generic source still uses the cursor protocol. Ranges
+    and indexed storage retain their direct traversal rules.
   - `for[label]? pat := in place:` (value-semantic in-place element update;
     `for let pat := in` is rejected). `place` must denote a local variable or
     field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned

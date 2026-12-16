@@ -1,0 +1,111 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+func collect source => source |> iter.collect_array
+
+@[test.suite]
+test "a labeled jump keeps the owned accumulator and skips the group tail":
+  let digits = produce[results] collect:
+    for[group] g in 1u32..4:
+      for c in 1u32..3:
+        if g == 1: continue[group]
+        if g == 3 and c == 2: break[group]
+        yield g
+      yield 8u32
+    yield[results] 9u32
+  use test.eq "digits" #[2u32, 2, 8, 3, 9] digits
+
+@[test.suite]
+test "cancellation prevents all later producer effects":
+  let source = produce:
+    for g in 1u32..4:
+      for c in 1u32..3:
+        yield g * 10 + c
+        if g == 2: @panic "ran after cancellation"
+      if g == 2: @panic "group tail"
+    @panic "producer tail"
+  let prefix = source
+    |> iter.take 3
+    |> iter.collect_array
+  use test.eq "last update survives" #[11u32, 12, 21] prefix
+
+@[test.suite]
+test "return completes only the inner producer":
+  let digits = produce[outer] iter.collect_array:
+    yield 1u32
+    let inner = produce[nested] iter.collect_array:
+      yield[nested] 2u32
+      if true: return ()
+      yield 3u32
+    for x in inner:
+      yield x
+    yield[outer] 4u32
+  use test.eq "outer resumed" #[1u32, 2, 4] digits
+
+@[test.suite]
+test "the producer state stays separate from visible loop carries":
+  let digits = produce iter.collect_array:
+    let state = 0u32
+    for[group] g in 1u32..4:
+      state := self + g
+      for c in 0u32..2:
+        let next = state + c
+        yield next
+        if g == 2: break[group]
+        continue[group]
+    yield state
+  use test.eq "two emissions and the final carry" #[1u32, 3, 3] digits
+
+@[test.suite]
+test "take zero does not enter the producer":
+  let source = produce:
+    @panic "ran a producer with no demand"
+    yield 1u32
+    return ()
+  let prefix = source
+    |> iter.take 0
+    |> iter.collect_array
+  use test.eq "empty" 0u32 prefix.length
+
+@[test.suite]
+test "an effectful producer stays lazy and stops at the consumer boundary":
+  let source = produce:
+    for x in 1u32..5:
+      use test.holds "producer stops at two" (x <= 2)
+      if x > 0: yield x
+  use values <- source
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "prefix" #[1u32, 2] values
+
+func doubled source => source |> iter.map (func x => x * 2u32)
+
+func doubled_pair (x: U32) => produce doubled:
+  yield x
+  yield x + 1
+
+func values (x: U32) => produce iter.collect_array:
+  doubled_pair yield x
+
+func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+
+func total (x: U32) => produce sum_items:
+  doubled_pair yield x
+
+@[test.suite]
+test "eager builders collect and sum the transformed pair":
+  use test.eq "owned array" #[14u32, 16] (values 7u32)
+  use test.eq "custom sum" 30u32 (total 7u32)
+
+func pair (x: U32) => produce doubled:
+  yield x
+  yield x + 1
+  @panic "ran after for stopped"
+
+@[test.suite]
+test "for consumes a custom push producer and cancels it on break":
+  let digits = 0u32
+  for x in pair 7u32:
+    digits := self * 100 + x
+    if x == 16: break
+  use test.eq "two doubled items" 1416u32 digits

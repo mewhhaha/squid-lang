@@ -1440,6 +1440,28 @@ whole result before its consumer runs. This distinction matters when a later
 element can trap or a callback has effects. Specializing traversal makes no
 promise about SIMD or the elimination of intermediate arrays.
 
+A `for` loop can consume a push source directly. For example, this function
+sums values from successive groups and stops each group at the first zero.
+
+```squid
+import * as iter from "std/iter"
+
+func sum_prefixes (rows: #[#[U32]]): U32 =>
+  let total = 0u32
+  for[group] row in iter.from_iterable rows:
+    for x in [n | n <- row]:
+      if x == 0: continue[group]
+      total := self + x
+  return total
+```
+
+The inner producer stops at the jump. The outer producer then resumes
+with the updated total. The loop needs no intermediate collection. You
+can also name a pipeline with `let` or write a source function that takes
+a consumer and an owned seed. The compiler chooses this protocol when
+it can see the function type at the loop. A completely untyped parameter
+in a generic loop still asks for `iter` and `next`.
+
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still
@@ -1458,6 +1480,102 @@ import * as iter from "std/iter"
 func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
+
+Use `produce:` to return a lazy push source. The body starts when a
+consumer asks for items. The default form needs no import.
+
+```squid
+func pair (x: U32) => produce:
+  yield x
+  yield x + 1
+
+func first_over (limit: U32): U32 =>
+  for x in pair 7u32:
+    if x > limit: return x
+  return 0u32
+```
+
+`first_over 6` returns 7 without evaluating `x + 1`. A `break` also stops
+the source, while `continue` asks for the next item. The compiler handles
+the consumer state and stop signal. Inside the producer, `return ()`
+finishes the source early.
+
+Supply a function after `produce` to transform or consume the source.
+The function receives the whole source once. Here `doubled` uses `iter.map`
+to transform each item lazily. The eager builder `iter.collect_array` runs
+the source immediately and returns an owned array.
+
+```squid
+import * as iter from "std/iter"
+
+func doubled source => source |> iter.map (func x => x * 2u32)
+
+func doubled_pair (x: U32) => produce doubled:
+  yield x
+  yield x + 1
+
+func values (x: U32) => produce iter.collect_array:
+  doubled_pair yield x
+
+func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+
+func total (x: U32) => produce sum_items:
+  doubled_pair yield x
+```
+
+`for x in doubled_pair 7u32:` visits 14 and 16. Breaking after 14 skips
+the second yield. Calling `values 7u32` returns `#[14, 16]`. The forwarding
+statement `doubled_pair yield x` sends the transformed items straight to
+the collector. The custom eager builder `sum_items` consumes the source
+with a fold, so `total 7u32` returns 30 without building an array.
+The explicit pass-through builder `iter.stream` still works.
+
+Use a scoped builder to send some items to an outer consumer while
+producing a local result. A helper can send items to either destination.
+
+```squid
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+
+func pair (x: U32) => produce:
+  yield x
+  yield x + 1
+
+func numbers (limit: U32): #[U32] =>
+  let source = produce[outer]:
+    let picked = produce[inner] scoped builder.first ():
+      yield[outer] 7u32
+      pair yield[inner] 8u32
+      yield[outer] 99u32
+    let $Just x = picked else: return ()
+    yield x + 1
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+```
+
+`numbers 3` returns `#[7, 9]`. The inner builder accepts 8 and stops.
+That skips the second yield in `pair` and the 99 in its caller. The outer
+producer resumes with `$Just 8`. With `numbers 1`, accepting 7 stops the
+outer producer immediately, so the helper never runs. With `numbers 0`,
+neither producer starts.
+
+Name a producer with `produce[outer]` only when you need to address it.
+`yield` sends one item to the nearest producer. `yield[outer]` targets the
+enclosing producer named `outer`. Use `pair yield 8u32` or
+`pair yield[inner] 8u32` to forward a whole source to that destination.
+The helper gets the consumer and its current state. It cannot look up a
+label in the caller. The same `pair` works in a pipeline, in a loop and
+as a helper. The [nested benchmark](../../benchmarks/stream-control-flow/README.md)
+checks that forwarding it needs no indirect calls.
+
+`produce scoped` runs immediately in a `let` binding. Use `builder.array ()`
+to collect an owned array, or supply your own `(initial, step, finish)` tuple.
+The step returns `continue_with` or `stop_with` and the finalizer consumes
+the resulting state. An outer stop skips the inner finalizer. A regular
+`produce builder:` can defer execution, so its body gets a fresh
+destination. A plain `do:` opens a separate result scope. Keep emissions
+in statement suites, loops and conditionals.
 
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named

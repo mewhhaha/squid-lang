@@ -390,3 +390,10 @@ type Time is data = $Time { seconds: F32 }
 // <- string
 //               ^ string
 //               ^ !variable
+
+produce[out] iter.stream:
+// <- keyword.control
+//      ^ label
+  yield[out] 42u32
+//^ keyword.control.return
+//      ^ label

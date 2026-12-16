@@ -545,6 +545,7 @@ fn is_keyword_ident(text: &str) -> bool {
             | "own"
             | "comptime"
             | "do"
+            | "produce"
             | "break"
             | "continue"
             | "defer"
@@ -1008,6 +1009,7 @@ fn remove_redundant_parens_pass(
                             | "use"
                             | "return"
                             | "do"
+                            | "produce"
                             | "handler"
                             | ".."
                             | "..="
@@ -2312,12 +2314,12 @@ fn apply_vertical_stacking(orig_lines: Vec<String>) -> (Vec<String>, bool) {
                 } else {
                     None
                 };
-                // Keeping `do:` / `do try:` and bare `return` attached to `=>` preserves
+                // Keeping `do`, `produce` and bare `return` attached to `=>` preserves
                 // Squid's expression-body and curried `own`-parameter lowering semantics:
                 // splitting `=> do try:` into a suite turns the return type into `Unit`,
                 // and splitting `=> return` into a suite breaks curried `own` flattening.
                 let keep_body_on_arrow = has_inline_body
-                    && ((code[fat_arrow + 1].text == "do"
+                    && ((matches!(code[fat_arrow + 1].text.as_str(), "do" | "produce")
                         && code.last().is_some_and(|t| t.text == ":"))
                         || (code.len() == fat_arrow + 2 && code[fat_arrow + 1].text == "return"));
 
@@ -3607,6 +3609,15 @@ pub func read_field (words: &[U32]) -> (cursor: U32) -> (expected_id: U32): Mayb
             "`=> do try:` must stay attached to `=>` so expression body is preserved:\n{do_try_out}"
         );
         assert_eq!(format_source(&do_try_out), do_try_out);
+
+        let producer = "\
+func values_between_boundaries (initial_value: U32) -> (final_value: U32) => produce[out] iter.stream:
+  yield[out] initial_value
+  yield final_value
+";
+        let formatted = format_source(producer);
+        assert!(formatted.contains("=> produce[out] iter.stream:\n"), "{formatted}");
+        assert_eq!(format_source(&formatted), formatted);
 
         let curried_own_return = "\
 pub func restore_into (destination: own #[Frame]) -> (program: Program [action, condition]) -> (max_frames: U32) => return

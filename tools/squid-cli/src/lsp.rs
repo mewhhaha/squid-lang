@@ -26,7 +26,7 @@ const KEYWORDS: &[&str] = &[
     "func", "const", "let", "io", "type", "is", "data", "effect", "contract", "opaque", "import",
     "from", "as", "pub", "own", "return", "if", "then", "else", "case", "of", "for", "while", "in",
     "ever", "break", "continue", "use", "handler", "true", "false", "and", "or", "not", "self",
-    "where", "implement", "do", "fork", "region", "layer", "test",
+    "where", "implement", "do", "produce", "fork", "region", "layer", "test",
 ];
 
 const BUILTIN_TYPES: &[&str] = &[
@@ -4878,6 +4878,8 @@ fn is_type_position(source: &str, prefix_start: usize) -> bool {
             || head.starts_with("while ")
             || head.starts_with("while[")
             || head == "do"
+            || head.starts_with("produce ")
+            || head.starts_with("produce[")
             || head == "region"
             || head.starts_with("fork ")
         {
@@ -8206,6 +8208,7 @@ fn is_valid_squid_ident(name: &str) -> bool {
             | "case"
             | "continue"
             | "do"
+            | "produce"
             | "data"
             | "else"
             | "ever"

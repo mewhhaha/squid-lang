@@ -80,6 +80,7 @@ let kw_par_reduce: Tag = 80;
 let template_string: Tag = 81;
 let kw_while: Tag = 82;
 let left_tilde: Tag = 83;
+let kw_produce: Tag = 84;
 
 struct Token { tag: Tag, start: u32, end: u32 }
 fn text(value: Token, source: const u8[:]) -> const u8[:] { return source[value.start..value.end]; }
@@ -130,6 +131,9 @@ fn keyword(value: const u8[:]) -> Tag {
             if value=="effect" { return kw_effect; }
             if value=="import" { return kw_import; }
             if value=="return" { return kw_return; }
+        },
+        7 => {
+            if value=="produce" { return kw_produce; }
         },
         8 => {
             if value=="continue" { return kw_continue; }

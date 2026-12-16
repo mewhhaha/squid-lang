@@ -569,6 +569,14 @@ fn spark_extra_dim_start(tree: const Tree&, id: Id, dim: u32) -> Id { return tre
 fn spark_extra_dim_end(tree: const Tree&, id: Id, dim: u32) -> Id { return tree.extra.items[node(tree,id).c+7+dim*3]; }
 fn spark_init(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+3]; }
 fn spark_combine(tree: const Tree&, id: Id) -> Id { return tree.extra.items[node(tree,id).c+4]; }
+// A non-range, non-update for has two alternative suites. The push
+// alternative also carries pairs of (lexical exit, callback return) and
+// the jumps that must be reissued in the enclosing scope after the call.
+let for_cursor_body: u32=3;
+let for_label: u32=4;
+let for_push_body: u32=5;
+let for_push_map: u32=6;
+let for_push_after: u32=8;
 fn for_is_in_place(tree: const Tree&, id: Id) -> bool {
  let n=node(tree,id);
  return n.tag==tag_for_stmt && ((n.c as i64)+2)<tree.extra.items.len && (tree.extra.items[n.c+2]&2)!=0;

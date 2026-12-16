@@ -39,7 +39,7 @@
 ["return" "break" "yield"] @keyword.control.return
 (request_complete_header "complete" @keyword.control)
 (handler_header "handler" @keyword.storage.type)
-["do" "fork" "region" "test"] @keyword.control
+["do" "produce" "fork" "region" "test"] @keyword.control
 
 (self) @variable.builtin
 (intrinsic) @function.builtin
@@ -47,6 +47,7 @@
 (type_identifier) @type
 (type_parameter) @type.parameter
 (identifier) @variable
+(labeled_produce label: (identifier) @label)
 (labeled_for label: (identifier) @label)
 (labeled_while label: (identifier) @label)
 (labeled_jump label: (identifier) @label)

@@ -63,6 +63,7 @@ export default grammar({
         $.char_literal,
         $.text_literal,
         $.named_return_target,
+        $.labeled_produce,
         $.labeled_for,
         $.labeled_while,
         $.labeled_jump,
@@ -275,6 +276,9 @@ export default grammar({
     ever_loop: ($) =>
       seq(choice("for", $.labeled_for), "ever", alias(":", $.separator)),
 
+    labeled_produce: ($) =>
+      seq("produce", token.immediate("["), field("label", $.identifier), "]"),
+
     labeled_for: ($) =>
       seq("for", token.immediate("["), field("label", $.identifier), "]"),
 
@@ -283,7 +287,7 @@ export default grammar({
 
     labeled_jump: ($) =>
       seq(
-        choice("break", "continue"),
+        choice("break", "continue", "yield"),
         token.immediate("["),
         field("label", $.identifier),
         "]",
@@ -641,6 +645,7 @@ export default grammar({
         "use",
         "rec",
         "do",
+        "produce",
         "fork",
         "region",
         "own",

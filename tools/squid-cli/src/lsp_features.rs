@@ -1287,6 +1287,7 @@ fn is_squid_keyword(s: &str) -> bool {
             | "in"
             | "ever"
             | "do"
+            | "produce"
             | "region"
             | "return"
             | "break"
@@ -1563,10 +1564,11 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
             TokKind::Ident => {
                 let text = tok.text.as_str();
                 if i >= 2
-                    && let Some((lbl_idx, _)) = crate::lint::attached_loop_label_at(&tokens, i - 2)
+                    && let Some((lbl_idx, _)) = crate::lint::attached_label_at(&tokens, i - 2)
                     && lbl_idx == i
                 {
-                    let is_decl = matches!(tokens[i - 2].text.as_str(), "for" | "while");
+                    let is_decl =
+                        matches!(tokens[i - 2].text.as_str(), "for" | "while" | "produce");
                     raw.push((tok.start, tok.end, 16, if is_decl { 1 } else { 0 })); // label
                 } else if i >= 2
                     && let Some((first, after_close)) =

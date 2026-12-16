@@ -1,0 +1,15 @@
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+import * as helpers from "./helper"
+
+io trace (limit: U32): U32 =>
+  let source = produce[numbers] iter.stream:
+    let picked = produce scoped builder.first ():
+      helpers.pair yield[numbers] 7u32
+      helpers.pair yield 9u32
+      @panic "ran after local stop"
+    let $Just x = picked else: return ()
+    yield x
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32

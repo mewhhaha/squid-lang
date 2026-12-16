@@ -1,0 +1,156 @@
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+func pair (limit: U32) -> (x: U32) => produce:
+  yield x
+  if limit == 1: @panic "ran after helper stop"
+  yield x + 1
+  if limit == 2: @panic "ran after second stop"
+
+func relay (limit: U32) => produce:
+  pair yield limit 7u32
+  if limit <= 2: @panic "ran after helper"
+  yield 9u32
+
+func helper_values (limit: U32): #[U32] =>
+  let source = produce[numbers]:
+    if limit == 0: @panic "started"
+    relay yield[numbers] limit
+    if limit <= 3: @panic "ran caller"
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+
+@[test.suite]
+test "helper cancellation propagates through a second helper to its caller":
+  use test.eq "zero" #[] (helper_values 0)
+  use test.eq "one" #[7u32] (helper_values 1)
+  use test.eq "two" #[7u32, 8] (helper_values 2)
+  use test.eq "three" #[7u32, 8, 9] (helper_values 3)
+  use test.eq "finished" #[7u32, 8, 9] (helper_values 4)
+
+func nested (limit: U32) =>
+  let source = produce[outer]:
+    let picked = produce[inner] scoped builder.first ():
+      yield[outer] 7u32
+      if limit == 1: @panic "ran inner"
+      pair yield[inner] 1u32 8u32
+      @panic "missed first"
+      yield[outer] 99u32
+    let $Just x = picked else: return ()
+    yield x + 1
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+
+@[test.suite]
+test "first stops locally while an outer stop skips both tails":
+  use test.eq "all" #[7u32, 9] (nested 3)
+  use test.eq "one" #[7u32] (nested 1)
+
+func arrays (limit: U32) =>
+  let source = produce[output]:
+    let values = produce[buffer] scoped builder.array ():
+      yield 3u32
+      for i in iter.range 1 4:
+        yield[output] i
+        if limit == i: @panic "ran inner after outer stop"
+        yield[buffer] i + 10
+    for value in values:
+      yield value
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+
+@[test.suite]
+test "both array owners survive nested push callbacks":
+  use test.eq "all" #[1u32, 2, 3, 3, 11, 12, 13] (arrays 9)
+  use test.eq "two" #[1u32, 2] (arrays 2)
+
+@[test.suite]
+test "stopping the middle builder skips its child and resumes its parent":
+  let xs = produce[outer] iter.collect_array:
+    let mid = produce[middle] scoped builder.first ():
+      let inner = produce scoped builder.array ():
+        yield 8u32
+        yield[outer] 1u32
+        yield[middle] 2u32
+        @panic "after middle"
+      yield inner.length
+    let $Just m = mid else: return ()
+    yield m
+  use test.eq "middle" #[1u32, 2] xs
+
+func checked (start: U32) => produce:
+  use test.holds "step started" (start == 7)
+  yield start
+  @panic "stopped helper resumed"
+
+@[test.suite]
+test "helper effects run only on demand":
+  let source = produce:
+    checked yield 7u32
+    @panic "caller resumed"
+  use arr <- source
+    |> iter.take 1
+    |> iter.collect_array
+  use test.eq "one" #[7u32] arr
+
+@[test.suite]
+test "nested local stop and loops":
+  let xs = produce[outer] iter.collect_array:
+    for g in iter.range 1 4:
+      let one = produce scoped builder.first ():
+        for i in iter.range 1 4:
+          if i == 1: continue
+          yield[outer] g
+          yield i
+          @panic "ran child"
+        @panic "ran tail"
+      let $Just x = one else: return ()
+      yield x
+  use test.eq "three resumes" #[1u32, 2, 2, 2, 3, 2] xs
+
+@[test.suite]
+test "empty, shadowing and return":
+  let xs = produce[outer] iter.collect_array:
+    let empty = produce scoped builder.first ():
+      if false: yield 9u32
+    let ys = produce[outer] scoped builder.array ():
+      yield[outer] 1u32
+      return ()
+    yield ys.length
+    if empty == $Nothing: yield 2u32
+  use test.eq "two" #[1u32, 2] xs
+
+func counter (cancel: Bool): builder.Builder [U32, U32, U32] =>
+  let step = func (n: own U32) -> x => continue_with (n + x)
+  let finish = func (n: own U32) =>
+    if cancel: @panic "ran abandoned finalizer"
+    return n + 100
+  return (0u32, step, finish)
+
+func with_finalizer (limit: U32) =>
+  let source = produce[numbers]:
+    let result = produce scoped counter (limit == 1):
+      yield 1u32
+      yield[numbers] 7u32
+      yield 2u32
+    yield result
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+
+@[test.suite]
+test "an outer stop bypasses the abandoned builder finalizer":
+  use test.eq "finished once" #[7u32, 103] (with_finalizer 3)
+  use test.eq "abandoned" #[7u32] (with_finalizer 1)
+
+@[test.suite]
+test "plain expression has its own result":
+  let xs = produce scoped builder.array ():
+    let x = do:
+      break 3u32
+    yield x
+  use test.eq "result" #[3u32] xs

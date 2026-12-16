@@ -70,6 +70,7 @@ fn surface_token_name(tag: token::Tag) -> const u8[:] {
  if tag==token::kw_if { return "'if'"; }
  if tag==token::kw_then { return "'then'"; }
  if tag==token::kw_else { return "'else'"; }
+ if tag==token::kw_produce { return "'produce'"; }
  if tag==token::kw_do { return "'do'"; }
  if tag==token::kw_case { return "'case'"; }
  if tag==token::kw_of { return "'of'"; }

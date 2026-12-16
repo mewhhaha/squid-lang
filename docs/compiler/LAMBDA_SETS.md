@@ -141,6 +141,31 @@ no trait evidence context, and none of its captures is a `with` handler
 cell, a host-RO `view`, a recursive nominal, or a deferred polymorphic
 local closure.
 
+### Returning a closure directly or through a generic adapter
+
+When a function returns a single closure, the inliner can keep the concrete
+values it captured. This covers both a bare `produce:` and an application
+such as `produce iter.stream:`. For an adapter, applying it to the closure
+must still leave another parameter unsupplied. Neither body runs at the
+point where the source is built.
+
+In `func pair x => produce:`, the parser returns the source as a value.
+This separates the generated consumer and owned seed from the parameters of
+`pair`. Flattening all three parameters into one curried function can lose
+the concrete consumer at calls made deep inside a pipeline.
+
+Normally an inlined function's result slot materializes the closure and
+drops its capture information when the return block closes. For a single
+exit, `returnedClosureRoot` lets `inlineSmall` keep the original locals
+and carry their closure facts into the caller. A subsequent call can then
+specialize the lambda and any partial adapter. A use requiring a stored
+function still materializes the closure through the ordinary path.
+
+This optimization accepts up to four plain captures from the factory's
+parameters. It excludes dynamic adapter selection, multiple exits, and
+calls needing contract evidence. It leaves the global lambda-set rules for
+reconstructing an environment from a function type unchanged.
+
 ## Verified evidence
 
 - **Language tests (`tests/lang/batch_d/lambda_set_specialization.sq`):**

@@ -1,0 +1,228 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+func first (n: U32): U32 =>
+  for x in iter.range 1 n:
+    if x == 3: return x
+  return 42u32
+
+@[test.suite]
+test "push sources and early return":
+  let xs = #[10u32, 20, 30]
+  let acc = 0u32
+  for x in [x + 1 | x <- xs]:
+    acc := self + x
+  use test.eq "comprehension" 63u32 acc
+  let sum = 0u32
+  for x in iter.from_iterable (&xs[1..]):
+    sum := self + x
+  use test.eq "view" 50u32 sum
+  use test.eq "return" 3u32 (first 10)
+  use test.eq "exhaust" 42u32 (first 2)
+
+@[test.suite]
+test "stream alias and two carries":
+  let source = iter.range 1 5
+  let total = 0u32
+  let seen = 0u32
+  for x in source:
+    if x == 1: continue
+    seen := self + 1
+    total := self + x
+    if x == 3: break
+  use test.eq "count" 2u32 seen
+  use test.eq "total" 5u32 total
+
+@[test.suite]
+test "a refutable pattern skips nonmatches":
+  let xs = #[1u32, 2, 3]
+  let sum = 0u32
+  for (x, true) in [(i, i != 2) | i <- xs]:
+    sum := self + x
+  use test.eq "match" 4u32 sum
+
+@[test.suite]
+test "stop before extra producer effects":
+  let source = produce:
+    yield 10u32
+    yield 20u32
+    @panic "ran after cancellation"
+  let values = #[0u32]
+  for x in source:
+    use test.holds "two visits" (x <= 20)
+    values := self.push x
+    if x == 20: break
+  use test.eq "array survives break" #[0u32, 10, 20] values
+
+@[test.suite]
+test "no demand and empty sources":
+  let source = produce:
+    @panic "started without demand"
+    yield 1u32
+  for x in source |> iter.take 0:
+    use test.holds "unreachable" (x > 0)
+  for x in iter.range 1 1:
+    @panic "empty"
+  use test.holds "done" true
+
+@[test.suite]
+test "return during nested pushes":
+  let source = produce:
+    for[group] g in iter.range 1 4:
+      for x in iter.range 1 4 |> iter.take 2:
+        if g == 2 and x == 2: continue[group]
+        yield g * 10 + x
+        if g == 3: @panic "ran after downstream cancellation"
+      yield 8u32
+    yield 9u32
+  let values = source
+    |> iter.take 5
+    |> iter.collect_array
+  use test.eq "array survives cancellation" #[11u32, 12, 8, 21, 31] values
+
+@[test.suite]
+test "mixed exits":
+  let xs = #[1u32, 2, 3]
+  let acc = 0u32
+  for[group] g in xs:
+    for c in iter.range 1 3:
+      if g == 1: continue[group]
+      if g == 3: break[group]
+      acc := self * 10 + c
+    acc := self * 10 + 8
+  use test.eq "inner push" 128u32 acc
+  let other = 0u32
+  for[group] g in iter.from_iterable xs:
+    for c in xs:
+      if g == 1: continue[group]
+      if g == 3: break[group]
+      other := self * 10 + c
+    other := self * 10 + 8
+  use test.eq "outer push" 1238u32 other
+
+func evens (end: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    for i in 0u32..end:
+      if i % 2 == 1: continue
+      use next <- step state.value i
+      if not next.more: return next
+      state := next
+    return state
+
+@[test.suite]
+test "a custom producer can be consumed without an iterator method":
+  let digits = 0u32
+  for x in evens 7:
+    digits := self * 10 + x
+  use test.eq "evens" 246u32 digits
+
+@[test.suite]
+test "stopping on the exact take boundary suppresses the next source":
+  let later = produce:
+    @panic "ran second source"
+    yield 3u32
+  let sum = 0u32
+  for x in iter.chain (iter.range 1 4 |> iter.take 2) later:
+    sum := self + x
+    if x == 2: break
+  use test.eq "stopped" 3u32 sum
+  let all = 0u32
+  for x in iter.range 1 4 |> iter.flat_map (func i => iter.range i 5 |> iter.take 1):
+    all := self * 10 + x
+  use test.eq "local exhaustion" 123u32 all
+
+func prefix (n: U32): #[U32] =>
+  let xs = #[0u32]
+  for x in iter.range 1 4:
+    xs := self.push x
+    if x == n: return xs
+  return xs
+
+@[test.suite]
+test "return current owner":
+  use test.eq "prefix" #[0u32, 1, 2] (prefix 2)
+
+func trace (mode: U32) -> (limit: U32): (U32, Bool) =>
+  let source = produce:
+    for[group] g in iter.range 1 4:
+      for c in iter.range 1 5 |> iter.take 2:
+        if g == 1 and c == 1:
+          if mode == 1: break
+          if mode == 2: continue[group]
+          if mode == 3: break[group]
+        if mode == 2 and g == 1: @panic "ran second child"
+        yield g
+      if mode == 2 and g == 1: @panic "ran outer tail"
+      yield 8u32
+    yield 9u32
+  let final = source (func (state: own (U32, U32)) -> x =>
+    let (acc, count) = state
+    let next = (acc * 10 + x, count + 1)
+    if count + 1 == limit: return stop_with next
+    return continue_with next) (0u32, 0u32)
+  let (digits, _) = final.value
+  return (digits, final.more)
+
+@[test.suite]
+test "completion at the child, group, and producer tails":
+  use test.eq "immediate" (1u32, false) (trace 0 1)
+  use test.eq "take boundary" (11u32, false) (trace 0 2)
+  use test.eq "group tail" (118u32, false) (trace 0 3)
+  use test.eq "final item" (1182283389u32, false) (trace 0 10)
+  use test.eq "normal completion" (1182283389u32, true) (trace 0 11)
+  use test.eq "stop one group" (82283389u32, true) (trace 1 11)
+  use test.eq "skip group" (2283389u32, true) (trace 2 11)
+  use test.eq "leave groups" (9u32, true) (trace 3 11)
+
+// A break and a continue on the last child emit the same digits. Observe
+// the returned Step before the producer can normalize its own limit.
+func checked_children (stop_at: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    for i in 1u32..3:
+      use next <- step state.value i
+      if next.more == (i == stop_at): @panic "wrong child stop signal"
+      if not next.more: return next
+      state := next
+    return state
+
+func signals (mode: U32): U32 =>
+  let at_child = if mode <= 5 then 2u32 else 1u32
+  let op = if mode <= 5 then mode else mode - 5
+  let source = produce[results]:
+    for[group] g in iter.range 1 4:
+      let stop_at = if g == 1 and op != 0 and op != 5 then at_child else 0u32
+      for c in checked_children stop_at:
+        if g == 1 and c == at_child:
+          if op == 5: continue
+          if op == 1: break
+          if op == 2: continue[group]
+          if op == 3: break[group]
+        yield g
+      yield 8u32
+    yield[results] 9u32
+  let limit = if op == 4 then at_child else 10u32
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32
+
+@[test.suite]
+test "child producer sees the right stop signal on every exit path":
+  let expected = #[
+    1182283389u32,
+    182283389,
+    12283389,
+    19,
+    11,
+    182283389,
+    82283389,
+    2283389,
+    9,
+    1,
+    182283389,
+  ]
+  for mode in 0u32..11:
+    use test.eq "digits" expected[mode] (signals mode)

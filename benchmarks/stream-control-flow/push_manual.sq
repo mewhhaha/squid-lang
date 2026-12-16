@@ -1,0 +1,35 @@
+import * as iter from "std/iter"
+
+type Exit is data = $Tail | $NextGroup | $EndGroups
+
+io trace (mode: U32): U32 =>
+  let at_child = if mode <= 5 then 2u32 else 1u32
+  let op = if mode <= 5 then mode else mode - 5
+  let source = iter.stream (func (step: own acc -> (U32 -> Step acc ! { | e })) -> (init: own acc) =>
+    let groups = iter.range 1 4
+    use outer <- groups (func (state: own Step acc) -> g =>
+      let children = iter.range 1 5 |> iter.take 2
+      use child <- children (func (inner: own (Step acc, Exit)) -> c =>
+        let (current, _) = inner
+        if g == 1 and c == at_child:
+          if op == 5: return continue_with (current, $Tail)
+          if op == 1: return stop_with (current, $Tail)
+          if op == 2: return stop_with (current, $NextGroup)
+          if op == 3: return stop_with (current, $EndGroups)
+        use next <- step current.value g
+        if not next.more: return stop_with (next, $Tail)
+        return continue_with (next, $Tail)) (state, $Tail)
+      let (out, target) = child.value
+      if not out.more: return stop_with out
+      if target == $NextGroup: return continue_with out
+      if target == $EndGroups: return stop_with out
+      use tail <- step out.value 8u32
+      if not tail.more: return stop_with tail
+      return continue_with tail) (continue_with init)
+    let final = outer.value
+    if not final.more: return final
+    return use step final.value 9u32)
+  let limit = if op == 4 then at_child else 10u32
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32

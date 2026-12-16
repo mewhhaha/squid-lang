@@ -1,0 +1,28 @@
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+
+@[inline]
+func pair (x: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    use next <- step seed x
+    if not next.more: return next
+    return use step next.value (x + 1)
+
+io trace (limit: U32): U32 =>
+  let source = iter.stream (func (step: own acc -> (U32 -> Step acc ! { | e })) -> (init: own acc) =>
+    let state = continue_with init
+    for g in 0u32..3:
+      let (seed, accept, finish) = builder.first ()
+      use next <- pair (3 * g + 1) step state.value
+      if not next.more: return next
+      use inner <- pair (3 * g + 3) accept seed
+      if inner.more: @panic "ran after local stop"
+      let $Just x = finish inner.value else: return next
+      use out <- step next.value x
+      if not out.more: return out
+      state := out
+    return state)
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32
