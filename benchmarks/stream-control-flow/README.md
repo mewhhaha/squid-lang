@@ -43,6 +43,30 @@ to isolate the syntax change. Matching SHA-256 digests mean the entire Wasm
 modules are byte-identical. Use `--candidate FILE.sq` to substitute another
 implementation exporting `trace`.
 
+To isolate the library change, compile the same `nested.sq` with the same
+compiler and two versions of `std`. Compare `previous` with `candidate`.
+
+```sh
+prior=$(mktemp -d)
+git archive e5609215 std | tar -x -C "$prior"
+WTIME_AOT_BIN=/path/to/wtime-aot python3 benchmarks/stream-control-flow/run.py \
+  --nested --native --baseline-std "$prior/std"
+```
+
+The original builder returned anonymous functions. The compiler could not
+specialize them across the generic factory, leaving two curried step calls
+per yield and one finalizer call. Named, inlineable functions removed all
+five indirect calls. Across 15 rounds on a Ryzen 7 7800X3D, V8 went from
+48.20 to 28.99 ns/call and native Wtime from 52.74 to 37.75 ns/call.
+Wasm grew from 6,928 to 7,038 bytes.
+
+To compare the two helper forms, copy `nested.sq` and replace only the
+`pair` header with `func pair (x: U32) => do iter.stream as out:`. Run with
+`--nested --native --candidate PATH`. The deferred stream passed all 11
+traces but retained 18 indirect call sites, even with `@[inline]`. In a
+separate paired run, `yield ->` and the explicit stream took 29.59 and
+216.59 ns/call on V8, and 35.27 and 187.98 ns/call on native Wtime.
+
 The harness alternates order, discards one warm-up, and reports medians of
 15 rounds. Compilation covers a fresh build-project process each time.
 CPU time sums child user and system time. V8 runs 50,000 cycles of 11 modes

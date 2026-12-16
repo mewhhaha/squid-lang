@@ -1533,6 +1533,26 @@ producer resumes with `$Just 8`. With `numbers 1`, accepting 7 stops the
 outer producer immediately, so the helper never runs. With `numbers 0`,
 neither producer starts.
 
+The leading `yield ->` declares the whole indented body of `pair` as a
+producer. Both yields use the destination supplied by the caller. The first
+hands its updated state to the second only if the consumer asks for more.
+Falling through returns the latest state automatically. A plain `do:` opens
+a separate result scope and has no emitter.
+
+To return a stream that can be consumed later, write the builder explicitly.
+This alternative definition also works with the call above.
+
+```squid
+func pair (x: U32) => do iter.stream as out:
+  yield x
+  yield x + 1
+```
+
+For a helper that always sends items straight to its caller, `yield ->`
+lets the compiler specialize the consumer directly. The explicit stream
+currently incurs extra indirect calls in the
+[nested benchmark](../../benchmarks/stream-control-flow/README.md).
+
 Use `pair yield 8u32` to target the nearest builder or `pair yield[outer] 8u32`
 to target the enclosing one. Helpers may forward `yield` to other helpers.
 They receive the current consumer and owner at the call site. A label in the

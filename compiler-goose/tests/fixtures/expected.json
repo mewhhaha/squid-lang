@@ -5410,13 +5410,13 @@
    "exit": 0,
    "records": [
     {
-     "body_elaborations": 1633,
-     "body_lowerings": 1665,
-     "check_occurs_steps": 29586,
+     "body_elaborations": 1636,
+     "body_lowerings": 1668,
+     "check_occurs_steps": 29606,
      "checker": {
       "associated_steps": 488516,
-      "inference_steps": 532853,
-      "instantiations": 5010,
+      "inference_steps": 532872,
+      "instantiations": 5012,
       "memo_declined": 0,
       "memo_hits": 4,
       "memo_misses": 3,
@@ -5426,25 +5426,25 @@
       "shared_uses": 13,
       "use_expansions": 10
      },
-     "core_nodes": 17302,
-     "effect_rows": 27343,
-     "emitted_functions": 38,
+     "core_nodes": 17295,
+     "effect_rows": 27355,
+     "emitted_functions": 39,
      "filename": "scoped-consumer/main.sq",
      "files": 15,
      "imported_schemes": 390,
      "kind": "compilation",
-     "row_versions": 8369,
-     "source_bytes": 229944,
+     "row_versions": 8370,
+     "source_bytes": 230191,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 40362,
-     "type_nodes": 105728,
-     "type_versions": 13091,
-     "wasm_bytes": 6693
+     "syntax_nodes": 40377,
+     "type_nodes": 105741,
+     "type_versions": 13097,
+     "wasm_bytes": 6837
     }
    ],
-   "wasm_bytes": 6693,
-   "wasm_sha256": "12d3f7351837e35fde7d1c80fa3a64999d9ce4bb88a8f59ae895370be7a2bc7d"
+   "wasm_bytes": 6837,
+   "wasm_sha256": "68f463468b7d7b661ab31e9f6635e82690bf863916c7e343520afe96681477fd"
   },
   "scoped-loop-cleanup.sq": {
    "exit": 0,

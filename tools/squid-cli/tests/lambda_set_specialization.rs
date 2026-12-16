@@ -819,3 +819,48 @@ fn large_sets_keep_all_targets_without_expanding_dispatch() {
         }
     }
 }
+
+#[test]
+fn scoped_builder_steps_and_finalizers_are_direct_across_helper_calls() {
+    let nested = include_str!("../../../benchmarks/stream-control-flow/nested.sq");
+    let array = r#"
+import * as builder from "std/builder"
+
+func pair yield -> (x: U32) =>
+  yield x
+  yield x + 1
+
+io trace (limit: U32): U32 =>
+  let xs = do scoped builder.array () as items:
+    for i in 0u32..limit:
+      pair yield (i * 2 + 1)
+  let result = 0u32
+  for x in xs:
+    result := result * 10 + x
+  return result
+"#;
+    for (name, source, expected) in [
+        (
+            "first",
+            nested,
+            &[
+                0, 1, 12, 123, 1234, 12345, 123456, 1234567, 12345678, 123456789, 123456789,
+            ][..],
+        ),
+        ("array", array, &[0, 12, 1234, 123456, 12345678][..]),
+    ] {
+        let built =
+            compile_source_with(source, &BuildOptions::default(), CompilerMode::Session).unwrap();
+        built.assert_ok();
+        let wasm = built.wasm();
+        for (limit, &digits) in expected.iter().enumerate() {
+            assert_eq!(
+                call_u32(wasm, "trace", limit as u32),
+                digits,
+                "{name} at {limit}"
+            );
+        }
+        let wat = disassemble(wasm);
+        assert_eq!(wat.matches("call_indirect").count(), 0, "{name} dispatch");
+    }
+}

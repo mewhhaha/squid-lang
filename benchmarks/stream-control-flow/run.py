@@ -20,16 +20,16 @@ def cpu_ms():
     return 1000 * (usage.ru_utime + usage.ru_stime)
 
 
-def measure(compiler, source, output):
+def measure(compiler, source, std, output):
     cmd = [
         compiler,
         "build-project",
         source,
         output,
         "--std-root",
-        "std",
+        std,
         "--prelude",
-        "std/prelude.sq",
+        std / "prelude.sq",
     ]
     cpu = cpu_ms()
     start = time.perf_counter()
@@ -87,6 +87,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="saved unmodified squidc-goose")
     parser.add_argument(
+        "--baseline-std", type=Path, help="also build the candidate with this std directory"
+    )
+    parser.add_argument(
         "--compiler",
         type=Path,
         default=Path(
@@ -110,19 +113,22 @@ def main():
     manual = HERE / (f"{prefix}_manual.sq" if prefix else "manual.sq")
     candidate = args.candidate or HERE / (f"{prefix}.sq" if prefix else "producer.sq")
     cases = {}
+    std = Path("std")
+    compiler = args.compiler.resolve()
     if args.baseline:
-        cases["base"] = args.baseline.resolve(), manual
-    cases["manual"] = args.compiler.resolve(), manual
+        cases["base"] = args.baseline.resolve(), manual, std
+    cases["manual"] = compiler, manual, std
     if not args.nested:
-        cases["reference"] = args.compiler.resolve(), HERE / "reference.sq"
-    cases["candidate"] = args.compiler.resolve(), candidate.resolve()
+        cases["reference"] = compiler, HERE / "reference.sq", std
+    if args.baseline_std:
+        cases["previous"] = compiler, candidate.resolve(), args.baseline_std.resolve()
+    cases["candidate"] = compiler, candidate.resolve(), std
     with tempfile.TemporaryDirectory() as tmp:
         outputs = {key: Path(tmp) / (key + ".wasm") for key in cases}
         times = {key: [] for key in cases}
         for i in range(args.rounds + 1):
             for key in cases if i % 2 == 0 else reversed(cases):
-                compiler, source = cases[key]
-                sample = measure(compiler, source, outputs[key])
+                sample = measure(*cases[key], outputs[key])
                 if i:
                     times[key].append(sample)
         for key in cases:
