@@ -2,6 +2,8 @@
 
 Recorded Squid benchmark suites and charts on **AMD Ryzen 7 7800X3D (8C / 16T, Linux `x86_64`)**. Each suite gives its toolchains, input sizes, and output checks.
 
+**[Generic iterator specialization, December 16](benchmarks/iterators/README.md)** compares array and view pipelines with user-defined generic functions and direct loops on native Wtime and V8.
+
 **[SIMD code generation and Gdev worker transfers, December 15](benchmarks/evidence/measurements/2026-12-15-simd/README.md)** covers the billion-row workload on three Wtime backends. Goose x64 used 9.8% less CPU time, and both Rust backends stayed within 1% of baseline. The report separates wall time from aggregate CPU time on the shared machine.
 
 **[Squid 0.15.0 concurrency & cold builds, December 14](benchmarks/evidence/measurements/2026-12-14-squid-0.15-concurrency/README.md)** compare `0.14.0` (`1186aeb3`) and `0.15.0` (`8d3b3d16`, plus optional Clang IR PGO + `znver4`) across default `auto`, 12-worker, and 8-worker source builds, end-to-end `wtime-aot` x64 builds (**624 ms** total: **386 ms** Squid → Wasm + **235 ms** `wtime-aot`), and `w=1..16` scaling on Gdev (`339` modules, `4.20 MB` source), alongside `16/16` byte-identical Suite 1 Wasm and live Vulkan first-frame checks.

@@ -1,0 +1,53 @@
+import * as iter from "std/iter"
+
+// Several dependent operations per item, independent across items.
+// Both inputs have identical element type and contents.
+@[inline]
+func mix (c: U8): U32 =>
+  let x = c.to_u32
+  for i in 0..6:
+    x := (x ^ (x >> 16)) * 0x7feb352du32 + i
+  return x & 65535
+
+// A user-defined generic function, independent of the std/iter API.
+func checksum values: U32 =>
+  let sum = 0u32
+  for c in values:
+    sum := self + mix c
+  return sum
+
+io view_generic (s: &[U8]): U32 =>
+  iter.from_iterable s
+    |> iter.map mix
+    |> iter.sum
+
+io view_typed (s: &[U8]): U32 =>
+  iter.from_view s
+    |> iter.map mix
+    |> iter.sum
+
+io view_custom (s: &[U8]): U32 => checksum s
+
+io view_direct (s: &[U8]): U32 =>
+  let sum = 0u32
+  for c in s:
+    sum := self + mix c
+  return sum
+
+io array_generic (s: own #[U8]): U32 =>
+  iter.from_iterable s
+    |> iter.map mix
+    |> iter.sum
+
+io array_typed (s: own #[U8]): U32 =>
+  iter.from_array s
+    |> iter.map mix
+    |> iter.sum
+
+io array_custom (s: own #[U8]): U32 => checksum s
+
+io array_direct (s: own #[U8]): U32 =>
+  let sum = 0u32
+  for c in s:
+    sum := self + mix c
+  return sum

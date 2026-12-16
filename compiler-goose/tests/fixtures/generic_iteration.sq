@@ -1,0 +1,12 @@
+// The same unannotated loop specializes for an array and a borrowed slice.
+func digits values: U32 =>
+  let result = 0u32
+  for x in values:
+    if x == 0u32: continue
+    if x == 9u32: break
+    result := self * 10 + x
+  return result
+
+io run (input: #[U32]): U32 =>
+  let xs = #[3u32, 0, 4, 9, 5]
+  return digits input + digits (&xs[1..])

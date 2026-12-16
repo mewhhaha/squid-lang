@@ -343,7 +343,16 @@ fn nodes(self_: Bounds) -> Error {
             contract_method => { { let propagated_error = index(m.member_templates.len,value.a); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(core::List{value.b,value.c, ..}); if propagated_error != Error.none { return propagated_error; } } },
             call => { { let propagated_error = index(m.calls.len,value.a); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.listNodes(core::List{value.b,value.c, ..}); if propagated_error != Error.none { return propagated_error; } } },
             if_value,if_stmt => { { let propagated_error = self_.node(value.a,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.b,false); if propagated_error != Error.none { return propagated_error; } } { let propagated_error = self_.node(value.c,value.tag == core::Tag.if_stmt); if propagated_error != Error.none { return propagated_error; } } },
-            block_,suite,use_batch,product => { { let propagated_error = self_.listNodes(core::List{value.a,value.b, ..}); if propagated_error != Error.none { return propagated_error; } } },
+            suite => {
+                let err = self_.listNodes(core::List{value.a,value.b, ..});
+                if err != Error.none { return err; }
+                if value.c != 0 {
+                    let verr = self_.node(value.c,false);
+                    if verr != Error.none { return verr; }
+                    if value.b != 2 || m.nodes[value.c].tag != core::Tag.suite { return Error.invalid_artifact; }
+                }
+            },
+            block_,use_batch,product => { { let propagated_error = self_.listNodes(core::List{value.a,value.b, ..}); if propagated_error != Error.none { return propagated_error; } } },
             array => {
                 let error = self_.listNodes(core::List{value.a,value.b, ..});
                 if error != Error.none { return error; }

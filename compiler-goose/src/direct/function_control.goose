@@ -20771,8 +20771,44 @@ recursive fn emitUpdateLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo
     return unitVal(), Error.none;
 }
 
-recursive fn loop_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
-    let info = g.units[f.unit - 1].loopInfo(id);
+// Recover the same counted loop as a statically typed for. The marker is
+// attached only to a syntactic for, never to explicit cursor operations.
+// Check the concrete tag, not the carrier layout of a user-defined type.
+fn indexedIteration(g: Generator&, f: Fn&, m: const Module&, init: u32, id: u32, body: u32) -> core::LoopInfo, bool {
+    let none = core::LoopInfo { kind: core::LoopKind.forever, body: 0 };
+    let bind = m.node(init);
+    if bind.tag != core::Tag.bind || m.node(id).tag != core::Tag.loop_ { return none, false; }
+    let iter = m.node(bind.b);
+    if iter.tag != core::Tag.project { return none, false; }
+    let src = iter.a;
+    let ty, err = g.types.lower(m, m.typeOf(src), f.env);
+    if err != Error.none { return none, false; }
+    let tag = g.types.node(ty).tag;
+    if tag != wasmty::Tag.view && tag != wasmty::Tag.array { return none, false; }
+    var info = m.loopInfo(id);
+    if info.kind != core::LoopKind.forever { return none, false; }
+    let step, suite, backedge = iteratorBackedge(m, info.body);
+    if step.item == 0 || step.update_index != 2 || suite != info.body { return none, false; }
+    let original = m.node(suite);
+    let tail = m.node(body);
+    if tail.a != original.a + 3 || tail.b + 3 != original.b { return none, false; }
+    for carry in m.loopCarries(id) {
+        if carry.incoming != bind.a || carry.backedge != backedge { continue; }
+        // Break and continue share the original carry positions. The hidden
+        // cursor occupies zero words when the loop index replaces it.
+        bindPut(g, f, carry.incoming, unitVal());
+        bindPut(g, f, carry.backedge, unitVal());
+        let unpack = m.pattern(m.node(step.pattern_bind).a);
+        info.kind = core::LoopKind.array;
+        info.first = src;
+        info.pattern = m.patternChildren(unpack.b)[0];
+        info.body = body;
+        return info, true;
+    }
+    return none, false;
+}
+
+recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> Val, Error {
     if info.kind == core::LoopKind.update_ {
         return emitUpdateLoop(g, f, id, info);
     }

@@ -1223,7 +1223,7 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 4833,
+     "core_nodes": 4834,
      "effect_rows": 200,
      "emitted_functions": 43,
      "filename": "direct/comprehensions.sq",
@@ -1237,11 +1237,11 @@
      "syntax_nodes": 444,
      "type_nodes": 912,
      "type_versions": 158,
-     "wasm_bytes": 8452
+     "wasm_bytes": 8148
     }
    ],
-   "wasm_bytes": 8452,
-   "wasm_sha256": "00b44c94602ec5e2fff8004aaee4b335f696dbceccc3525e92e2c85a7c1abbb5"
+   "wasm_bytes": 8148,
+   "wasm_sha256": "e9c41fa8ff8259c146a4cb41de32424442272f468d16c70e31b433fadb14c88f"
   },
   "direct/constants.sq": {
    "exit": 0,
@@ -1343,7 +1343,7 @@
       "shared_uses": 82,
       "use_expansions": 82
      },
-     "core_nodes": 21928,
+     "core_nodes": 21935,
      "effect_rows": 23796,
      "emitted_functions": 38,
      "filename": "direct/dispatch.sq",
@@ -1503,7 +1503,7 @@
       "shared_uses": 1,
       "use_expansions": 1
      },
-     "core_nodes": 4739,
+     "core_nodes": 4741,
      "effect_rows": 119,
      "emitted_functions": 41,
      "filename": "direct/generic_comprehensions.sq",
@@ -1517,11 +1517,11 @@
      "syntax_nodes": 235,
      "type_nodes": 684,
      "type_versions": 96,
-     "wasm_bytes": 7666
+     "wasm_bytes": 7068
     }
    ],
-   "wasm_bytes": 7666,
-   "wasm_sha256": "f88cd207b6b3e3a4c3f9a648485bcaa434b48f87935f0faf42476a8f041fc73c"
+   "wasm_bytes": 7068,
+   "wasm_sha256": "6cc60ef6e6a7479758d6d1538de1b63635c4fd4fe3634c55e1331e6417458a8f"
   },
   "direct/host.sq": {
    "exit": 0,
@@ -3156,6 +3156,46 @@
    ],
    "wasm_bytes": 6302,
    "wasm_sha256": "758fe4fc9d7b049033e2b9f63c9c679a3406006f41209267bafc8ef4cf8cd746"
+  },
+  "generic_iteration.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 2,
+     "body_lowerings": 2,
+     "check_occurs_steps": 41,
+     "checker": {
+      "associated_steps": 37,
+      "inference_steps": 193,
+      "instantiations": 21,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 2,
+      "obligations_appended": 10,
+      "pending_peak": 10,
+      "projection_memo_hits": 0,
+      "shared_uses": 2,
+      "use_expansions": 2
+     },
+     "core_nodes": 4651,
+     "effect_rows": 61,
+     "emitted_functions": 34,
+     "filename": "generic_iteration.sq",
+     "files": 2,
+     "imported_schemes": 9,
+     "kind": "compilation",
+     "row_versions": 24,
+     "source_bytes": 63733,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 82,
+     "type_nodes": 371,
+     "type_versions": 34,
+     "wasm_bytes": 5231
+    }
+   ],
+   "wasm_bytes": 5231,
+   "wasm_sha256": "1e4562c9960a48d1bc2a3118f3403f681628230ae18e491b335fed0187b35bdc"
   },
   "generic_minimum.sq": {
    "exit": 0,
@@ -5252,7 +5292,7 @@
       "shared_uses": 99,
       "use_expansions": 99
      },
-     "core_nodes": 25967,
+     "core_nodes": 25974,
      "effect_rows": 27215,
      "emitted_functions": 49,
      "filename": "scoped-loop-refinement.sq",

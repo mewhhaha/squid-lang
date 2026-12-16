@@ -2482,6 +2482,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         comptime_meta => { return comptimeMetaNode(g, f, id); },
         suite => {
             let children = m.children(id);
+            if n.c != 0 && !first_statement_done && children.len == 2 {
+                let info, indexed = indexedIteration(g, f, m, children[0], children[1], n.c);
+                if indexed { return emitLoop(g, f, children[1], info); }
+            }
             let saved_skip = f.skip_fill_len;
             scanDeadFills(g, f, m, children);
             var last = unitVal();
@@ -2527,7 +2531,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         },
         match_ => { return match_(g, f, id); },
         pattern_bind => { return patternBind(g, f, id); },
-        loop_ => { return loop_(g, f, id); },
+        loop_ => { return emitLoop(g, f, id, m.loopInfo(id)); },
         closure => { return closureNode(g, f, id); },
         apply => { return apply(g, f, id); },
         constructor_function => { return constructorFunction(g, f, id); },

@@ -1405,8 +1405,7 @@ implicit snapshots of outer bindings.
 `for` and comprehension generators also accept user-defined iterables. The
 ordinary associated `iter` function creates a cursor once; its `next` function
 returns `$Just (value, next_cursor)` or `$Nothing`. These are the usual prelude
-Maybe constructors. Iterator types and adapters receive no name-specific
-optimization.
+Maybe constructors.
 
 ```squid
 type Countdown is data = $Countdown U32
@@ -1426,6 +1425,20 @@ io sum count => return do:
 Both operations may have effects. Each pull happens before the corresponding
 body, and `break` or `return` stops further pulls. Array loops and numeric
 ranges keep their direct traversal paths.
+
+The compiler specializes a generic `for pattern in values` when the concrete
+source is an array or view. It uses the same indexed traversal as a loop with
+an explicit array or view type. This works inside user-defined functions as
+well as `iter.from_iterable`. It does not depend on function names or an
+`@[inline]` annotation. A user-defined iterable keeps its own `iter` and
+`next` behavior, even when it stores an array or view internally. Explicit
+cursor calls keep their ordinary meaning.
+
+Use a push pipeline for one-pass processing with early termination. Each step
+can stop the upstream traversal. An eager array operation still produces its
+whole result before its consumer runs. This distinction matters when a later
+element can trap or a callback has effects. Specializing traversal makes no
+promise about SIMD or the elimination of intermediate arrays.
 
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than

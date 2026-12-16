@@ -1,0 +1,70 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+// Neither the source nor this consumer needs an optimization annotation.
+func digits values: U32 =>
+  let result = 0u32
+  for x in values:
+    if x == 0u32: continue
+    if x == 9u32: break
+    result := self * 10 + x
+  return result
+
+type Reverse is data = $Reverse { values: &[U32], end: U32 }
+
+func Reverse.iter (cursor: Reverse): Reverse => cursor
+
+func Reverse.next (cursor: Reverse): Maybe (U32, Reverse) =>
+  if cursor.end == 0 or cursor.end > cursor.values.length:
+    return $Nothing
+  let i = cursor.end - 1
+  return $Just (cursor.values.at i, $Reverse { values: cursor.values, end: i })
+
+@[test.suite]
+test "a generic loop keeps exits and source-specific traversal":
+  let xs = #[8u32, 1, 0, 2, 9, 3, 4]
+  use test.eq "array" 812u32 (digits xs)
+  use test.eq "offset" 12u32 (digits (&xs[1..6]))
+  use test.eq "empty" 0u32 (digits (&xs[3..3]))
+  use test.eq "custom order" 43u32 (digits ($Reverse { values: &xs[..], end: xs.length }))
+
+@[test.suite]
+test "effects run in order and short-circuit before the next item":
+  let xs = #[11u32, 12, 13, 14]
+  use prefix <- iter.from_iterable (&xs[1..])
+    |> iter.map (func x =>
+      use test.holds "no call after the second item" (x < 14)
+      return x + 1)
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "prefix" #[13u32, 14] prefix
+
+func keep rows: U32 =>
+  let out = 0u32
+  for (x, true) in rows:
+    out := self * 10 + x
+  return out
+
+func early rows: U32 =>
+  for (x, ok) in rows:
+    if ok: return x
+  return 0u32
+
+func nested rows -> items: U32 =>
+  let out = 0u32
+  for[outer] x in rows:
+    for y in items:
+      if x == 2: continue[outer]
+      if y == 3: break
+      out := self + x * y
+  return out
+
+@[test.suite]
+test "pattern guards, early returns and labeled exits preserve loop state":
+  let rows = #[(3u32, false), (1, true), (2, true), (4, false)]
+  use test.eq "filtered" 12u32 (keep rows)
+  use test.eq "filtered view" 2u32 (keep (&rows[2..]))
+  use test.eq "early" 1u32 (early rows)
+  let xs: #[4; U32] = #[1, 2, 3, 4]
+  use test.eq "fixed" 10u32 (iter.from_iterable xs |> iter.sum)
+  use test.eq "nested" 24u32 (nested xs (&xs[..]))
