@@ -10543,6 +10543,116 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
     }
 
     #[test]
+    fn dependency_change_skips_unrelated_open_documents() {
+        let project = squid_cli::test_harness::TempProject::new().unwrap();
+        let tc = test_toolchain();
+        let mut docs = BTreeMap::new();
+        let mut queue = DiagnosticQueue::new(Arc::new(AtomicU64::new(0)));
+        for (file, text) in [
+            ("dep.sq", "func value () => 1\n"),
+            ("main.sq", "import { value } from \"./dep\"\n"),
+            ("other.sq", "func unrelated () => 2\n"),
+        ] {
+            let path = project.write(file, text).unwrap();
+            let uri = path_to_uri(&path);
+            docs.insert(
+                uri.clone(),
+                OpenDoc {
+                    uri: uri.clone(),
+                    path,
+                    text: text.into(),
+                    version: 1,
+                    last_compiler_diags: vec![],
+                },
+            );
+            queue.refresh_importers(&tc, &docs, &uri, &[], Duration::ZERO);
+        }
+        queue.pending.clear();
+        let uri = |name| path_to_uri(&project.path().join(name));
+        queue.refresh_importers(&tc, &docs, &uri("dep.sq"), &[], DIAGNOSTIC_DEBOUNCE);
+        assert!(queue.checking(&uri("main.sq")));
+        assert!(!queue.checking(&uri("other.sq")));
+    }
+
+    #[test]
+    fn dependency_overlay_rechecks_unchanged_root_through_unopened_module() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let project = squid_cli::test_harness::TempProject::new().unwrap();
+        let good = "func answer (): U32 => 42\n";
+        let bad = "func answer (): Bool => true\n";
+        let root = "import { call } from \"./middle\"\nio main (): U32 => call ()\n";
+        let path = project.write("main.sq", root).unwrap();
+        project
+            .write(
+                "middle.sq",
+                "import { answer } from \"./dep\"\nfunc call () => answer ()\n",
+            )
+            .unwrap();
+        let dep = project.write("dep.sq", good).unwrap();
+        let root_uri = json_escape(&path_to_uri(&path));
+        let dep_uri = json_escape(&path_to_uri(&dep));
+        let (tx, rx) = mpsc::channel();
+        let (writer, replies) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let reader = BufReader::new(ChannelReader {
+                    rx,
+                    buf: vec![],
+                    pos: 0,
+                });
+                let mut out = ChannelWriter {
+                    tx: writer,
+                    buf: vec![],
+                };
+                run_lsp_loop(&tc, &[], reader, &mut out)
+            });
+            let send = |frame: &str| send_frame(&tx, frame);
+            send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+            for (uri, text) in [(&root_uri, root), (&dep_uri, good)] {
+                let text = json_escape(text);
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":{uri},"version":1,"text":{text}}}}}}}"#
+                ));
+            }
+            let check = |id, mismatch| {
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/diagnostic","params":{{"textDocument":{{"uri":{root_uri}}}}}}}"#
+                ));
+                loop {
+                    let msg = replies.recv_timeout(Duration::from_secs(10)).unwrap();
+                    let json = parse_json(&msg).unwrap();
+                    if json.get("id").and_then(|value| value.as_u64()) == Some(id) {
+                        assert!(msg.contains("\"items\""), "{msg}");
+                        assert_eq!(msg.contains("TYPE_MISMATCH"), mismatch, "{msg}");
+                        break;
+                    }
+                }
+            };
+            check(2, false);
+            for (version, text) in [(2, bad), (3, good), (4, bad), (5, good), (6, bad)] {
+                let text = json_escape(text);
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":{dep_uri},"version":{version}}},"contentChanges":[{{"text":{text}}}]}}}}"#
+                ));
+                if version == 2 || version == 3 || version == 6 {
+                    check(version + 1, version != 3);
+                }
+            }
+            send(&format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didClose","params":{{"textDocument":{{"uri":{dep_uri}}}}}}}"#
+            ));
+            check(8, false);
+            send(r#"{"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}"#);
+            send(r#"{"jsonrpc":"2.0","method":"exit"}"#);
+            drop(tx);
+            assert_eq!(server.join().unwrap(), 0);
+        });
+    }
+
+    #[test]
     fn lsp_did_open_does_not_block_semantic_tokens_and_warm_check_updates() {
         let tc = test_toolchain();
         if tc.squidc.is_none() {
