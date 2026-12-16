@@ -1,0 +1,6 @@
+func consume (own box) => return box
+func run (n: U32) =>
+  let box = { serial: n, values: #[7] }
+  box.serial := @u32.add self 1
+  let other = consume box
+  return @u32.add other.serial box.serial

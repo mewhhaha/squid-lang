@@ -1587,6 +1587,12 @@ Branches keep uniqueness only when every arm that continues keeps it; an arm
 that returns contributes nothing. A loop carry is unique when its first value
 and every value it carries back are.
 
+You can read back a number or Boolean you just assigned to a field. For
+example, after `box.serial := next_serial self` and `world.box := box`,
+`let serial = box.serial` leaves `world` free to pass to an `own` parameter.
+Squid knows the type of the replacement even when the rest of `box` is
+inferred. Reading a sibling array through `box` would keep the storage live.
+
 ```squid
 func set_second (items: own #[U32]) -> (value: U32): #[U32] =>
   items[1] := value

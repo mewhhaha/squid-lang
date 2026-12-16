@@ -946,6 +946,11 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      The arms of an `if` are mutually exclusive. A read after the join keeps
      the old binding live in both arms. Distinct owners can trade places on a
      loop backedge if each incoming path keeps them distinct.
+   - After a direct field update (`box.serial := n`) with a numeric or Boolean
+     replacement, reading that field on the resulting version of `box` does
+     not extend the lifetime of its sibling storage. This also applies when
+     the enclosing record type is open. An explicit `own` transfer still
+     spends the name.
    - Iterating over an array field of plain values keeps that field borrowed
      through the loop. Conditional writes to siblings preserve the borrow.
      When all paths keep the field intact and unaliased, the outgoing record

@@ -37,3 +37,22 @@ test "a generic callback can take the previous field as an owner":
   let policy = { write: func access -> (buffer: own #[U32]) => buffer.push access.count }
   let access = encode policy { response: #[3], count: 7 }
   use test.eq "appended to owned response" #[3, 7] access.response
+
+func store_serial (own world) -> (serial: U32) =>
+  world.box.values := self.push serial
+  return world
+
+func next_serial (value: U32): U32 => value + 1
+
+func publish (own world) =>
+  let box = world.box
+  box.serial := next_serial self
+  world.box := box
+  let serial = box.serial
+  return store_serial world serial
+
+@[test.suite]
+test "reading back a scalar after write-back leaves sibling storage unique":
+  let world = publish { box: { serial: 41, values: #[7] } }
+  use test.eq "updated serial" 42 world.box.serial
+  use test.eq "owned sibling" #[7, 42] world.box.values

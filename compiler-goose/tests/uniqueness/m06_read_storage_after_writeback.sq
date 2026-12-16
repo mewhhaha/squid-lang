@@ -1,0 +1,11 @@
+func consume (own world) => return world
+func change (own world) =>
+  let box = world.box
+  box.serial := @u32.add self 1
+  world.box := box
+  let value = box.values[0]
+  world := consume world
+  return (world, value)
+func run (n: U32) =>
+  let (world, value) = change { box: { serial: n, values: #[7] } }
+  return @u32.add value world.box.serial

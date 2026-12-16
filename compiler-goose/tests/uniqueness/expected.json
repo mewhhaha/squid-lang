@@ -1136,6 +1136,22 @@
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
+ "m06_read_storage_after_writeback": [
+  [
+   "own_argument",
+   188,
+   193,
+   "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
+  ]
+ ],
+ "m07_read_scalar_after_take": [
+  [
+   "spent_value",
+   187,
+   197,
+   "This value was given away, to an `own` parameter or into the function's result, so it is no longer this name's; use what the call returned, or give away values.copy of it to keep this one"
+  ]
+ ],
  "n01_view_of_a_field_lent_beside_a_field_given": [],
  "n02_local_is_its_own_again_after_a_view_was_lent": [],
  "n03_update_while_a_name_holds_a_view": [

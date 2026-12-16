@@ -2651,6 +2651,9 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
             lentValue(self_, m, id);
         }
+        // Open projections can carry a dispatch signature even for a
+        // physical field. The real pass still checks for a spent name.
+        if self_.dry && !based && readsWrittenScalar(m, id) { return Value { .. }; }
         let value = receiver(self_, m, n.a, n.ty, brief, lends_to);
         if !self_.dry && value.origin != 0 {
             // A field that an `own` parameter took is read again only
@@ -3908,6 +3911,25 @@ fn endBriefs(self_: Analyzer&, base: i64) {
     }
     self_.briefs.resize(base);
 }
+// A one-field write proves this is a physical field, even when the
+// record is still open. Reading back its scalar replacement does not
+// observe storage carried over from the old record.
+fn readsWrittenScalar(m: const Module&, id: u32) -> bool {
+    let n = m.node(id);
+    let binding = m.localBinding(n.a);
+    if binding == 0 { return false; }
+    let init = m.binding(binding).initializer;
+    if init == 0 || m.node(init).tag != core::Tag.update { return false; }
+    let field = m.projection(n.b).field;
+    if field == 0 || m.updateRootField(init) != field { return false; }
+    let info = m.updateInfo(init);
+    if info.selectors.len + info.path.len != 1 { return false; }
+    let ty = m.typeOf(info.value);
+    if ty == 0 { return false; }
+    let tag = m.types.node(ty).tag;
+    return tag == types::Tag.boolean || types::isNumeric(tag);
+}
+
 // Reads `child`, which a field or an element of type `ty` is read out of.
 // A plain value keeps nothing of `child`, so what a call borrowed for
 // `child` is given back; anything else stands for `child` in what is
