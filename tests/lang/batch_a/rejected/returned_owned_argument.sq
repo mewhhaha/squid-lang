@@ -1,0 +1,8 @@
+// rejects: spent_value
+func keep () =>
+  return func (value: own a) => value
+
+io trace (n: U32): U32 =>
+  let xs = #[n]
+  let ys = keep () xs
+  return xs.length + ys.length

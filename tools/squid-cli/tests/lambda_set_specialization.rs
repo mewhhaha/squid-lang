@@ -823,16 +823,16 @@ fn large_sets_keep_all_targets_without_expanding_dispatch() {
 #[test]
 fn scoped_builder_steps_and_finalizers_are_direct_across_helper_calls() {
     let nested = include_str!("../../../benchmarks/stream-control-flow/nested.sq");
-    let stream = include_str!("../../../benchmarks/stream-control-flow/nested_stream.sq");
     let array = r#"
 import * as builder from "std/builder"
+import * as iter from "std/iter"
 
-func pair yield -> (x: U32) =>
+func pair (x: U32) => produce iter.stream:
   yield x
   yield x + 1
 
 io trace (limit: U32): U32 =>
-  let xs = do scoped builder.array () as items:
+  let xs = produce scoped builder.array ():
     for i in 0u32..limit:
       pair yield (i * 2 + 1)
   let result = 0u32
@@ -845,7 +845,6 @@ io trace (limit: U32): U32 =>
     ][..];
     for (name, source, expected) in [
         ("first", nested, digits),
-        ("stream", stream, digits),
         ("array", array, &[0, 12, 1234, 123456, 12345678][..]),
     ] {
         let built =
@@ -875,7 +874,7 @@ pub func replace (v: a) => wrap (func (arg: a) => v)
 import * as helper from "./helper"
 import * as iter from "std/iter"
 
-func twice (x: a) => do iter.stream as src:
+func twice (x: a) => produce iter.stream:
   yield x
   yield x
 

@@ -2,7 +2,7 @@
 import * as iter from "std/iter"
 
 io trace (): U32 =>
-  let xs = do iter.collect_array as numbers:
+  let xs = produce iter.collect_array:
     yield 1u32
     let x = do:
       yield 2u32

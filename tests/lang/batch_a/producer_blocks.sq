@@ -5,7 +5,7 @@ func collect source => source |> iter.collect_array
 
 @[test.suite]
 test "a labeled jump keeps the owned accumulator and skips the group tail":
-  let digits = do collect as results:
+  let digits = produce[results] collect:
     for[group] g in 1u32..4:
       for c in 1u32..3:
         if g == 1: continue[group]
@@ -17,7 +17,7 @@ test "a labeled jump keeps the owned accumulator and skips the group tail":
 
 @[test.suite]
 test "cancellation prevents all later producer effects":
-  let source = do iter.stream as numbers:
+  let source = produce iter.stream:
     for g in 1u32..4:
       for c in 1u32..3:
         yield g * 10 + c
@@ -31,9 +31,9 @@ test "cancellation prevents all later producer effects":
 
 @[test.suite]
 test "return completes only the inner producer":
-  let digits = do iter.collect_array as outer:
+  let digits = produce[outer] iter.collect_array:
     yield 1u32
-    let inner = do iter.collect_array as nested:
+    let inner = produce[nested] iter.collect_array:
       yield[nested] 2u32
       if true: return ()
       yield 3u32
@@ -44,7 +44,7 @@ test "return completes only the inner producer":
 
 @[test.suite]
 test "the producer state stays separate from visible loop carries":
-  let digits = do iter.collect_array as results:
+  let digits = produce iter.collect_array:
     let state = 0u32
     for[group] g in 1u32..4:
       state := self + g
@@ -58,7 +58,7 @@ test "the producer state stays separate from visible loop carries":
 
 @[test.suite]
 test "take zero does not enter the producer":
-  let source = do iter.stream as numbers:
+  let source = produce iter.stream:
     @panic "ran a producer with no demand"
     yield 1u32
     return ()
@@ -69,7 +69,7 @@ test "take zero does not enter the producer":
 
 @[test.suite]
 test "an effectful producer stays lazy and stops at the consumer boundary":
-  let source = do iter.stream as numbers:
+  let source = produce iter.stream:
     for x in 1u32..5:
       use test.holds "producer stops at two" (x <= 2)
       if x > 0: yield x
@@ -77,3 +77,18 @@ test "an effectful producer stays lazy and stops at the consumer boundary":
     |> iter.take 2
     |> iter.collect_array
   use test.eq "prefix" #[1u32, 2] values
+
+func custom source => source
+
+func pair (x: U32) => produce custom:
+  yield x
+  yield x + 1
+  @panic "ran after for stopped"
+
+@[test.suite]
+test "for consumes a custom push producer and cancels it on break":
+  let digits = 0u32
+  for x in pair 7u32:
+    digits := self * 10 + x
+    if x == 8: break
+  use test.eq "two items" 78u32 digits

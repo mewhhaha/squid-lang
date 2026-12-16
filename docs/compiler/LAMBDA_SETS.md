@@ -145,7 +145,7 @@ local closure.
 
 For a function whose only result is `adapter (func ...)`, the inliner
 can keep the concrete capture values from the creation site. This covers
-`do iter.stream as src:` and user-defined adapters with the same shape.
+`produce iter.stream:` and user-defined adapters with the same shape.
 The adapter must still need another argument. Applying it to the lambda
 only builds a partial application, so neither function body runs yet.
 

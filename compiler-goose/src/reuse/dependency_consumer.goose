@@ -107,6 +107,7 @@ fn tokenName(tag:token::Tag)->const u8[:] {
  if tag==token::kw_if {return "kw_if";}
  if tag==token::kw_then {return "kw_then";}
  if tag==token::kw_else {return "kw_else";}
+ if tag==token::kw_produce {return "kw_produce";}
  if tag==token::kw_do {return "kw_do";}
  if tag==token::kw_case {return "kw_case";}
  if tag==token::kw_of {return "kw_of";}

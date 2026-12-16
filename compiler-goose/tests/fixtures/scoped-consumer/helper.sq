@@ -1,3 +1,5 @@
-pub func pair yield -> (x: U32) =>
+import * as iter from "std/iter"
+
+pub func pair (x: U32) => produce iter.stream:
   yield x
   yield x + 1

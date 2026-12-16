@@ -2,7 +2,7 @@
 import * as builder from "std/builder"
 
 io trace (): U32 =>
-  let xs = do scoped builder.array () as items:
+  let xs = produce scoped builder.array ():
     yield 1u32
     continue
   return xs.length

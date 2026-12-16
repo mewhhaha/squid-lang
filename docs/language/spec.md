@@ -103,8 +103,8 @@ UpperName = [A-Z] [A-Za-z0-9_]*
 Reserved everywhere:
 ```
 and  as  break  case  const  continue  data  effect  else  ever  false  for
-fork  func  if  import  in  is  let  not  of  or  return  spark  then  true
-type  use  while
+fork  func  if  import  in  is  let  not  of  or  produce  return  spark  then
+true  type  use  while
 ```
 
 Contextual keywords (ordinary names elsewhere): `opaque`, `trait` (after `is`);
@@ -775,18 +775,22 @@ Range       = Expression ".." Expression
   guards, and result during traversal without building an intermediate
   collection. If a consumer stops early, the source returns immediately without
   evaluating any further qualifiers.
-- `do builder as label:` applies the builder to a push source with the same
-  callback and owned initial accumulator as a stream comprehension. The
-  builder controls when to run the source. The label names a lexical
-  destination and introduces no value binding. Existing `do adapter:`
-  blocks keep their ordinary `use` semantics.
+- `produce builder:` applies the builder expression to a push source with
+  the same callback and owned initial accumulator as a stream comprehension.
+  The builder controls when to run the source and determines the result type.
+  Any function accepting that source can serve as the builder. The optional
+  label in `produce[label] builder:` names a lexical destination and
+  introduces no value binding. The opening bracket must touch `produce`.
+  The keyword `produce` is reserved. A `do adapter:` block retains its
+  ordinary `use` semantics.
 - In the producer's statement suite, including loops and conditional branches,
   `yield item` and `yield[label] item` evaluate one item and invoke the step
   once. The returned `Step` replaces the current state. If `more` is false,
   the producer returns that state immediately. Falling through or executing
   `return ()` finishes with the current state. Loop exits keep their usual
   targets. The source starts with `continue_with init`.
-- In a `let` statement, `do scoped descriptor as label:` runs an eager
+- In a `let` statement, `produce scoped descriptor:` or the labeled form
+  `produce[label] scoped descriptor:` runs an eager
   builder. Evaluate the descriptor once to obtain a seed, a consumer
   `own state -> item -> Step state` and a finalizer `own state -> result`.
   The block starts with `continue_with seed`. Fallthrough, `return ()` or
@@ -797,14 +801,12 @@ Range       = Expression ".." Expression
   to address a surrounding loop.
 - A scoped builder retains the surrounding producer destinations. `yield`
   selects the nearest one and `yield[label]` selects the innermost matching
-  label. An ordinary `do builder as label:` starts a fresh scope because
+  label. An ordinary `produce builder:` starts a fresh scope because
   its builder may defer the work. Neither a nested function nor an expression
   suite has implicit access to a caller's emitter.
-- In a function declaration, a leading `yield ->` before the ordinary
-  parameters declares a producer helper with an indented body. Its result
-  is inferred. The compiler supplies a consumer and owned seed after the
-  visible parameters. At the head of a producer statement, `helper yield args`
-  or `helper yield[label] args` runs the named producer with that consumer
+- A helper is an ordinary function returning a push source. At the head of
+  a producer statement, `helper yield args` or `helper yield[label] args`
+  applies the helper to its arguments and runs its result with the consumer
   and the current accumulator. A normal return transfers the successor
   back to the caller. A stop transfers the same successor directly to the
   chosen destination, skipping the rest of the call chain. The emitter

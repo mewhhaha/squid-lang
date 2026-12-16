@@ -1481,27 +1481,33 @@ func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
-When a comprehension needs several outputs or labeled exits, write a producer
-block. The label after `as` names the destination for `yield`.
+Use `produce` when you want to emit several items or control when to stop.
+The expression after `produce` selects a builder. The compiler passes the
+block to that builder as a push source.
 
 ```squid
 import * as iter from "std/iter"
 
-func prefix (n: U32): #[U32] =>
-  let source = do iter.stream as numbers:
-    for i in 0u32..n:
-      if i == 1: continue
-      yield i
-    yield[numbers] 99u32
-  return source
-    |> iter.take 2
-    |> iter.collect_array
+func pair (x: U32) => produce iter.stream:
+  yield x
+  yield x + 1
+
+func first_over (limit: U32): U32 =>
+  for x in pair 7u32:
+    if x > limit: return x
+  return 0u32
 ```
 
-`prefix 2` returns `#[0, 99]`. For `prefix 3`, the consumer stops at 2,
-so the trailing 99 is never produced. Use `return ()` to finish a producer
-early. Use `do iter.collect_array as numbers:` to collect immediately.
-A user function that accepts the same push source works as a builder too.
+`first_over 6` returns 7 without evaluating `x + 1`. A `break` also stops
+the source, while `continue` asks for the next item. The compiler handles
+the consumer state and stop signal. Inside the producer, `return ()`
+finishes the source early.
+
+`iter.stream` is an ordinary function in `std/iter`. It keeps the source
+lazy. You can substitute your own builder, even `func custom source => source`
+for a simple pass-through. A loop can consume the resulting push source
+directly. A builder can also return a different type. For example,
+`produce iter.collect_array:` runs the source and returns an owned array.
 
 Use a scoped builder to send some items to an outer consumer while
 producing a local result. A helper can send items to either destination.
@@ -1510,13 +1516,13 @@ producing a local result. A helper can send items to either destination.
 import * as builder from "std/builder"
 import * as iter from "std/iter"
 
-func pair yield -> (x: U32) =>
+func pair (x: U32) => produce iter.stream:
   yield x
   yield x + 1
 
 func numbers (limit: U32): #[U32] =>
-  let source = do iter.stream as outer:
-    let picked = do scoped builder.first () as inner:
+  let source = produce[outer] iter.stream:
+    let picked = produce[inner] scoped builder.first ():
       yield[outer] 7u32
       pair yield[inner] 8u32
       yield[outer] 99u32
@@ -1533,39 +1539,22 @@ producer resumes with `$Just 8`. With `numbers 1`, accepting 7 stops the
 outer producer immediately, so the helper never runs. With `numbers 0`,
 neither producer starts.
 
-The leading `yield ->` declares the whole indented body of `pair` as a
-producer. Both yields use the destination supplied by the caller. The first
-hands its updated state to the second only if the consumer asks for more.
-Falling through returns the latest state automatically. A plain `do:` opens
-a separate result scope and has no emitter.
+Name a producer with `produce[outer]` only when you need to address it.
+`yield` sends one item to the nearest producer. `yield[outer]` targets the
+enclosing producer named `outer`. Use `pair yield 8u32` or
+`pair yield[inner] 8u32` to forward a whole source to that destination.
+The helper gets the consumer and its current state. It cannot look up a
+label in the caller. The same `pair` works in a pipeline, in a loop and
+as a helper. The [nested benchmark](../../benchmarks/stream-control-flow/README.md)
+checks that forwarding it needs no indirect calls.
 
-To return a stream that can be consumed later, write the builder explicitly.
-This alternative definition also works with the call above.
-
-```squid
-func pair (x: U32) => do iter.stream as out:
-  yield x
-  yield x + 1
-```
-
-Use `yield ->` when the helper always sends items straight to its caller.
-Use the explicit form when you also want to pass `pair 8u32` to a pipeline.
-Both compile to direct calls in the
-[nested benchmark](../../benchmarks/stream-control-flow/README.md).
-Other ways of constructing or choosing a stream can still require
-indirect calls.
-
-Use `pair yield 8u32` to target the nearest builder or `pair yield[outer] 8u32`
-to target the enclosing one. Helpers may forward `yield` to other helpers.
-They receive the current consumer and owner at the call site. A label in the
-caller is invisible inside the helper.
-
-`do scoped` runs immediately in a `let` binding. Use `builder.array ()` to
-collect an owned array, or supply your own `(initial, step, finish)` tuple.
+`produce scoped` runs immediately in a `let` binding. Use `builder.array ()`
+to collect an owned array, or supply your own `(initial, step, finish)` tuple.
 The step returns `continue_with` or `stop_with` and the finalizer consumes
 the resulting state. An outer stop skips the inner finalizer. A regular
-`do builder as label:` can defer execution, so its body gets a fresh
-destination. Keep emissions in statement suites, loops and conditionals.
+`produce builder:` can defer execution, so its body gets a fresh
+destination. A plain `do:` opens a separate result scope. Keep emissions
+in statement suites, loops and conditionals.
 
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named

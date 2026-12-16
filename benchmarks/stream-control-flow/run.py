@@ -101,8 +101,8 @@ def main():
     workload.add_argument(
         "--nested", action="store_true", help="compare scoped builders and helpers"
     )
-    workload.add_argument(
-        "--factory", action="store_true", help="compare a returned stream with an emitter helper"
+    parser.add_argument(
+        "--baseline-source", type=Path, help="use this source with --baseline for syntax changes"
     )
     workload.add_argument(
         "--push", action="store_true", help="compare two nested push sources"
@@ -112,10 +112,10 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    nested = args.nested or args.factory
-    if args.factory:
-        control, default = "nested.sq", "nested_stream.sq"
-    elif args.nested:
+    if args.baseline_source and not args.baseline:
+        parser.error("--baseline-source requires --baseline")
+    nested = args.nested
+    if nested:
         control, default = "nested_manual.sq", "nested.sq"
     elif args.push:
         control, default = "push_manual.sq", "push.sq"
@@ -126,9 +126,9 @@ def main():
     std = Path("std")
     compiler = args.compiler.resolve()
     if args.baseline:
-        baseline_source = candidate if args.factory else HERE / control
+        baseline_source = (args.baseline_source or HERE / control).resolve()
         cases["base"] = args.baseline.resolve(), baseline_source, std
-    cases["helper" if args.factory else "manual"] = compiler, HERE / control, std
+    cases["manual"] = compiler, HERE / control, std
     if not nested:
         cases["reference"] = compiler, HERE / "reference.sq", std
     if args.baseline_std:

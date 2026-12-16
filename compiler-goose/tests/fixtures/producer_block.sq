@@ -1,7 +1,7 @@
 import * as iter from "std/iter"
 
 io trace (limit: U32): U32 =>
-  let source = do iter.stream as numbers:
+  let source = produce[numbers] iter.stream:
     for[group] g in 1u32..4:
       for c in 1u32..3:
         if c == 2: continue[group]

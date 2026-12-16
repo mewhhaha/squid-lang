@@ -3790,10 +3790,6 @@ fn ownParameterHeaders(self_:Engine&)->Error {
    } else {
     binding.capability_parameters.inline_hint=hint;
    }
-  } else if ast::emitter_helper(self_.tree,binding.declaration) {
-   // Keep the caller's step visible to specialization. An explicit
-   // declaration hint above still takes priority.
-   binding.capability_parameters.inline_hint=ast::compiler_hint_inline;
   }
   binding.capability_parameters.owned_results=!decl_for_hints.runtime && !decl_for_hints.exported;
   binding.capability_parameters.direct_op=directOperatorKind(self_.tree,self_.pool,binding.declaration);

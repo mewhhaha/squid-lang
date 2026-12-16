@@ -1306,6 +1306,7 @@ fn is_keyword_or_builtin_ident(s: &str) -> bool {
             | "where"
             | "implement"
             | "do"
+            | "produce"
             | "fork"
             | "region"
             | "layer"
@@ -1606,9 +1607,20 @@ fn mark_pinned_pattern_refs(toks: &[Tok], bindings: &mut [LocalBinding]) {
 /// attached `[label]` (and for `for`, not followed directly by `in` like `for[x] in xs`),
 /// returns `(label_tok_idx, after_close_idx)`.
 pub(crate) fn attached_loop_label_at(tokens: &[Tok], kw_idx: usize) -> Option<(usize, usize)> {
+    if matches!(tokens.get(kw_idx)?.text.as_str(), "produce" | "yield") {
+        return None;
+    }
+    attached_label_at(tokens, kw_idx)
+}
+
+/// Syntactic labels for highlighting. Loop lookup has its own namespace.
+pub(crate) fn attached_label_at(tokens: &[Tok], kw_idx: usize) -> Option<(usize, usize)> {
     let kw = tokens.get(kw_idx)?;
     if kw.kind != TokKind::Ident
-        || !matches!(kw.text.as_str(), "for" | "while" | "break" | "continue")
+        || !matches!(
+            kw.text.as_str(),
+            "for" | "while" | "break" | "continue" | "produce" | "yield"
+        )
     {
         return None;
     }
@@ -1829,8 +1841,8 @@ fn mark_references_in_slice(
         if tok.kind != TokKind::Ident {
             continue;
         }
-        // Skip attached loop labels `for[lbl]`, `while[lbl]`, `break[lbl]`, `continue[lbl]`.
-        if idx >= 2 && attached_loop_label_at(toks, idx - 2).is_some_and(|(li, _)| li == idx) {
+        // Loop and producer labels are not references to local values.
+        if idx >= 2 && attached_label_at(toks, idx - 2).is_some_and(|(li, _)| li == idx) {
             continue;
         }
         let prev_is_dot = idx > 0
@@ -2369,7 +2381,7 @@ fn slice_reads_ident(toks: &[Tok], name: &str) -> bool {
         if tok.kind != TokKind::Ident || tok.text != name {
             continue;
         }
-        if idx >= 2 && attached_loop_label_at(toks, idx - 2).is_some_and(|(li, _)| li == idx) {
+        if idx >= 2 && attached_label_at(toks, idx - 2).is_some_and(|(li, _)| li == idx) {
             continue;
         }
         let prev_is_dot = idx > 0 && toks[idx - 1].kind == TokKind::Symbol && toks[idx - 1].text == ".";

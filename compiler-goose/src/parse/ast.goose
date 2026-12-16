@@ -547,10 +547,6 @@ fn children(tree: const Tree&, id: Id) -> const Id[:] {
  if n.tag == tag_product || n.tag == tag_array || n.tag == tag_region_expr || n.tag == tag_constructors || n.tag == tag_effect_operations || n.tag == tag_pattern_product || n.tag == tag_pattern_record || n.tag == tag_pattern_row || n.tag == tag_pattern_array || n.tag == tag_type_product || n.tag == tag_type_array || n.tag == tag_type_record || n.tag == tag_type_union { return list(tree,List {n.a,n.b, ..}); }
  return tree.extra.items[..0];
 }
-let value_flag_emitter: u32 = 4;
-fn emitter_helper(tree: const Tree&, id: Id) -> bool {
- return (tree.extra.items[node(tree,id).c+7] & value_flag_emitter)!=0;
-}
 fn value_decl(tree: const Tree&, id: Id) -> ValueDecl {
  let n=node(tree,id); let x=tree.extra.items[n.c..n.c+9];
  return ValueDecl {n.a,n.b,x[0],x[1],x[2]==1,(x[7]&1)!=0,(x[7]&2)!=0,List {x[3],x[4], ..},x[8],List {x[5],x[6], ..}, ..};

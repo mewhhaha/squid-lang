@@ -384,6 +384,7 @@ let t_kw_if=token::kw_if;
 let t_kw_then=token::kw_then;
 let t_kw_else=token::kw_else;
 let t_kw_do=token::kw_do;
+let t_kw_produce=token::kw_produce;
 let t_kw_case=token::kw_case;
 let t_kw_of=token::kw_of;
 let t_kw_for=token::kw_for;
@@ -1010,7 +1011,7 @@ recursive fn region_expression(p: Parser&,source: const u8[:],tokens: const Toke
 recursive fn expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  // Expression-local suites (do, case arms, etc.) don't publish rebindings
  // into their enclosing statement. A nested producer establishes its own scope.
- if p.producer.label!=0 {
+ if p.producer.step!=0 {
   let saved=p.producer;
   p.producer=ProducerScope {};
   let value=expression(p,source,tokens);
@@ -1018,6 +1019,10 @@ recursive fn expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -
   return value;
  }
  if !enter(p,tokens) { return 0; }
+ if at(p,tokens,t_kw_produce) {
+  let value=producer_block(p,source,tokens);
+  p.depth--; return value;
+ }
  if fork_ahead(p,source,tokens) { let __cleanup_result_fork_0: Id = fork_expression(p,source,tokens); { p.depth--; } return __cleanup_result_fork_0; }
  if region_ahead(p,source,tokens) { let __cleanup_result_region_0: Id = region_expression(p,source,tokens); { p.depth--; } return __cleanup_result_region_0; }
  if at(p,tokens,t_kw_func) { let __cleanup_result_28_0: Id = lambda(p,source,tokens); { p.depth--; } return __cleanup_result_28_0; } if at(p,tokens,t_kw_do) { let __cleanup_result_29_0: Id = do_block(p,source,tokens); { p.depth--; } return __cleanup_result_29_0; } if at(p,tokens,t_kw_if) { let __cleanup_result_30_0: Id = if_expression(p,source,tokens); { p.depth--; } return __cleanup_result_30_0; } if at(p,tokens,t_kw_case) { let __cleanup_result_31_0: Id = case_expression(p,source,tokens); { p.depth--; } return __cleanup_result_31_0; } let __cleanup_result_32_0: Id = infix(p,source,tokens); { p.depth--; } return __cleanup_result_32_0;
@@ -1073,14 +1078,8 @@ recursive fn function_declaration_body(p:Parser&,source:const u8[:],tokens:const
  let name_token=current(p,tokens);if name_token.tag==t_kw_true||name_token.tag==t_kw_false {return identifier_syntax_at(p,name_token);}
  let name_point=name_token.start;var name: Symbol=0;if operator_name_ahead(p,tokens) {name=operator_name(p,source,tokens);} else {name=qualified(p,source,tokens);}if p.failure!=Error.none {return 0;}
  if name_token.tag==t_type_identifier&&tokens[p.index-1].start==name_token.start {return identifier_syntax_at(p,name_token);}
- // A helper is an ordinary push producer with the step and owned seed
- // after its visible parameters. Its body gets a fresh destination.
- let helper=at(p,tokens,t_identifier) && word(p,source,tokens,"yield") && peek(p,tokens,1)==t_arrow;
- if helper {advance(p,tokens);advance(p,tokens);}
- var decl_flags=flags|2;
- if helper {decl_flags|=ast::value_flag_emitter;}
- var constraints=Where {};if !enter(p,tokens) {return 0;}let body=lambda_tail(p,source,tokens,function_start,true,constraints,helper);p.depth--;if p.failure!=Error.none {return 0;}
- let declaration_id=add(p,tokens,a_value_decl,name,body,extra(p,tokens,[0 as u32,modifier,0,constraints.predicates.start,constraints.predicates.len,attributes.start,attributes.len,decl_flags,constraints.node]),start);if p.failure!=Error.none {return 0;}
+ var constraints=Where {};if !enter(p,tokens) {return 0;}let body=lambda_tail(p,source,tokens,function_start,true,constraints);p.depth--;if p.failure!=Error.none {return 0;}
+ let declaration_id=add(p,tokens,a_value_decl,name,body,extra(p,tokens,[0 as u32,modifier,0,constraints.predicates.start,constraints.predicates.len,attributes.start,attributes.len,flags|2,constraints.node]),start);if p.failure!=Error.none {return 0;}
  p.tree.constant_names.push(ast::RuntimeName{declaration_id,name_point});return declaration_id;
 }
 recursive fn function_declaration(p:Parser&,source:const u8[:],tokens:const Token[:],attributes:List,start:u32,modifier:Symbol,flags:u32)->Id {
@@ -1090,7 +1089,7 @@ recursive fn function_declaration(p:Parser&,source:const u8[:],tokens:const Toke
 recursive fn lambda(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let start=expect(p,tokens,t_kw_func).start;if p.failure!=Error.none {return 0;}var constraints=Where {};return lambda_tail(p,source,tokens,start,false,constraints);
 }
-recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,declaration:bool,declaration_where:Where&,helper:bool=false)->Id {
+recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,declaration:bool,declaration_where:Where&)->Id {
  var parameters=ScratchLambdaParameterBuffer {};
  while p.failure==Error.none {
   let point=current(p,tokens).start; var unit=false; var own=false; var name: Symbol=0; var annotation: Id=0; var constraints=Where {}; var pattern_parameter: Id=0;
@@ -1124,16 +1123,7 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   parameters.push(LambdaParameter {parameter,pattern_parameter,name,point}); if !eat(p,tokens,t_arrow) { break; } if parameters.len>=256 { let __cleanup_result_39_0: Id = fail(p,tokens,c_nesting_limit); parameters.deinit(); return __cleanup_result_39_0; }
  }
  var result: Id=0; if eat(p,tokens,t_colon) { result=type_expression(p,source,tokens); } if declaration { declaration_where=where_clause(p,source,tokens); } expect(p,tokens,t_fat_arrow);
- var body: Id=0;
- var is_suite_body=false;
- if helper {
-  if result!=0 {parameters.deinit();return fail(p,tokens,c_unexpected_token);}
-  body=producer_body(p,source,tokens,intern(p,tokens,"yield"),start);
- } else {
-  let parsed_body,block_=lambda_body(p,source,tokens);
-  body=parsed_body;
-  is_suite_body=block_;
- }
+ var body,is_suite_body=lambda_body(p,source,tokens);
  if p.failure!=Error.none { let __cleanup_result_41_0: Id = 0; parameters.deinit(); return __cleanup_result_41_0; }
  if is_suite_body { p.tree.extra.items[p.tree.node(parameters.items[parameters.len-1].node).c]|=2; }
  var index=parameters.len;
@@ -1200,7 +1190,6 @@ recursive fn do_block(p: Parser&,source: const u8[:],tokens: const Token[:],bloc
  let start=expect(p,tokens,t_kw_do).start;
  var resolver: Id=0;
  if !at(p,tokens,t_colon) { resolver=application(p,source,tokens,false); }
- if resolver!=0 && eat(p,tokens,t_kw_as) { return producer_block(p,source,tokens,resolver,start); }
  expect(p,tokens,t_colon);
  let saved=p.block_returns;
  let saved_adapter=p.use_adapter;
@@ -1287,7 +1276,7 @@ fn more_infix(p: Parser&,source: const u8[:],tokens: const Token[:],stop_below_n
 }
 recursive fn infix_operand(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let tag=currentTag(p,tokens);
- if tag==t_kw_func||tag==t_kw_do||tag==t_kw_if||tag==t_kw_case||region_ahead(p,source,tokens) { return expression(p,source,tokens); }
+ if tag==t_kw_func||tag==t_kw_do||tag==t_kw_produce||tag==t_kw_if||tag==t_kw_case||region_ahead(p,source,tokens) { return expression(p,source,tokens); }
  if tag==t_kw_not { return not_operand(p,source,tokens); }
  return prefix(p,source,tokens);
 }
@@ -2350,16 +2339,23 @@ fn lower_stream_comprehension(p: Parser&,tokens: const Token[:],module_name: con
  return finish_producer(p,tokens,module_name,serial,state,initial,step,binding,loops,start);
 }
 
-// An explicit label distinguishes producers from do blocks with a use adapter.
-// Deferred producer boundaries always reset the destination chain.
-recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:],builder: Id,start: u32) -> Id {
+// A producer always has a step. Only a named destination has a label.
+fn producer_label(p: Parser&,source: const u8[:],tokens: const Token[:],end: u32) -> Symbol {
+ if !at(p,tokens,t_l_bracket) || current(p,tokens).start!=end {return 0;}
+ advance(p,tokens);
  let label=lower_identifier(p,source,tokens);
- expect(p,tokens,t_colon);
- if p.failure!=Error.none { return 0; }
- let producer=producer_body(p,source,tokens,label,start);
- return add(p,tokens,a_apply,builder,producer,0,start);
+ expect(p,tokens,t_r_bracket);
+ return label;
 }
-recursive fn producer_body(p: Parser&,source: const u8[:],tokens: const Token[:],label: Symbol,start: u32) -> Id {
+
+// The builder can defer execution, so its body starts a new destination chain.
+recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let token=advance(p,tokens);
+ let start=token.start;
+ let label=producer_label(p,source,tokens,token.end);
+ let builder=application(p,source,tokens,false);
+ expect(p,tokens,t_colon);
+ if p.failure!=Error.none {return 0;}
  let serial=p.collection_names;
  let state=collection_name(p,tokens,start);
  let initial=collection_name(p,tokens,start);
@@ -2376,7 +2372,8 @@ recursive fn producer_body(p: Parser&,source: const u8[:],tokens: const Token[:]
  p.block_returns=returns;
  p.use_adapter=adapter;
  if p.failure!=Error.none { return 0; }
- return finish_producer(p,tokens,"",serial,state,initial,step,binding,block_,start);
+ let producer=finish_producer(p,tokens,"",serial,state,initial,step,binding,block_,start);
+ return add(p,tokens,a_apply,builder,producer,0,start);
 }
 
 fn producer_seed(p: Parser&,tokens: const Token[:],module_name: const u8[:],initial: Symbol,state: Symbol,start: u32) -> Id {
@@ -2469,7 +2466,7 @@ fn adapted_use(p: Parser&, tokens: const Token[:], rhs: Id, start: u32) -> Id {
  return add(p,tokens,a_adapted_use,rhs,call,0,start);
 }
 recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
- if p.producer.label!=0 && !p.block_returns && target==0 {
+ if p.producer.step!=0 && !p.block_returns && target==0 {
   expect(p,tokens,t_l_paren);
   expect(p,tokens,t_r_paren);
   if p.producer.exit_label!=0 {return 0,add(p,tokens,a_break_stmt,p.producer.exit_label,0,0,start);}
@@ -2659,43 +2656,38 @@ fn yield_destination(p: Parser&,source: const u8[:],tokens: const Token[:]) -> P
  let token=expect(p,tokens,t_identifier);
  if text(source,token)!="yield" {fail(p,tokens,c_unexpected_token);return ProducerScope {};}
  var dest=p.producer;
- if at(p,tokens,t_l_bracket) && current(p,tokens).start==token.end {
-  advance(p,tokens);
-  while !word(p,source,tokens,p.pool.get(dest.label)) {
-   if dest.parent==0 {fail(p,tokens,c_unexpected_token);return ProducerScope {};}
-   let base=dest.parent-1;
-   let data=p.tree.extra.items;
-   dest=ProducerScope {data[base],data[base+1],data[base+2],data[base+3],data[base+4]};
-  }
-  advance(p,tokens);
-  expect(p,tokens,t_r_bracket);
+ let label=producer_label(p,source,tokens,token.end);
+ while label!=0 && dest.label!=label {
+  if dest.parent==0 {fail(p,tokens,c_unexpected_token);return ProducerScope {};}
+  let base=dest.parent-1;
+  let data=p.tree.extra.items;
+  dest=ProducerScope {data[base],data[base+1],data[base+2],data[base+3],data[base+4]};
  }
  return dest;
 }
 
-// Preserve ordinary do adapters named scoped, including do scoped as name.
 fn scoped_builder_ahead(p: Parser&,source: const u8[:],tokens: const Token[:]) -> bool {
- if !at(p,tokens,t_kw_do) || peek(p,tokens,1)!=t_identifier || text(source,tokens[p.index+1])!="scoped" || peek(p,tokens,2)==t_kw_as {return false;}
- var i=p.index+2;
- while i<tokens.len && tokens[i].tag!=t_newline && tokens[i].tag!=t_eof {
-  if tokens[i].tag==t_kw_as {return true;}
-  i++;
+ if !at(p,tokens,t_kw_produce) {return false;}
+ var i: i64=1;
+ if peek(p,tokens,1)==t_l_bracket && tokens[p.index+1].start==current(p,tokens).end {
+  if peek(p,tokens,2)!=t_identifier || peek(p,tokens,3)!=t_r_bracket {return false;}
+  i=4;
  }
- return false;
+ return peek(p,tokens,i)==t_identifier && text(source,tokens[p.index+i])=="scoped" && peek(p,tokens,i+1)!=t_colon;
 }
 
-// let result = do scoped descriptor as name:
+// let result = produce[name] scoped descriptor:
 //   ...
 // Bind the seed, consumer and finalizer once. The single-entry loop gives
 // this builder a local join for exhaustion, return () and its own stop.
 // An outer stop bypasses this join, including the finalizer. A push loop
 // inside the body already knows how to forward a labeled break or return.
 recursive fn scoped_builder(p: Parser&,source: const u8[:],tokens: const Token[:],prior: ScratchIdBuffer&) -> Id {
- let start=advance(p,tokens).start;
- advance(p,tokens);
+ let token=advance(p,tokens);
+ let start=token.start;
+ let label=producer_label(p,source,tokens,token.end);
+ advance(p,tokens); // scoped
  let builder=application(p,source,tokens,false);
- expect(p,tokens,t_kw_as);
- let label=lower_identifier(p,source,tokens);
  expect(p,tokens,t_colon);
  if p.failure!=Error.none {return 0;}
  let seed=collection_name(p,tokens,start);
@@ -2708,7 +2700,7 @@ recursive fn scoped_builder(p: Parser&,source: const u8[:],tokens: const Token[:
  prior.push(producer_seed(p,tokens,"",seed,state,start));
  let saved=p.producer;
  var parent: u32=0;
- if saved.label!=0 {parent=extra(p,tokens,[saved.label,saved.step,saved.state,saved.exit_label,saved.parent])+1;}
+ if saved.step!=0 {parent=extra(p,tokens,[saved.label,saved.step,saved.state,saved.exit_label,saved.parent])+1;}
  let returns=p.block_returns;
  let join=p.scoped_join;
  p.scoped_join=true;
@@ -2736,7 +2728,7 @@ recursive fn scoped_builder(p: Parser&,source: const u8[:],tokens: const Token[:
 recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],prior:ScratchIdBuffer&) -> Id {
  if p.failure!=Error.none { return 0; } let start=current(p,tokens).start;
  if named_function_ahead(p,tokens) {return local_function_declaration(p,source,tokens);}
- if p.producer.label!=0 && at(p,tokens,t_identifier) {
+ if p.producer.step!=0 && at(p,tokens,t_identifier) {
   let direct=word(p,source,tokens,"yield");
   if direct || forwards_yield(p,source,tokens) {
    var helper: Id=0;
@@ -2905,7 +2897,7 @@ fn use_pattern_arrow_ahead(p: Parser&,tokens: const Token[:]) -> bool {
   let tag=tokens[i].tag;
   if nesting==0 {
    if tag==t_left_arrow { return true; }
-   if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_fat_arrow||tag==t_equal||tag==t_colon_equal||tag==t_kw_use||tag==t_kw_let||tag==t_kw_func||tag==t_kw_do||tag==t_kw_case||tag==t_kw_if||tag==t_kw_for||tag==t_kw_while { return false; }
+   if tag==t_newline||tag==t_dedent||tag==t_eof||tag==t_fat_arrow||tag==t_equal||tag==t_colon_equal||tag==t_kw_use||tag==t_kw_let||tag==t_kw_func||tag==t_kw_do||tag==t_kw_produce||tag==t_kw_case||tag==t_kw_if||tag==t_kw_for||tag==t_kw_while { return false; }
   }
   if tag==t_l_paren||tag==t_l_bracket||tag==t_l_brace { nesting++; } else if (tag==t_r_paren||tag==t_r_bracket||tag==t_r_brace)&&nesting!=0 { nesting--; } i++;
  }

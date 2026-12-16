@@ -3,7 +3,7 @@ import * as iter from "std/iter"
 io trace (mode: U32): U32 =>
   let at_child = if mode <= 5 then 2u32 else 1u32
   let op = if mode <= 5 then mode else mode - 5
-  let source = do iter.stream as results:
+  let source = produce[results] iter.stream:
     for[group] g in iter.range 1 4:
       for c in iter.range 1 5 |> iter.take 2:
         if g == 1 and c == at_child:

@@ -1,10 +1,10 @@
 // rejects: GPU_FRONTEND_SYNTAX_ERROR
 import * as iter from "std/iter"
 
-func bad yield -> (x: U32) =>
+func bad (x: U32) => produce iter.stream:
   yield[caller] x
 
 io trace (): U32 =>
-  let xs = do iter.collect_array as caller:
+  let xs = produce[caller] iter.collect_array:
     bad yield 1u32
   return xs.length

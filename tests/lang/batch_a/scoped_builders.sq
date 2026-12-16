@@ -2,19 +2,19 @@ import * as builder from "std/builder"
 import * as iter from "std/iter"
 import * as test from "std/test"
 
-func pair yield -> (limit: U32) -> (x: U32) =>
+func pair (limit: U32) -> (x: U32) => produce iter.stream:
   yield x
   if limit == 1: @panic "ran after helper stop"
   yield x + 1
   if limit == 2: @panic "ran after second stop"
 
-func relay yield -> (limit: U32) =>
+func relay (limit: U32) => produce iter.stream:
   pair yield limit 7u32
   if limit <= 2: @panic "ran after helper"
   yield 9u32
 
 func helper_values (limit: U32): #[U32] =>
-  let source = do iter.stream as numbers:
+  let source = produce[numbers] iter.stream:
     if limit == 0: @panic "started"
     relay yield[numbers] limit
     if limit <= 3: @panic "ran caller"
@@ -31,8 +31,8 @@ test "helper cancellation propagates through a second helper to its caller":
   use test.eq "finished" #[7u32, 8, 9] (helper_values 4)
 
 func nested (limit: U32) =>
-  let source = do iter.stream as outer:
-    let picked = do scoped builder.first () as inner:
+  let source = produce[outer] iter.stream:
+    let picked = produce[inner] scoped builder.first ():
       yield[outer] 7u32
       if limit == 1: @panic "ran inner"
       pair yield[inner] 1u32 8u32
@@ -50,8 +50,8 @@ test "first stops locally while an outer stop skips both tails":
   use test.eq "one" #[7u32] (nested 1)
 
 func arrays (limit: U32) =>
-  let source = do iter.stream as output:
-    let values = do scoped builder.array () as buffer:
+  let source = produce[output] iter.stream:
+    let values = produce[buffer] scoped builder.array ():
       yield 3u32
       for i in iter.range 1 4:
         yield[output] i
@@ -70,9 +70,9 @@ test "both array owners survive nested push callbacks":
 
 @[test.suite]
 test "stopping the middle builder skips its child and resumes its parent":
-  let xs = do iter.collect_array as outer:
-    let mid = do scoped builder.first () as middle:
-      let inner = do scoped builder.array () as nested:
+  let xs = produce[outer] iter.collect_array:
+    let mid = produce[middle] scoped builder.first ():
+      let inner = produce scoped builder.array ():
         yield 8u32
         yield[outer] 1u32
         yield[middle] 2u32
@@ -82,14 +82,14 @@ test "stopping the middle builder skips its child and resumes its parent":
     yield m
   use test.eq "middle" #[1u32, 2] xs
 
-func checked yield -> (start: U32) =>
+func checked (start: U32) => produce iter.stream:
   use test.holds "step started" (start == 7)
   yield start
   @panic "stopped helper resumed"
 
 @[test.suite]
 test "helper effects run only on demand":
-  let source = do iter.stream as outer:
+  let source = produce iter.stream:
     checked yield 7u32
     @panic "caller resumed"
   use arr <- source
@@ -99,9 +99,9 @@ test "helper effects run only on demand":
 
 @[test.suite]
 test "nested local stop and loops":
-  let xs = do iter.collect_array as outer:
+  let xs = produce[outer] iter.collect_array:
     for g in iter.range 1 4:
-      let one = do scoped builder.first () as inner:
+      let one = produce scoped builder.first ():
         for i in iter.range 1 4:
           if i == 1: continue
           yield[outer] g
@@ -114,10 +114,10 @@ test "nested local stop and loops":
 
 @[test.suite]
 test "empty, shadowing and return":
-  let xs = do iter.collect_array as outer:
-    let empty = do scoped builder.first () as inner:
+  let xs = produce[outer] iter.collect_array:
+    let empty = produce scoped builder.first ():
       if false: yield 9u32
-    let ys = do scoped builder.array () as outer:
+    let ys = produce[outer] scoped builder.array ():
       yield[outer] 1u32
       return ()
     yield ys.length
@@ -132,8 +132,8 @@ func counter (cancel: Bool): builder.Builder [U32, U32, U32] =>
   return (0u32, step, finish)
 
 func with_finalizer (limit: U32) =>
-  let source = do iter.stream as numbers:
-    let result = do scoped counter (limit == 1) as count:
+  let source = produce[numbers] iter.stream:
+    let result = produce scoped counter (limit == 1):
       yield 1u32
       yield[numbers] 7u32
       yield 2u32
@@ -149,7 +149,7 @@ test "an outer stop bypasses the abandoned builder finalizer":
 
 @[test.suite]
 test "plain expression has its own result":
-  let xs = do scoped builder.array () as items:
+  let xs = produce scoped builder.array ():
     let x = do:
       break 3u32
     yield x
