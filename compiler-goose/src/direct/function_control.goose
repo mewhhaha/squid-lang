@@ -8427,7 +8427,7 @@ recursive fn scanStorage(g: Generator&, walk: StorageWalk&, m: const Module&, id
         },
         apply => {
             walk.facts.callback = true;
-            if g.s.replaying || !isCoreScalar(m, id) || m.node(n.a).tag != core::Tag.reference ||
+            if (g.s.replaying && !g.s.reuse_analysis) || !isCoreScalar(m, id) || m.node(n.a).tag != core::Tag.reference ||
                 localRef(m, n.a) == 0 || !child(n.b) { return false; }
             let off, count = squid_direct_lambda_sets::setOf(g, m.unit, n.a);
             return storageTargets(g, walk, off, count);
@@ -8458,7 +8458,7 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
     // A replay hit must reproduce the same dependency edges as a walk.
     // The instance includes concrete types and evidence context.
     if g.s.replaying && g.s.reuse_analysis {
-        for saved in g.s.storage_summaries {
+        for saved in g.s.storage_summaries[..g.s.storage_count] {
             if saved.instance != f.instance_id || saved.facts.node != id || saved.facts.unit != m.unit { continue; }
             for i in 0..saved.count {
                 let target = saved.targets[i];
@@ -8475,6 +8475,7 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
     var walk = StorageWalk {};
     walk.facts.unit = m.unit;
     walk.facts.node = id;
+    if !g.s.parallel_readonly { g.s.storage_walks += 1; }
     let scanned = scanStorage(g, walk, m, id, 0);
     let ok = scanned && finishStorage(g, walk);
     walk.facts.unknown = !ok;
@@ -8499,8 +8500,12 @@ fn storageFacts(g: Generator&, f: Fn&, m: const Module&, id: u32) -> StorageFact
         line.push('\n'); wasm::emitAllocReport(line[..]);
     }
     if ok {
-        if g.s.track_deps && !g.s.replaying && !g.s.parallel_readonly && g.s.storage_summaries.len < 128 {
-            g.s.storage_summaries.push(emit::StorageSummary {f.instance_id, walk.facts, walk.targets, walk.count});
+        if g.s.track_deps && (!g.s.replaying || g.s.reuse_analysis) && !g.s.parallel_readonly &&
+           f.instance_id < g.s.instances.len && g.s.storage_count < 128 {
+            let summary = emit::StorageSummary {f.instance_id, walk.facts, walk.targets, walk.count};
+            if g.s.storage_count == g.s.storage_summaries.len { g.s.storage_summaries.push(summary); }
+            else { g.s.storage_summaries[g.s.storage_count] = summary; }
+            g.s.storage_count += 1;
         }
         for i in 0..walk.count {
             let target = walk.targets[i];

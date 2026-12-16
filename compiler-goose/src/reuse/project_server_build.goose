@@ -6,6 +6,8 @@ import .project_server;
 import config_state;
 import direct.writer;
 import driver.index_proofs;
+import support.native;
+namespace image = squid_reuse_body_image;
 struct AssetRange {id:u32,path:const u8[:],mediaType:const u8[:],sha256:const u8[:],start:u32,length:u32}
 struct AssetDependency {path:const u8[:],sha256:Text}
 struct DefinitionRead {filename:const u8[:],start:u32,end:u32}
@@ -15,6 +17,14 @@ struct AnalysisStats {
     lambdaSetsReused:bool=false,
     storageHits:u32=0,
     proofSites:i64=0,
+    proofsRestored:bool=false,
+    inputs:const u8[:]="none",
+    storageInvalidated:i64=0,
+    storageWalks:i64=0,
+    storageEntries:i64=0,
+    replayedInstances:i64=0,
+    validationUs:u64=0,
+    summaryBytes:i64=0,
 }
 struct BuildStats {analysis:AnalysisStats=AnalysisStats{},artifactHit:bool=false,sourceLoad:SourceLoad=SourceLoad{},relocatedOperands:i64=-1,reusedStagedWasm:bool=false,stagedDefinitions:const DefinitionRead[:]=default<const DefinitionRead[:]>(),frontend:squid_reuse_dependency_consumer::Stats,sourceBytes:i64,freshModules:i64,cachedModules:i64,emittedFunctions:i64,sparksVectorized:i64=0,sparksScalarFallback:i64=0,phaseProfile:squid_phase_profile::Record}
 struct BuildReply {id:u32,revision:u64,stats:BuildStats,wasm_bytes:i64,ranges:const AssetRange[:]=default<const AssetRange[:]>(),dependencies:const AssetDependency[:]=default<const AssetDependency[:]>(),assets:squid_backend_native_assets::Candidate?=null}
@@ -104,8 +114,19 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             // purity, and NonStagedReceipt are identical without re-running.
             var inputs:i64=-1;
             let all_cached = reused && payload.value.cachedCount()==payload.value.units.len;
+            let track=(retainable || reused) && !squid_direct_writer::testModeEnabled();
+            let validation_start=if opened.profile_backend {squid_native::clock_ns()} else {0};
+            let version_ok=opened.image.receipt.valid && opened.image.receipt.analysis_version==image::analysis_version;
+            let old_sites=opened.image.receipt.proof_sites;
+            var matched=image::Match.incompatible;
+            if track && reused && version_ok {matched=image::matchInputs(opened.core,payload.value);}
+            let stable=matched!=image::Match.incompatible;
+            let restored=matched==image::Match.identical && squid_config_state::runtime_index_checks;
             var runtime_proofs = false;
-            if squid_config_state::runtime_index_checks {
+            if restored {
+                image::restoreProofSites(payload.value.units,old_sites);
+                runtime_proofs=old_sites.len!=0;
+            } else if squid_config_state::runtime_index_checks {
                 let opts = opened.options_owner.options();
                 var skip: bool[>..<] = [];
                 for path in payload.value.paths {
@@ -133,12 +154,11 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                     return false, reject(writer, id, opened.revisions, Diagnostic{filename: path, stage: "check-project", code: code, start: source.start, end: source.end, message: message[..], ..});
                 }
             }
-            let track=(retainable || reused) && !squid_direct_writer::testModeEnabled();
             if assets {
                 inputs=assets.allocation_index;
                 let previous .= opened.assets.value.last;
                 let external_wasm = track && opened.image.bytes.len!=0;
-                if previous && all_cached && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
+                if previous && all_cached && (!track || version_ok) && previous.cached_receipt_valid && assets.reuseStagedWasm(previous,external_wasm) {
                     timing.exit();
                     let cached_receipt = previous.cached_receipt;
                     let cached_bytes = if previous.cached_wasm.len!=0 { previous.cached_wasm } else { opened.image.bytes };
@@ -153,7 +173,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             var pinfo=squid_check_wire_schema::ProgramInfo{};
             var has_analysis=false;
             let skip_unchanged = track && all_cached && opened.image.receipt.valid && opened.image.bytes.len!=0 && (opened.image.receipt.non_staged.kernel_staging_sites_count==0 || opened.image.receipt.staged_dep_units_valid);
-            let skip_wire_schema = skip_unchanged || (track && reused && opened.image.bytes.len!=0 && squid_reuse_body_image::canSkipWireSchema(opened.image.receipt,opened.core,payload.value));
+            let skip_wire_schema = version_ok && (skip_unchanged || (track && reused && opened.image.bytes.len!=0 && squid_reuse_body_image::canSkipWireSchema(opened.image.receipt,opened.core,payload.value)));
             if skip_wire_schema {
                 current_non_staged=opened.image.receipt.non_staged;
             } else {
@@ -189,16 +209,15 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             var sites:u32[>..<]=[];
             if runtime_proofs {squid_reuse_body_image::collectProofSites(sites);}
-            let version_ok=opened.image.receipt.analysis_version==squid_reuse_body_image::analysis_version;
-            let same_inputs=track && reused && version_ok && squid_reuse_body_image::sameAnalysisInputs(opened.core,payload.value);
-            let old_sites=opened.image.receipt.proof_sites;
-            let proof_safe=version_ok && ((sites.len==0 && old_sites.len==0) || (same_inputs && sites[..]==old_sites));
+            let prior_storage=if replay.valid {replay.state.storage_count} else {0};
+            let proof_safe=version_ok && ((sites.len==0 && old_sites.len==0) || (stable && sites[..]==old_sites));
+            let validation_us=if opened.profile_backend {(squid_native::clock_ns()-validation_start)/1000} else {0};
             let can_reuse_image=proof_safe && track && reused && staged_inputs_ok && squid_reuse_body_image::canReuseReceipt(opened.image.receipt,current_non_staged,payload.value);
             var edits:u32[>..<]=[];
             if can_reuse_image {
-                if same_inputs {operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay,edits);}
+                if stable && matched!=image::Match.operators {operands=squid_reuse_body_image::relocate(opened.image,opened.core,payload.value,replay,edits);}
                 if operands<0 && replay.valid {
-                    replayed=squid_reuse_body_image::replayEdits(same_inputs,opened.image,opened.core,payload.value,replay,bytes,pending);
+                    replayed=squid_reuse_body_image::replayEdits(matched,opened.image,opened.core,payload.value,replay,bytes,pending);
                 }
                 if (operands>=0 || replayed) && assets && assets.tracks_inputs {
                     assert(previous_assets!=null);
@@ -240,11 +259,29 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
             }
             timing.exit();
             if reused && result.result.compiled.failed { if replay.used { replay.valid=false; replay.needs_reset=true; } pending.deinit();result.deinit();retry=true;return false,Error.none; }
+            let retained_state=track && replay.valid;
+            var kind:const u8[:]="none";
+            if track && reused {
+                if !version_ok {kind="version";}
+                else if !stable {kind="incompatible";}
+                else if !proof_safe {kind="proof-change";}
+                else if matched==image::Match.identical {kind="identical";}
+                else if matched==image::Match.operators {kind="operators";}
+                else {kind="literals";}
+            }
             let analysis=AnalysisStats{
                 path:if operands>=0 {"relocate"} else if replayed {"replay"} else {"fresh"},
                 lambdaSetsReused:(replayed || operands>=0) && replay.valid && replay.state.ls_ready,
                 storageHits:if replayed {replay.state.storage_hits} else {0},
                 proofSites:sites.len/2,
+                inputs:kind,
+                proofsRestored:restored,
+                storageInvalidated:if replayed {replay.state.storage_invalidated} else if operands<0 {prior_storage} else {0},
+                storageWalks:if retained_state && operands<0 {replay.state.storage_walks} else {0},
+                storageEntries:if retained_state {replay.state.storage_count} else {0},
+                replayedInstances:if replayed {replay.state.replayed_instances} else {0},
+                validationUs:validation_us,
+                summaryBytes:if retained_state {image::summaryBytes(replay.state,sites.len)} else {sites.len*4},
             };
             let committed,error=buildEmitted(writer,opened,id,assets,profile,result,payload.value,load,current_non_staged,operands,!track,snapshot,analysis);
             if operands>=0 {

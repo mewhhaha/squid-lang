@@ -2999,6 +2999,20 @@ io run (xs: #[U32]): U32 =>
     let mut vm = guest(&first);
     assert_eq!(call(&mut vm, "run", array([0, 5])), U32(5));
     vm.call_expect_trap("run", array([7, 5]));
+    let unchanged = update(&mut client, &format!("// offset change only\n{source}"));
+    let restored = unchanged
+        .metrics
+        .raw_stats
+        .as_ref()
+        .unwrap()
+        .get("analysis")
+        .unwrap();
+    assert_eq!(
+        restored.get("proofsRestored").unwrap().as_bool(),
+        Some(true)
+    );
+    assert_eq!(restored.get("proofSites").unwrap().as_u64(), Some(1));
+    guest(&unchanged).call_expect_trap("run", array([7, 5]));
     let safe = update(&mut client, &source.replace("return 0", "return 8"));
     let stats = safe.metrics.raw_stats.as_ref().unwrap();
     let analysis = stats.get("analysis").unwrap();

@@ -367,7 +367,12 @@ the reference client rejects an empty or invalid module.
     "frontend": {},
     "sourceBytes": 0,
     "sourceLoad": { "sourceReads": 0, "reusedSyntaxModules": 0 },
-    "analysis": { "path": "fresh", "lambdaSetsReused": false, "storageHits": 0, "proofSites": 0 },
+    "analysis": {
+      "path": "fresh", "inputs": "none", "lambdaSetsReused": false,
+      "storageHits": 0, "storageInvalidated": 0, "storageWalks": 0, "storageEntries": 0,
+      "proofSites": 0, "proofsRestored": false, "replayedInstances": 0,
+      "validationUs": 0, "summaryBytes": 0
+    },
     "freshModules": 0,
     "cachedModules": 0,
     "emittedFunctions": 0,
@@ -406,11 +411,31 @@ Successful builds report the following work in `stats`.
 For builds that enter the backend, `analysis.path` reports `fresh` for full
 emission, `replay` for selective body emission or `relocate` for a validated
 image patch. Frontend reuse is independent of this choice.
-`lambdaSetsReused` indicates that the retained callback analysis was available
-on the reuse path. `storageHits` counts reused storage walks during replay.
-`proofSites` counts the current runtime index proof marks, including marks
-recomputed on this build. Clients should allow this object to be absent on
-disk hits and from older compilers.
+Clients should allow the object to be absent on disk hits and from older
+compilers.
+
+- `inputs` reports the comparison with the previous analysis receipt. The
+  possible matches are `identical`, `literals` and `operators`. The latter
+  permits changes to binary scalar arithmetic as well as literals. Other
+  values are `none` (no comparison), `version` (missing or outdated receipt),
+  `incompatible` (different checked structures) and `proof-change` (different
+  bounds guarantees on otherwise compatible inputs). A match can still lead
+  to fresh emission, for example when a specialization exceeds its budget.
+- `lambdaSetsReused` reports whether a reuse path kept callback analysis.
+  `replayedInstances` counts the selected named, partial and lambda instances
+  on a successful replay.
+- `storageHits` counts reused finite storage walks. `storageInvalidated`
+  counts discarded summaries, `storageWalks` counts new walks in the tracked
+  emitter, and `storageEntries` counts summaries available for later requests.
+  Work in an untracked fallback or a discarded attempt is excluded.
+- `proofSites` counts runtime bounds checks proved redundant. `proofsRestored`
+  indicates reuse of the previous proof map, which can be empty.
+- With `profileBackend`, `validationUs` times the backend's input comparison,
+  proof preparation, staged input checks and wire validation up to the image
+  eligibility check. It is zero when profiling is off. `summaryBytes` counts
+  retained proof coordinates, storage table rows and lambda analysis tables,
+  including allocated hash slots. It excludes allocator slack, the checked
+  project, emitted bytes and other code generation state.
 
 A build served from disk reports `artifactHit: true`, zero fresh modules
 and zero frontend work. Its profiled load time includes input verification

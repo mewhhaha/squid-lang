@@ -262,7 +262,14 @@ fn build_rejection_details_revisions_and_close() {
     }
     assert_eq!(
         stats.at("analysis"),
-        &json(r#"{"path":"fresh","lambdaSetsReused":false,"storageHits":0,"proofSites":0}"#)
+        &json(
+            r#"{
+            "path":"fresh","inputs":"none","lambdaSetsReused":false,
+            "storageHits":0,"storageInvalidated":0,"storageWalks":0,"storageEntries":0,
+            "proofSites":0,"proofsRestored":false,"replayedInstances":0,
+            "validationUs":0,"summaryBytes":0
+        }"#
+        )
     );
     assert_eq!(
         stats.at("sourceLoad"),

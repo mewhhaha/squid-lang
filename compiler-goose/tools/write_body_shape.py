@@ -36,6 +36,11 @@ def write_body_shape(root: Path) -> None:
                 if (name, field) in (('check.core.RuntimeName', 'point'), ('check.core.Projection', 'diagnostic_point')):
                     continue
                 test = f'!{fn}(a.{field},b.{field})' if fn else f'a.{field}!=b.{field}'
+                if (name, field) == ('check.core.Module', 'nodes'):
+                    # The analysis matcher compares opcodes and literal payloads
+                    # separately. Keep every other field in the shared check.
+                    nodes = test
+                    continue
                 if (name, field) == ('check.core.Node', 'a'):
                     test = 'a.tag!=squid_check_core::Tag.constant && ' + test
                 body.append(f'if {test} {{ return false; }}')
@@ -55,6 +60,11 @@ def write_body_shape(root: Path) -> None:
         else:
             seen[name] = None
             return None
+        if name == 'check.core.Module':
+            output.append(f'fn {function}(a:{t},b:{t})->bool {{\n'
+                          f'    if {nodes} {{ return false; }}\n'
+                          f'    return {function}_header(a,b);\n}}')
+            function += '_header'
         output.append(f'fn {function}(a:{t},b:{t})->bool {{\n    ' + '\n    '.join(body) + '\n}')
         seen[name] = function
         return function

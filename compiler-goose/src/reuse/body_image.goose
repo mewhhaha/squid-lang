@@ -52,16 +52,66 @@ fn deinitLayoutReceipt(receipt:LayoutReceipt&) {
 // coordinates are valid only after comparing every non-borrowed Core module,
 // including types, call edges, captures, handler evidence and layouts. LSS
 // and finite storage walks ignore scalar payloads. Bounds proofs do not.
-let analysis_version:u32=1;
-fn sameAnalysisInputs(previous:const Prepared&,next:const Prepared&)->bool {
-    if previous.entry!=next.entry || previous.units.len!=next.units.len {return false;}
+let analysis_version:u32=2;
+enum Match { incompatible, identical, literals, operators }
+
+// The flow visitor sees the same two children and result type for these
+// scalar operations. Arithmetic can change traps and bounds, so this weaker
+// match only licenses callback sets, never byte relocation or proof reuse.
+fn binaryArithmetic(op:core::Op)->bool {
+    match op {
+        add,sub,mul,div,rem,bit_and,bit_or,bit_xor=>{return true;},
+        _=>{return false;},
+    }
+}
+
+fn matchInputs(previous:const Prepared&,next:const Prepared&)->Match {
+    if previous.entry!=next.entry || previous.units.len!=next.units.len {return Match.incompatible;}
+    var result=Match.identical;
     for unit,i in next.units {
         if next.borrowed[i] {continue;}
-        if previous.paths[i]!=next.paths[i] ||
-           !squid_reuse_body_shape::same_check_core_Module(previous.units[i],unit) {return false;}
+        let old .= previous.units[i];
+        if previous.paths[i]!=next.paths[i] || old.nodes.len!=unit.nodes.len {return Match.incompatible;}
+        // Compare all non-node tables using the generated schema. Check the
+        // nodes separately so an opcode change cannot take the literal path.
+        if !squid_reuse_body_shape::same_check_core_Module_header(old,unit) {return Match.incompatible;}
+        for node,j in unit.nodes {
+            var prior=old.nodes[j];
+            if prior.op!=node.op {
+                if node.tag!=core::Tag.scalar || !binaryArithmetic(prior.op) || !binaryArithmetic(node.op) {return Match.incompatible;}
+                prior.op=node.op;
+                result=Match.operators;
+            }
+            if !squid_reuse_body_shape::same_check_core_Node(prior,node) {return Match.incompatible;}
+            if prior.a!=node.a && result==Match.identical {result=Match.literals;}
+        }
     }
-    return true;
+    return result;
 }
+
+fn restoreProofSites(units:const Core[:],sites:const u32[:]) {
+    squid_direct_proven::reset();
+    var last:u32=0;
+    for i in 0..sites.len/2 {
+        let unit=sites[i*2];
+        if last!=unit {
+            squid_direct_proven::beginUnit(unit,units[unit-1].nodes.len as u32);
+            last=unit;
+        }
+        squid_direct_proven::markProven(unit,sites[i*2+1]);
+    }
+}
+
+// Count live table payload and allocated hash slots, excluding arena
+// slack, emitted bytecode, the checked project and unrelated codegen data.
+fn summaryBytes(s:const emit::State&,proof_words:i64)->i64 {
+    return proof_words*4+bytes_of(s.storage_summaries[..]).len+
+        bytes_of(s.ls_lambdas[..]).len+bytes_of(s.ls_sets[..]).len+bytes_of(s.ls_field_entries[..]).len+
+        bytes_of(s.ls_nodes.slots[..]).len+bytes_of(s.ls_globals.slots[..]).len+
+        bytes_of(s.ls_global_results.slots[..]).len+bytes_of(s.ls_node_fields.slots[..]).len+
+        bytes_of(s.ls_canonical_closures.slots[..]).len+bytes_of(s.recursive_globals.slots[..]).len;
+}
+
 fn collectProofSites(sites:u32[>..<]&) {
     for offset,i in squid_direct_proven::unit_offsets {
         if offset<0 {continue;}
@@ -812,7 +862,32 @@ fn hasStagedUnit(sites:const reloc::Site[:],unit:u32)->bool {
     return false;
 }
 
-fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
+// A storage walk contains the complete transitive set of callees, including
+// recursive peers. Invalidate before any consumer runs. Failed speculation
+// discards the arena, including any summaries published by that attempt.
+fn invalidateStorage(s:emit::State&,unit:u32,edited:const u32[:],dirty:const u8[:],imports:i64)->i64 {
+    let before=s.storage_count;
+    var keep:i64=0;
+    for i in 0..before {
+        let summary=s.storage_summaries[i];
+        if summary.instance>=s.instances.len {continue;}
+        let instance=s.instances[summary.instance];
+        if instance.function<imports || instance.function-imports>=dirty.len {continue;}
+        var affected=dirty[instance.function-imports]!=0;
+        for j in 0..summary.count {
+            let target=summary.targets[j];
+            if target.unit==unit && containsU32(edited,target.binding) {affected=true;break;}
+        }
+        if !affected {
+            if keep!=i {s.storage_summaries[keep]=summary;}
+            keep+=1;
+        }
+    }
+    s.storage_count=keep;
+    return before-keep;
+}
+
+fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:const Prepared&,replay:Replay&,out_bytes:u8[:]&,pending:reloc::Snapshot&)->bool {
     if !replay.valid || image.bytes.len==0 { return false; }
     if previous.entry!=next.entry || previous.units.len!=next.units.len { return false; }
     var differing:u32[>..<]=[];
@@ -859,6 +934,34 @@ fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next
     }
     let instances=s.instances.len;
     let functions=w.functions.len;
+
+    // A closure-specialized instance consumes its argument's body even when
+    // there is no ordinary call edge. Feed those dependencies into the same
+    // reverse walk as inlining. Only validated coordinates may be reused.
+    let stable=inputs!=Match.incompatible;
+    if !stable {
+        // Structural replay has no mapping for function-valued data, handler
+        // evidence or storage targets. Rebuild their consumers together.
+        if s.storage_count!=0 || s.ls_nodes.count!=0 || s.call_specs.len!=0 ||
+           old_m.handle_effects.len!=0 || m.handle_effects.len!=0 {return false;}
+        for inst in s.instances {
+            if inst.key.evidence_context!=0 {return false;}
+        }
+    } else {
+        for inst,index in s.instances {
+            let key=inst.key;
+            if key.kind!=emit::InstanceKind.named || key.parent==0 {continue;}
+            if key.parent>s.call_specs.len {return false;}
+            let cs .= s.call_specs[key.parent-1];
+            for si in 0..cs.len {
+                let slot=cs.slots[si];
+                if slot.unit!=changed_unit {continue;}
+                if slot.kind==1 && containsU32(edited[..],slot.id) {
+                    emit::recordInlineEdge(s,emit::key64(changed_unit,slot.id),index as u32);
+                }
+            }
+        }
+    }
 
     // Collect named & partial instances of edited bindings plus transitive callers that inlined them.
     var to_replay:u32[>..<]=[];
@@ -960,9 +1063,7 @@ fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next
         for si in 0..(cs.len as i64) {
             let slot=cs.slots[si];
             if slot.unit!=changed_unit { continue; }
-            if slot.kind==1 {
-                if containsU32(edited[..],slot.id) { return false; }
-            } else {
+            if slot.kind!=1 {
                 var hits_replayed_lam=false;
                 for lam in replay_child_lambdas {
                     if s.instances[lam].key.unit==changed_unit && s.instances[lam].key.id==slot.id {
@@ -976,7 +1077,14 @@ fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next
         }
     }
 
-    s.reuse_analysis=same_inputs && s.ls_ready;
+    if to_replay.len>32 {return false;}
+    s.reuse_analysis=stable && s.ls_ready;
+    s.storage_invalidated=0;
+    s.storage_walks=0;
+    s.replayed_instances=to_replay.len+replay_child_lambdas.len;
+    if inputs==Match.operators {
+        s.storage_invalidated=invalidateStorage(s,changed_unit,edited[..],skip_fn[..],w.imports.len);
+    }
     s.storage_hits=0;
     // If no edited binding has any emitted instance, the Wasm bytes are unchanged!
     if to_replay.len==0 {
@@ -1018,6 +1126,13 @@ fn replayEdits(same_inputs:bool,image:const Image&,previous:const Prepared&,next
             if !body { s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false; }
             var env=wasmty::Env{};
             g.types.match_(um,um.binding(item.key.id).ty,item.key.ty,env);
+            // Match the same effect variables used by namedWithSpec.
+            if item.key.parent!=0 {
+                let cs .= s.call_specs[item.key.parent-1];
+                for ei in 0..cs.effect_vars_len {
+                    g.types.match_(um,cs.effect_var_ids[ei],cs.effect_var_tys[ei],env);
+                }
+            }
             if emit::solveObligationsPublic(g,um,body.scheme.obligations,env)!=wasmty::Error.none {
                 s.replaying=false; s.replay_lambdas_len=0; s.replay_lambda_queue_len=0; reloc::abortReplay(); return false;
             }

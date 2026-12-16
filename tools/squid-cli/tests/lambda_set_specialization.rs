@@ -262,6 +262,175 @@ io run (n: U32): U32 => apply plus n
     client.close().unwrap();
 }
 
+const CALLBACK_LOOP: &str = r#"io scale (x: U32): U32 => x * 2 + x / 3
+func times (x: U32): U32 => x * 2
+func plus (x: U32): U32 => x + 1
+@[noinline]
+func apply (f: U32 -> U32) -> (n: U32): U32 =>
+  let sum = 0
+  for i in 0..n:
+    sum := self + f i + 4
+  return sum
+io run (n: U32): U32 => apply plus n
+"#;
+
+#[test]
+fn specialized_callback_replays_refresh_storage_and_preserve_traps() {
+    // All three operators are already present, so the checked prelude stays fixed.
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", CALLBACK_LOOP).unwrap();
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, opts.clone()).unwrap();
+    client.build().unwrap().assert_ok();
+    for (body, expected, hits) in [
+        ("x * 1", Some(15), 0),
+        ("x * 100", Some(312), 1),
+        ("x / 0", None, 0),
+        ("x + 1", Some(18), 0),
+    ] {
+        let text = CALLBACK_LOOP.replace("x + 1", body);
+        client.update(&entry, &text);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        let stats = built
+            .metrics
+            .raw_stats
+            .as_ref()
+            .unwrap()
+            .get("analysis")
+            .unwrap();
+        assert_eq!(stats.get("path").unwrap().as_str(), Some("replay"));
+        assert_eq!(stats.get("lambdaSetsReused").unwrap().as_bool(), Some(true));
+        assert!(stats.get("replayedInstances").unwrap().as_u64().unwrap() >= 2);
+        assert_eq!(stats.get("storageHits").unwrap().as_u64(), Some(hits));
+        assert_eq!(
+            stats.get("storageInvalidated").unwrap().as_u64(),
+            Some(1 - hits)
+        );
+        assert_eq!(stats.get("storageWalks").unwrap().as_u64(), Some(1 - hits));
+        let fresh = compile_source_with(&text, &opts, CompilerMode::Session).unwrap();
+        fresh.assert_ok();
+        for bytes in [fresh.wasm(), built.wasm()] {
+            assert!(!disassemble(bytes).contains("call_indirect"));
+            assert_eq!(call_u32(bytes, "run", 0), 0);
+            if let Some(value) = expected {
+                assert_eq!(call_u32(bytes, "run", 3), value);
+            } else {
+                GuestInstance::new(bytes)
+                    .unwrap()
+                    .call_expect_trap("run", AbiValue::U32(3));
+            }
+        }
+    }
+    client.close().unwrap();
+}
+
+#[test]
+fn callback_target_resize_and_layout_changes_discard_specializations() {
+    let read = CALLBACK_LOOP.replace("x + 1", "do:\n  let xs = #[x, x]\n  return xs.length");
+    let resize = read.replace(
+        "return xs.length",
+        "xs := @storage.push self x\n  return xs.length",
+    );
+    let pair = format!(
+        "type Pair is data = $Pair {{ a: U32, b: U32 }}\n{}",
+        CALLBACK_LOOP.replace("x + 1", "($Pair { a: x, b: 3 }).b")
+    );
+    let wider = pair
+        .replace("a: U32", "a: (U32, U32)")
+        .replace("a: x", "a: (x, x)")
+        .replace("b: 3", "b: 7");
+    for (source, changed, expected) in [
+        (
+            CALLBACK_LOOP,
+            CALLBACK_LOOP.replace("apply plus", "apply times"),
+            28,
+        ),
+        (&read, resize, 28),
+        (&pair, wider, 44),
+    ] {
+        let project = TempProject::new().unwrap();
+        let entry = project.write("main.sq", source).unwrap();
+        let opts = BuildOptions {
+            runtime_index_checks: true,
+            ..Default::default()
+        };
+        let mut client =
+            ProjectClient::open_with_compiler(squidc_bin(), &entry, opts.clone()).unwrap();
+        client.build().unwrap().assert_ok();
+        client.update(&entry, &changed);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        let stats = built
+            .metrics
+            .raw_stats
+            .as_ref()
+            .unwrap()
+            .get("analysis")
+            .unwrap();
+        assert_eq!(stats.get("path").unwrap().as_str(), Some("fresh"));
+        assert_eq!(stats.get("storageHits").unwrap().as_u64(), Some(0));
+        assert_eq!(
+            stats.get("lambdaSetsReused").unwrap().as_bool(),
+            Some(false)
+        );
+        let fresh = compile_source_with(&changed, &opts, CompilerMode::Session).unwrap();
+        fresh.assert_ok();
+        for bytes in [fresh.wasm(), built.wasm()] {
+            assert_eq!(call_u32(bytes, "run", 4), expected);
+            assert!(!disassemble(bytes).contains("call_indirect"));
+        }
+        client.close().unwrap();
+    }
+}
+
+#[test]
+fn retained_provider_edit_and_phantom_row_switch_select_the_right_evidence() {
+    let source = r#"type Signal a is effect = { ping: U32 -> U32 }
+const first = @effect.provider (Signal.ping U32) (func value => return @u32.add value 1)
+const second = @effect.provider (Signal.ping F32) (func value => return @u32.add value 100)
+io const run = func (value: U32) => return do first:
+  break do second:
+    use a <- Signal.ping U32 value
+    use b <- Signal.ping F32 a
+    break @u32.add a b
+"#;
+    let project = TempProject::new().unwrap();
+    let entry = project.write("main.sq", source).unwrap();
+    let opts = BuildOptions::default();
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, opts.clone()).unwrap();
+    client.build().unwrap().assert_ok();
+    for (text, reused, expected) in [
+        (source.replace("value 1)", "value 7)"), true, 154),
+        (source.replace("ping F32 a", "ping U32 a"), false, 43),
+        (source.to_owned(), false, 142),
+    ] {
+        client.update(&entry, &text);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        let stats = built
+            .metrics
+            .raw_stats
+            .as_ref()
+            .unwrap()
+            .get("analysis")
+            .unwrap();
+        assert_eq!(
+            stats.get("lambdaSetsReused").unwrap().as_bool(),
+            Some(reused)
+        );
+        let fresh = compile_source_with(&text, &opts, CompilerMode::Session).unwrap();
+        fresh.assert_ok();
+        for bytes in [fresh.wasm(), built.wasm()] {
+            assert_eq!(call_u32(bytes, "run", 20), expected);
+        }
+    }
+    client.close().unwrap();
+}
+
 fn parallel_source() -> String {
     // Cross the parallel emission threshold without adding any reachable
     // functions. The exports below form the first wave of worker jobs.
