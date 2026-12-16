@@ -80,6 +80,23 @@ test "an effectful producer stays lazy and stops at the consumer boundary":
 
 func doubled source => source |> iter.map (func x => x * 2u32)
 
+func doubled_pair (x: U32) => produce doubled:
+  yield x
+  yield x + 1
+
+func values (x: U32) => produce iter.collect_array:
+  doubled_pair yield x
+
+func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+
+func total (x: U32) => produce sum_items:
+  doubled_pair yield x
+
+@[test.suite]
+test "eager builders collect and sum the transformed pair":
+  use test.eq "owned array" #[14u32, 16] (values 7u32)
+  use test.eq "custom sum" 30u32 (total 7u32)
+
 func pair (x: U32) => produce doubled:
   yield x
   yield x + 1
