@@ -20,14 +20,7 @@ func bytes_matches_at (source: &[U8]) -> (literal: &[U8]) -> (start: U32): Bool 
 func bytes_find_in (source: &[U8]) -> (literal: &[U8]) -> (start: U32) -> (end: U32): Maybe U32 =>
   if literal.length == 0 or start > end or literal.length > end - start:
     return $Nothing
-  let limit = end - literal.length + 1
-  let pos = start
-  for ever:
-    let $Just hit = bytes.index_of_byte_view literal[0] pos limit source else:
-      return $Nothing
-    if bytes_matches_at source literal hit:
-      return $Just hit
-    pos := hit + 1
+  return bytes.index_of_view literal start (source.slice_clamped 0 end)
 
 pub func bytes_bounds (source: &[U8]) -> (prefix: &[U8]) -> (suffix: &[U8]): Maybe (U32, U32) =>
   if suffix.length > source.length:

@@ -2672,6 +2672,27 @@ pub func append_f64_be (value: F64) -> (out: own Builder): Builder =>
 // Multi-byte search, split_once, and replace on views
 // ---------------------------------------------------------------------------
 
+// Resume at the first untested position after a run of expensive misses.
+// KMP uses one U32 per needle byte, only on this fallback path.
+func prefix_search (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U32 =>
+  let prefix = @array.fill needle.length 0u32
+  let k = 0u32
+  for i in 1..needle.length:
+    while k > 0 and k < needle.length and needle[k] != needle[i]:
+      k := prefix[self - 1]
+    if k < needle.length and needle[k] == needle[i]:
+      k := self + 1
+    prefix[i] := k
+  k := 0
+  for i in start..buf.length:
+    while k > 0 and k < needle.length and needle[k] != buf[i]:
+      k := prefix[self - 1]
+    if k < needle.length and needle[k] == buf[i]:
+      k := self + 1
+      if k == needle.length:
+        return $Just (i + 1 - k)
+  return $Nothing
+
 /// Find the first occurrence of `needle` at or after `start` in `buf`.
 pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U32 =>
   if needle.length == 0:
@@ -2680,6 +2701,7 @@ pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U3
     return $Nothing
   let first = needle[0]
   let limit = buf.length - needle.length + 1
+  let budget = needle.length
   let pos = start
   for ever:
     if pos >= limit:
@@ -2690,6 +2712,12 @@ pub func index_of_view (needle: &[U8]) -> (start: U32) -> (buf: &[U8]): Maybe U3
     for j in 1..needle.length:
       let idx = hit + j
       if idx >= buf.length or buf[idx] != needle[j]:
+        // Charge only failed suffix comparisons. For short delimiters a
+        // fixed bound is cheaper than constructing a prefix table.
+        if needle.length > 8:
+          if j >= budget and hit + 1 < limit:
+            return prefix_search needle (hit + 1) buf
+          budget := self - j
         matched := false
         break
     if matched:
