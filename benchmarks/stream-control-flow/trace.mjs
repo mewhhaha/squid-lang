@@ -24,10 +24,15 @@ function expected(mode) {
 }
 
 const rounds = Number(process.argv[2]);
-const answers = Array.from({ length: 11 }, (_, i) => expected(i));
+// Each group contributes two helper items and the first item of a second
+// pair. A limit of 9 stops on the last digit, 10 allows normal completion.
+const nested = process.argv[3] === "--nested";
+const answers = Array.from({ length: 11 }, (_, i) =>
+  nested ? Number("123456789".slice(0, i)) : expected(i)
+);
 const repetitions = 50000;
 const checksum = answers.reduce((a, b) => a + b) * repetitions;
-const cases = process.argv.slice(3).map((path) => {
+const cases = process.argv.slice(nested ? 4 : 3).map((path) => {
   const module = new WebAssembly.Module(readFileSync(path));
   const { trace } = new WebAssembly.Instance(module).exports;
   answers.forEach((value, mode) => assert.equal(trace(mode), value));

@@ -5359,6 +5359,93 @@
    "wasm_bytes": 6531,
    "wasm_sha256": "c53911d291a6f8bca28182e82f0775e559d133647dffaddbd741f7371d0db9fd"
   },
+  "scoped-consumer/helper.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "no_entry",
+     "end": 0,
+     "filename": "scoped-consumer/helper.sq",
+     "kind": "diagnostic",
+     "message": "A build requires at least one io, #kernel, or #process declaration",
+     "stage": "emit",
+     "start": 0
+    },
+    {
+     "body_elaborations": 1,
+     "body_lowerings": 1,
+     "check_occurs_steps": 42,
+     "checker": {
+      "associated_steps": 45,
+      "inference_steps": 115,
+      "instantiations": 11,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 4626,
+     "effect_rows": 38,
+     "emitted_functions": 0,
+     "filename": "scoped-consumer/helper.sq",
+     "files": 2,
+     "imported_schemes": 3,
+     "kind": "compilation",
+     "row_versions": 10,
+     "source_bytes": 63450,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 62,
+     "type_nodes": 275,
+     "type_versions": 18,
+     "wasm_bytes": 0
+    }
+   ]
+  },
+  "scoped-consumer/main.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 1633,
+     "body_lowerings": 1665,
+     "check_occurs_steps": 29586,
+     "checker": {
+      "associated_steps": 488516,
+      "inference_steps": 532853,
+      "instantiations": 5010,
+      "memo_declined": 0,
+      "memo_hits": 4,
+      "memo_misses": 3,
+      "obligations_appended": 826,
+      "pending_peak": 197,
+      "projection_memo_hits": 0,
+      "shared_uses": 13,
+      "use_expansions": 10
+     },
+     "core_nodes": 17302,
+     "effect_rows": 27343,
+     "emitted_functions": 38,
+     "filename": "scoped-consumer/main.sq",
+     "files": 15,
+     "imported_schemes": 390,
+     "kind": "compilation",
+     "row_versions": 8369,
+     "source_bytes": 229944,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 40362,
+     "type_nodes": 105728,
+     "type_versions": 13091,
+     "wasm_bytes": 6693
+    }
+   ],
+   "wasm_bytes": 6693,
+   "wasm_sha256": "12d3f7351837e35fde7d1c80fa3a64999d9ce4bb88a8f59ae895370be7a2bc7d"
+  },
   "scoped-loop-cleanup.sq": {
    "exit": 0,
    "records": [

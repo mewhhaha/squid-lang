@@ -37,7 +37,7 @@ def measure(compiler, source, output):
     return 1000 * (time.perf_counter() - start), cpu_ms() - cpu
 
 
-def native_rounds(outputs, rounds):
+def native_rounds(outputs, rounds, nested):
     """Time the same scalar traces with Wtime's C backend and Clang."""
     commands = {}
     for key, module in outputs.items():
@@ -56,6 +56,7 @@ def native_rounds(outputs, rounds):
             [
                 "clang", "-O3", "-march=native", "-ffp-contract=off",
                 "-DWT_LINEAR_MEMORY_NO_THP=1", "-I", generated,
+                *(["-DNESTED_BUILDERS"] if nested else []),
                 HERE / "native.c", *sources, "-lm", "-o", commands[key],
             ],
             check=True,
@@ -93,7 +94,11 @@ def main():
         ),
     )
     parser.add_argument("--candidate", type=Path)
-    parser.add_argument(
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument(
+        "--nested", action="store_true", help="compare scoped builders and helpers"
+    )
+    workload.add_argument(
         "--push", action="store_true", help="compare two nested push sources"
     )
     parser.add_argument("--native", action="store_true", help="also measure Wtime C AOT")
@@ -101,14 +106,15 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    ref = HERE / "reference.sq"
-    manual = HERE / ("push_manual.sq" if args.push else "manual.sq")
-    candidate = args.candidate or HERE / ("push.sq" if args.push else "producer.sq")
+    prefix = "nested" if args.nested else "push" if args.push else ""
+    manual = HERE / (f"{prefix}_manual.sq" if prefix else "manual.sq")
+    candidate = args.candidate or HERE / (f"{prefix}.sq" if prefix else "producer.sq")
     cases = {}
     if args.baseline:
         cases["base"] = args.baseline.resolve(), manual
     cases["manual"] = args.compiler.resolve(), manual
-    cases["reference"] = args.compiler.resolve(), ref
+    if not args.nested:
+        cases["reference"] = args.compiler.resolve(), HERE / "reference.sq"
     cases["candidate"] = args.compiler.resolve(), candidate.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         outputs = {key: Path(tmp) / (key + ".wasm") for key in cases}
@@ -134,12 +140,13 @@ def main():
                 "--no-wasm-lazy-compilation",
                 HERE / "trace.mjs",
                 str(args.rounds),
+                *(["--nested"] if args.nested else []),
                 *outputs.values(),
             ],
             check=True,
         )
         if args.native:
-            native_rounds(outputs, args.rounds)
+            native_rounds(outputs, args.rounds, args.nested)
 
 
 if __name__ == "__main__":

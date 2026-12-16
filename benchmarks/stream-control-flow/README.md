@@ -17,6 +17,15 @@ uses 20 lines (657 bytes) versus 35 lines (1,572 bytes) for explicit
 callbacks. The manual version carries an exit tag to distinguish
 `break`, `continue[group]` and `break[group]` from downstream cancellation.
 
+Use `--nested` for the scoped builder and helper comparison. Each of three
+groups sends two digits to the outer consumer and takes the first digit
+from a second helper call. The expected result is a prefix of 123456789.
+Limits 0 through 10 cover zero demand, stops inside the helper, stops on
+the group tail, and normal completion. Each local stop skips a trap.
+`nested_manual.sq` marks its callback helper `@[inline]` to match the
+default hint on the emitter helper in `nested.sq`. Both versions import
+the same `std/builder` module from the current checkout.
+
 From the repository root, build the release compiler and run the following
 with a Node version that provides `process.threadCpuUsage`.
 
@@ -24,6 +33,8 @@ with a Node version that provides `process.threadCpuUsage`.
 python3 benchmarks/stream-control-flow/run.py --baseline /path/to/old/squidc-goose
 WTIME_AOT_BIN=/path/to/wtime-aot python3 benchmarks/stream-control-flow/run.py \
   --push --native --baseline /path/to/old/squidc-goose
+WTIME_AOT_BIN=/path/to/wtime-aot python3 benchmarks/stream-control-flow/run.py \
+  --nested --native --baseline /path/to/7f88486c/squidc-goose
 ```
 
 The optional baseline compiles the manual version. Compare `base` with

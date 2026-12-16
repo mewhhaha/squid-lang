@@ -786,10 +786,30 @@ Range       = Expression ".." Expression
   the producer returns that state immediately. Falling through or executing
   `return ()` finishes with the current state. Loop exits keep their usual
   targets. The source starts with `continue_with init`.
-- Only the current producer's label is valid. Nested functions and expression
-  suites have no implicit access to the destination. A nested producer
-  establishes a fresh one. At the head of a producer statement `yield` is
-  contextual. Elsewhere it remains an ordinary identifier.
+- In a `let` statement, `do scoped descriptor as label:` runs an eager
+  builder. Evaluate the descriptor once to obtain a seed, a consumer
+  `own state -> item -> Step state` and a finalizer `own state -> result`.
+  The block starts with `continue_with seed`. Fallthrough, `return ()` or
+  a stop by its consumer passes the latest state to the finalizer exactly
+  once. A jump or cancellation that exits an enclosing destination skips
+  the rest of each crossed block, including its finalizer. A scoped builder
+  does not supply a target for bare `break` or `continue`. Use a loop label
+  to address a surrounding loop.
+- A scoped builder retains the surrounding producer destinations. `yield`
+  selects the nearest one and `yield[label]` selects the innermost matching
+  label. An ordinary `do builder as label:` starts a fresh scope because
+  its builder may defer the work. Neither a nested function nor an expression
+  suite has implicit access to a caller's emitter.
+- In a function declaration, a leading `yield ->` before the ordinary
+  parameters declares a producer helper with an indented body. Its result
+  is inferred. The compiler supplies a consumer and owned seed after the
+  visible parameters. At the head of a producer statement, `helper yield args`
+  or `helper yield[label] args` runs the named producer with that consumer
+  and the current accumulator. A normal return transfers the successor
+  back to the caller. A stop transfers the same successor directly to the
+  chosen destination, skipping the rest of the call chain. The emitter
+  argument is lexical syntax and creates no storable value. A helper can
+  forward its own emitter but cannot look up a label in its caller.
 - `@spark #[body | pat <- source]` and `@spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable

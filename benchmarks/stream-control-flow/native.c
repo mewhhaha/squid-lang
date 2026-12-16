@@ -14,8 +14,12 @@ int main(void) {
     WtimeHandle *guest = wtime_aot_new(NULL, NULL, 0, &trap);
     if (!guest) return 1;
     const uint32_t expected[] = {
+#ifdef NESTED_BUILDERS
+        0, 1, 12, 123, 1234, 12345, 123456, 1234567, 12345678, 123456789, 123456789
+#else
         1182283389, 182283389, 12283389, 19, 11, 182283389,
         82283389, 2283389, 9, 1, 182283389
+#endif
     };
     unsigned repetitions;
     while (scanf("%u", &repetitions) == 1) {

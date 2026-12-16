@@ -1503,11 +1503,47 @@ so the trailing 99 is never produced. Use `return ()` to finish a producer
 early. Use `do iter.collect_array as numbers:` to collect immediately.
 A user function that accepts the same push source works as a builder too.
 
-Keep `yield` in the producer's statement suite, including its loops and
-conditionals. A nested producer gets its own destination. To forward its
-collected values, iterate over the result in the outer suite. A nested
-function or a value expression such as `let x = do:` cannot yield to the
-outer producer.
+Use a scoped builder to send some items to an outer consumer while
+producing a local result. A helper can send items to either destination.
+
+```squid
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+
+func pair yield -> (x: U32) =>
+  yield x
+  yield x + 1
+
+func numbers (limit: U32): #[U32] =>
+  let source = do iter.stream as outer:
+    let picked = do scoped builder.first () as inner:
+      yield[outer] 7u32
+      pair yield[inner] 8u32
+      yield[outer] 99u32
+    let $Just x = picked else: return ()
+    yield x + 1
+  return source
+    |> iter.take limit
+    |> iter.collect_array
+```
+
+`numbers 3` returns `#[7, 9]`. The inner builder accepts 8 and stops.
+That skips the second yield in `pair` and the 99 in its caller. The outer
+producer resumes with `$Just 8`. With `numbers 1`, accepting 7 stops the
+outer producer immediately, so the helper never runs. With `numbers 0`,
+neither producer starts.
+
+Use `pair yield 8u32` to target the nearest builder or `pair yield[outer] 8u32`
+to target the enclosing one. Helpers may forward `yield` to other helpers.
+They receive the current consumer and owner at the call site. A label in the
+caller is invisible inside the helper.
+
+`do scoped` runs immediately in a `let` binding. Use `builder.array ()` to
+collect an owned array, or supply your own `(initial, step, finish)` tuple.
+The step returns `continue_with` or `stop_with` and the finalizer consumes
+the resulting state. An outer stop skips the inner finalizer. A regular
+`do builder as label:` can defer execution, so its body gets a fresh
+destination. Keep emissions in statement suites, loops and conditionals.
 
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named
