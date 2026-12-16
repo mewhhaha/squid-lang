@@ -141,6 +141,26 @@ no trait evidence context, and none of its captures is a `with` handler
 cell, a host-RO `view`, a recursive nominal, or a deferred polymorphic
 local closure.
 
+### Returning a closure through a generic adapter
+
+For a function whose only result is `adapter (func ...)`, the inliner
+can keep the concrete capture values from the creation site. This covers
+`do iter.stream as src:` and user-defined adapters with the same shape.
+The adapter must still need another argument. Applying it to the lambda
+only builds a partial application, so neither function body runs yet.
+
+Normally the result slot of an inlined function materializes the partial
+and drops its nested lambda facts when the return block closes. For this
+single exit, `returnedClosureRoot` lets `inlineSmall` keep the original
+locals and carry their closure facts into the caller. A subsequent call can
+then specialize both the adapter and the lambda. A use requiring a stored
+function still materializes the closure through the ordinary path.
+
+This optimization accepts up to four plain captures from the factory's
+parameters. It excludes dynamic adapter selection, multiple exits, and
+calls needing contract evidence. It leaves the global lambda-set rules for
+reconstructing an environment from a function type unchanged.
+
 ## Verified evidence
 
 - **Language tests (`tests/lang/batch_d/lambda_set_specialization.sq`):**

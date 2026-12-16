@@ -102,6 +102,9 @@ def main():
         "--nested", action="store_true", help="compare scoped builders and helpers"
     )
     workload.add_argument(
+        "--factory", action="store_true", help="compare a returned stream with an emitter helper"
+    )
+    workload.add_argument(
         "--push", action="store_true", help="compare two nested push sources"
     )
     parser.add_argument("--native", action="store_true", help="also measure Wtime C AOT")
@@ -109,20 +112,28 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    prefix = "nested" if args.nested else "push" if args.push else ""
-    manual = HERE / (f"{prefix}_manual.sq" if prefix else "manual.sq")
-    candidate = args.candidate or HERE / (f"{prefix}.sq" if prefix else "producer.sq")
+    nested = args.nested or args.factory
+    if args.factory:
+        control, default = "nested.sq", "nested_stream.sq"
+    elif args.nested:
+        control, default = "nested_manual.sq", "nested.sq"
+    elif args.push:
+        control, default = "push_manual.sq", "push.sq"
+    else:
+        control, default = "manual.sq", "producer.sq"
+    candidate = (args.candidate or HERE / default).resolve()
     cases = {}
     std = Path("std")
     compiler = args.compiler.resolve()
     if args.baseline:
-        cases["base"] = args.baseline.resolve(), manual, std
-    cases["manual"] = compiler, manual, std
-    if not args.nested:
+        baseline_source = candidate if args.factory else HERE / control
+        cases["base"] = args.baseline.resolve(), baseline_source, std
+    cases["helper" if args.factory else "manual"] = compiler, HERE / control, std
+    if not nested:
         cases["reference"] = compiler, HERE / "reference.sq", std
     if args.baseline_std:
-        cases["previous"] = compiler, candidate.resolve(), args.baseline_std.resolve()
-    cases["candidate"] = compiler, candidate.resolve(), std
+        cases["previous"] = compiler, candidate, args.baseline_std.resolve()
+    cases["candidate"] = compiler, candidate, std
     with tempfile.TemporaryDirectory() as tmp:
         outputs = {key: Path(tmp) / (key + ".wasm") for key in cases}
         times = {key: [] for key in cases}
@@ -146,13 +157,13 @@ def main():
                 "--no-wasm-lazy-compilation",
                 HERE / "trace.mjs",
                 str(args.rounds),
-                *(["--nested"] if args.nested else []),
+                *(["--nested"] if nested else []),
                 *outputs.values(),
             ],
             check=True,
         )
         if args.native:
-            native_rounds(outputs, args.rounds, args.nested)
+            native_rounds(outputs, args.rounds, nested)
 
 
 if __name__ == "__main__":

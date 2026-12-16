@@ -37,7 +37,7 @@ WTIME_AOT_BIN=/path/to/wtime-aot python3 benchmarks/stream-control-flow/run.py \
   --nested --native --baseline /path/to/7f88486c/squidc-goose
 ```
 
-The optional baseline compiles the manual version. Compare `base` with
+For these three workloads the optional baseline compiles the manual version. Compare `base` with
 `manual` to isolate the compiler change, then `manual` with `candidate`
 to isolate the syntax change. Matching SHA-256 digests mean the entire Wasm
 modules are byte-identical. Use `--candidate FILE.sq` to substitute another
@@ -60,12 +60,35 @@ five indirect calls. Across 15 rounds on a Ryzen 7 7800X3D, V8 went from
 48.20 to 28.99 ns/call and native Wtime from 52.74 to 37.75 ns/call.
 Wasm grew from 6,928 to 7,038 bytes.
 
-To compare the two helper forms, copy `nested.sq` and replace only the
-`pair` header with `func pair (x: U32) => do iter.stream as out:`. Run with
-`--nested --native --candidate PATH`. The deferred stream passed all 11
-traces but retained 18 indirect call sites, even with `@[inline]`. In a
-separate paired run, `yield ->` and the explicit stream took 29.59 and
-216.59 ns/call on V8, and 35.27 and 187.98 ns/call on native Wtime.
+## Returned generic closures
+
+`nested_stream.sq` changes only the header of `pair` to
+`func pair (x: U32) => do iter.stream as out:`. With `--factory`, both
+`base` and `candidate` compile this file. The `helper` row compiles
+`nested.sq` with the current compiler to compare the two spellings.
+
+```sh
+WTIME_AOT_BIN=/path/to/wtime-aot python3 benchmarks/stream-control-flow/run.py \
+  --factory --native --baseline /path/to/77718e90/squidc-goose
+```
+
+The original compiler generated 18 indirect calls even when the factory
+had an explicit inline hint. Keeping the lambda and its captures together
+through the adapter's partial application removes all 18.
+
+| Source and compiler | Compile CPU | Compile wall | Wasm bytes | V8 ns/call | Native ns/call |
+|---|---:|---:|---:|---:|---:|
+| Explicit stream, 77718e90 | 144.06 ms | 352.47 ms | 8,837 | 205.18 | 185.51 |
+| Explicit stream, specialized | 138.72 ms | 352.28 ms | 7,156 | 26.08 | 34.92 |
+| Emitter helper, same compiler | 140.89 ms | 372.49 ms | 7,038 | 26.94 | 35.98 |
+
+These are medians of 15 alternating rounds pinned to CPU 4 on a Ryzen 7
+7800X3D with Node 24.19.0 and Clang 23.1.5. Specialization sped up the
+explicit form by 7.87× on V8 and 5.31× on Wtime. Both spellings passed
+all 11 cases and finished within 4% of one another. The machine was busy
+and compile wall time barely changed.
+
+## Measurement method
 
 The harness alternates order, discards one warm-up, and reports medians of
 15 rounds. Compilation covers a fresh build-project process each time.

@@ -1,0 +1,19 @@
+import * as builder from "std/builder"
+import * as iter from "std/iter"
+
+func pair (x: U32) => do iter.stream as out:
+  yield x
+  yield x + 1
+
+io trace (limit: U32): U32 =>
+  let source = do iter.stream as numbers:
+    for g in 0u32..3:
+      let picked = do scoped builder.first () as inner:
+        pair yield[numbers] (3 * g + 1)
+        pair yield[inner] (3 * g + 3)
+        @panic "ran after local stop"
+      let $Just x = picked else: return ()
+      yield x
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32

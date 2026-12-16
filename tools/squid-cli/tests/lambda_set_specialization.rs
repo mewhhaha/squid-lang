@@ -823,6 +823,7 @@ fn large_sets_keep_all_targets_without_expanding_dispatch() {
 #[test]
 fn scoped_builder_steps_and_finalizers_are_direct_across_helper_calls() {
     let nested = include_str!("../../../benchmarks/stream-control-flow/nested.sq");
+    let stream = include_str!("../../../benchmarks/stream-control-flow/nested_stream.sq");
     let array = r#"
 import * as builder from "std/builder"
 
@@ -839,14 +840,12 @@ io trace (limit: U32): U32 =>
     result := result * 10 + x
   return result
 "#;
+    let digits = &[
+        0, 1, 12, 123, 1234, 12345, 123456, 1234567, 12345678, 123456789, 123456789,
+    ][..];
     for (name, source, expected) in [
-        (
-            "first",
-            nested,
-            &[
-                0, 1, 12, 123, 1234, 12345, 123456, 1234567, 12345678, 123456789, 123456789,
-            ][..],
-        ),
+        ("first", nested, digits),
+        ("stream", stream, digits),
         ("array", array, &[0, 12, 1234, 123456, 12345678][..]),
     ] {
         let built =
@@ -863,4 +862,42 @@ io trace (limit: U32): U32 =>
         let wat = disassemble(wasm);
         assert_eq!(wat.matches("call_indirect").count(), 0, "{name} dispatch");
     }
+}
+
+#[test]
+fn returned_generic_closures_keep_their_own_captures_across_types_and_edits() {
+    let project = TempProject::new().unwrap();
+    let helper = r#"
+func wrap (f: a -> a) -> (x: a): a => return f x
+pub func replace (v: a) => wrap (func (arg: a) => v)
+"#;
+    let main = r#"
+import * as helper from "./helper"
+import * as iter from "std/iter"
+
+func twice (x: a) => do iter.stream as src:
+  yield x
+  yield x
+
+io run (x: U32): U32 =>
+  let a = helper.replace (x + 1) 3u32
+  let b = helper.replace (x.to_u64 + 2u64) 5u64
+  let sum = twice b |> iter.fold (func acc -> v => acc + v) 0u64
+  return a + sum.to_u32
+"#;
+    let entry = project.write("main.sq", main).unwrap();
+    project.write("helper.sq", helper).unwrap();
+    let mut client =
+        ProjectClient::open_with_compiler(squidc_bin(), &entry, BuildOptions::default()).unwrap();
+    for (source, expected) in [
+        (helper.to_owned(), 20),
+        (helper.replace("=> v)", "=> arg)"), 13),
+    ] {
+        client.update("helper.sq", &source);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        assert_eq!(call_u32(built.wasm(), "run", 5), expected);
+        assert!(!disassemble(built.wasm()).contains("call_indirect"));
+    }
+    client.close().unwrap();
 }

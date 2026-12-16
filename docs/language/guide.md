@@ -1548,10 +1548,12 @@ func pair (x: U32) => do iter.stream as out:
   yield x + 1
 ```
 
-For a helper that always sends items straight to its caller, `yield ->`
-lets the compiler specialize the consumer directly. The explicit stream
-currently incurs extra indirect calls in the
+Use `yield ->` when the helper always sends items straight to its caller.
+Use the explicit form when you also want to pass `pair 8u32` to a pipeline.
+Both compile to direct calls in the
 [nested benchmark](../../benchmarks/stream-control-flow/README.md).
+Other ways of constructing or choosing a stream can still require
+indirect calls.
 
 Use `pair yield 8u32` to target the nearest builder or `pair yield[outer] 8u32`
 to target the enclosing one. Helpers may forward `yield` to other helpers.

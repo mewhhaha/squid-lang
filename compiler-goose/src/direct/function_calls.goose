@@ -3238,6 +3238,35 @@ recursive fn matchCoreEffectRows(g: Generator&, tm: const Module&, pat: u32, sit
     }
 }
 
+// A single return of "adapter (func ...)" constructs two closures. A
+// partial application runs neither body, so both facts dominate the caller
+// after inlining. A saturated adapter could run effects or choose a result.
+fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals) -> u32 {
+    let root = forwardingRoot(tm, body.root);
+    let n = tm.node(root);
+    if n.tag != core::Tag.apply || tm.node(n.a).tag != core::Tag.reference ||
+        tm.node(n.b).tag != core::Tag.closure { return 0; }
+    let target = g.resolve(tm, tm.reference(n.a));
+    if !g.hasUnit(target.unit) || target.binding == 0 || requiresEvidence(g, target) { return 0; }
+    let am .= g.units[target.unit - 1];
+    let adapter .= am.body(target.binding);
+    if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= 1 { return 0; }
+    let captures = tm.closureCaptures(n.b);
+    if captures.len > 4 { return 0; }
+    let params = tm.bodyParameters(body);
+    for binding in captures {
+        var found = false;
+        for param, at in params {
+            if param.binding != binding { continue; }
+            if !lambdaPlainCapture(g, g.s.vals[direct.start + at].ty, 0) { return 0; }
+            found = true;
+            break;
+        }
+        if !found { return 0; }
+    }
+    return root;
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -3302,13 +3331,18 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let can_flat_sum, _, _, _, sum_is_flat = canFlatten2VariantUnitSum(g, f, after, id);
         let cold_needs_inline = (can_flat_sum && !sum_is_flat) || has_own_param;
         let effective_cold = caller_is_cold && !cold_needs_inline;
-        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg;
+        var factory: u32 = 0;
+        if !has_value && !dest_here && !flat_sum_here && tagOf(g, after) == wasmty::Tag.function &&
+            !effective_cold && !is_cold && !g.s.replaying && evidence_context == 0 && !body.exported {
+            factory = returnedClosureRoot(g, tm, body, direct);
+        }
+        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || factory != 0;
         if has_direct_array_arg { skip_inline_for_tco = false; }
         let max_inline_depth: u32 = if effective_force_inline { 20 } else if effective_cold { 1 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, effective_force_inline, evidence_context, effective_cold);
+            let inlined, was_inlined, ierr = inlineSmall(g, f, target, direct, callee, after, id, elide_nan, effective_force_inline, evidence_context, effective_cold, factory);
             f.pending_flat_sum_node = 0;
             f.pending_dest_node = 0;
             if ierr != Error.none { return neverVal(), ierr; }
@@ -4105,7 +4139,7 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
     return (mask & bit) != 0;
 }
 
-recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0, cold_caller: bool = false) -> Val, bool, Error {
+recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, callee: Ty, after: Ty, id: u32, elide_nan: bool = false, force_inline: bool = false, evidence_context: u32 = 0, cold_caller: bool = false, factory: u32 = 0) -> Val, bool, Error {
     match g.s.instances[f.instance_id].key.kind { partial => { return neverVal(), false, Error.none; }, _ => {}, }
     var fn_ret = false;
     match tagOf(g, after) {
@@ -4637,7 +4671,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         f.pending_dest_node = body_root;
         f.pending_dest_used = false;
     }
-    let body_val, b_err = stmt(g, f, body_root);
+    let first_closure = f.known_closures_len;
+    let body_val, b_err = stmt(g, f, if factory != 0 { factory } else { body_root });
     let fallthrough_flat_used = f.pending_flat_sum_used;
     let fallthrough_flat_sum = f.pending_flat_sum;
     f.pending_flat_sum_node = 0;
@@ -4647,7 +4682,15 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.defer_f32_nan = saved_defer_nan;
     var final_err = b_err;
     if final_err == Error.none {
-        if use_flat_sum {
+        if factory != 0 && body_val.ty == after {
+            // Delivering through a join would materialize the partial and
+            // discard its captured lambda at close(). Keep the original
+            // locals and their concrete environments for this single exit.
+            for i in first_closure..f.known_closures_len {
+                f.known_closures[i].depth = exit - 1;
+            }
+            s.slots[slot] = emit::Slot { true, body_val, 0, Val {} };
+        } else if use_flat_sum {
             if body_val.ty != wasmty::never {
                 if fallthrough_flat_used {
                     if fallthrough_flat_sum.has_fail_branch && fallthrough_flat_sum.returned_null {
