@@ -1481,14 +1481,11 @@ func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
-Use `produce` when you want to emit several items or control when to stop.
-The expression after `produce` selects a builder. The compiler passes the
-block to that builder as a push source.
+Use `produce:` to return a lazy push source. The body starts when a
+consumer asks for items. The default form needs no import.
 
 ```squid
-import * as iter from "std/iter"
-
-func pair (x: U32) => produce iter.stream:
+func pair (x: U32) => produce:
   yield x
   yield x + 1
 
@@ -1503,11 +1500,35 @@ the source, while `continue` asks for the next item. The compiler handles
 the consumer state and stop signal. Inside the producer, `return ()`
 finishes the source early.
 
-`iter.stream` is an ordinary function in `std/iter`. It keeps the source
-lazy. You can substitute your own builder, even `func custom source => source`
-for a simple pass-through. A loop can consume the resulting push source
-directly. A builder can also return a different type. For example,
-`produce iter.collect_array:` runs the source and returns an owned array.
+Supply a function after `produce` to transform or consume the source.
+The function receives the whole source once. Here `doubled` uses `iter.map`
+to transform each item lazily. The eager builder `iter.collect_array` runs
+the source immediately and returns an owned array.
+
+```squid
+import * as iter from "std/iter"
+
+func doubled source => source |> iter.map (func x => x * 2u32)
+
+func doubled_pair (x: U32) => produce doubled:
+  yield x
+  yield x + 1
+
+func values (x: U32) => produce iter.collect_array:
+  doubled_pair yield x
+
+func sum_items source => source |> iter.fold (func acc -> x => acc + x) 0u32
+
+func total (x: U32) => produce sum_items:
+  doubled_pair yield x
+```
+
+`for x in doubled_pair 7u32:` visits 14 and 16. Breaking after 14 skips
+the second yield. Calling `values 7u32` returns `#[14, 16]`. The forwarding
+statement `doubled_pair yield x` sends the transformed items straight to
+the collector. The custom eager builder `sum_items` consumes the source
+with a fold, so `total 7u32` returns 30 without building an array.
+The explicit pass-through builder `iter.stream` still works.
 
 Use a scoped builder to send some items to an outer consumer while
 producing a local result. A helper can send items to either destination.
@@ -1516,12 +1537,12 @@ producing a local result. A helper can send items to either destination.
 import * as builder from "std/builder"
 import * as iter from "std/iter"
 
-func pair (x: U32) => produce iter.stream:
+func pair (x: U32) => produce:
   yield x
   yield x + 1
 
 func numbers (limit: U32): #[U32] =>
-  let source = produce[outer] iter.stream:
+  let source = produce[outer]:
     let picked = produce[inner] scoped builder.first ():
       yield[outer] 7u32
       pair yield[inner] 8u32

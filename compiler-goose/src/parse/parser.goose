@@ -1181,6 +1181,16 @@ recursive fn parse_lambda_body(p: Parser&,source: const u8[:],tokens: const Toke
    // expressions still need their own result destination.
    if at(p,tokens,t_kw_do)&&peek(p,tokens,1)==t_colon {
     body=do_block(p,source,tokens,false);
+   } else if at(p,tokens,t_kw_produce) {
+    // A bare producer returns a source. Keep its generated step and seed
+    // out of the enclosing function's curried parameter list.
+    let start=current(p,tokens).start;
+    body=expression(p,source,tokens);
+    if p.failure==Error.none && p.tree.node(body).tag==a_lambda {
+     let ret=add(p,tokens,a_function_return_stmt,body,0,0,start);
+     body=list_node(p,tokens,a_block,[ret],start);
+     is_suite_body=true;
+    }
    } else {body=expression(p,source,tokens);}
   }
  }
@@ -2353,7 +2363,7 @@ recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:
  let token=advance(p,tokens);
  let start=token.start;
  let label=producer_label(p,source,tokens,token.end);
- let builder=application(p,source,tokens,false);
+ let builder: Id=if at(p,tokens,t_colon) {0} else {application(p,source,tokens,false)};
  expect(p,tokens,t_colon);
  if p.failure!=Error.none {return 0;}
  let serial=p.collection_names;
@@ -2373,6 +2383,7 @@ recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:
  p.use_adapter=adapter;
  if p.failure!=Error.none { return 0; }
  let producer=finish_producer(p,tokens,"",serial,state,initial,step,binding,block_,start);
+ if builder==0 {return producer;}
  return add(p,tokens,a_apply,builder,producer,0,start);
 }
 

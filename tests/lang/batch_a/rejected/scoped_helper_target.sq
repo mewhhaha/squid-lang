@@ -1,7 +1,7 @@
 // rejects: GPU_FRONTEND_SYNTAX_ERROR
 import * as iter from "std/iter"
 
-func bad (x: U32) => produce iter.stream:
+func bad (x: U32) => produce:
   yield[caller] x
 
 io trace (): U32 =>

@@ -13,7 +13,7 @@ the same visible digits as the issue reference.
 Use `--push` for two nested push traversals. Both `push.sq` and
 `push_manual.sq` limit each child stream to two items and vary the downstream
 limit before folding. Neither materializes a collection. The loop version
-uses 20 lines (660 bytes) versus 35 lines (1,572 bytes) for explicit
+uses 20 lines (648 bytes) versus 35 lines (1,572 bytes) for explicit
 callbacks. The manual version carries an exit tag to distinguish
 `break`, `continue[group]` and `break[group]` from downstream cancellation.
 
@@ -23,7 +23,7 @@ from a second helper call. The expected result is a prefix of 123456789.
 Limits 0 through 10 cover zero demand, stops inside the helper, stops on
 the group tail, and normal completion. Each local stop skips a trap.
 The manual version uses 28 lines (987 bytes) and an explicit `@[inline]`
-hint. The producer version uses 19 lines (566 bytes) and needs no hint.
+hint. The producer version uses 19 lines (542 bytes) and needs no hint.
 Both versions import the same `std/builder` module.
 
 From the repository root, build the release compiler and run the following
@@ -65,7 +65,7 @@ Wasm grew from 6,928 to 7,038 bytes.
 `nested.sq` uses one ordinary helper for both destinations.
 
 ```squid
-func pair (x: U32) => produce iter.stream:
+func pair (x: U32) => produce:
   yield x
   yield x + 1
 ```
@@ -80,26 +80,32 @@ compiler built at the same revision as that file.
 
 ```sh
 prior=$(mktemp -d)
-git show cb758573:benchmarks/stream-control-flow/nested_stream.sq > "$prior/nested.sq"
+git show c3200c63:benchmarks/stream-control-flow/nested.sq > "$prior/nested.sq"
 WTIME_AOT_BIN=/path/to/wtime-aot taskset -c 4 python3 benchmarks/stream-control-flow/run.py \
-  --nested --native --baseline /path/to/cb758573/squidc-goose \
+  --nested --native --baseline /path/to/c3200c63/squidc-goose \
   --baseline-source "$prior/nested.sq"
 ```
 
-On the nested workload, the previous explicit stream and the new producer
-generated **byte-identical Wasm** (SHA-256 prefix `77fe4ae49d278e5f`) with
-zero indirect calls. All 11 traces passed. Medians over 15 alternating
-rounds pinned to CPU 4 on a Ryzen 7 7800X3D were as follows.
+The default producer emits 159 fewer Wasm bytes (2.2% smaller) and keeps
+zero indirect calls in the nested benchmark. All 11 traces passed. Medians
+from 15 alternating rounds on CPU 4 of a Ryzen 7 7800X3D were as follows.
 
 | Implementation | Compile CPU | Compile wall | Wasm bytes | V8 ns/call | Wtime ns/call |
 |---|---:|---:|---:|---:|---:|
-| Explicit stream at cb758573 | 130.49 ms | 137.98 ms | 7,156 | 27.67 | 36.48 |
-| Hand-written callbacks on this branch | 135.33 ms | 143.10 ms | 6,652 | 26.31 | 36.66 |
-| `produce iter.stream` | 135.09 ms | 141.56 ms | 7,156 | 29.31 | 33.89 |
+| Explicit `iter.stream` at c3200c63 | 136.38 ms | 154.87 ms | 7,156 | 28.09 | 35.58 |
+| Hand-written callbacks on this branch | 135.66 ms | 171.67 ms | 6,652 | 27.34 | 35.76 |
+| Default `produce:` | 137.08 ms | 185.80 ms | 6,997 | 27.68 | 36.34 |
 
-Compile CPU time rose 3.5% against the previous syntax in this run.
-The two identical binaries measured differently, so the small runtime
-differences do not establish a speedup or slowdown.
+The initial compile wall-time increase did not repeat. A second test
+rotated through all six orders of the old explicit, new explicit and new
+default builds, discarding the first cycle. Across 36 measured builds each,
+median wall times were 142.23, 136.99 and 141.83 ms. Median CPU times were
+134.43, 130.74 and 131.45 ms. Both explicit builds produced identical Wasm.
+The default ran 1.5% faster in V8 and 2.1% slower in Wtime in the first test.
+
+The [explicit adapter benchmark](https://github.com/mewhhaha/squid-lang/blob/c3200c63/benchmarks/stream-control-flow/README.md#producer-syntax-and-returned-closures)
+compared the previous producer syntax with `produce iter.stream:` and
+found byte-identical Wasm.
 
 The [earlier paired benchmark](https://github.com/mewhhaha/squid-lang/blob/cb758573/benchmarks/stream-control-flow/README.md#returned-generic-closures)
 isolates the compiler change that kept generic closure captures through a

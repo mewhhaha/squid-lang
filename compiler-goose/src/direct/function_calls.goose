@@ -3238,20 +3238,25 @@ recursive fn matchCoreEffectRows(g: Generator&, tm: const Module&, pat: u32, sit
     }
 }
 
-// A single return of "adapter (func ...)" constructs two closures. A
-// partial application runs neither body, so both facts dominate the caller
-// after inlining. A saturated adapter could run effects or choose a result.
+// A single returned lambda, optionally passed to a partial adapter,
+// constructs closures without running either body. Their capture facts
+// dominate the caller after inlining. A saturated adapter could run effects
+// or choose a result.
 fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals) -> u32 {
     let root = forwardingRoot(tm, body.root);
     let n = tm.node(root);
-    if n.tag != core::Tag.apply || tm.node(n.a).tag != core::Tag.reference ||
-        tm.node(n.b).tag != core::Tag.closure { return 0; }
-    let target = g.resolve(tm, tm.reference(n.a));
-    if !g.hasUnit(target.unit) || target.binding == 0 || requiresEvidence(g, target) { return 0; }
-    let am .= g.units[target.unit - 1];
-    let adapter .= am.body(target.binding);
-    if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= 1 { return 0; }
-    let captures = tm.closureCaptures(n.b);
+    var closure = root;
+    if n.tag != core::Tag.closure {
+        if n.tag != core::Tag.apply || tm.node(n.a).tag != core::Tag.reference ||
+            tm.node(n.b).tag != core::Tag.closure { return 0; }
+        let target = g.resolve(tm, tm.reference(n.a));
+        if !g.hasUnit(target.unit) || target.binding == 0 || requiresEvidence(g, target) { return 0; }
+        let am .= g.units[target.unit - 1];
+        let adapter .= am.body(target.binding);
+        if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= 1 { return 0; }
+        closure = n.b;
+    }
+    let captures = tm.closureCaptures(closure);
     if captures.len > 4 { return 0; }
     let params = tm.bodyParameters(body);
     for binding in captures {

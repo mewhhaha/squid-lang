@@ -17,7 +17,7 @@ test "a labeled jump keeps the owned accumulator and skips the group tail":
 
 @[test.suite]
 test "cancellation prevents all later producer effects":
-  let source = produce iter.stream:
+  let source = produce:
     for g in 1u32..4:
       for c in 1u32..3:
         yield g * 10 + c
@@ -58,7 +58,7 @@ test "the producer state stays separate from visible loop carries":
 
 @[test.suite]
 test "take zero does not enter the producer":
-  let source = produce iter.stream:
+  let source = produce:
     @panic "ran a producer with no demand"
     yield 1u32
     return ()
@@ -69,7 +69,7 @@ test "take zero does not enter the producer":
 
 @[test.suite]
 test "an effectful producer stays lazy and stops at the consumer boundary":
-  let source = produce iter.stream:
+  let source = produce:
     for x in 1u32..5:
       use test.holds "producer stops at two" (x <= 2)
       if x > 0: yield x
@@ -78,9 +78,9 @@ test "an effectful producer stays lazy and stops at the consumer boundary":
     |> iter.collect_array
   use test.eq "prefix" #[1u32, 2] values
 
-func custom source => source
+func doubled source => source |> iter.map (func x => x * 2u32)
 
-func pair (x: U32) => produce custom:
+func pair (x: U32) => produce doubled:
   yield x
   yield x + 1
   @panic "ran after for stopped"
@@ -89,6 +89,6 @@ func pair (x: U32) => produce custom:
 test "for consumes a custom push producer and cancels it on break":
   let digits = 0u32
   for x in pair 7u32:
-    digits := self * 10 + x
-    if x == 8: break
-  use test.eq "two items" 78u32 digits
+    digits := self * 100 + x
+    if x == 16: break
+  use test.eq "two doubled items" 1416u32 digits

@@ -775,13 +775,15 @@ Range       = Expression ".." Expression
   guards, and result during traversal without building an intermediate
   collection. If a consumer stops early, the source returns immediately without
   evaluating any further qualifiers.
-- `produce builder:` applies the builder expression to a push source with
-  the same callback and owned initial accumulator as a stream comprehension.
+- `produce:` evaluates to a lazy push source with the same callback and
+  owned initial accumulator as a stream comprehension. Its body runs only
+  during traversal. This form requires no builder or module import.
+  `produce builder:` applies the builder expression to that source once.
   The builder controls when to run the source and determines the result type.
-  Any function accepting that source can serve as the builder. The optional
-  label in `produce[label] builder:` names a lexical destination and
-  introduces no value binding. The opening bracket must touch `produce`.
-  The keyword `produce` is reserved. A `do adapter:` block retains its
+  Any function accepting that source can serve as the builder. Both forms
+  accept an optional lexical destination, as in `produce[label]:` and
+  `produce[label] builder:`. The opening bracket must touch `produce`.
+  A label introduces no value binding. A `do adapter:` block retains its
   ordinary `use` semantics.
 - In the producer's statement suite, including loops and conditional branches,
   `yield item` and `yield[label] item` evaluate one item and invoke the step
@@ -801,8 +803,8 @@ Range       = Expression ".." Expression
   to address a surrounding loop.
 - A scoped builder retains the surrounding producer destinations. `yield`
   selects the nearest one and `yield[label]` selects the innermost matching
-  label. An ordinary `produce builder:` starts a fresh scope because
-  its builder may defer the work. Neither a nested function nor an expression
+  label. Both `produce:` and `produce builder:` start a fresh scope because
+  the source may run later. Neither a nested function nor an expression
   suite has implicit access to a caller's emitter.
 - A helper is an ordinary function returning a push source. At the head of
   a producer statement, `helper yield args` or `helper yield[label] args`
