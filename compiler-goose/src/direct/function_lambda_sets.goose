@@ -327,7 +327,9 @@ fn canonicalKnownClosureMatches(g: Generator&, kc: KnownClosure) -> bool {
 // instance for a canonical closure literal.
 fn getOrCreateCanonicalLambda(g: Generator&, f: Fn&, unit: u32, node: u32, ty: Ty, cap_tys: const Ty[4]&, cap_count: i64, id: u32) -> u32, bool, Error {
     let key = InstanceKey { emit::InstanceKind.lambda, unit, node, ty, 0xffffffff, 0 };
-    let existing, present = g.find(key);
+    let capture_types = Tys { g.s.tys.len as u32, cap_count as u32 };
+    for ci in 0..cap_count { g.s.tys.push(cap_tys[ci]); }
+    let existing, present = g.findWithCaptures(key, capture_types);
     if present { return existing, true, Error.none; }
     if g.s.parallel_readonly {
         g.s.parallel_aborted = true;
@@ -336,8 +338,6 @@ fn getOrCreateCanonicalLambda(g: Generator&, f: Fn&, unit: u32, node: u32, ty: T
     let cm .= g.units[unit - 1];
     let arrow = g.types.node(ty);
     if arrow.tag != wasmty::Tag.function { return 0, false, Error.none; }
-    let capture_types = Tys { g.s.tys.len as u32, cap_count as u32 };
-    for ci in 0..cap_count { g.s.tys.push(cap_tys[ci]); }
     let parameters = g.saveTys([arrow.a]);
     let made, err = g.addInstanceWith(key, Env {}, parameters, arrow.b, true, capture_types, cm, id);
     if err != Error.none { return 0, false, err; }

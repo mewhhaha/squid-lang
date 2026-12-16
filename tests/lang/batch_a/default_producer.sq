@@ -1,12 +1,18 @@
 import * as test from "std/test"
 
+// The generated traversal protocol must survive unrelated local names.
+type Step is data = $Step U32
+func continue_with (n: U32): Step => $Step n
+func stop_with (n: U32): Step => $Step n
+
 func pair (x: U32) => produce:
   yield x
   yield x + 1
 
 @[test.suite]
 test "a default producer can be traversed without importing iter":
-  let total = 0u32
+  let $Step seed = continue_with 0u32
+  let $Step total = stop_with seed
   for x in pair 7u32:
     total := self + x
   use test.eq "both values" 15u32 total
@@ -21,3 +27,26 @@ test "a named default producer stops before its next effect":
     found := x
     break
   use test.eq "first value" 7u32 found
+
+func squares (xs: [U32]): [U32] =>
+  [x * x | x <- xs]
+
+func decimal (xs: [U32]): U32 =>
+  let result = 0u32
+  for x in xs:
+    result := self * 10 + x
+  return result
+
+@[test.suite]
+test "a stream annotation carries the item type through a transformation":
+  use test.eq "squares" 49u32 (decimal (squares (pair 2u32)))
+  let items: [U32] = pair 1u32
+  use test.eq "separate consumers on exclusive paths" 12u32 (if true then decimal items else decimal items)
+
+@[test.suite]
+test "a stream input borrows collections without spending the owner":
+  let xs = #[9u32, 1, 2, 3]
+  use test.eq "array" 9123u32 (decimal xs)
+  use test.eq "view" 149u32 (decimal (squares (&xs[1..])))
+  use test.eq "empty view" 0u32 (decimal (&xs[1..1]))
+  use test.eq "original remains available" 9u32 xs[0]

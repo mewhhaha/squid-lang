@@ -1458,9 +1458,29 @@ func sum_prefixes (rows: #[#[U32]]): U32 =>
 The inner producer stops at the jump. The outer producer then resumes
 with the updated total. The loop needs no intermediate collection. You
 can also name a pipeline with `let` or write a source function that takes
-a consumer and an owned seed. The compiler chooses this protocol when
-it can see the function type at the loop. A completely untyped parameter
-in a generic loop still asks for `iter` and `next`.
+a consumer and an owned seed. A generic loop also works when different
+calls supply an array, a view, a cursor or a producer.
+
+Write `[U32]` for a stream of unsigned integers. An input parameter with
+this annotation accepts a collection or view directly. The function can
+traverse it once. A returned stream defers traversal until its consumer
+starts.
+
+```squid
+func squares (xs: [U32]): [U32] =>
+  [x * x | x <- xs]
+
+func first_square (xs: &[U32]): U32 =>
+  for x in squares xs:
+    return x
+  return 0u32
+```
+
+The early return stops the source after the first element. No array of
+squares is built. To traverse a source twice, call its producer function
+twice or explicitly collect the items. A second read of a named stream
+on the same path reports `spent_value`. Separate branches can each take
+the stream when only one branch runs.
 
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than

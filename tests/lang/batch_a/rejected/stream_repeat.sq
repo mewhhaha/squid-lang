@@ -1,0 +1,10 @@
+// rejects: spent_value
+import * as iter from "std/iter"
+
+io run (n: U32): U32 =>
+  let xs = produce:
+    yield n
+  let sum = 0u32
+  for i in 0u32..2:
+    sum := self + (xs |> iter.sum)
+  return sum

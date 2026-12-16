@@ -768,6 +768,18 @@ Range       = Expression ".." Expression
 - Comprehensions (`#[... | ...]`, `%[... | ...]`, `~[... | ...]`) and spreads
   (`#[a, ...xs]`, `%[a, ...xs]`, `~[a, ...xs]`) accept arrays, packed arrays,
   sequences, ranges (`0..n`), and any iterable.
+- A standalone `[a]` in a type position denotes a push stream of items
+  of type `a`. Brackets after a type constructor still delimit arguments,
+  as in `Result [a, b]`. The stream carries a fresh accumulator type and
+  an effect row shared by the consumer step and the traversal. Its
+  representation is `(own s -> (a -> Step s ! { | e })) -> (own s -> Step s ! { | e })`.
+  A named stream is consumed by a read, including transfer to another
+  binding. The ordinary control-flow rules for spent values apply.
+- A named parameter `(xs: [a])` binds a lazy traversal of the supplied
+  iterable, equivalent to `let xs: [a] = [x | x <- input]` with a fresh
+  input binding. The argument is evaluated once. Traversing a borrowed
+  array or view leaves its owner available after the last use. The
+  adapter preserves the producer's effects and propagates an early stop.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`
@@ -1096,9 +1108,20 @@ let score = fork world:
     an enclosing loop or an early function return stops each intervening
     push traversal and resumes at its lexical destination. Producers must
     propagate a consumer stop before producing another item.
-  - Protocol selection uses the source type at loop checking time. An
-    unconstrained generic source still uses the cursor protocol. Ranges
-    and indexed storage retain their direct traversal rules.
+  - Ranges and known indexed storage retain direct traversal. Known
+    function sources receive the step and seed directly. Other known
+    iterables use `iter` and `next`. When the receiver type is unresolved,
+    the loop constrains the consumer and seed together and selects
+    `drive_steps` at specialization. The prelude supplies function,
+    array and view implementations and a default that calls `iter` once
+    and `next` until exhaustion or a stop. A cursor can perform effects
+    on each pull. No pull is issued after a consumer stops.
+  - A push step takes ownership of its state. If a loop carries an
+    unowned, non-scalar parameter, an unresolved source must support
+    cursor traversal. For example, updating the count in a borrowed
+    record need not consume the record's other fields. To use a push
+    source here, carry just the scalar count and update the record
+    after the loop, or take ownership of the record.
   - `for[label]? pat := in place:` (value-semantic in-place element update;
     `for let pat := in` is rejected). `place` must denote a local variable or
     field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned

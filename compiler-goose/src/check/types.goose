@@ -291,6 +291,9 @@ fn numericName(id: Id) -> const u8[:] {
         _ => { return ""; },
     }
 }
+// Like the array and function receiver IDs, this one belongs only to
+// the prelude. Its members supply default implementations for cursors.
+let iterable_receiver: u32 = none - 4;
 fn receiverIdentity(value: Node) -> opt::Option<NominalIdentity> {
     match value.tag {
         nominal => { return opt::Option<NominalIdentity> { true, NominalIdentity { value.a, value.b , ..} , ..}; },

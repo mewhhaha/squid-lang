@@ -1560,3 +1560,42 @@ pub func String.replace (value: String) -> (needle: String) -> (replacement: Str
       out := Array.extend_view self (&s[pos..hit])
     out := Array.extend_view self (&r[0..r.length])
     pos := hit + n.length
+
+// The generic loop protocol. Indexed inputs retain a direct loop. Other
+// iterables can use the default traversal of their iter/next cursor.
+@[inline]
+pub func Function.drive_steps (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    return use source step seed
+
+@[inline]
+pub func Array.drive_steps (values: #[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
+  let state = continue_with seed
+  for x in values:
+    use next <- step state.value x
+    if not next.more: return next
+    state := next
+  return state
+
+@[inline]
+pub func View.drive_steps (values: &[a]) -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
+  let state = continue_with seed
+  for x in values:
+    use next <- step state.value x
+    if not next.more: return next
+    state := next
+  return state
+
+@[inline]
+pub func Iterable.drive_steps values -> (step: own acc -> (a -> Step acc ! { | e })) -> (seed: own acc): Step acc ! { | e } =>
+  use cursor <- values.iter
+  let state = continue_with seed
+  for ever:
+    use pair <- cursor.next
+    let $Just (item, rest) = pair else:
+      return state
+    use next <- step state.value item
+    if not next.more: return next
+    state := next
+    cursor := rest
