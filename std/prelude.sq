@@ -223,13 +223,43 @@ pub func F32.lerp_angle left -> right -> weight =>
   let difference = F32.sub (F32.wrap 6.283185307 (F32.add (F32.sub right left) 3.141592654)) 3.141592654
   return F32.add left (F32.mul difference weight)
 
-// Split 2*pi keeps range reduction accurate for |radians| <= 8192.
-// Outside that explicit range, trig returns NaN instead of inaccurate geometry.
+// Keep the low 64 fractional bits of 2^(exponent-150) / (2*pi).
+// The three limbs are floor(2^192 / (2*pi)), most significant first.
+// Multiplying the window by the 24-bit significand loses less than 2^-40
+// turns. Unsigned wrap discards whole turns without subtracting large floats.
+@[noinline]
+func f32_large_radians (value: F32): F32 =>
+  let bits = @f32.to_bits value
+  let exponent = (bits >> 23) & 255
+  if exponent == 255:
+    return F32.div 0.0 0.0
+  let high = 0x28be60db9391054au64
+  let middle = 0x7f09d5f47d4d3770u64
+  let low = 0x36d8a5664f10e410u64
+  let offset = 278 - exponent
+  let shift = @u32.to_u64 (offset & 63)
+  let a = if offset >= 128 then high else if offset >= 64 then middle else low
+  let b = if offset >= 128 then 0u64 else if offset >= 64 then high else middle
+  let scale = if shift == 0u64 then a else (a >> shift) | (b << (64u64 - shift))
+  let mantissa = @u32.to_u64 ((bits & 0x7fffff) | 0x800000)
+  let phase = @u32.to_i32 (@u64.to_u32 ((scale * mantissa) >> 32u64))
+  let radians = F32.mul (@i32.to_f32 phase) 1.4629180792671596e-9
+  return if value < 0.0 then F32.neg radians else radians
+
+// Split 2*pi keeps range reduction fast for common angles.
 pub func f32_reduced_radians value =>
   if F32.gt (F32.abs value) 8192.0:
-    return F32.div 0.0 0.0
+    return f32_large_radians value
   let turns = F32.floor (F32.add (F32.mul value 0.15915494309189535) 0.5)
   return F32.sub (F32.sub value (F32.mul turns 6.28125)) (F32.mul turns 0.001935307179586477)
+
+// Angular speed in radians per second. Reduce the angle before returning
+// a positive phase so a long-running clock does not need to be reset.
+pub func F32.phase (seconds: F32) -> (speed: F32): F32 =>
+  let radians = F32.mul seconds speed
+  if F32.gt (F32.abs radians) 8192.0:
+    return F32.wrap 6.283185307 (f32_large_radians radians)
+  return F32.wrap 6.283185307 radians
 
 // Fold to [-pi/2, pi/2], then evaluate the degree-11 Taylor polynomial.
 pub func f32_sin_reduced angle =>

@@ -3573,7 +3573,16 @@ fn transformTupleStorageField(self_: Engine&, op: ops::Op, field: u32, argument:
 recursive fn storageApplication(self_:Engine&,id:u32)->opt::Option<u32>,Error {var head=id;var backwards:u32[3]=[0;3];var count:i64=0;while self_.tree.node(head).tag==ast::tag_apply {let application=self_.tree.node(head);if count<backwards.len {backwards[count]=application.b;}count+=1;head=application.a;}let syntax=self_.tree.node(head);var operation=opt::none<ops::Op>();if syntax.tag==ast::tag_intrinsic {operation=ops::lookup(self_.pool.get(syntax.a));}else if syntax.tag==ast::tag_name {let builtin=ops::lookupBare(self_.pool.get(syntax.a));if builtin.present && !self_.lookup(syntax.a).present {let existing,err=self_.globalBinding(syntax.a);if err!=Error.none {return opt::none<u32>(),err;}if !existing.present {operation=builtin;}}}if !operation.present {return opt::none<u32>(),Error.none;}let op=operation.value;if count!=ops::arity(op) {let err=self_.diagnostic(Code.call_arity,id);if err!=Error.none {return opt::none<u32>(),err;}let root,err=self_.types.fresh();return opt::some(root),err;}let first=backwards[count-1];let input,err=self_.expression(first);if err!=Error.none {return opt::none<u32>(),err;}let resolved,err=self_.types.resolve(input,0);if err!=Error.none {return opt::none<u32>(),err;}let kind=storage::info(self_.types,resolved);let element=storage::readableElement(self_.types,resolved);let result,err=storageOperation(self_,id,op,first,input,resolved,kind,element,backwards[..count]);return opt::some(result),err;}
 recursive fn storageOperation(self_:Engine&,id:u32,op:ops::Op,first:u32,input:u32,resolved:u32,kind:opt::Option<storage::Info>,element:opt::Option<u32>,backwards:const u32[:])->u32,Error {var result=types::unit;var valid=true;let index_element=storage::indexReadableElement(self_.types,resolved);let iter_element=storage::iterableElement(self_.types,resolved);let is_owned_packed=storage::isOwnedPacked(self_.types,resolved);let is_owned_seq=storage::isOwnedSeq(self_.types,resolved);let seq_elem=storage::seqElement(self_.types,resolved);let is_growable=self_.types.node(resolved).tag==types::Tag.array || is_owned_packed || is_owned_seq;match op {
  ref=>{var place=first;while self_.tree.node(place).tag==ast::tag_group {place=self_.tree.node(place).a;}valid=self_.tree.node(place).tag==ast::tag_name || self_.tree.node(place).tag==ast::tag_field_access;let root,err=storage::make(self_.types,storage::ref,input);if err!=Error.none {return 0,err;}result=root;},
- at,link,view,full_view,suffix_view=>{valid=element.present && (op!=ops::Op.link || !kind.present || kind.value.kind==storage::sized_array);let target,err=self_.knownOrFresh(element);if err!=Error.none {return 0,err;}var target_kind=storage::view;if op==ops::Op.at {target_kind=storage::ref;}else if op==ops::Op.link {target_kind=storage::link;}let root,err=storage::make(self_.types,target_kind,target);if err!=Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=Error.none {return 0,err;}let err=self_.constrain(value,types::u32_type,argument);if err!=Error.none {return 0,err;}}},
+ at,link,view,full_view,suffix_view=>{valid=element.present && (op!=ops::Op.link || !kind.present || kind.value.kind==storage::sized_array);let target,err=self_.knownOrFresh(element);if err!=Error.none {return 0,err;}
+    // Infer the element now, but let the caller supply the contiguous
+    // storage kind. Packed arrays and sequences cannot provide a view.
+    if self_.types.node(resolved).tag==types::Tag.variable &&
+       (op==ops::Op.view || op==ops::Op.full_view || op==ops::Op.suffix_view) {
+        let cerr=self_.constrainIndexed(input,target,first,storage::contiguous_read);
+        if cerr!=Error.none {return 0,cerr;}
+        valid=true;
+    }
+    var target_kind=storage::view;if op==ops::Op.at {target_kind=storage::ref;}else if op==ops::Op.link {target_kind=storage::link;}let root,err=storage::make(self_.types,target_kind,target);if err!=Error.none {return 0,err;}result=root;for argument in backwards[..backwards.len-1] {let value,err=self_.expression(argument);if err!=Error.none {return 0,err;}let err=self_.constrain(value,types::u32_type,argument);if err!=Error.none {return 0,err;}}},
  load=>{valid=kind.present && (kind.value.kind==storage::ref || kind.value.kind==storage::link);if valid {result=kind.value.element;}else {let value,err=self_.types.fresh();if err!=Error.none {return 0,err;}result=value;}},
  zip,unzip,sequence=>{return tupleStorageOperation(self_,op,first,resolved,0);},
  map_tuple,folds=>{return tupleStorageOperation(self_,op,first,resolved,backwards[0]);},
@@ -7720,7 +7729,7 @@ recursive fn constrainIndexed(self_:Engine&,owner:u32,element:u32,source:u32,mod
  let actual=storage::collectionElement(self_.types,self_.types.head(root,0),mode);
  if actual.present {return self_.constrain(element,actual.value,source);}
  if self_.types.node(root).tag==types::Tag.variable {
-  var deferred = mode == storage::indexed_write;
+  var deferred = mode == storage::indexed_write || mode == storage::contiguous_read;
   if !deferred {
    let receiver=self_.tree.node(source).a;
    let binding=self_.resolved[receiver];
@@ -12678,7 +12687,21 @@ for access,index in work.reverse.items {
  // In-place storage updates have the same leaf type. Their projected
  // fields need writable access, without a type-changing record update.
  let preserves_leaf_type=self_.isStorageWriteCall(statement.b) && self_.types.head(value,0)==self_.types.head(ty,0);
- if preserves_leaf_type && !reflective && first_index==work.reverse.items.len {
+ // The update constraint describes only the replacement. When a
+ // method is selected on self, it also needs the old projected type.
+ // Keep the result independent for methods that change the field type.
+ var uses_receiver=false;
+ if self_.bindings[self_binding].read {
+     let leaf=self_.types.head(ty,0);
+     for requirement in self_.pending[projection_requirements_end..] {
+         if requirement.value.kind==types::ObligationKind.field &&
+            self_.types.head(requirement.value.ty,0)==leaf {
+             uses_receiver=true;
+             break;
+         }
+     }
+ }
+ if (preserves_leaf_type || uses_receiver) && !reflective && first_index==work.reverse.items.len {
      for &pending in self_.pending[projection_requirements_start..projection_requirements_end] {
          if pending.value.kind==types::ObligationKind.writable_field {
              pending.covered=false;
@@ -13036,7 +13059,13 @@ recursive fn attemptPendingBody(self_:Engine&,index:i64,pending:PendingObligatio
   let owner=self_.types.node(root);match owner.tag {variable,projection=>{return false,Error.none;},_=>{},}
   let element=storage::collectionElement(self_.types,self_.types.head(root,0),constraint.signature);
   if element.present {let err=self_.constrain(element.value,constraint.result,constraint.source);if squid_error::failed(err) {return false,err;}}
-  else {let err=self_.diagnostic(Code.type_mismatch,constraint.source);if squid_error::failed(err) {return false,err;}}
+  else {
+   let err=self_.diagnostic(Code.type_mismatch,constraint.source);
+   if squid_error::failed(err) {return false,err;}
+   if constraint.signature==storage::contiguous_read {
+    self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText("Borrowing a slice requires a contiguous array or view"));
+   }
+  }
   self_.pending[index].solved=true;return true,Error.none;
  },
  type_head=>{let head,err=self_.witnessResult(constraint.ty);if squid_error::failed(err) {return false,err;}let root,err=self_.types.resolve(head,0);if squid_error::failed(err) {return false,err;}if types::isVar(self_.types.node(root).tag) {return false,Error.none;}let err=self_.constrain(head,constraint.result,constraint.source);if squid_error::failed(err) {return false,err;}self_.pending[index].solved=true;return true,Error.none;},

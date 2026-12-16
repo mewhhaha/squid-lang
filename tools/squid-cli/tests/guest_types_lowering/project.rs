@@ -174,3 +174,42 @@ const subtract = func left => return func right => return @u32.sub left right
     assert_call(&mut guest, "subtract_entry", U32(22), U32(u32::MAX - 1));
     assert_call(&mut guest, "grouped", U32(37), U32(37));
 }
+
+#[test]
+fn projected_views_and_self_methods_resolve_at_importing_callers() {
+    let build = project(
+        [
+            (
+                "main.sq",
+                r#"import * as op from "./operations"
+type Data = { items: #[U32] }
+type Nested = { inner: Data }
+io run (n: U32): U32 =>
+  let v: Data = { items: #[1, 2] }
+  v := op.reset v
+  let w: Nested = { inner: v }
+  w := op.add n w
+  return op.sum w.inner
+"#,
+            ),
+            (
+                "operations.sq",
+                r#"pub func reset (own v) =>
+  v.items := self.truncate 0
+  return v
+pub func add (x: U32) -> (own v) =>
+  v.inner.items := self.push x
+  return v
+pub func sum v => total &v.items[..]
+func total (xs: &[U32]) =>
+  let sum = 0
+  for x in xs:
+    sum := self + x
+  return sum
+"#,
+            ),
+        ],
+        &BuildOptions::default(),
+    );
+    assert_call(&mut instantiate(&build), "run", U32(42), U32(42));
+}

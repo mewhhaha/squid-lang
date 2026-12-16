@@ -7295,16 +7295,48 @@ fn lint_prefer_prelude(
                             "push" | "reserve" | "truncate" | "push_front" | "insert",
                         ) if arg1.is_some_and(|a| a.kind == TokKind::Ident && a.text == "self") => {
                             let a = arg1.unwrap();
+                            // A raw intrinsic can be polymorphic even when its
+                            // prelude method is not. Only offer edits for known
+                            // receivers on the same rebinding statement.
+                            let receiver = find_rebind_in_slice(line).and_then(|(root, assign)| {
+                                let name = line[root].text.as_str();
+                                match &line[root + 1..assign] {
+                                    [] => var_storage_kinds.get(name).copied(),
+                                    [dot, field] if dot.text == "." => {
+                                        let ty = var_type_names.get(name)?;
+                                        type_field_storage_kinds
+                                            .get(&(*ty, field.text.as_str()))
+                                            .copied()
+                                    }
+                                    _ => None,
+                                }
+                            });
+                            let known = match receiver {
+                                Some(
+                                    StorageExtendKind::Array | StorageExtendKind::ArrayOfViews,
+                                ) => {
+                                    matches!(op, "push" | "reserve" | "truncate")
+                                }
+                                Some(StorageExtendKind::Packed) => matches!(op, "push" | "reserve"),
+                                Some(StorageExtendKind::Seq) => op != "truncate",
+                                Some(StorageExtendKind::View) | None => false,
+                            };
                             out.push(LintDiagnostic {
                                 code: "RAW_INTRINSIC",
-                                severity: LintSeverity::Warning,
+                                severity: if known {
+                                    LintSeverity::Warning
+                                } else {
+                                    LintSeverity::Hint
+                                },
                                 tag: None,
                                 start: line[i].start,
                                 end: a.end,
-                                message: format!(
-                                    "Avoid raw intrinsic `@storage.{op} self` in non-library code; use `self.{op}`"
-                                ),
-                                fix: Some(LintFix {
+                                message: if known {
+                                    format!("Use `self.{op}` for this storage update")
+                                } else {
+                                    format!("Use `self.{op}` if the receiver supports it")
+                                },
+                                fix: known.then(|| LintFix {
                                     title: format!("Replace with `self.{op}`"),
                                     edits: vec![LintEdit {
                                         start: line[i].start,
@@ -8408,6 +8440,22 @@ func idiomatic (a: U32) -> (b: U32) -> (x: I32) -> (f: F32) -> (xs: #[U32]) -> (
                 "missing PREFER_PRELUDE/RAW_INTRINSIC fix `{expected}` in {prelude_and_intr_fixes:?}"
             );
         }
+
+        let updates = lint_source_with_path(
+            "func add (own v) =>\n  let xs: #[U32] = #[]\n  xs := @storage.push self 1\n  v.items := @storage.push self 1\n  return (v, xs)\n",
+            Some(Path::new("src/main.sq")),
+        );
+        let storage: Vec<_> = updates
+            .iter()
+            .filter(|d| d.code == "RAW_INTRINSIC")
+            .collect();
+        assert_eq!(storage.len(), 2);
+        assert_eq!(
+            storage[0].fix.as_ref().unwrap().edits[0].new_text,
+            "self.push"
+        );
+        assert_eq!(storage[1].severity, LintSeverity::Hint);
+        assert!(storage[1].fix.is_none());
 
         // Warn only when a known equivalent is available. Library files are exempt.
         let intr_src = "\

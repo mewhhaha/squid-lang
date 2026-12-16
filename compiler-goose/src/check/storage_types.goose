@@ -423,9 +423,11 @@ fn loopElement(store, id: types::Id) -> opt::Option<types::Id> {
 // slot. The marker survives scheme instantiation and project transport.
 let iteration: u32 = 0;       // Absent signature.
 let indexed_read: u32 = 1;    // Built-in Unit type ID.
+let contiguous_read: u32 = 3; // Built-in U32 type ID.
 let indexed_write: u32 = 2;   // Built-in Bool type ID.
 
 fn collectionElement(store, id: types::Id, mode: u32) -> opt::Option<types::Id> {
+    if mode == contiguous_read { return readableElement(store, id); }
     if mode == indexed_write { return indexWritableElement(store, id); }
     if mode == indexed_read { return indexReadableElement(store, id); }
     return iterableElement(store, id);

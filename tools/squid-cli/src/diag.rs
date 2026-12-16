@@ -1457,8 +1457,15 @@ fn diagnostic_advice(
         }
         "UNKNOWN_RECORD_FIELD" => Some("Select a field declared on the record.".into()),
         "MISSING_MEMBER" => {
-            let operand = record.get("details")?.get("explanation")?.get("candidates")?
-                .as_array()?.first()?.get("operand")?.as_str()?;
+            let explanation = record.get("details")?.get("explanation")?;
+            let operand = explanation.get("candidates")?.as_array()?.first()?.get("operand")?.as_str()?;
+            // Inferred method requirements can be discharged at a caller.
+            // Its highlighted span may contain only the callee name.
+            if let Some(member) = explanation.get("member").and_then(JsonValue::as_str)
+                && !snippet.ends_with(&format!(".{member}"))
+            {
+                return Some(format!("The call requires `.{member}` on `{operand}`. Check the receiver in the called function."));
+            }
             let fields: Vec<_> = operand.strip_prefix('{')?.strip_suffix('}')?
                 .split(',').filter_map(|field| field.split_once(':').map(|(name, _)| name.trim())).collect();
             (!fields.is_empty()).then(|| format!("Available fields: {}.", fields.join(", ")))

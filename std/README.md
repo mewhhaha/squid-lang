@@ -377,9 +377,9 @@ values and NaN yield zero; positive overflow/infinity yield 4,294,967,295.
 `U32.to_f32` rounds to the nearest representable F32, so large integers may lose
 precision. No bit reinterpretation is exposed as one of these conversions.
 
-Trigonometry uses split-constant range reduction and F32 polynomial evaluation,
-not host calls. `sin`/`cos` support `|radians| <= 8192`; nonfinite/out-of-domain
-arguments produce NaN. `tan` divides those approximations and is ill-conditioned
+Trigonometry uses split constants through 8,192 radians and a fixed-point
+reciprocal of 2π for larger finite F32 angles. Nonfinite inputs produce NaN.
+`F32.phase seconds radians_per_second` wraps a finite product to [0, 2π). `tan` divides those approximations and is ill-conditioned
 near its poles. Keep accumulated game angles wrapped. The compiled numeric
 regressions in
 [native stdlib execution tests](../tools/squid-cli/tests/guest_types_lowering/stdlib.rs)

@@ -11270,7 +11270,7 @@ recursive fn usesAppendOwner(m: const Module&, id: u32, set: const u32[64]&, len
     }
 }
 fn matchPushOnSet(
-    g: const Generator&,
+    g: Generator&,
     m: const Module&,
     target_ty: Ty,
     node_id: u32,
@@ -11299,6 +11299,7 @@ fn matchPushOnSet(
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
         if !tbody || !isTwoParamPushForwarder(tm, tbody) { return false, 0; }
+        g.recordInlined(target.unit, target.binding);
         return true, n.b;
     }
     if n.tag == core::Tag.call {
@@ -11311,6 +11312,7 @@ fn matchPushOnSet(
         let tm .= g.units[target.unit - 1];
         let tbody .= tm.body(target.binding);
         if !tbody || !isTwoParamPushForwarder(tm, tbody) { return false, 0; }
+        g.recordInlined(target.unit, target.binding);
         return true, cinfo.arguments[1];
     }
     return false, 0;
@@ -11395,7 +11397,7 @@ fn conditionalAppendCall(g: Generator&, m: const Module&, call_id: u32, owner: u
 
 // The result must flow straight back to the same owner. Other expressions
 // cannot read, rebind or pass that owner. Unknown syntax falls back.
-fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32) -> bool {
+fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32, backedge: u32, filtered: bool&) -> bool {
     let body = m.node(id);
     if body.tag != core::Tag.block_ && body.tag != core::Tag.suite { return false; }
     var same: u32[64] = [0; 64];
@@ -11403,11 +11405,30 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
     addBindingSet(same, count, owner);
     var found = false;
     var budget: i64 = 160;
-    if m.children(id).len == 1 && backedge != 0 {
-        let stmt = m.children(id)[0];
+    let stmts = m.children(id);
+    if stmts.len > 0 && backedge != 0 {
+        let stmt = stmts[stmts.len - 1];
         let n = m.node(stmt);
-        if n.tag == core::Tag.if_stmt { return conditionalAppend(m, stmt, owner, backedge, budget); }
-        if n.tag == core::Tag.bind && n.c < 2 && n.a == backedge && m.node(n.b).tag == core::Tag.call &&
+        if n.tag == core::Tag.if_stmt && n.c == 0 {
+            // A filtered append can compute the predicate and payload from
+            // indexed inputs. Nothing else may resize or observe the owner.
+            let merges = m.branchMerges(stmt);
+            if merges.len != 1 || merges[0].result != backedge || merges[0].else_binding != owner { return false; }
+            let child = unwrapSingleBody(m, n.b);
+            if child == 0 { return false; }
+            let leaf = m.node(child);
+            if leaf.tag != core::Tag.bind || leaf.c >= 2 || leaf.a != merges[0].then_binding { return false; }
+            let ok, value = matchPushOnSet(g, m, ty, leaf.b, same, count);
+            if !ok { return false; }
+            var resize_budget: i64 = 256;
+            for pre in stmts[..stmts.len - 1] {
+                if usesAppendOwner(m, pre, same, count, budget) || !noStorageResize(g, m, pre, resize_budget) { return false; }
+            }
+            filtered = !usesAppendOwner(m, n.a, same, count, budget) && noStorageResize(g, m, n.a, resize_budget) &&
+                !usesAppendOwner(m, value, same, count, budget) && noStorageResize(g, m, value, resize_budget);
+            return filtered;
+        }
+        if stmts.len == 1 && n.tag == core::Tag.bind && n.c < 2 && n.a == backedge && m.node(n.b).tag == core::Tag.call &&
             conditionalAppendCall(g, m, n.b, owner, budget) { return true; }
     }
     for stmt in m.children(id) {
@@ -11440,6 +11461,7 @@ recursive fn tryEmitSingleAppendLoop(
     let m .= g.units[f.unit - 1];
     let carries = m.loopCarries(id);
     if carries.len == 0 || f.append_slot != 0xffffffff { return false, Error.none; }
+    var filtered = false;
     var target_ci: i64 = -1;
     var target_step: u32 = 0;
     var entry: u32 = 0;
@@ -11452,7 +11474,8 @@ recursive fn tryEmitSingleAppendLoop(
         if eerr != Error.none { continue; }
         let step, serr = stride(g, f, elem_ty, id);
         if serr != Error.none || step == 0 || step > 65536 { continue; }
-        if !singleAppendBody(g, m, info.body, iv.ty, carry.iteration, carry.backedge) { continue; }
+        filtered = false;
+        if !singleAppendBody(g, m, info.body, iv.ty, carry.iteration, carry.backedge, filtered) { continue; }
         let sl = w(g, iv, 0);
         let gen = w(g, iv, 1);
         let checked = findCheckedGrow(f, sl, gen);
@@ -11510,11 +11533,50 @@ recursive fn tryEmitSingleAppendLoop(
     op(g, wasm::OP_i64_extend_i32_u);
     op(g, wasm::OP_i64_le_u);
 
+    // With sufficient capacity this filtered loop cannot relocate any
+    // input. Probe one invariant view without trapping. Invalid or empty
+    // descriptors still take the ordinary path, preserving lazy checks.
+    var view = neverVal();
+    var view_base: u32 = 0;
+    if filtered && f.checked_views_len < 8 {
+        var ids: u32[16] = [0; 16];
+        var len: i64 = 0;
+        var budget: i64 = 256;
+        collectLoopArrayUses(m, info.body, ids, len, budget);
+        for at in 0..len {
+            let b = ids[at];
+            var carried = false;
+            for carry in carries { if carry.iteration == b { carried = true; break; } }
+            if carried { continue; }
+            let val, found = bindGet(g, f, b);
+            if !found || tagOf(g, val.ty) != wasmty::Tag.view || viewMemKind(g, f, val) != 0 { continue; }
+            let vs = w(g, val, 0);
+            let vg = w(g, val, 1);
+            let start = w(g, val, 2);
+            let length = w(g, val, 3);
+            if findCheckedView(f, vs, vg, start, length) >= 0 { continue; }
+            let elem, eerr = elementOf(g, f, val.ty, id);
+            if eerr != Error.none { continue; }
+            let step, serr = stride(g, f, elem, id);
+            if serr != Error.none || step == 0 { continue; }
+            view = val;
+            view_base = tryHoistViewBase(g, f, vs, vg, start, length, step, false);
+            lget(g, view_base);
+            i32Const(g, 0);
+            op(g, OP_i32_ne);
+            op(g, OP_i32_and);
+            break;
+        }
+    }
+
     let prev_spec = f.in_specialized_loop;
     let prev_sd = f.spec_loop_depth;
     f.in_specialized_loop = true;
     f.spec_loop_depth = prev_sd + 1;
     let fast_if = open(g, f, OP_if_);
+    if view.ty != wasmty::never {
+        recordCheckedView(f, w(g, view, 0), w(g, view, 1), w(g, view, 2), w(g, view, 3), view_base);
+    }
     let base_loc = local32(g, f);
     let cur_len = local32(g, f);
     lget(g, entry);

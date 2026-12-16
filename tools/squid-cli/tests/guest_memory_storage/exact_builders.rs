@@ -158,3 +158,26 @@ io build (count: U32): U32 => return do:
         "aliased_update",
     );
 }
+
+#[test]
+fn filtered_view_append_checks_capacity_for_each_pass() {
+    let mut guest = run(r#"
+func select (xs: &[U32]) -> (capacity: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity capacity
+  for pass in 0..3:
+    for i in 0..xs.length:
+      let item = xs[i]
+      if item > pass:
+        out := self.push (item + pass)
+  return out
+io run (capacity: U32): #[U32] =>
+  let input = #[99, 2, 0, 3, 99]
+  return select (&input[1..4]) capacity
+"#);
+    for capacity in [0, 3, 9] {
+        assert_eq!(
+            guest.call("run", U32(capacity)).unwrap(),
+            words([2, 3, 3, 4, 5])
+        );
+    }
+}

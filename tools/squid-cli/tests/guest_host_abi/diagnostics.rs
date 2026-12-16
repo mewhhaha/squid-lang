@@ -849,6 +849,23 @@ fn diagnostics_distinguish_record_members_kernel_effects_and_raw_io_types() {
     let project = TempProject::new().unwrap();
     for (file, source, expected) in [
         (
+            "projected_method.sq",
+            "type Data = { items: U32 }\nfunc reset (own v) =>\n  v.items := self.truncate 0\n  return v\nio run (n: U32): U32 =>\n  let v: Data = { items: n }\n  v := reset v\n  return v.items\n",
+            "requires `.truncate` on `U32`",
+        ),
+        (
+            "non_contiguous.sq",
+            "type Data = { items: ~[U32] }\nfunc total (xs: &[U32]): U32 => xs.length\nfunc size v => total &v.items[..]\nio run (n: U32): U32 =>\n  let v: Data = { items: ~[n] }\n  return size v\n",
+            "requires a contiguous array or view",
+        ),
+    ] {
+        project.write(file, source).unwrap();
+        let run = invoke(&project, file, false, true);
+        assert_eq!(run.code, Some(1), "{run:?}");
+        assert!(run.stdout.contains(expected), "{run:?}");
+    }
+    for (file, source, expected) in [
+        (
             "record_field.sq",
             "type Pt = { x: U32, y: U32 }\nio main () =>\n  let p: Pt = { x: 1, z: 2 }\n  return p.x\n",
             "TYPE_MISMATCH",

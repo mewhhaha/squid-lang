@@ -2,6 +2,16 @@ import * as math from "std/math"
 import * as test from "std/test"
 
 func math_checks (): Unit ! { test.Test } =>
+  // Exponents on both sides of the reciprocal limb boundaries and
+  // the largest finite F32. Reference evaluated at the exact F32 value.
+  use test.near "sin 0x46000001" 5e-7 (-0.9558867576790913) (sin (F32.from_bits 0x46000001))
+  use test.near "sin 0x4b765432" 5e-7 (0.0008850865481571836) (sin (F32.from_bits 0x4b765432))
+  use test.near "sin 0x4bbff123" 5e-7 (0.6728439152093816) (sin (F32.from_bits 0x4bbff123))
+  use test.near "sin 0x6b765432" 5e-7 (-0.758236053027688) (sin (F32.from_bits 0x6b765432))
+  use test.near "sin 0x6bbff123" 5e-7 (-0.10658185655937776) (sin (F32.from_bits 0x6bbff123))
+  use test.near "sin 0xff7fffff" 5e-7 (0.5218765233336585) (sin (F32.from_bits 0xff7fffff))
+  use test.holds "nonfinite phase" (not (is_finite (cos math.F32_INFINITY)))
+  use test.near "negative phase" 1e-6 (tau - 1.0) (F32.phase 0.5 (-2.0))
   // gcd & lcm
   use test.eq "gcd_u32" 6u32 (math.gcd_u32 48 18)
   use test.eq "gcd_u32 zero" 7u32 (math.gcd_u32 0 7)

@@ -264,7 +264,22 @@ io const zero = func () => return do:
 "##,
         |guest| {
             for input in [
-                -8192.0, -1000.0, -PI, -1.0, 0.0, 1.0, FRAC_PI_2, PI, 1000.0, 8192.0,
+                -8192.0,
+                -1000.0,
+                -PI,
+                -1.0,
+                0.0,
+                1.0,
+                FRAC_PI_2,
+                PI,
+                1000.0,
+                8192.0,
+                8193.0,
+                -8193.0,
+                1.0e20,
+                -1.0e30,
+                f64::from(f32::MAX),
+                f64::from(f32::MIN),
             ] {
                 let x = input as f32;
                 let actual = array(guest.call("trig", F32(x)).unwrap());
@@ -277,7 +292,7 @@ io const zero = func () => return do:
                 assert_eq!(cos.to_bits(), float_bits(alias_cos.clone()));
                 assert_eq!(tan.to_bits(), (sin / cos).to_bits());
             }
-            for value in [8193.0, -8193.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
                 let actual = array(guest.call("trig", F32(value)).unwrap());
                 assert!(
                     actual
