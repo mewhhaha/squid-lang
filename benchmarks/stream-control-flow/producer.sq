@@ -1,0 +1,20 @@
+import * as iter from "std/iter"
+
+io trace (mode: U32): U32 =>
+  let at_child = if mode <= 5 then 2u32 else 1u32
+  let op = if mode <= 5 then mode else mode - 5
+  let source = do iter.stream as results:
+    for[group] g in 1u32..4:
+      for c in 1u32..3:
+        if g == 1 and c == at_child:
+          if op == 5: continue
+          if op == 1: break
+          if op == 2: continue[group]
+          if op == 3: break[group]
+        yield g
+      yield 8u32
+    yield[results] 9u32
+  let limit = if op == 4 then at_child else 10u32
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32

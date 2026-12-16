@@ -24,13 +24,14 @@ struct Operator { symbol: Symbol, precedence: u32, association: u32, span: Span,
 struct Where { predicates: List=List {}, node: Id=0 }
 struct LambdaParameter { node: Id, pattern: Id, name: Symbol, start: u32 }
 struct Qualifier { kind: u32, pattern: Id=0, value: Id, end: Id=0, start: u32 }
+struct ProducerScope { label: Symbol=0, step: Symbol=0, state: Symbol=0 }
 struct Parser {
  source_len: u32,
  pool: squid_parse_symbols::Pool&, tree: Tree&, recorded:ScratchIdBuffer?=null,
  index: i64=0, expression_end: i64=0x7fffffffffffffff,
  depth: i64=0, declaration_origin: Span=Span {}, collection_names: u32=0,
  short_keys: u64[256]=[0;256], short_symbols: u32[256]=[0;256],
- block_returns: bool=false, use_adapter: Symbol=0,
+ block_returns: bool=false, use_adapter: Symbol=0, producer: ProducerScope=ProducerScope {},
  template_helpers: u32=0, template_helper_point: u32=0,
  test_count: u32=0, test_line: u32=1, test_line_offset: u32=0,
  failure: Error=Error.none
@@ -1001,6 +1002,15 @@ recursive fn region_expression(p: Parser&,source: const u8[:],tokens: const Toke
  return block_;
 }
 recursive fn expression(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ // Expression-local suites (do, case arms, etc.) don't publish rebindings
+ // into their enclosing statement. A nested producer establishes its own scope.
+ if p.producer.label!=0 {
+  let saved=p.producer;
+  p.producer=ProducerScope {};
+  let value=expression(p,source,tokens);
+  p.producer=saved;
+  return value;
+ }
  if !enter(p,tokens) { return 0; }
  if fork_ahead(p,source,tokens) { let __cleanup_result_fork_0: Id = fork_expression(p,source,tokens); { p.depth--; } return __cleanup_result_fork_0; }
  if region_ahead(p,source,tokens) { let __cleanup_result_region_0: Id = region_expression(p,source,tokens); { p.depth--; } return __cleanup_result_region_0; }
@@ -1122,9 +1132,12 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
 recursive fn lambda_body(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id,bool {
  let saved=p.block_returns;
  let saved_adapter=p.use_adapter;
+ let saved_producer=p.producer;
+ p.producer=ProducerScope {};
  p.block_returns=false;
  p.use_adapter=0;
  let body,is_suite=parse_lambda_body(p,source,tokens);
+ p.producer=saved_producer;
  p.block_returns=saved;
  p.use_adapter=saved_adapter;
  return body,is_suite;
@@ -1167,6 +1180,7 @@ recursive fn do_block(p: Parser&,source: const u8[:],tokens: const Token[:],bloc
  let start=expect(p,tokens,t_kw_do).start;
  var resolver: Id=0;
  if !at(p,tokens,t_colon) { resolver=application(p,source,tokens,false); }
+ if resolver!=0 && eat(p,tokens,t_kw_as) { return producer_block(p,source,tokens,resolver,start); }
  expect(p,tokens,t_colon);
  let saved=p.block_returns;
  let saved_adapter=p.use_adapter;
@@ -2062,12 +2076,50 @@ fn lower_stream_comprehension(p: Parser&,tokens: const Token[:],module_name: con
  let initial=collection_name(p,tokens,start);
  let step=collection_name(p,tokens,start);
  let outcome=collection_name(p,tokens,start);
+ let binding=producer_seed(p,tokens,module_name,initial,state,start);
+ let emit,update,stop=emit_step(p,tokens,step,state,outcome,item,start);
+ let leaf=list_node(p,tokens,a_block,[emit,update,stop],start);
+ let loops=wrap_comprehension(p,tokens,qualifiers,leaf);
+ return finish_producer(p,tokens,module_name,serial,state,initial,step,binding,loops,start);
+}
+
+// An explicit label distinguishes producers from do blocks with a use adapter.
+// Only a producer's own suite can address its hidden step and accumulator.
+recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:],builder: Id,start: u32) -> Id {
+ let label=lower_identifier(p,source,tokens);
+ expect(p,tokens,t_colon);
+ if p.failure!=Error.none { return 0; }
+ let serial=p.collection_names;
+ let state=collection_name(p,tokens,start);
+ let initial=collection_name(p,tokens,start);
+ let step=collection_name(p,tokens,start);
+ let binding=producer_seed(p,tokens,"",initial,state,start);
+ let saved=p.producer;
+ let returns=p.block_returns;
+ let adapter=p.use_adapter;
+ p.producer=ProducerScope { label,step,state };
+ p.block_returns=false;
+ p.use_adapter=0;
+ let block_=suite(p,source,tokens);
+ p.producer=saved;
+ p.block_returns=returns;
+ p.use_adapter=adapter;
+ if p.failure!=Error.none { return 0; }
+ let producer=finish_producer(p,tokens,"",serial,state,initial,step,binding,block_,start);
+ return add(p,tokens,a_apply,builder,producer,0,start);
+}
+
+fn producer_seed(p: Parser&,tokens: const Token[:],module_name: const u8[:],initial: Symbol,state: Symbol,start: u32) -> Id {
  let seed_sym=if module_name.len==0 { intern(p,tokens,"continue_with") } else { intern(p,tokens,str(module_name,".continue_with")) };
  let seed=add(p,tokens,a_name,seed_sym,0,0,start);
  let initial_value=add(p,tokens,a_name,initial,0,0,start);
  let initial_step=add(p,tokens,a_apply,seed,initial_value,0,start);
- let binding=collection_binding(p,tokens,state,initial_step,start);
+ return collection_binding(p,tokens,state,initial_step,start);
+}
 
+// Commit the consumer's new accumulator before checking for cancellation.
+// Cancellation exits the producer function even inside a nested loop.
+fn emit_step(p: Parser&,tokens: const Token[:],step: Symbol,state: Symbol,outcome: Symbol,item: Id,start: u32) -> Id,Id,Id {
  let previous=add(p,tokens,a_name,state,0,0,start);
  let acc=add(p,tokens,a_field_access,previous,intern(p,tokens,"value"),0,start);
  let consumer=add(p,tokens,a_name,step,0,0,start);
@@ -2084,14 +2136,15 @@ fn lower_stream_comprehension(p: Parser&,tokens: const Token[:],module_name: con
  let returned=add(p,tokens,a_function_return_stmt,stop_value,0,0,start);
  let stop_body=list_node(p,tokens,a_block,[returned],start);
  let stop=add(p,tokens,a_if_stmt,stopped,stop_body,0,start);
- let leaf=list_node(p,tokens,a_block,[emit,update,stop],start);
- let loops=wrap_comprehension(p,tokens,qualifiers,leaf);
+ return emit,update,stop;
+}
+fn finish_producer(p: Parser&,tokens: const Token[:],module_name: const u8[:],serial: u32,state: Symbol,initial: Symbol,step: Symbol,binding: Id,loops: Id,start: u32) -> Id {
  let final_state=add(p,tokens,a_name,state,0,0,start);
  let end=add(p,tokens,a_function_return_stmt,final_state,0,0,start);
  var statements=ScratchIdBuffer {};
  statements.push(binding);
  for child in p.tree.children(loops) { statements.push(child); }
- statements.push(end);
+ if p.tree.node(statements.items[statements.len-1]).tag!=a_function_return_stmt { statements.push(end); }
  let body=list_node(p,tokens,a_block,statements.items,start);
  statements.deinit();
 
@@ -2133,6 +2186,12 @@ fn adapted_use(p: Parser&, tokens: const Token[:], rhs: Id, start: u32) -> Id {
  return add(p,tokens,a_adapted_use,rhs,call,0,start);
 }
 recursive fn return_parts(p: Parser&, source: const u8[:], tokens: const Token[:], start: u32, target: Symbol) -> Id,Id {
+ if p.producer.label!=0 && !p.block_returns && target==0 {
+  expect(p,tokens,t_l_paren);
+  expect(p,tokens,t_r_paren);
+  let state=add(p,tokens,a_name,p.producer.state,0,0,start);
+  return 0,add(p,tokens,a_function_return_stmt,state,0,0,start);
+ }
  let scoped=p.block_returns&&target==0;
  let tag=if scoped {a_return_stmt} else {a_function_return_stmt};
  if eat(p,tokens,t_kw_use) {
@@ -2308,6 +2367,22 @@ fn field_rebind(p:Parser&,tokens:const Token[:],start:u32,slots:Id[:],value:Id,p
 recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],prior:ScratchIdBuffer&) -> Id {
  if p.failure!=Error.none { return 0; } let start=current(p,tokens).start;
  if named_function_ahead(p,tokens) {return local_function_declaration(p,source,tokens);}
+ if p.producer.label!=0 && at(p,tokens,t_identifier) && word(p,source,tokens,"yield") {
+  let token=advance(p,tokens);
+  if at(p,tokens,t_l_bracket) && current(p,tokens).start==token.end {
+   advance(p,tokens);
+   if !word(p,source,tokens,p.pool.get(p.producer.label)) { return fail(p,tokens,c_unexpected_token); }
+   advance(p,tokens);
+   expect(p,tokens,t_r_bracket);
+  }
+  let item=expression(p,source,tokens);
+  if p.failure!=Error.none { return 0; }
+  let outcome=collection_name(p,tokens,start);
+  let emit,update,stop=emit_step(p,tokens,p.producer.step,p.producer.state,outcome,item,start);
+  prior.push(emit);
+  prior.push(update);
+  return stop;
+ }
  if eat(p,tokens,t_kw_let) {
   if string_pattern_ahead(p,tokens) {
    let pat,seg_list=string_pattern(p,source,tokens);

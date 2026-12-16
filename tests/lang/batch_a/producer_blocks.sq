@@ -1,0 +1,79 @@
+import * as iter from "std/iter"
+import * as test from "std/test"
+
+func collect source => source |> iter.collect_array
+
+@[test.suite]
+test "a labeled jump keeps the owned accumulator and skips the group tail":
+  let digits = do collect as results:
+    for[group] g in 1u32..4:
+      for c in 1u32..3:
+        if g == 1: continue[group]
+        if g == 3 and c == 2: break[group]
+        yield g
+      yield 8u32
+    yield[results] 9u32
+  use test.eq "digits" #[2u32, 2, 8, 3, 9] digits
+
+@[test.suite]
+test "cancellation prevents all later producer effects":
+  let source = do iter.stream as numbers:
+    for g in 1u32..4:
+      for c in 1u32..3:
+        yield g * 10 + c
+        if g == 2: @panic "ran after cancellation"
+      if g == 2: @panic "group tail"
+    @panic "producer tail"
+  let prefix = source
+    |> iter.take 3
+    |> iter.collect_array
+  use test.eq "last update survives" #[11u32, 12, 21] prefix
+
+@[test.suite]
+test "return completes only the inner producer":
+  let digits = do iter.collect_array as outer:
+    yield 1u32
+    let inner = do iter.collect_array as nested:
+      yield[nested] 2u32
+      if true: return ()
+      yield 3u32
+    for x in inner:
+      yield x
+    yield[outer] 4u32
+  use test.eq "outer resumed" #[1u32, 2, 4] digits
+
+@[test.suite]
+test "the producer state stays separate from visible loop carries":
+  let digits = do iter.collect_array as results:
+    let state = 0u32
+    for[group] g in 1u32..4:
+      state := self + g
+      for c in 0u32..2:
+        let next = state + c
+        yield next
+        if g == 2: break[group]
+        continue[group]
+    yield state
+  use test.eq "two emissions and the final carry" #[1u32, 3, 3] digits
+
+@[test.suite]
+test "take zero does not enter the producer":
+  let source = do iter.stream as numbers:
+    @panic "ran a producer with no demand"
+    yield 1u32
+    return ()
+  let prefix = source
+    |> iter.take 0
+    |> iter.collect_array
+  use test.eq "empty" 0u32 prefix.length
+
+@[test.suite]
+test "an effectful producer stays lazy and stops at the consumer boundary":
+  let source = do iter.stream as numbers:
+    for x in 1u32..5:
+      use test.holds "producer stops at two" (x <= 2)
+      if x > 0: yield x
+  use values <- source
+    |> iter.take 2
+    |> iter.collect_array
+  use test.eq "prefix" #[1u32, 2] values

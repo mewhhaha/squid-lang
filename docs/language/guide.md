@@ -1459,6 +1459,34 @@ func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
+When a comprehension needs several outputs or labeled exits, write a producer
+block. The label after `as` names the destination for `yield`.
+
+```squid
+import * as iter from "std/iter"
+
+func prefix (n: U32): #[U32] =>
+  let source = do iter.stream as numbers:
+    for i in 0u32..n:
+      if i == 1: continue
+      yield i
+    yield[numbers] 99u32
+  return source
+    |> iter.take 2
+    |> iter.collect_array
+```
+
+`prefix 2` returns `#[0, 99]`. For `prefix 3`, the consumer stops at 2,
+so the trailing 99 is never produced. Use `return ()` to finish a producer
+early. Use `do iter.collect_array as numbers:` to collect immediately.
+A user function that accepts the same push source works as a builder too.
+
+Keep `yield` in the producer's statement suite, including its loops and
+conditionals. A nested producer gets its own destination. To forward its
+collected values, iterate over the result in the outer suite. A nested
+function or a value expression such as `let x = do:` cannot yield to the
+outer producer.
+
 To share a source definition across consumers with different accumulator
 types, declare the step and the owned initial state as parameters of a named
 source function and pass them to the comprehension.

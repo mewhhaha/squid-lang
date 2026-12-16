@@ -775,6 +775,21 @@ Range       = Expression ".." Expression
   guards, and result during traversal without building an intermediate
   collection. If a consumer stops early, the source returns immediately without
   evaluating any further qualifiers.
+- `do builder as label:` applies the builder to a push source with the same
+  callback and owned initial accumulator as a stream comprehension. The
+  builder controls when to run the source. The label names a lexical
+  destination and introduces no value binding. Existing `do adapter:`
+  blocks keep their ordinary `use` semantics.
+- In the producer's statement suite, including loops and conditional branches,
+  `yield item` and `yield[label] item` evaluate one item and invoke the step
+  once. The returned `Step` replaces the current state. If `more` is false,
+  the producer returns that state immediately. Falling through or executing
+  `return ()` finishes with the current state. Loop exits keep their usual
+  targets. The source starts with `continue_with init`.
+- Only the current producer's label is valid. Nested functions and expression
+  suites have no implicit access to the destination. A nested producer
+  establishes a fresh one. At the head of a producer statement `yield` is
+  contextual. Elsewhere it remains an ordinary identifier.
 - `@spark #[body | pat <- source]` and `@spark %[body | pat <- source]` are
   synchronous, pure (`! {}`), ordered data-parallel maps producing dense `#[T]`
   or packed SoA `%[T]`. Generators may be a single unguarded irrefutable

@@ -1,0 +1,13 @@
+import * as iter from "std/iter"
+
+io trace (limit: U32): U32 =>
+  let source = do iter.stream as numbers:
+    for[group] g in 1u32..4:
+      for c in 1u32..3:
+        if c == 2: continue[group]
+        yield[numbers] g
+      yield 8u32
+    yield 9u32
+  return source
+    |> iter.take limit
+    |> iter.fold (func acc -> x => acc * 10u32 + x) 0u32

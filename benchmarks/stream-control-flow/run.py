@@ -1,6 +1,7 @@
 """Measure fresh compiler processes and warm V8 calls on the issue 108 traces."""
 
 import argparse
+import hashlib
 import os
 import resource
 import subprocess
@@ -45,18 +46,19 @@ def main():
             os.environ.get("SQUIDC_BIN", ROOT / "compiler-goose/build/squidc-goose")
         ),
     )
-    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--candidate", type=Path, default=HERE / "producer.sq")
     parser.add_argument("--rounds", type=int, default=15)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     ref = HERE / "reference.sq"
+    manual = HERE / "manual.sq"
     cases = {}
     if args.baseline:
-        cases["base"] = args.baseline.resolve(), ref
+        cases["base"] = args.baseline.resolve(), manual
+    cases["manual"] = args.compiler.resolve(), manual
     cases["reference"] = args.compiler.resolve(), ref
-    if args.candidate:
-        cases["candidate"] = args.compiler.resolve(), args.candidate.resolve()
+    cases["candidate"] = args.compiler.resolve(), args.candidate.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         outputs = {key: Path(tmp) / (key + ".wasm") for key in cases}
         times = {key: [] for key in cases}
@@ -70,7 +72,8 @@ def main():
             wall, cpu = map(median, zip(*times[key], strict=True))
             print(
                 f"{key}: {wall:.2f} ms wall, {cpu:.2f} ms CPU, "
-                f"{outputs[key].stat().st_size} B",
+                f"{outputs[key].stat().st_size} B, "
+                f"sha256={hashlib.sha256(outputs[key].read_bytes()).hexdigest()}",
                 flush=True,
             )
         subprocess.run(
