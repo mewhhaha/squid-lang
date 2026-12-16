@@ -975,3 +975,29 @@ io other (xs: #[U32]): #[U32] =>
 io dynamic (xs: #[U32]): #[U32] =>
   return prefix xs (xs.at 0) 2
 "###;
+
+#[test]
+fn literal_replay_after_wide_local_operands_matches_fresh_execution() {
+    // All values are live together. Repeated reads of the last one make it
+    // profitable to move it below 128 and displace an earlier local.
+    let mut source = String::from("io answer (x: U32): U32 =>\n");
+    for i in 1..=144 {
+        source.push_str(&format!("  let v{i} = x + {i}u32\n"));
+    }
+    source.push_str("  let sum = v144 * v144\n");
+    for i in 1..=144 {
+        source.push_str(&format!("  sum := self + v{i}\n"));
+    }
+    source.push_str("  return sum + 700u32\n");
+    let opts = BuildOptions::default();
+    let (dir, mut client) = project(opts.clone());
+    dir.write("main.sq", &source).unwrap();
+    let initial = compare(&mut client, &opts, &[]);
+    let sum = 149 * 149 + 144 * 5 + 144 * 145 / 2;
+    expect_answer(&initial, U32(5), sum + 700);
+    let edited = source.replace("700u32", "701u32");
+    let change = compare(&mut client, &opts, &[("main.sq", &edited)]);
+    assert_eq!(stat(change.assert_ok(), "relocatedOperands"), 1);
+    expect_answer(&change, U32(5), sum + 701);
+    assert_eq!(compare(&mut client, &opts, &[]).wasm(), initial.wasm());
+}

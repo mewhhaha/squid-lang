@@ -94,7 +94,7 @@ pub func to_string (value: Text): String =>
           out := @storage.push self (0x80 | ((s >> 6) & 63)).to_u8
           out := @storage.push self (0x80 | (s & 63)).to_u8
   return case String.from_bytes_own out of
-    $Just str => str.copy
+    $Just str => str
     $Nothing => ""
 
 pub func from_string (value: String): Text =>

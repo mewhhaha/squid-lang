@@ -6151,9 +6151,44 @@ fn check(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
     return failure, error;
 }
 
-// Keep the speculative project pass off large builds. Candidate tables are
-// private until every caller obligation has been checked. A rejected pass
-// is rebuilt without inferred preconditions, including forwarded marks.
+// A scalar application can have no initial access obligations. Check the
+// current Core on every revision. An unknown tag, indirect invocation or
+// call outside the inspected application keeps the full strict pass.
+fn scalarProject(units: const Module[:], skip: const bool[:]) -> bool {
+    for m, i in units {
+        if skip.len != 0 && skip[i] { continue; }
+        for n, id in m.nodes {
+            match n.tag {
+                invalid, constant, reference, scalar, logical, if_value, if_stmt,
+                block_, suite, bind, return_ => {},
+                call => {
+                    let target = referenceTarget(units, m, m.call(id as u32).target);
+                    if target.binding == 0 || target.unit == 0 || target.unit > units.len ||
+                        (skip.len != 0 && skip[target.unit - 1]) { return false; }
+                },
+                _ => { return false; },
+            }
+        }
+    }
+    return true;
+}
+
+fn indexCandidates(m: const Module&) -> u32 {
+    var count: u32 = 0;
+    for n, id in m.nodes {
+        if n.tag == core::Tag.array_op {
+            let op = m.arrayOperation(id as u32);
+            if op == collections::Op.get || op == collections::Op.set { count += 1; }
+        } else if n.tag == core::Tag.storage {
+            let op, e = ops::opFromCode(n.c);
+            if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view) { count += 1; }
+        } else if n.tag == core::Tag.update { count += 1; }
+    }
+    return count;
+}
+
+// Large projects keep a bounded set of independent local proofs. Never
+// infer caller requirements without the complete use inventory.
 fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
     squid_direct_proven::reset();
     var work: i64 = 0;
@@ -6164,28 +6199,32 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
         if !skip[i] { work += m.nodes.len; }
     }
     let limited = work > 8192 || total > 65536 || units.len > 64;
-    if !limited {
-        for m, i in units {
-            if skip[i] { continue; }
-            for n, id in m.nodes {
-                if n.tag == core::Tag.array_op {
-                    let op = m.arrayOperation(id as u32);
-                    if op == collections::Op.get || op == collections::Op.set { candidates += 1; }
-                } else if n.tag == core::Tag.storage {
-                    let op, e = ops::opFromCode(n.c);
-                    if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view) { candidates += 1; }
-                } else if n.tag == core::Tag.update { candidates += 1; }
+    // Even local proofs revisit project metadata on retained edits.
+    // Reserve a small slice for complete units above the project limits.
+    var budget: i64 = if limited { 512 } else { 8192 };
+    var selected: bool[>..<] = [];
+    for m, i in units {
+        var include_unit = false;
+        if !skip[i] && m.nodes.len <= budget {
+            let count = indexCandidates(m);
+            if count != 0 {
+                include_unit = true;
+                budget -= m.nodes.len;
+                candidates += count;
             }
         }
+        if limited { selected.push(include_unit); }
     }
     var rejected = false;
     if candidates > 0 {
-        let failure, error = checkProject(units, skip, true, true);
+        let failure, error = checkProject(units, skip, true, !limited, selected[..]);
         if error != err::Error.none || failure.node != 0 {
-            rejected = true;
             squid_direct_proven::reset();
-            let local_failure, local_error = checkProject(units, skip, true, false);
-            if local_error != err::Error.none || local_failure.node != 0 { squid_direct_proven::reset(); }
+            if !limited {
+                rejected = true;
+                let local_failure, local_error = checkProject(units, skip, true, false);
+                if local_error != err::Error.none || local_failure.node != 0 { squid_direct_proven::reset(); }
+            }
         }
     }
     var published: u32 = 0;
@@ -6201,13 +6240,15 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
     return published != 0;
 }
 
-fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode: bool = false, caller_facts: bool = true) -> Failure, err::Error {
+fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode: bool = false, caller_facts: bool = true, selected: const bool[:] = default<const bool[:]>()) -> Failure, err::Error {
     var needs: Requirement[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
+    let scalar_only = !opportunistic_mode && scalarProject(units, skip);
     var pass = ProofPass {opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
+            if selected.len != 0 && !selected[i] { continue; }
             if pass.end != 0 {
                 let failed, active = checkUses(units, m, pass);
                 if failed.node != 0 { return failed, err::Error.none; }
@@ -6228,6 +6269,7 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
                 }
                 continue;
             }
+            if scalar_only { continue; }
             var failed, error = checkUnit(units, m, pass);
             if error != err::Error.none || failed.node != 0 {
                 failed.unit = m.unit;

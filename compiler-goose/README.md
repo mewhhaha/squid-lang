@@ -65,6 +65,10 @@ training inputs and end-to-end timing command, see the
 [Gdev build measurements](https://github.com/mewhhaha/squid-lang/blob/5126232572efd16e1b914636033ff063fd2deb01/benchmarks/evidence/measurements/2026-11-30-gdev-sub500/README.md).
 
 Builds generate the adapters from the current declarations and models.
+The generation stamp tracks declarations, hook signatures, tool and model
+inputs, and output hashes. Edits confined to ordinary function bodies can
+reuse verified adapters. The compiler fingerprint still covers the full
+source. Missing or modified outputs trigger staged regeneration.
 Use this command to materialize the adapters before invoking goosew directly.
 
 ```bash

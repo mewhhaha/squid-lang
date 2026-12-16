@@ -1942,17 +1942,17 @@ pub func captures_string (re: Regex) -> (hay: String) -> (from: U32): Maybe #[Ma
 
 pub func replace_first_string (re: Regex) -> (replacement: String) -> (hay: String): String =>
   return case String.from_bytes_own (replace_first re replacement.as_bytes hay.to_bytes) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func replace_all_string (re: Regex) -> (replacement: String) -> (hay: String): String =>
   return case String.from_bytes_own (replace_all re replacement.to_bytes hay.to_bytes) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func replace_all_captures_string (re: Regex) -> (template: String) -> (hay: String): String =>
   return case String.from_bytes_own (replace_all_captures re template.as_bytes hay.to_bytes) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func split_string (re: Regex) -> (hay: String): #[String] =>

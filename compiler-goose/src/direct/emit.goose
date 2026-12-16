@@ -4931,7 +4931,7 @@ fn emitAll(g: Generator&) -> Error {
     var dispatched: i64 = 0;
     var pool_draining = false;
     let workers = wasm::emitWorkers();
-    var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying && g.s.par_dispatch_import == 0xffffffff;
+    var allow_parallel = workers > 1 && squid_native::platform_is_linux() != 0 && !g.s.replaying;
     var pool_width: i64 = 0;
     if allow_parallel {
         var total_core_nodes: i64 = 0;

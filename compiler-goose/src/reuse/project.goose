@@ -563,13 +563,6 @@ fn readOwnedFd(self_:FileInputs&,fd:i32,size:i64)->const u8[:],bool {
     let closed=squid_native::close(fd);
     return buf,true;
 }
-fn probeSource(self_:FileInputs&,path:const u8[:],maximum:i64,name:u8[>..<]&,bytes:u8[>..<]&)->bool {
-    if self_.canonical(path,name)!=Error.none {return false;}
-    var terminated:u8[>..<]=[];terminated.append(name[..]);terminated.push(0);
-    let fd=squid_native::open_regular(terminated[0],maximum as u64);
-    if fd<0 {return false;}
-    return self_.readOpen(fd,maximum,bytes)==Error.none;
-}
 fn probeSourceOwned(self_:FileInputs&,path:const u8[:],maximum:i64,dir_map:dictionary<const u8[:],const u8[:]>&,dir_owned:const u8[:][>..<]&,name:u8[>..<]&)->const u8[:],bool {
     let empty=default<const u8[:]>();
     var slash:i64=-1;

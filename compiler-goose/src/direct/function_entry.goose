@@ -4627,13 +4627,162 @@ fn forwardSingleUseLocals(g: Generator&, f: const Fn&) {
     }
 }
 
+// Final local numbering is private to the finished body. Count the surviving
+// instructions (including stores and tees), plus the release prologue that
+// finishWith will prepend. Parameters always keep their ABI positions.
+var local_uses: u32[>..<] = [];
+var local_ids: u32[>..<] = [];
+var local_sites: i64[>..<] = [];
+var local_types: u8[>..<] = [];
+var local_code: u8[>..<] = [];
+
+fn localDeclBytes(types_: const u8[:]) -> i64 {
+    var runs: u64 = 0;
+    var size: i64 = 0;
+    var at: i64 = 0;
+    while at < types_.len {
+        let start = at;
+        at++;
+        while at < types_.len && types_[start] == types_[at] { at++; }
+        size += wasm::ulebLen((at - start) as u64) + 1;
+        runs++;
+    }
+    return size + wasm::ulebLen(runs);
+}
+
+fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: u32, saved: u32) -> bool {
+    let count = localCount(g, f) as i64;
+    let params = f.parameter_words as i64;
+    if count <= params { return false; }
+    local_uses.clear();
+    local_uses.resize(count, 0);
+    local_sites.clear();
+    if release {
+        if saved >= count || owner >= count || stack >= count { return false; }
+        local_uses[saved]++;
+        if !wasm::singleShotEnabled() {
+            local_uses[owner]++;
+            local_uses[stack]++;
+        }
+    }
+    let code = g.s.code[..];
+    var at = f.code_base;
+    while at < code.len {
+        let opcode = code[at];
+        at++;
+        if opcode >= OP_local_get && opcode <= OP_local_tee {
+            let start = at;
+            let index, valid = wasm::codeU32(code, at);
+            if !valid || index >= count { return false; }
+            if index >= params {
+                local_sites.push(start);
+                local_uses[index]++;
+            }
+        } else if fwd_op_kind[opcode] != 0 && !wasm::skipCodeOperand(code, at, opcode) {
+            return false;
+        }
+    }
+
+    // Find the use-count cut for single-byte indices. Ties take the
+    // original index order. Group types independently on each side.
+    var live: i64 = 0;
+    var high: u32 = 0;
+    for uses in local_uses[params..] {
+        if uses != 0 { live++; high = max(high, uses); }
+    }
+    let slots = min(live, max(0, 128 - params));
+    var cut: u32 = 1;
+    if slots < live {
+        while cut < high {
+            let mid = cut + (high - cut + 1) / 2;
+            var above: i64 = 0;
+            for uses in local_uses[params..] { if uses >= mid { above++; } }
+            if above >= slots { cut = mid; } else { high = mid - 1; }
+        }
+    }
+    var ties = slots;
+    for uses in local_uses[params..] { if uses > cut { ties--; } }
+    var offsets: u32[34] = [0; 34];
+    local_ids.resize(count, 0);
+    for i in 0..params { local_ids[i] = i as u32; }
+    let types_ = g.s.locals[f.locals_base..];
+    for i in params..count {
+        let uses = local_uses[i];
+        if uses == 0 { continue; }
+        let ty = types_[i];
+        if ty < 0x6f || ty > 0x7f { return false; }
+        var bucket = (ty - 0x6f) as u32;
+        if uses < cut || (uses == cut && ties == 0) { bucket += 17; }
+        else if uses == cut { ties--; }
+        local_ids[i] = bucket;
+        offsets[bucket]++;
+    }
+    var next = f.parameter_words;
+    for i in 0..34 {
+        let n = offsets[i];
+        offsets[i] = next;
+        next += n;
+    }
+    local_types.resize(live, 0);
+    var delta: i64 = 0;
+    for i in params..count {
+        if local_uses[i] == 0 { continue; }
+        let bucket = local_ids[i];
+        let index = offsets[bucket];
+        offsets[bucket]++;
+        local_types[index - params] = types_[i];
+        local_ids[i] = index;
+        delta += (local_uses[i] as i64) * (wasm::ulebLen(index) - wasm::ulebLen(i as u64));
+    }
+    if delta + localDeclBytes(local_types[..]) > localDeclBytes(types_[params..]) { return false; }
+
+    // Stage before publishing. Individual operands can grow even when
+    // the whole body shrinks. Offset deltas therefore have a sign.
+    local_code.clear();
+    var read = f.code_base;
+    var changes: i64 = 0;
+    for site in local_sites {
+        var end = site;
+        let old, valid = wasm::codeU32(code, end);
+        if !valid { return false; }
+        let index = local_ids[old];
+        if index == old { continue; }
+        local_code.append(code[read..site]);
+        wasm::uleb(local_code, index);
+        read = end;
+        if end - site == wasm::ulebLen(index) { continue; }
+        let shift = end - f.code_base - local_code.len;
+        if changes < fwd_ends.len {
+            fwd_ends[changes] = end;
+            fwd_removed[changes] = shift;
+        } else {
+            fwd_ends.push(end);
+            fwd_removed.push(shift);
+        }
+        changes++;
+    }
+    if read != f.code_base {
+        local_code.append(code[read..]);
+        g.s.code.resize(f.code_base);
+        g.s.code.append(local_code[..]);
+    }
+    if changes != 0 {
+        reloc::compactPending(f.sites_base, fwd_ends[..changes], fwd_removed[..changes]);
+        if g.s.parallel_readonly {
+            emit::compactParallelPatches(fwd_ends[..changes], fwd_removed[..changes]);
+        }
+    }
+    return true;
+}
+
 // Encodes the body: local declarations (in runs of one type), the marks a
 // releasing body records on entry, then code.
 fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
     forwardSingleUseLocals(g, f);
     let mark = finish_body_scratch.len;
     let first = f.locals_base + f.parameter_words;
-    let locs = g.s.locals[first..];
+    let compact = compactLocals(g, f, release, owner_mark, stack_mark, saved_esc);
+    let locs = if compact { local_types[..] } else { g.s.locals[first..] };
     let count = locs.len;
     var runs: u64 = 0;
     var at: i64 = 0;
@@ -4655,12 +4804,13 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
         at = end;
     }
     if release {
-        markInto(g, finish_body_scratch, owner_mark, stack_mark);
+        markInto(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
+            if compact { local_ids[stack_mark] } else { stack_mark });
         let esc_global = g.runtime_().escape_min_slot;
         finish_body_scratch.push(OP_global_get);
         wasm::uleb(finish_body_scratch, esc_global);
         finish_body_scratch.push(OP_local_set);
-        wasm::uleb(finish_body_scratch, saved_esc);
+        wasm::uleb(finish_body_scratch, if compact { local_ids[saved_esc] } else { saved_esc });
         finish_body_scratch.push(OP_i32_const);
         wasm::sleb(finish_body_scratch, -1);
         finish_body_scratch.push(OP_global_set);

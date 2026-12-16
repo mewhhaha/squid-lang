@@ -140,7 +140,7 @@ pub func write_row_with (delim: U8) -> (row: &[String]): String =>
       out := self.push delim
     out := append_csv_field delim row[c] self
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func write_row (row: &[String]): String => write_row_with ',' row
@@ -157,7 +157,7 @@ pub func write_with (delim: U8) -> (rows: &[#[String]]): String =>
         out := self.push delim
       out := append_csv_field delim row[c] self
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func write (rows: &[#[String]]): String => write_with ',' rows
