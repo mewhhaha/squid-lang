@@ -2058,6 +2058,28 @@ recursive fn visitChildren(self_: Analyzer&, m: const Module&, id: u32) -> bool 
     return exits;
 }
 
+// A push source is a step consumer with an owned seed. Ordinary callbacks
+// and cursor factories are reusable, even when they take an owned argument.
+fn pushSource(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
+    if ty == 0 || ty >= m.types.nodes.len { return false; }
+    let source = m.types.node(ty);
+    if source.tag != types::Tag.function || m.types.node(source.a).tag != types::Tag.function { return false; }
+    let seed = m.types.node(source.b);
+    if seed.tag != types::Tag.function || m.types.node(seed.a).tag != types::Tag.usage { return false; }
+    let result = m.types.node(seed.b);
+    if result.tag != types::Tag.nominal { return false; }
+    // typeTaking packs arity in the high word and owned positions in the low word.
+    let binary = (2 as u64) << 32;
+    if typeTaking(m, ty) != (binary | 2) || typeTaking(m, source.a) != (binary | 1) { return false; }
+    let step = m.types.node(m.types.node(source.a).b);
+    let next = m.types.node(step.b);
+    if next.tag != types::Tag.nominal || next.a != result.a || next.b != result.b { return false; }
+    let index, found = nominalIndex(self_, m, result.a, result.b);
+    if !found { return false; }
+    let nominal = m.nominals[index];
+    let origin = m.name(nominal.diagnostic_origin);
+    return m.name(nominal.diagnostic_name) == "Step" && (origin == "prelude" || origin == "std/prelude" || (origin.len == 0 && nominal.identity.unit == m.unit));
+}
 recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     if id == 0 || id >= m.nodes.len { return Value { .. }; }
     let n = m.node(id);
@@ -2124,6 +2146,7 @@ recursive fn visit(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if self_.facts[target.binding] == spent { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
         // Read as a whole while a field of it is given away.
         if !based && !self_.dry && partSpent(self_, self_.facts[target.binding]) { rejectSubject(self_, m, id, core::Code.spent_value, target.binding); return Value { .. }; }
+        if !based && pushSource(self_, m, n.ty) { set(self_, target.binding, spent); }
         return Value { origin: target.binding, .. };
     },
     suite, use_batch => {

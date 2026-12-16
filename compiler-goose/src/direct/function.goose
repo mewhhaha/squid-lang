@@ -4089,10 +4089,10 @@ recursive fn materializeKnownClosure(g: Generator&, f: Fn&, idx: i64) -> Error {
                 lambda_env = Env {};
             }
             let key = InstanceKey { emit::InstanceKind.lambda, kc.unit, kc.id, kc.closure_ty, lambda_parent, kc.evidence_context };
-            var found, present = g.find(key);
+            let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
+            for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
+            var found, present = g.findWithCaptures(key, capture_types);
             if !present {
-                let capture_types = Tys { g.s.tys.len as u32, cap_n as u32 };
-                for ci in 0..cap_n { g.s.tys.push(kc.caps[ci].ty); }
                 let parameters = g.saveTys([arrow.a]);
                 if g.s.parallel_readonly {
                     found = g.addParallelLambda(key, lambda_env, parameters, arrow.b, capture_types, m.unit, emit::par_parent_poly.len);
@@ -4462,8 +4462,10 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if g.s.replaying {
         instance, present = tryReplayLambda(g, f, m, key, capture_ids, captures, arrow.a, arrow.b);
     }
+    let capture_types = Tys { g.s.tys.len as u32, captures.len };
+    for at in 0..(captures.len as i64) { g.s.tys.push(g.s.vals[captures.start + at].ty); }
     if !present {
-        instance, present = g.find(key);
+        instance, present = g.findWithCaptures(key, capture_types);
     }
     if !present {
         let next_instance = g.s.instances.len as u32;
@@ -4476,8 +4478,6 @@ recursive fn closureNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 recordPolyCapture(g, f, next_instance, binding, init_node, 0);
             }
         }
-        let capture_types = Tys { g.s.tys.len as u32, captures.len };
-        for at in 0..(captures.len as i64) { g.s.tys.push(g.s.vals[captures.start + at].ty); }
         let parameters = g.saveTys([arrow.a]);
         if g.s.parallel_readonly {
             instance = g.addParallelLambda(key, lambda_env, parameters, arrow.b, capture_types, m.unit, poly_start);
@@ -4538,8 +4538,10 @@ recursive fn inferredClosure(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if g.s.replaying {
         instance, present = tryReplayLambda(g, f, m, key, capture_ids, captures, parameter, wasmty::never);
     }
+    let capture_types = Tys { g.s.tys.len as u32, captures.len };
+    for at in 0..(captures.len as i64) { g.s.tys.push(g.s.vals[captures.start + at].ty); }
     if !present {
-        instance, present = g.find(key);
+        instance, present = g.findWithCaptures(key, capture_types);
     }
     if !present {
         let next_instance = g.s.instances.len as u32;
@@ -4551,8 +4553,6 @@ recursive fn inferredClosure(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 recordPolyCapture(g, f, next_instance, binding, init_node, 0);
             }
         }
-        let capture_types = Tys { g.s.tys.len as u32, captures.len };
-        for at in 0..(captures.len as i64) { g.s.tys.push(g.s.vals[captures.start + at].ty); }
         let parameters = g.saveTys([parameter]);
         let made, error = g.inferClosure(key, f.env, parameters, capture_types, m, id);
         if error != Error.none { return neverVal(), error; }

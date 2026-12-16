@@ -100,6 +100,21 @@ fn checkModuleBody(self_:Engine&,unit:u32,options_core:const squid_check_core::M
  if source.implicit_prelude {
  let prelude=self_.source.prelude_unit;let found=self_.catalogModule(prelude);if !found.present || !found.value.valid {{ let propagated_error = self_.diagnostic(unit,Span{0,0, ..},Code.dependency_failed); if propagated_error != Error.none { return propagated_error; } }}
  else {let producer=found.value;{ let propagated_error = self_.appendCatalog(catalogs,source_catalogs,producer,0,0,check::ImportedCatalog_kind.catalog,0,0); if propagated_error != Error.none { return propagated_error; } }
+ // Generated producer references must keep the defining identity even
+ // when a module binds its own Step type, constructor or control helpers.
+ let step,_=self_.source.symbols.lookup("Step");
+ let more,_=self_.source.symbols.lookup("continue_with");
+ let stop,_=self_.source.symbols.lookup("stop_with");
+ for exported in producer.exports {
+  if exported.name==step || exported.name==more || exported.name==stop {
+   let internal=if exported.name==step {"Step$prelude"} else if exported.name==more {"continue_with$prelude"} else {"stop_with$prelude"};
+   let alias,present=self_.source.symbols.lookup(internal);
+   if present {
+    let err=self_.importExport(imports,headers,catalogs,source_catalogs,producer,exported,alias,0,0);
+    if err!=Error.none {return err;}
+   }
+  }
+ }
  let values .= producer.values;
  if values && values.direct {
   namespaces.push(NamespaceImport{0,0,imports.len,values});

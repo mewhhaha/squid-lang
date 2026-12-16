@@ -900,3 +900,60 @@ io run (x: U32): U32 =>
     }
     client.close().unwrap();
 }
+
+#[test]
+fn stream_inputs_keep_their_captures_across_module_and_inline_boundaries() {
+    let project = TempProject::new().unwrap();
+    let helper = r#"
+pub func squares (xs: [U32]): [U32] =>
+  [x * x | x <- xs]
+
+pub func digits values: U32 =>
+  let result = 0u32
+  for x in values:
+    result := self * 10 + x
+    if x == 4: break
+  return result
+"#;
+    let main = r#"
+import { squares, digits } from "./helper"
+
+io run (n: U32): U32 =>
+  let source = produce:
+    yield n
+    yield 2u32
+    @panic "ran after downstream break"
+  let xs = #[9u32, n, 2, 1]
+  return digits (squares source) + digits (squares (&xs[1..])) + digits xs
+"#;
+    let entry = project.write("main.sq", main).unwrap();
+    project.write("helper.sq", helper).unwrap();
+    let mut client =
+        ProjectClient::open_with_compiler(squidc_bin(), &entry, BuildOptions::default()).unwrap();
+    for source in [
+        helper.to_owned(),
+        helper.replace("pub func", "@[inline]\npub func"),
+        // A real call must materialize the source and view captures
+        // separately even though the returned closures have equal types.
+        helper.replace("pub func digits", "@[noinline]\npub func digits"),
+    ] {
+        client.update("helper.sq", &source);
+        let built = client.build().unwrap();
+        built.assert_ok();
+        // Both square traversals stop on the second item. The last call
+        // visits the original array with the same generic consumer.
+        assert_eq!(call_u32(built.wasm(), "run", 3), 94 + 94 + 9321);
+        assert_eq!(call_u32(built.wasm(), "run", 1), 14 + 14 + 9121);
+        if !source.contains("@[noinline]") {
+            let wat = disassemble(built.wasm());
+            assert!(!wat.contains("call_indirect"));
+            let (_, entry) = wat.split_once("(func $named.run#").unwrap();
+            let body = entry.split("\n  (func ").next().unwrap();
+            // The one explicit input array is the sole allocation.
+            assert_eq!(body.matches("call $runtime.open_array").count(), 1);
+            assert!(!body.contains("call $runtime.stack"));
+            assert!(!body.contains("call $runtime.grow"));
+        }
+    }
+    client.close().unwrap();
+}

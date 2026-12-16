@@ -577,6 +577,7 @@ let for_label: u32=4;
 let for_push_body: u32=5;
 let for_push_map: u32=6;
 let for_push_after: u32=8;
+let for_generic_body: u32=9;
 fn for_is_in_place(tree: const Tree&, id: Id) -> bool {
  let n=node(tree,id);
  return n.tag==tag_for_stmt && ((n.c as i64)+2)<tree.extra.items.len && (tree.extra.items[n.c+2]&2)!=0;

@@ -3243,7 +3243,20 @@ recursive fn matchCoreEffectRows(g: Generator&, tm: const Module&, pat: u32, sit
 // dominate the caller after inlining. A saturated adapter could run effects
 // or choose a result.
 fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals) -> u32 {
-    let root = forwardingRoot(tm, body.root);
+    let outer = forwardingRoot(tm, body.root);
+    let suite = tm.node(outer);
+    var root = outer;
+    var bound: u32 = 0;
+    // A local closure followed by a single returned closure has the
+    // same dominance guarantee. Keep both environments in the caller.
+    if (suite.tag == core::Tag.block_ || suite.tag == core::Tag.suite) && suite.b == 2 {
+        let children = tm.children(outer);
+        let local = tm.node(children[0]);
+        if local.tag != core::Tag.bind || local.c != 0 || tm.node(local.b).tag != core::Tag.closure { return 0; }
+        if !plainFactoryCaptures(g, tm, body, direct, local.b, 0) { return 0; }
+        bound = local.a;
+        root = forwardingRoot(tm, children[1]);
+    }
     let n = tm.node(root);
     var closure = root;
     if n.tag != core::Tag.closure {
@@ -3256,20 +3269,27 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= 1 { return 0; }
         closure = n.b;
     }
+    if !plainFactoryCaptures(g, tm, body, direct, closure, bound) { return 0; }
+    return outer;
+}
+
+fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: u32) -> bool {
     let captures = tm.closureCaptures(closure);
-    if captures.len > 4 { return 0; }
+    if captures.len > 4 { return false; }
     let params = tm.bodyParameters(body);
     for binding in captures {
+        if binding == bound { continue; }
         var found = false;
         for param, at in params {
             if param.binding != binding { continue; }
-            if !lambdaPlainCapture(g, g.s.vals[direct.start + at].ty, 0) { return 0; }
+            let ty = g.s.vals[direct.start + at].ty;
+            if tagOf(g, ty) != wasmty::Tag.view && !lambdaPlainCapture(g, ty, 0) { return false; }
             found = true;
             break;
         }
-        if !found { return 0; }
+        if !found { return false; }
     }
-    return root;
+    return true;
 }
 
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
@@ -3341,7 +3361,25 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             !effective_cold && !is_cold && !g.s.replaying && evidence_context == 0 && !body.exported {
             factory = returnedClosureRoot(g, tm, body, direct);
         }
-        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || factory != 0;
+        // A generic consumer can construct a callback closing over the
+        // supplied function. Keep that environment with the caller when
+        // both targets are known, subject to the normal small-body budget.
+        var inline_consumer = false;
+        if !has_value && !is_cold && !effective_cold && !body.exported && !g.s.replaying &&
+            !skip_inline_for_tco && evidence_context == 0 && f.inline_depth < 4 &&
+            body.scheme.obligations.len != 0 && tagOf(g, after) != wasmty::Tag.function {
+            for at in 0..(direct.len as i64) {
+                let v = g.s.vals[direct.start + at];
+                if v.len != 2 || tagOf(g, v.ty) != wasmty::Tag.function { continue; }
+                let arg = g.types.node(v.ty);
+                if tagOf(g, arg.a) != wasmty::Tag.function || tagOf(g, arg.b) != wasmty::Tag.function { continue; }
+                if findKnownClosure(f, w(g, v, 0), w(g, v, 1)) < 0 { continue; }
+                var budget: i64 = 240;
+                inline_consumer = canInlineBody(g, tm, body.root, target, budget, true);
+                break;
+            }
+        }
+        let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || factory != 0;
         if has_direct_array_arg { skip_inline_for_tco = false; }
         let max_inline_depth: u32 = if effective_force_inline { 20 } else if effective_cold { 1 } else { 3 };
         if !is_cold && !has_value && !skip_inline_for_tco && f.inline_depth < max_inline_depth {
@@ -4677,7 +4715,25 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         f.pending_dest_used = false;
     }
     let first_closure = f.known_closures_len;
-    let body_val, b_err = stmt(g, f, if factory != 0 { factory } else { body_root });
+    var setup_err = Error.none;
+    var delivered = if factory != 0 { factory } else { body_root };
+    if factory != 0 {
+        let tm .= g.units[target.unit - 1];
+        let suite = tm.node(factory);
+        if suite.tag == core::Tag.suite || suite.tag == core::Tag.block_ {
+            let children = tm.children(factory);
+            let _, prefix_err = stmt(g, f, children[0]);
+            setup_err = prefix_err;
+            delivered = forwardingRoot(tm, children[1]);
+        }
+    }
+    var body_val = neverVal();
+    var b_err = setup_err;
+    if setup_err == Error.none {
+        let v, err = stmt(g, f, delivered);
+        body_val = v;
+        b_err = err;
+    }
     let fallthrough_flat_used = f.pending_flat_sum_used;
     let fallthrough_flat_sum = f.pending_flat_sum;
     f.pending_flat_sum_node = 0;

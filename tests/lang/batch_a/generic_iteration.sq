@@ -23,6 +23,7 @@ func Reverse.next (cursor: Reverse): Maybe (U32, Reverse) =>
 @[test.suite]
 test "a generic loop keeps exits and source-specific traversal":
   let xs = #[8u32, 1, 0, 2, 9, 3, 4]
+  use test.eq "stream" 12u32 (digits (iter.range 1 3))
   use test.eq "array" 812u32 (digits xs)
   use test.eq "offset" 12u32 (digits (&xs[1..6]))
   use test.eq "empty" 0u32 (digits (&xs[3..3]))
@@ -54,8 +55,8 @@ func nested rows -> items: U32 =>
   let out = 0u32
   for[outer] x in rows:
     for y in items:
-      if x == 2: continue[outer]
-      if y == 3: break
+      if x == 2u32: continue[outer]
+      if y == 3u32: break
       out := self + x * y
   return out
 
@@ -68,3 +69,45 @@ test "pattern guards, early returns and labeled exits preserve loop state":
   let xs: #[4; U32] = #[1, 2, 3, 4]
   use test.eq "fixed" 10u32 (iter.from_iterable xs |> iter.sum)
   use test.eq "nested" 24u32 (nested xs (&xs[..]))
+  use test.eq "push and view" 24u32 (nested (iter.range 1 5) (&xs[..]))
+
+func first_two (source: [U32]): U32 =>
+  digits (source |> iter.take 2)
+
+@[test.suite]
+test "stopping at the chain boundary leaves the next producer dormant":
+  let first = produce:
+    yield 1u32
+    yield 2u32
+    @panic "ran after the last requested item"
+  let second = produce:
+    @panic "started the second producer"
+    yield 3u32
+  use test.eq "first two only" 12u32 (first_two (iter.chain first second))
+
+func mark roots: #[Bool] =>
+  let seen = #[false, false, false]
+  for root in roots:
+    if root >= seen.length:
+      return @panic "root outside graph"
+    seen[root] := true
+  return seen
+
+@[test.suite]
+test "an invalid item can trap without duplicating an array owner":
+  use test.eq "array roots" #[true, false, true] (mark #[2u32, 0])
+  use test.eq "push roots" #[false, true, true] (mark (iter.range 1 3))
+
+type Summary rows is data = $Summary { rows: rows, mask: U32 }
+
+func observe items -> (summary: Summary rows) =>
+  for x in items:
+    summary.mask := self | (1u32 << x)
+  return summary
+
+@[test.suite]
+test "a scalar update in a generic loop preserves other borrowed fields":
+  let xs = #[3u32, 2]
+  let summary = observe xs ($Summary { rows: &xs[..], mask: 1u32 })
+  use test.eq "mask" 13u32 summary.mask
+  use test.eq "borrow" 3u32 (summary.rows.at 0)

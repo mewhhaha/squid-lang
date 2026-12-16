@@ -1,0 +1,8 @@
+// rejects: type_mismatch
+func wrong (): [U32] => produce:
+  yield true
+
+io run (): U32 =>
+  for item in wrong ():
+    return item
+  return 0u32
