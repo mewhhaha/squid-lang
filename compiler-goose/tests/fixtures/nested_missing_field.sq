@@ -1,0 +1,7 @@
+func reset (own row) =>
+  row.entry.flag := false
+  return row
+
+io run (n: U32): U32 =>
+  let row = reset { entry: { count: n } }
+  return row.entry.count

@@ -1,0 +1,39 @@
+import * as test from "std/test"
+
+type State is data = $State { ready: Bool, count: U32 }
+type Pool is data = $Pool { state: State }
+type World is data = $World { pool: Pool }
+
+func advance (own world) =>
+  world.pool.state.ready := false
+  world.pool.state.count := self + 1
+  return world
+
+func step (own world) => advance world
+
+func mark (own row) =>
+  row.entry.flag := self == 1
+  return row
+
+func encode policy -> (own access) =>
+  access.response := policy.write access (own self)
+  return access
+
+@[test.suite]
+test "nested updates keep the original field types through forwarding":
+  let world = step ($World { pool: $Pool { state: $State { ready: true, count: 40 } } })
+  use test.eq "reset" false world.pool.state.ready
+  use test.eq "increment" 41 world.pool.state.count
+
+@[test.suite]
+test "a structural update can read a number and replace it with a Boolean":
+  let row = mark { entry: { flag: 1, other: 42 }, id: 7 }
+  use test.eq "changed field" true row.entry.flag
+  use test.eq "inner sibling" 42 row.entry.other
+  use test.eq "outer sibling" 7 row.id
+
+@[test.suite]
+test "a generic callback can take the previous field as an owner":
+  let policy = { write: func access -> (buffer: own #[U32]) => buffer.push access.count }
+  let access = encode policy { response: #[3], count: 7 }
+  use test.eq "appended to owned response" #[3, 7] access.response

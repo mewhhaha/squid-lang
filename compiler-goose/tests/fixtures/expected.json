@@ -4232,6 +4232,53 @@
    "wasm_bytes": 4872,
    "wasm_sha256": "91a16f50950bde63bb4a351635da2346fbe48a9b3c161468d5fbb6040b6170a0"
   },
+  "nested_callback_ownership.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "type_mismatch",
+     "end": 214,
+     "filename": "nested_callback_ownership.sq",
+     "kind": "diagnostic",
+     "message": "Types do not match; one side: ({ response: #[U32] } -> (#[U32] -> ?t52)); other side: (?t43 -> (own #[U32] -> #[U32]))",
+     "stage": "check-project",
+     "start": 208
+    },
+    {
+     "body_elaborations": 2,
+     "body_lowerings": 0,
+     "check_occurs_steps": 39,
+     "checker": {
+      "associated_steps": 43,
+      "inference_steps": 113,
+      "instantiations": 5,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 7,
+      "pending_peak": 7,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 0,
+     "effect_rows": 26,
+     "emitted_functions": 0,
+     "filename": "nested_callback_ownership.sq",
+     "files": 2,
+     "imported_schemes": 0,
+     "kind": "compilation",
+     "row_versions": 6,
+     "source_bytes": 63660,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 49,
+     "type_nodes": 275,
+     "type_versions": 18,
+     "wasm_bytes": 0
+    }
+   ]
+  },
   "nested_minimum.sq": {
    "exit": 0,
    "records": [
@@ -4271,6 +4318,53 @@
    ],
    "wasm_bytes": 4866,
    "wasm_sha256": "2e4ae91ec0f23144d2caa94c9dc4d8a8ad10db99e77fb325475ebad64d1003fd"
+  },
+  "nested_missing_field.sq": {
+   "exit": 1,
+   "records": [
+    {
+     "code": "missing_field",
+     "end": 105,
+     "filename": "nested_missing_field.sq",
+     "kind": "diagnostic",
+     "message": "A required record field is missing",
+     "stage": "check-project",
+     "start": 100
+    },
+    {
+     "body_elaborations": 2,
+     "body_lowerings": 0,
+     "check_occurs_steps": 16,
+     "checker": {
+      "associated_steps": 35,
+      "inference_steps": 88,
+      "instantiations": 3,
+      "memo_declined": 1,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 9,
+      "pending_peak": 9,
+      "projection_memo_hits": 0,
+      "shared_uses": 1,
+      "use_expansions": 1
+     },
+     "core_nodes": 0,
+     "effect_rows": 11,
+     "emitted_functions": 0,
+     "filename": "nested_missing_field.sq",
+     "files": 2,
+     "imported_schemes": 0,
+     "kind": "compilation",
+     "row_versions": 4,
+     "source_bytes": 63546,
+     "stage": "build-project",
+     "success": false,
+     "syntax_nodes": 28,
+     "type_nodes": 189,
+     "type_versions": 11,
+     "wasm_bytes": 0
+    }
+   ]
   },
   "nested_return_length.sq": {
    "exit": 0,

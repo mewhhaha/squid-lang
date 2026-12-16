@@ -630,6 +630,11 @@ bindings, or escapes across an unmodeled boundary.
 - Structural records `{ x: U32, y: F32 }` are **closed** (no row polymorphism
   or `@record.merge`). Field order does not affect type equality or layout.
 - Tuples `(a, b)` have two or more elements and are read via pattern matching.
+- A nested field assignment such as `r.entry.flag := expr` requires each
+  intermediate field on the input. If `expr` reads `self`, that binding has
+  the original type of `r.entry.flag`. The replacement determines the new
+  field type in a structural record. A nominal field must still satisfy its
+  constructor's type.
 
 ---
 

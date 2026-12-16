@@ -829,6 +829,23 @@ rebinds the local root, with `self` naming the old field value inside the
 replacement. Structural updates may change that field's type and preserve the
 remaining fields, including nested records.
 
+An unannotated parameter can use a nested field directly. In this example
+the comparison reads a number and replaces it with a Boolean. The caller
+supplies the type of the original field.
+
+```squid
+func mark (own row) =>
+  row.entry.flag := self == 1
+  return row
+
+io marked (n: U32): Bool =>
+  let row = mark { entry: { flag: n } }
+  return row.entry.flag
+```
+
+When an inferred callback takes the old field by ownership, pass
+`(own self)`, as in `row.buffer := policy.write row (own self)`.
+
 `@record.merge left right` constructs a structural record with all fields of
 both operands. Right-hand fields replace same-named left fields, including their
 types. Both operands execute once, left to right, even when a field is replaced.

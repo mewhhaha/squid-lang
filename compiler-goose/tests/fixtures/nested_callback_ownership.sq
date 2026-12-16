@@ -1,0 +1,8 @@
+func update policy -> (own access) =>
+  access.response := policy.encode access self
+  return access
+
+io run (n: U32): U32 =>
+  let policy = { encode: func access -> (buf: own #[U32]) => buf }
+  let access = update policy { response: #[n] }
+  return access.response[0]

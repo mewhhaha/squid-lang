@@ -12681,27 +12681,34 @@ for access,index in work.reverse.items {
  recordComptimeFieldVar(self_,fv);
  self_.resolved[access]=binder.binding;
  ty=fv;
-}else {let pending_start=self_.pending.len;self_.field_path=true;let projected,err=self_.projectField(ty,selector.b,access,reflective || first_index==work.reverse.items.len || part>=first_index,opt::none<PendingObligation>());if err!=Error.none {return Flow{..},err;}if !reflective && first_index==work.reverse.items.len {for &pending in self_.pending[pending_start..] {if pending.value.kind==types::ObligationKind.writable_field && pending.value.source==access {pending.covered=true;pending.suspended=true;}}}ty=projected.ty;projection=projected.projection;}self_.expr_types[access]=ty;self_.projection_resolved[access]=projection;let err=work.path.append(projection);if err!=Error.none {return Flow{..},err;}let err=work.types.append(ty);if err!=Error.none {return Flow{..},err;}}
+}else {
+ let pending_start=self_.pending.len;
+ self_.field_path=true;
+ let projected,err=self_.projectField(ty,selector.b,access,reflective || first_index==work.reverse.items.len || part>=first_index,opt::none<PendingObligation>());
+ if err!=Error.none {return Flow{..},err;}
+ // Each intermediate projection connects the parent to the original
+ // owner of the next update. Only the leaf may be replaced unread.
+ if !reflective && first_index==work.reverse.items.len && part+1==work.reverse.items.len {
+     for &pending in self_.pending[pending_start..] {
+         if pending.value.kind==types::ObligationKind.writable_field && pending.value.source==access {
+             pending.covered=true;
+             pending.suspended=true;
+         }
+     }
+ }
+ ty=projected.ty;
+ projection=projected.projection;
+}
+self_.expr_types[access]=ty;self_.projection_resolved[access]=projection;let err=work.path.append(projection);if err!=Error.none {return Flow{..},err;}let err=work.types.append(ty);if err!=Error.none {return Flow{..},err;}}
  let projection_requirements_end=self_.pending.len;
  removeSelfEntry(self_,scope);self_.resolved[root]=previous;self_.expr_types[root]=self_.bindings[previous].ty;let self_binding,err=self_.addBinding(Binding{name:self_.self_name,declaration:id,owner:self_.owner,kind:iface::Kind.local,ty:ty,scheme:types::Scheme{root:ty, ..}, ..});if err!=Error.none {return Flow{..},err;}let rhs_scope=self_.env.len;self_.env.push(Entry{self_.self_name,self_binding, ..});let value,err=self_.contextualNumericExpression(statement.b,ty);if err!=Error.none {return Flow{..},err;}removeSelfEntry(self_,rhs_scope);
  // In-place storage updates have the same leaf type. Their projected
  // fields need writable access, without a type-changing record update.
  let preserves_leaf_type=self_.isStorageWriteCall(statement.b) && self_.types.head(value,0)==self_.types.head(ty,0);
- // The update constraint describes only the replacement. When a
- // method is selected on self, it also needs the old projected type.
- // Keep the result independent for methods that change the field type.
- var uses_receiver=false;
- if self_.bindings[self_binding].read {
-     let leaf=self_.types.head(ty,0);
-     for requirement in self_.pending[projection_requirements_end..] {
-         if requirement.value.kind==types::ObligationKind.field &&
-            self_.types.head(requirement.value.ty,0)==leaf {
-             uses_receiver=true;
-             break;
-         }
-     }
- }
- if (preserves_leaf_type || uses_receiver) && !reflective && first_index==work.reverse.items.len {
+ // The replacement and the old field can have different types. Any
+ // read of self needs the original projection, including through an
+ // operator or a callback whose signature is inferred at the call site.
+ if (preserves_leaf_type || self_.bindings[self_binding].read) && !reflective && first_index==work.reverse.items.len {
      for &pending in self_.pending[projection_requirements_start..projection_requirements_end] {
          if pending.value.kind==types::ObligationKind.writable_field {
              pending.covered=false;
