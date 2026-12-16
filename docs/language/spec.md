@@ -1061,8 +1061,20 @@ let score = fork world:
     The usual ownership and borrowing rules apply to the entire transfer.
 - **Loops & loop labels:**
   - `for[label]? ever:`, `for[label]? start..end:`,
-    `for[label]? pat in range_or_collection:`. The pattern binds names for
-    matching elements; nonmatching elements are skipped.
+    `for[label]? pat in source:`. The pattern binds names for matching
+    elements. Nonmatching elements are skipped.
+  - A source whose inferred type is a function must accept a consumer
+    `own acc -> (item -> Step acc ! { | e })` and an owned initial
+    accumulator and produce `Step acc`. The loop evaluates the source once
+    and invokes it with the loop body as the consumer. Rebound locals
+    travel in the accumulator. Fallthrough, a pattern miss and `continue`
+    request another item. A local `break` stops this producer. A jump to
+    an enclosing loop or an early function return stops each intervening
+    push traversal and resumes at its lexical destination. Producers must
+    propagate a consumer stop before producing another item.
+  - Protocol selection uses the source type at loop checking time. An
+    unconstrained generic source still uses the cursor protocol. Ranges
+    and indexed storage retain their direct traversal rules.
   - `for[label]? pat := in place:` (value-semantic in-place element update;
     `for let pat := in` is rejected). `place` must denote a local variable or
     field/index place (`xs`, `state.tokens`, `grid[r]`) holding an owned

@@ -1,0 +1,7 @@
+// rejects: continue_scope
+import * as iter from "std/iter"
+
+io trace (): U32 =>
+  for x in iter.range 1 4:
+    if x == 2: continue[missing]
+  return 3u32

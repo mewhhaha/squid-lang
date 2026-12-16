@@ -1,4 +1,4 @@
-"""Measure fresh compiler processes and warm V8 calls on the issue 108 traces."""
+"""Measure fresh compiler processes and warm V8 and optional native calls on the issue 108 traces."""
 
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import resource
 import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 
@@ -36,6 +37,51 @@ def measure(compiler, source, output):
     return 1000 * (time.perf_counter() - start), cpu_ms() - cpu
 
 
+def native_rounds(outputs, rounds):
+    """Time the same scalar traces with Wtime's C backend and Clang."""
+    commands = {}
+    for key, module in outputs.items():
+        generated = module.with_suffix(".c-src")
+        generated.mkdir()
+        subprocess.run(
+            [
+                os.environ.get("WTIME_AOT_BIN", "wtime-aot"),
+                module, "--backend", "c", "--cdylib", "--guard-pages", "-o", generated,
+            ],
+            check=True,
+        )
+        sources = sorted(p for p in generated.glob("*.c") if p.name != "rt_exports.c")
+        commands[key] = generated / "bench"
+        subprocess.run(
+            [
+                "clang", "-O3", "-march=native", "-ffp-contract=off",
+                "-DWT_LINEAR_MEMORY_NO_THP=1", "-I", generated,
+                HERE / "native.c", *sources, "-lm", "-o", commands[key],
+            ],
+            check=True,
+        )
+
+    samples = {key: [] for key in outputs}
+    with ExitStack() as stack:
+        processes = {
+            key: stack.enter_context(subprocess.Popen(
+                [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            ))
+            for key, binary in commands.items()
+        }
+        for i in range(rounds + 1):
+            for key in processes if i % 2 == 0 else reversed(processes):
+                proc = processes[key]
+                print(50000, file=proc.stdin, flush=True)
+                ns = int(proc.stdout.readline())
+                if i:
+                    samples[key].append(ns / 550000)
+    for key, proc in processes.items():
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, commands[key])
+        print(f"{key}: {median(samples[key]):.2f} ns/call (native thread CPU)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="saved unmodified squidc-goose")
@@ -46,19 +92,24 @@ def main():
             os.environ.get("SQUIDC_BIN", ROOT / "compiler-goose/build/squidc-goose")
         ),
     )
-    parser.add_argument("--candidate", type=Path, default=HERE / "producer.sq")
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument(
+        "--push", action="store_true", help="compare two nested push sources"
+    )
+    parser.add_argument("--native", action="store_true", help="also measure Wtime C AOT")
     parser.add_argument("--rounds", type=int, default=15)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     ref = HERE / "reference.sq"
-    manual = HERE / "manual.sq"
+    manual = HERE / ("push_manual.sq" if args.push else "manual.sq")
+    candidate = args.candidate or HERE / ("push.sq" if args.push else "producer.sq")
     cases = {}
     if args.baseline:
         cases["base"] = args.baseline.resolve(), manual
     cases["manual"] = args.compiler.resolve(), manual
     cases["reference"] = args.compiler.resolve(), ref
-    cases["candidate"] = args.compiler.resolve(), args.candidate.resolve()
+    cases["candidate"] = args.compiler.resolve(), candidate.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         outputs = {key: Path(tmp) / (key + ".wasm") for key in cases}
         times = {key: [] for key in cases}
@@ -87,6 +138,8 @@ def main():
             ],
             check=True,
         )
+        if args.native:
+            native_rounds(outputs, args.rounds)
 
 
 if __name__ == "__main__":

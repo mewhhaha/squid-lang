@@ -1440,6 +1440,28 @@ whole result before its consumer runs. This distinction matters when a later
 element can trap or a callback has effects. Specializing traversal makes no
 promise about SIMD or the elimination of intermediate arrays.
 
+A `for` loop can consume a push source directly. For example, this function
+sums values from successive groups and stops each group at the first zero.
+
+```squid
+import * as iter from "std/iter"
+
+func sum_prefixes (rows: #[#[U32]]): U32 =>
+  let total = 0u32
+  for[group] row in iter.from_iterable rows:
+    for x in [n | n <- row]:
+      if x == 0: continue[group]
+      total := self + x
+  return total
+```
+
+The inner producer stops at the jump. The outer producer then resumes
+with the updated total. The loop needs no intermediate collection. You
+can also name a pipeline with `let` or write a source function that takes
+a consumer and an owned seed. The compiler chooses this protocol when
+it can see the function type at the loop. A completely untyped parameter
+in a generic loop still asks for `iter` and `next`.
+
 A cursor keeps its own traversal position; copying a cursor does not advance the
 original. An Array cursor borrows its input owner while live rather than
 preserving an independent payload snapshot; uniqueness and borrow checks still

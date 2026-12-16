@@ -1,0 +1,9 @@
+import { evens as values } from "./helpers"
+
+io trace (limit: U32): U32 =>
+  let digits = 0u32
+  for x in values 10:
+    if x == 0: continue
+    digits := self * 10 + x
+    if x >= limit: break
+  return digits

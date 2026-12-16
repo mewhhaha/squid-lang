@@ -1,0 +1,8 @@
+// rejects: type_mismatch
+func invalid (x: U32): U32 => x + 1
+
+io trace (): U32 =>
+  let digits = 0u32
+  for x in invalid:
+    digits := self + x
+  return digits

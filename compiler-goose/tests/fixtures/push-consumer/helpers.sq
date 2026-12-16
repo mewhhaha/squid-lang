@@ -1,0 +1,10 @@
+pub func evens (end: U32)
+  -> (step: own acc -> (U32 -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    for i in 0u32..end:
+      if i % 2 == 1: continue
+      use next <- step state.value i
+      if not next.more: return next
+      state := next
+    return state
