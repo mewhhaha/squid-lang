@@ -2068,41 +2068,46 @@ impl WorkspaceIndex {
         extra_opts: &[String],
     ) -> Option<IndexedModule> {
         let resolved = resolve_project_opts(tc, current_file, extra_opts);
-        let candidate = if let Some(rest) = import_path.strip_prefix("std/") {
-            let p = Path::new(&resolved.std_root).join(rest);
-            if p.extension().is_none() {
-                p.with_extension("sq")
-            } else {
-                p
-            }
-        } else if import_path.starts_with("./") || import_path.starts_with("../") {
-            let base = current_file.parent().unwrap_or_else(|| Path::new("."));
-            let p = base.join(import_path);
-            if p.extension().is_none() {
-                p.with_extension("sq")
-            } else {
-                p
-            }
-        } else {
-            let mut found = None;
-            for (prefix, dir) in &resolved.aliases {
-                if let Some(rest) = import_path.strip_prefix(prefix.as_str()) {
-                    let p = Path::new(dir).join(rest);
-                    found = Some(if p.extension().is_none() {
-                        p.with_extension("sq")
-                    } else {
-                        p
-                    });
-                    break;
-                }
-            }
-            found?
-        };
+        let candidate = import_file(&resolved, current_file, import_path)?;
         if !candidate.is_file() {
             return None;
         }
         self.load_module(&candidate, import_path)
     }
+}
+
+fn import_file(resolved: &ResolvedProjectOpts, current_file: &Path, import_path: &str) -> Option<PathBuf> {
+    let candidate = if let Some(rest) = import_path.strip_prefix("std/") {
+        let p = Path::new(&resolved.std_root).join(rest);
+        if p.extension().is_none() {
+            p.with_extension("sq")
+        } else {
+            p
+        }
+    } else if import_path.starts_with("./") || import_path.starts_with("../") {
+        let base = current_file.parent().unwrap_or_else(|| Path::new("."));
+        let p = base.join(import_path);
+        if p.extension().is_none() {
+            p.with_extension("sq")
+        } else {
+            p
+        }
+    } else {
+        let mut found = None;
+        for (prefix, dir) in &resolved.aliases {
+            if let Some(rest) = import_path.strip_prefix(prefix.as_str()) {
+                let p = Path::new(dir).join(rest);
+                found = Some(if p.extension().is_none() {
+                    p.with_extension("sq")
+                } else {
+                    p
+                });
+                break;
+            }
+        }
+        found?
+    };
+    Some(candidate)
 }
 
 fn build_named_auto_import_edit(
@@ -2346,7 +2351,7 @@ fn find_local_binding_info(
                     // Skip the function name itself
                     let before_str = header[..abs_in_hdr].trim_end();
                     let is_func_name = before_str.ends_with("func") || before_str.ends_with("io");
-                    if !is_func_name {
+                    if !is_func_name && abs_line_start + indent + abs_in_hdr != enclosing.name_start {
                         let explicit_type = if let Some(rest) = header[after_idx..].trim_start().strip_prefix(':') {
                             let ty_end = rest.find(')').unwrap_or(rest.len());
                             let ty = rest[..ty_end].trim();
@@ -8279,6 +8284,28 @@ fn is_token_record_shorthand(tokens: &[crate::lint::Tok], idx: usize) -> bool {
     false
 }
 
+// Keep templates opaque to declaration parsing. Only reference lookup
+// needs expression tokens, with offsets in the original document.
+fn reference_tokens(tokens: &[lint::Tok]) -> Vec<lint::Tok> {
+    fn append(out: &mut Vec<lint::Tok>, tokens: &[lint::Tok], base: usize, depth: usize) {
+        for token in tokens {
+            let mut t = token.clone();
+            t.start += base;
+            t.end += base;
+            if t.kind == TokKind::StringLit && depth < 32 {
+                for (start, end) in lint::template_interp_ranges(&t.text) {
+                    let inner = lex_source(&t.text[start..end]);
+                    append(out, &inner, t.start + start, depth + 1);
+                }
+            }
+            out.push(t);
+        }
+    }
+    let mut out = Vec::new();
+    append(&mut out, tokens, 0, 0);
+    out
+}
+
 fn collect_ident_occurrences_in_range(
     uri: &str,
     tokens: &[crate::lint::Tok],
@@ -8387,6 +8414,13 @@ fn collect_symbol_references(
     }
 
     let local_decls = parse_declarations(&doc.text, &tokens);
+    let in_template = tokens.iter().any(|t| {
+        t.kind == TokKind::StringLit && t.start <= word_start && word_start < t.end
+    });
+    let tokens = reference_tokens(&tokens);
+    if !tokens.iter().any(|t| t.kind == TokKind::Ident && t.start == word_start) {
+        return None;
+    }
     let enclosing = local_decls
         .iter()
         .find(|d| off >= d.decl_start && off <= d.decl_end);
@@ -8432,9 +8466,11 @@ fn collect_symbol_references(
             decl.decl_end,
             None,
         );
-        if !include_declaration {
-            refs.retain(|r| r.start != binding.name_start);
-        }
+        refs.retain(|r| {
+            (include_declaration || r.start != binding.name_start)
+                && find_local_binding_info(&doc.text, &local_decls, &word, r.start)
+                    .is_some_and(|other| other.name_start == binding.name_start)
+        });
         return Some((word, refs));
     }
 
@@ -8452,6 +8488,17 @@ fn collect_symbol_references(
         None
     };
 
+    if in_template && top_decl.is_none() && !parse_imports(&doc.text, &tokens).iter().any(|imp| {
+        match &imp.kind {
+            ImportKind::Named { bindings, .. } => bindings.iter().any(|b| b.local_name == word),
+            ImportKind::Namespace { alias, .. } => qual.as_ref() == Some(alias),
+        }
+    }) {
+        return None;
+    }
+    if qual.is_none() {
+        all_refs.retain(|r| find_local_binding_info(&doc.text, &local_decls, &word, r.start).is_none());
+    }
     if let Some(td) = top_decl {
         if !include_declaration {
             all_refs.retain(|r| r.start != td.name_start);
@@ -8501,6 +8548,7 @@ fn collect_symbol_references(
                 };
                 let other_tokens = lex_source(&other_text);
                 let other_imports = parse_imports(&other_text, &other_tokens);
+                let other_tokens = reference_tokens(&other_tokens);
                 for imp in &other_imports {
                     let Some(resolved) =
                         index.resolve_import_path(tc, &other_path, &imp.path, extra_opts)
@@ -8614,6 +8662,9 @@ fn build_prepare_rename_json(doc: &OpenDoc, line: usize, col: usize) -> String {
     {
         return "null".to_string();
     }
+    if !reference_tokens(&tokens).iter().any(|t| t.kind == TokKind::Ident && t.start == word_start) {
+        return "null".to_string();
+    }
     let range = format_utf16_range(&doc.text, word_start, word_end);
     format!(
         "{{\"range\":{range},\"placeholder\":{}}}",
@@ -8709,6 +8760,7 @@ struct PublishedState {
 }
 
 struct DiagnosticQueue {
+    imports: BTreeMap<PathBuf, Vec<PathBuf>>,
     pending: BTreeMap<String, Instant>,
     running: Option<RunningCheck>,
     pulls: BTreeMap<String, Vec<String>>,
@@ -8722,6 +8774,7 @@ struct DiagnosticQueue {
 impl DiagnosticQueue {
     fn new(latest_generation: Arc<AtomicU64>) -> Self {
         Self {
+            imports: BTreeMap::new(),
             pending: BTreeMap::new(),
             running: None,
             pulls: BTreeMap::new(),
@@ -8823,6 +8876,64 @@ impl DiagnosticQueue {
     fn schedule(&mut self, uri: &str, delay: Duration) {
         self.cancel(uri);
         self.pending.insert(uri.to_string(), Instant::now() + delay);
+    }
+
+    // Refresh only the changed edge list. Include closed intermediate
+    // modules in the graph so an open leaf can invalidate a distant root.
+    fn refresh_importers(
+        &mut self,
+        tc: &Toolchain,
+        docs: &BTreeMap<String, OpenDoc>,
+        uri: &str,
+        extra_opts: &[String],
+        delay: Duration,
+    ) {
+        let changed = canonical_or_abs_path(&uri_to_path(uri));
+        self.imports.remove(&changed);
+        if docs.is_empty() {
+            self.imports.clear();
+            return;
+        }
+        let open: BTreeMap<_, _> = docs.values()
+            .map(|doc| (canonical_or_abs_path(&doc.path), doc)).collect();
+        let mut todo = vec![changed.clone()];
+        while let Some(path) = todo.pop() {
+            if self.imports.contains_key(&path) {
+                continue;
+            }
+            let disk;
+            let source = if let Some(doc) = open.get(&path) {
+                &doc.text
+            } else if let Ok(text) = fs::read_to_string(&path) {
+                disk = text;
+                &disk
+            } else {
+                continue;
+            };
+            let opts = resolve_project_opts(tc, &path, extra_opts);
+            let edges: Vec<_> = parse_imports(source, &lex_source(source)).iter()
+                .filter_map(|imp| import_file(&opts, &path, &imp.path))
+                .map(|p| canonical_or_abs_path(&p)).collect();
+            todo.extend(edges.iter().cloned());
+            self.imports.insert(path, edges);
+        }
+        let mut affected = BTreeSet::from([changed]);
+        loop {
+            let before = affected.len();
+            for (file, deps) in &self.imports {
+                if deps.iter().any(|p| affected.contains(p)) {
+                    affected.insert(file.clone());
+                }
+            }
+            if before == affected.len() {
+                break;
+            }
+        }
+        for (path, doc) in open {
+            if affected.contains(&path) {
+                self.schedule(&doc.uri, delay);
+            }
+        }
     }
 
     fn checking(&self, uri: &str) -> bool {
@@ -9115,7 +9226,7 @@ fn run_lsp_events<W: Write>(
                     };
                     docs.insert(uri.to_string(), doc);
                     diagnostics.last_published.remove(uri);
-                    diagnostics.schedule(uri, Duration::ZERO);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                     diagnostics.awaiting_initial_check.insert(uri.to_string());
                 }
             }
@@ -9143,7 +9254,7 @@ fn run_lsp_events<W: Write>(
                     );
                     diagnostics.record_edit(uri, edit_start, old_edit_end, delta, doc.text.len());
                     diagnostics.awaiting_initial_check.remove(uri);
-                    diagnostics.schedule(uri, DIAGNOSTIC_DEBOUNCE);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, DIAGNOSTIC_DEBOUNCE);
                 }
             }
             "textDocument/didSave" => {
@@ -9156,7 +9267,7 @@ fn run_lsp_events<W: Write>(
                     if let Some(sess) = serve.as_mut() {
                         sess.invalidate_cache();
                     }
-                    diagnostics.schedule(uri, Duration::ZERO);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                 }
             }
             "textDocument/didClose" => {
@@ -9175,6 +9286,7 @@ fn run_lsp_events<W: Write>(
                             sess.close_entry(&closed.path);
                         }
                         let _ = checks.send(CheckTask::Close(closed.path));
+                        diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                     }
                 }
             }
@@ -11178,6 +11290,37 @@ test \"ok\":
             s.close();
         }
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn rename_interpolations_respects_scope_and_literal_text() {
+        let tc = crate::resolve_toolchain().unwrap_or(Toolchain {
+            root: PathBuf::from("."),
+            squidc: None,
+            std_root: PathBuf::from("."),
+            wtime_aot: None,
+        });
+        let text = r#"const count: U32 = 7
+func show (count: U32): String => $"🐙 {{count}} count {count}, {$"{count + 1}"}"
+func other (count: U32): U32 => count
+"#;
+        let doc = OpenDoc {
+            uri: "file:///show.sq".into(),
+            path: "/show.sq".into(),
+            text: text.into(),
+            version: 1,
+            last_compiler_diags: vec![],
+        };
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+        let rename = |col, index: &mut WorkspaceIndex| {
+            build_rename_json(&tc, &doc, &open, 1, col, "size", &[], index)
+        };
+        let from_param = rename(12, &mut index).unwrap();
+        assert_eq!(from_param.matches("\"newText\":\"size\"").count(), 3);
+        let (_, col) = byte_offset_to_utf16_pos(text, text.find("count +").unwrap());
+        assert_eq!(rename(col + 1, &mut index).unwrap(), from_param);
+        assert!(rename(47, &mut index).is_err());
     }
 
     #[test]

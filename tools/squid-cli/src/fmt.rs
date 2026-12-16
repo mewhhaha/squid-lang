@@ -259,33 +259,9 @@ fn lex_line(line: &str) -> Vec<Token> {
             });
             continue;
         }
-        // Multi-char symbols (longest match first)
-        let rem = &line[i..];
-        let multi = [
-            "...", "..=", "..<", "<<<", ">>>", "<$>", ":=", "=>", "->", "<-", "<~", "|>", "<|",
-            "==", "!=", "<=", ">=", "<<", ">>", "**", "..",
-        ]
-        .iter()
-        .copied()
-        .find(|op| rem.starts_with(op));
-
-        if let Some(op) = multi {
-            let start = i;
-            i += op.len();
-            out.push(Token {
-                text: op.to_string(),
-                start,
-                end: i,
-                kind: TokKind::Symbol,
-            });
-            continue;
-        }
-
-        // Single-char symbol or UTF-8 char
         let start = i;
-        let ch = line[i..].chars().next().unwrap();
-        i += ch.len_utf8();
-        let kind = if ch == '&'
+        i += crate::lint::symbol_len(&line[i..]);
+        let kind = if &line[start..i] == "&"
             && out.last().is_some_and(|prev| prev.end < start)
             && bytes.get(i).is_some_and(|&next| is_ident_start(next))
         {
@@ -294,7 +270,7 @@ fn lex_line(line: &str) -> Vec<Token> {
             TokKind::Symbol
         };
         out.push(Token {
-            text: ch.to_string(),
+            text: line[start..i].to_string(),
             start,
             end: i,
             kind,
@@ -3069,6 +3045,12 @@ pub fn cmd_fmt(tc: &Toolchain, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::format_source;
+
+    #[test]
+    fn custom_operator_declaration_and_sections_round_trip() {
+        let source = "func (++) (a: String) -> (b: String): String => a.concat b\nfunc dbl (x: String): String => x ++ x\n";
+        assert_eq!(format_source(source), source);
+    }
 
     #[test]
     fn keeps_functor_operator_attached() {
