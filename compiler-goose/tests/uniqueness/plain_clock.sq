@@ -1,0 +1,8 @@
+type Counter is data = $Counter { tick: U32 }
+func run (own access) -> step -> (n: U32) =>
+  let current: Counter = access.counter
+  for i in 0..n:
+    access := step (own access)
+    current.tick := @u32.add self 1
+    access.counter := current
+  return access

@@ -97,3 +97,31 @@ test "a nested parameter shadows the field target's self":
   (row.a, let n) := (self + 3, (func (self: U32) => self + 4) 1)
   use test.eq "previous field" 15u32 row.a
   use test.eq "lambda parameter" 5u32 n
+
+func passes (n: U32): #[U32] =>
+  let src = #[1, 2]
+  let dst = #[0, 0]
+  for pass in 0..n:
+    if pass != 1:
+      for i in 0..src.length:
+        if i < dst.length:
+          dst[i] := src[i] + 1
+      (src, dst) := (dst, src)
+  return src
+
+func collect (f: own Frame): Frame =>
+  for label in f.labels:
+    if label > 1:
+      if label < 4:
+        f.nodes := self.push label
+      else:
+        f.nodes := self.push 0
+  return update f
+
+@[test.suite]
+test "branches preserve separate buffers and end an iteration borrow":
+  use test.eq "no iterations" #[1, 2] (passes 0)
+  use test.eq "skip one pass" #[2, 3] (passes 2)
+  use test.eq "swap back" #[3, 4] (passes 3)
+  let result = collect ($Frame { labels: #[1, 2, 4], nodes: #[] })
+  use test.eq "handoff after foreach" #[2, 0, 1, 2, 4] result.nodes

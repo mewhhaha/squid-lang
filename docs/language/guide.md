@@ -351,6 +351,20 @@ carries out through `if`, `if let`, and the `do:` arms of a statement
 value. A nested return in an arm that rebinds an outer name currently reports
 `case_arm_return`. Use an expression `case` when you need the arms' values.
 
+Two buffers can swap places inside a conditional. Here both paths keep
+`src` and `dst` distinct, so the next pass can write to `dst`.
+
+```squid
+let src = #[1, 2]
+let dst = #[0, 0]
+for pass in 0..3:
+  if pass != 1:
+    for i in 0..src.length:
+      if i < dst.length:
+        dst[i] := src[i] + 1
+    (src, dst) := (dst, src)
+```
+
 In existing code, replace `break value` with `return value` in a `do:`.
 Check each existing `return` inside a nested `do:` for its intended target.
 Use `return[name] value` for a named function exit, or restructure the code so

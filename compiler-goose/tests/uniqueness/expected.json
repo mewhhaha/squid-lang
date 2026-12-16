@@ -329,6 +329,14 @@
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
+ "branch_live_after": [
+  [
+   "aliased_update",
+   109,
+   118,
+   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
+  ]
+ ],
  "c01_case_arms_accepted": [],
  "c02_case_arms_then_update": [],
  "c03_global_alias": [
@@ -470,6 +478,15 @@
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
+ "conditional_alias": [
+  [
+   "aliased_update",
+   99,
+   122,
+   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
+  ]
+ ],
+ "conditional_swap": [],
  "d01_inner_backedge_alias": [
   [
    "aliased_update",
@@ -775,6 +792,23 @@
    "A function's result belongs to its caller alone, so it must be a fresh value or a local that alone holds its value; return `@copy value` or take the parameter it comes from with `own`"
   ]
  ],
+ "foreach_borrowed": [
+  [
+   "aliased_update",
+   145,
+   161,
+   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
+  ]
+ ],
+ "foreach_escaped": [
+  [
+   "aliased_update",
+   165,
+   181,
+   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
+  ]
+ ],
+ "foreach_sibling": [],
  "g01_lent_read": [],
  "g02_lent_updated": [
   [
@@ -1215,5 +1249,6 @@
    176,
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
- ]
+ ],
+ "plain_clock": []
 }

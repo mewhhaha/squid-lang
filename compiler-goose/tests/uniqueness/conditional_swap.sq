@@ -1,0 +1,8 @@
+func run (n: U32): #[U32] =>
+  let a = #[1]
+  let b = #[0]
+  for i in 0..n:
+    if @u32.lt i 2:
+      b[0] := @u32.add a[0] 1
+      (a, b) := (b, a)
+  return a

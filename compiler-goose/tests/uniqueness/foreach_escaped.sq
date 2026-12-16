@@ -1,0 +1,7 @@
+type Frame is data = $Frame { events: #[U32], saved: #[U32] }
+func run (f: own Frame): U32 =>
+  for ev in f.events:
+    if @u32.eq ev 1:
+      f.saved := f.events
+  f.events[0] := 2
+  return f.saved[0]

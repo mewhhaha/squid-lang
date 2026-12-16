@@ -66,7 +66,11 @@ type Fact = u32;
 let none: Fact = 0;
 let shell: Fact = 1;
 let deep: Fact = 2;
-let first_record: Fact = 3;
+// A loop loan identifies an otherwise unique array by the foreach node
+// reading it. It permits no writes. Only that loop may release it.
+let first_loan: Fact = 3;
+let first_record: Fact = 0x10000000;
+fn loopLoan(fact: Fact) -> bool { return fact >= first_loan && fact < first_record; }
 let top: Fact = 0xffffffff;
 // The version was passed to an `own` parameter: its storage belongs to that
 // call, which may have written it in place. Below every other fact.
@@ -995,19 +999,42 @@ fn define(self_: Analyzer&, binding: u32, fact: Fact) {
 fn read(self_: Analyzer&, binding: u32, node: u32) {
     if self_.dry && local(self_, binding) { self_.reads.push(binding); self_.reads.push(node); self_.ever_read[binding] = true; }
 }
-// Marks the last read of each local among the reads logged since `start`.
-// Nothing reads the local after it: the function ends there, or the log
-// does.
-fn lastReads(self_: Analyzer&, start: i64) {
-    self_.generation += 1;
-    var at = self_.reads.len;
+// A zero binding ends an if and stores the two arm starts. Walk each
+// arm backwards with the same live-out set, then union the reads before
+// visiting the condition. Log changes only while an arm needs undoing.
+// The smaller arm is the one undone, bounding work for long else-if chains.
+recursive fn lastInRange(self_: Analyzer&, start: i64, end: i64, added: u32[>..<]&, track: bool) {
+    var at = end;
     while at > start {
         at -= 2;
         let binding = self_.reads[at];
+        if binding == 0 {
+            let mid = self_.reads[at + 1] as i64;
+            at -= 2;
+            let begin = self_.reads[at + 1] as i64;
+            let left = mid - begin <= at - mid;
+            let mark = added.len;
+            if left { lastInRange(self_, begin, mid, added, true); }
+            else { lastInRange(self_, mid, at, added, true); }
+            let split = added.len;
+            for i in mark..split { self_.stamp[added[i]] = 0; }
+            if left { lastInRange(self_, mid, at, added, track); }
+            else { lastInRange(self_, begin, mid, added, track); }
+            for i in mark..split { self_.stamp[added[i]] = self_.generation; }
+            if !track { added.resize(mark); }
+            at = begin;
+            continue;
+        }
         if self_.stamp[binding] == self_.generation { continue; }
         self_.stamp[binding] = self_.generation;
+        if track { added.push(binding); }
         self_.last_read[self_.reads[at + 1]] = true;
     }
+}
+fn lastReads(self_: Analyzer&, start: i64) {
+    self_.generation += 1;
+    var added: u32[>..<] = [];
+    lastInRange(self_, start, self_.reads.len, added, false);
 }
 // Whether the value read at `node` moves out of `binding`: `node` names the
 // local, is its last read, and runs once for each definition of it.
@@ -1266,7 +1293,7 @@ recursive fn partShared(self_: const Analyzer&, fact: Fact) -> bool {
     let value = self_.records[fact - first_record];
     for at in 0..value.len {
         let part = self_.entries[value.start + at].fact;
-        if part == none || partShared(self_, part) { return true; }
+        if part == none || loopLoan(part) || partShared(self_, part) { return true; }
     }
     return false;
 }
@@ -1333,6 +1360,8 @@ recursive fn meet(self_: Analyzer&, left: Fact, right: Fact) -> Fact {
     if left == right { return left; }
     if left == spent || right == spent { return spent; }
     if left == none || right == none { return none; }
+    // A replacement or escape on even one path loses the loan identity.
+    if loopLoan(left) || loopLoan(right) { return none; }
     if left < first_record && right < first_record { return min(left, right); }
     // A record meets `deep` as itself; a record never has a `shell`.
     if left == deep { return right; }
@@ -4868,10 +4897,12 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         } else {
             for projection in m.updatePath(id) { self_.fields.push(m.projection(projection).field); }
         }
-        // Shared storage has no unique descendants to prove. Keeping a
-        // partial record fact here would require reopening a generic nominal.
+        // Plain values and frozen handles cannot introduce a mutable alias.
+        // Recording none for a reused scalar would look like an outstanding
+        // loan when this record crosses an open-row own boundary.
         let frozen = storage::sharedInner(m.types, leaf);
-        let replaced = replace(self_, old, self_.fields[mark..], if frozen.present { deep } else { replacement });
+        let plain = frozen.present || (val_ty != 0 && !holds(self_, m, val_ty) && !openType(self_, m, val_ty));
+        let replaced = replace(self_, old, self_.fields[mark..], if plain { deep } else { replacement });
         var first: u32 = 0;
         if self_.fields.len > mark { first = self_.fields[mark]; }
         self_.fields.resize(mark);
@@ -5591,13 +5622,21 @@ recursive fn conditional(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let condition = visitEscaping(self_, m, n.a);
     var join = joinInit(self_, m.branchMerges(id));
     self_.tentative += 1;
+    let begin = join.log;
     var first = visit(self_, m, n.b);
     if n.tag == core::Tag.if_value { first = armValue(self_, m, n.b, first); }
     arm(self_, join, 0, first);
+    let mid = join.log;
     var second = Value { .. };
     if n.c != 0 { second = visit(self_, m, n.c); }
     if n.tag == core::Tag.if_value { second = armValue(self_, m, n.c, second); }
     arm(self_, join, 1, second);
+    if self_.dry && begin < mid && mid < join.log {
+        self_.reads.push(0);
+        self_.reads.push(begin as! u32);
+        self_.reads.push(0);
+        self_.reads.push(mid as! u32);
+    }
     self_.tentative -= 1;
     let value = finish(self_, join);
     var fact: Fact = none;
@@ -5911,45 +5950,14 @@ fn updateWritebackWeakened(self_: Analyzer&, m: const Module&, info: core::LoopI
     }
     return false;
 }
-// A scalar foreach can carry its source record through sibling writes.
-// Require a straight chain of updates. Each version must be read only
-// as the root of the next update (or as the final backedge), ruling out
-// captures, aliasing RHS expressions and intervening whole-record moves.
-fn onlySiblingWrites(self_: const Analyzer&, m: const Module&, id: u32, carry: LoopCarry, symbol: u32) -> bool {
-    if self_.dry || symbol == 0 || m.loopInfo(id).can_exit { return false; }
-    var binding = carry.backedge;
-    var expected = id;
-    for hop in 0..16 {
-        var seen = false;
-        var at: i64 = 0;
-        while at < self_.reads.len {
-            if self_.reads[at] == binding {
-                if self_.reads[at + 1] != expected { return false; }
-                seen = true;
-            }
-            at += 2;
-        }
-        if !seen { return false; }
-        if binding == carry.iteration { return true; }
-        let init = m.binding(binding).initializer;
-        if init == 0 || m.node(init).tag != core::Tag.update { return false; }
-        let field = m.updateRootField(init);
-        if field == 0 || field == symbol { return false; }
-        expected = m.updateInfo(init).root;
-        binding = m.localBinding(expected);
-        if binding == 0 { return false; }
-    }
-    return false;
-}
-
 recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.loopInfo(id);
     let carries = m.loopCarries(id);
     var exits = false;
     var iterated: u32 = 0;
-    var source_record: u32 = 0;
-    var source_field: u32 = 0;
+    var source_place = Place { .. };
     var source_fact = none;
+    let loan = if id < first_record - first_loan { first_loan + id } else { none };
     var aliasing = false;
     var update_container_fact: Fact = none;
     var indexed_update_has_root = false;
@@ -6046,10 +6054,14 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if !aliasing {
                 let target, found = place(self_, m, info.first);
                 if found && target.binding == source.origin && target.len != 0 {
-                    weakened = replace(self_, fact, target.fields[..target.len], none);
-                    source_record = target.binding;
-                    source_field = target.fields[0];
-                    source_fact = fact;
+                    let part = partFact(self_, fact, target.fields[..target.len]);
+                    var borrowed = none;
+                    if unique(part) && loan != none {
+                        source_place = target;
+                        source_fact = part;
+                        borrowed = loan;
+                    }
+                    weakened = replace(self_, fact, target.fields[..target.len], borrowed);
                 }
             }
             set(self_, source.origin, weakened);
@@ -6183,10 +6195,9 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         // Keep the field shared throughout the loop. Restore only that
         // field on the outgoing version, leaving all sibling facts intact.
-        if source_record != 0 && carry.incoming == source_record && met != spent &&
-            onlySiblingWrites(self_, m, id, carry, source_field) {
-            let saved = field(self_, source_fact, source_field);
-            met = withField(self_, met, source_field, saved);
+        if source_place.binding != 0 && carry.incoming == source_place.binding &&
+            partFact(self_, met, source_place.fields[..source_place.len]) == loan {
+            met = replace(self_, met, source_place.fields[..source_place.len], source_fact);
         }
         define(self_, carry.outgoing, met);
         if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {

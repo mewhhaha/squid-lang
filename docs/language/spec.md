@@ -938,6 +938,13 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
    - Binding a read alias or iterating with `for` temporarily borrows the owner;
      linearity returns automatically after the borrow's last read.
    - Moving a local at its last read transfers linearity (`let r = $Box xs`).
+     The arms of an `if` are mutually exclusive. A read after the join keeps
+     the old binding live in both arms. Distinct owners can trade places on a
+     loop backedge if each incoming path keeps them distinct.
+   - Iterating over an array field of plain values keeps that field borrowed
+     through the loop. Conditional writes to siblings preserve the borrow.
+     When all paths keep the field intact and unaliased, the outgoing record
+     regains ownership of it.
 3. **Across calls (no cross-call inference; signatures decide):**
    - Default parameter = **borrowed** (read-only; cannot be shadowed in place or
      returned in an owning position). Lending an argument does not end the

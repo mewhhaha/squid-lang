@@ -1,0 +1,9 @@
+func run (flag: Bool): U32 =>
+  let a = #[1]
+  let b = #[2]
+  if flag:
+    b := a
+  else:
+    b[0] := a[0]
+  b[0] := 3
+  return a[0]
