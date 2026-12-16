@@ -407,6 +407,7 @@ reusable[] var loader_file_slots:dictionary_slot<Symbol,UnitId>[>..]=[];
 reusable[] var loader_visit_runs:Visit[>..]=[];
 reusable[] var loader_frame_runs:Frame[>..]=[];
 struct Loader<P> {
+    may_link:bool=false,
     previous:const Project?=null, verified_symbols:i64=0, stable_prefix:bool=true, parser_seed:i64=0, remap:WordBuffer=WordBuffer{}, reading_entry:bool=false,
     parse_batch:ParseBatch=ParseBatch{},options:Options,canonical_std_root:const u8[:]=default<const u8[:]>(),project:Project,inputs:P&,files:LoaderFiles,visits:LoaderVisits,stack:LoaderStack,prelude_ready:bool=false,
 }
@@ -788,9 +789,12 @@ fn reuseSyntax<P>(
         loader.project.reused_syntax++;
         return true,Error.none;
     }
-    // The prelude seed is shared by parser and checker. Dependencies can
-    // retain checked trees until the graph's new order is known.
-    if ids.len!=0 && entryPacket(loader.project).len!=0 {
+    // Without a linking pass parser IDs stay valid, even with an entry
+    // packet. Already-linked trees can also be shared until the new order
+    // is known. Switching from parser to checking IDs needs a private copy.
+    let shared_parser_ids=ids.len==0 && !loader.may_link;
+    let shared_checked_ids=ids.len!=0 && entryPacket(loader.project).len!=0;
+    if shared_parser_ids || shared_checked_ids {
         let shared,error=old.tree.retainParsed();
         if error!=Error.none {return false,error;}
         if tree.lease!=0 {tree.deinit();}
@@ -1049,7 +1053,7 @@ fn withLoader<P,F>(options:Options,inputs:P&,context:LoadContext&)->Error {
             canonical_std_root=copySource(canonical_std_buf[..]);
         }
     }
-    var loader=Loader<P> {previous:context.previous,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
+    var loader=Loader<P> {may_link:context.parse_workers!=1 && context.link_names && options.input_mode==InputMode.project,previous:context.previous,options:options,canonical_std_root:canonical_std_root,project:initialized,inputs:inputs,files:LoaderFiles{},visits:LoaderVisits{},stack:LoaderStack{}, ..};loader.project.input_mode=options.input_mode;
     var failure=Error.none;
     let prior .= context.previous;
     if prior {
@@ -1135,7 +1139,7 @@ fn loadSourceUsing<P,F>(context:LoadContext&,loader:Loader<P>&)->Error {
     loader.reading_entry=loader.options.input_mode==InputMode.project;
     let entry,failure=loader.read(context.entrypath,Origin {..});loader.reading_entry=false;if failure!=Error.none {return failure;}if !entry.present {return Error.none;}
     loader.project.entry=entry.value;
-    if entryPacket(loader.project).len!=0 {return loadEntryDependencies(loader,entry.value,parallel,context.link_names);}
+    if entryPacket(loader.project).len!=0 {return loadEntryDependencies(loader,entry.value);}
     // A new symbol at the root invalidates the IDs of the remaining syntax.
     // Start the ordinary worker batch at its imports before walking them.
     if parallel && previous && loader.visits.items[entry.value-1]!=Visit.finished && loader.project.diagnostics.len==0 {
@@ -1184,13 +1188,7 @@ fn checkingOrder(project:const Project&,order:u32[>..]&) {
 
 fn sameSymbolPool(a:const squid_parse_symbols::Pool&,b:const squid_parse_symbols::Pool&)->bool {
     if a.entries.len!=b.entries.len || a.bytes.len!=b.bytes.len {return false;}
-    if !squid_native::sameBytes(a.bytes.items,b.bytes.items) {return false;}
-    for i in 0..a.entries.len {
-        let ea=a.entries.items[i];
-        let eb=b.entries.items[i];
-        if ea.offset!=eb.offset || ea.len!=eb.len || ea.hash!=eb.hash {return false;}
-    }
-    return true;
+    return squid_parse_symbols::samePrefix(a,b,a.entries.len);
 }
 
 // A producer sees its entire dependency chain, including generated names.
@@ -1275,11 +1273,11 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
             let last_e=original.entries.items[common_ps-1];
             let byte_end=(last_e.offset as i64)+(last_e.len as i64);
             if byte_end>original.bytes.len || byte_end>prev_ps.bytes.len ||
-               original.bytes.items[..byte_end]!=prev_ps.bytes.items[..byte_end] {
+               !squid_native::sameBytes(original.bytes.items[..byte_end],prev_ps.bytes.items[..byte_end]) {
                 common_ps=0;
             }
         }
-        for i in 1..common_ps+1 {names[i]=old_map[i];}
+        if common_ps>0 {names[1..common_ps+1].move_from(old_map[1..common_ps+1]);}
         for i in common_ps+1..original.entries.len+1 {
             let error=linkSymbol(original,project.symbols,names[..],i as u32);
             if error!=Error.none {return error;}
@@ -1415,7 +1413,7 @@ fn linkCheckingNames(project:Project&,entry:u32,seed:i64,previous:const Project?
     return Error.none;
 }
 
-fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId,parallel:bool,link_names:bool=true)->Error {
+fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId)->Error {
     let project .= loader.project;
     // Keep only the prelude and entry filename. DFS needs the paths spelled
     // by the entry's edges, but never inspects its body.
@@ -1434,7 +1432,7 @@ fn loadEntryDependencies<P>(loader:Loader<P>&,entry:UnitId,parallel:bool,link_na
     project.symbols=squid_parse_symbols::canonical(dependencies);
     let walked=loader.walk(entry);
     if walked!=Error.none {return walked;}
-    if project.diagnostics.len==0 && parallel && link_names && project.units.len>=16 {
+    if project.diagnostics.len==0 && loader.may_link && project.units.len>=16 {
         let failure=linkCheckingNames(project,entry,prefix,loader.previous);
         if failure!=Error.none {return failure;}
     } else {

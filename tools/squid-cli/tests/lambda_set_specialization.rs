@@ -174,6 +174,48 @@ pub func apply_picked (flag: Bool) -> (x: U32): U32 =>
 }
 
 #[test]
+fn first_parallel_edit_relocates_after_local_recheck() {
+    let project = TempProject::new().unwrap();
+    // Cross the threshold for persistent checker workers. Their execution
+    // packets omit source names, which the first local recheck restores.
+    let mut main = String::new();
+    for i in 0..16 {
+        let name = format!("m{i}");
+        project
+            .write(&format!("{name}.sq"), "pub func id (x: U32): U32 => x\n")
+            .unwrap();
+        main.push_str(&format!("import * as {name} from \"./{name}\"\n"));
+    }
+    main.push_str("import * as helper from \"./helper\"\nio run (x: U32): U32 => helper.apply x\n");
+    let helper =
+        "const enabled = true\npub func apply (x: U32): U32 => if enabled then x + 1 else x + 3\n";
+    let entry = project.write("main.sq", &main).unwrap();
+    project.write("helper.sq", helper).unwrap();
+    let options = BuildOptions {
+        frontend_workers: Some(4),
+        ..BuildOptions::default()
+    };
+    let mut client = ProjectClient::open_with_compiler(squidc_bin(), &entry, options).unwrap();
+    let cold = client.build().unwrap();
+    cold.assert_ok();
+    assert_eq!(call_u32(cold.wasm(), "run", 5), 6);
+    client.update("helper.sq", helper.replace("true", "false"));
+    let edited = client.build().unwrap();
+    edited.assert_ok();
+    let stats = edited.metrics.raw_stats.as_ref().unwrap();
+    let analysis = stats.get("analysis").unwrap();
+    assert_eq!(analysis.get("path").unwrap().as_str(), Some("relocate"));
+    assert_eq!(
+        analysis.get("lambdaSetsReused").unwrap().as_bool(),
+        Some(true)
+    );
+    assert_eq!(call_u32(edited.wasm(), "run", 5), 8);
+    client.update("helper.sq", helper);
+    assert_eq!(client.build().unwrap().wasm(), cold.wasm());
+    client.close().unwrap();
+}
+
+#[test]
 fn replay_reuses_storage_only_with_matching_callback_inputs() {
     let source = r#"func plus (x: U32): U32 => x + 1
 @[noinline]

@@ -122,10 +122,7 @@ fn sameGraph(source:const Project&,previous:const Retained&,entry_only:bool,scop
  if scoped {prefix=0;}
  else if entry_only {prefix=source.unit(source.entry).parse_start;}
  else if source.symbols.entries.len!=prefix {return false;}
- for index in 0..prefix {
-  let symbol=(index+1) as u32;
-  if source.symbols.get(symbol)!=old.symbols.get(symbol) {return false;}
- }
+ if !squid_parse_symbols::samePrefix(source.symbols,old.symbols,prefix) {return false;}
  for unit,index in source.units.items {
   let prior:const Unit& =old.units.items[index];
   if unit.filename!=prior.filename || source.symbols.get(unit.filename)!=old.symbols.get(prior.filename) || unit.implicit_prelude!=prior.implicit_prelude {return false;}
@@ -274,6 +271,7 @@ fn prepareRetainedProject(source:Project&,previous:const Retained&,previous_core
  var common:i64=0;
  if scoped {
   let limit=min(previous.parsed_symbols,source.symbols.entries.len);
+  if squid_parse_symbols::samePrefix(source.symbols,previous.source.symbols,limit) {common=limit;}
   while common<limit {
    let id=(common+1) as u32;
    if source.symbols.get(id)!=previous.source.symbols.get(id) {break;}
@@ -536,13 +534,7 @@ fn revisedCallLiteral(old:const Unit&,next:const Unit&,core:const Core&)->u32,u3
 
 fn sameSymbolPrefix(old:const squid_parse_symbols::Pool&,next:const squid_parse_symbols::Pool&)->bool {
  if old.entries.len>next.entries.len || old.bytes.len>next.bytes.len {return false;}
- if old.bytes.items!=next.bytes.items[..old.bytes.len] {return false;}
- for i in 0..old.entries.len {
-  let ea=old.entries.items[i];
-  let eb=next.entries.items[i];
-  if ea.offset!=eb.offset || ea.len!=eb.len || ea.hash!=eb.hash {return false;}
- }
- return true;
+ return squid_parse_symbols::samePrefix(old,next,old.entries.len);
 }
 
 fn sameTests(old: const Tree&, next: const Tree&) -> bool {

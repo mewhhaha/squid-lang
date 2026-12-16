@@ -152,6 +152,16 @@ fn reserve(pool: Pool&, count: i64, byte_hint: i64) -> Error {
  }
  return Error.none;
 }
+// Interned names occupy consecutive byte ranges in ID order. Match both
+// the boundaries and the bytes. A hash collision cannot certify a prefix.
+fn samePrefix(a:const Pool&,b:const Pool&,count:i64)->bool {
+ if count==0 {return true;}
+ if count>a.entries.len || count>b.entries.len {return false;}
+ if !squid_native::sameBytes(bytes_of(a.entries.items[..count]),bytes_of(b.entries.items[..count])) {return false;}
+ let last=a.entries.items[count-1];
+ let end=(last.offset as i64)+last.len;
+ return squid_native::sameBytes(a.bytes.items[..end],b.bytes.items[..end]);
+}
 // Append known-unique symbols `src[start..end]` directly at `dest.entries.len == start`.
 fn appendUniqueSlice(dest: Pool&, src: const Pool&, start: i64, end: i64) -> Error {
  assert(valid(dest));
@@ -193,9 +203,14 @@ fn appendUniqueSlice(dest: Pool&, src: const Pool&, start: i64, end: i64) -> Err
  if dest.bytes.failure != Error.none { return dest.bytes.failure; }
  let buckets = dest.buckets.items;
  let mask = buckets.len - 1;
+ if delta==0 {
+  dest.entries.storage[start..end].move_from(src_entries[start..end]);
+  dest.entries.items=dest.entries.storage[..end];
+  dest.entries.len=end;
+ }
  for i in start..end {
   let e = src_entries[i];
-  dest.entries.push(Entry { ((e.offset as i64) + delta) as u32, e.len, e.hash });
+  if delta!=0 { appendReserved(dest.entries,Entry { ((e.offset as i64) + delta) as u32, e.len, e.hash }); }
   let symbol = (i + 1) as Symbol;
   var slot = (e.hash & (mask as u64)) as i64;
   while buckets[slot] != absent { slot = (slot + 1) & mask; }

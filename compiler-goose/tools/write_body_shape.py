@@ -28,6 +28,11 @@ def write_body_shape(root: Path) -> None:
                 seen[name] = None
                 return None
             for field, fn in fields:
+                # The worker execution packet omits source declaration locations.
+                # A local recheck restores them. Direct emission and its analyses
+                # never consult this diagnostic table.
+                if (name, field) == ('check.core.Module', 'source_names'):
+                    continue
                 if (name, field) in (('check.core.RuntimeName', 'point'), ('check.core.Projection', 'diagnostic_point')):
                     continue
                 test = f'!{fn}(a.{field},b.{field})' if fn else f'a.{field}!=b.{field}'
