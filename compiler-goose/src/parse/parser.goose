@@ -23,7 +23,7 @@ type Token=token::Token;
 type Symbol=squid_parse_symbols::Symbol;
 struct Operator { symbol: Symbol, precedence: u32, association: u32, span: Span, known: bool, application: bool=false, named: bool=false, callee: Id=0 }
 struct Where { predicates: List=List {}, node: Id=0 }
-struct LambdaParameter { node: Id, pattern: Id, name: Symbol, start: u32 }
+struct LambdaParameter { node: Id, pattern: Id, name: Symbol, start: u32, stream: Id }
 struct Qualifier { kind: u32, pattern: Id=0, value: Id, end: Id=0, start: u32 }
 // An eager builder exits to a private loop label. A deferred producer
 // returns its Step and has no access to the caller's lexical destinations.
@@ -653,6 +653,12 @@ recursive fn type_application(p: Parser&,source: const u8[:],tokens: const Token
  let taken=at(p,tokens,t_identifier)&&text(source,current(p,tokens))=="own"&&type_atom_at(p,source,tokens,1);
  if taken { advance(p,tokens); }
  var value=type_atom(p,source,tokens);
+ // Only a standalone [a] denotes a producer. Brackets following a
+ // type constructor still delimit its arguments, including a single one.
+ if p.failure==Error.none&&p.tree.node(value).tag==a_type_array&&p.tree.node(value).b==1 {
+  let item=p.tree.children(value)[0];
+  value=stream_type(p,tokens,item,start);
+ }
  while p.failure==Error.none&&type_atom_at(p,source,tokens,0) { let arg=type_atom(p,source,tokens); value=add(p,tokens,a_type_apply,value,arg,0,start); }
  if taken&&p.failure==Error.none { let end=p.tree.span(value).end; value=add(p,tokens,a_type_usage,ast::usagekind_own as u32,value,0,start); p.tree.spans.items[value].end=end; }
  return value;
@@ -1092,7 +1098,7 @@ recursive fn lambda(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id
 recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],start:u32,declaration:bool,declaration_where:Where&)->Id {
  var parameters=ScratchLambdaParameterBuffer {};
  while p.failure==Error.none {
-  let point=current(p,tokens).start; var unit=false; var own=false; var name: Symbol=0; var annotation: Id=0; var constraints=Where {}; var pattern_parameter: Id=0;
+  let point=current(p,tokens).start; var unit=false; var own=false; var name: Symbol=0; var annotation: Id=0; var constraints=Where {}; var pattern_parameter: Id=0; var stream: Id=0;
   if eat(p,tokens,t_l_paren) {
    if eat(p,tokens,t_r_paren) { unit=true; }
    else {
@@ -1107,7 +1113,17 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
     }
     if eat(p,tokens,t_colon) {
      // `own` on the whole type takes ownership of this parameter.
+     let bracket=at(p,tokens,t_l_bracket);
      annotation=type_expression(p,source,tokens);
+     // A standalone stream input admits any iterable. A function taking
+     // a stream ([a] -> b) is still a function parameter.
+     if bracket && !own && name!=0 && p.failure==Error.none && p.tree.node(annotation).tag==a_type_function {
+      let head=p.tree.node(p.tree.node(annotation).a);
+      if head.tag==a_type_function && p.tree.node(head.a).tag==a_type_usage {
+       stream=annotation;
+       annotation=0;
+      }
+     }
      if p.failure==Error.none&&p.tree.node(annotation).tag==a_type_usage&&p.tree.node(annotation).a==(ast::usagekind_own as u32) { own=true; annotation=p.tree.node(annotation).b; }
      constraints=where_clause(p,source,tokens);
     }
@@ -1118,13 +1134,36 @@ recursive fn lambda_tail(p:Parser&,source:const u8[:],tokens:const Token[:],star
   } else { name=lower_identifier(p,source,tokens); }
   if pattern_parameter!=0 { name=collection_name(p,tokens,point); }
   var flags: u32=0; if unit { flags=1; } if own { flags|=8; }
-  let parameter=add(p,tokens,a_parameter,name,annotation,extra(p,tokens,[flags,constraints.predicates.start,constraints.predicates.len,constraints.node]),point);
+  let input=if stream==0 {name} else {collection_name(p,tokens,point)};
+  let parameter=add(p,tokens,a_parameter,input,annotation,extra(p,tokens,[flags,constraints.predicates.start,constraints.predicates.len,constraints.node]),point);
   if p.failure!=Error.none { let __cleanup_result_38_0: Id = 0; parameters.deinit(); return __cleanup_result_38_0; } if pattern_parameter!=0 { p.tree.extra.items[p.tree.node(parameter).c]|=4; }
-  parameters.push(LambdaParameter {parameter,pattern_parameter,name,point}); if !eat(p,tokens,t_arrow) { break; } if parameters.len>=256 { let __cleanup_result_39_0: Id = fail(p,tokens,c_nesting_limit); parameters.deinit(); return __cleanup_result_39_0; }
+  parameters.push(LambdaParameter {parameter,pattern_parameter,name,point,stream}); if !eat(p,tokens,t_arrow) { break; } if parameters.len>=256 { let __cleanup_result_39_0: Id = fail(p,tokens,c_nesting_limit); parameters.deinit(); return __cleanup_result_39_0; }
  }
  var result: Id=0; if eat(p,tokens,t_colon) { result=type_expression(p,source,tokens); } if declaration { declaration_where=where_clause(p,source,tokens); } expect(p,tokens,t_fat_arrow);
  var body,is_suite_body=lambda_body(p,source,tokens);
  if p.failure!=Error.none { let __cleanup_result_41_0: Id = 0; parameters.deinit(); return __cleanup_result_41_0; }
+ // Bind each stream once at function entry. This is the same lazy
+ // traversal as `let xs: [a] = [x | x <- input]`, with a fresh input
+ // name so that an effectful argument is never evaluated twice.
+ var prefix=ScratchIdBuffer {};
+ for parameter in parameters.items {
+  if parameter.stream==0 {continue;}
+  let point=parameter.start;
+  let input=add(p,tokens,a_name,p.tree.node(parameter.node).a,0,0,point);
+  let name=collection_name(p,tokens,point);
+  let pat=add(p,tokens,a_pattern_name,name,0,0,point);
+  let item=add(p,tokens,a_name,name,0,0,point);
+  let source_=lower_stream_comprehension(p,tokens,"",item,[Qualifier{0,pat,input,0,point}],point);
+  let target=add(p,tokens,a_pattern_name,parameter.name,0,0,point);
+  prefix.push(add(p,tokens,a_let_stmt,target,source_,extra(p,tokens,[parameter.stream,0,0,0,0]),point));
+ }
+ if prefix.len!=0 {
+  if is_suite_body {for child in p.tree.children(body) {prefix.push(child);}}
+  else {prefix.push(add(p,tokens,a_function_return_stmt,body,0,0,start));}
+  body=list_node(p,tokens,a_block,prefix.items,start);
+  is_suite_body=true;
+ }
+ prefix.deinit();
  if is_suite_body { p.tree.extra.items[p.tree.node(parameters.items[parameters.len-1].node).c]|=2; }
  var index=parameters.len;
  while index!=0 {
@@ -1786,7 +1825,7 @@ fn push_state(p: Parser&,tokens: const Token[:],names: const Symbol[:],actions: 
  return state;
 }
 fn push_exit(p: Parser&,tokens: const Token[:],names: const Symbol[:],actions: const Id[:],selected: Id,stop: bool,start: u32) -> Id {
- let op=if stop {intern(p,tokens,"stop_with")} else {intern(p,tokens,"continue_with")};
+ let op=if stop {intern(p,tokens,"stop_with$prelude")} else {intern(p,tokens,"continue_with$prelude")};
  let head=add(p,tokens,a_name,op,0,0,start);
  let state=push_state(p,tokens,names,actions,selected,start);
  let result=add(p,tokens,a_apply,head,state,0,start);
@@ -1825,7 +1864,7 @@ fn push_destination(tree: const Tree&,names: const Symbol[:],actions: ScratchIdB
 // Search only statement scopes. An expression or nested function owns its
 // own returns. For a nested for, also account for the jumps its push path
 // reissues after consuming its source.
-recursive fn push_jumps(tree: const Tree&,body: Id,labels: ScratchIdBuffer&,jumps: ScratchIdBuffer&) {
+recursive fn push_jumps(tree: const Tree&,pool: const squid_parse_symbols::Pool&,body: Id,labels: ScratchIdBuffer&,jumps: ScratchIdBuffer&) {
  if body==0 {return;}
  for child in tree.children(body) {
   let n=tree.node(child);
@@ -1837,29 +1876,33 @@ recursive fn push_jumps(tree: const Tree&,body: Id,labels: ScratchIdBuffer&,jump
     if depth<0 {jumps.append([child,child]);}
    },
    a_function_return_stmt,a_return_stmt=>{
+    // A trap has no payload to return through the consumer. Leave it
+    // inside the callback rather than manufacturing a second owner.
+    let result=tree.node(n.a);
+    if result.tag==a_apply && tree.node(result.a).tag==a_intrinsic && pool.get(tree.node(result.a).a)=="@panic" {continue;}
     if n.b==0 {jumps.append([child,child]);}
    },
    a_case_expr=>{
     for arm in tree.list(List {n.b,n.c}) {
      let value=tree.extra.items[tree.node(arm).c+1];
-     if tree.node(value).tag==a_block {push_jumps(tree,value,labels,jumps);}
+     if tree.node(value).tag==a_block {push_jumps(tree,pool,value,labels,jumps);}
     }
    },
    a_if_stmt,a_comptime_if=>{
-    push_jumps(tree,n.b,labels,jumps);
-    push_jumps(tree,n.c,labels,jumps);
+    push_jumps(tree,pool,n.b,labels,jumps);
+    push_jumps(tree,pool,n.c,labels,jumps);
    },
    a_if_let_stmt=>{
-    push_jumps(tree,tree.extra.items[n.c],labels,jumps);
-    push_jumps(tree,tree.extra.items[n.c+1],labels,jumps);
+    push_jumps(tree,pool,tree.extra.items[n.c],labels,jumps);
+    push_jumps(tree,pool,tree.extra.items[n.c+1],labels,jumps);
    },
-   a_let_stmt=>{push_jumps(tree,tree.binding(child).fallback,labels,jumps);},
+   a_let_stmt=>{push_jumps(tree,pool,tree.binding(child).fallback,labels,jumps);},
    a_for_stmt=>{
     labels.push(tree.extra.items[n.c+ast::for_label]);
-    push_jumps(tree,tree.extra.items[n.c+1],labels,jumps);
+    push_jumps(tree,pool,tree.extra.items[n.c+1],labels,jumps);
     labels.resize(labels.len-1);
     if tree.extra.items[n.c]==0 && !ast::for_is_in_place(tree,child) {
-     push_jumps(tree,tree.extra.items[n.c+ast::for_push_after],labels,jumps);
+     push_jumps(tree,pool,tree.extra.items[n.c+ast::for_push_after],labels,jumps);
     }
    },
    a_while_stmt,a_forever_stmt,a_range_stmt,a_while_let_stmt=>{
@@ -1868,7 +1911,7 @@ recursive fn push_jumps(tree: const Tree&,body: Id,labels: ScratchIdBuffer&,jump
     if n.tag==a_forever_stmt {loop_body=n.a;label=n.b;}
     if n.tag==a_while_let_stmt {loop_body=tree.extra.items[n.c];label=tree.extra.items[n.c+1];}
     labels.push(label);
-    push_jumps(tree,loop_body,labels,jumps);
+    push_jumps(tree,pool,loop_body,labels,jumps);
     labels.resize(labels.len-1);
    },
    _=>{},
@@ -1883,7 +1926,7 @@ fn push_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,body: Id,label:
  var jumps=ScratchIdBuffer {};
  var actions=ScratchIdBuffer {};
  labels.push(label);
- push_jumps(p.tree,body,labels,jumps);
+ push_jumps(p.tree,p.pool,body,labels,jumps);
  labels.deinit();
  // A generated yield cancellation already has its payload in the carried
  // Step. Returning it in a second slot would duplicate an owned accumulator.
@@ -1957,7 +2000,7 @@ fn push_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,body: Id,label:
  fields.deinit();
  let field=add(p,tokens,a_pattern_field,intern(p,tokens,"value"),output,0,start);
  let payload=list_node(p,tokens,a_pattern_record,[field],start);
- let step=add(p,tokens,a_pattern_constructor,intern(p,tokens,"Step"),payload,0,start);
+ let step=add(p,tokens,a_pattern_constructor,intern(p,tokens,"Step$prelude"),payload,0,start);
  statements.push(push_let(p,tokens,step,add(p,tokens,a_name,result,0,0,start),start));
  for name,i in names {
   let target=add(p,tokens,a_name,name,0,0,start);
@@ -1978,10 +2021,20 @@ fn push_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,body: Id,label:
   let stop=selected!=0 || p.tree.node(exit).tag==a_break_stmt;
   jumps.items[index*2+1]=push_exit(p,tokens,names,actions.items,selected,stop,p.tree.span(exit).start);
  }
+ // The body, exit table and rebinding are shared between the two
+ // callback variants. An unknown receiver dispatches at specialization.
+ let item_ty=add(p,tokens,a_type_name,intern(p,tokens,str("stream_item$",p.collection_names)),0,0,start);
+ let signature=stream_type(p,tokens,item_ty,start);
+ let drive=add(p,tokens,a_field_access,value,intern(p,tokens,"drive_steps"),signature,start);
+ let send=add(p,tokens,a_apply,drive,callback,0,start);
+ let owned=add(p,tokens,a_group,init,1,0,start);
+ let visit=add(p,tokens,a_apply,send,owned,0,start);
+ statements.items[0]=add(p,tokens,a_use_stmt,result,visit,0,start);
+ let generic=list_node(p,tokens,a_block,statements.items,start);
  let mapping=list(p,tokens,jumps.items);
  squid_backend_loop_targets::release(names);
  outputs.deinit();dispatch.deinit();statements.deinit();actions.deinit();jumps.deinit();
- return add(p,tokens,a_for_stmt,pat,value,extra(p,tokens,[0 as u32,body,flags,expansion,label,suite_,mapping.start,mapping.len,after]),start);
+ return add(p,tokens,a_for_stmt,pat,value,extra(p,tokens,[0 as u32,body,flags,expansion,label,suite_,mapping.start,mapping.len,after,generic]),start);
 }
 
 fn collection_loop(p: Parser&,tokens: const Token[:],pat: Id,value: Id,end: Id,body: Id,explicit: bool,start: u32,label: Symbol=0,in_place: bool=false) -> Id {
@@ -2388,7 +2441,7 @@ recursive fn producer_block(p: Parser&,source: const u8[:],tokens: const Token[:
 }
 
 fn producer_seed(p: Parser&,tokens: const Token[:],module_name: const u8[:],initial: Symbol,state: Symbol,start: u32) -> Id {
- let seed_sym=if module_name.len==0 { intern(p,tokens,"continue_with") } else { intern(p,tokens,str(module_name,".continue_with")) };
+ let seed_sym=if module_name.len==0 { intern(p,tokens,"continue_with$prelude") } else { intern(p,tokens,str(module_name,".continue_with")) };
  let seed=add(p,tokens,a_name,seed_sym,0,0,start);
  let initial_value=add(p,tokens,a_name,initial,0,0,start);
  let initial_step=add(p,tokens,a_apply,seed,initial_value,0,start);
@@ -2429,6 +2482,28 @@ fn producer_stop(p: Parser&,tokens: const Token[:],state: Symbol,start: u32,exit
  let stop_body=list_node(p,tokens,a_block,[returned],start);
  return add(p,tokens,a_if_stmt,stopped,stop_body,0,start);
 }
+fn stream_type(p: Parser&,tokens: const Token[:],item: Id,start: u32) -> Id {
+ let serial=p.collection_names;
+ p.collection_names++;
+ let step,_,own_acc,result,effects=producer_signature(p,tokens,"",serial,item,start);
+ let consume=add(p,tokens,a_type_function,own_acc,result,effects,start);
+ return add(p,tokens,a_type_function,step,consume,0,start);
+}
+fn producer_signature(p: Parser&,tokens: const Token[:],module_name: const u8[:],serial: u32,item_type: Id,start: u32) -> Id,Id,Id,Id,Id {
+ // The names are fresh and the '$' cannot occur inside a source identifier.
+ let acc_name=intern(p,tokens,str("stream_acc$",serial));
+ let effect_name=intern(p,tokens,str("stream_effect$",serial));
+ let acc_type=add(p,tokens,a_type_name,acc_name,0,0,start);
+ let effect_tail=add(p,tokens,a_type_name,effect_name,0,0,start);
+ let effects=add(p,tokens,a_effect_row,0,0,effect_tail,start);
+ let step_sym=if module_name.len==0 { intern(p,tokens,"Step$prelude") } else { intern(p,tokens,str(module_name,".Step")) };
+ let step_head=add(p,tokens,a_type_name,step_sym,0,0,start);
+ let step_type=add(p,tokens,a_type_apply,step_head,acc_type,0,start);
+ let own_acc=add(p,tokens,a_type_usage,ast::usagekind_own as u32,acc_type,0,start);
+ let item_fn=add(p,tokens,a_type_function,item_type,step_type,effects,start);
+ let step_fn=add(p,tokens,a_type_function,own_acc,item_fn,0,start);
+ return step_fn,acc_type,own_acc,step_type,effects;
+}
 fn finish_producer(p: Parser&,tokens: const Token[:],module_name: const u8[:],serial: u32,state: Symbol,initial: Symbol,step: Symbol,binding: Id,loops: Id,start: u32) -> Id {
  let final_state=add(p,tokens,a_name,state,0,0,start);
  let end=add(p,tokens,a_function_return_stmt,final_state,0,0,start);
@@ -2439,20 +2514,9 @@ fn finish_producer(p: Parser&,tokens: const Token[:],module_name: const u8[:],se
  let body=list_node(p,tokens,a_block,statements.items,start);
  statements.deinit();
 
- // The names are fresh and the '$' cannot occur inside a source identifier.
- let acc_name=intern(p,tokens,str("stream_acc$",serial));
  let item_name=intern(p,tokens,str("stream_item$",serial));
- let effect_name=intern(p,tokens,str("stream_effect$",serial));
- let acc_type=add(p,tokens,a_type_name,acc_name,0,0,start);
  let item_type=add(p,tokens,a_type_name,item_name,0,0,start);
- let effect_tail=add(p,tokens,a_type_name,effect_name,0,0,start);
- let effects=add(p,tokens,a_effect_row,0,0,effect_tail,start);
- let step_sym=if module_name.len==0 { intern(p,tokens,"Step") } else { intern(p,tokens,str(module_name,".Step")) };
- let step_head=add(p,tokens,a_type_name,step_sym,0,0,start);
- let step_type=add(p,tokens,a_type_apply,step_head,acc_type,0,start);
- let own_acc=add(p,tokens,a_type_usage,ast::usagekind_own as u32,acc_type,0,start);
- let item_fn=add(p,tokens,a_type_function,item_type,step_type,effects,start);
- let step_fn=add(p,tokens,a_type_function,own_acc,item_fn,0,start);
+ let step_fn,acc_type,_,_,_=producer_signature(p,tokens,module_name,serial,item_type,start);
  let step_param=add(p,tokens,a_parameter,step,step_fn,extra(p,tokens,[0 as u32,0,0,0]),start);
  let seed_param=add(p,tokens,a_parameter,initial,acc_type,extra(p,tokens,[10 as u32,0,0,0]),start);
  let consume=add(p,tokens,a_lambda,seed_param,body,0,start);

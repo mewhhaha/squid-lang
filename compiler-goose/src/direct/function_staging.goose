@@ -1949,10 +1949,10 @@ recursive fn emitStageValue(g: Generator&, f: Fn&, s: const Stage&, v: StageValu
             g.s.vals[values.start + at] = capture;
         }
         let key = InstanceKey {emit::InstanceKind.lambda, fun.unit, fun.target, ty, f.instance_id, f.evidence_context};
-        var instance, present = g.find(key);
+        let capture_types = Tys {g.s.tys.len as u32, fun.count};
+        for at in 0..(fun.count as i64) { g.s.tys.push(g.s.vals[values.start + at].ty); }
+        var instance, present = g.findWithCaptures(key, capture_types);
         if !present {
-            let capture_types = Tys {g.s.tys.len as u32, fun.count};
-            for at in 0..(fun.count as i64) { g.s.tys.push(g.s.vals[values.start + at].ty); }
             let arrow = g.types.node(ty);
             let parameters = g.saveTys([arrow.a]);
             let created, error = g.addInstanceWith(key, env, parameters, arrow.b, true, capture_types, owner, fun.target);

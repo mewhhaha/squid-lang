@@ -1,0 +1,8 @@
+// rejects: aliased_update
+import * as iter from "std/iter"
+
+io run (n: U32): U32 =>
+  let xs = #[1u32, n, 3]
+  let values = [x | x <- xs]
+  xs[0] := 12
+  return (values |> iter.sum) + xs[0]

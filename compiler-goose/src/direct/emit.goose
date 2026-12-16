@@ -1218,7 +1218,14 @@ fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity
             if ok1 { return t1, true; }
         }
     }
-    return lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
+    let target, ok = lookupAssocGlobal(g, m.unit, id_u, id_d, kp, false);
+    if !ok && member != 0 {
+        let name = m.fieldSpelling(member);
+        if name.present && name.value == "drive_steps" {
+            return lookupAssocGlobal(g, m.unit, 0, types::iterable_receiver, kp, false);
+        }
+    }
+    return target, ok;
 }
 fn reverseOpMethodName(op: core::Op) -> const u8[:] {
     match op {
@@ -1274,7 +1281,20 @@ fn closureSignature(g: Generator&, parameter: Ty, result: Ty) -> u32, Error {
     if g.s.parallel_readonly { return recordParallelSig(g, words[..], result_words), Error.none; }
     return g.module.signature(words[..], result_words), Error.none;
 }
+// Inlining can put two instantiations of a generic lambda under the
+// same parent with identical arrows but different captured layouts.
+fn sameCaptures(g: const Generator&, a: Tys, b: Tys) -> bool {
+    if a.len != b.len { return false; }
+    for i in 0..(a.len as i64) {
+        if g.s.tys[a.start + i] != g.s.tys[b.start + i] { return false; }
+    }
+    return true;
+}
 fn find(g: Generator&, key: InstanceKey) -> u32, bool {
+    assert(key.kind != InstanceKind.lambda);
+    return findWithCaptures(g, key, Tys {});
+}
+fn findWithCaptures(g: Generator&, key: InstanceKey, captures: Tys) -> u32, bool {
     let head, known = g.s.instance_index.get(hashKey(key));
     var at = head;
     while at != 0 {
@@ -1286,6 +1306,10 @@ fn find(g: Generator&, key: InstanceKey) -> u32, bool {
                     at = entry.next;
                     continue;
                 }
+            }
+            if key.kind == InstanceKind.lambda && !sameCaptures(g, captures, g.s.instances[entry.value].captures) {
+                at = entry.next;
+                continue;
             }
             recordDep(g, entry.value);
             return entry.value, true;
@@ -1300,7 +1324,12 @@ fn indexPut(g: Generator&, key: InstanceKey, id: u32) {
     let head, known = g.s.instance_index.get(hashed);
     var at = head;
     while at != 0 {
-        if sameKey(g.s.index_nodes[at - 1].key, key) { g.s.index_nodes[at - 1].value = id; return; }
+        let entry = g.s.index_nodes[at - 1];
+        if sameKey(entry.key, key) && (key.kind != InstanceKind.lambda ||
+            sameCaptures(g, g.s.instances[entry.value].captures, g.s.instances[id].captures)) {
+            g.s.index_nodes[at - 1].value = id;
+            return;
+        }
         at = g.s.index_nodes[at - 1].next;
     }
     g.s.index_nodes.push(IndexNode { key, id, head });
@@ -1953,9 +1982,12 @@ fn nameFunction(g: Generator&, function: u32, key: InstanceKey) {
 // `arguments`: its parameter types fix its variables, obligations the
 // dependent ones.
 recursive fn calleeFromArguments(g: Generator&, target: BindingRef, arguments: Tys, site: const Module&, site_id: u32, evidence_context: u32) -> Ty, Error {
+    var env = Env {};
+    return inferCallee(g, target, arguments, site, site_id, evidence_context, env);
+}
+recursive fn inferCallee(g: Generator&, target: BindingRef, arguments: Tys, site: const Module&, site_id: u32, evidence_context: u32, env: Env&) -> Ty, Error {
     let m .= unitModule(g, target.unit);
     let binding = m.binding(target.binding);
-    var env = Env {};
     var arrow = binding.ty;
     for argument_at in 0..(arguments.len as i64) {
         let argument = g.s.tys[arguments.start + argument_at];
@@ -2047,6 +2079,22 @@ recursive fn inferClosure(g: Generator&, key: InstanceKey, env: Env, parameters:
 }
 // Dependent type variables (field and element results) follow from the
 // receivers the instance's parameters already fixed.
+// A curried method can determine some callback parameters from its
+// receiver while the caller supplies the rest. Propagate those parts
+// before requiring a concrete type for the entire partial application.
+recursive fn matchMethodParts(g: Generator&, caller: const Module&, wanted: u32, env: Env&, owner: const Module&, supplied: u32, method_env: Env&, depth: i64) {
+    if depth > 16 || wanted == 0 || supplied == 0 { return; }
+    let input = owner.types.node(supplied);
+    let output = caller.types.node(wanted);
+    if input.tag == types::Tag.function && output.tag == types::Tag.function {
+        matchMethodParts(g, caller, output.a, env, owner, input.a, method_env, depth + 1);
+        matchMethodParts(g, caller, output.b, env, owner, input.b, method_env, depth + 1);
+        return;
+    }
+    let known, err = g.types.lower(owner, supplied, method_env);
+    if err == Error.none { g.types.match_(caller, wanted, known, env); }
+}
+
 recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types::List, env: Env&) -> Error {
     let count = goals_span.len as i64;
     if count == 0 { return Error.none; }
@@ -2288,10 +2336,21 @@ recursive fn solveObligations(g: Generator&, m: const Module&, goals_span: types
             let target, has_target, has_identity = dispatchTargetForReceiver(g, m, goal.ty, receiver, goal.name, types::Operator.none);
             if !has_identity || !has_target { continue; }
             g.s.solve_depth += 1;
-            let callee, error = calleeFromArguments(g, target, saveTys(g, [receiver]), m, 0, 0);
+            var partial = Env {};
+            let callee, error = inferCallee(g, target, saveTys(g, [receiver]), m, 0, 0, partial);
             g.s.solve_depth -= 1;
             if error != Error.none {
-                if error == Error.unsupported { dropFailure(g); continue; }
+                if error == Error.unsupported {
+                    dropFailure(g);
+                    if g.hasUnit(target.unit) && m.types.node(goal.result).tag == types::Tag.function {
+                        let owner .= g.units[target.unit - 1];
+                        let method = owner.types.node(owner.binding(target.binding).ty);
+                        if method.tag == types::Tag.function {
+                            matchMethodParts(g, m, goal.result, env, owner, method.b, partial, 0);
+                        }
+                    }
+                    continue;
+                }
                 return error;
             }
             let arrow = g.types.node(callee);
@@ -4700,7 +4759,9 @@ fn replayParallelEvents(
             pos += 4;
             if pos + poly_count * 8 > ev_slice.len { return false, Error.none; }
             let key = InstanceKey { InstanceKind.lambda, unit, node_id, ty, parent_id, ev_ctx };
-            var real_id, present = find(g, key);
+            let cap_start = g.s.tys.len as u32;
+            for ct in ptmp { g.s.tys.push(ct); }
+            var real_id, present = findWithCaptures(g, key, Tys { cap_start, cap_len as u32 });
             if !present {
                 var env = Env {};
                 if full_env == 0 && parent_id != 0xffffffff { env = g.s.instances[parent_id].env; }
@@ -4709,8 +4770,6 @@ fn replayParallelEvents(
                     ei2 -= 1;
                     g.types.envPut(env, eu[ei2], et[ei2], ev[ei2]);
                 }
-                let cap_start = g.s.tys.len as u32;
-                for ct in ptmp { g.s.tys.push(ct); }
                 let arrow = g.types.node(ty);
                 let parameters = saveTys(g, [arrow.a]);
                 let made, err = addInstanceWith(g, key, env, parameters, arrow.b, true, Tys { cap_start, cap_len as u32 }, g.units[site_unit - 1], 0);

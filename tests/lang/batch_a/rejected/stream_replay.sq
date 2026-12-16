@@ -1,0 +1,8 @@
+// rejects: spent_value
+import * as iter from "std/iter"
+
+io replay (n: U32): U32 =>
+  let items = produce:
+    yield n
+  let first = items |> iter.sum
+  return first + (items |> iter.sum)
