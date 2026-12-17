@@ -3127,3 +3127,41 @@ fn scalar_replay_rechecks_new_bounds_obligations_and_recovers() {
         }
     }
 }
+
+#[test]
+fn independent_bounds_survive_unrelated_modules_but_not_guard_edits() {
+    let project = TempProject::new().unwrap();
+    let mut source = String::new();
+    for i in 0..65 {
+        project
+            .write(&format!("m{i}.sq"), "func id (x: U32): U32 => x\n")
+            .unwrap();
+        source.push_str(&format!("import * as m{i} from \"./m{i}\"\n"));
+    }
+    source.push_str(
+        "io run (xs: #[U32]): U32 =>\n  if xs.length >= 2:\n    return xs[1]\n  return 0\n",
+    );
+    let entry = project.write("main.sq", &source).unwrap();
+    let opts = BuildOptions {
+        runtime_index_checks: true,
+        ..Default::default()
+    };
+    let mut client = session(&entry, opts, 30);
+    let initial = client.build().unwrap();
+    initial.assert_ok();
+    let stats = initial.metrics.raw_stats.as_ref().unwrap();
+    assert_eq!(
+        stats
+            .get("analysis")
+            .unwrap()
+            .get("proofSites")
+            .unwrap()
+            .as_u64(),
+        Some(1)
+    );
+    let broken = update(&mut client, &source.replace(">= 2", ">= 1"));
+    guest(&broken).call_expect_trap("run", array([3]));
+    let restored = update(&mut client, &source);
+    assert_eq!(restored.wasm(), initial.wasm());
+    assert_eq!(call(&mut guest(&restored), "run", array([3])), U32(0));
+}

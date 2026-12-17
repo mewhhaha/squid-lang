@@ -1066,9 +1066,11 @@ precondition discards the provisional table. The compiler retries with
 inference disabled so independent proofs can survive. An unsuccessful
 retry leaves only the emitter's local optimizations.
 
-The walk skips projects above 64 modules, 65,536 total Core nodes or
-8,192 non-library nodes. It records at most 64 distinct requirements.
-These limits bound the work and leave the large game on the local path.
+Caller inference records at most 64 distinct requirements. Projects above
+64 modules, 65,536 total Core nodes or 8,192 non-library nodes use only
+independent local proofs. In unit order, the walk takes whole application
+modules with candidate accesses that fit the remaining budget of 512 Core
+nodes. Other modules retain their runtime checks and emitter optimizations.
 
 Strict builds scan the current application Core on every revision. When
 all nodes are simple scalar operations, control flow, bindings, references
@@ -1079,7 +1081,7 @@ or unresolved call restores the full walk.
 
 With `--report-alloc`, `index-proof` gives candidate and published counts,
 whether caller evidence was rolled back and whether the project exceeded
-the size budget. Candidates count potentially relevant Core operations,
+the size budget. Candidates count selected Core operations,
 including updates. They do not measure executed checks. A changed project
 with published marks in the old or new generation cannot reuse the old
 scalar patches. The table is recomputed for the current inputs.
