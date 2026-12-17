@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": "/home/mewhhaha/src/goose-to-wasm/build/bin/stdlib"
   },
-  "digest": "21b5a3c64ea82431ac6b7f8c82f9d33968b3782ac727252fe62924e8e30f635e",
+  "digest": "5c5fed1994cb9da4fc9089c9b871bcbd296444a0b55c53046f26364fa8963579",
   "goose": "/home/mewhhaha/src/goose-to-wasm/build/bin/goosew",
   "qualification": "unverified source and build inputs",
   "resource_roots": [
@@ -445,9 +445,9 @@
       "sha256": "c76c78a732278d76071696b3bf88e7ed8a5d92d1cea93c3784228cb0a9bfb996"
     },
     {
-      "bytes": 244480,
+      "bytes": 249913,
       "path": "src/direct/function_entry.goose",
-      "sha256": "eba1c6d2a49a9824fa8afe5601a58100e4d305d3e2c8e89756bca1c553f64115"
+      "sha256": "d2828d7cdaf947537e23c6042cdecb3fd1d021eb3886bd8c905ff486fb6bd567"
     },
     {
       "bytes": 92139,
