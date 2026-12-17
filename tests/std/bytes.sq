@@ -535,6 +535,9 @@ func view_parse_and_split_checks (): Unit ! { test.Test } =>
 
   // Multi-byte search, replace_view, split_once_byte_view
   let hay = b"foo::bar::foo::baz"
+  let repeated = b"abababababababababababababc"
+  use test.eq "late overlapping hit" ($Just 16u32) (bytes.index_of_view b"abababababc" 2 repeated)
+  use test.is_nothing "repeated prefix miss" (bytes.index_of_view b"abababababd" 1 repeated)
   use test.eq "index_of_view" ($Just 3u32) (bytes.index_of_view b"::" 0 hay)
   use test.eq "last_index_of_byte_view" ($Just 14u32) (bytes.last_index_of_byte_view ':' hay)
   use test.eq "last_index_of_view" ($Just 10u32) (bytes.last_index_of_view b"foo" hay)
