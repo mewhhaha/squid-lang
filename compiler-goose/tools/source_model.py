@@ -59,3 +59,30 @@ def fields(body):
   name,ty=item.split(':',1);ty=split(ty,'=')[0].strip()
   result.append((name.strip(),ty))
  return result
+
+
+def adapter_inputs(source):
+    """Keep declarations and hook signatures, skipping ordinary function bodies.
+
+    The generators also discover type names and JSON namespaces in *raw*
+    text. Include those observations even inside comments and literals.
+    """
+    raw_names = re.findall(r'\b(?:struct|enum|type)\s+(\w+)|fn\s+(squid_\w+)::squidJsonWrite', source)
+    text = clean(source)
+    parts = []
+    end = 0
+    for head in re.finditer(r'(?m)^(?:(?:recursive|inline) )*fn\s+[\w:]+[^;{}]*\{', text):
+        if head.start() < end:
+            continue
+        try:
+            close = balanced(text, head.end() - 1)
+        except ValueError:
+            return source
+        # The model readers use regex searches even within literals. Keep
+        # any body that could contain a declaration visible to those readers.
+        if re.search(r'namespace\s|\b(?:struct|enum|type|fn|import)\s', text[head.end():close]):
+            continue
+        parts.append(text[end:head.end()])
+        end = close
+    parts.append(text[end:])
+    return raw_names, ''.join(parts).strip()

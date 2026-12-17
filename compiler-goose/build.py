@@ -28,7 +28,6 @@ MANIFEST = ROOT / "build/source-identity.json"
 DOMAIN = b"squid-goose-compiler-source-v1\0"
 GENERATORS = (
     "write_checked_views.py",
-    "write_body_shape.py",
     "write_dependency_payload.py",
     "write_dependency_codecs.py",
     "write_dependency_owned_headers.py",
@@ -38,6 +37,7 @@ GENERATORS = (
     "write_json_adapters.py",
 )
 GENERATOR_SUPPORT = (
+    "write_body_shape.py",
     "dependency-wire-model.json",
     "dispatch_hooks.py",
     "json-union-model.json",
@@ -86,27 +86,59 @@ def generate_sources(timeout: float) -> None:
     generated = {ROOT / name for name in GENERATED_SOURCES}
     tools = [ROOT / "tools" / name for name in (*GENERATORS, *GENERATOR_SUPPORT)]
     inputs = [p for p in source_inputs() if p not in generated and p.suffix == ".goose"]
-    inputs.extend(tools)
     build = ROOT / "build"
     stamp = build / "generated-sources.json"
 
     def files_digest(paths) -> dict[str, str]:
         return {p.relative_to(ROOT).as_posix(): digest_file(p) for p in sorted(paths)}
 
-    inputs_digest = files_digest(inputs)
-    if stamp.is_file() and all(path.is_file() for path in generated):
+    # Full content hashes still drive the compiler fingerprint. Cache the
+    # adapter model per file, so a body edit only rescans the edited file.
+    from tools.source_model import adapter_inputs
+
+    previous = {}
+    if stamp.is_file():
         try:
-            previous = json.loads(stamp.read_bytes())
+            saved = json.loads(stamp.read_bytes())
+            if isinstance(saved, dict) and all(
+                isinstance(saved.get(key), dict) for key in ("tools", "models", "sources", "outputs")
+            ):
+                previous = saved
         except ValueError:
-            previous = None
-        if previous == {"inputs": inputs_digest, "outputs": files_digest(generated)}:
-            return
+            pass
+    tools_digest = files_digest(tools + [Path(__file__).resolve()])
+    sources = files_digest(inputs)
+    models = {}
+    same_tools = previous.get("tools") == tools_digest
+    for name, digest in sources.items():
+        if same_tools and previous["sources"].get(name) == digest:
+            cached = previous["models"].get(name)
+            if isinstance(cached, str):
+                models[name] = cached
+                continue
+        model = adapter_inputs((ROOT / name).read_text())
+        models[name] = hashlib.sha256(json.dumps(model).encode()).hexdigest()
+
+    def save_stamp(directory: Path) -> None:
+        written = directory / stamp.name
+        record = {"tools": tools_digest, "sources": sources, "models": models,
+                  "outputs": files_digest(generated)}
+        written.write_text(json.dumps(record, sort_keys=True) + "\n")
+        written.replace(stamp)
+
+    if (same_tools and previous.get("models") == models
+            and all(path.is_file() for path in generated)
+            and previous.get("outputs") == files_digest(generated)):
+        if previous.get("sources") != sources:
+            with tempfile.TemporaryDirectory(dir=build) as directory:
+                save_stamp(Path(directory))
+        return
 
     build.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=build, prefix="generate-") as directory:
         staged = Path(directory) / "compiler-goose"
         (staged / "build").mkdir(parents=True)
-        for path in inputs:
+        for path in inputs + tools:
             target = staged / path.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
@@ -117,10 +149,7 @@ def generate_sources(timeout: float) -> None:
                 raise RuntimeError(f"source generation did not produce {name}")
         for name in GENERATED_SOURCES:
             (staged / name).replace(ROOT / name)
-        written = staged / stamp.name
-        record = {"inputs": inputs_digest, "outputs": files_digest(generated)}
-        written.write_text(json.dumps(record, sort_keys=True) + "\n")
-        written.replace(stamp)
+        save_stamp(staged)
 
 
 def executable(command: str) -> Path:
