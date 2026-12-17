@@ -40,6 +40,15 @@ test-cli *args:
 test-tooling:
   python3 -m unittest discover -s tests/tooling -p 'test_*.py'
 
+# Build the opt-in Goose execution host for squid run and squid test.
+build-goose-host:
+  python3 scripts/build_goose_host.py
+
+# After building the release CLI, compiler and Goose host.
+test-goose-host:
+  python3 tools/squid-host-goose/test.py
+  SQUID_HOME="$PWD" SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" tools/squid-cli/target/release/squid test --goose tests/std tests/lang
+
 build-cli *args:
   cd tools/squid-cli && cargo build --release --locked "$@"
 

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod execution;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1805,25 +1807,29 @@ fn marshal_arg(
     allocate: Option<wtime_runtime::Func>,
     arg: &GuestValue,
 ) -> Result<Value, GuestError> {
-    match arg {
-        GuestValue::Unit => Ok(Value::I32(0)),
-        GuestValue::Bool(b) => Ok(Value::I32(if *b { 1 } else { 0 })),
-        GuestValue::U8(v) => Ok(Value::I32(i32::from(*v))),
-        GuestValue::I8(v) => Ok(Value::I32(i32::from(*v))),
-        GuestValue::U16(v) => Ok(Value::I32(i32::from(*v))),
-        GuestValue::I16(v) => Ok(Value::I32(i32::from(*v))),
-        GuestValue::U32(v) => Ok(Value::I32(*v as i32)),
-        GuestValue::I32(v) => Ok(Value::I32(*v)),
-        GuestValue::U64(v) => Ok(Value::I64(*v as i64)),
-        GuestValue::I64(v) => Ok(Value::I64(*v)),
-        GuestValue::F32(v) => Ok(Value::F32(v.to_bits())),
-        GuestValue::F64(v) => Ok(Value::F64(v.to_bits())),
-        GuestValue::HostPair(_) => Err(runtime("expected a scalar or array argument")),
-        array => {
-            let (len, bytes) = encode_guest_array_bytes(array)?;
-            write_packet(store, memory, allocate, len, &bytes)
-        }
+    if let Some(value) = encode_scalar(arg) {
+        return Ok(value);
     }
+    let (len, bytes) = encode_guest_array_bytes(arg)?;
+    write_packet(store, memory, allocate, len, &bytes)
+}
+
+fn encode_scalar(arg: &GuestValue) -> Option<Value> {
+    Some(match arg {
+        GuestValue::Unit => Value::I32(0),
+        GuestValue::Bool(b) => Value::I32(if *b { 1 } else { 0 }),
+        GuestValue::U8(v) => Value::I32(i32::from(*v)),
+        GuestValue::I8(v) => Value::I32(i32::from(*v)),
+        GuestValue::U16(v) => Value::I32(i32::from(*v)),
+        GuestValue::I16(v) => Value::I32(i32::from(*v)),
+        GuestValue::U32(v) => Value::I32(*v as i32),
+        GuestValue::I32(v) => Value::I32(*v),
+        GuestValue::U64(v) => Value::I64(*v as i64),
+        GuestValue::I64(v) => Value::I64(*v),
+        GuestValue::F32(v) => Value::F32(v.to_bits()),
+        GuestValue::F64(v) => Value::F64(v.to_bits()),
+        _ => return None,
+    })
 }
 
 fn write_packet(
@@ -1949,6 +1955,13 @@ fn read_array(
     let payload = store
         .read_memory(mem, u64::from(ptr), byte_len)
         .map_err(runtime)?;
+    decode_array(arr, payload)
+}
+
+fn decode_array(arr: ArrayType, payload: Vec<u8>) -> Result<GuestValue, GuestError> {
+    if !payload.len().is_multiple_of(arr.element_bytes()) {
+        return Err(runtime("partial array element"));
+    }
     Ok(match arr {
         ArrayType::U8 => GuestValue::ArrayU8(payload),
         ArrayType::I8 => GuestValue::ArrayI8(payload.into_iter().map(|b| b as i8).collect()),

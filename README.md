@@ -385,8 +385,17 @@ WTIME_AOT_BIN="$PWD/../wtime/build/wtime-aot" squid run examples/scalar.sq answe
 ```
 
 This prints `42`. The override applies to ahead-of-time compilation.
-Ordinary `squid run` and `squid test` still use the CLI's embedded runtime.
 You can also [compile and run a scalar export directly with the Goose tools](compiler-goose/README.md#running-with-goose-wtime).
+
+For interpreted execution, `squid run` and `squid test` default to the embedded
+Rust runtime. To try the [native Goose wtime host](tools/squid-host-goose/README.md)
+after `just build`, check out the Goose version of wtime at `../wtime` and run
+
+```sh
+just build-goose-host
+./tools/squid-cli/target/release/squid run --goose examples/scalar.sq answer
+./tools/squid-cli/target/release/squid test --goose tests/std/iter.sq --json
+```
 
 For a plain Wasm build, `--runtime-index-checks` permits unresolved array
 indices and keeps their runtime traps. To enforce a specific optimization,
