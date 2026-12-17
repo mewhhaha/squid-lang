@@ -5813,13 +5813,13 @@ fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32) -> bool {
     return false;
 }
 
-fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val) -> bool {
+fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, require_skip: bool) -> bool {
     if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
     var depth: u32 = 0;
     let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
-    return array != 0 || hasStreamSkip(bounds, depth);
+    return (!require_skip && array != 0) || hasStreamSkip(bounds, depth);
 }
 
 // Prove that the two operands are indexed reads. Generic zip dispatches
@@ -5859,9 +5859,20 @@ fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32, so
 fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
     if mapper < 0 { return false; }
     let mk = f.known_closures[mapper];
-    if mk.kind != 2 || !g.hasUnit(mk.unit) { return false; }
+    if !g.hasUnit(mk.unit) { return false; }
     let m .= g.units[mk.unit - 1];
-    if m.node(mk.id).tag != core::Tag.closure { return false; }
+    var used = false;
+    var budget: i64 = 128;
+    if mk.kind == 1 && !binary && mk.cap_count == 0 {
+        let fn_body .= m.body(mk.id);
+        if !fn_body || !fn_body.is_function || fn_body.runtime || fn_body.exported { return false; }
+        let params = m.bodyParameters(fn_body);
+        if params.len != 1 || !isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, fn_body.root),
+            params[0].binding, used, budget, mapper) { return false; }
+        g.recordInlined(mk.unit, mk.id);
+        return true;
+    }
+    if mk.kind != 2 || m.node(mk.id).tag != core::Tag.closure { return false; }
     let cl = m.closure(mk.id);
     var a = cl.parameter.binding;
     var b: u32 = 0;
@@ -5881,8 +5892,6 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
         b = second;
         body = stmts[1];
     }
-    var used = false;
-    var budget: i64 = 128;
     return isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, body), a, used, budget, mapper, b);
 }
 
@@ -6017,6 +6026,175 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
     }
     popCheckedArraysAt(f, advanced);
     close(g, f);
+}
+
+// Prove the bound method is exactly (step, seed) => source step seed.
+fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
+    if !g.hasUnit(target.unit) { return false; }
+    let m .= g.units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime || m.name(body.declaration_name) != "Function.drive_steps" { return false; }
+    let params = m.bodyParameters(body);
+    let suite = unwrapStreamBody(m, body.root);
+    if params.len != 3 || (m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_) { return false; }
+    let stmts = m.children(suite);
+    if stmts.len != 2 { return false; }
+    let call = m.node(stmts[0]);
+    let ret = m.node(stmts[1]);
+    if call.tag != core::Tag.bind || call.c >= 2 || ret.tag != core::Tag.return_ || localRef(m, ret.a) != call.a { return false; }
+    let ok, driver, step, seed = matchCurriedApply2(m, call.b);
+    return ok && driver == params[0].binding && localRef(m, step) == params[1].binding &&
+        localRef(m, seed) == params[2].binding;
+}
+
+// A suffix does not report how many items preceded it. Only move a
+// downstream skip across a single traversal. A chain or flat_map needs
+// the unspent count for later producers. Stop at opaque calls and lambdas.
+fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
+    var count: u32 = 0;
+    var at = f.inlining_targets_len - 1;
+    let bridge = f.inlining_targets[at];
+    while at > f.inlining_targets_base {
+        at -= 1;
+        let target = f.inlining_targets[at];
+        let m .= g.units[target.unit - 1];
+        let body .= m.body(target.binding);
+        if !body { break; }
+        let name = m.name(body.declaration_name);
+        if target.unit == bridge.unit {
+            if name == "Function.stream_from" { count += 1; continue; }
+            if target == bridge || name == "Function.drive_steps" || name == "Iterable.drive_suffix" { continue; }
+            break;
+        }
+        let suite = unwrapStreamBody(m, body.root);
+        if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { break; }
+        let stmts = m.children(suite);
+        let params = m.bodyParameters(body);
+        // skip and Seekable.drive_steps delegate once to the same bridge.
+        if stmts.len == 2 && (params.len == 3 || params.len == 4) {
+            let first = m.node(stmts[0]);
+            let ret = m.node(stmts[1]);
+            if first.tag != core::Tag.bind || m.node(first.b).tag != core::Tag.call ||
+                ret.tag != core::Tag.return_ || localRef(m, ret.a) != first.a { break; }
+            let call = m.call(first.b);
+            let args = call.arguments;
+            if g.resolve(m, call.target) != bridge || args.len != 4 ||
+                localRef(m, args[2]) != params[params.len - 2].binding ||
+                localRef(m, args[3]) != params[params.len - 1].binding { break; }
+            continue;
+        }
+        // map and take each bind the input driver and call it just once.
+        // matchStreamPipeline checks the callbacks and their counter layout.
+        let take = name == "take" && stmts.len == 5;
+        if params.len != 4 || (!take && (name != "map" || stmts.len != 3)) { break; }
+        let pos = if take { 1 } else { 0 };
+        let items = m.node(stmts[pos]);
+        let out = m.node(stmts[pos + 1]);
+        if items.tag != core::Tag.bind || !streamField(m, items.b, params[1].binding, "drive_steps") ||
+            out.tag != core::Tag.bind { break; }
+        let ok, driver, cb, seed = matchCurriedApply2(m, out.b);
+        if !ok || driver != items.a || m.node(cb).tag != core::Tag.closure { break; }
+        if take {
+            if m.node(stmts[0]).tag != core::Tag.if_stmt || m.node(seed).tag != core::Tag.product { break; }
+            let pair = m.children(seed);
+            if pair.len != 2 || localRef(m, pair[0]) != params[0].binding ||
+                localRef(m, pair[1]) != params[3].binding { break; }
+        } else if localRef(m, seed) != params[3].binding { break; }
+    }
+    return count;
+}
+
+// Match only the protocol bridge:
+//   let suffix = source.stream_from offset
+//   return use suffix step seed
+fn streamSuffixBridge(m: const Module&, root: u32, params: const u32[16]&) -> bool {
+    let suite = unwrapStreamBody(m, root);
+    if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { return false; }
+    let stmts = m.children(suite);
+    if stmts.len != 3 { return false; }
+    let suffix = m.node(stmts[0]);
+    let result = m.node(stmts[1]);
+    let ret = m.node(stmts[2]);
+    if suffix.tag != core::Tag.bind || suffix.c != 0 || result.tag != core::Tag.bind || result.c >= 2 ||
+        ret.tag != core::Tag.return_ || localRef(m, ret.a) != result.a { return false; }
+    let call = m.node(suffix.b);
+    if call.tag != core::Tag.apply || !streamField(m, call.a, params[1], "stream_from") ||
+        localRef(m, call.b) != params[0] { return false; }
+    let ok, driver, step, seed = matchCurriedApply2(m, result.b);
+    return ok && driver == suffix.a && localRef(m, step) == params[2] && localRef(m, seed) == params[3];
+}
+
+fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&, after: Ty, slot: u32, exit: u32) -> Error {
+    let offset, _ = bindGet(g, f, params[0]);
+    let source, _ = bindGet(g, f, params[1]);
+    if offset.ty != wasmty::u32_ || tagOf(g, source.ty) == wasmty::Tag.function ||
+        !streamSuffixBridge(g.units[f.unit - 1], root, params) { return Error.none; }
+    let seed, _ = bindGet(g, f, params[3]);
+    if seed.len == 0 || isShadowVal(g, seed) || streamPayload(g, after) != seed.ty { return Error.none; }
+    var available = wholeStreamSkips(g, f);
+    if available == 0 { return Error.none; }
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    var depth: u32 = 0;
+    let first = streamClosure(g, f, params[2]);
+    let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
+    var prefix: u32 = 0;
+    for i in 0..depth {
+        if bounds[i] == StreamBound.forward || available == 0 { break; }
+        if bounds[i] == StreamBound.skip {
+            prefix = i + 1;
+            available -= 1;
+        }
+    }
+    if prefix == 0 { return Error.none; }
+    let layout, err = g.types.layout(after);
+    if err != Error.none || layout.len != seed.len + 1 { return Error.none; }
+
+    // Only the offset and counters are mutable. Copy each independently,
+    // since the caller may use the same local for several of them.
+    let index = local32(g, f);
+    lget(g, w(g, offset, 0)); lset(g, index);
+    let more = constLocal(g, f, 0);
+    let start = g.s.words.len as u32;
+    g.s.words.push(more);
+    for i in 0..seed.len {
+        var word = w(g, seed, i);
+        if i < prefix {
+            let counter = local32(g, f);
+            lget(g, word); lset(g, counter);
+            word = counter;
+        }
+        g.s.words.push(word);
+    }
+    let state = Val { after, start, seed.len + 1 };
+    let trip = local32(g, f);
+    i32Const(g, 0xffffffff); lget(g, index); op(g, OP_i32_sub); lset(g, trip);
+    for i in 0..prefix {
+        if bounds[i] != StreamBound.skip { continue; }
+        let count = w(g, state, (i as i64) + 1);
+        for j in 0..i {
+            if bounds[j] != StreamBound.take { continue; }
+            let limit = w(g, state, (j as i64) + 1);
+            // The entire window is discarded. Return the exhausted take
+            // state without opening the producer or evaluating a mapper.
+            lget(g, count); lget(g, limit); op(g, OP_i32_ge_u);
+            lget(g, limit); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
+            let empty = open(g, f, OP_if_);
+            i32Const(g, 0); lset(g, limit);
+            i32Const(g, 0); lset(g, more);
+            let delivered = deliver(g, f, state, slot, root);
+            if delivered != Error.none { return delivered; }
+            br(g, f, OP_br, exit);
+            popCheckedArraysAt(f, empty);
+            close(g, f);
+        }
+        // A combined offset may exceed U32.max. Let the original callback
+        // consume any residual prefix, even for streams longer than U32.max.
+        emitStreamSkip(g, f, state, bounds, i, trip, index, 0);
+    }
+    bindPut(g, f, params[0], valOf1(g, wasmty::u32_, index));
+    bindPut(g, f, params[3], Val { seed.ty, start + 1, seed.len });
+    reportDecision(g, f, root, "stream", "proven", "stream_seek");
+    return Error.none;
 }
 
 // The return value tells the caller whether to clear a cached append slot.

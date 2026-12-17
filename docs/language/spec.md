@@ -787,14 +787,20 @@ Range       = Expression ".." Expression
   adapter preserves the producer's effects and propagates an early stop.
 - A custom producer can expose a `stream_from` method or field of type
   `U32 -> [a]` on its receiver. `iter.seekable start` wraps a function of
-  that type. Traversing `iter.skip n source` calls the member with `n`
-  once and forwards the consumer and initial accumulator to its result.
-  The offset counts items from zero. The producer must supply the same
-  suffix as dropping `n` items, empty at or past the end of a finite
-  source. Omitted items perform no work. This law is the producer's
-  responsibility. The wrapper drives an ordinary loop from offset zero.
-  The result of `iter.skip` is a push stream. For ordinary push functions
-  the default member consumes the prefix, preserving effects and traps.
+  that type. `iter.skip n source` requests a suffix starting at zero-based
+  item offset `n`. The producer must supply the same items as dropping
+  that prefix, including an empty suffix at or past the end of a finite
+  source. Opening a suffix and omitting the prefix must be safe even if
+  the factory is called at a later offset or an empty traversal never
+  opens it. The wrapper drives an ordinary loop from offset zero.
+- `iter.map` and `iter.take` accept a seekable input directly. The result
+  of each adapter, including `iter.skip`, is a push stream. A traversal
+  may combine successive offsets through one-to-one maps proven pure and
+  nontrapping. A skip inside a take shortens the remaining limit by the
+  number skipped, down to zero. Offsets never wrap. Any excess beyond
+  the largest representable offset must still be skipped. An ordinary
+  traversal preserves effects, traps and consumer stops, including any
+  unspent skip count when a producer ends before the next one begins.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`
@@ -1139,7 +1145,9 @@ let score = fork world:
     the loop constrains the consumer and seed together and selects
     `drive_steps` at specialization. The prelude supplies function,
     array and view implementations and a default that calls `iter` once
-    and `next` until exhaustion or a stop. A cursor can perform effects
+    and `next` until exhaustion or a stop. When both `drive_steps` and
+    `iter` are absent, a `stream_from` method supplies traversal from
+    offset zero. A cursor can perform effects
     on each pull. No pull is issued after a consumer stops.
   - A push step takes ownership of its state. If a loop carries an
     unowned, non-scalar parameter, an unresolved source must support

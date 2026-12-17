@@ -2307,13 +2307,20 @@ inline fn lookupMember(self_:const Engine&,key:AssociatedMember)->u32? {
     let global_member .= maps::get(self_.method_base.members,key);
     if global_member {return global_member;}
     if key.member!=0 && self_.pool.get(key.member)=="drive_steps" {
-        // The default is available only for receivers with an iterator.
-        // In particular a literal must still distinguish Text from String.
+        // A cursor keeps its existing traversal. A producer with only
+        // stream_from opens at zero and can receive a fused skip.
+        var driver=key.member;
         let iter,known=self_.pool.lookup("iter");
-        if !known {return null;}
         let cursor=AssociatedMember{key.identity,iter};
-        if self_.catalogs.associated_members.get(cursor)==null && maps::get(self_.method_base.members,cursor)==null {return null;}
-        let fallback=AssociatedMember{Identity{0,types::iterable_receiver},key.member};
+        if !known || (self_.catalogs.associated_members.get(cursor)==null && maps::get(self_.method_base.members,cursor)==null) {
+            let from,has_from=self_.pool.lookup("stream_from");
+            let suffix,has_suffix=self_.pool.lookup("drive_suffix");
+            if !has_from || !has_suffix {return null;}
+            let seek=AssociatedMember{key.identity,from};
+            if self_.catalogs.associated_members.get(seek)==null && maps::get(self_.method_base.members,seek)==null {return null;}
+            driver=suffix;
+        }
+        let fallback=AssociatedMember{Identity{0,types::iterable_receiver},driver};
         let default_member .= self_.catalogs.associated_members.get(fallback);
         if default_member {return default_member;}
         return maps::get(self_.method_base.members,fallback);

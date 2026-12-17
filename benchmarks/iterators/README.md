@@ -215,8 +215,8 @@ keeps the original traversal.
 
 ### Custom seekable producers
 
-[seek.sq](seek.sq) uses a cursor in a `for ever` loop. All three routes
-sum the last eight values of the same producer. `walk` starts at zero
+[seek.sq](seek.sq) uses a cursor in a `for ever` loop. The first three
+routes sum the last eight values of the same producer. `walk` starts at zero
 and calls `iter.skip` on an ordinary stream. `seek` passes the factory to
 `iter.seekable` before calling `iter.skip`. The control, `direct`, opens
 the producer at the requested offset.
@@ -242,4 +242,58 @@ the invocation finish hook and a checksum check.
 export SQUID_HOME="$PWD"
 tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/seek.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/seek.mjs build/seek.wasm
+```
+
+### Seeking through stream adapters
+
+The [composed routes](seek.sq) also sum the final eight items. Both
+`mapped` and `mixed` double each value. The chained and mixed cases
+skip half the prefix first, then skip the other half. The mixed route
+places a take and a map between the two skips.
+
+[Paired measurements](seek-offsets.jsonl) use the same host and runner as
+above. The baseline uses [214691a1](https://github.com/mewhhaha/squid-lang/commit/214691a14780ecc680bf2b5115f2babca5e2bec3)
+and its standard library. The old map and take required an ordinary
+stream, so the baseline starts those two routes with `iter.skip 0`.
+Chained and mixed use identical source on both builds. The runner
+rotates all routes in one process. It times a single call for each
+long baseline walk and batches 128 calls for short operations.
+
+Median time per call in microseconds, including the invocation finish hook.
+
+| Pipeline | 16,384 before | 16,384 after | 1,048,576 before | 1,048,576 after |
+|---|---:|---:|---:|---:|
+| Map → skip | 267.768 | 0.057 | 18,073.157 | 0.067 |
+| Take → skip | 21.000 | 0.059 | 1,348.072 | 0.069 |
+| Skip → skip | 10.560 | 0.058 | 649.336 | 0.068 |
+| Skip → take → map → skip | 9.690 | 0.060 | 617.636 | 0.068 |
+
+At 1,048,576 items, opening the cursor directly took 52 ns. The
+mixed pipeline took 68 ns. At eight items, where there is no prefix
+to skip, the mixed pipeline took 38 ns before and 38 ns after.
+
+When the compiler can see one traversal and prove the intervening
+maps safe to omit, it combines the skips before opening the cursor.
+Each take limits how much of its input can be discarded. A skip that
+exhausts the window can avoid opening the cursor altogether. If the
+combined offset exceeds `U32.max`, the callback consumes the excess.
+A filter, an unknown mapper, or a call that might trap can still require
+walking a prefix.
+
+The [24 collection controls](collect-offsets.jsonl) retained the same
+guest memory sizes. The ordinary range → skip → take → collect case
+went from 16.32 to 14.61 µs. The full collection benchmark grew from
+38,197 to 38,415 Wasm bytes.
+
+To reproduce the comparison, set `BASE` to the baseline checkout with
+its release compiler built. Pass that Wasm as the optional second file
+after the current build.
+
+```sh
+sed '/^io mapped /,/^io chained /s/return iter.seekable (rows length)$/& |> iter.skip 0/' \
+  benchmarks/iterators/seek.sq > build/seek-before.sq
+"$BASE/compiler-goose/build/squidc-goose" build-project build/seek-before.sq \
+  build/seek-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/seek.mjs build/seek.wasm build/seek-before.wasm
 ```

@@ -52,3 +52,45 @@ io zero (n: U32): U32 =>
       @panic "opened an unused producer"
     return iter.range offset 10)
   return source |> iter.skip n |> iter.take 0 |> iter.sum
+
+func twice (x: U32): U32 => x * 2
+
+io window (n: U32): #[U32] =>
+  let source = iter.seekable (func offset =>
+    if n >= 7 or offset != 2 + n:
+      @panic "opened outside the remaining window"
+    return blocks 20 offset)
+  return source |> iter.skip 2 |> iter.take 7 |> iter.map twice
+    |> iter.skip n |> iter.collect_array
+
+io mapped (n: U32): #[U32] =>
+  let source = $Progression { length: 10, stride: 3 }
+  return source |> iter.map (func x => x + 1) |> iter.take 9
+    |> iter.skip n |> iter.take 2 |> iter.collect_array
+
+io chained (n: U32): U32 =>
+  let source = iter.seekable (func offset =>
+    if offset != n * 4:
+      @panic "did not combine four skips"
+    return produce:
+      yield offset
+      @panic "ignored consumer cancellation")
+  return source |> iter.skip n |> iter.skip n |> iter.skip n |> iter.skip n
+    |> iter.take 1 |> iter.sum
+
+io overflow (n: U32): U32 =>
+  let source = iter.seekable (func offset => produce:
+    if offset != 4294967295u32:
+      @panic "offset wrapped"
+    yield 11u32
+    yield 12u32)
+  return source |> iter.skip 4294967295u32 |> iter.skip n |> iter.sum
+
+io segments (n: U32): #[U32] =>
+  let first = iter.seekable (blocks 3) |> iter.skip 1
+  let rest = iter.range 0 2 |> iter.flat_map (func i => iter.seekable (blocks 3) |> iter.skip i)
+  return iter.chain first rest |> iter.skip n |> iter.collect_array
+
+io divide (n: U32): U32 =>
+  return iter.seekable (blocks 5) |> iter.map (func x => 12u32 / x)
+    |> iter.take 3 |> iter.skip n |> iter.sum

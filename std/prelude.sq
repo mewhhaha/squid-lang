@@ -1570,6 +1570,21 @@ pub func Step.drop_state (outcome: own (Step (s, acc))): Step acc =>
   let $Step { more, value: (_, result) } = outcome
   return $Step { more, value: result }
 
+// Open a suffix once, at traversal time. A zero-offset traversal of
+// a seekable producer and an explicit skip use the same entry point.
+@[inline]
+pub func Step.drive_from (offset: U32) -> source
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    let suffix: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }) = source.stream_from offset
+    return use suffix step init
+
+@[inline]
+pub func Iterable.drive_suffix source
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    return use Step.drive_from 0u32 source step seed
+
 // Ordinary push functions must visit skipped items unless the compiler
 // proves the prefix pure and seekable. Preserve the downstream stop.
 @[inline]

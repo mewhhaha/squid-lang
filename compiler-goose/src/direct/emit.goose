@@ -1236,6 +1236,13 @@ fn findDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity
     if !ok && member != 0 {
         let name = m.fieldSpelling(member);
         if name.present && name.value == "drive_steps" {
+            // Match the checker's cursor-first default for drive_steps.
+            let _, cursor = findNamedDispatchTarget(g, m, identity, "iter");
+            if !cursor {
+                let _, seekable = findNamedDispatchTarget(g, m, identity, "stream_from");
+                let suffix, has_suffix = g.types.findName("drive_suffix");
+                if has_suffix && seekable { kp = suffix; }
+            }
             return lookupAssocGlobal(g, m.unit, 0, types::iterable_receiver, kp, false);
         }
     }
@@ -1252,7 +1259,9 @@ fn reverseOpMethodName(op: core::Op) -> const u8[:] {
     }
 }
 fn findReverseDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, op: core::Op) -> BindingRef, bool {
-    let rname = reverseOpMethodName(op);
+    return findNamedDispatchTarget(g, m, identity, reverseOpMethodName(op));
+}
+fn findNamedDispatchTarget(g: Generator&, m: const Module&, identity: NominalIdentity, rname: const u8[:]) -> BindingRef, bool {
     if rname.len == 0 { return BindingRef { 0, 0 }, false; }
     if !g.s.assoc_indexed {
         assert(!g.s.parallel_readonly);

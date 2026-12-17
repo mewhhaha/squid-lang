@@ -17,3 +17,33 @@ io seek (length: U32): U32 =>
 
 io direct (length: U32): U32 =>
   return rows length (length - 8) |> iter.sum
+
+func twice (x: U32): U32 => x * 2
+
+io mapped (length: U32): U32 =>
+  return iter.seekable (rows length)
+    |> iter.map twice
+    |> iter.skip (length - 8)
+    |> iter.sum
+
+io limited (length: U32): U32 =>
+  return iter.seekable (rows length)
+    |> iter.take length
+    |> iter.skip (length - 8)
+    |> iter.sum
+
+io chained (length: U32): U32 =>
+  let first = (length - 8) / 2
+  return iter.seekable (rows length)
+    |> iter.skip first
+    |> iter.skip (length - 8 - first)
+    |> iter.sum
+
+io mixed (length: U32): U32 =>
+  let first = (length - 8) / 2
+  return iter.seekable (rows length)
+    |> iter.skip first
+    |> iter.take (length - first)
+    |> iter.map (func x => x * 2)
+    |> iter.skip (length - 8 - first)
+    |> iter.sum

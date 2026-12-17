@@ -302,3 +302,19 @@ test "seekable starts at zero in a loop and preserves a later skip":
   use test.eq "default start" 3u32 sum
   let page = iter.seekable make |> iter.skip 3 |> iter.skip 2 |> iter.take 2 |> iter.collect_array
   use test.eq "relative skips" #[5u32, 6u32] page
+
+@[test.suite]
+test "seekable preserves map effects before a discarded window":
+  let (seen, total) = @state.run 0u32 (func () =>
+    let source = iter.seekable (func offset => iter.range offset 10)
+    use result <- source
+      |> iter.map (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x)
+      |> iter.take 4
+      |> iter.skip 4
+      |> iter.sum
+    return result)
+  use test.eq "mapped each discarded item" 4u32 seen
+  use test.eq "no output" 0u32 total

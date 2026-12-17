@@ -2869,6 +2869,12 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     if error != Error.none { return neverVal(), error; }
     let rest, error = restType(g, f, callee, 1, id);
     if error != Error.none { return neverVal(), error; }
+    // A push function already is its own driver. Avoid building a
+    // partial application and another inlined return block per adapter.
+    if value.ty == rest && tagOf(g, rest) == wasmty::Tag.function && forwardsStreamDriver(g, target) {
+        g.recordInlined(target.unit, target.binding);
+        return value, Error.none;
+    }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
     let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id, false, elide_narrow);

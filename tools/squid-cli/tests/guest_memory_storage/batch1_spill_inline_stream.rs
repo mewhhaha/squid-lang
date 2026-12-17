@@ -510,6 +510,36 @@ fn stream_seek_opens_the_requested_suffix_lazily_and_respects_stops() {
 }
 
 #[test]
+fn stream_seek_composes_windows_and_preserves_partial_traversals() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_seek.sq"
+    ));
+    for n in [0, 1, 2, 3, 5, 6, 7, 8, 9, 15, u32::MAX] {
+        let skip = n as usize;
+        assert_eq!(
+            guest.call("window", U32(n)).unwrap(),
+            words((2..9).skip(skip).map(|i| i * 6))
+        );
+        assert_eq!(
+            guest.call("mapped", U32(n)).unwrap(),
+            words((0..9).skip(skip).take(2).map(|i| i * 3 + 1))
+        );
+        assert_eq!(
+            guest.call("segments", U32(n)).unwrap(),
+            words([3, 6, 0, 3, 6, 3, 6].into_iter().skip(skip))
+        );
+        assert_eq!(
+            guest.call("overflow", U32(n)).unwrap(),
+            U32([11, 12].into_iter().skip(skip).sum())
+        );
+        if n <= u32::MAX / 4 {
+            assert_eq!(guest.call("chained", U32(n)).unwrap(), U32(n * 4));
+        }
+    }
+    guest.call_expect_trap("divide", U32(3));
+}
+
+#[test]
 fn stream_seek_requires_an_item_offset_and_a_stream_result() {
     reject(
         r#"

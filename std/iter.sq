@@ -41,8 +41,7 @@ pub func seekable (start: U32 -> [a]) => $Seekable { stream_from: start }
 pub func Seekable.drive_steps (source: Seekable f)
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (seed: own acc): Step acc ! { | e } =>
-    let suffix: [a] = source.stream_from 0u32
-    return use suffix step seed
+    return use Step.drive_from 0u32 source step seed
 
 /// Push any iterable accepted by `for`, stopping as soon as the consumer does.
 @[inline]
@@ -428,10 +427,11 @@ pub func windows (size: U32)
 /// Transform each element with `f`.
 @[inline]
 pub func map (f: a -> b ! { | e })
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> source
   -> (step: own acc -> (b -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
+    let items: [a] = source.drive_steps
+    use out <- items (func (acc: own acc) -> x =>
       use y <- f x
       use next <- step acc y
       return next) init
@@ -492,12 +492,13 @@ pub func enumerate (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e }))
 /// Keep the first `limit` elements and stop the input at that point.
 @[inline]
 pub func take (limit: U32)
-  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> source
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
     if limit == 0:
       return continue_with init
-    use outcome <- source (func (state: own (U32, acc)) -> x =>
+    let items: [a] = source.drive_steps
+    use outcome <- items (func (state: own (U32, acc)) -> x =>
       let (remaining, acc) = state
       use next <- step acc x
       if next.more:
@@ -514,8 +515,7 @@ pub func take (limit: U32)
 pub func skip (offset: U32) -> source
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    let suffix: [a] = source.stream_from offset
-    return use suffix step init
+    return use Step.drive_from offset source step init
 
 /// Yield elements while `pred` holds, stopping the source on the first failure.
 @[inline]

@@ -4255,24 +4255,23 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if f.inlining_targets_len >= 24 {
         return neverVal(), false, Error.none;
     }
-    var same_target_count: i64 = 0;
+    var repetitions: u32 = 0;
+    var in_pipeline = false;
     for it in 0..f.inlining_targets_len {
-        if f.inlining_targets[it] == target {
-            if !force_inline { return neverVal(), false, Error.none; }
-            if it >= f.inlining_targets_base {
-                // A stream pipeline can repeat an adapter with a different
-                // continuation. Retain the repetition limit below.
-                if direct.len < 2 { return neverVal(), false, Error.none; }
-                let seed = g.s.vals[direct.start + direct.len - 1];
-                let step = g.s.vals[direct.start + direct.len - 2];
-                if !knownStreamPipeline(g, f, step, seed) { return neverVal(), false, Error.none; }
-            }
-            same_target_count += 1;
-            if same_target_count >= 3 {
-                return neverVal(), false, Error.none;
-            }
-        }
+        if f.inlining_targets[it] != target { continue; }
+        if !force_inline { return neverVal(), false, Error.none; }
+        repetitions += 1;
+        if it >= f.inlining_targets_base { in_pipeline = true; }
     }
+    // A repeated adapter can have a different continuation at each layer.
+    // Use the callback walk's own bound only when it proves a pending skip.
+    // Keep the ordinary recursion limit across lambda boundaries.
+    if in_pipeline {
+        if direct.len < 2 || repetitions >= stream_pipeline_limit { return neverVal(), false, Error.none; }
+        let seed = g.s.vals[direct.start + direct.len - 1];
+        let step = g.s.vals[direct.start + direct.len - 2];
+        if !knownStreamPipeline(g, f, step, seed, repetitions >= 3) { return neverVal(), false, Error.none; }
+    } else if repetitions >= 3 { return neverVal(), false, Error.none; }
     if ast::isNoInlineHint(g.units[target.unit - 1].binding(target.binding).capability_parameters.inline_hint) {
         return neverVal(), false, Error.none;
     }
@@ -4784,6 +4783,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     let first_closure = f.known_closures_len;
     var setup_err = Error.none;
+    if param_count == 4 && factory == 0 && !use_flat_sum && !use_dest_val && !use_da_ret {
+        setup_err = prepareStreamSuffix(g, f, body_root, param_bindings, after, slot, exit);
+    }
     var delivered = if factory != 0 { factory } else { body_root };
     if factory != 0 {
         let tm .= g.units[target.unit - 1];

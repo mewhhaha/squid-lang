@@ -1591,6 +1591,14 @@ func page (offset: U32): #[U32] =>
     |> iter.skip offset
     |> iter.take 2
     |> iter.collect_array
+
+func window (offset: U32): #[U32] =>
+  return iter.seekable (rows 20)
+    |> iter.skip 2
+    |> iter.take 7
+    |> iter.map (func x => x * 2)
+    |> iter.skip offset
+    |> iter.collect_array
 ```
 
 `page 7` opens at row seven and returns `#[22, 25]`. `page 10` and
@@ -1598,10 +1606,19 @@ func page (offset: U32): #[U32] =>
 opens the producer. A `for` loop over `iter.seekable (rows 10)` starts at
 zero and honors `break`.
 
-Put `iter.skip` directly after the seekable source. Its result is an
-ordinary single-use stream. To start at zero and use another stream
-adapter first, use `iter.from_iterable` on the wrapper. A producer type
-can also implement `stream_from` directly.
+`window 5` opens at row seven and returns `#[44, 50]`. The second skip
+advances five rows inside the seven-row window, leaving two to map.
+`window 7` discards the entire window, so the compiler can leave the
+producer unopened. You can also start with `iter.map` or `iter.take`
+directly on the wrapper.
+
+Squid combines skips when it can see the pipeline and prove that any
+intervening mapper is pure and cannot trap. Simple arithmetic lambdas
+and named functions work. A mapper that logs each row or divides by a
+row value still runs on skipped rows. A filter may drop rows, so skipping
+its output requires running the predicate.
+
+A producer type can also implement `stream_from` directly.
 
 ```squid
 import * as iter from "std/iter"
