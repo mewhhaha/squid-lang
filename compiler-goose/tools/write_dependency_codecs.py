@@ -300,41 +300,7 @@ def owner_syntax(text):
   out.append(line)
  return '\n'.join(out)
 (GOOSE/'reuse/dependency_format_owners.goose').write_text(''.join(owner))
-# Explicit partial-field cleanup remains available for record constructors.
-# It unlinks exact completed typed runs; unfinished decoder records are instead
-# rolled back to their caller's mark by decodeWithOwner.
-release_lines=['\n// Native field-order partial cleanup for completed aggregate fields.\n']
-for d in ORDER:
- t=actual(d);name=proc(d);kind=d['kind'];release_lines.append(f'fn release_{name}(owner:Owner&,value:{t}) {{')
- if kind=='struct':
-  for field,child,target in d['fields']:release_lines.append(f'release_{proc(child)}(owner,value.{target});')
- elif kind=='slice':
-  child=d['children'][0]
-  if child['kind'] not in ('primitive','enum','union_tag'):release_lines.append(f'for item in value {{release_{proc(child)}(owner,item);}}')
-  release_lines.append('owner.releaseSlice(value);')
- elif kind=='array':release_lines.append(f'for item in value {{release_{proc(d["children"][0])}(owner,item);}}')
- elif kind=='optional':release_lines.append(f'if value.present {{release_{proc(d["children"][0])}(owner,value.value);}}')
- elif kind=='union':
-  release_lines.append('match value {');targets=set()
-  for field,ordinal,target,child,fs in d['variants']:
-   targets.add(target);pattern=t+'.'+target+(' payload' if fs else '');expr='Void{}' if child['name']=='void' else ('payload.'+fs[0][0] if len(fs)==1 else 'payload');release_lines.append(pattern+'=>{release_'+proc(child)+'(owner,'+expr+');},')
-  for target,fs in G[t][1]:
-   if target not in targets:release_lines.append(t+'.'+target+'=>{},')
-  release_lines.append('}')
- release_lines.append('}\n')
-partial=set()
-for d in ORDER:
- if d['kind']!='struct' or actual(d) in partial:continue
- partial.add(actual(d));release_lines.append(f'fn deinitFields(owner:Owner&,value:{actual(d)}&,initialized:i64) {{')
- for index,(field,child,target) in enumerate(d['fields']):release_lines.append(f'if initialized>{index} {{release_{proc(child)}(owner,value.{target});}}')
- release_lines.append('}\n')
-with (GOOSE/'reuse/dependency_format_codecs.goose').open('a') as file:file.write(''.join(release_lines))
 (GOOSE/'reuse/dependency_format_codecs.goose').write_text(port_syntax((GOOSE/'reuse/dependency_format_codecs.goose').read_text()))
-release_owner=[]
-for t in elements:
- tag=ident(t);release_owner.append(f'''fn releaseSlice(self:Owner&,values:const {t}[:]) {{assert(self.valid());if values.len==0 {{return;}}var previous:u32=0;var link=owners[self.lease-1].head;while link!=0 {{let at=link-1;let entry=links[at];match entry.run {{Run.run_{tag} run=>{{if squid_support::same_slice_identity(run.values,values) {{if previous==0 {{owners[self.lease-1].head=entry.next;}}else {{links[previous-1].next=entry.next;}}freeRun(entry.run);links[at]=Link{{}};links.free(at);return;}}}},_=>{{}}}}previous=link;link=entry.next;}}abort("partial field cleanup requires its exact archive owner");}}
-''')
-with (GOOSE/'reuse/dependency_format_owners.goose').open('a') as file:file.write(''.join(release_owner))
 (GOOSE/'reuse/dependency_format_owners.goose').write_text(owner_syntax((GOOSE/'reuse/dependency_format_owners.goose').read_text()))
 
 from write_body_shape import write_body_shape
