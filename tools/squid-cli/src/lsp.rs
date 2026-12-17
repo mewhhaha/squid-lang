@@ -2346,7 +2346,7 @@ fn find_local_binding_info(
                     // Skip the function name itself
                     let before_str = header[..abs_in_hdr].trim_end();
                     let is_func_name = before_str.ends_with("func") || before_str.ends_with("io");
-                    if !is_func_name {
+                    if !is_func_name && abs_line_start + indent + abs_in_hdr != enclosing.name_start {
                         let explicit_type = if let Some(rest) = header[after_idx..].trim_start().strip_prefix(':') {
                             let ty_end = rest.find(')').unwrap_or(rest.len());
                             let ty = rest[..ty_end].trim();
@@ -8279,6 +8279,28 @@ fn is_token_record_shorthand(tokens: &[crate::lint::Tok], idx: usize) -> bool {
     false
 }
 
+// Keep templates opaque to declaration parsing. Only reference lookup
+// needs expression tokens, with offsets in the original document.
+fn reference_tokens(tokens: &[lint::Tok]) -> Vec<lint::Tok> {
+    fn append(out: &mut Vec<lint::Tok>, tokens: &[lint::Tok], base: usize, depth: usize) {
+        for token in tokens {
+            let mut t = token.clone();
+            t.start += base;
+            t.end += base;
+            if t.kind == TokKind::StringLit && depth < 32 {
+                for (start, end) in lint::template_interp_ranges(&t.text) {
+                    let inner = lex_source(&t.text[start..end]);
+                    append(out, &inner, t.start + start, depth + 1);
+                }
+            }
+            out.push(t);
+        }
+    }
+    let mut out = Vec::new();
+    append(&mut out, tokens, 0, 0);
+    out
+}
+
 fn collect_ident_occurrences_in_range(
     uri: &str,
     tokens: &[crate::lint::Tok],
@@ -8387,6 +8409,13 @@ fn collect_symbol_references(
     }
 
     let local_decls = parse_declarations(&doc.text, &tokens);
+    let in_template = tokens.iter().any(|t| {
+        t.kind == TokKind::StringLit && t.start <= word_start && word_start < t.end
+    });
+    let tokens = reference_tokens(&tokens);
+    if !tokens.iter().any(|t| t.kind == TokKind::Ident && t.start == word_start) {
+        return None;
+    }
     let enclosing = local_decls
         .iter()
         .find(|d| off >= d.decl_start && off <= d.decl_end);
@@ -8432,9 +8461,11 @@ fn collect_symbol_references(
             decl.decl_end,
             None,
         );
-        if !include_declaration {
-            refs.retain(|r| r.start != binding.name_start);
-        }
+        refs.retain(|r| {
+            (include_declaration || r.start != binding.name_start)
+                && find_local_binding_info(&doc.text, &local_decls, &word, r.start)
+                    .is_some_and(|other| other.name_start == binding.name_start)
+        });
         return Some((word, refs));
     }
 
@@ -8452,6 +8483,17 @@ fn collect_symbol_references(
         None
     };
 
+    if in_template && top_decl.is_none() && !parse_imports(&doc.text, &tokens).iter().any(|imp| {
+        match &imp.kind {
+            ImportKind::Named { bindings, .. } => bindings.iter().any(|b| b.local_name == word),
+            ImportKind::Namespace { alias, .. } => qual.as_ref() == Some(alias),
+        }
+    }) {
+        return None;
+    }
+    if qual.is_none() {
+        all_refs.retain(|r| find_local_binding_info(&doc.text, &local_decls, &word, r.start).is_none());
+    }
     if let Some(td) = top_decl {
         if !include_declaration {
             all_refs.retain(|r| r.start != td.name_start);
@@ -8501,6 +8543,7 @@ fn collect_symbol_references(
                 };
                 let other_tokens = lex_source(&other_text);
                 let other_imports = parse_imports(&other_text, &other_tokens);
+                let other_tokens = reference_tokens(&other_tokens);
                 for imp in &other_imports {
                     let Some(resolved) =
                         index.resolve_import_path(tc, &other_path, &imp.path, extra_opts)
@@ -8612,6 +8655,9 @@ fn build_prepare_rename_json(doc: &OpenDoc, line: usize, col: usize) -> String {
         && is_spec_keyword_at_position(&tokens, word_start, &word)
         && lookup_spec_doc(&word).is_some()
     {
+        return "null".to_string();
+    }
+    if !reference_tokens(&tokens).iter().any(|t| t.kind == TokKind::Ident && t.start == word_start) {
         return "null".to_string();
     }
     let range = format_utf16_range(&doc.text, word_start, word_end);
@@ -11178,6 +11224,37 @@ test \"ok\":
             s.close();
         }
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn rename_interpolations_respects_scope_and_literal_text() {
+        let tc = crate::resolve_toolchain().unwrap_or(Toolchain {
+            root: PathBuf::from("."),
+            squidc: None,
+            std_root: PathBuf::from("."),
+            wtime_aot: None,
+        });
+        let text = r#"const count: U32 = 7
+func show (count: U32): String => $"🐙 {{count}} count {count}, {$"{count + 1}"}"
+func other (count: U32): U32 => count
+"#;
+        let doc = OpenDoc {
+            uri: "file:///show.sq".into(),
+            path: "/show.sq".into(),
+            text: text.into(),
+            version: 1,
+            last_compiler_diags: vec![],
+        };
+        let open = BTreeMap::new();
+        let mut index = WorkspaceIndex::new();
+        let rename = |col, index: &mut WorkspaceIndex| {
+            build_rename_json(&tc, &doc, &open, 1, col, "size", &[], index)
+        };
+        let from_param = rename(12, &mut index).unwrap();
+        assert_eq!(from_param.matches("\"newText\":\"size\"").count(), 3);
+        let (_, col) = byte_offset_to_utf16_pos(text, text.find("count +").unwrap());
+        assert_eq!(rename(col + 1, &mut index).unwrap(), from_param);
+        assert!(rename(47, &mut index).is_err());
     }
 
     #[test]

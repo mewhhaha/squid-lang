@@ -180,7 +180,7 @@ fn scan_template_string_end(bytes: &[u8], start: usize, depth: u32) -> usize {
     i
 }
 
-fn template_interp_ranges(text: &str) -> Vec<(usize, usize)> {
+pub(crate) fn template_interp_ranges(text: &str) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     if bytes.len() < 3 || bytes[0] != b'$' || bytes[1] != b'"' {
