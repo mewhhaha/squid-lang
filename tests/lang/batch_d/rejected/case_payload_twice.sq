@@ -1,0 +1,7 @@
+// rejects: spent_value
+func length (value: own String): U32 => value.length
+
+io probe (n: U32): U32 =>
+  return case String.from_bytes_own (@array.fill n 97u8) of
+    $Just value => length value + length value
+    $Nothing => 0

@@ -79,3 +79,14 @@ test "dynamic and sized arrays, @freeze, copy and borrowed coercion":
   use test.eq "test_freeze_copy" 150 (test_freeze_copy ())
   use test.eq "test_world" 75 (test_world ())
   use test.eq "test_linked" 32 (test_linked ())
+
+func take_utf8 (buf: own #[U8]): String =>
+  return case String.from_bytes_own buf of
+    $Just value => value
+    $Nothing => "invalid".copy
+
+@[test.suite]
+test "case transfers the selected payload of a fresh owned result":
+  use test.eq "valid" "héllo" (take_utf8 b"héllo")
+  use test.eq "empty" "" (take_utf8 #[])
+  use test.eq "invalid" "invalid" (take_utf8 #[255u8])

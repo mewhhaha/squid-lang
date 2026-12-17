@@ -1,0 +1,7 @@
+// rejects: result_not_owned
+func extract (input: Maybe String): String =>
+  return case input of
+    $Just value => value
+    $Nothing => "".copy
+
+io probe (): U32 => (extract ($Just "text")).length

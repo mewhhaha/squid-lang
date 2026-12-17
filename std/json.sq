@@ -819,7 +819,7 @@ pub func stringify (doc: JsonDoc): Text =>
 
 pub func stringify_string (doc: JsonDoc): String =>
   return case String.from_bytes_own (stringify_bytes doc) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 func append_indent (spaces: U32) -> (out: own #[U8]): #[U8] =>
@@ -914,7 +914,7 @@ pub func stringify_pretty_bytes (indent_spaces: U32) -> (doc: JsonDoc): #[U8] =>
 
 pub func stringify_pretty (indent_spaces: U32) -> (doc: JsonDoc): String =>
   return case String.from_bytes_own (stringify_pretty_bytes indent_spaces doc) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 // ---------------------------------------------------------------------------
@@ -1047,7 +1047,7 @@ pub func to_json_bytes (value: a): #[U8] where { JsonEncode a } =>
 
 pub func to_json_string (value: a): String where { JsonEncode a } =>
   return case String.from_bytes_own (JsonEncode.write_json value) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 func encode_bool (v: Bool): #[U8] => if v then b"true" else b"false"
@@ -1112,5 +1112,5 @@ pub func to_json_struct_bytes (value: t): #[U8] =>
 /// Serialize any struct whose fields implement `JsonEncode` to a compact JSON `String`.
 pub func to_json_struct (value: t): String =>
   return case String.from_bytes_own (to_json_struct_bytes value) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""

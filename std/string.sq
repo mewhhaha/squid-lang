@@ -26,7 +26,7 @@ pub func from_bytes_view (raw: &[U8]): Maybe String => String.from_bytes_view ra
 pub func from_ascii_bytes_own (raw: own #[U8]): Maybe String => String.from_ascii_bytes_own raw
 pub func from_text (value: Text): String =>
   return case String.from_bytes_own (bytes.from_text value) of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func to_text (value: String): Text => text.from_string value
@@ -279,7 +279,7 @@ pub func join (separator: String) -> (pieces: #[String]): String =>
     buf := Array.extend_view self sep
     buf := Array.extend_view self pieces[i].as_bytes
   return case String.from_bytes_own buf of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 // Growable UTF-8 string builder; finish validates UTF-8 with zero copy.
@@ -319,7 +319,7 @@ pub func push_i64 (value: I64) -> (out: own Builder): Builder =>
 pub func finish (out: own Builder): String =>
   let $Builder { buf } = out
   return case String.from_bytes_own buf of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func from_char (value: Char): String =>
@@ -442,7 +442,7 @@ pub func to_ascii_lowercase (value: String): String =>
     let mapped = if b >= 'A' and b <= 'Z' then b + 32u8 else b
     out := self.push mapped
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func to_ascii_uppercase (value: String): String =>
@@ -453,7 +453,7 @@ pub func to_ascii_uppercase (value: String): String =>
     let mapped = if b >= 'a' and b <= 'z' then b - 32u8 else b
     out := self.push mapped
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func eq_ignore_ascii_case (left: String) -> (right: String): Bool =>
@@ -476,7 +476,7 @@ pub func repeat (count: U32) -> (value: String): String =>
   for _ in 0..count:
     buf := Array.extend_view self raw
   return case String.from_bytes_own buf of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func pad_left (width: U32) -> (fill: Char) -> (value: String): String =>
@@ -570,7 +570,7 @@ pub func replace_n (limit: U32) -> (needle: String) -> (replacement: String) -> 
   if pos < h.length:
     out := Array.extend_view self (h.slice_clamped pos h.length)
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 /// Borrowing cursor yielding `(byte_offset, Rune)` pairs.

@@ -16,7 +16,7 @@ pub func format (template: String) -> (args: &[String]): String =>
   for ever:
     if i >= n:
       return case String.from_bytes_own out of
-        $Just s => s.copy
+        $Just s => s
         $Nothing => ""
     let b = raw[i]
     if b == '{':
@@ -120,7 +120,7 @@ pub func decimal_f64 (value: F64): String =>
 pub func fixed_f64 (places: 0..=12) -> (value: F64): String =>
   let raw = bytes.append_f64_fixed places value (Array.with_capacity 34)
   return case String.from_bytes_own raw of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 /// Format `value` in scientific notation with `places` fractional digits (e.g. `1.50e+03`).
@@ -134,7 +134,7 @@ pub func sci_f64 (places: 0..=12) -> (value: F64): String =>
   if a > 1.7976931348623157e308f64:
     out := Array.extend self b"inf"
     return case String.from_bytes_own out of
-      $Just s => s.copy
+      $Just s => s
       $Nothing => ""
   let exp: I32 = 0i32
   let m = a
@@ -204,7 +204,7 @@ pub func sci_f64 (places: 0..=12) -> (value: F64): String =>
     out := self.push '0'
   out := bytes.append_u32 abs_exp self
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 /// Format a byte count using binary IEC units (`B`, `KiB`, `MiB`, `GiB`, `TiB`).

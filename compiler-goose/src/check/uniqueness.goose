@@ -5715,6 +5715,12 @@ fn matchInputIsReadOnlyCollection(self_: Analyzer&, m: const Module&, id: u32, c
 recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
+    // A guard may expose a binding before a different arm is selected.
+    // Restrict transfer to a single fresh scrutinee and unguarded rows.
+    var transfer = inputs.len == 1;
+    for branch in m.matchArms(id) {
+        if branch.guard_ != 0 || m.armRows(branch).len != 1 { transfer = false; }
+    }
     var exits = false;
     for input, col in inputs {
         var value = Value { .. };
@@ -5723,6 +5729,8 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         } else {
             value = visitEscaping(self_, m, input);
         }
+        transfer = transfer && value.origin == 0 && value.fact == deep &&
+            !storage::isShared(m.types, m.typeOf(input));
         exits = value.exits || exits;
     }
     var join = joinInit(self_, m.branchMerges(id));
@@ -5731,6 +5739,13 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         for row in m.armRows(case_) {
             let pats = m.rowPatterns(row);
             for pat_id, col in pats {
+                if transfer && col == 0 {
+                    let pat = m.pattern(pat_id);
+                    if pat.tag == core::PatternTag.constructor && pat.b != 0 &&
+                        m.pattern(pat.b).tag == core::PatternTag.bind {
+                        ownPattern(self_, m, pat_id, 0);
+                    }
+                }
                 defineCollectionRestPatterns(self_, m, pat_id, 0);
                 if self_.in_fork != 0 && col < inputs.len {
                     let taint = nodeTaint(self_, m, inputs[col], 0);
