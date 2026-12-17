@@ -254,3 +254,44 @@ Median CPU time fell by 32%, leaving Goose 38% above the embedded
 engine. The baseline varied by almost four seconds, so compare builds
 within this series. The dispatch counts are a more stable measure of
 the work removed.
+
+### Can register callers use `runtime.stack`?
+
+On wtime `4a676596`, the interpreter issued every call to `runtime.stack`
+in both rolling cases. The helper has a guarded register entry. It can
+return to the interpreter before calling `runtime.stack_slow` because
+it has made no visible writes at that point. A register caller could
+already have written to memory, so restarting the caller could repeat
+those writes. The register compiler rejects this call edge.
+
+| Elements | All stack calls | Calls with sparse memory | Completed in registers while sparse | Slow calls while sparse |
+|---|---:|---:|---:|---:|
+| 4,096 | 197,658 | 169,050 | 168,833 | 217 |
+| 65,536 | 3,175,516 | 3,146,908 | 3,142,928 | 3,980 |
+
+A temporary host sampled every 37th direct stack call from dispatch
+through result delivery. After subtracting back-to-back thread CPU clock
+reads, the calls completed in registers accounted for an estimated
+3.7–3.9% of case CPU time across three 65,536-element replays. This
+includes the allocation work itself. Optimizing the call boundary alone
+would save only part of that time. The instrumented replies matched the
+release host byte for byte.
+
+A separate probe retried rejected function graphs after each case,
+without executing the speculative code. Treating the guarded stack entry
+as callable let **zero** additional bodies compile at the current limits.
+The two `drop_first` helpers and `set_node` then failed on calls to
+`balance` or `branch` exceeding the 100-slot frame share.
+
+Allowing both the call and 256 slots per frame let seven additional
+bodies compile. They accounted for 207,014,388 of 516,235,762 sparse
+operand dispatches in the larger case (40.1%). All seven still required
+flat memory for register execution. Reaching that code would require
+sparse register accesses, frame accounting and a way to resume after a
+slow call without replaying prior side effects.
+
+A smaller experiment to try first is grouping adjacent local copies in
+the interpreter. Per-instruction counters found 88,800,365 executed
+`local.get` / `local.set` pairs in 55,953,405 runs. One dispatch per run
+could remove 32,846,960 dispatches (6.4%) while keeping the copies in
+order. Timing would need to account for the cost of recognizing runs.
