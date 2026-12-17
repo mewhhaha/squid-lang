@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 18ea4b65](https://github.com/mewhhaha/wtime/commit/18ea4b65ff4df673e49fa53cbc350af85ec0de62).
+[wtime cfbfc1a5](https://github.com/mewhhaha/wtime/commit/cfbfc1a5e5fa8f5549b394f9ef8b38d2a6fefa73).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -389,6 +389,50 @@ The first useful combination for `branch`, `balance`, `join` and
 transfers. The `group` path has two more dependencies. It and
 `Group.next` executed 196,520 copies of 76 bytes in the larger case.
 Also, `Group.next` called the six-result `read_nodes` once per case.
-It stored five results and compared the sixth immediately. A cold exit
-at that call could avoid a wider register convention, provided the
-runtime can resume the caller without repeating earlier writes.
+It stored five results and compared the sixth immediately.
+
+### Measured register calls and returns
+
+[Wtime cfbfc1a5](https://github.com/mewhhaha/wtime/commit/cfbfc1a5e5fa8f5549b394f9ef8b38d2a6fefa73) checks the live table on every indirect call.
+A same-instance guest target with the expected type index can enter
+register bytecode. The dispatcher handles other targets at the pending
+call, preserving earlier writes. Numeric results use consecutive registers
+and can go straight into locals. The frame limit remains 256 registers.
+
+The first build added calls with two or four results. The wider build
+also supported other numeric result counts and checked `memory.copy`.
+That let `group` compile, but one slow call left its loop in the
+interpreter for 71,367,832 dispatches. The final build restores locals
+and results at the caller's register return address after a slow call.
+It also resolves each resident sparse page once per copy chunk.
+
+| Sparse operand dispatches | 4,096 elements | 65,536 elements |
+|---|---:|---:|
+| 18ea4b65 | 14,699,538 | 290,501,761 |
+| Checked indirect calls and two or four results | 5,954,314 | 97,723,472 |
+| Wider results and bulk copies | 4,961,963 | 82,482,026 |
+| cfbfc1a5 with register resumption | 26,653 | 491,305 |
+
+Temporary counters recorded zero sparse operand dispatches in `branch`
+and `group` in the final build. In the large case, `runtime.stack_slow`,
+`runtime.stack` and `runtime.alloc_raw` accounted for 490,508 of the
+491,305 left. These counts exclude register instructions and host work.
+Both captured replies matched the previous host byte for byte.
+
+The full rolling test used the release CLI with one job on one logical
+CPU under shared load, reversing engine order between rounds. Times
+include user and system CPU seconds for the CLI and its children. Each
+invocation passed both tests and all six assertions.
+
+| Run | Goose 18ea4b65 | Goose with 2 or 4 results | Goose cfbfc1a5 | Embedded Rust |
+|---|---:|---:|---:|---:|
+| 1 | 10.809 | 7.147 | 5.084 | 10.616 |
+| 2 | 10.869 | 7.555 | 5.316 | 10.917 |
+| 3 | 11.267 | 7.282 | 4.914 | 10.704 |
+| Median | 10.869 | 7.282 | 5.084 | 10.704 |
+
+The median fell 33.0% in the first stage and 53.2% overall. The final
+Goose host used 52.5% less CPU time than the embedded engine on this test.
+In a separate seven-round comparison on the 4,096-element `group` export,
+sharing page lookups during copies reduced median user CPU time from
+285.6 to 263.1 ms with register resumption enabled in both builds.
