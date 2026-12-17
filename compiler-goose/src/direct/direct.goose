@@ -258,7 +258,8 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         }
         if has_parallel_spark { break; }
     }
-    if has_parallel_spark {
+    // With no dispatch import, batches and sparks use their existing local lowering.
+    if has_parallel_spark && wasm::parallelDispatchEnabled() {
         let par_sig = g.module.signature([wasm::VT_i32], [wasm::VT_i32]);
         g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
     }

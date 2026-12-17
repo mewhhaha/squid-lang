@@ -29,6 +29,7 @@ squidc serve-project --frontend-workers N    (N in 1..16, default automatic)
 squidc serve-project --semantic-workers N    (N in 1..16, default serial)
 squidc serve-project --inference-budget STEPS
 squidc serve-project --runtime-index-checks
+squidc serve-project --no-parallel-dispatch
 ```
 
 The options may be combined. Each numeric option takes one value.
@@ -43,8 +44,11 @@ The server uses the source checker when a worker cannot complete the build.
 `--inference-budget` sets the process-local inference limit (default 1,000,000).
 `--runtime-index-checks` allows indexed accesses without a static bounds proof.
 Those accesses trap at runtime if their index is out of bounds. By default the
-server requires static proofs. Both options change `compilerIdentity` when set
-to a non-default value. Worker counts never change the emitted bytes. Any other
+server requires static proofs.
+`--no-parallel-dispatch` runs pure batches and parallel sparks locally so the
+guest needs no `squid:par.dispatch` import. It preserves deferred `<~` semantics.
+The inference budget, index checks and dispatch mode affect `compilerIdentity`.
+Frontend and semantic worker counts never change the emitted bytes. Any other
 argument, a missing value or a worker count
 outside 1..16 makes the process print `squidc: InvalidServeArguments` to stderr
 and exit 1; an inference budget that is not a positive integer prints its own

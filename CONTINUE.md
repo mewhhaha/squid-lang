@@ -1,5 +1,13 @@
 # Working on Squid and Gdev
 
+## Goose Pen and local sparks
+
+`serve-project --no-parallel-dispatch` keeps pure sparks and batches in
+the guest for hosts without `squid:par.dispatch`. Pen 0.2.1 selects this
+with `compiler.settings.parallelDispatch` set to `false`. Its plugin
+tests compile the same `<~` source in both modes and check import and
+identity separation. The Linux archive test runs local sparks in AOT.
+
 ## Active qualification
 
 - Build with `just build`. Run the full compiler gate with `just test` or

@@ -23,7 +23,7 @@ fn refreshIdentity() {
  let hb=wasm::heapBudget();
  let tb=wasm::transportBudget();
  let default_budgets=sb==wasm::default_stack_bytes && hb==wasm::default_heap_bytes && tb==wasm::default_transport_bytes;
- if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && default_budgets {
+ if limit==squid_source_identity::inference_budget && !relaxed && !tails && !mem64 && !single_shot && !test_mode && !runtime_index_checks && wasm::parallelDispatchEnabled() && default_budgets {
   configured_identity=squid_source_identity::digest;
   return;
  }
@@ -44,6 +44,7 @@ fn refreshIdentity() {
   hash.update(flags);
  }
  if test_mode {hash.update("test-mode");}
+ if !wasm::parallelDispatchEnabled() {hash.update("no-parallel-dispatch");}
  if runtime_index_checks {hash.update("runtime-index-checks");}
  if single_shot {hash.update("single-shot");}
  if !default_budgets {
@@ -55,6 +56,10 @@ fn refreshIdentity() {
   hash.update(bbuf);
  }
  configured_identity=hash.final();
+}
+fn configureParallelDispatch(enabled:bool) {
+ wasm::setParallelDispatch(enabled);
+ refreshIdentity();
 }
 fn configureRuntimeIndexChecks(enabled:bool) {
  runtime_index_checks=enabled;

@@ -49,11 +49,14 @@ var opt_relaxed_simd: bool = false;
 var opt_tail_calls: bool = false;
 var opt_memory64: bool = false;
 var opt_single_shot: bool = false;
+var opt_parallel_dispatch: bool = true;
 var opt_report_alloc: bool = false;
 fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
 fn singleShotEnabled() -> bool { return opt_single_shot; }
+fn parallelDispatchEnabled() -> bool { return opt_parallel_dispatch; }
+fn setParallelDispatch(enabled: bool) { opt_parallel_dispatch = enabled; }
 fn reportAllocEnabled() -> bool { return opt_report_alloc; }
 fn setWasmFeatures(relaxed_simd: bool, tail_calls: bool) {
     opt_relaxed_simd = relaxed_simd;
