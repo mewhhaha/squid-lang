@@ -346,3 +346,49 @@ Goose used less CPU time than the previous host in every run, with a
 The embedded engine won two of three comparisons. The largest remaining
 sources of sparse operand dispatches were the `branch` body with
 indirect calls (76.8 million) and `group` (71.4 million).
+
+### Indirect calls and multiple results
+
+On wtime `18ea4b65`, 1,678,550 of 1,678,556 indirect calls in the
+65,536-element sparse phase returned multiple values. Every one of
+those multi-result calls immediately stored all its results in locals.
+The two sites in `branch` accounted for 1,221,124 calls. Each took five
+`i32` arguments. One called `partial.combine` body 45 and returned two
+words, while the other called body 64 and returned four. Body 64 also
+calls a four-result `combine` directly.
+
+Each `branch` site selected a single target across both workloads. The
+`read_nodes` site selected two different functions within each case.
+An implementation must check the actual table entry, bounds, nulls and
+signature, including when a previously seen target changes.
+
+A temporary host counted calls by instruction and target and counted
+sparse operand dispatches by body. After each case a compile-only probe
+modeled selector consumption, result registers and the operand effects
+of `memory.copy`. It checked direct dependencies and every matching
+signature in this module's 18-entry function table, including unobserved
+targets. It retained the existing register limits and checked for live
+operands below call arguments. Both case replies matched the release
+host byte for byte.
+
+These estimates count baseline sparse dispatches in rejected bodies
+that passed the modeled checks. The probe did not execute speculative
+code or measure speedups. Register dispatch, argument and result moves,
+table checks and slow returns would still cost time.
+
+| Register capabilities added | 4,096 elements | 65,536 elements | Share of 290.5M at 65,536 |
+|---|---:|---:|---:|
+| Indirect calls alone | 0 | 0 | 0% |
+| Up to four results alone | 2,222,406 | 44,677,828 | 15.4% |
+| Indirect calls and up to four results | 8,993,063 | 196,704,709 | 67.7% |
+| Indirect calls and up to six results | 9,284,454 | 203,201,810 | 69.9% |
+| Indirect calls, up to six results and `memory.copy` | 14,667,975 | 289,932,015 | 99.8% |
+
+The first useful combination for `branch`, `balance`, `join` and
+`drop_first` is checked indirect calls with two- and four-result
+transfers. The `group` path has two more dependencies. It and
+`Group.next` executed 196,520 copies of 76 bytes in the larger case.
+Also, `Group.next` called the six-result `read_nodes` once per case.
+It stored five results and compared the sixth immediately. A cold exit
+at that call could avoid a wider register convention, provided the
+runtime can resume the caller without repeating earlier writes.
