@@ -2068,41 +2068,46 @@ impl WorkspaceIndex {
         extra_opts: &[String],
     ) -> Option<IndexedModule> {
         let resolved = resolve_project_opts(tc, current_file, extra_opts);
-        let candidate = if let Some(rest) = import_path.strip_prefix("std/") {
-            let p = Path::new(&resolved.std_root).join(rest);
-            if p.extension().is_none() {
-                p.with_extension("sq")
-            } else {
-                p
-            }
-        } else if import_path.starts_with("./") || import_path.starts_with("../") {
-            let base = current_file.parent().unwrap_or_else(|| Path::new("."));
-            let p = base.join(import_path);
-            if p.extension().is_none() {
-                p.with_extension("sq")
-            } else {
-                p
-            }
-        } else {
-            let mut found = None;
-            for (prefix, dir) in &resolved.aliases {
-                if let Some(rest) = import_path.strip_prefix(prefix.as_str()) {
-                    let p = Path::new(dir).join(rest);
-                    found = Some(if p.extension().is_none() {
-                        p.with_extension("sq")
-                    } else {
-                        p
-                    });
-                    break;
-                }
-            }
-            found?
-        };
+        let candidate = import_file(&resolved, current_file, import_path)?;
         if !candidate.is_file() {
             return None;
         }
         self.load_module(&candidate, import_path)
     }
+}
+
+fn import_file(resolved: &ResolvedProjectOpts, current_file: &Path, import_path: &str) -> Option<PathBuf> {
+    let candidate = if let Some(rest) = import_path.strip_prefix("std/") {
+        let p = Path::new(&resolved.std_root).join(rest);
+        if p.extension().is_none() {
+            p.with_extension("sq")
+        } else {
+            p
+        }
+    } else if import_path.starts_with("./") || import_path.starts_with("../") {
+        let base = current_file.parent().unwrap_or_else(|| Path::new("."));
+        let p = base.join(import_path);
+        if p.extension().is_none() {
+            p.with_extension("sq")
+        } else {
+            p
+        }
+    } else {
+        let mut found = None;
+        for (prefix, dir) in &resolved.aliases {
+            if let Some(rest) = import_path.strip_prefix(prefix.as_str()) {
+                let p = Path::new(dir).join(rest);
+                found = Some(if p.extension().is_none() {
+                    p.with_extension("sq")
+                } else {
+                    p
+                });
+                break;
+            }
+        }
+        found?
+    };
+    Some(candidate)
 }
 
 fn build_named_auto_import_edit(
@@ -8709,6 +8714,7 @@ struct PublishedState {
 }
 
 struct DiagnosticQueue {
+    imports: BTreeMap<PathBuf, Vec<PathBuf>>,
     pending: BTreeMap<String, Instant>,
     running: Option<RunningCheck>,
     pulls: BTreeMap<String, Vec<String>>,
@@ -8722,6 +8728,7 @@ struct DiagnosticQueue {
 impl DiagnosticQueue {
     fn new(latest_generation: Arc<AtomicU64>) -> Self {
         Self {
+            imports: BTreeMap::new(),
             pending: BTreeMap::new(),
             running: None,
             pulls: BTreeMap::new(),
@@ -8823,6 +8830,64 @@ impl DiagnosticQueue {
     fn schedule(&mut self, uri: &str, delay: Duration) {
         self.cancel(uri);
         self.pending.insert(uri.to_string(), Instant::now() + delay);
+    }
+
+    // Refresh only the changed edge list. Include closed intermediate
+    // modules in the graph so an open leaf can invalidate a distant root.
+    fn refresh_importers(
+        &mut self,
+        tc: &Toolchain,
+        docs: &BTreeMap<String, OpenDoc>,
+        uri: &str,
+        extra_opts: &[String],
+        delay: Duration,
+    ) {
+        let changed = canonical_or_abs_path(&uri_to_path(uri));
+        self.imports.remove(&changed);
+        if docs.is_empty() {
+            self.imports.clear();
+            return;
+        }
+        let open: BTreeMap<_, _> = docs.values()
+            .map(|doc| (canonical_or_abs_path(&doc.path), doc)).collect();
+        let mut todo = vec![changed.clone()];
+        while let Some(path) = todo.pop() {
+            if self.imports.contains_key(&path) {
+                continue;
+            }
+            let disk;
+            let source = if let Some(doc) = open.get(&path) {
+                &doc.text
+            } else if let Ok(text) = fs::read_to_string(&path) {
+                disk = text;
+                &disk
+            } else {
+                continue;
+            };
+            let opts = resolve_project_opts(tc, &path, extra_opts);
+            let edges: Vec<_> = parse_imports(source, &lex_source(source)).iter()
+                .filter_map(|imp| import_file(&opts, &path, &imp.path))
+                .map(|p| canonical_or_abs_path(&p)).collect();
+            todo.extend(edges.iter().cloned());
+            self.imports.insert(path, edges);
+        }
+        let mut affected = BTreeSet::from([changed]);
+        loop {
+            let before = affected.len();
+            for (file, deps) in &self.imports {
+                if deps.iter().any(|p| affected.contains(p)) {
+                    affected.insert(file.clone());
+                }
+            }
+            if before == affected.len() {
+                break;
+            }
+        }
+        for (path, doc) in open {
+            if affected.contains(&path) {
+                self.schedule(&doc.uri, delay);
+            }
+        }
     }
 
     fn checking(&self, uri: &str) -> bool {
@@ -9115,7 +9180,7 @@ fn run_lsp_events<W: Write>(
                     };
                     docs.insert(uri.to_string(), doc);
                     diagnostics.last_published.remove(uri);
-                    diagnostics.schedule(uri, Duration::ZERO);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                     diagnostics.awaiting_initial_check.insert(uri.to_string());
                 }
             }
@@ -9143,7 +9208,7 @@ fn run_lsp_events<W: Write>(
                     );
                     diagnostics.record_edit(uri, edit_start, old_edit_end, delta, doc.text.len());
                     diagnostics.awaiting_initial_check.remove(uri);
-                    diagnostics.schedule(uri, DIAGNOSTIC_DEBOUNCE);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, DIAGNOSTIC_DEBOUNCE);
                 }
             }
             "textDocument/didSave" => {
@@ -9156,7 +9221,7 @@ fn run_lsp_events<W: Write>(
                     if let Some(sess) = serve.as_mut() {
                         sess.invalidate_cache();
                     }
-                    diagnostics.schedule(uri, Duration::ZERO);
+                    diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                 }
             }
             "textDocument/didClose" => {
@@ -9175,6 +9240,7 @@ fn run_lsp_events<W: Write>(
                             sess.close_entry(&closed.path);
                         }
                         let _ = checks.send(CheckTask::Close(closed.path));
+                        diagnostics.refresh_importers(tc, &docs, uri, extra_opts, Duration::ZERO);
                     }
                 }
             }
@@ -10428,6 +10494,116 @@ func exercise (input: Text) -> (m: map.Map [U32, U32]) -> (xs: #[U32]): U32 =>
             }
         });
         let _ = fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn dependency_change_skips_unrelated_open_documents() {
+        let project = squid_cli::test_harness::TempProject::new().unwrap();
+        let tc = test_toolchain();
+        let mut docs = BTreeMap::new();
+        let mut queue = DiagnosticQueue::new(Arc::new(AtomicU64::new(0)));
+        for (file, text) in [
+            ("dep.sq", "func value () => 1\n"),
+            ("main.sq", "import { value } from \"./dep\"\n"),
+            ("other.sq", "func unrelated () => 2\n"),
+        ] {
+            let path = project.write(file, text).unwrap();
+            let uri = path_to_uri(&path);
+            docs.insert(
+                uri.clone(),
+                OpenDoc {
+                    uri: uri.clone(),
+                    path,
+                    text: text.into(),
+                    version: 1,
+                    last_compiler_diags: vec![],
+                },
+            );
+            queue.refresh_importers(&tc, &docs, &uri, &[], Duration::ZERO);
+        }
+        queue.pending.clear();
+        let uri = |name| path_to_uri(&project.path().join(name));
+        queue.refresh_importers(&tc, &docs, &uri("dep.sq"), &[], DIAGNOSTIC_DEBOUNCE);
+        assert!(queue.checking(&uri("main.sq")));
+        assert!(!queue.checking(&uri("other.sq")));
+    }
+
+    #[test]
+    fn dependency_overlay_rechecks_unchanged_root_through_unopened_module() {
+        let tc = test_toolchain();
+        if tc.squidc.is_none() {
+            return;
+        }
+        let project = squid_cli::test_harness::TempProject::new().unwrap();
+        let good = "func answer (): U32 => 42\n";
+        let bad = "func answer (): Bool => true\n";
+        let root = "import { call } from \"./middle\"\nio main (): U32 => call ()\n";
+        let path = project.write("main.sq", root).unwrap();
+        project
+            .write(
+                "middle.sq",
+                "import { answer } from \"./dep\"\nfunc call () => answer ()\n",
+            )
+            .unwrap();
+        let dep = project.write("dep.sq", good).unwrap();
+        let root_uri = json_escape(&path_to_uri(&path));
+        let dep_uri = json_escape(&path_to_uri(&dep));
+        let (tx, rx) = mpsc::channel();
+        let (writer, replies) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let reader = BufReader::new(ChannelReader {
+                    rx,
+                    buf: vec![],
+                    pos: 0,
+                });
+                let mut out = ChannelWriter {
+                    tx: writer,
+                    buf: vec![],
+                };
+                run_lsp_loop(&tc, &[], reader, &mut out)
+            });
+            let send = |frame: &str| send_frame(&tx, frame);
+            send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+            for (uri, text) in [(&root_uri, root), (&dep_uri, good)] {
+                let text = json_escape(text);
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":{uri},"version":1,"text":{text}}}}}}}"#
+                ));
+            }
+            let check = |id, mismatch| {
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/diagnostic","params":{{"textDocument":{{"uri":{root_uri}}}}}}}"#
+                ));
+                loop {
+                    let msg = replies.recv_timeout(Duration::from_secs(10)).unwrap();
+                    let json = parse_json(&msg).unwrap();
+                    if json.get("id").and_then(|value| value.as_u64()) == Some(id) {
+                        assert!(msg.contains("\"items\""), "{msg}");
+                        assert_eq!(msg.contains("TYPE_MISMATCH"), mismatch, "{msg}");
+                        break;
+                    }
+                }
+            };
+            check(2, false);
+            for (version, text) in [(2, bad), (3, good), (4, bad), (5, good), (6, bad)] {
+                let text = json_escape(text);
+                send(&format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":{dep_uri},"version":{version}}},"contentChanges":[{{"text":{text}}}]}}}}"#
+                ));
+                if version == 2 || version == 3 || version == 6 {
+                    check(version + 1, version != 3);
+                }
+            }
+            send(&format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didClose","params":{{"textDocument":{{"uri":{dep_uri}}}}}}}"#
+            ));
+            check(8, false);
+            send(r#"{"jsonrpc":"2.0","id":9,"method":"shutdown","params":null}"#);
+            send(r#"{"jsonrpc":"2.0","method":"exit"}"#);
+            drop(tx);
+            assert_eq!(server.join().unwrap(), 0);
+        });
     }
 
     #[test]
