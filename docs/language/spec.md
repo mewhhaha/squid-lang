@@ -507,6 +507,11 @@ unique ownership (`own`) rather than separate grow/resize types:
   fresh evidence for the resulting collection. Reading `ids[k]` still requires
   a proof for `k`. Using the result to index a second collection also
   requires the validated limit to match its current length or row capacity.
+  A complete rejecting scan can also bound individual `U32` record fields.
+  A disjunction such as `e.a >= xs.length or e.b >= xs.length` checks
+  both fields for later traversals of the same array version. Either
+  field can index a destination built by unconditionally appending one
+  item per element of `xs`, provided later updates preserve its length.
   A direct helper can require that the indices in one parameter select
   elements of another parameter, or complete rows with a constant width
   from 1 through 64. Every direct call must establish the relationship

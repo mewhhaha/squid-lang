@@ -3196,3 +3196,58 @@ io suffix (start: U32): U32 =>
         (trap.start as usize) < source.find("io suffix").unwrap()
     });
 }
+
+#[test]
+fn scanned_record_fields_index_a_complete_projection_across_solver_passes() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/validated_record_fields.sq");
+    let strict = strict_compile(source, false);
+    assert_no_bounds(&strict, |_| true);
+    let mut vm = guest(&strict);
+    assert_eq!(word(&mut vm, "run", 1), 98);
+    assert_eq!(word(&mut vm, "run", 2), 0);
+    assert_eq!(word(&mut vm, "run", u32::MAX), 0);
+
+    for bad in [
+        source.replace("edge.b >=", "edge.b >"),
+        source.replace("edge.b >= count", "edge.a >= count"),
+        source.replace("let a = edge.a", "let a = edge.a + 1"),
+        source.replace(" or ", " and "),
+        source.replace("      return 0", "      break"),
+        source.replace(
+            "  let work:",
+            "  if edges.length > 0:\n    edges[0] := $Edge { a: 2, b: 0 }\n  let work:",
+        ),
+        source.replace("    work :=", "    if x == 7:\n      continue\n    work :="),
+        source.replace("    work :=", "    if x == 3:\n      work :="),
+        source.replace("  for x in xs:", "  for x in #[3u32]:"),
+        source.replace("  let total", "  work := self.truncate 1\n  let total"),
+        source.replace(
+            "  return total",
+            "    work := self.truncate 1\n  return total",
+        ),
+    ] {
+        reject_index_proof(&bad, "index_proof_required");
+    }
+}
+
+#[test]
+fn editing_a_record_scan_restores_checks_on_the_affected_field() {
+    let source =
+        include_str!("../../../../compiler-goose/tests/fixtures/validated_record_fields.sq");
+    let (_project, mut client) = new_session(
+        source,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..Default::default()
+        },
+    );
+    let checked = client.build().unwrap();
+    assert_eq!(word(&mut guest(&checked), "run", 2), 0);
+    // Keep 'a' valid and let the first 'b' equal the destination length.
+    let weak = source.replace("edge.b >= count", "edge.b > count");
+    let edited = update(&mut client, &weak);
+    guest(&edited).call_expect_trap("run", U32(2));
+    let restored = update(&mut client, source);
+    assert_eq!(word(&mut guest(&restored), "run", 2), 0);
+}

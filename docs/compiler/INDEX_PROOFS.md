@@ -72,6 +72,36 @@ measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indice
 cover the corresponding navigation mesh pattern. The original survey
 predates propagation into consumer functions.
 
+### Checked fields in repeated traversals
+
+A complete scan can validate several `U32` fields of the same record.
+For example, the fallthrough of this scan means both endpoints of every
+edge are below `xs.length`.
+
+```squid
+let count = xs.length
+for edge in edges:
+  if edge.a >= count or edge.b >= count:
+    return 0
+let work: #[U32] = Array.with_capacity count
+for x in xs:
+  work := self.push x
+```
+
+In a later `for edge in edges`, each field can index `xs` or `work`,
+including inside a repeated range loop. The append loop proves that
+`work` has **at least** as many entries as `xs`. Reserving capacity
+alone gives no guarantee. A conditional push, a skipped iteration or
+an early loop exit prevents that proof.
+
+The compiler matches the original array binding and the actual record
+field. It checks every destination backedge for length preservation.
+Editing an edge requires a fresh scan. A proof for an outer index cannot
+discharge a second index in the same nested update. The bounded local
+pass also runs for large projects with runtime checks enabled.
+
+See the [executed example](../../compiler-goose/tests/fixtures/validated_record_fields.sq).
+
 ### Composing position arrays
 
 For an input of exact length `n`, `@storage.indices` returns

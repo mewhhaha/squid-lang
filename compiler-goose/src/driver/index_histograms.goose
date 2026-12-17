@@ -15,12 +15,6 @@ import check.storage_ops;
 import check.types;
 import backend.collection_ops;
 
-fn bucketBinding(m: const Module&, loop_id: u32) -> u32 {
-    let pattern = m.loopInfo(loop_id).pattern;
-    if pattern == 0 || m.pattern(pattern).tag != core::PatternTag.bind { return 0; }
-    return m.pattern(pattern).a;
-}
-
 fn zeroBased(m: const Module&, definitions: const u32[:], id: u32) -> bool {
     let loop_ = m.loopInfo(id);
     if loop_.kind != core::LoopKind.range { return false; }
@@ -28,14 +22,8 @@ fn zeroBased(m: const Module&, definitions: const u32[:], id: u32) -> bool {
     return known && first == 0;
 }
 
-// Never follow synthetic length-only definitions for array contents.
-fn bucketDefinition(m: const Module&, definitions: const u32[:], binding: u32) -> u32 {
-    if binding == 0 || definitions[binding] != m.binding(binding).initializer { return 0; }
-    return definitions[binding];
-}
-
 fn bucketWrite(m: const Module&, definitions: const u32[:], result: u32) -> u32, u32 {
-    let id = bucketDefinition(m, definitions, result);
+    let id = directDefinition(m, definitions, result);
     if id == 0 || m.node(id).tag != core::Tag.update { return 0, 0; }
     let path = m.updateSelectors(id);
     if path.len != 1 || path[0].kind != core::UpdateKind.index { return 0, 0; }
@@ -113,13 +101,13 @@ fn countsMatch(units: const Module[:], m: const Module&, definitions: const u32[
     id: u32, keys: u32, projection: u32, banks: u32, width: u32, bits: u32) -> bool {
     if m.loopCarries(id).len != 1 { return false; }
     let loop_ = m.loopInfo(id);
-    let item = bucketBinding(m, id);
+    let item = loopItemBinding(m, id);
     if loop_.can_exit || item == 0 { return false; }
     if loop_.kind == core::LoopKind.array {
         if local(m, loop_.first) != keys { return false; }
     } else if !zeroBased(m, definitions, id) || lengthOwner(units, m, origin(m, definitions, loop_.end)) != keys { return false; }
     let carry = m.loopCarries(id)[0];
-    let init = bucketDefinition(m, definitions, carry.incoming);
+    let init = directDefinition(m, definitions, carry.incoming);
     if init == 0 { return false; }
     let count, seed = arrayConstructor(units, m, init, collections::Op.fill);
     let size, known = sameConstU32(m, definitions, count);
@@ -169,15 +157,15 @@ fn completePasses(m: const Module&, outer: u32, histogram: u32, prefix: u32, sca
 // the running total. The same total advances by precisely that count.
 fn prefixBank(units: const Module[:], m: const Module&, definitions: const u32[:],
     prefix: u32, digit: u32, width: u32, counters: core::LoopCarry, total: core::LoopCarry) -> bool {
-    let zero, known = sameConstU32(m, definitions, bucketDefinition(m, definitions, total.incoming));
+    let zero, known = sameConstU32(m, definitions, directDefinition(m, definitions, total.incoming));
     if !known || zero != 0 { return false; }
     let write, slot = bucketWrite(m, definitions, counters.backedge);
     if write == 0 { return false; }
     let update = m.updateInfo(write);
     if local(m, update.root) != counters.iteration || local(m, update.value) != total.iteration { return false; }
-    let bucket = bucketBinding(m, prefix);
+    let bucket = loopItemBinding(m, prefix);
     if bucket == 0 || local(m, bankOffset(units, m, definitions, slot, digit, width)) != bucket { return false; }
-    let add = m.node(bucketDefinition(m, definitions, total.backedge));
+    let add = m.node(directDefinition(m, definitions, total.backedge));
     if scalarOperator(units, m, add) != core::Op.add || local(m, add.a) != total.iteration { return false; }
     let source, read = elementRead(m, origin(m, definitions, add.b));
     return source == counters.iteration && sameTerm(units, m, definitions, read, slot);
@@ -187,8 +175,8 @@ fn prefixBank(units: const Module[:], m: const Module&, definitions: const u32[:
 // position sequence and an equally long destination before the first pass.
 fn permutationInputs(units: const Module[:], m: const Module&, definitions: const u32[:],
     keys: u32, ids: u32, next: u32) -> bool {
-    let order = bucketDefinition(m, definitions, ids);
-    let dest = bucketDefinition(m, definitions, next);
+    let order = directDefinition(m, definitions, ids);
+    let dest = directDefinition(m, definitions, next);
     if order == 0 || dest == 0 { return false; }
     let op = m.node(order);
     if op.tag == core::Tag.storage && op.c == ops::opCode(ops::Op.indices) {
@@ -230,7 +218,7 @@ fn scatterWrite(units: const Module[:], m: const Module&, definitions: const u32
     if bits == 0 || m.typeOf(word) != types::u32_type { return 0, 0, 0, 0; }
     let projection = if m.node(word).tag == core::Tag.apply { local(m, m.node(word).a) } else { 0 };
     let keys, index = elementRead(m, projectedKey(m, word, projection));
-    let item = bucketBinding(m, scatter);
+    let item = loopItemBinding(m, scatter);
     if keys == 0 || item == 0 || local(m, index) == 0 || local(m, index) != local(m, copy.value) { return 0, 0, 0, 0; }
     let loop_ = m.loopInfo(scatter);
     if loop_.kind == core::LoopKind.array {
@@ -249,7 +237,7 @@ fn histogramWrite(units: const Module[:], m: const Module&, definitions: const u
     let carries = m.loopCarries(id);
     if carries.len != 3 || !zeroBased(m, definitions, id) { return 0; }
     let loop_ = m.loopInfo(id);
-    let digit = bucketBinding(m, id);
+    let digit = loopItemBinding(m, id);
     let banks, known = sameConstU32(m, definitions, loop_.end);
     if digit == 0 || !known || banks == 0 || banks > 8 || m.node(loop_.body).tag != core::Tag.suite { return 0; }
     var prefix: u32 = 0;
@@ -288,15 +276,15 @@ fn histogramWrite(units: const Module[:], m: const Module&, definitions: const u
             counts = carry.incoming;
         } else if carry.iteration == dest.incoming {
             next = carry.incoming;
-            swapped = local(m, bucketDefinition(m, definitions, carry.backedge));
+            swapped = local(m, directDefinition(m, definitions, carry.backedge));
         } else {
-            if local(m, bucketDefinition(m, definitions, carry.backedge)) != dest.outgoing { return 0; }
+            if local(m, directDefinition(m, definitions, carry.backedge)) != dest.outgoing { return 0; }
             ids = carry.incoming;
             source = carry.iteration;
         }
     }
     if counts == 0 || ids == 0 || next == 0 ||
-        local(m, bucketDefinition(m, definitions, swapped)) != source { return 0; }
+        local(m, directDefinition(m, definitions, swapped)) != source { return 0; }
     let write, keys, projection, bits = scatterWrite(units, m, definitions, scatter, source, dest, offsets, digit, width);
     if write == 0 || bits > 32 / banks || !permutationInputs(units, m, definitions, keys, ids, next) { return 0; }
     let histogram, _, found = findLoopCarryOutgoing(m, counts);

@@ -1,0 +1,20 @@
+type Edge is data = $Edge { a: U32, b: U32 }
+func solve (xs: #[U32]) -> (edges: own #[Edge]): U32 =>
+  let count = xs.length
+  for edge in edges:
+    if edge.a >= count or edge.b >= count:
+      return 0
+  let work: #[U32] = Array.with_capacity count
+  for x in xs:
+    work := self.push x
+  let total = 0u32
+  for 0..2:
+    for edge in edges:
+      let a = edge.a
+      let left = work[a]
+      let right = work[edge.b]
+      work[a] := left + right
+      total := self + left + right
+  return total
+io run (n: U32): U32 =>
+  return solve #[3u32, 7] #[$Edge { a: 0, b: n }, $Edge { a: 1, b: 0 }]

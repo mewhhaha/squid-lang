@@ -8,6 +8,7 @@ namespace types = squid_check_types;
 namespace err = squid_error;
 import .index_ranges;
 import .index_histograms;
+import .index_scans;
 import check.core;
 import check.frozen_core_graph;
 import check.storage_types;
@@ -3074,6 +3075,18 @@ fn isRowCapacity(units: const Module[:], m: const Module&, definitions: const u3
         keepsLength(m, definitions, owner, measured);
 }
 
+fn loopItemBinding(m: const Module&, loop_id: u32) -> u32 {
+    let pattern = m.loopInfo(loop_id).pattern;
+    if pattern == 0 || m.pattern(pattern).tag != core::PatternTag.bind { return 0; }
+    return m.pattern(pattern).a;
+}
+
+// Never follow synthetic length-only definitions for array contents.
+fn directDefinition(m: const Module&, definitions: const u32[:], binding: u32) -> u32 {
+    if binding == 0 || definitions[binding] != m.binding(binding).initializer { return 0; }
+    return definitions[binding];
+}
+
 fn elementRead(m: const Module&, id: u32) -> u32, u32 {
     let n = m.node(id);
     if (n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.get) ||
@@ -3458,6 +3471,7 @@ fn guardedGap(units: const Module[:], m: const Module&, definitions: const u32[:
 }
 
 fn access(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
+    if squid_direct_proven::isProven(m.unit, node) { return Failure {..}; }
     if owner != 0 {
         let owner_binding = local(m, owner);
         let inv_pos = lastOwnerInvalidation(m, definitions, owner_binding, facts);
@@ -6227,6 +6241,17 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
             }
         }
     }
+    // A field scan needs only local bindings and the lengths of its
+    // consumers. It does not need the full project's caller inventory.
+    if limited {
+        for m, i in units {
+            if skip[i] || selected[i] || !hasFieldScan(m) { continue; }
+            var definitions: u32[>..<] = [];
+            bindingDefinitions(m, definitions);
+            squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+            proveFieldScans(units, m, definitions[..]);
+        }
+    }
     var published: u32 = 0;
     for bit in squid_direct_proven::bits { if bit != 0 { published += 1; } }
     if squid_direct_writer::reportAllocEnabled() {
@@ -6692,28 +6717,37 @@ recursive fn indexResultParameter(units: const Module[:], m: const Module&, body
 
 // A completed scan proves a universal bound only when every iteration
 // checks its own value. Partial scans, filters and loop exits prove nothing.
-fn checkedElements(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact, u32 {
-    let empty = Fact {0, 0, ..};
+fn scanRejection(m: const Module&, id: u32, root: u32) -> u32, u32 {
     let scan = m.loopInfo(id);
     if scan.kind != core::LoopKind.array || scan.pattern == 0 || scan.can_exit ||
-        m.loopCarries(id).len != 0 { return empty, 0; }
+        m.loopCarries(id).len != 0 { return 0, 0; }
     let source = local(m, scan.first);
     let pattern = m.pattern(scan.pattern);
-    if source == 0 || pattern.tag != core::PatternTag.bind || pattern.a == 0 { return empty, 0; }
-    let element = storage::readableElement(m.types, m.typeOf(scan.first));
-    if !element.present || element.value != types::u32_type { return empty, 0; }
+    if source == 0 || pattern.tag != core::PatternTag.bind || pattern.a == 0 { return 0, 0; }
     let stmt = singleStatement(m, scan.body);
-    if stmt == 0 { return empty, 0; }
+    if stmt == 0 { return 0, 0; }
     let branch = m.node(stmt);
-    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return empty, 0; }
+    if branch.tag != core::Tag.if_stmt || branch.c != 0 { return 0, 0; }
     let failed = singleStatement(m, branch.b);
-    if failed == 0 { return empty, 0; }
+    if failed == 0 { return 0, 0; }
     let reject = m.node(failed);
     if reject.tag != core::Tag.panic &&
         (reject.tag != core::Tag.return_ || reject.c != 0 || reject.b != root) {
-        return empty, 0;
+        return 0, 0;
     }
-    let fact = guardFact(units, m, [], branch.a, false);
+    return branch.a, failed;
+}
+
+fn checkedElements(units: const Module[:], m: const Module&, id: u32, root: u32) -> Fact, u32 {
+    let empty = Fact {0, 0, ..};
+    let test, failed = scanRejection(m, id, root);
+    if failed == 0 { return empty, 0; }
+    let scan = m.loopInfo(id);
+    let source = local(m, scan.first);
+    let pattern = m.pattern(scan.pattern);
+    let element = storage::readableElement(m.types, m.typeOf(scan.first));
+    if !element.present || element.value != types::u32_type { return empty, 0; }
+    let fact = guardFact(units, m, [], test, false);
     if fact.index != pattern.a || fact.upper_only { return empty, 0; }
     let limit = if fact.comparison == core::Op.less { fact.right } else { fact.left };
     return Fact {owner: 0, index: 0, element_source: source, element_limit: limit, ..}, failed;
@@ -7123,7 +7157,6 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             for step, ordinal in selectors {
                 if step.kind == core::UpdateKind.index {
                     if ordinal == 0 {
-                        if squid_direct_proven::isProven(m.unit, id) { continue; }
                         let failed = access(units, m, definitions, id, root, step.index, facts[..]);
                         if failed.node != 0 && (failed.impossible || !inferAccess(pass, m, definitions, root, step.index, facts[..], id)) {
                             if !pass.opportunistic { return failed; }
@@ -7382,6 +7415,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     bindingDefinitions(m, definitions);
     if pass.end == 0 {
         squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
+        proveFieldScans(units, m, definitions[..]);
         if hasCountingPass(m) { proveHistogramWrites(units, m, definitions[..]); }
     }
     // Canonicalize 1-op length-preserving SIMD/bytes store wrapper calls to their source array arg
