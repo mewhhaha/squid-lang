@@ -1635,21 +1635,27 @@ and unused capacity.
 |---|---|---|
 | `iter.indexed_filter` | 4 bytes per match | Read the matching position directly |
 | `iter.bitmap_filter` | 8 bytes per 64 rows plus 4 bytes per 512 rows, rounding each group up | Binary search the cumulative counts, then select a bit within one block |
-| `iter.adaptive_filter` | Smaller of the two payloads, with positions on ties | Use the selected index |
+| `iter.adaptive_filter` | Smallest payload among positions, bitmap and mixed blocks | Use the selected index |
 
-The adaptive builder makes a bitmap first. If positions fit in the
-same space or less, it extracts them from the set bits without calling
-the predicate again. During that conversion both buffers can be live.
-Choose `iter.indexed_filter` directly for very sparse data when temporary
-memory matters.
+The adaptive builder makes a bitmap first and counts matches in each
+512-row block. It can store a sparse block as 16-bit positions relative
+to the start of the block, and a dense one as bitmap words. An empty
+block or one where every row matches needs only its directory entry.
+The builder includes the directory cost when comparing layouts and
+never repeats the predicate.
 
-For 65,536 rows the bitmap takes 8,704 bytes. It saves space above
-2,176 matches (about 3.3%). The adaptive index uses positions through
-2,176 matches and switches to the bitmap at 2,177. This threshold
-depends on storage size. Choose positions for sparse matches or
-frequent individual lookups. The bitmap works well when many rows match
-and you read a few pages. Later items in a page come from the remaining
-set bits, so a long gap between matches can cost extra word reads.
+For example, consider 65,536 rows with 16,384 matches. With 128 matches
+in every block, the whole bitmap wins at 8,704 bytes. With alternating
+blocks of 252 and four matches, the mixed layout uses 5,632 bytes.
+Both support the same `iter.skip` and `iter.take` queries. Code that
+pattern matches on the index can now encounter `$iter.Blocks` as well
+as `$iter.Positions` and `$iter.Bitmap`.
+
+The initial bitmap can coexist with the selected buffers during
+construction. Choose `iter.indexed_filter` directly for very sparse
+data when temporary memory matters, or for frequent individual lookups.
+For a mixed layout, a seek searches the cumulative counts once, then
+reads the page in order across block boundaries.
 
 Use `iter.filter` for a single pass or to stop the predicate early.
 If you read the same pages thousands of times, `array.filter` can be

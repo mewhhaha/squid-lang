@@ -817,10 +817,17 @@ Range       = Expression ".." Expression
   eagerly visit the input in order, calling `pred` once per element.
   All three indexes borrow the source and preserve match order.
   `FilterIndex` stores positions. `BitmapIndex` stores a bit per row
-  and cumulative match counts. `AdaptiveIndex` chooses `$Positions`
-  when the position payload is at most the bitmap payload, and
-  `$Bitmap` otherwise. For `n` rows and `m` matches, the two sizes in
-  bytes are `4 * m` and `8 * ceil(n / 64) + 4 * ceil(n / 512)`.
+  and cumulative match counts. `AdaptiveIndex` chooses the smallest
+  payload, breaking ties in the order `$Positions`, `$Bitmap`, `$Blocks`.
+  For `n` rows and `m` matches, the first two sizes in bytes are
+  `4 * m` and `8 * ceil(n / 64) + 4 * ceil(n / 512)`.
+  `BlockIndex` partitions the input from its start into blocks of 512
+  rows, with a possibly shorter final block. Each block costs eight
+  bytes for its cumulative match count and payload offset. A block
+  with all rows or no rows selected has no further cost. Otherwise,
+  for `w` rows and `k` matches in the block, add the smaller of
+  `2 * k` bytes for local positions and `8 * ceil(w / 64)` bytes for
+  bitmap words, choosing local positions on ties.
   For each index, `length` counts matches
   and `index_bytes` counts the bytes occupied by the index entries,
   excluding the source, headers and unused capacity.

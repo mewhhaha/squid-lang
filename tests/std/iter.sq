@@ -401,22 +401,22 @@ test "bitmap filter evaluates a view once and handles full and empty selections"
   use test.eq "no matches" 0u32 (absent |> iter.skip 0 |> iter.count)
 
 @[test.suite]
-test "adaptive indexes favor positions on ties and include partial bitmap blocks":
-  let rows = @array.generate 513 (func i => i)
-  let tied = iter.adaptive_filter (func x => x >= 493) rows
+test "adaptive indexes favor whole arrays on ties and include partial bitmap blocks":
+  let rows = @array.generate 65 (func i => i)
+  let tied = iter.adaptive_filter (func x => x >= 61) rows
   let $iter.Positions positions = tied else:
-    use test.holds "20 positions fit in nine words and two ranks" false
+    use test.holds "four positions tie with the block layout" false
     return ()
-  use test.eq "position index size" 80u32 positions.index_bytes
-  use test.eq "last position" 512u32 (positions |> iter.skip 19 |> iter.sum)
-  let dense = iter.adaptive_filter (func x => x >= 492) rows
+  use test.eq "position index size" 16u32 positions.index_bytes
+  use test.eq "last position" 64u32 (positions |> iter.skip 3 |> iter.sum)
+  let dense = iter.adaptive_filter (func x => x >= 59) rows
   let $iter.Bitmap bitmap = dense else:
-    use test.holds "21 positions exceed the bitmap" false
+    use test.holds "six local positions and a directory entry tie with the bitmap" false
     return ()
-  use test.eq "bitmap match count" 21u32 bitmap.length
-  use test.eq "bitmap size" 80u32 dense.index_bytes
-  let page = dense |> iter.skip 19 |> iter.take 2 |> iter.collect_array
-  use test.eq "rank boundary" #[511u32, 512u32] page
+  use test.eq "bitmap match count" 6u32 bitmap.length
+  use test.eq "bitmap size" 20u32 dense.index_bytes
+  let page = dense |> iter.skip 4 |> iter.take 2 |> iter.collect_array
+  use test.eq "word boundary" #[63u32, 64u32] page
 
 @[test.suite]
 test "adaptive filtering evaluates a view once and preserves match offsets":
@@ -433,9 +433,33 @@ test "adaptive filtering evaluates a view once and preserves match offsets":
   let (last, page, count, bytes) = pages
   use test.eq "once, in source order" 1024u32 seen
   use test.eq "sparse match count" 16u32 count
-  use test.eq "position bytes" 64u32 bytes
+  use test.eq "two directory entries and 16 local positions" 48u32 bytes
   use test.eq "last set bit" 1024u32 last
   use test.eq "reusable suffix" #[513u32, 577u32] page
   let none = iter.adaptive_filter (func x => false) values
   use test.eq "zero matches" 0u32 none.index_bytes
   use test.eq "empty traversal" 0u32 (none |> iter.skip 4294967295u32 |> iter.count)
+
+@[test.suite]
+test "adaptive pages cross sparse, empty, bitmap, full and partial record blocks":
+  let rows = @array.generate 2059 (func i => (i, i * 2))
+  let hits = iter.adaptive_filter (func (i, value) =>
+    i == 511 or (i >= 1024 and i < 1088) or (i >= 1536 and i < 2054)) rows
+  let $iter.Blocks blocks = hits else:
+    use test.holds "the mixed index saves space" false
+    return ()
+  use test.eq "five entries, one U16 and nine bitmap words" 114u32 blocks.index_bytes
+  use test.eq "match count" 583u32 hits.length
+  let first = hits |> iter.skip 0 |> iter.take 2 |> iter.collect_array
+  use test.eq "across the empty block" #[(511u32, 1022u32), (1024u32, 2048u32)] first
+  let middle = hits |> iter.skip 63 |> iter.take 3 |> iter.map (func (i, value) => i) |> iter.collect_array
+  use test.eq "bitmap to full" #[1086u32, 1087u32, 1536u32] middle
+  let last = hits |> iter.skip 575 |> iter.map (func (i, value) => i) |> iter.collect_array
+  use test.eq "full to partial" #[2046u32, 2047u32, 2048u32, 2049u32, 2050u32, 2051u32, 2052u32, 2053u32] last
+  use one <- hits |> iter.skip 64
+    |> iter.map (func (i, value) =>
+      use test.eq "stop before the full block" 1087u32 i
+      return value)
+    |> iter.take 1 |> iter.sum
+  use test.eq "last dense value" 2174u32 one
+  use test.eq "overshoot" 0u32 (hits |> iter.skip 4294967295u32 |> iter.count)

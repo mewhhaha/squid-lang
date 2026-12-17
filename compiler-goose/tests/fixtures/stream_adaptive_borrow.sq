@@ -1,6 +1,6 @@
 import * as iter from "std/iter"
 
-// Both branches of the adaptive index keep the original slice borrowed.
+// Every adaptive representation keeps the original slice borrowed.
 io stale (limit: U32): U32 =>
   let scores = #[0u32, 7u32, 4u32, 3u32, 9u32]
   let matches = iter.adaptive_filter (func x => x >= limit) (&scores[1..5])

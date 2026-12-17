@@ -517,7 +517,7 @@ The position index had lower lookup costs at every density. For many
 reads of the same selection, consider how much memory you can spend
 to avoid the bitmap search.
 
-The [raw results](bitmap.jsonl) include thread CPU time in microseconds
+The [raw results](bitmap.jsonl) at [602998bc](https://github.com/mewhhaha/squid-lang/commit/602998bc) include thread CPU time in microseconds
 and wall time in nanoseconds. The runner rotates routes and workloads,
 checks every checksum against JavaScript, and records 60 rounds after
 12 warm-ups. Each sample averages 128 calls for row creation alone, 48
@@ -537,80 +537,107 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
 ## Adaptive index selection
 
 `iter.adaptive_filter` minimizes the logical size of the selected index.
-It evaluates the predicate once per row to build a bitmap, then extracts
-positions from the set bits if those positions fit in the same space or
-less. At a tie it uses positions for faster individual reads.
+It evaluates the predicate once per row to build a bitmap and cumulative
+match counts. It compares three sizes before allocating the final buffers.
 
-For 65,536 rows the bitmap takes 8,704 bytes. The [runner](bitmap.mjs)
-checks both the selected constructor and the payload size against an
-independent calculation. It shuffles the row numbers once and varies
-only the low bit of each score to produce exact, nested sets of matches.
+- Global positions cost four bytes per match.
+- A global bitmap costs eight bytes per 64 rows and four per 512 rows,
+  rounding each group up.
+- A block index costs eight bytes per 512-row block for a cumulative
+  count and buffer offset. Empty and full blocks need no further data.
+  Other blocks use the smaller of local 16-bit positions and bitmap words.
+  A full-length block uses positions through 32 matches, then bitmap words.
+  The final block can be shorter.
 
-| Matches | Fraction of rows | Selection | Index bytes |
-|---:|---:|:---|---:|
-| 512 | 0.781% | Positions | 2,048 |
-| 2,175 | 3.319% | Positions | 8,700 |
-| 2,176 | 3.320% | Positions | 8,704 |
-| 2,177 | 3.322% | Bitmap | 8,704 |
-| 32,768 | 50.000% | Bitmap | 8,704 |
+Ties favor global positions, then the global bitmap. A block seek binary
+searches the cumulative counts once, then visits the remaining blocks in
+order until the consumer stops. There is no single global density cutoff.
 
-### Does the storage cutoff also minimize time?
+### Mixed densities
 
-The [raw results](adaptive.jsonl) cover eleven densities. The first
-three timing columns measure row creation, index construction and reads
-of 32 late pages of eight rows. The last three estimate nanoseconds per
-single-row lookup over 32,768 scattered offsets after subtracting the
-median zero-query invocation, as in the bitmap benchmark above.
+The [runner](bitmap.mjs) compares the whole-array policy at
+[6eee0143](https://github.com/mewhhaha/squid-lang/commit/6eee0143)
+with the new policy on the same input. It checks the selected representation,
+exact payload and every page checksum against independent JavaScript results.
+The [raw samples](mixed.jsonl) cover 128 blocks of 512 four-word rows.
+Within each block, a permutation spreads the matches across the rows.
 
-| Matches | Positions (µs) | Bitmap (µs) | Adaptive (µs) | Positions (ns) | Bitmap (ns) | Adaptive (ns) |
-|---:|---:|---:|---:|---:|---:|---:|
-| 512 | 107.5 | 113.4 | 112.2 | 6.8 | 25.9 | 12.3 |
-| 2,048 | 108.2 | 112.8 | 115.9 | 7.1 | 26.2 | 12.5 |
-| 2,175 | 106.7 | 113.4 | 115.9 | 7.1 | 30.7 | 12.3 |
-| 2,176 | 106.9 | 113.1 | 114.9 | 7.1 | 30.6 | 12.5 |
-| 2,177 | 105.8 | 113.4 | 112.3 | 7.2 | 29.7 | 34.4 |
-| 4,096 | 107.1 | 112.4 | 111.5 | 7.6 | 27.0 | 31.1 |
-| 6,144 | 107.7 | 111.5 | 110.0 | 8.1 | 34.9 | 38.9 |
-| 8,192 | 111.1 | 111.9 | 111.0 | 8.6 | 34.2 | 38.5 |
-| 10,240 | 112.1 | 111.1 | 109.8 | 9.2 | 36.6 | 40.1 |
-| 16,384 | 118.9 | 111.9 | 110.9 | 11.4 | 38.1 | 41.1 |
-| 32,768 | 256.2 | 113.0 | 110.8 | 10.9 | 40.5 | 45.5 |
+| Dataset | Matches per block | Total | Previous bytes | Current bytes | Saved |
+|---|---|---:|---:|---:|---:|
+| Rare | 256 every 32nd block, one elsewhere | 1,148 | 4,592 | 1,528 | 66.7% |
+| Islands | 256 every eighth block, zero elsewhere | 4,096 | 8,704 | 2,048 | 76.5% |
+| Bands | 252 in the first half, four in the second | 16,384 | 8,704 | 5,632 | 35.3% |
+| Alternating | Four and 252 in alternating blocks | 16,384 | 8,704 | 5,632 | 35.3% |
+| Uniform | 128 everywhere | 16,384 | 8,704 | 8,704 | 0% |
+| Sparse | Two everywhere | 256 | 1,024 | 1,024 | 0% |
+| Full | Alternating empty and full blocks | 32,768 | 8,704 | 1,024 | 88.2% |
 
-Moving from 2,176 to 2,177 matches saved four bytes over explicit
-positions, but adaptive lookup time rose from 12.5 to 34.4 ns. The
-explicit position index had the fastest individual reads throughout.
-For the 32-page workload, explicit positions and bitmaps were within
-1 µs of each other at 8,192 and 10,240 matches (12.5% and 15.625%).
-The timing crossover depends on the workload. At 50% density, adaptive
-indexing used 93.4% less payload and took 110.8 µs versus 256.2 µs for
-explicit positions.
+Uniform and sparse retained the original global bitmap and position list
+respectively. All other datasets selected blocks.
 
-### Temporary memory
+### Time and working memory
 
-During sparse conversion the bitmap and positions can coexist.
-A separate memory probe used 1,048,576 host-backed scores and a fresh
-64 KiB Wasm guest per call. The table shows final guest linear memory
-in KiB, including allocator capacity and runtime storage. It excludes
-the host input. The final guest size records page growth during the call.
+Each cell shows **previous / current** median wall time. Setup includes
+creating the rows and building the index. The 32-page workload includes
+setup and reads eight matches per page, walking backwards from the last
+page. The scattered estimates subtract setup from the median time for
+32,768 probes and divide by the number of probes. They include offset
+calculation, row reads and the checksum.
 
-| Matches | Positions | Bitmap | Adaptive | Adaptive selection |
-|---:|---:|---:|---:|:---|
-| 512 | 64 | 192 | 192 | Positions |
-| 34,816 | 576 | 192 | 448 | Positions |
-| 34,817 | 576 | 192 | 192 | Bitmap |
-| 524,288 | 4,160 | 192 | 192 | Bitmap |
+| Dataset | Setup (µs) | Setup + 32 pages (µs) | Scattered row (ns) | Scattered eight-row page (ns) |
+|---|---:|---:|---:|---:|
+| Rare | 111.0 / 113.1 | 113.2 / 116.1 | 5.5 / 30.4 | 27.3 / 58.6 |
+| Islands | 108.2 / 110.0 | 110.4 / 112.6 | 27.7 / 31.8 | 55.7 / 59.7 |
+| Bands | 108.7 / 113.7 | 111.1 / 115.9 | 33.4 / 37.5 | 57.7 / 64.4 |
+| Alternating | 108.6 / 114.0 | 110.5 / 116.0 | 32.9 / 37.1 | 57.0 / 62.9 |
+| Uniform | 108.6 / 109.7 | 110.2 / 111.2 | 29.5 / 31.0 | 57.6 / 60.7 |
+| Sparse | 110.6 / 110.4 | 111.8 / 111.7 | 5.8 / 5.8 | 27.7 / 27.0 |
+| Full | 108.5 / 109.4 | 110.3 / 111.4 | 33.3 / 20.6 | 57.1 / 42.9 |
 
-Use explicit positions for very sparse data when working memory matters.
-The adaptive threshold concerns the selected payload, which excludes
-temporary allocations.
+The largest lookup penalty came from replacing direct global positions
+with a directory search on Rare. Choose `iter.indexed_filter` for repeated
+random reads when the extra storage is acceptable. Full blocks avoided
+reading bitmap words entirely.
 
-The [Squid benchmark](bitmap.sq) uses the same host, timer, warm-ups and
-sampling method as the preceding bitmap measurements. To reproduce the
-threshold sweep, run the following commands from the repository root.
+The initial bitmap can coexist with compacted buffers during construction.
+Repeating each layout over 1,048,576 host-backed scores in fresh guests
+showed the cost. Guest linear memory grew from an initial 64 KiB to
+192 KiB under the previous policy and 256 KiB with blocks for Islands,
+Bands and Alternating. Rare went from 320 to 192 KiB. The other three
+ended at 192 KiB with both policies. These numbers include the allocator
+and spare capacity. They exclude the input.
+
+### Density sweep and reproduction
+
+The [density sweep](adaptive.jsonl) sets the low bit of each score using
+a shuffled row order to produce eleven exact match counts. With 2,176
+matches on 65,536 rows, the two global choices tie at 8,704 bytes and
+blocks use 5,376 bytes. With 4,096 matches spread this way, the selected
+block payload is 8,570 bytes, compared with 2,048 for Islands at the same
+count. The [earlier sweep](https://github.com/mewhhaha/squid-lang/blob/6eee0143/benchmarks/iterators/README.md#adaptive-index-selection)
+describes the two global choices alone.
+
+Both mixed builds use `@[noinline]` on the benchmark query helper. Without
+it, the compiler inlined the previous query and kept the larger new query
+out of line, changing timings even on the two unchanged layouts. The
+runner rotates datasets and versions over 12 warm-ups and 60 measured
+rounds. It averages 48 calls for setup and short workloads or six for
+scattered probes, including the invocation finish hook. Measurements used
+Node 24.19.0 on Linux x86-64, CPU 4 of a Ryzen 7 7800X3D, with other
+builds active.
+
+From the repository root with the release compiler and CLI built, run
 
 ```sh
 export SQUID_HOME="$PWD"
+BASE=$(mktemp -d)
+git archive 6eee0143 std benchmarks/iterators/bitmap.sq | tar -x -C "$BASE"
+sed -i '/^func query/i@[noinline]' "$BASE/benchmarks/iterators/bitmap.sq"
+compiler-goose/build/squidc-goose build-project "$BASE/benchmarks/iterators/bitmap.sq" \
+  build/whole.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
 tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/bitmap.mjs build/bitmap.wasm --mixed build/whole.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --adaptive
 ```

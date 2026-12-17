@@ -11,6 +11,8 @@ func rows (input: &[U32]): #[Row] =>
 func checksum (row: Row): U32 => row.key + row.score + row.a + row.b
 
 // Repeat the previous 32-page workload or spread probes over all valid starts.
+// Keep the query boundary identical when comparing two versions of the index.
+@[noinline]
 func query (input: &[U32]) -> matches: U32 =>
   let queries = input.at 0
   let width = input.at 2
@@ -62,4 +64,5 @@ io adaptive_memory (input: &[U32]): #[U32] =>
   let kind = case hits of
     $iter.Positions _ => 0u32
     $iter.Bitmap _ => 1u32
+    $iter.Blocks _ => 2u32
   return #[hits.length, hits.index_bytes, kind]

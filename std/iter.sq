@@ -523,7 +523,7 @@ pub func BitmapIndex.index_bytes (source: BitmapIndex a): U32 =>
 
 // Find the first block whose cumulative count exceeds the offset.
 // Equal counts can span any number of empty blocks.
-func bitmap_start (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
+func match_block (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
   let lo = 0u32
   let hi = ranks.length
   for ever:
@@ -534,19 +534,19 @@ func bitmap_start (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
     else:
       hi := mid
   let before = if lo == 0 then 0 else ranks.at (lo - 1)
-  return (lo << 3, offset - before)
+  return (lo, offset - before)
 
+// Drop whole words before clearing the low set bits in the target word.
+// Words in a compact block start at a different offset from the source rows.
 @[inline]
-pub func BitmapIndex.stream_from (source: BitmapIndex a)
-  -> (offset: U32)
+func drive_bitmap (values: &[a]) -> (words: #[U64])
+  -> (first: U32) -> (end: U32) -> (base: U32) -> (offset: U32)
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (seed: own acc): Step acc ! { | e } =>
     let state = continue_with seed
-    // Drop whole words before clearing the low set bits in the target word.
-    // After that, enumerate the suffix without searching the directory again.
-    let (start, skip) = bitmap_start source.ranks offset
-    for i in start..source.words.length:
-      let bits = source.words[i]
+    let skip = offset
+    for i in first..end:
+      let bits = words[i]
       if skip != 0:
         let count = bits.count_ones
         if skip >= count:
@@ -557,21 +557,139 @@ pub func BitmapIndex.stream_from (source: BitmapIndex a)
         skip := 0
       for ever:
         if bits == 0: break
-        let pos = (i << 6) + bits.trailing_zeros
-        use next <- step state.value (source.values.at pos)
+        let pos = base + ((i - first) << 6) + bits.trailing_zeros
+        use next <- step state.value (values.at pos)
         state := next
         if not state.more: return state
         bits := self & (bits - 1)
     return state
 
-/// A reusable selection with the smaller logical payload.
-pub type AdaptiveIndex a is data = $Positions (FilterIndex a) | $Bitmap (BitmapIndex a)
+@[inline]
+pub func BitmapIndex.stream_from (source: BitmapIndex a)
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let (block, skip) = match_block source.ranks offset
+    return use drive_bitmap source.values source.words (block << 3) source.words.length
+      (block << 9) skip step seed
 
-/// Build the bitmap once. If positions fit in the same space or less,
-/// extract them from the set bits without running the predicate again.
+/// Each 512-row block stores local positions or bitmap words. Empty
+/// and full blocks need only their directory entries.
+pub type BlockIndex a is opaque = {
+  values: &[a],
+  // The change in rank determines which buffer the offset refers to.
+  ranks: #[U32],
+  offsets: #[U32],
+  positions: #[U16],
+  words: #[U64],
+}
+
+@[inline]
+func block_width (n: U32) -> (block: U32): U32 =>
+  let remaining = n - (block << 9)
+  return if remaining < 512 then remaining else 512
+
+// A local position costs two bytes. Count the words of the partial
+// last block separately and favor direct positions at equal cost.
+@[inline]
+func block_storage (width: U32) -> (count: U32): (U32, U32) =>
+  if count == width: return (0, 0)
+  let words = (width + 63) >> 6
+  return if count <= words * 4 then (count, 0) else (0, words)
+
+// Compare exact payloads before allocating either block buffer.
+func block_sizes (ranks: #[U32]) -> (n: U32): (U32, U32) =>
+  let sparse = 0u32
+  let dense = 0u32
+  let before = 0u32
+  for i in 0..ranks.length:
+    let end = ranks[i]
+    let (positions, words) = block_storage (block_width n i) (end - before)
+    sparse := self + positions
+    dense := self + words
+    before := end
+  return (sparse, dense)
+
+func compact_blocks (bitmap: BitmapIndex a) -> (sparse: U32) -> (dense: U32): BlockIndex a =>
+  let offsets: #[U32] = Array.with_capacity bitmap.ranks.length
+  let positions: #[U16] = Array.with_capacity sparse
+  let words: #[U64] = Array.with_capacity dense
+  let before = 0u32
+  for i in 0..bitmap.ranks.length:
+    let end = bitmap.ranks[i]
+    let width = block_width bitmap.values.length i
+    let (local, packed) = block_storage width (end - before)
+    before := end
+    let start = i << 3
+    if packed != 0:
+      offsets := @storage.push self words.length
+      for j in 0..packed:
+        words := @storage.push self (bitmap.words.at (start + j))
+    else:
+      offsets := @storage.push self positions.length
+      if local == 0: continue
+      for j in 0..((width + 63) >> 6):
+        let bits = bitmap.words.at (start + j)
+        for ever:
+          if bits == 0: break
+          let pos = (j << 6) + bits.trailing_zeros
+          positions := @storage.push self pos.to_u16
+          bits := self & (bits - 1)
+  return $BlockIndex { values: bitmap.values, ranks: bitmap.ranks, offsets, positions, words }
+
+pub func BlockIndex.length (source: BlockIndex a): U32 =>
+  let n = source.ranks.length
+  return if n == 0 then 0 else source.ranks.at (n - 1)
+
+func block_bytes (blocks: U32) -> (positions: U32) -> (words: U32): U32 =>
+  blocks * 8 + positions * 2 + words * 8
+
+pub func BlockIndex.index_bytes (source: BlockIndex a): U32 =>
+  block_bytes source.ranks.length source.positions.length source.words.length
+
+@[inline]
+pub func BlockIndex.stream_from (source: BlockIndex a)
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    let (start, skip) = match_block source.ranks offset
+    let before = offset - skip
+    for i in start..source.ranks.length:
+      let end = source.ranks[i]
+      let count = end - before
+      before := end
+      if count == 0: continue
+      let base = i << 9
+      let width = block_width source.values.length i
+      let (_, packed) = block_storage width count
+      let at = source.offsets.at i
+      if packed == 0:
+        for j in skip..count:
+          let local = if count == width then j else (source.positions.at (at + j)).to_u32
+          use next <- step state.value (source.values.at (base + local))
+          state := next
+          if not state.more: return state
+      else:
+        use next <- drive_bitmap source.values source.words at (at + packed) base skip step state.value
+        state := next
+        if not state.more: return state
+      skip := 0
+    return state
+
+/// A reusable selection with the smallest logical payload.
+pub type AdaptiveIndex a is data = $Positions (FilterIndex a) | $Bitmap (BitmapIndex a) | $Blocks (BlockIndex a)
+
+/// Evaluate the predicate once. Use blocks only if their full payload,
+/// including the directory, beats both whole-array representations.
 pub func adaptive_filter (pred: a -> Bool ! { | e }) -> values: AdaptiveIndex a ! { | e } =>
   use bitmap <- bitmap_filter pred values
   let count = bitmap.length
+  let (sparse, dense) = block_sizes bitmap.ranks bitmap.values.length
+  let bytes = block_bytes bitmap.ranks.length sparse dense
+  // Compare in position slots to avoid overflowing count * 4.
+  if bytes < bitmap.index_bytes and bytes / 4 < count:
+    return $Blocks (compact_blocks bitmap sparse dense)
   let position_limit = bitmap.index_bytes / 4
   if count > position_limit:
     return $Bitmap bitmap
@@ -587,10 +705,12 @@ pub func adaptive_filter (pred: a -> Bool ! { | e }) -> values: AdaptiveIndex a 
 pub func AdaptiveIndex.length (source: AdaptiveIndex a): U32 => case source of
   $Positions index => index.length
   $Bitmap index => index.length
+  $Blocks index => index.length
 
 pub func AdaptiveIndex.index_bytes (source: AdaptiveIndex a): U32 => case source of
   $Positions index => index.index_bytes
   $Bitmap index => index.index_bytes
+  $Blocks index => index.index_bytes
 
 @[inline]
 pub func AdaptiveIndex.stream_from (source: AdaptiveIndex a)
@@ -601,6 +721,8 @@ pub func AdaptiveIndex.stream_from (source: AdaptiveIndex a)
       $Positions index =>
         return use index.stream_from offset step seed
       $Bitmap index =>
+        return use index.stream_from offset step seed
+      $Blocks index =>
         return use index.stream_from offset step seed
 
 /// Transform and keep elements where `f` returns `$Just value`.
