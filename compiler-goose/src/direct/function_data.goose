@@ -2478,20 +2478,21 @@ fn tryProjectBoxedArrayElement(g: Generator&, f: Fn&, id: u32) -> Val, bool, Err
     if serr != Error.none { return neverVal(), true, serr; }
     let addr, eaddr_err = elementAddress(g, f, container, index, cursor, m.typeOf(arr_node), true);
     if eaddr_err != Error.none { return neverVal(), true, eaddr_err; }
-    var target_addr = addr;
-    var load_off = total_offset;
-    let res_cb, rberr = copiedBox(g, f, cur_ty, id);
-    if rberr != Error.none { return neverVal(), true, rberr; }
-    if res_cb && load_off != 0 {
-        target_addr = local32(g, f);
-        lget(g, addr);
-        i32Const(g, load_off);
-        op(g, OP_i32_add);
-        lset(g, target_addr);
-        load_off = 0;
-    }
-    let loaded, lerr = loadElement(g, f, target_addr, load_off, cur_ty, id);
+    let loaded, lerr = loadElementAtOffset(g, f, addr, total_offset, cur_ty, id);
     return loaded, true, lerr;
+}
+fn loadElementAtOffset(g: Generator&, f: Fn&, addr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
+    let copied, err = copiedBox(g, f, ty, id);
+    if err != Error.none { return neverVal(), err; }
+    if copied && offset != 0 {
+        let target = local32(g, f);
+        lget(g, addr);
+        i32Const(g, offset);
+        op(g, OP_i32_add);
+        lset(g, target);
+        return loadElement(g, f, target, 0, ty, id);
+    }
+    return loadElement(g, f, addr, offset, ty, id);
 }
 fn isSafeNonTrappingOp(op_: core::Op) -> bool {
     match op_ {
@@ -2832,9 +2833,9 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     f.pending_flat_sum_node = 0;
     let dest_here = f.pending_dest_node == id;
     f.pending_dest_node = 0;
-    let soa_val, did_soa, soa_err = tryProjectSoaLoopField(g, f, id);
-    if soa_err != Error.none { return soa_val, soa_err; }
-    if did_soa { return soa_val, Error.none; }
+    let row_val, did_row, row_err = tryProjectLoopField(g, f, id);
+    if row_err != Error.none { return row_val, row_err; }
+    if did_row { return row_val, Error.none; }
     let const_val, did_const, const_err = tryProjectConstRecord(g, f, id);
     if const_err != Error.none { return const_val, const_err; }
     if did_const { return const_val, Error.none; }

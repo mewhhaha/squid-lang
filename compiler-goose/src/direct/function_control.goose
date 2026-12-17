@@ -19629,6 +19629,48 @@ fn zipScalarGuard(g: Generator&, f: const Fn&, m: const Module&, id: u32, info: 
     return pattern_bind.a;
 }
 
+// A boxed iteration value normally snapshots the full element. When the
+// body only reads fields, snapshot those fields into locals before the
+// first statement. No pointer into mutable array storage survives.
+fn projectIteration(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, source: Val, index: u32) -> emit::ProjectedRow, Error {
+    let empty = emit::ProjectedRow {};
+    let m .= g.units[f.unit - 1];
+    let kind = tagOf(g, source.ty);
+    if (kind != wasmty::Tag.view && kind != wasmty::Tag.array) || info.pattern == 0 ||
+        m.pattern(info.pattern).tag != core::PatternTag.bind || viewMemKind(g, f, source) != 0 { return empty, Error.none; }
+    let ty, err = elementOf(g, f, source.ty, id);
+    if err != Error.none { return empty, err; }
+    let boxed, err = copiedBox(g, f, ty, id);
+    if err != Error.none || !boxed { return empty, err; }
+    var record = ty;
+    let nominal = tagOf(g, ty) == wasmty::Tag.nominal;
+    if nominal {
+        let cases, err = g.types.variants(ty);
+        if err != Error.none || cases.len != 1 { return empty, Error.none; }
+        record = g.types.variant_payloads[cases.payloads];
+    }
+    let layout = g.types.node(record);
+    if layout.tag != wasmty::Tag.record || layout.b > 16 { return empty, Error.none; }
+    var row = emit::ProjectedRow { serial: f.serial, binding: m.pattern(info.pattern).a, record: record, nominal: nominal, .. };
+    var budget: i64 = 1024;
+    var mask: u32 = 0;
+    if !analyzeRowUses(g, m, info.body, row.binding, row, mask, budget) || mask == 0 { return empty, Error.none; }
+    let addr, err = elementAddress(g, f, source, index, id);
+    if err != Error.none { return empty, err; }
+    row.mask = mask;
+    row.fields = g.reserveVals(layout.b as i64);
+    for pos in 0..(layout.b as i64) {
+        if (mask & (1 << (pos as u32))) == 0 { continue; }
+        let field = g.types.recordField(record, pos).ty;
+        let offset, err = fieldOffset(g, f, record, pos, id);
+        if err != Error.none { return empty, err; }
+        let value, err = loadElementAtOffset(g, f, addr, offset, field, id);
+        if err != Error.none { return empty, err; }
+        g.s.vals[row.fields.start + pos] = value;
+    }
+    return row, Error.none;
+}
+
 recursive fn emitLoopCore(
     g: Generator&,
     f: Fn&,
@@ -19751,6 +19793,7 @@ recursive fn emitLoopCore(
     let bottom_inc = has_index && !unroll2 && !lit_skip.active && !has_iv_rem &&
         !bodyHasContinueForLoop(m, info.body, id, cont_bud);
     let inc_step: u32 = if ptr_view_step != 0 { ptr_view_step } else { 1 };
+    var row = emit::ProjectedRow {};
     let scalar_guard = if has_source && !bottom_inc { zipScalarGuard(g, f, m, id, info, zipped_views, zipped_starts) } else { 0 };
     let exit = open(g, f, OP_block);
     let top = open(g, f, OP_loop);
@@ -19816,7 +19859,15 @@ recursive fn emitLoopCore(
             if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
         } else {
             var item = neverVal();
-            if has_source {
+            if has_source && ptr_view_step == 0 {
+                let previous = f.checked_range;
+                f.checked_range = range;
+                let projected, err = projectIteration(g, f, id, info, source, current);
+                f.checked_range = previous;
+                if err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return err; }
+                row = projected;
+            }
+            if has_source && row.binding == 0 {
                 if ptr_view_step != 0 {
                     let element, elem_err = elementOf(g, f, source.ty, id);
                     if elem_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return elem_err; }
@@ -19856,7 +19907,7 @@ recursive fn emitLoopCore(
                     if error != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                     item = element;
                 }
-            } else {
+            } else if !has_source {
                 var item_ty = wasmty::u32_;
                 if info.pattern != 0 {
                     let pty_core = m.pattern(info.pattern).ty;
@@ -19869,7 +19920,7 @@ recursive fn emitLoopCore(
                 }
                 item = valOf1(g, item_ty, current);
             }
-            if info.pattern != 0 {
+            if row.binding == 0 && info.pattern != 0 {
                 if info.kind == core::LoopKind.array && item.len == 2 && tagOf(g, item.ty) == wasmty::Tag.function {
                     noteCallbackElement(g, f, info.first, item, id);
                 }
@@ -20006,7 +20057,9 @@ recursive fn emitLoopCore(
             }
         }
     }
+    if row.binding != 0 { g.s.projected_rows.push(row); }
     let body, error = stmt(g, f, info.body, scalar_guard != 0);
+    if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     f.inplace_carry_bind = saved_ic_bind;
     f.inplace_carry_val = saved_ic_val;
     f.iter_carry_pat_bind = saved_iter_pat;

@@ -84,17 +84,6 @@ struct PackedPlan {
     stream_stride: u32[16] = [0; 16],
 }
 
-// Active virtual SoA field bindings during a touched-column `for p in packed:` loop.
-var soa_loop_depth: i64 = 0;
-var soa_loop_binding: u32[8] = [0; 8];
-var soa_loop_ty: Ty[8] = [0; 8];
-var soa_loop_inner_ty: Ty[8] = [0; 8];
-var soa_loop_is_record: bool[8] = [false; 8];
-var soa_loop_field_loaded: bool[128] = [false; 128];
-var soa_loop_field_start: u32[128] = [0; 128];
-var soa_loop_field_len: u32[128] = [0; 128];
-var soa_loop_field_ty: Ty[128] = [0; 128];
-
 // Active fused `for ev in packed:` + `case ev of ...` split-stream dispatch state.
 var split_sum_depth: i64 = 0;
 var split_sum_binding: u32[4] = [0; 4];
@@ -2241,12 +2230,12 @@ fn soaProjectFieldPos(
 
 // Checks whether every reference to `binding` inside `node_id` is a direct
 // field projection (no whole-value uses). Populates bitmask of accessed fields.
-recursive fn analyzeSoaBodyUses(
+recursive fn analyzeRowUses(
     g: Generator&,
     m: const Module&,
     node_id: u32,
     binding: u32,
-    plan: const PackedPlan&,
+    row: const squid_direct_emit::ProjectedRow&,
     used_fields: u32&,
     budget: i64&,
 ) -> bool {
@@ -2261,99 +2250,94 @@ recursive fn analyzeSoaBodyUses(
         },
         project => {
             if localRef(m, n.a) == binding {
-                if !plan.soa_is_record { return false; }
-                let pos = soaProjectFieldPos(g, m, n.b, plan.soa_inner_ty, plan.soa_is_nominal);
+                let pos = soaProjectFieldPos(g, m, n.b, row.record, row.nominal);
                 if pos < 0 { return false; }
                 used_fields |= (1 as u32) << (pos as u32);
                 return true;
             }
-            return analyzeSoaBodyUses(g, m, n.a, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, n.a, binding, row, used_fields, budget);
         },
         constant, constructor_function, primitive_function, operation_value, type_constructor => { return true; },
         break_ => {
             for ch in m.breakValues(node_id) {
-                if !analyzeSoaBodyUses(g, m, ch, binding, plan, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, ch, binding, row, used_fields, budget) { return false; }
             }
             return true;
         },
-        bind => { return analyzeSoaBodyUses(g, m, n.b, binding, plan, used_fields, budget); },
+        bind => { return analyzeRowUses(g, m, n.b, binding, row, used_fields, budget); },
         pattern_bind => {
-            return analyzeSoaBodyUses(g, m, n.b, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, n.c, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, n.b, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, n.c, binding, row, used_fields, budget);
         },
         suite, block_, product, record, array, array_op, storage => {
             for ch in m.children(node_id) {
-                if !analyzeSoaBodyUses(g, m, ch, binding, plan, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, ch, binding, row, used_fields, budget) { return false; }
             }
             return true;
         },
         call => {
             for ch in m.call(node_id).arguments {
-                if !analyzeSoaBodyUses(g, m, ch, binding, plan, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, ch, binding, row, used_fields, budget) { return false; }
             }
             return true;
         },
         scalar, associated, logical, apply => {
-            return analyzeSoaBodyUses(g, m, n.a, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, n.b, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, n.a, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, n.b, binding, row, used_fields, budget);
         },
         if_value, if_stmt => {
-            return analyzeSoaBodyUses(g, m, n.a, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, n.b, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, n.c, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, n.a, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, n.b, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, n.c, binding, row, used_fields, budget);
         },
-        construct => { return analyzeSoaBodyUses(g, m, n.b, binding, plan, used_fields, budget); },
-        return_, result_associated => { return analyzeSoaBodyUses(g, m, n.a, binding, plan, used_fields, budget); },
+        construct => { return analyzeRowUses(g, m, n.b, binding, row, used_fields, budget); },
+        return_, result_associated => { return analyzeRowUses(g, m, n.a, binding, row, used_fields, budget); },
         match_ => {
             for inp in m.matchInputs(node_id) {
-                if !analyzeSoaBodyUses(g, m, inp, binding, plan, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, inp, binding, row, used_fields, budget) { return false; }
             }
             for arm in m.matchArms(node_id) {
-                if !analyzeSoaBodyUses(g, m, arm.guard_, binding, plan, used_fields, budget) { return false; }
-                if !analyzeSoaBodyUses(g, m, arm.body, binding, plan, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, arm.guard_, binding, row, used_fields, budget) { return false; }
+                if !analyzeRowUses(g, m, arm.body, binding, row, used_fields, budget) { return false; }
             }
             return true;
         },
         loop_ => {
             let linfo = m.loopInfo(node_id);
-            return analyzeSoaBodyUses(g, m, linfo.first, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, linfo.end, binding, plan, used_fields, budget) &&
-                   analyzeSoaBodyUses(g, m, linfo.body, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, linfo.first, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, linfo.end, binding, row, used_fields, budget) &&
+                   analyzeRowUses(g, m, linfo.body, binding, row, used_fields, budget);
         },
         update => {
             let uinfo = m.updateInfo(node_id);
             if localRef(m, uinfo.root) == binding { return false; }
-            if !analyzeSoaBodyUses(g, m, uinfo.root, binding, plan, used_fields, budget) { return false; }
+            if !analyzeRowUses(g, m, uinfo.root, binding, row, used_fields, budget) { return false; }
             for sel in m.updateSelectors(node_id) {
-                if sel.kind == core::UpdateKind.index && !analyzeSoaBodyUses(g, m, sel.index, binding, plan, used_fields, budget) {
+                if sel.kind == core::UpdateKind.index && !analyzeRowUses(g, m, sel.index, binding, row, used_fields, budget) {
                     return false;
                 }
             }
-            return analyzeSoaBodyUses(g, m, uinfo.value, binding, plan, used_fields, budget);
+            return analyzeRowUses(g, m, uinfo.value, binding, row, used_fields, budget);
         },
         _ => { return false; },
     }
 }
 
-// Intercepts `p.field` inside a touched-column SoA `for p in packed:` loop.
-fn tryProjectSoaLoopField(g: Generator&, f: const Fn&, id: u32) -> Val, bool, Error {
-    if soa_loop_depth == 0 { return neverVal(), false, Error.none; }
+// Ordinary arrays and packed columns use the same local field values.
+fn tryProjectLoopField(g: Generator&, f: const Fn&, id: u32) -> Val, bool, Error {
+    var d = g.s.projected_rows.len;
+    if d == 0 { return neverVal(), false, Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     let b = localRef(m, n.a);
     if b == 0 { return neverVal(), false, Error.none; }
-    var d = soa_loop_depth - 1;
-    while d >= 0 {
-        if soa_loop_binding[d] == b {
-            if !soa_loop_is_record[d] { return neverVal(), false, Error.none; }
-            let is_nom = tagOf(g, soa_loop_ty[d]) == wasmty::Tag.nominal;
-            let pos = soaProjectFieldPos(g, m, n.b, soa_loop_inner_ty[d], is_nom);
-            if pos < 0 { return neverVal(), false, Error.none; }
-            let slot = d * 16 + pos;
-            if !soa_loop_field_loaded[slot] { return neverVal(), false, Error.none; }
-            return Val { soa_loop_field_ty[slot], soa_loop_field_start[slot], soa_loop_field_len[slot] }, true, Error.none;
-        }
+    while d > 0 {
         d -= 1;
+        let row = g.s.projected_rows[d];
+        if row.serial != f.serial || row.binding != b { continue; }
+        let pos = soaProjectFieldPos(g, m, n.b, row.record, row.nominal);
+        if pos < 0 || (row.mask & (1 << (pos as u32))) == 0 { break; }
+        return g.s.vals[row.fields.start + pos], true, Error.none;
     }
     return neverVal(), false, Error.none;
 }
@@ -3179,10 +3163,9 @@ recursive fn emitPackedLoopCore(
     var tags_end: u32 = 0;
 
     // Mode-specific static analysis before emitting the loop.
-    var soa_virtual = false;
+    var row = squid_direct_emit::ProjectedRow { serial: f.serial, record: plan.soa_inner_ty, nominal: plan.soa_is_nominal, .. };
     var soa_destruct = false;
     var soa_used_fields: u32 = 0;
-    var soa_bind_id: u32 = 0;
     var soa_field_pats: u32[16] = [0; 16];
 
     var split_fused = false;
@@ -3203,19 +3186,19 @@ recursive fn emitPackedLoopCore(
     } else if plan.mode == PACKED_SOA {
         if info.pattern != 0 {
             let pnode = m.pattern(info.pattern);
-            if pnode.tag == core::PatternTag.bind && plan.soa_is_record && soa_loop_depth < 8 {
+            if pnode.tag == core::PatternTag.bind && plan.soa_is_record {
                 var budget: i64 = 1024;
                 var uf: u32 = 0;
-                if analyzeSoaBodyUses(g, m, info.body, pnode.a, plan, uf, budget) {
-                    soa_virtual = true;
-                    soa_bind_id = pnode.a;
+                if analyzeRowUses(g, m, info.body, pnode.a, row, uf, budget) {
+                    row.binding = pnode.a;
+                    row.mask = uf;
                     soa_used_fields = uf;
                 }
             } else if matchSoaDestructurePattern(g, m, info.pattern, plan, soa_field_pats, soa_used_fields) {
                 soa_destruct = true;
             }
         }
-        if soa_virtual || soa_destruct {
+        if row.binding != 0 || soa_destruct {
             for fi in 0..plan.soa_field_count {
                 let s = plan.soa_field_stream[fi];
                 if s >= 0 && ((soa_used_fields >> (fi as u32)) & 1) != 0 {
@@ -3340,7 +3323,6 @@ recursive fn emitPackedLoopCore(
     }
 
     // Load element / push virtual state according to mode.
-    var pushed_soa_frame = false;
     var pushed_split_frame = false;
     if plan.mode == PACKED_FLAT {
         let item, lerr = loadElement(g, f, flat_cur, 0, elem_ty, id);
@@ -3360,13 +3342,8 @@ recursive fn emitPackedLoopCore(
             if terr != Error.none { return terr; }
         }
     } else if plan.mode == PACKED_SOA {
-        if soa_virtual {
-            let d = soa_loop_depth;
-            soa_loop_binding[d] = soa_bind_id;
-            soa_loop_ty[d] = elem_ty;
-            soa_loop_inner_ty[d] = plan.soa_inner_ty;
-            soa_loop_is_record[d] = plan.soa_is_record;
-            for fi in 0..16 { soa_loop_field_loaded[d * 16 + fi] = false; }
+        if row.binding != 0 {
+            row.fields = g.reserveVals(plan.soa_field_count);
             for fi in 0..plan.soa_field_count {
                 if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
                 let s = plan.soa_field_stream[fi];
@@ -3381,14 +3358,8 @@ recursive fn emitPackedLoopCore(
                     lset(g, cur_ptrs[s]);
                     fv = loaded;
                 }
-                let slot = d * 16 + fi;
-                soa_loop_field_loaded[slot] = true;
-                soa_loop_field_start[slot] = fv.start;
-                soa_loop_field_len[slot] = fv.len;
-                soa_loop_field_ty[slot] = fv.ty;
+                g.s.vals[row.fields.start + fi] = fv;
             }
-            soa_loop_depth += 1;
-            pushed_soa_frame = true;
         } else if soa_destruct {
             for fi in 0..plan.soa_field_count {
                 if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
@@ -3473,8 +3444,9 @@ recursive fn emitPackedLoopCore(
         guards: guards,
     });
     f.loop_depth += 1;
+    if row.binding != 0 { g.s.projected_rows.push(row); }
     let body, error = stmt(g, f, info.body);
-    if pushed_soa_frame { soa_loop_depth -= 1; }
+    if row.binding != 0 { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     if pushed_split_frame { split_sum_depth -= 1; }
     if error != Error.none {
         f.loop_depth -= 1;

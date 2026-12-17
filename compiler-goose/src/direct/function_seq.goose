@@ -4939,7 +4939,7 @@ recursive fn emitSeqLoopBodyTail(
     });
     f.loop_depth += 1;
     let body, error = stmt(g, f, info.body);
-    if pushed_soa_frame { soa_loop_depth -= 1; }
+    if pushed_soa_frame { g.s.projected_rows.resize(g.s.projected_rows.len - 1); }
     if pushed_split_frame { split_sum_depth -= 1; }
     if error != Error.none {
         f.loop_depth -= 1;
@@ -5004,10 +5004,9 @@ recursive fn emitSeqLoopCore(
     if lgerr != Error.none { return lgerr; }
 
     // Detect touched-column SoA / fused split-sum opportunities (reusing packed analyzers!).
-    var soa_virtual = false;
+    var row = squid_direct_emit::ProjectedRow { serial: f.serial, record: sp.packed.soa_inner_ty, nominal: sp.packed.soa_is_nominal, .. };
     var soa_destruct = false;
     var soa_used_fields: u32 = 0;
-    var soa_bind_id: u32 = 0;
     var soa_field_pats: u32[16] = [0; 16];
     var split_fused = false;
     var split_bind_id: u32 = 0;
@@ -5017,12 +5016,12 @@ recursive fn emitSeqLoopCore(
 
     if sp.leaf_kind == SEQ_KIND_PACKED_SOA && info.pattern != 0 {
         let pnode = m.pattern(info.pattern);
-        if pnode.tag == core::PatternTag.bind && sp.packed.soa_is_record && soa_loop_depth < 8 {
+        if pnode.tag == core::PatternTag.bind && sp.packed.soa_is_record {
             var budget: i64 = 1024;
             var uf: u32 = 0;
-            if analyzeSoaBodyUses(g, m, info.body, pnode.a, sp.packed, uf, budget) {
-                soa_virtual = true;
-                soa_bind_id = pnode.a;
+            if analyzeRowUses(g, m, info.body, pnode.a, row, uf, budget) {
+                row.binding = pnode.a;
+                row.mask = uf;
                 soa_used_fields = uf;
             }
         } else if matchSoaDestructurePattern(g, m, info.pattern, sp.packed, soa_field_pats, soa_used_fields) {
@@ -5156,7 +5155,7 @@ recursive fn emitSeqLoopCore(
     var cur_ptrs: u32[16] = [0; 16];
     var cur_deltas: u32[16] = [0; 16];
     var sum_tags_ptr: u32 = 0;
-    let is_soa_mode = sp.leaf_kind == SEQ_KIND_PACKED_SOA && (soa_virtual || soa_destruct);
+    let is_soa_mode = sp.leaf_kind == SEQ_KIND_PACKED_SOA && (row.binding != 0 || soa_destruct);
     let is_split_mode = !is_soa_mode && sp.leaf_kind == SEQ_KIND_PACKED_SUM && split_fused;
     var soa_first_st: i64 = -1;
     if is_soa_mode {
@@ -5338,13 +5337,8 @@ recursive fn emitSeqLoopCore(
                     lget(g, leaf_i); i32Const(g, 1); op(g, OP_i32_add); lset(g, leaf_i);
                 }
                 var pushed_soa_fast = false;
-                if soa_virtual {
-                    let d = soa_loop_depth;
-                    soa_loop_binding[d] = soa_bind_id;
-                    soa_loop_ty[d] = elem_ty;
-                    soa_loop_inner_ty[d] = sp.packed.soa_inner_ty;
-                    soa_loop_is_record[d] = sp.packed.soa_is_record;
-                    for fi in 0..16 { soa_loop_field_loaded[d * 16 + fi] = false; }
+                if row.binding != 0 {
+                    row.fields = g.reserveVals(sp.packed.soa_field_count);
                     for fi in 0..sp.packed.soa_field_count {
                         if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
                         let st = sp.packed.soa_field_stream[fi];
@@ -5356,13 +5350,9 @@ recursive fn emitSeqLoopCore(
                             lget(g, cur_ptrs[st]); i32Const(g, sp.packed.stream_stride[st]); op(g, OP_i32_add); lset(g, cur_ptrs[st]);
                             fv = loaded;
                         }
-                        let slot_i = d * 16 + fi;
-                        soa_loop_field_loaded[slot_i] = true;
-                        soa_loop_field_start[slot_i] = fv.start;
-                        soa_loop_field_len[slot_i] = fv.len;
-                        soa_loop_field_ty[slot_i] = fv.ty;
+                        g.s.vals[row.fields.start + fi] = fv;
                     }
-                    soa_loop_depth += 1;
+                    g.s.projected_rows.push(row);
                     pushed_soa_fast = true;
                 } else {
                     for fi in 0..sp.packed.soa_field_count {
@@ -5485,22 +5475,9 @@ recursive fn emitSeqLoopCore(
             let _ = copy(g, f, fv, field_locs[fi], id);
         }
         close(g, f);
-        if soa_virtual {
-            let d = soa_loop_depth;
-            soa_loop_binding[d] = soa_bind_id;
-            soa_loop_ty[d] = elem_ty;
-            soa_loop_inner_ty[d] = sp.packed.soa_inner_ty;
-            soa_loop_is_record[d] = sp.packed.soa_is_record;
-            for fi in 0..16 { soa_loop_field_loaded[d * 16 + fi] = false; }
-            for fi in 0..sp.packed.soa_field_count {
-                if ((soa_used_fields >> (fi as u32)) & 1) == 0 { continue; }
-                let slot_i = d * 16 + fi;
-                soa_loop_field_loaded[slot_i] = true;
-                soa_loop_field_start[slot_i] = field_locs[fi].start;
-                soa_loop_field_len[slot_i] = field_locs[fi].len;
-                soa_loop_field_ty[slot_i] = field_locs[fi].ty;
-            }
-            soa_loop_depth += 1;
+        if row.binding != 0 {
+            row.fields = g.saveVals(field_locs[..sp.packed.soa_field_count]);
+            g.s.projected_rows.push(row);
             pushed_soa_fb = true;
         } else {
             for fi in 0..sp.packed.soa_field_count {

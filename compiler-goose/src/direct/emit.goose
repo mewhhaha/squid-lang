@@ -61,6 +61,17 @@ struct Failure { unit: u32 = 0, span: Span = Span { 0, 0 }, message: Text = Text
 struct Val { ty: Ty = 0, start: u32 = 0, len: u32 = 0 }
 // Values in State.vals, types in State.tys, words in State.words.
 struct Vals { start: u32 = 0, len: u32 = 0 }
+// Fields captured on entry to a record iteration, scoped to the emitting
+// function instance. Inlined bodies may reuse the same binding number.
+struct ProjectedRow {
+    serial: u32 = 0,
+    binding: u32 = 0,
+    record: Ty = 0,
+    nominal: bool = false,
+    mask: u32 = 0,
+    fields: Vals = Vals {},
+}
+
 struct Tys { start: u32 = 0, len: u32 = 0 }
 struct Words { start: u32 = 0, len: u32 = 0 }
 // Optional label result slot, allocated by the first
@@ -473,6 +484,7 @@ root struct State {
     shadow_epoch: u64 = 1,
     packed_pair: PackedPair = PackedPair {},
     labels: Label[>..<] = [],
+    projected_rows: ProjectedRow[>..<] = [],
     handles: Handle[>..<] = [],
     handle_cells: HandleCell[>..] = [],
     handle_cells_len: i64 = 0,

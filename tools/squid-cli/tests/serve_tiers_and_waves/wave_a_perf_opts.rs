@@ -664,3 +664,46 @@ io run4 (n: U32) => sample (&(rows n)[..]) 4
     assert_eq!(scalar(&mut guest, "run1", 1), 235);
     assert_eq!(scalar(&mut guest, "run4", 2), 241);
 }
+
+#[test]
+fn boxed_iteration_loads_used_fields_and_keeps_whole_values() {
+    use super::helpers::{disassemble, guest, session};
+    use squid_cli::project_client::BuildOptions;
+
+    let built = session(
+        r#"
+type Block is data = $Block { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32 }
+type Row is data = $Row { first: Block, second: Block, third: Block, key: U32 }
+func row (n: U32) =>
+  let b = $Block { a: n, b: 1, c: 2, d: 3, e: 4, f: n + 5 }
+  return $Row { first: b, second: b, third: b, key: n + 2 }
+@[noinline]
+func scan (rows: &[Row]) =>
+  let total = 0u32
+  for r in rows:
+    total := self + r.key + r.third.f
+  return total
+io run (n: U32) =>
+  let rows = #[row n, row (n + 10)]
+  let copies: #[Row] = #[]
+  for r in rows:
+    copies := self.push r
+  if copies.length < 2: return #[]
+  return #[scan (&rows[..]), scan (&rows[1..]), scan (&rows[2..]), copies[0].second.a, copies[1].key]
+"#,
+        &BuildOptions::default(),
+    );
+    let wat = disassemble(built.wasm());
+    let scan = wat
+        .split_once("(func $named.scan#")
+        .unwrap()
+        .1
+        .split("\n  (func ")
+        .next()
+        .unwrap();
+    assert!(
+        scan.contains("loop") && !scan.contains("memory.copy"),
+        "{scan}"
+    );
+    assert_eq!(lanes(&mut guest(&built), "run", 3), [46, 33, 0, 3, 15]);
+}
