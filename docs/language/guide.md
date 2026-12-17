@@ -1569,6 +1569,60 @@ Collection then grows on demand. If you have a useful estimate, supply
 it with `iter.collect_array_with_capacity estimate`. The estimate never
 limits how many items the stream can yield.
 
+#### Seeking in a custom producer
+
+If your producer can start at an item offset, wrap its factory with
+`iter.seekable`. The factory takes a zero-based `U32` offset and returns a
+stream. This example starts a cursor at the requested row.
+
+```squid
+import * as iter from "std/iter"
+
+func rows (length: U32) -> (offset: U32): [U32] =>
+  return produce:
+    let i = offset
+    for ever:
+      if i >= length: break
+      yield (i * 3 + 1)
+      i := self + 1
+
+func page (offset: U32): #[U32] =>
+  return iter.seekable (rows 10)
+    |> iter.skip offset
+    |> iter.take 2
+    |> iter.collect_array
+```
+
+`page 7` opens at row seven and returns `#[22, 25]`. `page 10` and
+`page 11` both return an empty array. A downstream `iter.take 0` never
+opens the producer. A `for` loop over `iter.seekable (rows 10)` starts at
+zero and honors `break`.
+
+Put `iter.skip` directly after the seekable source. Its result is an
+ordinary single-use stream. To start at zero and use another stream
+adapter first, use `iter.from_iterable` on the wrapper. A producer type
+can also implement `stream_from` directly.
+
+```squid
+import * as iter from "std/iter"
+
+type Progression is data = $Progression { length: U32, stride: U32 }
+
+func Progression.stream_from (source: Progression) -> (offset: U32): [U32] =>
+  return [i * source.stride | i <- offset..source.length]
+
+func tail_sum (offset: U32): U32 =>
+  let source = $Progression { length: 10, stride: 3 }
+  return source |> iter.skip offset |> iter.sum
+```
+
+Only opt in if skipped items can be omitted safely. Squid checks the
+factory's type. The producer is responsible for returning the correct
+suffix, including for offsets past the end. Use an ordinary stream when
+skipped items must still run effects or checks.
+
+#### Writing producers with `produce:`
+
 Use `produce:` to return a lazy push source. The body starts when a
 consumer asks for items. The default form needs no import.
 

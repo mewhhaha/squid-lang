@@ -1,0 +1,19 @@
+import * as iter from "std/iter"
+
+// The explicit cursor loop cannot use the range or array skip optimization.
+func rows (length: U32) -> (offset: U32): [U32] =>
+  return produce:
+    let i = offset
+    for ever:
+      if i >= length: break
+      yield (i * 3 + 1)
+      i := self + 1
+
+io walk (length: U32): U32 =>
+  return rows length 0 |> iter.skip (length - 8) |> iter.sum
+
+io seek (length: U32): U32 =>
+  return iter.seekable (rows length) |> iter.skip (length - 8) |> iter.sum
+
+io direct (length: U32): U32 =>
+  return rows length (length - 8) |> iter.sum

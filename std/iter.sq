@@ -17,15 +17,6 @@ import * as sets from "./set"
 // Re-export the prelude cursor collector and stream Step protocol.
 export { FromIterator, collect, Step, continue_with, stop_with } from "./prelude"
 
-@[inline]
-func keep_state (extra: own s) -> (outcome: own (Step acc)): Step (s, acc) =>
-  return $Step { more: outcome.more, value: (extra, outcome.value) }
-
-@[inline]
-func drop_state (outcome: own (Step (s, acc))): Step acc =>
-  let $Step { more, value: (_, result) } = outcome
-  return $Step { more, value: result }
-
 // ---------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------
@@ -36,6 +27,22 @@ pub func stream (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> S
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
     return use source step init
+
+/// A producer with an explicit starting offset. The factory returns a
+/// stream over the suffix beginning at that item.
+pub type Seekable f is data = $Seekable { stream_from: f }
+
+/// Defer opening the suffix until traversal. The factory must accept
+/// any U32 offset and return an empty stream at or past the end.
+@[inline]
+pub func seekable (start: U32 -> [a]) => $Seekable { stream_from: start }
+
+@[inline]
+pub func Seekable.drive_steps (source: Seekable f)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let suffix: [a] = source.stream_from 0u32
+    return use suffix step seed
 
 /// Push any iterable accepted by `for`, stopping as soon as the consumer does.
 @[inline]
@@ -479,8 +486,8 @@ pub func enumerate (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e }))
     use pair <- source (func (state: own (U32, acc)) -> x =>
       let (idx, acc) = state
       use next <- step acc (idx, x)
-      return keep_state (idx + 1) next) (0, init)
-    return drop_state pair
+      return Step.keep_state (idx + 1) next) (0, init)
+    return Step.drop_state pair
 
 /// Keep the first `limit` elements and stop the input at that point.
 @[inline]
@@ -501,19 +508,14 @@ pub func take (limit: U32)
     let $Step { more, value: (remaining, result) } = outcome
     return $Step { more: more or remaining == 0, value: result }
 
-/// Skip the first `offset` elements.
+/// Skip the first `offset` items. A custom source can provide
+/// `stream_from offset` to open the suffix directly.
 @[inline]
-pub func skip (offset: U32)
-  -> (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+pub func skip (offset: U32) -> source
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    use pair <- source (func (state: own (U32, acc)) -> x =>
-      let (rem, acc) = state
-      if rem > 0:
-        return continue_with (rem - 1, acc)
-      use next <- step acc x
-      return keep_state 0u32 next) (offset, init)
-    return drop_state pair
+    let suffix: [a] = source.stream_from offset
+    return use suffix step init
 
 /// Yield elements while `pred` holds, stopping the source on the first failure.
 @[inline]
@@ -544,8 +546,8 @@ pub func skip_while (pred: a -> Bool ! { | e })
         if drop:
           return continue_with (true, acc)
       use next <- step acc x
-      return keep_state false next) (true, init)
-    return drop_state pair
+      return Step.keep_state false next) (true, init)
+    return Step.drop_state pair
 
 /// Forward only the first occurrence of each distinct element using a `Set a`.
 @[inline]
@@ -559,8 +561,8 @@ pub func unique (source: (own (sets.Set a, acc) -> (a -> Step (sets.Set a, acc) 
       if not added:
         return continue_with (next_seen, acc)
       use next <- step acc x
-      return keep_state next_seen next) (empty_seen, init)
-    return drop_state pair
+      return Step.keep_state next_seen next) (empty_seen, init)
+    return Step.drop_state pair
 
 /// Transform each element while threading running state `s`, emitting each `b`.
 @[inline]
@@ -574,8 +576,8 @@ pub func scan (initial: s)
       use next_pair <- f st x
       let (st2, y) = next_pair
       use acc2 <- step acc y
-      return keep_state st2 acc2) (initial, init)
-    return drop_state pair
+      return Step.keep_state st2 acc2) (initial, init)
+    return Step.drop_state pair
 
 /// Emit each item paired with its predecessor, using `first` for the first item.
 @[inline]
@@ -596,8 +598,8 @@ pub func scan_state (initial: s)
       let (st, acc) = pair
       use st2 <- f st x
       use acc2 <- step acc st2
-      return keep_state st2 acc2) (initial, init)
-    return drop_state pair
+      return Step.keep_state st2 acc2) (initial, init)
+    return Step.drop_state pair
 
 /// Drop consecutive duplicate elements (keeping the first of each run).
 @[inline]
@@ -615,8 +617,8 @@ pub func dedup
           ()
       let saved = @copy x
       use next <- step acc x
-      return keep_state ($Just saved) next) ($Nothing, init)
-    return drop_state pair
+      return Step.keep_state ($Just saved) next) ($Nothing, init)
+    return Step.drop_state pair
 
 /// Flatten a stream of arrays `#[a]` into a stream of `a`.
 @[inline]
@@ -647,10 +649,10 @@ pub func intersperse (sep: a)
         if not mid.more:
           return stop_with (true, mid.value)
         use next <- step mid.value x
-        return keep_state true next
+        return Step.keep_state true next
       use next <- step acc x
-      return keep_state true next) (false, init)
-    return drop_state pair
+      return Step.keep_state true next) (false, init)
+    return Step.drop_state pair
 
 /// Run `action` on each item for its side effects, then forward the item unchanged.
 @[inline]
@@ -676,9 +678,9 @@ pub func step_by (stride: U32)
       let (rem, acc) = state
       if rem == 0:
         use next <- step acc x
-        return keep_state (stride - 1) next
+        return Step.keep_state (stride - 1) next
       return continue_with (rem - 1, acc)) (0u32, init)
-    return drop_state pair
+    return Step.drop_state pair
 
 // ---------------------------------------------------------------------------
 // Consumers
@@ -763,7 +765,7 @@ pub func fold_adjacent_pairs_from (first: a)
       let (previous, acc) = state
       use next <- step (acc, (previous, current))
       return continue_with (current, next)) (first, initial)
-    return (drop_state pair).value
+    return (Step.drop_state pair).value
 
 // Keep trait lookup outside the loop helper so the backend can inline the stream callback.
 @[inline]

@@ -212,3 +212,34 @@ item of an earlier `take` to the loop so the producer still receives its
 stop signal. Zips check both input lengths before jumping. A filter,
 effectful callback or potentially trapping operation ahead of `skip`
 keeps the original traversal.
+
+### Custom seekable producers
+
+[seek.sq](seek.sq) uses a cursor in a `for ever` loop. All three routes
+sum the last eight values of the same producer. `walk` starts at zero
+and calls `iter.skip` on an ordinary stream. `seek` passes the factory to
+`iter.seekable` before calling `iter.skip`. The control, `direct`, opens
+the producer at the requested offset.
+
+| Input items | Walk (µs) | Seek (µs) | Direct (µs) |
+|---:|---:|---:|---:|
+| 8 | 0.027 | 0.034 | 0.031 |
+| 16,384 | 9.945 | 0.034 | 0.031 |
+| 1,048,576 | 649.796 | 0.035 | 0.032 |
+
+The explicit offset kept the cost close to the direct call as the prefix
+grew. With no prefix to skip, the wrapper cost about 7 ns more than
+walking. These numbers measure a producer with constant-time positioning.
+The factory determines the cost of seeking.
+
+[Raw samples](seek.jsonl) are nanoseconds per call on Node 24.19.0,
+Linux x86-64, Ryzen 7 7800X3D, CPU 4. The runner rotates execution order
+and records 100 rounds after 20 warm-ups. Each sample averages 128 calls
+except the two long walks, which use one call per round. Each call includes
+the invocation finish hook and a checksum check.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/seek.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/seek.mjs build/seek.wasm
+```

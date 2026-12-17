@@ -1561,6 +1561,30 @@ pub func String.replace (value: String) -> (needle: String) -> (replacement: Str
     out := Array.extend_view self (&r[0..r.length])
     pos := hit + n.length
 
+@[inline]
+pub func Step.keep_state (extra: own s) -> (outcome: own (Step acc)): Step (s, acc) =>
+  return $Step { more: outcome.more, value: (extra, outcome.value) }
+
+@[inline]
+pub func Step.drop_state (outcome: own (Step (s, acc))): Step acc =>
+  let $Step { more, value: (_, result) } = outcome
+  return $Step { more, value: result }
+
+// Ordinary push functions must visit skipped items unless the compiler
+// proves the prefix pure and seekable. Preserve the downstream stop.
+@[inline]
+pub func Function.stream_from (source: (own (U32, acc) -> (a -> Step (U32, acc) ! { | e })) -> (own (U32, acc) -> Step (U32, acc) ! { | e }))
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (init: own acc): Step acc ! { | e } =>
+    use pair <- source (func (state: own (U32, acc)) -> x =>
+      let (rem, acc) = state
+      if rem > 0:
+        return continue_with (rem - 1, acc)
+      use next <- step acc x
+      return Step.keep_state 0u32 next) (offset, init)
+    return Step.drop_state pair
+
 // The generic loop protocol. Indexed inputs retain a direct loop. Other
 // iterables can use the default traversal of their iter/next cursor.
 @[inline]

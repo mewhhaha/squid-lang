@@ -12381,6 +12381,16 @@ recursive fn iteratorStatement(self_:Engine&,id:u32,kind:types::Tag)->Flow,Error
   }
   work.deinit();
  }
+ // A concrete push-only producer can use the same drive_steps protocol
+ // as a generic input. Keep cursor traversal for types offering both.
+ if kind==types::Tag.nominal {
+  let receiver=self_.identityOf(self_.expr_types[syntax.b]);
+  let drive,has_drive=self_.pool.lookup("drive_steps");
+  let iter,has_iter=self_.pool.lookup("iter");
+  generic=receiver.present && has_drive &&
+      (!has_iter || !self_.hasMember(AssociatedMember{receiver.value,iter})) &&
+      self_.hasMember(AssociatedMember{receiver.value,drive});
+ }
  let push=generic||kind==types::Tag.function;
  let saved=self_.push_source;
  if push {

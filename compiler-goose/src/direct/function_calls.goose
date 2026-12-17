@@ -217,6 +217,19 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
     }
     return value, receive_error;
 }
+// A bound method can return a polymorphic function. Its receiver and
+// supplied arguments need not determine the remaining type variables
+// (e.g. the accumulator of a returned stream). Use the checked result
+// when available, just as for a qualified call to the same function.
+fn methodCallee(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, id: u32) -> Ty, Error {
+    let m .= g.units[f.unit - 1];
+    let result, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    if known && tagOf(g, result) == wasmty::Tag.function {
+        return curried(g, arguments, result);
+    }
+    return calleeOf(g, f, target, arguments, id);
+}
+
 recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
@@ -259,7 +272,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if error != Error.none { return val, error; }
                 g.s.vals[all_args.start + 1 + step] = val;
             }
-            let callee, error = calleeOf(g, f, target, all_args, id);
+            let callee, error = methodCallee(g, f, target, all_args, id);
             if error != Error.none { return neverVal(), error; }
             let rest, error = restType(g, f, callee, all_args.len as i64, id);
             if error != Error.none { return neverVal(), error; }

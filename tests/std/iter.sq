@@ -282,3 +282,23 @@ test "from_view_step, all_equal, count_where, and n-ary zip":
   let c = #[100u32, 200, 300]
   let z3 = iter.from_iterable (zip (&a[0..3], &b[0..3], &c[0..3])) |> iter.map (func (x, y, z) => x + y + z) |> iter.collect_array
   use test.eq "from_iterable n-ary zip" #[111u32, 222, 333] z3
+
+@[test.suite]
+test "seekable opens at the requested offset and propagates the first stop":
+  let source = iter.seekable (func offset => produce:
+    use test.eq "start at the requested item" 40u32 offset
+    yield (offset + 2)
+    use test.holds "the consumer already stopped" false)
+  use first <- source |> iter.skip 40 |> iter.take 1 |> iter.sum
+  use test.eq "first item" 42u32 first
+
+@[test.suite]
+test "seekable starts at zero in a loop and preserves a later skip":
+  let make = func offset => iter.range offset 10
+  let sum = 0u32
+  for x in iter.seekable make:
+    if x == 3: break
+    sum := self + x
+  use test.eq "default start" 3u32 sum
+  let page = iter.seekable make |> iter.skip 3 |> iter.skip 2 |> iter.take 2 |> iter.collect_array
+  use test.eq "relative skips" #[5u32, 6u32] page

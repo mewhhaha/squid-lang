@@ -2865,7 +2865,7 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     if error != Error.none { return neverVal(), error; }
     if !is_method { return field_val, Error.none; }
     let arguments = g.saveVals([value]);
-    let callee, error = calleeOf(g, f, target, arguments, id);
+    let callee, error = methodCallee(g, f, target, arguments, id);
     if error != Error.none { return neverVal(), error; }
     let rest, error = restType(g, f, callee, 1, id);
     if error != Error.none { return neverVal(), error; }

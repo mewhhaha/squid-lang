@@ -785,6 +785,16 @@ Range       = Expression ".." Expression
   input binding. The argument is evaluated once. Traversing a borrowed
   array or view leaves its owner available after the last use. The
   adapter preserves the producer's effects and propagates an early stop.
+- A custom producer can expose a `stream_from` method or field of type
+  `U32 -> [a]` on its receiver. `iter.seekable start` wraps a function of
+  that type. Traversing `iter.skip n source` calls the member with `n`
+  once and forwards the consumer and initial accumulator to its result.
+  The offset counts items from zero. The producer must supply the same
+  suffix as dropping `n` items, empty at or past the end of a finite
+  source. Omitted items perform no work. This law is the producer's
+  responsibility. The wrapper drives an ordinary loop from offset zero.
+  The result of `iter.skip` is a push stream. For ordinary push functions
+  the default member consumes the prefix, preserving effects and traps.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`
@@ -1123,8 +1133,9 @@ let score = fork world:
     push traversal and resumes at its lexical destination. Producers must
     propagate a consumer stop before producing another item.
   - Ranges and known indexed storage retain direct traversal. Known
-    function sources receive the step and seed directly. Other known
-    iterables use `iter` and `next`. When the receiver type is unresolved,
+    function sources receive the step and seed directly. A known nominal
+    type with `drive_steps` and no `iter` uses that push method. Other
+    known iterables use `iter` and `next`. When the receiver type is unresolved,
     the loop constrains the consumer and seed together and selects
     `drive_steps` at specialization. The prelude supplies function,
     array and view implementations and a default that calls `iter` once

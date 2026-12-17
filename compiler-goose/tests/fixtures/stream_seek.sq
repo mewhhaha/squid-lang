@@ -1,0 +1,54 @@
+import * as iter from "std/iter"
+
+type Progression is data = $Progression { length: U32, stride: U32 }
+
+func Progression.stream_from (source: Progression) -> (offset: U32): [U32] =>
+  return produce:
+    for i in offset..source.length:
+      yield (i * source.stride)
+
+io page (n: U32): #[U32] =>
+  let source = $Progression { length: 10, stride: 3 }
+  return source |> iter.skip n |> iter.take 2 |> iter.collect_array
+
+io bound (n: U32): U32 =>
+  let source = $Progression { length: 10, stride: 3 }
+  let start = source.stream_from
+  return start n |> iter.sum
+
+func blocks (size: U32) -> (offset: U32): [U32] =>
+  return produce:
+    let i = offset
+    for ever:
+      if i >= size:
+        break
+      yield (i * 3)
+      i := self + 1
+
+io wrapped (n: U32): #[U32] =>
+  return iter.seekable (blocks 10) |> iter.skip n |> iter.take 2 |> iter.collect_array
+
+io whole (n: U32): U32 =>
+  let source = iter.seekable (blocks n)
+  let sum = 0u32
+  for x in source:
+    if x > 9:
+      break
+    sum := self + x
+  return sum
+
+io opened (n: U32): #[U32] =>
+  let source = iter.seekable (func offset =>
+    if offset != n:
+      @panic "wrong starting offset"
+    return produce:
+      yield offset
+      @panic "ignored consumer cancellation")
+  return source |> iter.skip n |> iter.take 1 |> iter.collect_array
+
+io zero (n: U32): U32 =>
+  let source = iter.seekable (func offset =>
+    if offset == n:
+      @panic "opened an unused producer"
+    return iter.range offset 10)
+  return source |> iter.skip n |> iter.take 0 |> iter.sum

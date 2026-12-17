@@ -485,3 +485,49 @@ fn stream_skip_preserves_residual_counts_cancellation_and_upstream_work() {
     guest.call_expect_trap("unchecked_pair", U32(7));
     guest.call_expect_trap("divide", U32(4));
 }
+
+#[test]
+fn stream_seek_opens_the_requested_suffix_lazily_and_respects_stops() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_seek.sq"
+    ));
+    for n in [0, 1, 7, 9, 10, 11, u32::MAX] {
+        let suffix = (0..10).map(|i| i * 3).skip(n as usize);
+        for export in ["page", "wrapped"] {
+            assert_eq!(
+                guest.call(export, U32(n)).unwrap(),
+                words(suffix.clone().take(2))
+            );
+        }
+        assert_eq!(guest.call("bound", U32(n)).unwrap(), U32(suffix.sum()));
+        assert_eq!(
+            guest.call("whole", U32(n)).unwrap(),
+            U32((0..n.min(4)).map(|i| i * 3).sum())
+        );
+        assert_eq!(guest.call("opened", U32(n)).unwrap(), words([n]));
+        assert_eq!(guest.call("zero", U32(n)).unwrap(), U32(0));
+    }
+}
+
+#[test]
+fn stream_seek_requires_an_item_offset_and_a_stream_result() {
+    reject(
+        r#"
+import * as iter from "std/iter"
+io page (n: U32): U32 =>
+  return iter.seekable (func offset => offset + 1) |> iter.skip n |> iter.sum
+"#,
+        "type_mismatch",
+    );
+    reject(
+        r#"
+import * as iter from "std/iter"
+type Catalog is data = $Catalog U32
+func Catalog.stream_from (source: Catalog) -> (offset: Bool): [U32] =>
+  return iter.range 0 10
+io page (n: U32): U32 =>
+  return $Catalog n |> iter.skip n |> iter.sum
+"#,
+        "type_mismatch",
+    );
+}
