@@ -5566,28 +5566,36 @@ fn streamStepStmts(m: const Module&, stmts: const u32[:], back: u32, loop_id: u3
     return rhs;
 }
 
-// The last stage before a sum may be a divisibility filter. A dropped
-// element contributes zero. Never move a filter past a later map.
-fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:], acc: u32, x: u32) -> u32, i64 {
+// Verify that an accepted item is forwarded exactly once and a rejected
+// one returns the original accumulator. The predicate is checked separately.
+fn streamFilterTargets(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:], acc: u32, x: u32) -> i64, i64 {
     let m .= g.units[kc.unit - 1];
     let pred = m.node(stmts[0]);
     let branch = m.node(stmts[1]);
-    if branch.tag != core::Tag.if_stmt || branch.c != 0 || localRef(m, branch.a) != pred.a ||
-        m.node(stmts[2]).tag != core::Tag.return_ { return 0, -1; }
+    if pred.tag != core::Tag.bind || pred.c >= 2 || branch.tag != core::Tag.if_stmt || branch.c != 0 || localRef(m, branch.a) != pred.a ||
+        m.node(stmts[2]).tag != core::Tag.return_ { return -1, -1; }
     let skip, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[2]), StreamAdapter.forward);
-    if localRef(m, skip) != acc { return 0, -1; }
+    if localRef(m, skip) != acc { return -1, -1; }
     let yes = m.node(branch.b);
-    if yes.tag != core::Tag.suite && yes.tag != core::Tag.block_ { return 0, -1; }
+    if yes.tag != core::Tag.suite && yes.tag != core::Tag.block_ { return -1, -1; }
     let arm = m.children(branch.b);
-    if arm.len != 2 { return 0, -1; }
+    if arm.len != 2 { return -1, -1; }
     let next = m.node(arm[0]);
     if next.tag != core::Tag.bind || next.c >= 2 || m.node(arm[1]).tag != core::Tag.return_ ||
-        localRef(m, peelStreamExpr(m, arm[1])) != next.a { return 0, -1; }
+        localRef(m, peelStreamExpr(m, arm[1])) != next.a { return -1, -1; }
     let ok, step, a, b = matchCurriedApply2(m, next.b);
-    if !ok || localRef(m, a) != acc || localRef(m, b) != x { return 0, -1; }
+    if !ok || localRef(m, a) != acc || localRef(m, b) != x { return -1, -1; }
     let test = m.node(pred.b);
-    if test.tag != core::Tag.apply || localRef(m, test.b) != x { return 0, -1; }
+    if test.tag != core::Tag.apply || localRef(m, test.b) != x { return -1, -1; }
     let idx = lookupCapKC(g, f, kc, localRef(m, test.a));
+    if idx < 0 { return -1, -1; }
+    return idx, lookupCapKC(g, f, kc, step);
+}
+
+// The last stage before a sum may be a divisibility filter. A dropped
+// element contributes zero. Never move a filter past a later map.
+fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:], acc: u32, x: u32) -> u32, i64 {
+    let idx, next = streamFilterTargets(g, f, kc, stmts, acc, x);
     if idx < 0 { return 0, -1; }
     let pk .= f.known_closures[idx];
     if pk.kind != 2 || pk.cap_count != 0 || !g.hasUnit(pk.unit) { return 0, -1; }
@@ -5602,7 +5610,94 @@ fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: con
     if !valid { return 0, -1; }
     reloc::unpatchableOperand(pk.unit, cmp.b);
     reloc::unpatchableOperand(pk.unit, rem.b);
-    return divisor, lookupCapKC(g, f, kc, step);
+    return divisor, next;
+}
+
+// A selected range is still ordered. The filter has no accumulator
+// word, so remember where its input counters turn into match counters.
+struct StreamSelection {
+    consecutive: bool = false,
+    at: u32 = 0xffffffff,
+    stride: u32 = 1,
+    residue: u32 = 0,
+    comparison: core::Op = core::Op.none,
+    threshold: u32 = 0,
+    from_local: bool = false,
+}
+
+// Only a literal true predicate is transparent on arbitrary producers.
+// For consecutive range values we can also count matches of a comparison
+// or a single residue class. Do not infer positions from purity alone.
+fn predictableFilter(g: Generator&, f: const Fn&, idx: i64, depth: u32, selection: StreamSelection&) -> bool {
+    if idx < 0 { return false; }
+    let kc .= f.known_closures[idx];
+    if !g.hasUnit(kc.unit) { return false; }
+    let m .= g.units[kc.unit - 1];
+    var param: u32 = 0;
+    var root: u32 = 0;
+    if kc.kind == 2 && m.node(kc.id).tag == core::Tag.closure {
+        let cl = m.closure(kc.id);
+        param = cl.parameter.binding;
+        root = cl.body;
+    } else if kc.kind == 1 && kc.cap_count == 0 {
+        let body .= m.body(kc.id);
+        if !body || !body.is_function || body.runtime || body.exported { return false; }
+        let params = m.bodyParameters(body);
+        if params.len != 1 { return false; }
+        param = params[0].binding;
+        root = body.root;
+    } else { return false; }
+    let id = peelStreamExpr(m, root);
+    let cmp = m.node(id);
+    if isConstIntVal(m, id, 1) {
+        reloc::unpatchableOperand(kc.unit, id);
+    } else {
+        if !selection.consecutive || selection.at != 0xffffffff { return false; }
+        if isConstIntVal(m, id, 0) {
+            reloc::unpatchableOperand(kc.unit, id);
+            selection.comparison = core::Op.less;
+        } else if cmp.tag != core::Tag.scalar || cmp.b == 0 { return false; }
+        else if localRef(m, cmp.a) == param {
+            if cmp.op != core::Op.less && cmp.op != core::Op.less_equal &&
+                cmp.op != core::Op.greater && cmp.op != core::Op.greater_equal && cmp.op != core::Op.equal { return false; }
+            let rhs = m.node(cmp.b);
+            if rhs.tag == core::Tag.constant && rhs.b == 0 {
+                reloc::unpatchableOperand(kc.unit, cmp.b);
+                selection.threshold = rhs.a;
+            } else {
+                let binding = localRef(m, cmp.b);
+                if binding == 0 || kc.caps_from_env { return false; }
+                for ci in 0..(kc.cap_count as i64) {
+                    if kc.cap_bindings[ci] == binding && kc.caps[ci].ty == wasmty::u32_ {
+                        selection.threshold = w(g, kc.caps[ci], 0);
+                        selection.from_local = true;
+                    }
+                }
+                if !selection.from_local { return false; }
+            }
+            selection.comparison = cmp.op;
+        } else {
+            if cmp.op != core::Op.equal && cmp.op != core::Op.not_equal { return false; }
+            let rem = m.node(cmp.a);
+            let rhs = m.node(cmp.b);
+            if rem.tag != core::Tag.scalar || localRef(m, rem.a) != param || rem.b == 0 ||
+                rhs.tag != core::Tag.constant || rhs.b != 0 { return false; }
+            let amount = m.node(rem.b);
+            if amount.tag != core::Tag.constant || amount.b != 0 { return false; }
+            var divisor = amount.a;
+            if rem.op == core::Op.bit_and && divisor != 0xffffffff && (divisor & (divisor + 1)) == 0 {
+                divisor += 1;
+            } else if rem.op != core::Op.rem || divisor == 0 { return false; }
+            if rhs.a >= divisor || (cmp.op == core::Op.not_equal && divisor != 2) { return false; }
+            reloc::unpatchableOperand(kc.unit, rem.b);
+            reloc::unpatchableOperand(kc.unit, cmp.b);
+            selection.stride = divisor;
+            selection.residue = if cmp.op == core::Op.not_equal { 1 - rhs.a } else { rhs.a };
+        }
+        selection.at = depth;
+    }
+    if kc.kind == 1 { g.recordInlined(kc.unit, kc.id); }
+    return true;
 }
 
 fn streamClosure(g: const Generator&, f: const Fn&, binding: u32) -> i64 {
@@ -5641,7 +5736,8 @@ fn streamMapTargets(g: const Generator&, f: const Fn&, kc: const KnownClosure&, 
 // another Step. Prove one emission and an unchanged accumulator on the
 // continuing path. The stop branch is unreachable only if the downstream
 // chain is itself proven to continue on every item.
-fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: u32, x: u32) -> i64 {
+fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: u32, x: u32,
+    selection: StreamSelection&) -> i64 {
     let kc .= f.known_closures[idx];
     let m .= g.units[kc.unit - 1];
     let state = m.node(stmts[0]);
@@ -5660,6 +5756,8 @@ fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: 
     if localRef(m, stopped) != updated { return -1; }
     let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[5]), StreamAdapter.forward);
     if localRef(m, continued) != updated { return -1; }
+    // A typed stream parameter inserts a yield of the original item.
+    if localRef(m, b) != item.a { selection.consecutive = false; }
     return lookupCapKC(g, f, kc, forward);
 }
 
@@ -5756,7 +5854,7 @@ let stream_pipeline_limit: u32 = 8;
 // prefix can skip input even if the remaining consumer is opaque. Only a
 // complete match ending in continue_with (push acc x) may cache the array.
 fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32,
-    bounds: StreamBound[8]&, depth: u32&) -> Ty {
+    bounds: StreamBound[8]&, depth: u32&, selection: StreamSelection&) -> Ty {
     var idx = first;
     var ty = payload;
     for _ in 0..stream_pipeline_limit {
@@ -5780,6 +5878,13 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
         if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return 0; }
         let stmts = m.children(steps_body);
         if stmts.len == 3 {
+            if m.node(stmts[1]).tag == core::Tag.if_stmt {
+                let pred, next = streamFilterTargets(g, f, kc, stmts, acc, x);
+                if next < 0 || !predictableFilter(g, f, pred, depth, selection) { return 0; }
+                idx = next;
+                continue;
+            }
+            selection.consecutive = false;
             let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
             if next < 0 || !pureStreamMapper(g, f, mapper, false) { return 0; }
             idx = next;
@@ -5791,13 +5896,15 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
             if pair.len != 2 || pair[0] != wasmty::u32_ { return 0; }
             let next, kind = streamCounterTarget(g, f, kc, stmts, acc, x);
             if kind == StreamBound.forward { return 0; }
+            // An earlier take counts raw items and can stop on a rejection.
+            if kind == StreamBound.take { selection.consecutive = false; }
             bounds[depth] = kind;
             ty = pair[1];
             idx = next;
         } else if stmts.len == 6 {
             ty = streamPayload(g, ty);
             if ty == 0 { return 0; }
-            idx = streamYieldTarget(g, f, idx, stmts, acc, x);
+            idx = streamYieldTarget(g, f, idx, stmts, acc, x, selection);
             if idx < 0 { return 0; }
             bounds[depth] = StreamBound.forward;
         } else { return 0; }
@@ -5806,8 +5913,8 @@ fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u3
     return 0;
 }
 
-fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32) -> bool {
-    for i in 0..depth {
+fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32, start: u32 = 0) -> bool {
+    for i in start..depth {
         if bounds[i] == StreamBound.skip { return true; }
     }
     return false;
@@ -5818,7 +5925,10 @@ fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val, require_skip
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
     var depth: u32 = 0;
-    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
+    // This is an inlining decision only. A candidate filter is worth
+    // following until the loop can prove (or reject) consecutive values.
+    var selection = StreamSelection { consecutive: true, .. };
+    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection);
     return (!require_skip && array != 0) || hasStreamSkip(bounds, depth);
 }
 
@@ -5900,7 +6010,7 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
 // zip and zip_with have already computed the shorter length. The
 // array/view-specific producers additionally guard the second read.
 fn streamLoopStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::LoopInfo,
-    iter: u32, state: u32, back: u32, zip_left: Val&, zip_right: Val&) -> u32 {
+    iter: u32, state: u32, back: u32, zip_left: Val&, zip_right: Val&, selection: StreamSelection&) -> u32 {
     var body = unwrapStreamBody(m, info.body);
     var result = back;
     var guard_binding: u32 = 0;
@@ -5926,6 +6036,7 @@ fn streamLoopStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::
     var used = false;
     var budget: i64 = 128;
     if !combined && guard_binding == 0 && isPureNonTrappingPushExpr(g, f, m, elem, iter, used, budget) {
+        selection.consecutive = info.kind == core::LoopKind.range && localRef(m, elem) == iter;
         return step;
     }
     if info.kind != core::LoopKind.range { return 0; }
@@ -5993,7 +6104,7 @@ fn streamTripCount(g: Generator&, source: Val, index: u32, end: u32, ptr_view_st
 // of each upstream take to the loop so it still delivers cancellation.
 // A producer can resume with later yields, so preserve any unspent skip.
 fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8]&,
-    at: u32, trip: u32, index: u32, ptr_view_step: u32) {
+    at: u32, trip: u32, index: u32, ptr_view_step: u32, range_step: u32 = 1, range_end: u32 = 0) {
     let count = w(g, state, (at as i64) + 1);
     // Clamp before adding to a nonzero start, including ranges near U32.max.
     let delta = local32(g, f);
@@ -6013,8 +6124,14 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
     lget(g, delta);
     let advanced = open(g, f, OP_if_);
     lget(g, index); lget(g, delta);
-    if ptr_view_step > 1 { i32Const(g, ptr_view_step); op(g, OP_i32_mul); }
-    op(g, OP_i32_add); lset(g, index);
+    let stride = if range_step > 1 { range_step } else { ptr_view_step };
+    if stride > 1 { i32Const(g, stride); op(g, OP_i32_mul); }
+    op(g, OP_i32_add);
+    if range_step > 1 {
+        // Only the one-past-last progression value can overflow.
+        lget(g, range_end); lget(g, delta); lget(g, trip); op(g, OP_i32_lt_u); op(g, OP_select);
+    }
+    lset(g, index);
     lget(g, trip); lget(g, delta); op(g, OP_i32_sub); lset(g, trip);
     lget(g, count); lget(g, delta); op(g, OP_i32_sub); lset(g, count);
     i32Const(g, 1); lset(g, w(g, state, 0));
@@ -6121,10 +6238,10 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
                 localRef(m, args[3]) != params[params.len - 1].binding { break; }
             continue;
         }
-        // map and take each bind the input driver and call it just once.
+        // map, filter and take each bind the input driver and call it just once.
         // matchStreamPipeline checks the callbacks and their counter layout.
         let take = name == "take" && stmts.len == 5;
-        if params.len != 4 || (!take && (name != "map" || stmts.len != 3)) { break; }
+        if params.len != 4 || (!take && ((name != "map" && name != "filter") || stmts.len != 3)) { break; }
         let pos = if take { 1 } else { 0 };
         let items = m.node(stmts[pos]);
         let out = m.node(stmts[pos + 1]);
@@ -6174,7 +6291,8 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
     var depth: u32 = 0;
     let first = streamClosure(g, f, params[2]);
-    let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
+    var selection = StreamSelection {};
+    let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth, selection);
     var prefix: u32 = 0;
     for i in 0..depth {
         if available == 0 { break; }
@@ -6240,10 +6358,58 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     return Error.none;
 }
 
+// Restrict the loop to the matching interval or progression. The start and
+// exclusive end stay physical U32 values, while trip now counts matches.
+fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, index: u32, end: u32&, trip: u32) {
+    let cmp = selection.comparison;
+    if cmp != core::Op.none {
+        let limit = if selection.from_local { selection.threshold } else { constLocal(g, f, selection.threshold) };
+        var successor = limit;
+        if cmp == core::Op.less_equal || cmp == core::Op.greater || cmp == core::Op.equal {
+            // U32.max cannot itself occur in a half-open U32 range.
+            successor = local32(g, f);
+            lget(g, limit); lget(g, limit); i32Const(g, 0xffffffff); op(g, OP_i32_ne);
+            op(g, OP_i32_add); lset(g, successor);
+        }
+        if cmp == core::Op.greater || cmp == core::Op.greater_equal || cmp == core::Op.equal {
+            let start = if cmp == core::Op.greater { successor } else { limit };
+            lget(g, start); lget(g, index);
+            lget(g, start); lget(g, index); op(g, OP_i32_gt_u); op(g, OP_select); lset(g, index);
+        }
+        if cmp == core::Op.less || cmp == core::Op.less_equal || cmp == core::Op.equal {
+            let stop = if cmp == core::Op.less { limit } else { successor };
+            // The original end can be a caller's local.
+            lget(g, stop); lget(g, end);
+            lget(g, stop); lget(g, end); op(g, OP_i32_lt_u); op(g, OP_select);
+            end = local32(g, f); lset(g, end);
+        }
+        streamTripCount(g, neverVal(), index, end, 0); lset(g, trip);
+    } else if selection.stride > 1 {
+        let d = selection.stride;
+        let r = selection.residue;
+        let rem = local32(g, f);
+        let lead = local32(g, f);
+        lget(g, index); i32Const(g, d); op(g, OP_i32_rem_u); lset(g, rem);
+        // lead = (r - index % d) mod d. Clamp before adding to index.
+        i32Const(g, r); lget(g, rem); op(g, OP_i32_sub);
+        i32Const(g, d); i32Const(g, 0);
+        lget(g, rem); i32Const(g, r); op(g, OP_i32_gt_u); op(g, OP_select);
+        op(g, OP_i32_add); lset(g, lead);
+        lget(g, lead); lget(g, trip);
+        lget(g, lead); lget(g, trip); op(g, OP_i32_lt_u); op(g, OP_select); lset(g, lead);
+        lget(g, index); lget(g, lead); op(g, OP_i32_add); lset(g, index);
+        lget(g, trip); lget(g, lead); op(g, OP_i32_sub); lset(g, trip);
+        // Round up without forming trip + d - 1, which can overflow.
+        lget(g, trip); i32Const(g, d); op(g, OP_i32_div_u);
+        lget(g, trip); i32Const(g, d); op(g, OP_i32_rem_u);
+        i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_add); lset(g, trip);
+    }
+}
+
 // The return value tells the caller whether to clear a cached append slot.
 // Seeking is independent of that cache and also works for other consumers.
 fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
-    source: Val, index: u32, end: u32, ptr_view_step: u32, allow_collect: bool = true) -> bool {
+    source: Val, index: u32, end: u32&, ptr_view_step: u32, range_step: u32&, allow_collect: bool = true) -> bool {
     if g.runtime_().has_fork || f.append_slot != 0xffffffff || info.pattern == 0 ||
         (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) { return false; }
     if info.kind == core::LoopKind.array && tagOf(g, source.ty) != wasmty::Tag.array &&
@@ -6259,12 +6425,19 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if pat.tag != core::PatternTag.bind { return false; }
     var left = neverVal();
     var right = neverVal();
-    let step = streamLoopStep(g, f, m, id, info, pat.a, carries[0].iteration, carries[0].backedge, left, right);
+    var selection = StreamSelection {};
+    let step = streamLoopStep(g, f, m, id, info, pat.a, carries[0].iteration, carries[0].backedge, left, right, selection);
     if step == 0 { return false; }
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
     var wrappers: u32 = 0;
-    let ty = matchStreamPipeline(g, f, streamClosure(g, f, step), payload, state.len - 1, bounds, wrappers);
+    if !allow_collect { selection.consecutive = false; }
+    var ty = matchStreamPipeline(g, f, streamClosure(g, f, step), payload, state.len - 1, bounds, wrappers, selection);
     var seekable = hasStreamSkip(bounds, wrappers);
+    if selection.at != 0xffffffff && !hasStreamSkip(bounds, wrappers, selection.at) {
+        // Keep the existing collection path unless we can seek in the matches.
+        selection.at = 0xffffffff;
+        ty = 0;
+    }
     let zipped = left.ty != wasmty::never;
     if seekable && zipped {
         seekable = scalarStreamSource(g, f, left, id) && scalarStreamSource(g, f, right, id);
@@ -6284,8 +6457,20 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
             guardStreamZip(g, f, right, end, fallback);
         }
         for i in 0..wrappers {
+            if i == selection.at {
+                // Even if every item is rejected, a nonempty traversal
+                // returns continue_with through the surrounding Steps.
+                for j in 0..(i + 1) {
+                    if j != 0 && bounds[j - 1] != StreamBound.forward { continue; }
+                    let more = w(g, state, j);
+                    i32Const(g, 1); lget(g, more); lget(g, trip); op(g, OP_select); lset(g, more);
+                }
+                selectStreamRange(g, f, selection, index, end, trip);
+                range_step = selection.stride;
+                reportDecision(g, f, id, "loop", "proven", "stream_filter_seek");
+            }
             if bounds[i] == StreamBound.skip {
-                emitStreamSkip(g, f, state, bounds, i, trip, index, ptr_view_step);
+                emitStreamSkip(g, f, state, bounds, i, trip, index, ptr_view_step, range_step, end);
             }
         }
         if zipped {

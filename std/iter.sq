@@ -440,10 +440,11 @@ pub func map (f: a -> b ! { | e })
 /// Keep only elements satisfying `pred`.
 @[inline]
 pub func filter (pred: a -> Bool ! { | e })
-  -> (source: (own acc -> (a -> Step acc ! { | e })) -> (own acc -> Step acc ! { | e }))
+  -> source
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (init: own acc): Step acc ! { | e } =>
-    use out <- source (func (acc: own acc) -> x =>
+    let items: [a] = source.drive_steps
+    use out <- items (func (acc: own acc) -> x =>
       use keep <- pred x
       if keep:
         use next <- step acc x

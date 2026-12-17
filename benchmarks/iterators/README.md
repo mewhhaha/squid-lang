@@ -339,3 +339,56 @@ tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/se
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/seek.mjs --helpers build/seek.wasm build/seek-before.wasm
 ```
+
+### Skipping predictable filter matches
+
+[filters.sq](filters.sq) sums the final eight of `n` matching items. Each
+case calls `iter.skip (n - 8)`. The input lengths differ. The even test
+reads from `0..2*n`, the shifted test from `5..3*n+5`, and the low-bit
+test from `0..4*n`. The two threshold cases select opposite halves of
+`0..2*n`. The window takes the first `n` even items from `0..4*n`.
+
+The [raw samples](filters.jsonl) compare the same source with
+[f3631dc6](https://github.com/mewhhaha/squid-lang/commit/f3631dc6cc7aa9c7d0edb2400055bc1750cdb2d4)
+and the updated compiler, each with its own standard library. The runner
+uses the host and sampling method above. It checks every sum, rotates
+the routes and records 100 rounds after 20 warm-ups.
+
+Median time per call in microseconds, including the invocation finish hook.
+
+| Predicate | 16,384 before | 16,384 after | 1,048,576 before | 1,048,576 after |
+|---|---:|---:|---:|---:|
+| `i % 2 == 0` | 23.285 | 0.032 | 1,334.767 | 0.042 |
+| `i % 3 == 2` from 5 | 31.779 | 0.038 | 2,457.787 | 0.049 |
+| `i >= n` | 20.750 | 0.030 | 1,349.963 | 0.039 |
+| `i < n` | 17.320 | 0.030 | 1,228.303 | 0.040 |
+| Even, then take n | 27.140 | 0.038 | 1,797.035 | 0.043 |
+| `(i & 3) == 1` | 34.220 | 0.032 | 2,530.251 | 0.037 |
+
+At 1,048,576 matches, directly computing the last eight even values took
+43 ns per call and the even filter took 42 ns. At eight matches, where
+there is no prefix to skip, the even filter took 33 ns before and 32 ns after.
+The extra positioning code grew this benchmark from 10,226 to 11,056 Wasm
+bytes. The existing `seek.sq` and `collect.sq` benchmarks produced identical
+Wasm on both compilers.
+
+For a threshold comparison, the compiler narrows the loop bounds. For a remainder
+or a low-bit mask, it computes the first matching value, the number of
+matches and the stride between them. The skip counts those matches.
+An oversized skip consumes only the matches available in the current
+range. The rest can carry over into a later range or a final yield.
+
+A source of arbitrary scores still needs to test its values. Predicting
+positions there would require more information, such as a separate index
+of matches. Building and maintaining that index costs time and memory.
+
+To reproduce, set `BASE` to a checkout of f3631dc6 with its release compiler built.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/filters.sq build/filters.wasm
+"$BASE/compiler-goose/build/squidc-goose" build-project benchmarks/iterators/filters.sq \
+  build/filters-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/seek.mjs --filters build/filters.wasm build/filters-before.wasm
+```

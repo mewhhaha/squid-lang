@@ -19777,6 +19777,18 @@ fn projectIteration(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, source
     return row, Error.none;
 }
 
+fn advanceLoopIndex(g: Generator&, index: u32, inc_step: u32, range_step: u32) {
+    lget(g, index);
+    i32Const(g, if range_step > 1 { range_step } else { inc_step });
+    op(g, OP_i32_add);
+    if range_step > 1 {
+        // A sparse range can step beyond U32.max on the final iteration.
+        i32Const(g, 0xffffffff);
+        lget(g, index); i32Const(g, 0xffffffff - range_step); op(g, OP_i32_le_u); op(g, OP_select);
+    }
+    lset(g, index);
+}
+
 recursive fn emitLoopCore(
     g: Generator&,
     f: Fn&,
@@ -19798,6 +19810,7 @@ recursive fn emitLoopCore(
     zipped_views: Vals = Vals {},
     zipped_starts: Words = Words {},
     allow_thresh_skip: bool = false,
+    range_step: u32 = 1,
 ) -> Error {
     let m .= g.units[f.unit - 1];
     if has_source && tagOf(g, source.ty) == wasmty::Tag.packed {
@@ -19818,7 +19831,7 @@ recursive fn emitLoopCore(
     var iv_rem_carries: u32[8] = [0xffffffff; 8];
     var iv_rem_curs: u32[8] = [0xffffffff; 8];
     var iv_rem_d_minus_1: u32[8] = [0xffffffff; 8];
-    if input_locals != 0 && !has_source {
+    if input_locals != 0 && !has_source && range_step == 1 {
         var prefix_budget: i64 = 32;
         var mandatory: u32 = 0xffffffff;
         if info.pattern == 0 || m.pattern(info.pattern).tag == core::PatternTag.bind {
@@ -19856,7 +19869,7 @@ recursive fn emitLoopCore(
             }
         }
     }
-    if has_index && !has_source && f.read_ramp_base == 0xffffffff && info.kind == core::LoopKind.range &&
+    if range_step == 1 && has_index && !has_source && f.read_ramp_base == 0xffffffff && info.kind == core::LoopKind.range &&
         info.pattern != 0 && m.pattern(info.pattern).tag == core::PatternTag.bind &&
         f.loop_reciprocals_len < 8 {
         let iv_binding = m.pattern(info.pattern).a;
@@ -19921,10 +19934,7 @@ recursive fn emitLoopCore(
             current = local32(g, f);
             lget(g, index);
             lset(g, current);
-            lget(g, index);
-            i32Const(g, inc_step);
-            op(g, OP_i32_add);
-            lset(g, index);
+            advanceLoopIndex(g, index, inc_step, range_step);
         }
         if ptr_view_step == 0 { range.index = current; }
         for at in reciprocal_mark..f.loop_reciprocals_len {
@@ -20216,10 +20226,7 @@ recursive fn emitLoopCore(
                 emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
             }
             if bottom_inc {
-                lget(g, index);
-                i32Const(g, inc_step);
-                op(g, OP_i32_add);
-                lset(g, index);
+                advanceLoopIndex(g, index, inc_step, range_step);
             }
             br(g, f, OP_br, top);
         }
@@ -22029,7 +22036,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             // Both versions of a read-only loop start at the same offset.
             // Keep the length proofs valid by leaving storage untouched.
             if has_index {
-                let _ = prepareStreamLoop(g, f, id, info, iteration, source, index, w(g, end, 0), ptr_view_step, false);
+                var limit = w(g, end, 0);
+                var step: u32 = 1;
+                let _ = prepareStreamLoop(g, f, id, info, iteration, source, index, limit, ptr_view_step, step, false);
             }
             var cond_emitted = false;
             for li in 0..le_count {
@@ -22155,8 +22164,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             popCheckedArraysAt(f, ramp_if);
             op(g, OP_else_);
         }
-        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step);
-        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff);
+        var range_step: u32 = 1;
+        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step, range_step);
+        let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff, range_step);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }

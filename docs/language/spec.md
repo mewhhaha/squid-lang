@@ -793,8 +793,8 @@ Range       = Expression ".." Expression
   source. Opening a suffix and omitting the prefix must be safe even if
   the factory is called at a later offset or an empty traversal never
   opens it. The wrapper drives an ordinary loop from offset zero.
-- `iter.map` and `iter.take` accept a seekable input directly. The result
-  of each adapter, including `iter.skip`, is a push stream. A traversal
+- `iter.map`, `iter.filter` and `iter.take` accept a seekable input directly.
+  The result of each adapter, including `iter.skip`, is a push stream. A traversal
   may combine successive offsets through one-to-one maps proven pure and
   nontrapping. A skip inside a take shortens the remaining limit by the
   number skipped, down to zero. Offsets never wrap. Any excess beyond
@@ -806,6 +806,12 @@ Range       = Expression ".." Expression
   subject to any known take or skip limits. Calls made to construct
   the stream still run in order. A stream type alone provides no
   guarantee about the cost of skipping.
+- A skip after a filter counts retained items. A traversal may jump
+  over the prefix if it can prove the matching positions and preserve
+  effects, traps and cancellation. For example, a constant nonzero
+  modulus and a fixed remainder can identify regularly spaced matches
+  on a consecutive `U32` range. Purity alone does not establish how many
+  values match. Any unspent count applies to later items in the stream.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`

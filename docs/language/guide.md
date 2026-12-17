@@ -1560,9 +1560,39 @@ The compiler can also skip through simple, nontrapping maps, typed helpers
 and zips with both inputs in bounds. An earlier `iter.take` still gets
 to stop the source at its limit.
 
-An upstream filter must test items to know which ones count. An upstream
-map that can trap or has effects must still run on skipped items. Look
-for `reason=stream_skip` in `--report-alloc` to see which loops can jump.
+An upstream map that can trap or has effects must still run on skipped
+items. Look for `reason=stream_skip` in `--report-alloc` to see which
+loops can jump.
+
+#### Skipping matches of a filter
+
+`iter.skip` counts **matches** when it follows `iter.filter`. On a
+consecutive `U32` range, Squid can sometimes compute the position of
+the next match directly.
+
+```squid
+import * as iter from "std/iter"
+
+func page_of_matches (offset: U32): #[U32] =>
+  return iter.range 5 35
+    |> iter.filter (func i => i % 3 == 2)
+    |> iter.skip offset
+    |> iter.take 3
+    |> iter.collect_array
+```
+
+`page_of_matches 4` skips 5, 8, 11 and 14, then returns `#[17, 20, 23]`.
+The compiler starts the loop at 17 and advances by three. It can also
+narrow the range for a comparison such as `i >= cutoff` or `i < limit`,
+and recognize low-bit tests such as `(i & 3) == 1`. Look for
+`reason=stream_filter_seek` in `--report-alloc`.
+
+A pure predicate can still need to read every item. For example, an
+array of scores can have any number of even values in its first ten
+slots. A map that changes the range values or a take before the filter
+can also prevent this optimization. Effectful predicates and operations
+that might trap, such as a remainder with an unknown divisor, still run
+in order.
 
 Filters and data-dependent stops can leave the output size unknown.
 Collection then grows on demand. If you have a useful estimate, supply
@@ -1615,8 +1645,9 @@ directly on the wrapper.
 Squid combines skips when it can see the pipeline and prove that any
 intervening mapper is pure and cannot trap. Simple arithmetic lambdas
 and named functions work. A mapper that logs each row or divides by a
-row value still runs on skipped rows. A filter may drop rows, so skipping
-its output requires running the predicate.
+row value still runs on skipped rows. A filter that always returns
+`true` lets the factory receive the requested offset. Other predicates
+require a separate proof about the values the producer yields.
 
 A helper can take a typed stream and return another one. This example
 uses the same `rows` factory.

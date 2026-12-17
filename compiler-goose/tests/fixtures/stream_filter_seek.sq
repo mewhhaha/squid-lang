@@ -1,0 +1,62 @@
+import * as iter from "std/iter"
+
+func third (i: U32): Bool => i % 3 == 2
+
+io window (n: U32): #[U32] =>
+  return iter.range 4 50 |> iter.filter third |> iter.take 9
+    |> iter.skip n |> iter.map (func i => i + 1) |> iter.skip 1 |> iter.collect_array
+
+func odds (xs: [U32]): [U32] => xs |> iter.filter (func i => i % 2 != 0)
+
+io typed (n: U32): #[U32] =>
+  return iter.range 3 21 |> iter.skip 1 |> odds |> iter.skip n |> iter.collect_array
+
+io cutoff (n: U32): #[U32] =>
+  return iter.range 3 21 |> iter.filter (func i => i >= n)
+    |> iter.skip 2 |> iter.take 4 |> iter.collect_array
+
+io inclusive (n: U32): #[U32] =>
+  return iter.range 3 21 |> iter.filter (func i => i <= n) |> iter.skip 1 |> iter.collect_array
+
+io sparse (n: U32): #[U32] =>
+  return iter.range 4294967278u32 4294967295u32
+    |> iter.filter (func i => i % 5 == 3) |> iter.skip n |> iter.collect_array
+
+io segments (n: U32): #[U32] =>
+  let source = produce:
+    for i in 10..20:
+      yield i
+    for i in 7..3:
+      yield i
+    for i in 1..13:
+      yield i
+    yield 33u32
+  return source |> iter.filter (func i => (i & 3) == 1) |> iter.skip n |> iter.collect_array
+
+io custom (n: U32): #[U32] =>
+  let source = iter.seekable (func offset =>
+    if offset != n: @panic "predicate accepts every item"
+    return iter.range offset 8)
+  return source |> iter.filter (func _ => true) |> iter.skip n |> iter.collect_array
+
+io values (n: U32): #[U32] =>
+  let source = iter.seekable (func offset => produce:
+    for i in offset..13:
+      yield (i * 3 + 1))
+  return source |> iter.filter (func x => x % 4 == 0) |> iter.skip n |> iter.collect_array
+
+io logged (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 0 10
+      |> iter.filter (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x % 2 == 0)
+      |> iter.skip n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+
+io modulo (divisor: U32): U32 =>
+  return iter.range 0 10 |> iter.filter (func x => x % divisor == 0)
+    |> iter.skip 3 |> iter.sum

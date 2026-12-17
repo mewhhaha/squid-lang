@@ -1,0 +1,25 @@
+import * as iter from "std/iter"
+
+io even (n: U32): U32 =>
+  return iter.range 0 (n * 2) |> iter.filter (func i => i % 2 == 0) |> iter.skip (n - 8) |> iter.sum
+
+func third (i: U32): Bool => i % 3 == 2
+
+io shifted (n: U32): U32 =>
+  return iter.range 5 (n * 3 + 5) |> iter.filter third |> iter.skip (n - 8) |> iter.sum
+
+io cutoff (n: U32): U32 =>
+  return iter.range 0 (n * 2) |> iter.filter (func i => i >= n) |> iter.skip (n - 8) |> iter.sum
+
+io bounded (n: U32): U32 =>
+  return iter.range 0 (n * 2) |> iter.filter (func i => i < n) |> iter.skip (n - 8) |> iter.sum
+
+io window (n: U32): U32 =>
+  return iter.range 0 (n * 4) |> iter.filter (func i => i % 2 == 0)
+    |> iter.take n |> iter.skip (n - 8) |> iter.sum
+
+io bit (n: U32): U32 =>
+  return iter.range 0 (n * 4) |> iter.filter (func i => (i & 3) == 1) |> iter.skip (n - 8) |> iter.sum
+
+io direct (n: U32): U32 =>
+  return iter.range (n - 8) n |> iter.map (func i => i * 2) |> iter.sum

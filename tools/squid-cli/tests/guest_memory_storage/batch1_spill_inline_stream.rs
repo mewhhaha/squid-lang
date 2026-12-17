@@ -487,6 +487,51 @@ fn stream_skip_preserves_residual_counts_cancellation_and_upstream_work() {
 }
 
 #[test]
+fn stream_filter_seek_counts_matches_and_preserves_partial_traversals() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_filter_seek.sq"
+    ));
+    for n in [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 19, 20, 21, 22, u32::MAX] {
+        let skip = n as usize;
+        assert_eq!(
+            guest.call("window", U32(n)).unwrap(),
+            words((5..50).step_by(3).take(9).skip(skip).map(|x| x + 1).skip(1))
+        );
+        assert_eq!(
+            guest.call("typed", U32(n)).unwrap(),
+            words((5..21).step_by(2).skip(skip))
+        );
+        assert_eq!(
+            guest.call("cutoff", U32(n)).unwrap(),
+            words((3..21).filter(|&x| x >= n).skip(2).take(4))
+        );
+        assert_eq!(
+            guest.call("inclusive", U32(n)).unwrap(),
+            words((3..21).filter(|&x| x <= n).skip(1))
+        );
+        assert_eq!(
+            guest.call("sparse", U32(n)).unwrap(),
+            words((u32::MAX - 17..u32::MAX).filter(|x| x % 5 == 3).skip(skip))
+        );
+        assert_eq!(
+            guest.call("segments", U32(n)).unwrap(),
+            words([13, 17, 1, 5, 9, 33].into_iter().skip(skip))
+        );
+        assert_eq!(guest.call("custom", U32(n)).unwrap(), words(n..8));
+        assert_eq!(
+            guest.call("values", U32(n)).unwrap(),
+            words([4, 16, 28].into_iter().skip(skip))
+        );
+        assert_eq!(
+            guest.call("logged", U32(n)).unwrap(),
+            words([10, (0..10).step_by(2).skip(skip).sum()])
+        );
+    }
+    assert_eq!(guest.call("modulo", U32(2)).unwrap(), U32(14));
+    guest.call_expect_trap("modulo", U32(0));
+}
+
+#[test]
 fn stream_seek_opens_the_requested_suffix_lazily_and_respects_stops() {
     let mut guest = run(include_str!(
         "../../../../compiler-goose/tests/fixtures/stream_seek.sq"
