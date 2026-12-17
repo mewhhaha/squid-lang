@@ -49,3 +49,17 @@ io bitmap_memory (input: &[U32]): #[U32] =>
   let mask = input.at 1
   let hits = iter.bitmap_filter (func x => (x & mask) == 1) (input.slice_clamped 3 input.length)
   return #[hits.length, hits.index_bytes]
+
+io adaptive (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let matches = iter.adaptive_filter (func x => (x.score & mask) == 1) xs
+  return query input matches
+
+io adaptive_memory (input: &[U32]): #[U32] =>
+  let mask = input.at 1
+  let hits = iter.adaptive_filter (func x => (x & mask) == 1) (input.slice_clamped 3 input.length)
+  let kind = case hits of
+    $iter.Positions _ => 0u32
+    $iter.Bitmap _ => 1u32
+  return #[hits.length, hits.index_bytes, kind]

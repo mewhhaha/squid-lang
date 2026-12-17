@@ -1625,9 +1625,9 @@ one `U32` position per match. A skip then takes constant time and each
 item read looks up its original row. Finish using the index before
 changing the source.
 
-For a dense selection, replace `iter.indexed_filter` with
-`iter.bitmap_filter`. The two indexes accept the same inputs and support
-the same page queries. Both expose `hits.length` for the match count and
+If you don't know how many rows will match, replace `iter.indexed_filter`
+with `iter.adaptive_filter` to minimize the stored index size. All three
+indexes support the same page queries, `hits.length` for the match count and
 `hits.index_bytes` for the logical size of the index, excluding the rows
 and unused capacity.
 
@@ -1635,9 +1635,18 @@ and unused capacity.
 |---|---|---|
 | `iter.indexed_filter` | 4 bytes per match | Read the matching position directly |
 | `iter.bitmap_filter` | 8 bytes per 64 rows plus 4 bytes per 512 rows, rounding each group up | Binary search the cumulative counts, then select a bit within one block |
+| `iter.adaptive_filter` | Smaller of the two payloads, with positions on ties | Use the selected index |
+
+The adaptive builder makes a bitmap first. If positions fit in the
+same space or less, it extracts them from the set bits without calling
+the predicate again. During that conversion both buffers can be live.
+Choose `iter.indexed_filter` directly for very sparse data when temporary
+memory matters.
 
 For 65,536 rows the bitmap takes 8,704 bytes. It saves space above
-2,176 matches (about 3.3%). Choose positions for sparse matches or
+2,176 matches (about 3.3%). The adaptive index uses positions through
+2,176 matches and switches to the bitmap at 2,177. This threshold
+depends on storage size. Choose positions for sparse matches or
 frequent individual lookups. The bitmap works well when many rows match
 and you read a few pages. Later items in a page come from the remaining
 set bits, so a long gap between matches can cost extra word reads.

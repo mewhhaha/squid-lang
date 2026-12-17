@@ -533,3 +533,84 @@ tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm
 ```
+
+## Adaptive index selection
+
+`iter.adaptive_filter` minimizes the logical size of the selected index.
+It evaluates the predicate once per row to build a bitmap, then extracts
+positions from the set bits if those positions fit in the same space or
+less. At a tie it uses positions for faster individual reads.
+
+For 65,536 rows the bitmap takes 8,704 bytes. The [runner](bitmap.mjs)
+checks both the selected constructor and the payload size against an
+independent calculation. It shuffles the row numbers once and varies
+only the low bit of each score to produce exact, nested sets of matches.
+
+| Matches | Fraction of rows | Selection | Index bytes |
+|---:|---:|:---|---:|
+| 512 | 0.781% | Positions | 2,048 |
+| 2,175 | 3.319% | Positions | 8,700 |
+| 2,176 | 3.320% | Positions | 8,704 |
+| 2,177 | 3.322% | Bitmap | 8,704 |
+| 32,768 | 50.000% | Bitmap | 8,704 |
+
+### Does the storage cutoff also minimize time?
+
+The [raw results](adaptive.jsonl) cover eleven densities. The first
+three timing columns measure row creation, index construction and reads
+of 32 late pages of eight rows. The last three estimate nanoseconds per
+single-row lookup over 32,768 scattered offsets after subtracting the
+median zero-query invocation, as in the bitmap benchmark above.
+
+| Matches | Positions (µs) | Bitmap (µs) | Adaptive (µs) | Positions (ns) | Bitmap (ns) | Adaptive (ns) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 107.5 | 113.4 | 112.2 | 6.8 | 25.9 | 12.3 |
+| 2,048 | 108.2 | 112.8 | 115.9 | 7.1 | 26.2 | 12.5 |
+| 2,175 | 106.7 | 113.4 | 115.9 | 7.1 | 30.7 | 12.3 |
+| 2,176 | 106.9 | 113.1 | 114.9 | 7.1 | 30.6 | 12.5 |
+| 2,177 | 105.8 | 113.4 | 112.3 | 7.2 | 29.7 | 34.4 |
+| 4,096 | 107.1 | 112.4 | 111.5 | 7.6 | 27.0 | 31.1 |
+| 6,144 | 107.7 | 111.5 | 110.0 | 8.1 | 34.9 | 38.9 |
+| 8,192 | 111.1 | 111.9 | 111.0 | 8.6 | 34.2 | 38.5 |
+| 10,240 | 112.1 | 111.1 | 109.8 | 9.2 | 36.6 | 40.1 |
+| 16,384 | 118.9 | 111.9 | 110.9 | 11.4 | 38.1 | 41.1 |
+| 32,768 | 256.2 | 113.0 | 110.8 | 10.9 | 40.5 | 45.5 |
+
+Moving from 2,176 to 2,177 matches saved four bytes over explicit
+positions, but adaptive lookup time rose from 12.5 to 34.4 ns. The
+explicit position index had the fastest individual reads throughout.
+For the 32-page workload, explicit positions and bitmaps were within
+1 µs of each other at 8,192 and 10,240 matches (12.5% and 15.625%).
+The timing crossover depends on the workload. At 50% density, adaptive
+indexing used 93.4% less payload and took 110.8 µs versus 256.2 µs for
+explicit positions.
+
+### Temporary memory
+
+During sparse conversion the bitmap and positions can coexist.
+A separate memory probe used 1,048,576 host-backed scores and a fresh
+64 KiB Wasm guest per call. The table shows final guest linear memory
+in KiB, including allocator capacity and runtime storage. It excludes
+the host input. The final guest size records page growth during the call.
+
+| Matches | Positions | Bitmap | Adaptive | Adaptive selection |
+|---:|---:|---:|---:|:---|
+| 512 | 64 | 192 | 192 | Positions |
+| 34,816 | 576 | 192 | 448 | Positions |
+| 34,817 | 576 | 192 | 192 | Bitmap |
+| 524,288 | 4,160 | 192 | 192 | Bitmap |
+
+Use explicit positions for very sparse data when working memory matters.
+The adaptive threshold concerns the selected payload, which excludes
+temporary allocations.
+
+The [Squid benchmark](bitmap.sq) uses the same host, timer, warm-ups and
+sampling method as the preceding bitmap measurements. To reproduce the
+threshold sweep, run the following commands from the repository root.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/bitmap.mjs build/bitmap.wasm --adaptive
+```

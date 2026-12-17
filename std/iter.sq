@@ -564,6 +564,45 @@ pub func BitmapIndex.stream_from (source: BitmapIndex a)
         bits := self & (bits - 1)
     return state
 
+/// A reusable selection with the smaller logical payload.
+pub type AdaptiveIndex a is data = $Positions (FilterIndex a) | $Bitmap (BitmapIndex a)
+
+/// Build the bitmap once. If positions fit in the same space or less,
+/// extract them from the set bits without running the predicate again.
+pub func adaptive_filter (pred: a -> Bool ! { | e }) -> values: AdaptiveIndex a ! { | e } =>
+  use bitmap <- bitmap_filter pred values
+  let count = bitmap.length
+  let position_limit = bitmap.index_bytes / 4
+  if count > position_limit:
+    return $Bitmap bitmap
+  let positions: #[U32] = Array.with_capacity count
+  for i in 0..bitmap.words.length:
+    let bits = bitmap.words[i]
+    for ever:
+      if bits == 0: break
+      positions := @storage.push self ((i << 6) + bits.trailing_zeros)
+      bits := self & (bits - 1)
+  return $Positions ($FilterIndex { values: bitmap.values, positions })
+
+pub func AdaptiveIndex.length (source: AdaptiveIndex a): U32 => case source of
+  $Positions index => index.length
+  $Bitmap index => index.length
+
+pub func AdaptiveIndex.index_bytes (source: AdaptiveIndex a): U32 => case source of
+  $Positions index => index.index_bytes
+  $Bitmap index => index.index_bytes
+
+@[inline]
+pub func AdaptiveIndex.stream_from (source: AdaptiveIndex a)
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    case source of
+      $Positions index =>
+        return use index.stream_from offset step seed
+      $Bitmap index =>
+        return use index.stream_from offset step seed
+
 /// Transform and keep elements where `f` returns `$Just value`.
 @[inline]
 pub func filter_map (f: a -> Maybe b ! { | e })

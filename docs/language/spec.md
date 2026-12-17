@@ -812,11 +812,16 @@ Range       = Expression ".." Expression
   modulus and a fixed remainder can identify regularly spaced matches
   on a consecutive `U32` range. Purity alone does not establish how many
   values match. Any unspent count applies to later items in the stream.
-- `iter.indexed_filter pred values` and `iter.bitmap_filter pred values`
-  eagerly visit an array or view in order, calling `pred` once per
-  element. Both indexes borrow the source and preserve match order.
+- `iter.indexed_filter`, `iter.bitmap_filter` and `iter.adaptive_filter`
+  take a predicate `pred` followed by an array or view. They
+  eagerly visit the input in order, calling `pred` once per element.
+  All three indexes borrow the source and preserve match order.
   `FilterIndex` stores positions. `BitmapIndex` stores a bit per row
-  and cumulative match counts. For either index, `length` counts matches
+  and cumulative match counts. `AdaptiveIndex` chooses `$Positions`
+  when the position payload is at most the bitmap payload, and
+  `$Bitmap` otherwise. For `n` rows and `m` matches, the two sizes in
+  bytes are `4 * m` and `8 * ceil(n / 64) + 4 * ceil(n / 512)`.
+  For each index, `length` counts matches
   and `index_bytes` counts the bytes occupied by the index entries,
   excluding the source, headers and unused capacity.
   Each traversal starts independently, with

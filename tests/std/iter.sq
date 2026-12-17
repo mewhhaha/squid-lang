@@ -399,3 +399,43 @@ test "bitmap filter evaluates a view once and handles full and empty selections"
   use test.eq "empty traversal" 0u32 (none |> iter.skip 0 |> iter.count)
   let absent = iter.bitmap_filter (func x => false) rows
   use test.eq "no matches" 0u32 (absent |> iter.skip 0 |> iter.count)
+
+@[test.suite]
+test "adaptive indexes favor positions on ties and include partial bitmap blocks":
+  let rows = @array.generate 513 (func i => i)
+  let tied = iter.adaptive_filter (func x => x >= 493) rows
+  let $iter.Positions positions = tied else:
+    use test.holds "20 positions fit in nine words and two ranks" false
+    return ()
+  use test.eq "position index size" 80u32 positions.index_bytes
+  use test.eq "last position" 512u32 (positions |> iter.skip 19 |> iter.sum)
+  let dense = iter.adaptive_filter (func x => x >= 492) rows
+  let $iter.Bitmap bitmap = dense else:
+    use test.holds "21 positions exceed the bitmap" false
+    return ()
+  use test.eq "bitmap match count" 21u32 bitmap.length
+  use test.eq "bitmap size" 80u32 dense.index_bytes
+  let page = dense |> iter.skip 19 |> iter.take 2 |> iter.collect_array
+  use test.eq "rank boundary" #[511u32, 512u32] page
+
+@[test.suite]
+test "adaptive filtering evaluates a view once and preserves match offsets":
+  let values = @array.generate 1026 (func i => i)
+  let (seen, pages) = @state.run 0u32 (func () =>
+    use hits <- iter.adaptive_filter (func x =>
+      use prior <- @state.get (func () => return 0u32)
+      use _ <- @state.set (prior + 1)
+      return x == prior + 1 and x % 64 == 0) (&values[1..1025])
+    let last = hits |> iter.skip 15 |> iter.sum
+    let page = hits |> iter.map (func x => x + 1)
+      |> iter.skip 6 |> iter.take 3 |> iter.skip 1 |> iter.collect_array
+    return (last, page, hits.length, hits.index_bytes))
+  let (last, page, count, bytes) = pages
+  use test.eq "once, in source order" 1024u32 seen
+  use test.eq "sparse match count" 16u32 count
+  use test.eq "position bytes" 64u32 bytes
+  use test.eq "last set bit" 1024u32 last
+  use test.eq "reusable suffix" #[513u32, 577u32] page
+  let none = iter.adaptive_filter (func x => false) values
+  use test.eq "zero matches" 0u32 none.index_bytes
+  use test.eq "empty traversal" 0u32 (none |> iter.skip 4294967295u32 |> iter.count)
