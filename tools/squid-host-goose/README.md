@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 4a676596](https://github.com/mewhhaha/wtime/commit/4a676596d8dcc1f45a2321acfb54b3bfc7302bbf).
+[wtime 18ea4b65](https://github.com/mewhhaha/wtime/commit/18ea4b65ff4df673e49fa53cbc350af85ec0de62).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -290,8 +290,59 @@ flat memory for register execution. Reaching that code would require
 sparse register accesses, frame accounting and a way to resume after a
 slow call without replaying prior side effects.
 
-A smaller experiment to try first is grouping adjacent local copies in
+The smaller opportunity was grouping adjacent local copies in
 the interpreter. Per-instruction counters found 88,800,365 executed
 `local.get` / `local.set` pairs in 55,953,405 runs. One dispatch per run
 could remove 32,846,960 dispatches (6.4%) while keeping the copies in
 order. Timing would need to account for the cost of recognizing runs.
+
+### Sparse register execution and slow calls
+
+[Wtime 18ea4b65](https://github.com/mewhhaha/wtime/commit/18ea4b65ff4df673e49fa53cbc350af85ec0de62)
+runs register code against private sparse memory zero and checks local
+slots against the active call chain. When a guarded callee needs the
+interpreter, wtime restores its callers at their saved return addresses.
+The guard can restart with its original arguments. The callers keep
+their prior writes. The register compiler requires an empty operand
+stack below the arguments at each call that may need this recovery.
+
+In the 65,536-element case, both `branch` bodies without indirect calls,
+two `join` bodies, `balance`, `drop_first` and `set_node` entered the
+register engine. Temporary counters recorded 2,665,473 register entries
+for those seven bodies. The engine restored callers 1,428 times.
+Both case replies matched the old host byte for byte.
+
+| Sparse operand dispatches | Before | After |
+|---|---:|---:|
+| Seven newly eligible bodies | 207,014,388 | 78,258 |
+| All bodies | 516,235,762 | 290,501,761 |
+
+Register loads can share a page lookup across consecutive words. This
+saved 86,966,034 lookups in the large case. On the 4,096-element
+`group` export, enabling this optimization reduced median user CPU time
+from 398.9 to 296.2 ms across five alternating pairs. The `monoid`
+export changed by less than 1%.
+
+The general interpreter also batches consecutive local copies in
+source order. With the register changes active, three alternating pairs
+gave median full-test CPU times of 10.621 s without batching and
+10.392 s with it. The difference was small and one pair favored the
+unbatched build.
+
+For the full rolling test, the release CLI ran each engine separately on
+one logical CPU, reversing order between runs. Figures include user
+and system CPU seconds for the CLI and its children. Each invocation
+passed both tests and all six assertions.
+
+| Run | Goose 4a676596 | Goose 18ea4b65 | Embedded Rust |
+|---|---:|---:|---:|
+| 1 | 13.796 | 10.720 | 10.252 |
+| 2 | 12.513 | 10.030 | 10.337 |
+| 3 | 12.100 | 8.836 | 8.275 |
+| Median | 12.513 | 10.030 | 10.252 |
+
+Goose used less CPU time than the previous host in every run, with a
+19.8% reduction in the median. The two current engines were close.
+The embedded engine won two of three comparisons. The largest remaining
+sources of sparse operand dispatches were the `branch` body with
+indirect calls (76.8 million) and `group` (71.4 million).
