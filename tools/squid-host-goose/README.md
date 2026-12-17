@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime b848327c](https://github.com/mewhhaha/wtime/commit/b848327c0868b481b45ce3e935c1b34eda963445).
+[wtime 4a676596](https://github.com/mewhhaha/wtime/commit/4a676596d8dcc1f45a2321acfb54b3bfc7302bbf).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -196,7 +196,61 @@ alternating order over three pairs, gave median CPU times of
 14.152 s before and 12.923 s after. Both tests and all six assertions
 passed in each run.
 
-The largest remaining group was functions exceeding the per-frame
-local limit. They accounted for 393.16 million operand dispatches with
-sparse memory. The `branch` and `balance` helpers alone accounted for
-356.88 million of those dispatches. They also access linear memory.
+At this revision, functions exceeding the per-frame local limit
+accounted for 393.16 million operand dispatches with sparse memory.
+The `branch` and `balance` helpers accounted for 356.88 million of them.
+
+### Local slots and sparse field accesses
+
+In the 65,536-element rolling case, the three `branch` and two `balance`
+bodies used 126–130 local slots each, including parameters. At entry to
+these helpers, at most 1,062 slots were live across all frames. The
+register compiler reserves the same share for each possible frame,
+giving 100 slots per frame at the default limits.
+
+A diagnostic build tried compiling each body and its direct callees
+after execution with the share raised to 256. None of the five became
+eligible. One `branch` uses `call_indirect`. The others call
+`runtime.stack`, whose guarded entry cannot serve as a register callee.
+Each `balance` depends on a rejected `branch`. All five also use linear
+memory. The runtime keeps the existing limits.
+
+On wtime `b848327c`, those bodies performed 135.51 million 32-bit field
+loads and 12.47 million stores through locals while memory was sparse.
+Of those accesses, 114.96 million continued a run using the same address
+local and the next word on the same page. [Wtime 4a676596](https://github.com/mewhhaha/wtime/commit/4a676596d8dcc1f45a2321acfb54b3bfc7302bbf)
+now shares a page lookup across such runs in the general interpreter.
+The cache held 10,800 bytes of run lengths for this module. The counts
+below come from temporary counters in the operand loop. The host replies
+matched byte for byte at both 4,096 and 65,536 elements.
+
+| Operand loop dispatches with sparse memory | Before | After | Reduction |
+|---|---:|---:|---:|
+| `branch` and `balance` | 356,883,659 | 241,922,666 | 32.2% |
+| All functions | 689,509,526 | 516,235,762 | 25.1% |
+
+For timing, the release CLI ran without counters on one logical CPU.
+Five alternating runs of each export at 4,096 elements gave these
+median user CPU times, including host startup.
+
+| Export | Before | After |
+|---|---:|---:|
+| `monoid` | 437.7 ms | 333.6 ms |
+| `group` | 491.1 ms | 424.8 ms |
+| `update` | 116.1 ms | 106.6 ms |
+
+The full rolling test ran one engine at a time, reversing the order
+between runs. Each run passed both tests and all six assertions. Times
+include user and system CPU seconds for the CLI and its children.
+
+| Run | Goose b848327c | Goose 4a676596 | Embedded Rust |
+|---|---:|---:|---:|
+| 1 | 18.170 | 13.812 | 10.237 |
+| 2 | 19.345 | 12.489 | 9.456 |
+| 3 | 21.969 | 13.147 | 9.507 |
+| Median | 19.345 | 13.147 | 9.507 |
+
+Median CPU time fell by 32%, leaving Goose 38% above the embedded
+engine. The baseline varied by almost four seconds, so compare builds
+within this series. The dispatch counts are a more stable measure of
+the work removed.
