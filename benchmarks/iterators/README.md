@@ -378,9 +378,8 @@ matches and the stride between them. The skip counts those matches.
 An oversized skip consumes only the matches available in the current
 range. The rest can carry over into a later range or a final yield.
 
-A source of arbitrary scores still needs to test its values. Predicting
-positions there would require more information, such as a separate index
-of matches. Building and maintaining that index costs time and memory.
+For arbitrary scores, see [seeking through arbitrary records](#seeking-through-arbitrary-records)
+for the cost of building and reusing a match index.
 
 To reproduce, set `BASE` to a checkout of f3631dc6 with its release compiler built.
 
@@ -391,4 +390,67 @@ tools/squid-cli/target/release/squid build benchmarks/iterators/filters.sq build
   build/filters-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/seek.mjs --filters build/filters.wasm build/filters-before.wasm
+```
+
+## Seeking through arbitrary records
+
+[The benchmark](indexed.sq) reads pages of eight matches from 65,536
+four-word rows. The [runner](indexed.mjs) supplies pseudorandom scores
+and checks every result against an independent JavaScript selection.
+Each timed invocation constructs the rows, performs one of the following
+strategies, and finishes the invocation.
+
+- **Scan** runs a lazy filter from the start for each page.
+- **Snapshot** copies the matching rows once with `array.filter` and
+  slices the resulting array directly for each page.
+- **Index** builds `iter.indexed_filter` once. Each `iter.skip` starts
+  at the requested match position and `iter.take` stops after eight rows.
+
+The [raw samples](indexed.jsonl) include setup and index construction
+even for a single page. With zero pages, the scan column measures row
+construction alone. The 32-page workload walks backwards from the last
+page. Longer runs cycle through 64 pages at either end of the matches.
+They compare only the two reusable selections.
+
+Median thread CPU time in microseconds per invocation on Node 24.19.0, Linux x86-64,
+Ryzen 7 7800X3D, CPU 4. The runner rotates workloads and strategies
+for 20 warm-up rounds and 100 measured rounds. To account for coarse CPU
+timers, each sample averages 32 independent invocations, except for the
+32-page scan which takes one invocation per sample. The raw samples also
+include wall time in nanoseconds. Other builds were active during the run.
+
+| Matches | Pages | Scan | Snapshot | Index |
+|---:|:---|---:|---:|---:|
+| 1,042 | Build only | 86.6 | 199.4 | 184.6 |
+| 1,042 | First page | 91.3 | 196.7 | 186.7 |
+| 1,042 | Last page | 324.2 | 191.8 | 184.5 |
+| 1,042 | 32 near end | 6,898.5 | 194.0 | 185.2 |
+| 1,042 | 4,096 near start | — | 311.4 | 519.4 |
+| 1,042 | 4,096 near end | — | 308.3 | 518.8 |
+| 32,988 | Build only | 90.9 | 451.2 | 383.1 |
+| 32,988 | First page | 89.7 | 451.2 | 383.7 |
+| 32,988 | Last page | 555.5 | 452.8 | 388.9 |
+| 32,988 | 32 near end | 14,905.5 | 456.9 | 387.1 |
+| 32,988 | 4,096 near start | — | 570.3 | 714.1 |
+| 32,988 | 4,096 near end | — | 572.8 | 706.0 |
+
+For 32 late pages, repeated filtering used about 37–39 times as much
+CPU time as indexing. For 4,096 pages of the dense selection, the index
+took about 714 µs near the start and 706 µs near the end. A copied
+snapshot took 573 µs near the end. Contiguous rows avoid the extra
+lookup on each read. For just the first page, lazy filtering won at
+both densities because it could stop early.
+
+The position array stores four bytes per match. At 32,988 matches its
+payload is 131,952 bytes. The row snapshot holds 527,808 bytes. These
+figures exclude array capacity, allocator overhead and the original rows.
+The index keeps those rows borrowed until the last use.
+
+Run these commands from the repository root after building the release CLI and compiler.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/indexed.sq build/indexed.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/indexed.mjs build/indexed.wasm
 ```

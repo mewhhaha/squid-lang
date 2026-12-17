@@ -452,6 +452,36 @@ pub func filter (pred: a -> Bool ! { | e })
       return continue_with acc) init
     return out
 
+/// A reusable selection in source order. The view borrows the original
+/// array and the index stores one U32 position per match.
+pub type FilterIndex a is data = $FilterIndex { values: &[a], positions: #[U32] }
+
+/// Test every element of an array or view once, eagerly. Use this for
+/// repeated seeks. Use filter for a lazy, single traversal.
+pub func indexed_filter (pred: a -> Bool ! { | e }) -> values: FilterIndex a ! { | e } =>
+  let positions: #[U32] = #[]
+  let n: U32 = values.length
+  for i in 0..n:
+    use keep <- pred (values.at i)
+    if keep:
+      positions := @storage.push self i
+  return $FilterIndex { values: values.view 0 n, positions }
+
+pub func FilterIndex.length (source: FilterIndex a): U32 => source.positions.length
+
+@[inline]
+pub func FilterIndex.stream_from (source: FilterIndex a)
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    for i in offset..source.positions.length:
+      use next <- step state.value (source.values.at source.positions[i])
+      state := next
+      if not state.more:
+        break
+    return state
+
 /// Transform and keep elements where `f` returns `$Just value`.
 @[inline]
 pub func filter_map (f: a -> Maybe b ! { | e })

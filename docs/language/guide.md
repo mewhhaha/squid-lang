@@ -1599,6 +1599,38 @@ Collection then grows on demand. If you have a useful estimate, supply
 it with `iter.collect_array_with_capacity estimate`. The estimate never
 limits how many items the stream can yield.
 
+#### Seeking in filtered data
+
+For repeated queries on the same array or view, `iter.indexed_filter`
+builds an index of matching positions. You can read the pages in any order.
+
+```squid
+import * as iter from "std/iter"
+
+func example (limit: U32): U32 =>
+  let scores = #[15u32, 72u32, 34u32, 81u32, 60u32, 42u32, 95u32]
+  let hits = iter.indexed_filter (func x => x >= limit) scores
+  let later = hits |> iter.skip 2 |> iter.take 2 |> iter.sum
+  let first = hits |> iter.take 2 |> iter.sum
+  return later + first
+```
+
+With a limit of 50, `hits.length` is four. The first query starts at
+60 and sums 60 and 95. The second sums 72 and 81. Neither query calls
+the predicate again.
+
+Building the index runs the predicate **immediately on every element**,
+in order, even if you only read one page. It borrows the source and stores
+one `U32` position per match. A skip then takes constant time and each
+item read looks up its original row. Finish using the index before
+changing the source.
+
+Use `iter.filter` for a single pass or to stop the predicate early.
+If you read the same pages thousands of times, `array.filter` can be
+faster because it stores the matching rows together. Indexing saves
+the most storage when the rows are large and you already need to keep
+them.
+
 #### Seeking in a custom producer
 
 If your producer can start at an item offset, wrap its factory with

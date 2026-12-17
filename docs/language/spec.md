@@ -812,6 +812,12 @@ Range       = Expression ".." Expression
   modulus and a fixed remainder can identify regularly spaced matches
   on a consecutive `U32` range. Purity alone does not establish how many
   values match. Any unspent count applies to later items in the stream.
+- `iter.indexed_filter pred values` eagerly visits an array or view in
+  order, calling `pred` once per element. The resulting `FilterIndex`
+  borrows the source and holds the matching positions in source order.
+  Its length counts matches. Each traversal starts independently, with
+  `stream_from` taking a zero-based match offset. Traversing the index
+  never reruns `pred`. The usual borrow rules apply until its last use.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`

@@ -1,0 +1,8 @@
+import * as iter from "std/iter"
+
+// Changing a score could invalidate the stored selection before the next page.
+io stale (offset: U32): U32 =>
+  let scores = #[7u32, 4u32, 3u32]
+  let matches = iter.indexed_filter (func x => x % 2 == 1) scores
+  scores[0] := 2
+  return matches |> iter.skip offset |> iter.sum

@@ -318,3 +318,41 @@ test "seekable preserves map effects before a discarded window":
     return result)
   use test.eq "mapped each discarded item" 4u32 seen
   use test.eq "no output" 0u32 total
+
+@[test.suite]
+test "an indexed filter evaluates the whole view once and reuses match offsets":
+  let scores = #[99u32, 7u32, 4u32, 7u32, 2u32, 5u32, 77u32]
+  let (seen, pages) = @state.run 0u32 (func () =>
+    use matches <- iter.indexed_filter (func x =>
+      use trace <- @state.get (func () => return 0u32)
+      use _ <- @state.set (trace * 10 + x)
+      return x % 2 == 1) (&scores[1..6])
+    let last = matches |> iter.skip (matches.length - 1) |> iter.sum
+    let first = matches |> iter.take 2 |> iter.collect_array
+    return (last, first))
+  use test.eq "predicate order" 74725u32 seen
+  let (last, first) = pages
+  use test.eq "last match" 5u32 last
+  use test.eq "duplicates" #[7u32, 7u32] first
+
+@[test.suite]
+test "indexed filters support loops, composed seeks and empty suffixes":
+  let rows = #[(5u32, 9u32), (1u32, 8u32), (3u32, 7u32), (4u32, 2u32)]
+  let matches = iter.indexed_filter (func (key, score) => key > 2) rows
+  let total = 0u32
+  for (key, score) in matches:
+    total := self + score
+  use test.eq "loop starts at zero" 18u32 total
+  use one <- matches |> iter.skip 1
+    |> iter.map (func (key, score) =>
+      use test.eq "stop after the requested row" 3u32 key
+      return score)
+    |> iter.take 1 |> iter.sum
+  use test.eq "middle match" 7u32 one
+  let page = matches |> iter.map (func (key, score) => score)
+    |> iter.skip 1 |> iter.take 2 |> iter.skip 1 |> iter.collect_array
+  use test.eq "skip counts matches" #[2u32] page
+  let past = matches |> iter.skip 4294967295u32 |> iter.count
+  use test.eq "overshoot" 0u32 past
+  let none = iter.indexed_filter (func x => false) rows
+  use test.eq "no matches" 0u32 (none |> iter.skip 0 |> iter.count)

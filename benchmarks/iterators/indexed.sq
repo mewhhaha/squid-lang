@@ -1,0 +1,47 @@
+import * as array from "std/array"
+import * as iter from "std/iter"
+
+type Row is data = $Row { key: U32, score: U32, a: U32, b: U32 }
+
+// The host supplies the query count, selection mask and starting match
+// offset followed by the scores. Charge all routes for creating the rows.
+func rows (input: &[U32]): #[Row] =>
+  let scores = input.slice_clamped 3 input.length
+  return @array.generate scores.length (func i =>
+    $Row { key: i, score: scores.at i, a: i + 1, b: i * 7 })
+
+func checksum (row: Row): U32 => row.key + row.score + row.a + row.b
+
+io scan (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let total = 0u32
+  for i in 0..(input.at 0):
+    let offset = (input.at 2) - (i % 64) * 8
+    let page = iter.from_view xs |> iter.filter (func x => (x.score & mask) == 1)
+      |> iter.skip offset |> iter.take 8 |> iter.map checksum |> iter.sum
+    total := self + page
+  return total
+
+io snapshot (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let matches = array.filter (func x => (x.score & mask) == 1) xs
+  let total = 0u32
+  for i in 0..(input.at 0):
+    let offset = (input.at 2) - (i % 64) * 8
+    let page = matches.slice_clamped offset (offset + 8)
+      |> iter.from_view |> iter.map checksum |> iter.sum
+    total := self + page
+  return total
+
+io indexed (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let matches = iter.indexed_filter (func x => (x.score & mask) == 1) xs
+  let total = 0u32
+  for i in 0..(input.at 0):
+    let offset = (input.at 2) - (i % 64) * 8
+    let page = matches |> iter.skip offset |> iter.take 8 |> iter.map checksum |> iter.sum
+    total := self + page
+  return total
