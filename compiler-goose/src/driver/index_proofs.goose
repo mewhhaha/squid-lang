@@ -6151,6 +6151,28 @@ fn check(units: const Module[:], skip: const bool[:]) -> Failure, err::Error {
     return failure, error;
 }
 
+// A scalar application can have no initial access obligations. Check the
+// current Core on every revision. An unknown tag, indirect invocation or
+// call outside the inspected application keeps the full strict pass.
+fn scalarProject(units: const Module[:], skip: const bool[:]) -> bool {
+    for m, i in units {
+        if skip.len != 0 && skip[i] { continue; }
+        for n, id in m.nodes {
+            match n.tag {
+                invalid, constant, reference, scalar, logical, if_value, if_stmt,
+                block_, suite, bind, return_ => {},
+                call => {
+                    let target = referenceTarget(units, m, m.call(id as u32).target);
+                    if target.binding == 0 || target.unit == 0 || target.unit > units.len ||
+                        (skip.len != 0 && skip[target.unit - 1]) { return false; }
+                },
+                _ => { return false; },
+            }
+        }
+    }
+    return true;
+}
+
 // Keep the speculative project pass off large builds. Candidate tables are
 // private until every caller obligation has been checked. A rejected pass
 // is rebuilt without inferred preconditions, including forwarded marks.
@@ -6205,6 +6227,7 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
     var needs: Requirement[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
     var visited: bool[>..<] = [];
+    let scalar_only = !opportunistic_mode && scalarProject(units, skip);
     var pass = ProofPass {opportunistic: opportunistic_mode, caller_facts: caller_facts, units: units, needs: needs, heads: heads, visited: visited, ..};
     while true {
         for m, i in units {
@@ -6228,6 +6251,7 @@ fn checkProject(units: const Module[:], skip: const bool[:], opportunistic_mode:
                 }
                 continue;
             }
+            if scalar_only { continue; }
             var failed, error = checkUnit(units, m, pass);
             if error != err::Error.none || failed.node != 0 {
                 failed.unit = m.unit;

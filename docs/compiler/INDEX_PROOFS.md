@@ -1069,6 +1069,14 @@ retry leaves only the emitter's local optimizations.
 The walk skips projects above 64 modules, 65,536 total Core nodes or
 8,192 non-library nodes. It records at most 64 distinct requirements.
 These limits bound the work and leave the large game on the local path.
+
+Strict builds scan the current application Core on every revision. When
+all nodes are simple scalar operations, control flow, bindings, references
+or direct calls within that application, there are no initial access
+obligations. The compiler can skip the application proof walk while still
+checking independent library counting passes. Any unrecognized operation
+or unresolved call restores the full walk.
+
 With `--report-alloc`, `index-proof` gives candidate and published counts,
 whether caller evidence was rolled back and whether the project exceeded
 the size budget. Candidates count potentially relevant Core operations,
