@@ -1,0 +1,51 @@
+import * as iter from "std/iter"
+
+type Row is data = $Row { key: U32, score: U32, a: U32, b: U32 }
+
+// Header words are the query count, selection mask and page width.
+func rows (input: &[U32]): #[Row] =>
+  let scores = input.slice_clamped 3 input.length
+  return @array.generate scores.length (func i =>
+    $Row { key: i, score: scores.at i, a: i + 1, b: i * 7 })
+
+func checksum (row: Row): U32 => row.key + row.score + row.a + row.b
+
+// Repeat the previous 32-page workload or spread probes over all valid starts.
+func query (input: &[U32]) -> matches: U32 =>
+  let queries = input.at 0
+  let width = input.at 2
+  let size: U32 = matches.length
+  let total = size
+  for i in 0..queries:
+    let offset = if queries == 32 then size - (i + 1) * width
+      else (i * 2654435761u32) % (size - width + 1)
+    let page = matches |> iter.skip offset |> iter.take width |> iter.map checksum |> iter.sum
+    total := self + page
+  return total
+
+io rows_only (input: &[U32]): U32 =>
+  let xs = rows input
+  return checksum (xs.at (xs.length - 1))
+
+io positions (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let matches = iter.indexed_filter (func x => (x.score & mask) == 1) xs
+  return query input matches
+
+io bitmap (input: &[U32]): U32 =>
+  let xs = rows input
+  let mask = input.at 1
+  let matches = iter.bitmap_filter (func x => (x.score & mask) == 1) xs
+  return query input matches
+
+// Use host-backed scores directly to isolate index storage from row storage.
+io positions_memory (input: &[U32]): #[U32] =>
+  let mask = input.at 1
+  let hits = iter.indexed_filter (func x => (x & mask) == 1) (input.slice_clamped 3 input.length)
+  return #[hits.length, hits.index_bytes]
+
+io bitmap_memory (input: &[U32]): #[U32] =>
+  let mask = input.at 1
+  let hits = iter.bitmap_filter (func x => (x & mask) == 1) (input.slice_clamped 3 input.length)
+  return #[hits.length, hits.index_bytes]

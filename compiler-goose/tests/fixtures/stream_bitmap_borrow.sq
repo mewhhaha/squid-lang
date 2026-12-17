@@ -1,0 +1,8 @@
+import * as iter from "std/iter"
+
+// A bitmap retains a view, even when the changed score originally failed the filter.
+io stale (offset: U32): U32 =>
+  let scores = #[7u32, 4u32, 3u32]
+  let matches = iter.bitmap_filter (func x => x % 2 == 1) scores
+  scores[1] := 5
+  return matches |> iter.skip offset |> iter.sum

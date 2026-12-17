@@ -356,3 +356,46 @@ test "indexed filters support loops, composed seeks and empty suffixes":
   use test.eq "overshoot" 0u32 past
   let none = iter.indexed_filter (func x => false) rows
   use test.eq "no matches" 0u32 (none |> iter.skip 0 |> iter.count)
+
+@[test.suite]
+test "bitmap seeks across empty blocks, word boundaries and a short final word":
+  let rows = @array.generate 2051 (func i => i)
+  let hits = iter.bitmap_filter (func x =>
+    x == 63 or x == 64 or x == 511 or x == 1536 or x == 2048 or x == 2050) rows
+  use test.eq "match count" 6u32 hits.length
+  use test.eq "33 words and five ranks" 284u32 hits.index_bytes
+  let page = hits |> iter.skip 3 |> iter.take 2 |> iter.collect_array
+  use test.eq "repeated ranks" #[1536u32, 2048u32] page
+  use first <- hits |> iter.skip 2
+    |> iter.map (func x =>
+      use test.eq "visit only the requested match" 511u32 x
+      return x)
+    |> iter.take 1 |> iter.sum
+  use test.eq "stop before the gap" 511u32 first
+  let all = hits |> iter.skip 0 |> iter.collect_array
+  use test.eq "in source order" #[63u32, 64u32, 511u32, 1536u32, 2048u32, 2050u32] all
+  use test.eq "at end" 0u32 (hits |> iter.skip 6 |> iter.count)
+  use test.eq "past end" 0u32 (hits |> iter.skip 4294967295u32 |> iter.count)
+
+@[test.suite]
+test "bitmap filter evaluates a view once and handles full and empty selections":
+  let rows = @array.generate 1026 (func i => i)
+  let (seen, value) = @state.run 0u32 (func () =>
+    use hits <- iter.bitmap_filter (func x =>
+      use prior <- @state.get (func () => return 0u32)
+      use _ <- @state.set (prior + 1)
+      return x == prior + 1) (&rows[1..1025])
+    let last = hits |> iter.skip 1023 |> iter.sum
+    let page = hits |> iter.map (func x => x + 1)
+      |> iter.skip 510 |> iter.take 5 |> iter.skip 1 |> iter.collect_array
+    return (last, page))
+  use test.eq "once per input" 1024u32 seen
+  let (last, page) = value
+  use test.eq "high bit of final word" 1024u32 last
+  use test.eq "cross a rank boundary" #[513u32, 514u32, 515u32, 516u32] page
+  let empty: #[U32] = #[]
+  let none = iter.bitmap_filter (func x => true) empty
+  use test.eq "empty index" 0u32 none.length
+  use test.eq "empty traversal" 0u32 (none |> iter.skip 0 |> iter.count)
+  let absent = iter.bitmap_filter (func x => false) rows
+  use test.eq "no matches" 0u32 (absent |> iter.skip 0 |> iter.count)

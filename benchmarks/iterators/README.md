@@ -454,3 +454,82 @@ tools/squid-cli/target/release/squid build benchmarks/iterators/indexed.sq build
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/indexed.mjs build/indexed.wasm
 ```
+
+## Bitmap and position indexes
+
+[The bitmap benchmark](bitmap.sq) compares `iter.bitmap_filter` and
+`iter.indexed_filter` on the same 65,536 four-word rows and pseudorandom
+scores as the preceding benchmark. The bitmap stores 64 rows per word
+and one cumulative match count per eight words. To seek, it binary
+searches the counts and finds the requested set bit within that block.
+It only performs this search once per page.
+
+### Memory
+
+The [runner](bitmap.mjs) builds each index over host-backed scores in
+a fresh Wasm instance so the guest does not need to allocate the rows.
+It checks each index's `index_bytes` against the expected payload and
+records the guest linear memory size before and after the call. All
+guests started at 64 KiB.
+
+| Matches | Positions payload | Bitmap payload | Final guest memory, positions | Final guest memory, bitmap |
+|---:|---:|---:|---:|---:|
+| 1,042 | 4,168 B | 8,704 B | 64 KiB | 64 KiB |
+| 2,068 | 8,272 B | 8,704 B | 128 KiB | 64 KiB |
+| 32,988 | 131,952 B | 8,704 B | 576 KiB | 64 KiB |
+
+The payload excludes unused capacity and headers. Guest memory includes
+the runtime, allocator, space from growing arrays and the result packet.
+It grows in 64 KiB pages and does not shrink at invocation end. These
+measurements exclude host input memory.
+
+The bitmap uses 8,192 bytes for bits plus 512 bytes for cumulative counts.
+At 2,176 matches its payload equals the position array. At 32,988 matches
+it saves 93.4%. For sparse selections, storing positions saves space.
+
+### Build and lookup time
+
+All times below use median wall time per invocation. The first two columns
+of timings estimate build time by subtracting the median time to create
+the rows alone from the time to create the rows and index. The last two
+include creating the rows, building the index and reading 32 pages of
+eight matches backwards from the last page.
+
+| Matches | Build positions (µs) | Build bitmap (µs) | 32 pages, positions (µs) | 32 pages, bitmap (µs) |
+|---:|---:|---:|---:|---:|
+| 1,042 | 61.6 | 66.1 | 106.3 | 117.1 |
+| 2,068 | 59.3 | 63.8 | 104.6 | 114.4 |
+| 32,988 | 211.9 | 64.3 | 256.5 | 111.1 |
+
+For lookup costs, each invocation reads 32,768 pages at offsets spread
+across the selection by a multiplicative hash. Subtracting the median
+zero-query invocation and dividing by 32,768 gives the estimated cost
+per page, including offset calculation, row reads and checksum.
+
+| Matches | One row, positions (ns) | One row, bitmap (ns) | Eight rows, positions (ns) | Eight rows, bitmap (ns) |
+|---:|---:|---:|---:|---:|
+| 1,042 | 6.7 | 28.8 | 45.4 | 78.4 |
+| 2,068 | 7.2 | 32.8 | 47.5 | 66.9 |
+| 32,988 | 9.0 | 36.1 | 50.3 | 75.8 |
+
+The bitmap built faster on the dense data and won the 32-page workload.
+The position index had lower lookup costs at every density. For many
+reads of the same selection, consider how much memory you can spend
+to avoid the bitmap search.
+
+The [raw results](bitmap.jsonl) include thread CPU time in microseconds
+and wall time in nanoseconds. The runner rotates routes and workloads,
+checks every checksum against JavaScript, and records 60 rounds after
+12 warm-ups. Each sample averages 128 calls for row creation alone, 48
+for builds and short runs, or six for long runs. Each call includes
+the invocation finish hook. Other builds were active on this Linux
+x86-64 Ryzen 7 7800X3D host running Node 24.19.0.
+
+Run from the repository root with the release CLI and compiler built.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/bitmap.mjs build/bitmap.wasm
+```

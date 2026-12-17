@@ -469,6 +469,9 @@ pub func indexed_filter (pred: a -> Bool ! { | e }) -> values: FilterIndex a ! {
 
 pub func FilterIndex.length (source: FilterIndex a): U32 => source.positions.length
 
+/// Logical index payload in bytes, excluding the borrowed rows and spare capacity.
+pub func FilterIndex.index_bytes (source: FilterIndex a): U32 => source.positions.length * 4
+
 @[inline]
 pub func FilterIndex.stream_from (source: FilterIndex a)
   -> (offset: U32)
@@ -480,6 +483,85 @@ pub func FilterIndex.stream_from (source: FilterIndex a)
       state := next
       if not state.more:
         break
+    return state
+
+/// A dense selection. Each rank counts matches through the end of
+/// eight bitmap words (512 rows), including a partial final block.
+pub type BitmapIndex a is opaque = {
+  values: &[a],
+  words: #[U64],
+  ranks: #[U32],
+}
+
+/// Evaluate the predicate once per row in order and retain one bit per row.
+pub func bitmap_filter (pred: a -> Bool ! { | e }) -> values: BitmapIndex a ! { | e } =>
+  let n: U32 = values.length
+  let word_count = (n >> 6) + (if (n & 63) == 0 then 0 else 1)
+  let words: #[U64] = Array.with_capacity word_count
+  let ranks: #[U32] = Array.with_capacity ((word_count + 7) >> 3)
+  let count = 0u32
+  for i in 0..word_count:
+    let base = i << 6
+    let bits = 0u64
+    let width = if n - base < 64 then n - base else 64
+    for bit in 0..width:
+      use keep <- pred (values.at (base + bit))
+      bits := self | ((if keep then 1u64 else 0u64) << bit.to_u64)
+    words := @storage.push self bits
+    count := self + bits.count_ones
+    if (i & 7) == 7 or i + 1 == word_count:
+      ranks := @storage.push self count
+  return $BitmapIndex { values: values.view 0 n, words, ranks }
+
+pub func BitmapIndex.length (source: BitmapIndex a): U32 =>
+  let n = source.ranks.length
+  return if n == 0 then 0 else source.ranks.at (n - 1)
+
+/// Logical bytes in the bitmap and rank directory, excluding the borrowed rows.
+pub func BitmapIndex.index_bytes (source: BitmapIndex a): U32 =>
+  source.words.length * 8 + source.ranks.length * 4
+
+// Find the first block whose cumulative count exceeds the offset.
+// Equal counts can span any number of empty blocks.
+func bitmap_start (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
+  let lo = 0u32
+  let hi = ranks.length
+  for ever:
+    if lo >= hi: break
+    let mid = (lo + hi) >> 1
+    if ranks.at mid <= offset:
+      lo := mid + 1
+    else:
+      hi := mid
+  let before = if lo == 0 then 0 else ranks.at (lo - 1)
+  return (lo << 3, offset - before)
+
+@[inline]
+pub func BitmapIndex.stream_from (source: BitmapIndex a)
+  -> (offset: U32)
+  -> (step: own acc -> (a -> Step acc ! { | e }))
+  -> (seed: own acc): Step acc ! { | e } =>
+    let state = continue_with seed
+    // Drop whole words before clearing the low set bits in the target word.
+    // After that, enumerate the suffix without searching the directory again.
+    let (start, skip) = bitmap_start source.ranks offset
+    for i in start..source.words.length:
+      let bits = source.words[i]
+      if skip != 0:
+        let count = bits.count_ones
+        if skip >= count:
+          skip := self - count
+          continue
+        for _ in 0..skip:
+          bits := self & (bits - 1)
+        skip := 0
+      for ever:
+        if bits == 0: break
+        let pos = (i << 6) + bits.trailing_zeros
+        use next <- step state.value (source.values.at pos)
+        state := next
+        if not state.more: return state
+        bits := self & (bits - 1)
     return state
 
 /// Transform and keep elements where `f` returns `$Just value`.

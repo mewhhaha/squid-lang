@@ -812,10 +812,14 @@ Range       = Expression ".." Expression
   modulus and a fixed remainder can identify regularly spaced matches
   on a consecutive `U32` range. Purity alone does not establish how many
   values match. Any unspent count applies to later items in the stream.
-- `iter.indexed_filter pred values` eagerly visits an array or view in
-  order, calling `pred` once per element. The resulting `FilterIndex`
-  borrows the source and holds the matching positions in source order.
-  Its length counts matches. Each traversal starts independently, with
+- `iter.indexed_filter pred values` and `iter.bitmap_filter pred values`
+  eagerly visit an array or view in order, calling `pred` once per
+  element. Both indexes borrow the source and preserve match order.
+  `FilterIndex` stores positions. `BitmapIndex` stores a bit per row
+  and cumulative match counts. For either index, `length` counts matches
+  and `index_bytes` counts the bytes occupied by the index entries,
+  excluding the source, headers and unused capacity.
+  Each traversal starts independently, with
   `stream_from` taking a zero-based match offset. Traversing the index
   never reruns `pred`. The usual borrow rules apply until its last use.
 - A stream comprehension can be written directly with bare brackets

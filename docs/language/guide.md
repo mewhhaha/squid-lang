@@ -1625,6 +1625,23 @@ one `U32` position per match. A skip then takes constant time and each
 item read looks up its original row. Finish using the index before
 changing the source.
 
+For a dense selection, replace `iter.indexed_filter` with
+`iter.bitmap_filter`. The two indexes accept the same inputs and support
+the same page queries. Both expose `hits.length` for the match count and
+`hits.index_bytes` for the logical size of the index, excluding the rows
+and unused capacity.
+
+| Index | Storage | Starting a page |
+|---|---|---|
+| `iter.indexed_filter` | 4 bytes per match | Read the matching position directly |
+| `iter.bitmap_filter` | 8 bytes per 64 rows plus 4 bytes per 512 rows, rounding each group up | Binary search the cumulative counts, then select a bit within one block |
+
+For 65,536 rows the bitmap takes 8,704 bytes. It saves space above
+2,176 matches (about 3.3%). Choose positions for sparse matches or
+frequent individual lookups. The bitmap works well when many rows match
+and you read a few pages. Later items in a page come from the remaining
+set bits, so a long gap between matches can cost extra word reads.
+
 Use `iter.filter` for a single pass or to stop the predicate early.
 If you read the same pages thousands of times, `array.filter` can be
 faster because it stores the matching rows together. Indexing saves
