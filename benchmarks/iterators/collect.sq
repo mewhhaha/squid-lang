@@ -1,0 +1,37 @@
+import * as iter from "std/iter"
+
+io bare (n: U32): #[U32] =>
+  return [x * 3 + 1 | x <- 0..n] |> iter.collect_array
+
+io via_map (n: U32): #[U32] =>
+  return iter.range 0 n |> iter.map (func x => x * 3 + 1) |> iter.collect_array
+
+io array (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return [x * 3 + 1 | x <- xs] |> iter.collect_array
+
+io view (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return iter.from_view (&xs[0..n]) |> iter.map (func x => x * 3 + 1) |> iter.collect_array
+
+func transform (xs: [U32]): [U32] =>
+  [x * 3 + 1 | x <- xs]
+
+io typed (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return transform xs |> iter.collect_array
+
+io written (n: U32): #[U32] =>
+  let source = produce:
+    for x in 0..n:
+      yield (x * 3 + 1)
+  return source |> iter.collect_array
+
+io filtered (n: U32): #[U32] =>
+  return [x * 3 + 1 | x <- 0..n, x % 2 == 0] |> iter.collect_array
+
+io chained (n: U32): #[U32] =>
+  return iter.range 0 n
+    |> iter.map (func x => x * 3)
+    |> iter.map (func x => x + 1)
+    |> iter.collect_array

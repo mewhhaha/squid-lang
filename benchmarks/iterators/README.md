@@ -89,3 +89,49 @@ interleaves the two builds in alternating forward and reverse order for 13
 rounds. It measures CPU time on the calling thread to exclude time descheduled
 on a busy machine. The recorded system was under load, so small differences
 between equivalent routes should be treated as noise.
+
+## Collecting scalar streams
+
+[collect.sq](collect.sq) transforms 16,384 integers and returns an owned
+array. Each of the first six loops emits one scalar per input. The compiler
+reserves room before entering the loop and omits the per-item growth check.
+The typed helper carries nested stop state that the current optimizer does
+not recognize. The filter keeps only the even inputs. Both use checked pushes.
+
+The table compares [d0edbf3e](https://github.com/mewhhaha/squid-lang/commit/d0edbf3e908d7db3d1c062efe8c303d68c2149cd)
+with the compiler in this change, using the same standard library. Each row
+reports median elapsed microseconds per invocation and the final size of
+guest linear memory in 64 KiB pages. Memory includes the result packet.
+The two-map case also benefits from keeping both maps inline.
+
+| Source | Before (µs) | After (µs) | Paired change | Pages |
+|---|---:|---:|---:|---:|
+| Range comprehension | 46.55 | 11.37 | -75.6% | 5 → 4 |
+| Producer with a loop | 46.29 | 11.32 | -75.6% | 5 → 4 |
+| One map | 70.90 | 11.62 | -83.2% | 5 → 4 |
+| Two maps | 329.20 | 23.22 | -93.1% | 5 → 4 |
+| Array comprehension | 73.71 | 14.69 | -79.3% | 6 → 5 |
+| View and map | 118.22 | 82.69 | -31.0% | 6 → 5 |
+| Typed stream helper | 95.23 | 104.54 | -0.5% | 6 → 6 |
+| Filter | 73.69 | 76.08 | -0.1% | 3 → 3 |
+
+[Raw pairs](collect.jsonl) are in nanoseconds, baseline first. The runner
+alternates execution order, discards 20 warm-up pairs and records 100 pairs
+per case. It times reset and guest execution, then verifies every result
+element outside the timed interval. Each case starts with fresh instances.
+These measurements used Node 24.19.0 on Linux x86-64, Ryzen 7 7800X3D, CPU 4.
+The paired change is the median percentage change within each pair.
+The typed helper and filter have identical Wasm instructions before and
+after. Both paired changes are below 1% in magnitude, even though the
+separate medians vary with the load on the machine.
+
+To reproduce from the repository root with the release CLI and two compilers,
+set `BASELINE` to the earlier compiler executable and run the following.
+
+```sh
+export SQUID_HOME="$PWD"
+cli=tools/squid-cli/target/release/squid
+SQUIDC_BIN="$BASELINE" "$cli" build benchmarks/iterators/collect.sq build/before.wasm
+SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" "$cli" build benchmarks/iterators/collect.sq build/after.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/collect.mjs build/before.wasm build/after.wasm
+```

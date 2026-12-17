@@ -5451,7 +5451,7 @@ struct StreamReduction {
 
 // A push stream carries Step acc. Only optimize adapters whose structure
 // proves that every visited element continues, including rejected elements.
-fn stepAccumulator(g: Generator&, value: Val) -> Ty {
+fn streamPayload(g: Generator&, value: Val) -> Ty {
     if tagOf(g, value.ty) != wasmty::Tag.nominal || (value.len != 2 && value.len != 3) { return 0; }
     let cases, err = g.types.variants(value.ty);
     if err != Error.none || cases.len != 1 { return 0; }
@@ -5460,7 +5460,12 @@ fn stepAccumulator(g: Generator&, value: Val) -> Ty {
         g.types.findField(payload, g.types.fieldName("more")) != 0 ||
         g.types.findField(payload, g.types.fieldName("value")) != 1 ||
         g.types.recordField(payload, 0).ty != wasmty::boolean { return 0; }
-    let acc = g.types.recordField(payload, 1).ty;
+    return g.types.recordField(payload, 1).ty;
+}
+
+fn stepAccumulator(g: Generator&, value: Val) -> Ty {
+    let acc = streamPayload(g, value);
+    if acc == 0 { return 0; }
     if value.len == 2 && acc == wasmty::u32_ { return acc; }
     if value.len == 3 && tagOf(g, acc) == wasmty::Tag.tuple {
         let pair = g.types.tupleItems(acc);
@@ -5519,7 +5524,7 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, keep: bool) -> u32, u
 }
 
 // next = step state.value x; state = next; if not state.more: break
-fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32) -> u32 {
+fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32, allow_return: bool = false) -> u32 {
     let n = m.node(body);
     if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return 0; }
     let stmts = m.children(body);
@@ -5534,6 +5539,7 @@ fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32) -> u32 {
     if test.tag != core::Tag.scalar || test.op != core::Op.not_ ||
         !streamField(m, test.a, back, "more") { return 0; }
     let exit = m.node(unwrapSingleBody(m, guard_node.b));
+    if allow_return && exit.tag == core::Tag.return_ && localRef(m, exit.a) == back { return invoke.b; }
     if exit.tag != core::Tag.break_ || exit.a != loop_id || exit.op == core::Op.continue_ { return 0; }
     return invoke.b;
 }
@@ -5590,6 +5596,123 @@ fn binaryStreamBody(m: const Module&, id: u32) -> u32, u32, u32 {
     if inner == 0 || m.node(inner).tag != core::Tag.closure { return 0, 0, 0; }
     let closure = m.closure(inner);
     return outer.parameter.binding, closure.parameter.binding, closure.body;
+}
+
+// Match y = f x, next = step acc y, return next. Both the SIMD
+// reducer and the array collector need the two captured closures.
+fn streamMapTargets(g: const Generator&, f: const Fn&, kc: const KnownClosure&, stmts: const u32[:], acc: u32, x: u32) -> i64, i64 {
+    let m .= g.units[kc.unit - 1];
+    if stmts.len != 3 { return -1, -1; }
+    let map = m.node(stmts[0]);
+    let next = m.node(stmts[1]);
+    if map.tag != core::Tag.bind || map.c >= 2 || next.tag != core::Tag.bind || next.c >= 2 ||
+        m.node(stmts[2]).tag != core::Tag.return_ || localRef(m, peelStreamExpr(m, stmts[2])) != next.a { return -1, -1; }
+    let apply = m.node(map.b);
+    if apply.tag != core::Tag.apply || localRef(m, apply.b) != x { return -1, -1; }
+    let ok, forward, a, b = matchCurriedApply2(m, next.b);
+    if !ok || localRef(m, a) != acc || localRef(m, b) != map.a { return -1, -1; }
+    let mapper = lookupCapKC(g, f, kc, localRef(m, apply.a));
+    return mapper, lookupCapKC(g, f, kc, forward);
+}
+
+// A map forwards exactly one element to its captured step. Require a pure
+// mapper and a terminal continue_with (push acc x), so no intervening call
+// can stop the loop or invalidate the destination while its base is cached.
+fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64) -> bool {
+    var idx = first;
+    for _ in 0..8 {
+        if idx < 0 { return false; }
+        let kc = f.known_closures[idx];
+        if kc.kind != 2 || !g.hasUnit(kc.unit) { return false; }
+        let m .= g.units[kc.unit - 1];
+        let acc, x, body = binaryStreamBody(m, kc.id);
+        if body == 0 { return false; }
+        if kc.cap_count == 0 {
+            let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), false);
+            if push == 0 || m.node(push).tag != core::Tag.storage { return false; }
+            let kind, err = ops::opFromCode(m.node(push).c);
+            let args = m.children(push);
+            return err == squid_error::Error.none && kind == ops::Op.push && args.len == 2 &&
+                localRef(m, args[0]) == acc && localRef(m, args[1]) == x;
+        }
+        let steps_body = unwrapStreamBody(m, body);
+        if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return false; }
+        let stmts = m.children(steps_body);
+        let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
+        if mapper < 0 || next < 0 { return false; }
+        let mk = f.known_closures[mapper];
+        if mk.kind != 2 || mk.cap_count != 0 || !g.hasUnit(mk.unit) { return false; }
+        let mm .= g.units[mk.unit - 1];
+        if mm.node(mk.id).tag != core::Tag.closure { return false; }
+        let cl = mm.closure(mk.id);
+        var used = false;
+        var budget: i64 = 128;
+        if !isPureNonTrappingPushExpr(g, f, mm, peelStreamExpr(mm, cl.body), cl.parameter.binding, used, budget) { return false; }
+        idx = next;
+    }
+    return false;
+}
+
+fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    source: Val, index: u32, end: u32, ptr_view_step: u32) -> bool {
+    if g.runtime_().has_fork || f.append_slot != 0xffffffff || info.pattern == 0 ||
+        (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) { return false; }
+    if info.kind == core::LoopKind.array && tagOf(g, source.ty) != wasmty::Tag.array &&
+        tagOf(g, source.ty) != wasmty::Tag.view { return false; }
+    let m .= g.units[f.unit - 1];
+    let carries = m.loopCarries(id);
+    if carries.len != 1 || carries[0].backedge == 0 { return false; }
+    let state = g.s.vals[iteration.start];
+    if state.len != 3 { return false; }
+    let ty = streamPayload(g, state);
+    if ty == 0 || tagOf(g, ty) != wasmty::Tag.array { return false; }
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind { return false; }
+    let rhs = streamStepCall(m, unwrapStreamBody(m, info.body), carries[0].backedge, id, true);
+    let ok, step, acc, elem = matchCurriedApply2(m, rhs);
+    if !ok || !streamField(m, acc, carries[0].iteration, "value") { return false; }
+    var used = false;
+    var budget: i64 = 128;
+    if !isPureNonTrappingPushExpr(g, f, m, elem, pat.a, used, budget) || !streamCollectsOnce(g, f, streamClosure(g, f, step)) { return false; }
+    let item, eerr = elementOf(g, f, ty, id);
+    if eerr != Error.none || !isScalarTag(tagOf(g, item)) { return false; }
+    let size, serr = stride(g, f, item, id);
+    if serr != Error.none || size == 0 { return false; }
+    let slot = w(g, state, 1);
+    let gen = w(g, state, 2);
+    if findDirectArrayBySlot(f, slot) >= 0 { return false; }
+    let trip = local32(g, f);
+    if ptr_view_step != 0 {
+        lget(g, w(g, source, 3));
+    } else {
+        lget(g, end); lget(g, index); op(g, OP_i32_sub);
+        i32Const(g, 0);
+        lget(g, end); lget(g, index); op(g, OP_i32_gt_u); op(g, OP_select);
+    }
+    ltee(g, trip);
+    let nonempty = open(g, f, OP_if_);
+    let entry = local32(g, f);
+    let length = local32(g, f);
+    let base = local32(g, f);
+    lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
+    loadI32(g, rt::entry_length); lset(g, length);
+    // Include previous yields. Reject wraparound before reserve checks the
+    // element and byte limits and establishes mutability.
+    lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
+    lget(g, slot); lget(g, gen);
+    lget(g, length); lget(g, trip); op(g, OP_i32_add);
+    i32Const(g, size); callf(g, g.runtime_().reserve);
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
+    popCheckedArraysAt(f, nonempty);
+    close(g, f);
+    invalidateCheckedContainers(f);
+    f.append_slot = slot;
+    f.append_generation = gen;
+    f.append_entry = entry;
+    f.append_base = base;
+    f.append_length = length;
+    reportDecision(g, f, id, "capacity", "proven", "stream_collect");
+    return true;
 }
 
 fn streamOp(g: Generator&, m: const Module&, id: u32) -> core::Op {
@@ -5741,7 +5864,6 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
         if kch.len != 3 { return false; }
         let ks0 = km.node(kch[0]);
         let ks1 = km.node(kch[1]);
-        let ks2 = km.node(kch[2]);
         if ks0.tag != core::Tag.bind || ks0.c >= 2 { return false; }
         if pushes && !pair && ks1.tag == core::Tag.if_stmt {
             let divisor, next = streamFilter(g, f, kc, kch, p_acc, p_x);
@@ -5750,18 +5872,7 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
             kc_idx = next;
             continue;
         }
-        if ks1.tag != core::Tag.bind || ks1.c >= 2 { return false; }
-        let ret_node = peelStreamExpr(km, kch[2]);
-        if ks2.tag != core::Tag.return_ || localRef(km, ret_node) != ks1.a { return false; }
-        let y_b = ks0.a;
-        let fn_app = km.node(ks0.b);
-        if fn_app.tag != core::Tag.apply || localRef(km, fn_app.b) != p_x { return false; }
-        let f_cap_b = localRef(km, fn_app.a);
-        let iok, istep_cap_b, ia0, ia1 = matchCurriedApply2(km, ks1.b);
-        if !iok || localRef(km, ia0) != p_acc || localRef(km, ia1) != y_b { return false; }
-
-        let f_kc = lookupCapKC(g, f, kc, f_cap_b);
-        let next_kc = lookupCapKC(g, f, kc, istep_cap_b);
+        let f_kc, next_kc = streamMapTargets(g, f, kc, kch, p_acc, p_x);
         if f_kc < 0 || next_kc < 0 { return false; }
         let fk = f.known_closures[f_kc];
         if fk.kind != 2 || fk.cap_count != 0 || !g.hasUnit(fk.unit) { return false; }

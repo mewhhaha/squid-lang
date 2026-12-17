@@ -5780,6 +5780,46 @@
    "wasm_bytes": 4714,
    "wasm_sha256": "cd3071d6f28f501f5276c296d42d74f89c1e3246ed40c9f77ed17693d623f2e3"
   },
+  "stream_collect.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 1637,
+     "body_lowerings": 1669,
+     "check_occurs_steps": 29771,
+     "checker": {
+      "associated_steps": 491902,
+      "inference_steps": 536510,
+      "instantiations": 5030,
+      "memo_declined": 0,
+      "memo_hits": 4,
+      "memo_misses": 3,
+      "obligations_appended": 830,
+      "pending_peak": 197,
+      "projection_memo_hits": 0,
+      "shared_uses": 13,
+      "use_expansions": 10
+     },
+     "core_nodes": 17389,
+     "effect_rows": 27571,
+     "emitted_functions": 40,
+     "filename": "stream_collect.sq",
+     "files": 13,
+     "imported_schemes": 391,
+     "kind": "compilation",
+     "row_versions": 8404,
+     "source_bytes": 230711,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 41471,
+     "type_nodes": 106049,
+     "type_versions": 13148,
+     "wasm_bytes": 8999
+    }
+   ],
+   "wasm_bytes": 8999,
+   "wasm_sha256": "7c1efe1dcd1272e42baa313387eaf52eb9c3928f8c4485d9faf3699403f3488d"
+  },
   "validated_indices.sq": {
    "exit": 0,
    "records": [

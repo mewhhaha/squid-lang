@@ -22150,7 +22150,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             popCheckedArraysAt(f, ramp_if);
             op(g, OP_else_);
         }
+        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamCollect(g, f, id, info, iteration, source, index, end_loc, ptr_view_step);
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff);
+        if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }
         if cerr != Error.none { return neverVal(), cerr; }
     }

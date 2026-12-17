@@ -1,0 +1,25 @@
+import * as iter from "std/iter"
+
+io ranged (n: U32): #[U32] =>
+  return [x * 3 + 1 | x <- 3..n] |> iter.collect_array
+
+io mapped (n: U32): #[U32] =>
+  if n == 0: return #[]
+  let xs = @array.generate n (func i => i)
+  return iter.from_view (&xs[1..n])
+    |> iter.map (func x => x * 2)
+    |> iter.map (func x => x + 1)
+    |> iter.collect_array
+
+io prefixed (n: U32): #[U32] =>
+  let source = produce:
+    yield 42u32
+    for i in 0..n:
+      yield i
+  return source |> iter.collect_array_with_capacity 2
+
+io limited (n: U32): #[U32] =>
+  return iter.range 0 n
+    |> iter.filter (func i => i % 2 == 0)
+    |> iter.take 3
+    |> iter.collect_array

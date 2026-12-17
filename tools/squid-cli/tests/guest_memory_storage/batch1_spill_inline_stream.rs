@@ -353,3 +353,28 @@ io main (n: U32): U32 =>
     let mut guest = GuestInstance::new(result.wasm()).unwrap();
     assert_eq!(guest.call("main", U32(2048)).unwrap(), U32(240));
 }
+
+#[test]
+fn stream_collection_respects_offsets_prefixes_and_early_stop() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_collect.sq"
+    ));
+    for n in [0, 1, 3, 4, 17, 16_384] {
+        assert_eq!(
+            guest.call("ranged", U32(n)).unwrap(),
+            words((3..n).map(|i| i * 3 + 1))
+        );
+        assert_eq!(
+            guest.call("mapped", U32(n)).unwrap(),
+            words((1..n).map(|i| i * 2 + 1))
+        );
+        assert_eq!(
+            guest.call("prefixed", U32(n)).unwrap(),
+            words(std::iter::once(42).chain(0..n))
+        );
+    }
+    assert_eq!(
+        guest.call("limited", U32(u32::MAX)).unwrap(),
+        words([0, 2, 4])
+    );
+}

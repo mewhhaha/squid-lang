@@ -1504,6 +1504,27 @@ func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
+Use `iter.collect_array` when you need an owned array. For example, each
+input here contributes exactly one `U32`.
+
+```squid
+import * as iter from "std/iter"
+
+func collect_squares (n: U32): #[U32] =>
+  return [x * x | x <- 0u32..n] |> iter.collect_array
+```
+
+For simple loops over ranges, arrays and views, the compiler can reserve
+room once and skip the growth check on each push. It can follow simple
+one-to-one `iter.map` calls too. Look for `reason=stream_collect` in the
+compiler's `--report-alloc` output. This optimization depends on the
+compiler seeing the loop and the collector together.
+
+Filters and early stops can produce far fewer items than the input length.
+Collection then grows on demand. If you have a useful estimate, supply it
+with `iter.collect_array_with_capacity estimate`. The estimate never limits
+how many items the stream can yield.
+
 Use `produce:` to return a lazy push source. The body starts when a
 consumer asks for items. The default form needs no import.
 
