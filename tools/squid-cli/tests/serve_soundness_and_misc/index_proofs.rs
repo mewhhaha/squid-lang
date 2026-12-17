@@ -3101,3 +3101,29 @@ io run (n: U32): U32 =>
         guest(&build).call_expect_trap("run", U32(1));
     }
 }
+
+#[test]
+fn scalar_replay_rechecks_new_bounds_obligations_and_recovers() {
+    let scalar = "io read (i: U32): U32 => i * 31\n";
+    let opts = BuildOptions::default();
+    let (_project, mut client) = new_session(scalar, opts.clone());
+    client.build().unwrap().assert_ok();
+    let indexed = "io read (i: U32): U32 =>\n  let xs = #[7u32]\n  return xs[i]\n";
+    for source in [
+        indexed,
+        scalar,
+        &indexed.replace("xs[i]", "xs[0]"),
+        indexed,
+        scalar,
+    ] {
+        let retained = update(&mut client, source);
+        let fresh = overlay_build(source, &opts, 30);
+        assert_eq!(retained.ok, fresh.ok);
+        if source == indexed {
+            assert_eq!(retained.diagnostics[0].code, "index_proof_required");
+        } else {
+            retained.assert_ok();
+            assert_eq!(retained.wasm(), fresh.wasm());
+        }
+    }
+}
