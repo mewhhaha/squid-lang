@@ -182,3 +182,33 @@ SQUIDC_BIN="$BASELINE" "$cli" build benchmarks/iterators/collect.sq build/before
 SQUIDC_BIN="$PWD/compiler-goose/build/squidc-goose" "$cli" build benchmarks/iterators/collect.sq build/after.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/collect.mjs build/before.wasm build/after.wasm
 ```
+
+### Jumping over skipped items
+
+The [raw pairs](collect-skip.jsonl) compare [cd67d222](https://github.com/mewhhaha/squid-lang/commit/cd67d2220ad29810e38ad7f7b54a3933a7fc7d5a)
+with the compiler that advances the source index before the loop. Use the
+commands above with `BASELINE` built at cd67d222. The runner checks each
+returned array or checksum. It records 100 alternating pairs after 20
+warm-up pairs on Node 24.19.0, Linux x86-64, Ryzen 7 7800X3D, CPU 4.
+Machine load varied between runs. Compare times within each pair.
+
+| Pipeline | Before (µs) | After (µs) | Paired change |
+|---|---:|---:|---:|
+| Range → skip → sum | 19.97 | 0.23 | -98.9% |
+| Array → typed helper → skip → sum | 21.69 | 1.46 | -93.2% |
+| Host view → skip → sum | 21.00 | 0.21 | -99.0% |
+| Array and view → zip_with → skip → sum | 25.67 | 4.14 | -83.8% |
+| Range → skip → collect | 42.34 | 22.07 | -47.9% |
+| Range → skip → take → collect | 55.44 | 32.63 | -41.0% |
+
+The sums keep the last eight of 16,384 items. The array cases include
+generating the inputs. The host view reads preloaded U32s. The collection
+cases skip 16,384 items and return the next 16,384. Guest memory size
+was unchanged in all 24 cases. The benchmark module grew by 352 bytes
+(37,627 to 37,979).
+
+The jump uses the remaining skip count at loop entry. It leaves the final
+item of an earlier `take` to the loop so the producer still receives its
+stop signal. Zips check both input lengths before jumping. A filter,
+effectful callback or potentially trapping operation ahead of `skip`
+keeps the original traversal.

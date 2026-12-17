@@ -4252,7 +4252,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                 if direct.len < 2 { return neverVal(), false, Error.none; }
                 let seed = g.s.vals[direct.start + direct.len - 1];
                 let step = g.s.vals[direct.start + direct.len - 2];
-                if !knownStreamCollector(g, f, step, seed) { return neverVal(), false, Error.none; }
+                if !knownStreamPipeline(g, f, step, seed) { return neverVal(), false, Error.none; }
             }
             same_target_count += 1;
             if same_target_count >= 3 {

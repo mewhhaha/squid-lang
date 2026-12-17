@@ -1545,6 +1545,25 @@ pairs and collects the remaining three. Swapping `take` and `skip` would
 leave two. Skipping more items than the source contains leaves an empty
 array. Taking zero items never starts the source.
 
+For a forward range or a scalar array or view, `iter.skip` can jump
+directly to the first item you need. For example, this sum visits only
+the last eight values of a million-item range.
+
+```squid
+import * as iter from "std/iter"
+
+func sum_tail (): U32 =>
+  return iter.range 0 1000000 |> iter.skip 999992 |> iter.sum
+```
+
+The compiler can also skip through simple, nontrapping maps, typed helpers
+and zips with both inputs in bounds. An earlier `iter.take` still gets
+to stop the source at its limit.
+
+An upstream filter must test items to know which ones count. An upstream
+map that can trap or has effects must still run on skipped items. Look
+for `reason=stream_skip` in `--report-alloc` to see which loops can jump.
+
 Filters and data-dependent stops can leave the output size unknown.
 Collection then grows on demand. If you have a useful estimate, supply
 it with `iter.collect_array_with_capacity estimate`. The estimate never

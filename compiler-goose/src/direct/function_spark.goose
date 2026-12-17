@@ -5749,86 +5749,82 @@ fn streamCounterTarget(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: co
 }
 
 // Bound the closure walk, including the terminal collector.
-let stream_collect_limit: u32 = 8;
+let stream_pipeline_limit: u32 = 8;
 
-// A map forwards exactly one element to its captured step. Require a pure
-// mapper, proven counter updates and a terminal continue_with (push acc x).
-// No intervening call may invalidate the cached destination.
-fn matchStreamCollector(g: Generator&, f: Fn&, first: i64, wrappers: u32, bounds: StreamBound[8]&) -> bool {
+// Walk callbacks and their flat state together. Each forwarding Step adds
+// a more flag, each counter a U32, and a pure map adds no state. A proven
+// prefix can skip input even if the remaining consumer is opaque. Only a
+// complete match ending in continue_with (push acc x) may cache the array.
+fn matchStreamPipeline(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32,
+    bounds: StreamBound[8]&, depth: u32&) -> Ty {
     var idx = first;
-    var remaining = wrappers;
-    for _ in 0..stream_collect_limit {
-        if idx < 0 { return false; }
+    var ty = payload;
+    for _ in 0..stream_pipeline_limit {
+        if idx < 0 || ty == 0 { return 0; }
         let kc = f.known_closures[idx];
-        if kc.kind != 2 || !g.hasUnit(kc.unit) { return false; }
+        if kc.kind != 2 || !g.hasUnit(kc.unit) { return 0; }
         let m .= g.units[kc.unit - 1];
         let acc, x, body = binaryStreamBody(m, kc.id);
-        if body == 0 { return false; }
+        if body == 0 { return 0; }
         if kc.cap_count == 0 {
-            if remaining != 0 { return false; }
+            if words != depth + 2 || tagOf(g, ty) != wasmty::Tag.array { return 0; }
             let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), StreamAdapter.forward);
-            if push == 0 || m.node(push).tag != core::Tag.storage { return false; }
+            if push == 0 || m.node(push).tag != core::Tag.storage { return 0; }
             let kind, err = ops::opFromCode(m.node(push).c);
             let args = m.children(push);
-            return err == squid_error::Error.none && kind == ops::Op.push && args.len == 2 &&
-                localRef(m, args[0]) == acc && localRef(m, args[1]) == x;
+            if err != squid_error::Error.none || kind != ops::Op.push || args.len != 2 ||
+                localRef(m, args[0]) != acc || localRef(m, args[1]) != x { return 0; }
+            return ty;
         }
         let steps_body = unwrapStreamBody(m, body);
-        if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return false; }
+        if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return 0; }
         let stmts = m.children(steps_body);
-        if remaining != 0 && stmts.len == 4 {
-            let next, kind = streamCounterTarget(g, f, kc, stmts, acc, x);
-            if next < 0 { return false; }
-            bounds[wrappers - remaining] = kind;
+        if stmts.len == 3 {
+            let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
+            if next < 0 || !pureStreamMapper(g, f, mapper, false) { return 0; }
             idx = next;
-            remaining -= 1;
             continue;
         }
-        if remaining != 0 && stmts.len == 6 {
+        if depth >= words { return 0; }
+        if stmts.len == 4 && tagOf(g, ty) == wasmty::Tag.tuple {
+            let pair = g.types.tupleItems(ty);
+            if pair.len != 2 || pair[0] != wasmty::u32_ { return 0; }
+            let next, kind = streamCounterTarget(g, f, kc, stmts, acc, x);
+            if kind == StreamBound.forward { return 0; }
+            bounds[depth] = kind;
+            ty = pair[1];
+            idx = next;
+        } else if stmts.len == 6 {
+            ty = streamPayload(g, ty);
+            if ty == 0 { return 0; }
             idx = streamYieldTarget(g, f, idx, stmts, acc, x);
-            remaining -= 1;
-            continue;
-        }
-        let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
-        if next < 0 || !pureStreamMapper(g, f, mapper, false) { return false; }
-        idx = next;
+            if idx < 0 { return 0; }
+            bounds[depth] = StreamBound.forward;
+        } else { return 0; }
+        depth += 1;
+    }
+    return 0;
+}
+
+fn hasStreamSkip(bounds: const StreamBound[8]&, depth: u32) -> bool {
+    for i in 0..depth {
+        if bounds[i] == StreamBound.skip { return true; }
     }
     return false;
 }
 
-// Each Step or (remaining, accumulator) tuple contributes one word.
-// Check every layer against its callback before using the final two
-// words as the array handle. The inliner sees the seed without the outer Step.
-fn streamCollectorArray(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32, bounds: StreamBound[8]&) -> Ty {
-    if payload == 0 || words < 2 || words > stream_collect_limit + 1 { return 0; }
-    let wrappers = words - 2;
-    if !matchStreamCollector(g, f, first, wrappers, bounds) { return 0; }
-    var ty = payload;
-    for i in 0..wrappers {
-        if bounds[i] == StreamBound.forward {
-            ty = streamPayload(g, ty);
-            if ty == 0 { return 0; }
-        } else {
-            if tagOf(g, ty) != wasmty::Tag.tuple { return 0; }
-            let pair = g.types.tupleItems(ty);
-            if pair.len != 2 || pair[0] != wasmty::u32_ { return 0; }
-            ty = pair[1];
-        }
-    }
-    if tagOf(g, ty) != wasmty::Tag.array { return 0; }
-    return ty;
-}
-
-fn knownStreamCollector(g: Generator&, f: Fn&, step: Val, seed: Val) -> bool {
+fn knownStreamPipeline(g: Generator&, f: Fn&, step: Val, seed: Val) -> bool {
     if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
     let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
     var bounds: StreamBound[8] = [StreamBound.forward; 8];
-    return streamCollectorArray(g, f, first, seed.ty, seed.len, bounds) != 0;
+    var depth: u32 = 0;
+    let array = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
+    return array != 0 || hasStreamSkip(bounds, depth);
 }
 
 // Prove that the two operands are indexed reads. Generic zip dispatches
 // .at at specialization, so verify and track the resolved implementation.
-fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32) -> u32 {
+fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32, source: Val&) -> u32 {
     let n = m.node(id);
     let direct, array, index = matchArrayGet(m, id);
     var receiver = array;
@@ -5842,6 +5838,7 @@ fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32) ->
     if binding == 0 { return 0; }
     let val, found = bindGet(g, f, binding);
     if !found || (tagOf(g, val.ty) != wasmty::Tag.array && tagOf(g, val.ty) != wasmty::Tag.view) { return 0; }
+    source = val;
     if direct { return binding; }
     let identity, known = g.receiverIdentity(val.ty);
     if !known { return 0; }
@@ -5891,8 +5888,8 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
 
 // zip and zip_with have already computed the shorter length. The
 // array/view-specific producers additionally guard the second read.
-fn streamCollectionStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::LoopInfo,
-    iter: u32, state: u32, back: u32) -> u32 {
+fn streamLoopStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::LoopInfo,
+    iter: u32, state: u32, back: u32, zip_left: Val&, zip_right: Val&) -> u32 {
     var body = unwrapStreamBody(m, info.body);
     var result = back;
     var guard_binding: u32 = 0;
@@ -5917,7 +5914,9 @@ fn streamCollectionStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: 
     if !ok || !streamField(m, acc, state, "value") { return 0; }
     var used = false;
     var budget: i64 = 128;
-    if !combined && guard_binding == 0 && isPureNonTrappingPushExpr(g, f, m, elem, iter, used, budget) { return step; }
+    if !combined && guard_binding == 0 && isPureNonTrappingPushExpr(g, f, m, elem, iter, used, budget) {
+        return step;
+    }
     if info.kind != core::LoopKind.range { return 0; }
     var left: u32 = 0;
     var right: u32 = 0;
@@ -5935,8 +5934,8 @@ fn streamCollectionStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: 
         left = pair[0];
         right = pair[1];
     }
-    let l = streamZipRead(g, f, m, left, iter);
-    let r = streamZipRead(g, f, m, right, iter);
+    let l = streamZipRead(g, f, m, left, iter, zip_left);
+    let r = streamZipRead(g, f, m, right, iter, zip_right);
     if l == 0 || r == 0 { return 0; }
     if guard_binding != 0 {
         let bound = matchLengthReceiverNode(g, f, m, info.end);
@@ -5945,8 +5944,85 @@ fn streamCollectionStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: 
     return step;
 }
 
-fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
-    source: Val, index: u32, end: u32, ptr_view_step: u32) -> bool {
+fn scalarStreamSource(g: Generator&, f: Fn&, source: Val, id: u32) -> bool {
+    let element, err = elementOf(g, f, source.ty, id);
+    return err == Error.none && isScalarTag(tagOf(g, element));
+}
+
+// A pair of indexed reads alone does not prove that the loop stops at
+// the shorter length. Fall back to the original loop if a read may trap
+// or a guard may drop items. Keep owner checks inside the nonempty path.
+fn guardStreamZip(g: Generator&, f: Fn&, val: Val, end: u32, fallback: u32) {
+    var length: u32 = 0;
+    if tagOf(g, val.ty) == wasmty::Tag.view {
+        length = w(g, val, 3);
+    } else {
+        let direct = findDirectArrayBySlot(f, w(g, val, 0));
+        if direct >= 0 {
+            length = f.direct_arrays[direct].len_local;
+        } else {
+            let _, len = ensureCheckedArray(g, f, val);
+            length = len;
+        }
+    }
+    lget(g, end); lget(g, length); op(g, OP_i32_gt_u); br(g, f, OP_br_if, fallback);
+}
+
+fn streamTripCount(g: Generator&, source: Val, index: u32, end: u32, ptr_view_step: u32) {
+    if ptr_view_step != 0 {
+        lget(g, w(g, source, 3));
+    } else {
+        lget(g, end); lget(g, index); op(g, OP_i32_sub);
+        i32Const(g, 0);
+        lget(g, end); lget(g, index); op(g, OP_i32_gt_u); op(g, OP_select);
+    }
+}
+
+// Consume only items that cannot reach the consumer. Leave the last item
+// of each upstream take to the loop so it still delivers cancellation.
+// A producer can resume with later yields, so preserve any unspent skip.
+fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8]&,
+    at: u32, trip: u32, index: u32, ptr_view_step: u32) {
+    let count = w(g, state, (at as i64) + 1);
+    // Clamp before adding to a nonzero start, including ranges near U32.max.
+    let delta = local32(g, f);
+    lget(g, trip); lget(g, count);
+    lget(g, trip); lget(g, count); op(g, OP_i32_lt_u); op(g, OP_select);
+    lset(g, delta);
+    for j in 0..at {
+        if bounds[j] != StreamBound.take { continue; }
+        let limit = w(g, state, (j as i64) + 1);
+        // Zero wraps on decrement in a structurally equivalent callback.
+        lget(g, limit); i32Const(g, 1); op(g, OP_i32_sub);
+        lget(g, delta);
+        lget(g, limit); lget(g, delta); op(g, OP_i32_le_u);
+        lget(g, limit); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
+        op(g, OP_select); lset(g, delta);
+    }
+    lget(g, delta);
+    let advanced = open(g, f, OP_if_);
+    lget(g, index); lget(g, delta);
+    if ptr_view_step > 1 { i32Const(g, ptr_view_step); op(g, OP_i32_mul); }
+    op(g, OP_i32_add); lset(g, index);
+    lget(g, trip); lget(g, delta); op(g, OP_i32_sub); lset(g, trip);
+    lget(g, count); lget(g, delta); op(g, OP_i32_sub); lset(g, count);
+    i32Const(g, 1); lset(g, w(g, state, 0));
+    for j in 0..at {
+        let word = w(g, state, (j as i64) + 1);
+        if bounds[j] == StreamBound.forward {
+            i32Const(g, 1); lset(g, word);
+        } else if bounds[j] == StreamBound.take {
+            lget(g, word); lget(g, delta); op(g, OP_i32_sub); lset(g, word);
+        }
+    }
+    popCheckedArraysAt(f, advanced);
+    close(g, f);
+}
+
+// The return value tells the caller whether to clear a cached append slot.
+// Seeking is independent of that cache and also works for other consumers.
+fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    source: Val, index: u32, end: u32, ptr_view_step: u32, allow_collect: bool = true) -> bool {
     if g.runtime_().has_fork || f.append_slot != 0xffffffff || info.pattern == 0 ||
         (info.kind != core::LoopKind.range && info.kind != core::LoopKind.array) { return false; }
     if info.kind == core::LoopKind.array && tagOf(g, source.ty) != wasmty::Tag.array &&
@@ -5955,17 +6031,51 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
     let carries = m.loopCarries(id);
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
-    if state.len < 3 || state.len > stream_collect_limit + 2 { return false; }
-    let wrappers = state.len - 3;
+    if state.len < 2 { return false; }
     let payload = streamPayload(g, state.ty);
     if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
     if pat.tag != core::PatternTag.bind { return false; }
-    let step = streamCollectionStep(g, f, m, id, info, pat.a, carries[0].iteration, carries[0].backedge);
-    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    var left = neverVal();
+    var right = neverVal();
+    let step = streamLoopStep(g, f, m, id, info, pat.a, carries[0].iteration, carries[0].backedge, left, right);
     if step == 0 { return false; }
-    let ty = streamCollectorArray(g, f, streamClosure(g, f, step), payload, state.len - 1, bounds);
-    if ty == 0 { return false; }
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    var wrappers: u32 = 0;
+    let ty = matchStreamPipeline(g, f, streamClosure(g, f, step), payload, state.len - 1, bounds, wrappers);
+    var seekable = hasStreamSkip(bounds, wrappers);
+    let zipped = left.ty != wasmty::never;
+    if seekable && zipped {
+        seekable = scalarStreamSource(g, f, left, id) && scalarStreamSource(g, f, right, id);
+    } else if seekable && info.kind == core::LoopKind.array {
+        seekable = scalarStreamSource(g, f, source, id);
+    }
+    if !seekable && (!allow_collect || ty == 0) { return false; }
+    let trip = local32(g, f);
+    if seekable {
+        streamTripCount(g, source, index, end, ptr_view_step);
+        lset(g, trip);
+        var fallback: u32 = 0;
+        if zipped {
+            fallback = open(g, f, OP_block);
+            lget(g, trip); op(g, OP_i32_eqz); br(g, f, OP_br_if, fallback);
+            guardStreamZip(g, f, left, end, fallback);
+            guardStreamZip(g, f, right, end, fallback);
+        }
+        for i in 0..wrappers {
+            if bounds[i] == StreamBound.skip {
+                emitStreamSkip(g, f, state, bounds, i, trip, index, ptr_view_step);
+            }
+        }
+        if zipped {
+            popCheckedArraysAt(f, fallback);
+            close(g, f);
+        }
+        reportDecision(g, f, id, "loop", "proven", "stream_skip");
+    }
+    // A skip also changes the remaining length and any upstream take
+    // counters. Reserve from this updated state for the ordinary loop.
+    if !allow_collect || ty == 0 { return false; }
     let item, eerr = elementOf(g, f, ty, id);
     if eerr != Error.none { return false; }
     if tagOf(g, item) == wasmty::Tag.tuple {
@@ -5977,14 +6087,8 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
     let slot = w(g, state, (wrappers as i64) + 1);
     let gen = w(g, state, (wrappers as i64) + 2);
     if findDirectArrayBySlot(f, slot) >= 0 { return false; }
-    let trip = local32(g, f);
-    if ptr_view_step != 0 {
-        lget(g, w(g, source, 3));
-    } else {
-        lget(g, end); lget(g, index); op(g, OP_i32_sub);
-        i32Const(g, 0);
-        lget(g, end); lget(g, index); op(g, OP_i32_gt_u); op(g, OP_select);
-    }
+    if seekable { lget(g, trip); }
+    else { streamTripCount(g, source, index, end, ptr_view_step); }
     for i in 0..wrappers {
         if bounds[i] == StreamBound.forward { continue; }
         let count = w(g, state, (i as i64) + 1);

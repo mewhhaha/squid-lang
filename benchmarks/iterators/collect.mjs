@@ -9,6 +9,7 @@ const memory = e => e["squid:memory"].buffer;
 const cases = [
   "bare", "written", "via_map", "chained", "array", "view", "typed", "filtered",
   "typed_view", "typed_range", "typed_nested", "typed_map", "via_helper",
+  "range_tail", "array_tail", "view_tail", "zip_tail",
   "taken", "skipped", "window", "zipped", "mapped", "combined", "arrays",
 ];
 
@@ -32,7 +33,11 @@ function sample(e, name) {
   e["squid:reset"](0);
   const result = e[name](n);
   const ns = Number(process.hrtime.bigint() - start);
-  if (name === "zipped") {
+  if (name.endsWith("_tail")) {
+    const tail = 8 * n - 36;
+    const expected = { range_tail: tail + 56, array_tail: 3 * tail + 8, view_tail: tail, zip_tail: 2 * tail + 16 }[name];
+    if (result !== expected) throw new Error(`${name} checksum ${result} != ${expected}`);
+  } else if (name === "zipped") {
     // The guest sums the stored pairs because the host ABI cannot return them.
     if (result !== n * (n + 1)) throw new Error("zip checksum");
   } else {
@@ -49,6 +54,13 @@ function sample(e, name) {
 
 for (const name of cases) {
   const guests = modules.map(m => new WebAssembly.Instance(m).exports);
+  if (name === "view_tail") {
+    for (const e of guests) {
+      const host = e["squid:host_ro"];
+      host.grow(Math.ceil(n * 4 / 65536));
+      new Uint32Array(host.buffer, 0, n).set(Uint32Array.from({ length: n }, (_, i) => i));
+    }
+  }
   const pairs = [];
   for (let i = 0; i < 120; i++) {
     const pair = [];

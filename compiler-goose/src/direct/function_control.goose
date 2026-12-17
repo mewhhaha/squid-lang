@@ -22026,6 +22026,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             lt_count = kept_lt;
         }
         if le_count > 0 || lt_count > 0 || aff_count > 0 {
+            // Both versions of a read-only loop start at the same offset.
+            // Keep the length proofs valid by leaving storage untouched.
+            if has_index {
+                let _ = prepareStreamLoop(g, f, id, info, iteration, source, index, w(g, end, 0), ptr_view_step, false);
+            }
             var cond_emitted = false;
             for li in 0..le_count {
                 lget(g, le_a[li]);
@@ -22150,7 +22155,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             popCheckedArraysAt(f, ramp_if);
             op(g, OP_else_);
         }
-        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamCollect(g, f, id, info, iteration, source, index, end_loc, ptr_view_step);
+        let collecting = has_index && ramp_flag == 0xffffffff && prepareStreamLoop(g, f, id, info, iteration, source, index, end_loc, ptr_view_step);
         let cerr = emitLoopCore(g, f, id, info, iteration, outgoing, slots, has_index, index, end_loc, has_source, source, source_view_base, range, do_unroll2, reciprocal_inputs, ptr_view_step, zipped_views, zipped_starts, !u8_bitmask_done && ramp_flag == 0xffffffff);
         if collecting { f.append_slot = 0xffffffff; }
         if ramp_flag != 0xffffffff { close(g, f); }

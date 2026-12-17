@@ -435,10 +435,7 @@ fn stream_bounds_follow_pipeline_order_and_shorter_zip_input() {
             guest.call("stopped", U32(n)).unwrap(),
             words((0..n).map(|i| i * 3))
         );
-        assert_eq!(
-            guest.call("repeated", U32(n)).unwrap(),
-            words(3..n.min(9))
-        );
+        assert_eq!(guest.call("repeated", U32(n)).unwrap(), words(3..n.min(9)));
         assert_eq!(
             guest.call("combined", U32(n)).unwrap(),
             words((0..n.min(13)).skip(2).take(7).map(|i| i * 11 + 1))
@@ -450,4 +447,41 @@ fn stream_bounds_follow_pipeline_order_and_shorter_zip_input() {
             words((2..13).skip(n as usize))
         );
     }
+}
+
+#[test]
+fn stream_skip_preserves_residual_counts_cancellation_and_upstream_work() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_bounds.sq"
+    ));
+    for n in [0, 1, 3, 4, 5, 7, 8, 11, 12, 13, u32::MAX] {
+        let skip = n as usize;
+        let items = [11, 21, 24, 27, u32::MAX - 3, u32::MAX - 2, u32::MAX - 1, 13];
+        assert_eq!(
+            guest.call("segments", U32(n)).unwrap(),
+            words(items.into_iter().skip(skip))
+        );
+        assert_eq!(
+            guest.call("cancel", U32(n)).unwrap(),
+            U32((12..24).map(|x| x * 2).skip(skip).take(3).sum())
+        );
+        assert_eq!(
+            guest.call("filtered", U32(n)).unwrap(),
+            U32((0..16).step_by(2).skip(skip).sum())
+        );
+        assert_eq!(
+            guest.call("logged", U32(n)).unwrap(),
+            words([8, (1..9).skip(skip).sum()])
+        );
+    }
+    for n in [0, 3, 4, 5, 7, 8, 11] {
+        let pairs = (0..n.min(8)).map(|i| 2 * i + 1);
+        assert_eq!(
+            guest.call("guarded", U32(n)).unwrap(),
+            U32(pairs.chain([110]).skip(4).sum())
+        );
+    }
+    assert_eq!(guest.call("unchecked_pair", U32(8)).unwrap(), U32(0));
+    guest.call_expect_trap("unchecked_pair", U32(7));
+    guest.call_expect_trap("divide", U32(4));
 }

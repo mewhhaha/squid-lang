@@ -90,3 +90,20 @@ io arrays (n: U32): #[U32] =>
   let xs = @array.generate n (func i => i)
   let ys = @array.generate (n + 1) (func i => i + 2)
   return iter.zip_arrays xs ys |> iter.map (func (x, y) => x + y) |> iter.collect_array
+
+io range_tail (n: U32): U32 =>
+  return iter.range 7 (n + 7) |> iter.skip (n - 8) |> iter.sum
+
+io array_tail (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return transform xs |> iter.skip (n - 8) |> iter.sum
+
+io view_tail (xs: &[U32]): U32 =>
+  return iter.from_view xs |> iter.skip (xs.length - 8) |> iter.sum
+
+io zip_tail (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  return iter.zip_with (func x -> y => x + y) xs (&ys[0..ys.length])
+    |> iter.skip (n - 8)
+    |> iter.sum

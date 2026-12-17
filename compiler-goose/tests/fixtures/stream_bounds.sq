@@ -63,3 +63,74 @@ io stopped (n: U32): #[U32] =>
       yield (i * 3)
     @panic "ran after cancellation"
   return source |> iter.skip 1 |> iter.take n |> iter.collect_array
+
+io segments (n: U32): #[U32] =>
+  let source = produce:
+    yield 11u32
+    for i in 7..10:
+      yield (i * 3)
+    for i in 4..2:
+      yield i
+    for i in 4294967292u32..4294967295u32:
+      yield i
+    yield 13u32
+  return source |> iter.skip n |> iter.collect_array
+
+io cancel (n: U32): U32 =>
+  let source = produce:
+    for i in 10..30:
+      yield i
+    @panic "ran after take"
+  return source
+    |> iter.skip 2
+    |> iter.take 12
+    |> iter.map (func x => x * 2)
+    |> iter.skip n
+    |> iter.take 3
+    |> iter.sum
+
+io filtered (n: U32): U32 =>
+  return iter.range 0 16
+    |> iter.filter (func i => i % 2 == 0)
+    |> iter.skip n
+    |> iter.sum
+
+io logged (n: U32): #[U32] =>
+  let (seen, total) = @state.run 0u32 (func () =>
+    use result <- iter.range 1 9
+      |> iter.map (func x =>
+        use count <- @state.get (func () => return 0u32)
+        use _ <- @state.set (count + 1)
+        return x)
+      |> iter.skip n
+      |> iter.sum
+    return result)
+  return #[seen, total]
+
+io divide (n: U32): U32 =>
+  return iter.range 0 4
+    |> iter.map (func x => 12u32 / x)
+    |> iter.skip n
+    |> iter.sum
+
+io guarded (n: U32): U32 =>
+  let xs = @array.generate 8 (func i => i + 1)
+  let ys = @array.generate n (func i => i)
+  let left = &xs[0..8]
+  let right = &ys[0..n]
+  let source = produce:
+    for i in 0..left.length:
+      if i < right.length:
+        yield (left[i], right[i])
+    yield (50u32, 60u32)
+  return source |> iter.skip 4 |> iter.map (func (x, y) => x + y) |> iter.sum
+
+io unchecked_pair (n: U32): U32 =>
+  let xs = @array.generate 8 (func i => i)
+  let ys = @array.generate n (func i => i)
+  let left = &xs[0..8]
+  let right = &ys[0..n]
+  let source = produce:
+    for i in 0..8:
+      yield (left.at i, right.at i)
+  return source |> iter.skip 8 |> iter.map (func (x, y) => x + y) |> iter.sum
