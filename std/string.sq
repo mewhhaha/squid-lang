@@ -153,29 +153,7 @@ pub func replace (needle: String) -> (replacement: String) -> (value: String): S
   String.replace value needle replacement
 
 pub func index_of (needle: String) -> (haystack: String): Maybe U32 =>
-  let n = needle.as_bytes
-  let h = haystack.as_bytes
-  if n.length == 0:
-    return $Just 0
-  if n.length > h.length:
-    return $Nothing
-  let first = n[0]
-  let limit = h.length - n.length + 1
-  let pos: U32 = 0
-  for ever:
-    if pos >= limit:
-      return $Nothing
-    let $Just hit = bytes.index_of_byte_view first pos limit h else:
-      return $Nothing
-    let matched = true
-    for j in 1..n.length:
-      let idx = hit + j
-      if idx >= h.length or h[idx] != n[j]:
-        matched := false
-        break
-    if matched:
-      return $Just hit
-    pos := hit + 1
+  bytes.index_of_view needle.as_bytes 0 haystack.as_bytes
 
 pub func contains (needle: String) -> (haystack: String): Bool =>
   case index_of needle haystack of
@@ -217,29 +195,13 @@ pub func split (delim: String) -> (value: String): #[String] =>
   if d.length == 0:
     out := @storage.push self value.copy
     return out
-  let first = d[0]
   let pos: U32 = 0
-  let seg_start: U32 = 0
   for ever:
-    if s.length - pos < d.length:
-      out := @storage.push self (slice_or_empty value seg_start s.length)
+    let $Just hit = bytes.index_of_view d pos s else:
+      out := @storage.push self (slice_or_empty value pos s.length)
       return out
-    let limit = s.length - d.length + 1
-    let $Just hit = bytes.index_of_byte_view first pos limit s else:
-      out := @storage.push self (slice_or_empty value seg_start s.length)
-      return out
-    let matched = true
-    for j in 1..d.length:
-      let idx = hit + j
-      if idx >= s.length or s[idx] != d[j]:
-        matched := false
-        break
-    if matched:
-      out := @storage.push self (slice_or_empty value seg_start hit)
-      seg_start := hit + d.length
-      pos := seg_start
-    else:
-      pos := hit + 1
+    out := @storage.push self (slice_or_empty value pos hit)
+    pos := hit + d.length
 
 // Split at the first match. An empty or absent delimiter yields $Nothing.
 pub func split_once (delim: String) -> (value: String): Maybe (String, String) =>
@@ -298,23 +260,9 @@ pub func SplitIter.next (cursor: SplitIter): Maybe (String, SplitIter) =>
   if d.length == 0:
     return $Just (view_to_string s, $SplitIter { source: s, delim: d, pos: s.length, done: true })
   let pos = cursor.pos
-  let first = d[0]
-  let scan = pos
-  for ever:
-    if s.length - scan < d.length:
-      return $Just (view_to_string (s.slice_clamped pos s.length), $SplitIter { source: s, delim: d, pos: s.length, done: true })
-    let limit = s.length - d.length + 1
-    let $Just hit = bytes.index_of_byte_view first scan limit s else:
-      return $Just (view_to_string (s.slice_clamped pos s.length), $SplitIter { source: s, delim: d, pos: s.length, done: true })
-    let matched = true
-    for j in 1..d.length:
-      let idx = hit + j
-      if idx >= s.length or s[idx] != d[j]:
-        matched := false
-        break
-    if matched:
-      return $Just (view_to_string (s.slice_clamped pos hit), $SplitIter { source: s, delim: d, pos: hit + d.length, done: false })
-    scan := hit + 1
+  let $Just hit = bytes.index_of_view d pos s else:
+    return $Just (view_to_string (s.slice_clamped pos s.length), $SplitIter { source: s, delim: d, pos: s.length, done: true })
+  return $Just (view_to_string (s.slice_clamped pos hit), $SplitIter { source: s, delim: d, pos: hit + d.length, done: false })
 
 pub func join (separator: String) -> (pieces: #[String]): String =>
   if pieces.length == 0:
