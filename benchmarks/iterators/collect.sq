@@ -57,3 +57,36 @@ func mapped_stream (xs: [U32]): [U32] =>
 io via_helper (n: U32): #[U32] =>
   let xs = @array.generate n (func i => i)
   return mapped_stream xs |> iter.collect_array
+
+io taken (n: U32): #[U32] =>
+  return iter.range 0 4294967295u32 |> iter.take n |> iter.collect_array
+
+io skipped (n: U32): #[U32] =>
+  return iter.range 0 (n * 2) |> iter.skip n |> iter.collect_array
+
+io window (n: U32): #[U32] =>
+  return iter.range 0 4294967295u32 |> iter.skip n |> iter.take n |> iter.collect_array
+
+io zipped (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  let pairs = iter.zip xs ys |> iter.collect_array
+  let total = 0u32
+  for (x, y) in pairs:
+    total := self + x + y
+  return total
+
+io mapped (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  return iter.zip xs (&ys[0..ys.length]) |> iter.map (func (x, y) => x + y) |> iter.collect_array
+
+io combined (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  return iter.zip_with (func x -> y => x + y) xs ys |> iter.collect_array
+
+io arrays (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  return iter.zip_arrays xs ys |> iter.map (func (x, y) => x + y) |> iter.collect_array

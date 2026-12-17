@@ -4247,15 +4247,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         if f.inlining_targets[it] == target {
             if !force_inline { return neverVal(), false, Error.none; }
             if it >= f.inlining_targets_base {
-                // Consecutive maps invoke the same inline adapter with a
-                // different continuation. Retain the repetition limit below.
+                // A stream pipeline can repeat an adapter with a different
+                // continuation. Retain the repetition limit below.
                 if direct.len < 2 { return neverVal(), false, Error.none; }
                 let seed = g.s.vals[direct.start + direct.len - 1];
                 let step = g.s.vals[direct.start + direct.len - 2];
-                if tagOf(g, seed.ty) != wasmty::Tag.array || step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function ||
-                    !streamCollectsOnce(g, f, findKnownClosure(f, w(g, step, 0), w(g, step, 1))) {
-                    return neverVal(), false, Error.none;
-                }
+                if !knownStreamCollector(g, f, step, seed) { return neverVal(), false, Error.none; }
             }
             same_target_count += 1;
             if same_target_count >= 3 {

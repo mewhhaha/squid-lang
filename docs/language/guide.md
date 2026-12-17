@@ -1525,10 +1525,30 @@ It depends on the compiler seeing the source, each transformation and
 the collector together. Look for `reason=stream_collect` in the compiler's
 `--report-alloc` output. The stream still makes just one pass.
 
-Filters and early stops can produce far fewer items than the input length.
-Collection then grows on demand. If you have a useful estimate, supply it
-with `iter.collect_array_with_capacity estimate`. The estimate never limits
-how many items the stream can yield.
+`iter.zip` stops at the shorter input. The compiler can use that length
+when collecting scalar pairs or mapping each pair to a scalar. It also
+applies `iter.skip` and `iter.take` in pipeline order.
+
+```squid
+import * as iter from "std/iter"
+
+func page (xs: #[U32]) -> (ys: &[U32]): #[U32] =>
+  return iter.zip xs ys
+    |> iter.skip 3
+    |> iter.take 5
+    |> iter.map (func (x, y) => x + y)
+    |> iter.collect_array
+```
+
+With ten items on the left and six on the right, `page` skips three
+pairs and collects the remaining three. Swapping `take` and `skip` would
+leave two. Skipping more items than the source contains leaves an empty
+array. Taking zero items never starts the source.
+
+Filters and data-dependent stops can leave the output size unknown.
+Collection then grows on demand. If you have a useful estimate, supply
+it with `iter.collect_array_with_capacity estimate`. The estimate never
+limits how many items the stream can yield.
 
 Use `produce:` to return a lazy push source. The body starts when a
 consumer asks for items. The default form needs no import.

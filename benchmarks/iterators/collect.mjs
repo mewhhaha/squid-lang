@@ -9,20 +9,39 @@ const memory = e => e["squid:memory"].buffer;
 const cases = [
   "bare", "written", "via_map", "chained", "array", "view", "typed", "filtered",
   "typed_view", "typed_range", "typed_nested", "typed_map", "via_helper",
+  "taken", "skipped", "window", "zipped", "mapped", "combined", "arrays",
 ];
+
+function expectedItem(name, i) {
+  switch (name) {
+    case "filtered": return 6 * i + 1;
+    case "typed_nested": return 9 * i + 4;
+    case "typed_map": return 6 * i + 2;
+    case "taken": return i;
+    case "skipped":
+    case "window": return n + i;
+    case "mapped":
+    case "combined":
+    case "arrays": return 2 * i + 2;
+    default: return 3 * i + 1;
+  }
+}
 
 function sample(e, name) {
   const start = process.hrtime.bigint();
   e["squid:reset"](0);
-  const address = e[name](n);
+  const result = e[name](n);
   const ns = Number(process.hrtime.bigint() - start);
-  const stride = name === "filtered" ? 2 : 1;
-  const data = new Uint32Array(memory(e), address, 1 + n / stride);
-  if (data[0] !== n / stride) throw new Error(`${name} length ${data[0]}`);
-  for (let i = 0; i < data[0]; i++) {
-    const value = 3 * stride * i + 1;
-    const expected = name === "typed_nested" ? 3 * value + 1 : name === "typed_map" ? 2 * value : value;
-    if (data[i + 1] !== expected) throw new Error(`${name} item ${i}`);
+  if (name === "zipped") {
+    // The guest sums the stored pairs because the host ABI cannot return them.
+    if (result !== n * (n + 1)) throw new Error("zip checksum");
+  } else {
+    const length = name === "filtered" ? n / 2 : n;
+    const data = new Uint32Array(memory(e), result, 1 + length);
+    if (data[0] !== length) throw new Error(`${name} length ${data[0]}`);
+    for (let i = 0; i < length; i++) {
+      if (data[i + 1] !== expectedItem(name, i)) throw new Error(`${name} item ${i}`);
+    }
   }
   e["squid:finish_invocation"]();
   return ns;

@@ -5483,21 +5483,7 @@ fn streamField(m: const Module&, id: u32, binding: u32, name: const u8[:]) -> bo
     return field.present && field.value == name;
 }
 
-// Match only the pure constructors used by continue_with and keep_state.
-// Follow and record the actual definitions so a changed helper cannot leave
-// a stale vector loop in an incremental build.
-fn streamAdapter(g: Generator&, m: const Module&, id: u32, keep: bool) -> u32, u32 {
-    if id == 0 || m.node(id).tag != core::Tag.call { return 0, 0; }
-    let call = m.call(id);
-    if call.arguments.len != (if keep { 2 } else { 1 }) { return 0, 0; }
-    let target = recordAliasChain(g, g.resolve(m, call.target));
-    if !g.hasUnit(target.unit) || target.binding == 0 { return 0, 0; }
-    let unit .= g.units[target.unit - 1];
-    let body .= unit.body(target.binding);
-    if !body || !body.is_function || body.runtime { return 0, 0; }
-    let params = unit.bodyParameters(body);
-    if params.len != call.arguments.len { return 0, 0; }
-    let root = peelStreamExpr(unit, body.root);
+fn streamStepFields(unit: const Module&, root: u32) -> u32, u32 {
     if root == 0 || unit.node(root).tag != core::Tag.construct { return 0, 0; }
     let rec = unit.node(root).b;
     if rec == 0 || unit.node(rec).tag != core::Tag.record || unit.children(rec).len != 2 { return 0, 0; }
@@ -5511,13 +5497,35 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, keep: bool) -> u32, u
         if name.present && name.value == "value" { value = field; }
     }
     if more == 0 || value == 0 { return 0, 0; }
+    return more, value;
+}
+
+enum StreamAdapter { forward, keep, stop }
+
+// Match the pure constructors used by continue_with, keep_state and stop_with.
+// Follow and record the actual definitions so a changed helper cannot leave
+// a stale vector loop in an incremental build.
+fn streamAdapter(g: Generator&, m: const Module&, id: u32, kind: StreamAdapter) -> u32, u32 {
+    let keep = kind == StreamAdapter.keep;
+    if id == 0 || m.node(id).tag != core::Tag.call { return 0, 0; }
+    let call = m.call(id);
+    if call.arguments.len != (if keep { 2 } else { 1 }) { return 0, 0; }
+    let target = recordAliasChain(g, g.resolve(m, call.target));
+    if !g.hasUnit(target.unit) || target.binding == 0 { return 0, 0; }
+    let unit .= g.units[target.unit - 1];
+    let body .= unit.body(target.binding);
+    if !body || !body.is_function || body.runtime { return 0, 0; }
+    let params = unit.bodyParameters(body);
+    if params.len != call.arguments.len { return 0, 0; }
+    let more, value = streamStepFields(unit, peelStreamExpr(unit, body.root));
+    if more == 0 || value == 0 { return 0, 0; }
     if keep {
         if !streamField(unit, more, params[1].binding, "more") || unit.node(value).tag != core::Tag.product { return 0, 0; }
         let pair = unit.children(value);
         if pair.len != 2 || localRef(unit, pair[0]) != params[0].binding ||
             !streamField(unit, pair[1], params[1].binding, "value") { return 0, 0; }
     } else {
-        if !isConstIntVal(unit, more, 1) || localRef(unit, value) != params[0].binding { return 0, 0; }
+        if !isConstIntVal(unit, more, if kind == StreamAdapter.stop { 0 } else { 1 }) || localRef(unit, value) != params[0].binding { return 0, 0; }
         reloc::unpatchableOperand(target.unit, more);
     }
     g.recordInlined(target.unit, target.binding);
@@ -5542,10 +5550,14 @@ fn streamAdvance(m: const Module&, stmts: const u32[:], back: u32, allow_early_g
     return invoke.b, unwrapSingleBody(m, guard_node.b), checked;
 }
 
-fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32, allow_return: bool = false) -> u32 {
+fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32) -> u32 {
     let n = m.node(body);
     if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return 0; }
-    let rhs, exit_id, checked = streamAdvance(m, m.children(body), back, allow_return);
+    return streamStepStmts(m, m.children(body), back, loop_id, false);
+}
+
+fn streamStepStmts(m: const Module&, stmts: const u32[:], back: u32, loop_id: u32, allow_return: bool) -> u32 {
+    let rhs, exit_id, checked = streamAdvance(m, stmts, back, allow_return);
     if rhs == 0 { return 0; }
     let exit = m.node(exit_id);
     if allow_return && exit.tag == core::Tag.return_ && localRef(m, exit.a) == checked { return rhs; }
@@ -5562,7 +5574,7 @@ fn streamFilter(g: Generator&, f: const Fn&, kc: const KnownClosure&, stmts: con
     let branch = m.node(stmts[1]);
     if branch.tag != core::Tag.if_stmt || branch.c != 0 || localRef(m, branch.a) != pred.a ||
         m.node(stmts[2]).tag != core::Tag.return_ { return 0, -1; }
-    let skip, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[2]), false);
+    let skip, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[2]), StreamAdapter.forward);
     if localRef(m, skip) != acc { return 0, -1; }
     let yes = m.node(branch.b);
     if yes.tag != core::Tag.suite && yes.tag != core::Tag.block_ { return 0, -1; }
@@ -5644,18 +5656,105 @@ fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: 
     var used = false;
     var budget: i64 = 128;
     if !isPureNonTrappingPushExpr(g, f, m, b, item.a, used, budget, idx) { return -1; }
-    let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[5]), false);
+    let stopped, _ = streamAdapter(g, m, m.node(exit).a, StreamAdapter.stop);
+    if localRef(m, stopped) != updated { return -1; }
+    let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[5]), StreamAdapter.forward);
     if localRef(m, continued) != updated { return -1; }
     return lookupCapKC(g, f, kc, forward);
+}
+
+// A wrapper occupies one word before the downstream accumulator, either
+// the Step's more flag or a remaining item count. Keep the order, since
+// skip followed by take and take followed by skip have different bounds.
+enum StreamBound { forward, take, skip }
+
+fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
+    let n = m.node(stmt);
+    if n.tag != core::Tag.pattern_bind || n.c != 0 || localRef(m, n.b) != param ||
+        m.pattern(n.a).tag != core::PatternTag.product { return 0, 0; }
+    let parts = m.patternChildren(n.a);
+    if parts.len != 2 { return 0, 0; }
+    let a = m.pattern(parts[0]);
+    let b = m.pattern(parts[1]);
+    if a.tag != core::PatternTag.bind || b.tag != core::PatternTag.bind { return 0, 0; }
+    return a.a, b.a;
+}
+
+fn streamCounterOp(m: const Module&, id: u32, op_: core::Op, counter: u32, literal: u32) -> bool {
+    let n = m.node(id);
+    if n.tag != core::Tag.scalar || n.op != op_ || localRef(m, n.a) != counter ||
+        !isConstIntVal(m, n.b, literal) { return false; }
+    reloc::unpatchableOperand(m.unit, n.b);
+    return true;
+}
+
+// Prove that skip decrements without emitting until the count reaches
+// zero. It must preserve the downstream accumulator and stop signal.
+fn streamSkipStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, counter: u32, acc: u32, next: u32) -> bool {
+    let guard_node = m.node(guard_id);
+    if guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 ||
+        !streamCounterOp(m, guard_node.a, core::Op.greater, counter, 0) { return false; }
+    let exit = m.node(unwrapSingleBody(m, guard_node.b));
+    if exit.tag != core::Tag.return_ { return false; }
+    let pair, _ = streamAdapter(g, m, exit.a, StreamAdapter.forward);
+    if pair == 0 || m.node(pair).tag != core::Tag.product { return false; }
+    let items = m.children(pair);
+    if items.len != 2 || localRef(m, items[1]) != acc ||
+        !streamCounterOp(m, items[0], core::Op.sub, counter, 1) { return false; }
+    let zero, result = streamAdapter(g, m, ret, StreamAdapter.keep);
+    if !isConstIntVal(m, zero, 0) || localRef(m, result) != next { return false; }
+    reloc::unpatchableOperand(m.unit, zero);
+    return true;
+}
+
+// take emits once before decrementing. Only use its limit if it stops
+// both at zero and when the next stage asks to stop.
+fn streamTakeStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, counter: u32, next: u32) -> bool {
+    let guard_node = m.node(guard_id);
+    if guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 ||
+        !streamField(m, guard_node.a, next, "more") { return false; }
+    let body = m.node(guard_node.b);
+    if body.tag != core::Tag.suite && body.tag != core::Tag.block_ { return false; }
+    let stmts = m.children(guard_node.b);
+    if stmts.len != 2 { return false; }
+    let left = m.node(stmts[0]);
+    let exit = m.node(stmts[1]);
+    if left.tag != core::Tag.bind || left.c != 0 || !streamCounterOp(m, left.b, core::Op.sub, counter, 1) ||
+        exit.tag != core::Tag.return_ { return false; }
+    let more, value = streamStepFields(m, exit.a);
+    if more == 0 || !streamCounterOp(m, more, core::Op.not_equal, left.a, 0) ||
+        m.node(value).tag != core::Tag.product { return false; }
+    let pair = m.children(value);
+    if pair.len != 2 || localRef(m, pair[0]) != left.a || !streamField(m, pair[1], next, "value") { return false; }
+    let stopped, _ = streamAdapter(g, m, ret, StreamAdapter.stop);
+    if stopped == 0 || m.node(stopped).tag != core::Tag.product { return false; }
+    let result = m.children(stopped);
+    return result.len == 2 && localRef(m, result[0]) == counter && streamField(m, result[1], next, "value");
+}
+
+fn streamCounterTarget(g: Generator&, f: Fn&, kc: const KnownClosure&, stmts: const u32[:], state: u32, x: u32) -> i64, StreamBound {
+    let m .= g.units[kc.unit - 1];
+    let counter, acc = streamPairBindings(m, stmts[0], state);
+    let ret = m.node(stmts[3]);
+    if counter == 0 || ret.tag != core::Tag.return_ { return -1, StreamBound.forward; }
+    let skip = m.node(stmts[1]).tag == core::Tag.if_stmt;
+    let next = m.node(if skip { stmts[2] } else { stmts[1] });
+    if next.tag != core::Tag.bind || next.c != 0 { return -1, StreamBound.forward; }
+    let ok, forward, a, b = matchCurriedApply2(m, next.b);
+    if !ok || localRef(m, a) != acc || localRef(m, b) != x { return -1, StreamBound.forward; }
+    if skip {
+        if !streamSkipStep(g, m, stmts[1], ret.a, counter, acc, next.a) { return -1, StreamBound.forward; }
+    } else if !streamTakeStep(g, m, stmts[2], ret.a, counter, next.a) { return -1, StreamBound.forward; }
+    return lookupCapKC(g, f, kc, forward), if skip { StreamBound.skip } else { StreamBound.take };
 }
 
 // Bound the closure walk, including the terminal collector.
 let stream_collect_limit: u32 = 8;
 
 // A map forwards exactly one element to its captured step. Require a pure
-// mapper and a terminal continue_with (push acc x), so no intervening call
-// can stop the loop or invalidate the destination while its base is cached.
-fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64, wrappers: u32 = 0) -> bool {
+// mapper, proven counter updates and a terminal continue_with (push acc x).
+// No intervening call may invalidate the cached destination.
+fn matchStreamCollector(g: Generator&, f: Fn&, first: i64, wrappers: u32, bounds: StreamBound[8]&) -> bool {
     var idx = first;
     var remaining = wrappers;
     for _ in 0..stream_collect_limit {
@@ -5667,7 +5766,7 @@ fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64, wrappers: u32 = 0) -> b
         if body == 0 { return false; }
         if kc.cap_count == 0 {
             if remaining != 0 { return false; }
-            let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), false);
+            let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), StreamAdapter.forward);
             if push == 0 || m.node(push).tag != core::Tag.storage { return false; }
             let kind, err = ops::opFromCode(m.node(push).c);
             let args = m.children(push);
@@ -5677,24 +5776,173 @@ fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64, wrappers: u32 = 0) -> b
         let steps_body = unwrapStreamBody(m, body);
         if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return false; }
         let stmts = m.children(steps_body);
+        if remaining != 0 && stmts.len == 4 {
+            let next, kind = streamCounterTarget(g, f, kc, stmts, acc, x);
+            if next < 0 { return false; }
+            bounds[wrappers - remaining] = kind;
+            idx = next;
+            remaining -= 1;
+            continue;
+        }
         if remaining != 0 && stmts.len == 6 {
             idx = streamYieldTarget(g, f, idx, stmts, acc, x);
             remaining -= 1;
             continue;
         }
         let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
-        if mapper < 0 || next < 0 { return false; }
-        let mk = f.known_closures[mapper];
-        if mk.kind != 2 || !g.hasUnit(mk.unit) { return false; }
-        let mm .= g.units[mk.unit - 1];
-        if mm.node(mk.id).tag != core::Tag.closure { return false; }
-        let cl = mm.closure(mk.id);
-        var used = false;
-        var budget: i64 = 128;
-        if !isPureNonTrappingPushExpr(g, f, mm, peelStreamExpr(mm, cl.body), cl.parameter.binding, used, budget, mapper) { return false; }
+        if next < 0 || !pureStreamMapper(g, f, mapper, false) { return false; }
         idx = next;
     }
     return false;
+}
+
+// Each Step or (remaining, accumulator) tuple contributes one word.
+// Check every layer against its callback before using the final two
+// words as the array handle. The inliner sees the seed without the outer Step.
+fn streamCollectorArray(g: Generator&, f: Fn&, first: i64, payload: Ty, words: u32, bounds: StreamBound[8]&) -> Ty {
+    if payload == 0 || words < 2 || words > stream_collect_limit + 1 { return 0; }
+    let wrappers = words - 2;
+    if !matchStreamCollector(g, f, first, wrappers, bounds) { return 0; }
+    var ty = payload;
+    for i in 0..wrappers {
+        if bounds[i] == StreamBound.forward {
+            ty = streamPayload(g, ty);
+            if ty == 0 { return 0; }
+        } else {
+            if tagOf(g, ty) != wasmty::Tag.tuple { return 0; }
+            let pair = g.types.tupleItems(ty);
+            if pair.len != 2 || pair[0] != wasmty::u32_ { return 0; }
+            ty = pair[1];
+        }
+    }
+    if tagOf(g, ty) != wasmty::Tag.array { return 0; }
+    return ty;
+}
+
+fn knownStreamCollector(g: Generator&, f: Fn&, step: Val, seed: Val) -> bool {
+    if step.len != 2 || tagOf(g, step.ty) != wasmty::Tag.function { return false; }
+    let first = findKnownClosure(f, w(g, step, 0), w(g, step, 1));
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    return streamCollectorArray(g, f, first, seed.ty, seed.len, bounds) != 0;
+}
+
+// Prove that the two operands are indexed reads. Generic zip dispatches
+// .at at specialization, so verify and track the resolved implementation.
+fn streamZipRead(g: Generator&, f: Fn&, m: const Module&, id: u32, iter: u32) -> u32 {
+    let n = m.node(id);
+    let direct, array, index = matchArrayGet(m, id);
+    var receiver = array;
+    if direct {
+        if localRef(m, index) != iter { return 0; }
+    } else {
+        if n.tag != core::Tag.apply || localRef(m, n.b) != iter || m.node(n.a).tag != core::Tag.project { return 0; }
+        receiver = m.node(n.a).a;
+    }
+    let binding = localRef(m, receiver);
+    if binding == 0 { return 0; }
+    let val, found = bindGet(g, f, binding);
+    if !found || (tagOf(g, val.ty) != wasmty::Tag.array && tagOf(g, val.ty) != wasmty::Tag.view) { return 0; }
+    if direct { return binding; }
+    let identity, known = g.receiverIdentity(val.ty);
+    if !known { return 0; }
+    let field = m.projection(m.node(n.a).b).field;
+    let target, exists = g.dispatchTarget(m, identity, field, types::Operator.none);
+    if !exists || !g.hasUnit(target.unit) || target.binding == 0 { return 0; }
+    let unit .= g.units[target.unit - 1];
+    let body .= unit.body(target.binding);
+    if !body || !body.is_function || body.runtime { return 0; }
+    let params = unit.bodyParameters(body);
+    let ok, src, idx = matchArrayGet(unit, peelStreamExpr(unit, body.root));
+    if !ok || params.len != 2 || localRef(unit, src) != params[0].binding ||
+        localRef(unit, idx) != params[1].binding { return 0; }
+    g.recordInlined(target.unit, target.binding);
+    return binding;
+}
+
+fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
+    if mapper < 0 { return false; }
+    let mk = f.known_closures[mapper];
+    if mk.kind != 2 || !g.hasUnit(mk.unit) { return false; }
+    let m .= g.units[mk.unit - 1];
+    if m.node(mk.id).tag != core::Tag.closure { return false; }
+    let cl = m.closure(mk.id);
+    var a = cl.parameter.binding;
+    var b: u32 = 0;
+    var body = unwrapStreamBody(m, cl.body);
+    if binary {
+        let first, second, rhs = binaryStreamBody(m, mk.id);
+        if rhs == 0 { return false; }
+        a = first;
+        b = second;
+        body = rhs;
+    } else if m.node(body).tag == core::Tag.suite || m.node(body).tag == core::Tag.block_ {
+        let stmts = m.children(body);
+        if stmts.len != 2 { return false; }
+        let first, second = streamPairBindings(m, stmts[0], a);
+        if first == 0 { return false; }
+        a = first;
+        b = second;
+        body = stmts[1];
+    }
+    var used = false;
+    var budget: i64 = 128;
+    return isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, body), a, used, budget, mapper, b);
+}
+
+// zip and zip_with have already computed the shorter length. The
+// array/view-specific producers additionally guard the second read.
+fn streamCollectionStep(g: Generator&, f: Fn&, m: const Module&, id: u32, info: core::LoopInfo,
+    iter: u32, state: u32, back: u32) -> u32 {
+    var body = unwrapStreamBody(m, info.body);
+    var result = back;
+    var guard_binding: u32 = 0;
+    let inner = unwrapSingleBody(m, body);
+    let branch = m.node(inner);
+    if info.kind == core::LoopKind.range && branch.tag == core::Tag.if_stmt && branch.c == 0 {
+        let merges = m.branchMerges(inner);
+        if merges.len != 1 || merges[0].result != back || merges[0].else_binding != state { return 0; }
+        let cmp = m.node(branch.a);
+        if cmp.tag != core::Tag.scalar || cmp.op != core::Op.less || localRef(m, cmp.a) != iter { return 0; }
+        guard_binding = matchLengthReceiverNode(g, f, m, cmp.b);
+        if guard_binding == 0 { return 0; }
+        result = merges[0].then_binding;
+        body = unwrapStreamBody(m, branch.b);
+    }
+    let n = m.node(body);
+    if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return 0; }
+    let stmts = m.children(body);
+    let combined = stmts.len == 4;
+    let rhs = streamStepStmts(m, if combined { stmts[1..] } else { stmts }, result, id, true);
+    let ok, step, acc, elem = matchCurriedApply2(m, rhs);
+    if !ok || !streamField(m, acc, state, "value") { return 0; }
+    var used = false;
+    var budget: i64 = 128;
+    if !combined && guard_binding == 0 && isPureNonTrappingPushExpr(g, f, m, elem, iter, used, budget) { return step; }
+    if info.kind != core::LoopKind.range { return 0; }
+    var left: u32 = 0;
+    var right: u32 = 0;
+    if combined {
+        let bind = m.node(stmts[0]);
+        if bind.tag != core::Tag.bind || bind.c != 0 || localRef(m, elem) != bind.a { return 0; }
+        let applied, mapper, a, b = matchCurriedApply2(m, bind.b);
+        if !applied || !pureStreamMapper(g, f, streamClosure(g, f, mapper), true) { return 0; }
+        left = a;
+        right = b;
+    } else {
+        if m.node(elem).tag != core::Tag.product { return 0; }
+        let pair = m.children(elem);
+        if pair.len != 2 { return 0; }
+        left = pair[0];
+        right = pair[1];
+    }
+    let l = streamZipRead(g, f, m, left, iter);
+    let r = streamZipRead(g, f, m, right, iter);
+    if l == 0 || r == 0 { return 0; }
+    if guard_binding != 0 {
+        let bound = matchLengthReceiverNode(g, f, m, info.end);
+        if !((bound == l && guard_binding == r) || (bound == r && guard_binding == l)) { return 0; }
+    }
+    return step;
 }
 
 fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
@@ -5707,28 +5955,23 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
     let carries = m.loopCarries(id);
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
-    // Each flat Step contributes one Bool before its value. Match every
-    // extra layer against a forwarding callback before using the last two
-    // words as the destination handle.
     if state.len < 3 || state.len > stream_collect_limit + 2 { return false; }
     let wrappers = state.len - 3;
-    var ty = streamPayload(g, state.ty);
-    for _ in 0..wrappers {
-        if ty == 0 { return false; }
-        ty = streamPayload(g, ty);
-    }
-    if ty == 0 || tagOf(g, ty) != wasmty::Tag.array { return false; }
+    let payload = streamPayload(g, state.ty);
+    if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
     if pat.tag != core::PatternTag.bind { return false; }
-    let rhs = streamStepCall(m, unwrapStreamBody(m, info.body), carries[0].backedge, id, true);
-    let ok, step, acc, elem = matchCurriedApply2(m, rhs);
-    if !ok || !streamField(m, acc, carries[0].iteration, "value") { return false; }
-    var used = false;
-    var budget: i64 = 128;
-    if !isPureNonTrappingPushExpr(g, f, m, elem, pat.a, used, budget) ||
-        !streamCollectsOnce(g, f, streamClosure(g, f, step), wrappers) { return false; }
+    let step = streamCollectionStep(g, f, m, id, info, pat.a, carries[0].iteration, carries[0].backedge);
+    var bounds: StreamBound[8] = [StreamBound.forward; 8];
+    if step == 0 { return false; }
+    let ty = streamCollectorArray(g, f, streamClosure(g, f, step), payload, state.len - 1, bounds);
+    if ty == 0 { return false; }
     let item, eerr = elementOf(g, f, ty, id);
-    if eerr != Error.none || !isScalarTag(tagOf(g, item)) { return false; }
+    if eerr != Error.none { return false; }
+    if tagOf(g, item) == wasmty::Tag.tuple {
+        let pair = g.types.tupleItems(item);
+        if pair.len != 2 || !isScalarTag(tagOf(g, pair[0])) || !isScalarTag(tagOf(g, pair[1])) { return false; }
+    } else if !isScalarTag(tagOf(g, item)) { return false; }
     let size, serr = stride(g, f, item, id);
     if serr != Error.none || size == 0 { return false; }
     let slot = w(g, state, (wrappers as i64) + 1);
@@ -5741,6 +5984,22 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
         lget(g, end); lget(g, index); op(g, OP_i32_sub);
         i32Const(g, 0);
         lget(g, end); lget(g, index); op(g, OP_i32_gt_u); op(g, OP_select);
+    }
+    for i in 0..wrappers {
+        if bounds[i] == StreamBound.forward { continue; }
+        let count = w(g, state, (i as i64) + 1);
+        lset(g, trip);
+        if bounds[i] == StreamBound.skip {
+            lget(g, trip); lget(g, count); op(g, OP_i32_sub);
+            i32Const(g, 0);
+            lget(g, trip); lget(g, count); op(g, OP_i32_gt_u); op(g, OP_select);
+        } else {
+            // take 0 never invokes the source. A structurally equivalent
+            // callback entered with zero would wrap on its first decrement.
+            lget(g, count); lget(g, trip);
+            lget(g, count); lget(g, trip); op(g, OP_i32_lt_u);
+            lget(g, count); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); op(g, OP_select);
+        }
     }
     ltee(g, trip);
     let nonempty = open(g, f, OP_if_);
@@ -5809,7 +6068,7 @@ fn scanOp(g: Generator&, f: const Fn&, index: i64, pushes: bool = false) -> core
     if body == 0 { return core::Op.none; }
     var expr = peelStreamExpr(m, body);
     if pushes {
-        let next, _ = streamAdapter(g, m, expr, false);
+        let next, _ = streamAdapter(g, m, expr, StreamAdapter.forward);
         expr = next;
     }
     if expr == 0 { return core::Op.none; }
@@ -5846,7 +6105,7 @@ fn matchStreamScan(g: Generator&, f: const Fn&, step: u32, pushes: bool) -> core
     let inputs = m.patternChildren(unpack.a);
     if inputs.len != 2 { return core::Op.none, core::Op.none; }
     if pushes {
-        let a, b = streamAdapter(g, m, result, true);
+        let a, b = streamAdapter(g, m, result, StreamAdapter.keep);
         if localRef(m, a) != scan.a || localRef(m, b) != reduce.a { return core::Op.none, core::Op.none; }
     } else {
         if m.node(result).tag != core::Tag.product { return core::Op.none, core::Op.none; }
@@ -5884,7 +6143,7 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
         if !pair {
             var term_id = peelStreamExpr(km, body_id);
             if pushes {
-                let arg, _ = streamAdapter(g, km, term_id, false);
+                let arg, _ = streamAdapter(g, km, term_id, StreamAdapter.forward);
                 term_id = arg;
             }
             if term_id != 0 {
@@ -5939,15 +6198,8 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
             if fbn.tag != core::Tag.suite && fbn.tag != core::Tag.block_ { return false; }
             let fch = fm.children(fbody);
             if fch.len != 2 { return false; }
-            let fs0 = fm.node(fch[0]);
-            if fs0.tag != core::Tag.pattern_bind || fs0.c != 0 || localRef(fm, fs0.b) != fcl.parameter.binding { return false; }
-            let ppat = fm.pattern(fs0.a);
-            if ppat.tag != core::PatternTag.product { return false; }
-            let pitems = fm.patternChildren(fs0.a);
-            if pitems.len != 2 { return false; }
-            let pi0 = fm.pattern(pitems[0]);
-            let pi1 = fm.pattern(pitems[1]);
-            if pi0.tag != core::PatternTag.bind || pi1.tag != core::PatternTag.bind { return false; }
+            let first, second = streamPairBindings(fm, fch[0], fcl.parameter.binding);
+            if first == 0 { return false; }
             let pexpr = peelStreamExpr(fm, fch[1]);
             if pexpr == 0 { return false; }
             let pair_ty, pterr = g.types.tuple([wasmty::u32_, wasmty::u32_]);
@@ -5956,7 +6208,7 @@ fn matchStreamReduction(g: Generator&, f: Fn&, step_b: u32, zipped: bool, pushes
             g.types.match_(fm, fcl.parameter.ty, pair_ty, penv);
             g.types.match_(fm, fm.typeOf(pexpr), wasmty::u32_, penv);
             reduction.stages[hop] = StreamStage {
-                unit: fk.unit, param: pi0.a, second: pi1.a, expr: pexpr, env: penv,
+                unit: fk.unit, param: first, second: second, expr: pexpr, env: penv,
             };
         } else {
             let fexpr = peelStreamExpr(fm, fcl.body);
@@ -10036,6 +10288,7 @@ recursive fn isPureNonTrappingPushExpr(
     uses_iter: bool&,
     budget: i64&,
     closure: i64 = -1,
+    second: u32 = 0,
 ) -> bool {
     if id == 0 || budget <= 0 { return false; }
     budget -= 1;
@@ -10045,7 +10298,7 @@ recursive fn isPureNonTrappingPushExpr(
         reference => {
             let b = localRef(m, id);
             if b == 0 { return false; }
-            if iter_b != 0 && b == iter_b {
+            if b == second || (iter_b != 0 && b == iter_b) {
                 uses_iter = true;
                 return true;
             }
@@ -10067,13 +10320,13 @@ recursive fn isPureNonTrappingPushExpr(
         scalar, associated => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
             if n.op == core::Op.div || n.op == core::Op.rem { return false; }
-            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget, closure) { return false; }
-            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget, closure) { return false; }
+            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget, closure, second) { return false; }
+            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget, closure, second) { return false; }
             return true;
         },
         record, product => {
             for ch in m.children(id) {
-                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget, closure) { return false; }
+                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget, closure, second) { return false; }
             }
             return true;
         },

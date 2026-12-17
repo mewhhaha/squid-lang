@@ -133,8 +133,8 @@ through these layers when every callback forwards one item and the
 collector always continues. Returning `iter.map` from a helper also benefits
 from keeping the mapper and its source visible to the caller.
 
-The [paired measurements](collect-typed.jsonl) compare 62112c7b with this
-change on the same host, using the method above. The first six cases use
+The [paired measurements](collect-typed.jsonl) compare 62112c7b with 36fdb2fc
+on the same host, using the method above. The first six cases use
 one less 64 KiB page each. The filter remains on the checked path.
 
 | Pipeline | Before (µs) | After (µs) | Paired change | Pages |
@@ -147,8 +147,33 @@ one less 64 KiB page each. The filter remains on the checked path.
 | Helper returning map | 587.45 | 26.71 | -95.5% | 6 → 5 |
 | Filter (control) | 46.97 | 47.77 | +0.8% | 3 → 3 |
 
-To reproduce the typed cases from the repository root, set `BASELINE` to
-the compiler built at 62112c7b and use the release CLI.
+### Bounded streams
+
+The compiler uses the remaining counts in the stream state. Starting with
+the source length, it subtracts each `skip` count down to a minimum of zero
+and caps the result at each `take` limit in order. A zip starts with the
+shorter length. Collection still evaluates the source once and respects
+downstream cancellation.
+
+The [raw pairs](collect-bounded.jsonl) compare [36fdb2fc](https://github.com/mewhhaha/squid-lang/commit/36fdb2fc00abd6dbfbe6861a34bef1abceeaee6c)
+with the bounded collection optimization using the same methodology.
+Each new case collects 16,384 items. The `take` and window cases start
+with the range `0..4294967295u32`. The two zip inputs differ by one
+element. The direct pair case sums the stored pairs in the guest and the
+runner verifies that checksum. All other cases check each output item.
+
+| Pipeline | Before (µs) | After (µs) | Paired change | Pages |
+|---|---:|---:|---:|---:|
+| `take` | 47.04 | 12.36 | -73.7% | 5 → 4 |
+| `skip` | 79.47 | 23.56 | -70.4% | 5 → 4 |
+| `skip` then `take` | 71.10 | 30.95 | -56.5% | 5 → 4 |
+| `zip` into pairs | 194.06 | 129.70 | -33.2% | 8 → 6 |
+| `zip` then `map` | 169.21 | 121.91 | -28.0% | 8 → 7 |
+| `zip_with` | 146.14 | 111.37 | -23.9% | 8 → 7 |
+| `zip_arrays` then `map` | 104.92 | 79.90 | -23.7% | 8 → 7 |
+
+To reproduce the bounded cases from the repository root, set `BASELINE` to
+the compiler built at 36fdb2fc and use the release CLI.
 
 ```sh
 export SQUID_HOME="$PWD"

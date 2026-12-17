@@ -407,3 +407,47 @@ fn typed_stream_helpers_collect_each_item_once_and_preserve_cancellation() {
         words([1, 7, 13])
     );
 }
+
+#[test]
+fn stream_bounds_follow_pipeline_order_and_shorter_zip_input() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_bounds.sq"
+    ));
+    for n in [0, 1, 2, 3, 4, 12, 13, 14, 16_384] {
+        assert_eq!(
+            guest.call("take_skip", U32(n)).unwrap(),
+            words((2..n + 2).skip(3))
+        );
+        assert_eq!(guest.call("skip_take", U32(n)).unwrap(), words(5..n + 5));
+        assert_eq!(
+            guest.call("typed", U32(n)).unwrap(),
+            words((0..n).skip(3).take(5).map(|i| i * 3))
+        );
+        assert_eq!(
+            guest.call("pairs", U32(n)).unwrap(),
+            words((0..n.min(12)).map(|i| i * 11 + 2))
+        );
+        assert_eq!(
+            guest.call("views", U32(n)).unwrap(),
+            words((0..n.min(8)).map(|i| i * 11 + 2))
+        );
+        assert_eq!(
+            guest.call("stopped", U32(n)).unwrap(),
+            words((0..n).map(|i| i * 3))
+        );
+        assert_eq!(
+            guest.call("repeated", U32(n)).unwrap(),
+            words(3..n.min(9))
+        );
+        assert_eq!(
+            guest.call("combined", U32(n)).unwrap(),
+            words((0..n.min(13)).skip(2).take(7).map(|i| i * 11 + 1))
+        );
+    }
+    for n in [0, 10, 11, 12, u32::MAX] {
+        assert_eq!(
+            guest.call("oversized", U32(n)).unwrap(),
+            words((2..13).skip(n as usize))
+        );
+    }
+}

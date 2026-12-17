@@ -1,0 +1,65 @@
+import * as iter from "std/iter"
+
+io take_skip (n: U32): #[U32] =>
+  return iter.range 2 4294967295u32
+    |> iter.take n
+    |> iter.skip 3
+    |> iter.collect_array
+
+io skip_take (n: U32): #[U32] =>
+  return iter.range 2 4294967295u32
+    |> iter.skip 3
+    |> iter.take n
+    |> iter.collect_array
+
+func triple (xs: [U32]): [U32] =>
+  [x * 3 | x <- xs]
+
+io typed (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return triple xs |> iter.skip 3 |> iter.take 5 |> iter.collect_array
+
+io oversized (n: U32): #[U32] =>
+  let xs = @array.generate 13 (func i => i)
+  return iter.from_view (&xs[2..13])
+    |> iter.skip n
+    |> iter.take 4294967295u32
+    |> iter.collect_array
+
+io pairs (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate 13 (func i => i + 1)
+  let pairs = iter.zip xs (&ys[1..13]) |> iter.collect_array
+  return iter.from_array pairs |> iter.map (func (x, y) => x * 10 + y) |> iter.collect_array
+
+io combined (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate 13 (func i => i + 1)
+  return iter.zip_with (func x -> y => x * 10 + y) (&xs[0..n]) ys
+    |> iter.skip 2
+    |> iter.take 7
+    |> iter.collect_array
+
+io repeated (n: U32): #[U32] =>
+  return iter.range 0 4294967295u32
+    |> iter.take n
+    |> iter.take 9
+    |> iter.skip 1
+    |> iter.skip 2
+    |> iter.collect_array
+
+io views (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let ys = @array.generate 13 (func i => i + 1)
+  return iter.zip_views (&xs[0..n]) (&ys[1..13])
+    |> iter.map (func (x, y) => x * 10 + y)
+    |> iter.take 8
+    |> iter.collect_array
+
+io stopped (n: U32): #[U32] =>
+  let source = produce:
+    yield 11u32
+    for i in 0..n:
+      yield (i * 3)
+    @panic "ran after cancellation"
+  return source |> iter.skip 1 |> iter.take n |> iter.collect_array

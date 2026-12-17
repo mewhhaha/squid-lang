@@ -428,7 +428,7 @@ jobs:
 
           - Pass arrays, views and lazy sources to a single-use `[T]` parameter. A second read of a named stream on the same path is a compile-time error.
           - Write producers with `produce:` and `yield`. Returning from a consumer stops the producer immediately. Scoped builders and labeled destinations support nested traversals.
-          - `iter.collect_array` can reserve space once for simple one-to-one streams over ranges, arrays and views, including mapped values and simple `[T]` helpers.
+          - `iter.collect_array` can reserve space once through simple `[T]` helpers, maps, `take`, `skip` and `zip`. Zipped streams use the shorter input length.
           - Generic loops specialize for borrowed collections and streams. The compiler also reuses validated record fields across repeated array traversals.
           - The editor refreshes importer diagnostics after dependency changes and renames references inside interpolated strings.
 
