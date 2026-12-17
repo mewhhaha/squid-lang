@@ -35,3 +35,25 @@ io chained (n: U32): #[U32] =>
     |> iter.map (func x => x * 3)
     |> iter.map (func x => x + 1)
     |> iter.collect_array
+
+io typed_view (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return transform (&xs[0..n]) |> iter.collect_array
+
+io typed_range (n: U32): #[U32] =>
+  return transform (iter.range 0 n) |> iter.collect_array
+
+io typed_nested (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return transform (transform xs) |> iter.collect_array
+
+io typed_map (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return transform xs |> iter.map (func x => x * 2) |> iter.collect_array
+
+func mapped_stream (xs: [U32]): [U32] =>
+  return xs |> iter.map (func x => x * 3 + 1)
+
+io via_helper (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return mapped_stream xs |> iter.collect_array

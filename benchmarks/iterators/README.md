@@ -95,11 +95,11 @@ between equivalent routes should be treated as noise.
 [collect.sq](collect.sq) transforms 16,384 integers and returns an owned
 array. Each of the first six loops emits one scalar per input. The compiler
 reserves room before entering the loop and omits the per-item growth check.
-The typed helper carries nested stop state that the current optimizer does
-not recognize. The filter keeps only the even inputs. Both use checked pushes.
+At this checkpoint the typed helper and the filter both used checked pushes.
+The next section measures [size propagation through typed helpers](#typed-stream-helpers).
 
 The table compares [d0edbf3e](https://github.com/mewhhaha/squid-lang/commit/d0edbf3e908d7db3d1c062efe8c303d68c2149cd)
-with the compiler in this change, using the same standard library. Each row
+with [62112c7b](https://github.com/mewhhaha/squid-lang/commit/62112c7b0e1e1be49b588e6920b6ab194a4aa9a1), using the same standard library. Each row
 reports median elapsed microseconds per invocation and the final size of
 guest linear memory in 64 KiB pages. Memory includes the result packet.
 The two-map case also benefits from keeping both maps inline.
@@ -125,8 +125,30 @@ The typed helper and filter have identical Wasm instructions before and
 after. Both paired changes are below 1% in magnitude, even though the
 separate medians vary with the load on the machine.
 
-To reproduce from the repository root with the release CLI and two compilers,
-set `BASELINE` to the earlier compiler executable and run the following.
+### Typed stream helpers
+
+A `[U32]` parameter wraps the source in a lazy traversal. Each additional
+traversal carries its own stop flag. The compiler now follows the array
+through these layers when every callback forwards one item and the
+collector always continues. Returning `iter.map` from a helper also benefits
+from keeping the mapper and its source visible to the caller.
+
+The [paired measurements](collect-typed.jsonl) compare 62112c7b with this
+change on the same host, using the method above. The first six cases use
+one less 64 KiB page each. The filter remains on the checked path.
+
+| Pipeline | Before (µs) | After (µs) | Paired change | Pages |
+|---|---:|---:|---:|---:|
+| Array | 71.31 | 14.68 | -79.3% | 6 → 5 |
+| Borrowed view | 132.96 | 111.97 | -14.0% | 6 → 5 |
+| Range | 72.66 | 19.43 | -73.8% | 5 → 4 |
+| Two nested helpers | 66.71 | 23.82 | -66.0% | 6 → 5 |
+| Helper followed by map | 70.95 | 15.47 | -78.1% | 6 → 5 |
+| Helper returning map | 587.45 | 26.71 | -95.5% | 6 → 5 |
+| Filter (control) | 46.97 | 47.77 | +0.8% | 3 → 3 |
+
+To reproduce the typed cases from the repository root, set `BASELINE` to
+the compiler built at 62112c7b and use the release CLI.
 
 ```sh
 export SQUID_HOME="$PWD"

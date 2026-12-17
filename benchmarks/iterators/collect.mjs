@@ -6,7 +6,10 @@ if (paths.length !== 2) throw new Error("expected baseline.wasm candidate.wasm")
 const modules = paths.map(path => new WebAssembly.Module(readFileSync(path)));
 const n = 16384;
 const memory = e => e["squid:memory"].buffer;
-const cases = ["bare", "written", "via_map", "chained", "array", "view", "typed", "filtered"];
+const cases = [
+  "bare", "written", "via_map", "chained", "array", "view", "typed", "filtered",
+  "typed_view", "typed_range", "typed_nested", "typed_map", "via_helper",
+];
 
 function sample(e, name) {
   const start = process.hrtime.bigint();
@@ -17,7 +20,9 @@ function sample(e, name) {
   const data = new Uint32Array(memory(e), address, 1 + n / stride);
   if (data[0] !== n / stride) throw new Error(`${name} length ${data[0]}`);
   for (let i = 0; i < data[0]; i++) {
-    if (data[i + 1] !== 3 * stride * i + 1) throw new Error(`${name} item ${i}`);
+    const value = 3 * stride * i + 1;
+    const expected = name === "typed_nested" ? 3 * value + 1 : name === "typed_map" ? 2 * value : value;
+    if (data[i + 1] !== expected) throw new Error(`${name} item ${i}`);
   }
   e["squid:finish_invocation"]();
   return ns;

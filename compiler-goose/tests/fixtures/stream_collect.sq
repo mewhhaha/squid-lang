@@ -23,3 +23,37 @@ io limited (n: U32): #[U32] =>
     |> iter.filter (func i => i % 2 == 0)
     |> iter.take 3
     |> iter.collect_array
+
+func triple (xs: [U32]): [U32] =>
+  [x * 3 + 1 | x <- xs]
+
+func double (xs: [U32]): [U32] =>
+  return xs |> iter.map (func x => x * 2)
+
+io nested (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return triple (triple xs) |> iter.collect_array
+
+io mapped_view (n: U32): #[U32] =>
+  if n == 0: return #[]
+  let xs = @array.generate n (func i => i)
+  return double (&xs[1..n]) |> iter.collect_array
+
+io mapped_range (n: U32): #[U32] =>
+  return triple (iter.range 2 n) |> iter.map (func x => x + 7) |> iter.collect_array
+
+func evens (xs: [U32]): [U32] =>
+  [x | x <- xs, x % 2 == 0]
+
+io typed_limit (n: U32): #[U32] =>
+  return triple (evens (iter.range 0 n)) |> iter.take 3 |> iter.collect_array
+
+func pass (xs: [U32]): [U32] =>
+  return xs
+
+func shift (delta: U32) -> (xs: [U32]): [U32] =>
+  [x + delta | x <- xs]
+
+io captured (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return shift n (pass xs) |> iter.collect_array

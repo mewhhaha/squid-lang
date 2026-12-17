@@ -378,3 +378,32 @@ fn stream_collection_respects_offsets_prefixes_and_early_stop() {
         words([0, 2, 4])
     );
 }
+
+#[test]
+fn typed_stream_helpers_collect_each_item_once_and_preserve_cancellation() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_collect.sq"
+    ));
+    for n in [0, 1, 2, 3, 257, 16_384] {
+        assert_eq!(
+            guest.call("captured", U32(n)).unwrap(),
+            words((0..n).map(|i| i + n))
+        );
+        assert_eq!(
+            guest.call("nested", U32(n)).unwrap(),
+            words((0..n).map(|i| i * 9 + 4))
+        );
+        assert_eq!(
+            guest.call("mapped_view", U32(n)).unwrap(),
+            words((1..n).map(|i| i * 2))
+        );
+        assert_eq!(
+            guest.call("mapped_range", U32(n)).unwrap(),
+            words((2..n).map(|i| i * 3 + 8))
+        );
+    }
+    assert_eq!(
+        guest.call("typed_limit", U32(u32::MAX)).unwrap(),
+        words([1, 7, 13])
+    );
+}

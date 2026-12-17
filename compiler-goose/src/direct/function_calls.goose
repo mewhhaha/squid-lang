@@ -3261,17 +3261,27 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
         bound = local.a;
         root = forwardingRoot(tm, children[1]);
     }
+    if bound != 0 && localRef(tm, root) == bound { return outer; }
     let n = tm.node(root);
     var closure = root;
     if n.tag != core::Tag.closure {
-        if n.tag != core::Tag.apply || tm.node(n.a).tag != core::Tag.reference ||
-            tm.node(n.b).tag != core::Tag.closure { return 0; }
-        let target = g.resolve(tm, tm.reference(n.a));
+        // A typed helper can return a partial adapter with both a
+        // mapper and the local source, as in xs |> iter.map (func ...).
+        // Keep both closures visible only when the call is unsaturated.
+        var adapter_head = n;
+        var supplied: i64 = 1;
+        if bound != 0 && n.tag == core::Tag.apply && localRef(tm, n.b) == bound {
+            adapter_head = tm.node(n.a);
+            supplied = 2;
+        }
+        if adapter_head.tag != core::Tag.apply || tm.node(adapter_head.a).tag != core::Tag.reference ||
+            tm.node(adapter_head.b).tag != core::Tag.closure { return 0; }
+        let target = g.resolve(tm, tm.reference(adapter_head.a));
         if !g.hasUnit(target.unit) || target.binding == 0 || requiresEvidence(g, target) { return 0; }
         let am .= g.units[target.unit - 1];
         let adapter .= am.body(target.binding);
-        if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= 1 { return 0; }
-        closure = n.b;
+        if !adapter || !adapter.is_function || am.bodyParameters(adapter).len <= supplied { return 0; }
+        closure = adapter_head.b;
     }
     if !plainFactoryCaptures(g, tm, body, direct, closure, bound) { return 0; }
     return outer;

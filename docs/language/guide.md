@@ -1504,21 +1504,26 @@ func sum_squares (n: U32): U32 =>
   return [x * x | x <- 0u32..n] |> iter.sum
 ```
 
-Use `iter.collect_array` when you need an owned array. For example, each
-input here contributes exactly one `U32`.
+Use `iter.collect_array` when you need an owned array. The compiler can
+follow the input length through a typed helper, even when it captures
+a scalar such as `factor`.
 
 ```squid
 import * as iter from "std/iter"
 
-func collect_squares (n: U32): #[U32] =>
-  return [x * x | x <- 0u32..n] |> iter.collect_array
+func scale (factor: U32) -> (xs: [U32]): [U32] =>
+  [x * factor | x <- xs]
+
+func multiples (n: U32): #[U32] =>
+  return iter.range 0 n |> scale 3 |> iter.collect_array
 ```
 
-For simple loops over ranges, arrays and views, the compiler can reserve
-room once and skip the growth check on each push. It can follow simple
-one-to-one `iter.map` calls too. Look for `reason=stream_collect` in the
-compiler's `--report-alloc` output. This optimization depends on the
-compiler seeing the loop and the collector together.
+Each input contributes one scalar, so the compiler can reserve space for
+`n` items once and skip the growth check on each push. The same optimization
+works for arrays and views, nested helpers and simple `iter.map` calls.
+It depends on the compiler seeing the source, each transformation and
+the collector together. Look for `reason=stream_collect` in the compiler's
+`--report-alloc` output. The stream still makes just one pass.
 
 Filters and early stops can produce far fewer items than the input length.
 Collection then grows on demand. If you have a useful estimate, supply it

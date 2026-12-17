@@ -5451,9 +5451,9 @@ struct StreamReduction {
 
 // A push stream carries Step acc. Only optimize adapters whose structure
 // proves that every visited element continues, including rejected elements.
-fn streamPayload(g: Generator&, value: Val) -> Ty {
-    if tagOf(g, value.ty) != wasmty::Tag.nominal || (value.len != 2 && value.len != 3) { return 0; }
-    let cases, err = g.types.variants(value.ty);
+fn streamPayload(g: Generator&, ty: Ty) -> Ty {
+    if tagOf(g, ty) != wasmty::Tag.nominal { return 0; }
+    let cases, err = g.types.variants(ty);
     if err != Error.none || cases.len != 1 { return 0; }
     let payload = g.types.variant_payloads[cases.payloads];
     if tagOf(g, payload) != wasmty::Tag.record || g.types.node(payload).b != 2 ||
@@ -5464,7 +5464,8 @@ fn streamPayload(g: Generator&, value: Val) -> Ty {
 }
 
 fn stepAccumulator(g: Generator&, value: Val) -> Ty {
-    let acc = streamPayload(g, value);
+    if value.len != 2 && value.len != 3 { return 0; }
+    let acc = streamPayload(g, value.ty);
     if acc == 0 { return 0; }
     if value.len == 2 && acc == wasmty::u32_ { return acc; }
     if value.len == 3 && tagOf(g, acc) == wasmty::Tag.tuple {
@@ -5523,25 +5524,34 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, keep: bool) -> u32, u
     return call.arguments[0], if keep { call.arguments[1] } else { 0 };
 }
 
-// next = step state.value x; state = next; if not state.more: break
+// Match next = step state.value x, state = next and the cancellation
+// guard. Array.drive_steps and View.drive_steps test next before rebinding.
+fn streamAdvance(m: const Module&, stmts: const u32[:], back: u32, allow_early_guard: bool) -> u32, u32, u32 {
+    if stmts.len != 3 { return 0, 0, 0; }
+    let invoke = m.node(stmts[0]);
+    let early = allow_early_guard && m.node(stmts[1]).tag == core::Tag.if_stmt;
+    let update = m.node(if early { stmts[2] } else { stmts[1] });
+    let guard_node = m.node(if early { stmts[1] } else { stmts[2] });
+    if invoke.tag != core::Tag.bind || invoke.c >= 2 || update.tag != core::Tag.bind ||
+        update.c >= 2 || update.a == 0 || (back != 0 && update.a != back) || localRef(m, update.b) != invoke.a ||
+        guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 { return 0, 0, 0; }
+    let test = m.node(guard_node.a);
+    let checked = if early { invoke.a } else { update.a };
+    if test.tag != core::Tag.scalar || test.op != core::Op.not_ ||
+        !streamField(m, test.a, checked, "more") { return 0, 0, 0; }
+    return invoke.b, unwrapSingleBody(m, guard_node.b), checked;
+}
+
 fn streamStepCall(m: const Module&, body: u32, back: u32, loop_id: u32, allow_return: bool = false) -> u32 {
     let n = m.node(body);
     if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return 0; }
-    let stmts = m.children(body);
-    if stmts.len != 3 { return 0; }
-    let invoke = m.node(stmts[0]);
-    let update = m.node(stmts[1]);
-    let guard_node = m.node(stmts[2]);
-    if invoke.tag != core::Tag.bind || invoke.c >= 2 || update.tag != core::Tag.bind ||
-        update.c >= 2 || update.a != back || localRef(m, update.b) != invoke.a ||
-        guard_node.tag != core::Tag.if_stmt || guard_node.c != 0 { return 0; }
-    let test = m.node(guard_node.a);
-    if test.tag != core::Tag.scalar || test.op != core::Op.not_ ||
-        !streamField(m, test.a, back, "more") { return 0; }
-    let exit = m.node(unwrapSingleBody(m, guard_node.b));
-    if allow_return && exit.tag == core::Tag.return_ && localRef(m, exit.a) == back { return invoke.b; }
+    let rhs, exit_id, checked = streamAdvance(m, m.children(body), back, allow_return);
+    if rhs == 0 { return 0; }
+    let exit = m.node(exit_id);
+    if allow_return && exit.tag == core::Tag.return_ && localRef(m, exit.a) == checked { return rhs; }
+    if checked != back { return 0; }
     if exit.tag != core::Tag.break_ || exit.a != loop_id || exit.op == core::Op.continue_ { return 0; }
-    return invoke.b;
+    return rhs;
 }
 
 // The last stage before a sum may be a divisibility filter. A dropped
@@ -5615,12 +5625,40 @@ fn streamMapTargets(g: const Generator&, f: const Fn&, kc: const KnownClosure&, 
     return mapper, lookupCapKC(g, f, kc, forward);
 }
 
+// A comprehension over a push source wraps the downstream Step in
+// another Step. Prove one emission and an unchanged accumulator on the
+// continuing path. The stop branch is unreachable only if the downstream
+// chain is itself proven to continue on every item.
+fn streamYieldTarget(g: Generator&, f: Fn&, idx: i64, stmts: const u32[:], acc: u32, x: u32) -> i64 {
+    let kc .= f.known_closures[idx];
+    let m .= g.units[kc.unit - 1];
+    let state = m.node(stmts[0]);
+    let item = m.node(stmts[1]);
+    if state.tag != core::Tag.bind || state.c != 0 || localRef(m, state.b) != acc ||
+        item.tag != core::Tag.bind || item.c != 0 || localRef(m, item.b) != x ||
+        m.node(stmts[5]).tag != core::Tag.return_ { return -1; }
+    let rhs, exit, updated = streamAdvance(m, stmts[2..5], 0, false);
+    if rhs == 0 || m.node(exit).tag != core::Tag.return_ { return -1; }
+    let ok, forward, a, b = matchCurriedApply2(m, rhs);
+    if !ok || !streamField(m, a, state.a, "value") { return -1; }
+    var used = false;
+    var budget: i64 = 128;
+    if !isPureNonTrappingPushExpr(g, f, m, b, item.a, used, budget, idx) { return -1; }
+    let continued, _ = streamAdapter(g, m, peelStreamExpr(m, stmts[5]), false);
+    if localRef(m, continued) != updated { return -1; }
+    return lookupCapKC(g, f, kc, forward);
+}
+
+// Bound the closure walk, including the terminal collector.
+let stream_collect_limit: u32 = 8;
+
 // A map forwards exactly one element to its captured step. Require a pure
 // mapper and a terminal continue_with (push acc x), so no intervening call
 // can stop the loop or invalidate the destination while its base is cached.
-fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64) -> bool {
+fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64, wrappers: u32 = 0) -> bool {
     var idx = first;
-    for _ in 0..8 {
+    var remaining = wrappers;
+    for _ in 0..stream_collect_limit {
         if idx < 0 { return false; }
         let kc = f.known_closures[idx];
         if kc.kind != 2 || !g.hasUnit(kc.unit) { return false; }
@@ -5628,6 +5666,7 @@ fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64) -> bool {
         let acc, x, body = binaryStreamBody(m, kc.id);
         if body == 0 { return false; }
         if kc.cap_count == 0 {
+            if remaining != 0 { return false; }
             let push, _ = streamAdapter(g, m, peelStreamExpr(m, body), false);
             if push == 0 || m.node(push).tag != core::Tag.storage { return false; }
             let kind, err = ops::opFromCode(m.node(push).c);
@@ -5638,16 +5677,21 @@ fn streamCollectsOnce(g: Generator&, f: Fn&, first: i64) -> bool {
         let steps_body = unwrapStreamBody(m, body);
         if m.node(steps_body).tag != core::Tag.suite && m.node(steps_body).tag != core::Tag.block_ { return false; }
         let stmts = m.children(steps_body);
+        if remaining != 0 && stmts.len == 6 {
+            idx = streamYieldTarget(g, f, idx, stmts, acc, x);
+            remaining -= 1;
+            continue;
+        }
         let mapper, next = streamMapTargets(g, f, kc, stmts, acc, x);
         if mapper < 0 || next < 0 { return false; }
         let mk = f.known_closures[mapper];
-        if mk.kind != 2 || mk.cap_count != 0 || !g.hasUnit(mk.unit) { return false; }
+        if mk.kind != 2 || !g.hasUnit(mk.unit) { return false; }
         let mm .= g.units[mk.unit - 1];
         if mm.node(mk.id).tag != core::Tag.closure { return false; }
         let cl = mm.closure(mk.id);
         var used = false;
         var budget: i64 = 128;
-        if !isPureNonTrappingPushExpr(g, f, mm, peelStreamExpr(mm, cl.body), cl.parameter.binding, used, budget) { return false; }
+        if !isPureNonTrappingPushExpr(g, f, mm, peelStreamExpr(mm, cl.body), cl.parameter.binding, used, budget, mapper) { return false; }
         idx = next;
     }
     return false;
@@ -5663,8 +5707,16 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
     let carries = m.loopCarries(id);
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
-    if state.len != 3 { return false; }
-    let ty = streamPayload(g, state);
+    // Each flat Step contributes one Bool before its value. Match every
+    // extra layer against a forwarding callback before using the last two
+    // words as the destination handle.
+    if state.len < 3 || state.len > stream_collect_limit + 2 { return false; }
+    let wrappers = state.len - 3;
+    var ty = streamPayload(g, state.ty);
+    for _ in 0..wrappers {
+        if ty == 0 { return false; }
+        ty = streamPayload(g, ty);
+    }
     if ty == 0 || tagOf(g, ty) != wasmty::Tag.array { return false; }
     let pat = m.pattern(info.pattern);
     if pat.tag != core::PatternTag.bind { return false; }
@@ -5673,13 +5725,14 @@ fn prepareStreamCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, it
     if !ok || !streamField(m, acc, carries[0].iteration, "value") { return false; }
     var used = false;
     var budget: i64 = 128;
-    if !isPureNonTrappingPushExpr(g, f, m, elem, pat.a, used, budget) || !streamCollectsOnce(g, f, streamClosure(g, f, step)) { return false; }
+    if !isPureNonTrappingPushExpr(g, f, m, elem, pat.a, used, budget) ||
+        !streamCollectsOnce(g, f, streamClosure(g, f, step), wrappers) { return false; }
     let item, eerr = elementOf(g, f, ty, id);
     if eerr != Error.none || !isScalarTag(tagOf(g, item)) { return false; }
     let size, serr = stride(g, f, item, id);
     if serr != Error.none || size == 0 { return false; }
-    let slot = w(g, state, 1);
-    let gen = w(g, state, 2);
+    let slot = w(g, state, (wrappers as i64) + 1);
+    let gen = w(g, state, (wrappers as i64) + 2);
     if findDirectArrayBySlot(f, slot) >= 0 { return false; }
     let trip = local32(g, f);
     if ptr_view_step != 0 {
@@ -9982,6 +10035,7 @@ recursive fn isPureNonTrappingPushExpr(
     iter_b: u32,
     uses_iter: bool&,
     budget: i64&,
+    closure: i64 = -1,
 ) -> bool {
     if id == 0 || budget <= 0 { return false; }
     budget -= 1;
@@ -9995,6 +10049,16 @@ recursive fn isPureNonTrappingPushExpr(
                 uses_iter = true;
                 return true;
             }
+            // A mapper can belong to a different module. Resolve its
+            // captures in the closure, never by binding number in the caller.
+            if closure >= 0 {
+                let kc .= f.known_closures[closure];
+                if kc.caps_from_env { return false; }
+                for at in 0..(kc.cap_count as i64) {
+                    if kc.cap_bindings[at] == b { return isScalarTag(tagOf(g, kc.caps[at].ty)); }
+                }
+                return false;
+            }
             let _, is_cell = withCellType(g, f, b);
             if is_cell { return false; }
             let bv, bok = bindGet(g, f, b);
@@ -10003,13 +10067,13 @@ recursive fn isPureNonTrappingPushExpr(
         scalar, associated => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
             if n.op == core::Op.div || n.op == core::Op.rem { return false; }
-            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget) { return false; }
-            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget) { return false; }
+            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget, closure) { return false; }
+            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget, closure) { return false; }
             return true;
         },
         record, product => {
             for ch in m.children(id) {
-                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget) { return false; }
+                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget, closure) { return false; }
             }
             return true;
         },
