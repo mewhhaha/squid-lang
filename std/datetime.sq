@@ -184,7 +184,7 @@ pub func Date.format_iso (d: Date): String =>
   out := self.push '-'
   out := push_pad2 d.day self
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 pub func Date.eq (a: Date) -> (b: Date): Bool =>
@@ -325,7 +325,7 @@ pub func DateTime.format_rfc3339 (dt: DateTime): String =>
     out := Array.extend_view self (&frac[0..end])
   out := self.push 'Z'
   return case String.from_bytes_own out of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 /// Parse RFC 3339 timestamp (e.g. `"2026-04-12T15:30:45.123Z"` or `"...+02:00"`) into UTC `DateTime`.

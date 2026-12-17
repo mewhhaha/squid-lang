@@ -8,7 +8,7 @@ const B64_URL: #[U8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 
 func bytes_to_string_own (raw: own #[U8]): String =>
   case String.from_bytes_own raw of
-    $Just s => s.copy
+    $Just s => s
     $Nothing => ""
 
 // ---------------------------------------------------------------------------
@@ -215,5 +215,5 @@ pub func url_decode (s: String): Maybe String =>
   let $Just decoded = url_decode_bytes s.as_bytes else:
     return $Nothing
   return case String.from_bytes_own decoded of
-    $Just res => $Just res.copy
+    $Just res => $Just res
     $Nothing => $Nothing
