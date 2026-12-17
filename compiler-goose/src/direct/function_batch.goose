@@ -755,7 +755,7 @@ fn emitParBatchWorker(g: Generator&, task_index: i64) -> Error {
 }
 
 recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
-    if f.in_par_worker || g.s.par_dispatch_import == 0xffffffff || g.s.parallel_readonly {
+    if f.in_par_worker || g.s.par_dispatch_import == 0xffffffff {
         return unitVal(), false, Error.none;
     }
     let count = g.units[f.unit - 1].children(id).len;
@@ -2439,6 +2439,13 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
 recursive fn useBatchNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let count = g.units[f.unit - 1].children(id).len;
     if count >= 2 {
+        // A compiler worker cannot register guest workers or specialize
+        // Sys handlers. Retry this body (including inlined batches) in queue
+        // order on the coordinator before choosing a lowering strategy.
+        if g.s.parallel_readonly {
+            g.s.parallel_aborted = true;
+            return unitVal(), Error.unsupported;
+        }
         let pval, pdid, perr = tryEmitParallelUseBatch(g, f, id);
         if perr != Error.none { return pval, perr; }
         if pdid { return pval, Error.none; }
