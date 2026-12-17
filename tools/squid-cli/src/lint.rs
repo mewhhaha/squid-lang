@@ -252,6 +252,29 @@ fn template_interp_ranges(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+// Match parse/lexer.goose. Stop a symbolic run before a comment or
+// collection prefix. The formatter handles brackets as separate tokens.
+pub(crate) fn symbol_len(rest: &str) -> usize {
+    if rest.starts_with("...") || rest.starts_with("..=") || rest.starts_with("..<") {
+        return 3;
+    }
+    if rest.starts_with("..") || rest.starts_with(":=") {
+        return 2;
+    }
+    let bytes = rest.as_bytes();
+    let mut n = 0;
+    while n < bytes.len() && b"!$%&*+-/<=>?^|~".contains(&bytes[n])
+        && !matches!(bytes.get(n..n + 2), Some(b"//" | b"%[" | b"~["))
+    {
+        // Preserve the formatter's recovery for compact `<-$Just` and `<$>$Just`.
+        if bytes[n] == b'$' && n != 0 && bytes.get(n + 1).is_some_and(u8::is_ascii_uppercase) {
+            break;
+        }
+        n += 1;
+    }
+    if n == 0 { rest.chars().next().unwrap().len_utf8() } else { n }
+}
+
 pub fn lex_source(source: &str) -> Vec<Tok> {
     let bytes = source.as_bytes();
     let n = bytes.len();
@@ -448,44 +471,11 @@ pub fn lex_source(source: &str) -> Vec<Tok> {
         }
         // Multi-char symbols
         let start = i;
-        let sym_len = if bytes[i..].starts_with(b"...")
-            || bytes[i..].starts_with(b"..=")
-            || bytes[i..].starts_with(b"..<")
-            || bytes[i..].starts_with(b"<$>")
-        {
-            3
-        } else if i + 1 < n
-            && matches!(
-                &bytes[i..i + 2],
-                b":="
-                    | b"=>"
-                    | b"->"
-                    | b"<-"
-                    | b"<~"
-                    | b".."
-                    | b"=="
-                    | b"!="
-                    | b"<="
-                    | b">="
-                    | b"<<"
-                    | b">>"
-                    | b"**"
-                    | b"|>"
-                    | b"<|"
-                    | b"#["
-                    | b"%["
-                    | b"~["
-                    | b"&["
-                    | b"@["
-            )
-        {
+        i += if matches!(bytes.get(i..i + 2), Some(b"#[" | b"%[" | b"~[" | b"&[" | b"@[")) {
             2
         } else {
-            // Advance by one full UTF-8 character
-            let ch = source[i..].chars().next().unwrap_or(' ');
-            ch.len_utf8()
+            symbol_len(&source[i..])
         };
-        i += sym_len;
         out.push(Tok {
             kind: TokKind::Symbol,
             start,
