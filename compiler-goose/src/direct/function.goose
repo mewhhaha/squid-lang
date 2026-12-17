@@ -2490,7 +2490,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             scanDeadFills(g, f, m, children);
             var last = unitVal();
             var at: i64 = if first_statement_done { 1 } else { 0 };
+            var guarded_until = at;
             while at < children.len {
+                if at >= guarded_until { guarded_until = at + guardStoreRun(g, f, m, children[at..]); }
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
                 if bcount > 0 {

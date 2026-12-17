@@ -3883,6 +3883,19 @@ recursive fn arrayOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 }
 // One logical bounds trap for the whole vector interval. Testing
 // length before subtracting lane_count keeps even a maximally large U32 index safe.
+fn emitSimdBoundsCheck(g: Generator&, f: Fn&, len: u32, index: u32, lane_count: u32, id: u32) {
+    lget(g, len);
+    i32Const(g, lane_count);
+    op(g, OP_i32_lt_u);
+    lget(g, index);
+    lget(g, len);
+    i32Const(g, lane_count);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_gt_u);
+    op(g, OP_i32_or);
+    trapBounds(g, f, id);
+}
+
 fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id: u32, core_ty: TId = 0, lane_count: u32 = 4) -> u32, Error {
     if tagOf(g, container.ty) == wasmty::Tag.array {
         let base, len = ensureCheckedArray(g, f, container);
@@ -3926,16 +3939,7 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
             }
         }
         if !in_window {
-            lget(g, len);
-            i32Const(g, lane_count);
-            op(g, OP_i32_lt_u);
-            lget(g, index);
-            lget(g, len);
-            i32Const(g, lane_count);
-            op(g, OP_i32_sub);
-            op(g, OP_i32_gt_u);
-            op(g, OP_i32_or);
-            trapBounds(g, f, id);
+            emitSimdBoundsCheck(g, f, len, index, lane_count, id);
             recordCheckedSimdWindow(f, w(g, container, 0), w(g, container, 1), 0xffffffff, index, 0, lane_count as i32);
         }
         return emitOffsetAddress(g, f, base, index, step), Error.none;
@@ -3982,16 +3986,7 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
             }
         }
         if !in_window {
-            lget(g, vlen);
-            i32Const(g, lane_count);
-            op(g, OP_i32_lt_u);
-            lget(g, index);
-            lget(g, vlen);
-            i32Const(g, lane_count);
-            op(g, OP_i32_sub);
-            op(g, OP_i32_gt_u);
-            op(g, OP_i32_or);
-            trapBounds(g, f, id);
+            emitSimdBoundsCheck(g, f, vlen, index, lane_count, id);
             recordCheckedSimdWindow(f, vstart, vlen, 0xffffffff, index, 0, lane_count as i32);
         }
         let cv = findCheckedView(f, w(g, container, 0), w(g, container, 1), vstart, vlen);

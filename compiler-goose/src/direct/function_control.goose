@@ -3322,6 +3322,110 @@ fn scanDeadFills(g: Generator&, f: Fn&, m: const Module&, children: const u32[:]
         }
     }
 }
+// A run can share one guard when every intervening expression is an
+// already evaluated value or a plain field read. Do not move a trap
+// across a call, another access, or control flow.
+fn plainStoreLanes(m: const Module&, id: u32) -> bool {
+    if localRef(m, id) != 0 { return true; }
+    if m.node(id).tag != core::Tag.product { return false; }
+    for lane in m.children(id) {
+        let n = m.node(lane);
+        if n.tag == core::Tag.constant || localRef(m, lane) != 0 { continue; }
+        if n.tag != core::Tag.project || localRef(m, n.a) == 0 { return false; }
+        let variants = m.projectionVariants(n.b);
+        if variants.len != 1 && m.types.node(m.typeOf(n.a)).tag != types::Tag.record { return false; }
+    }
+    return true;
+}
+
+// A transparent store helper has no other work and returns its owner.
+// Translate its array, index and value back to the caller's arguments.
+fn windowStore(g: Generator&, m: const Module&, id: u32) -> u32, u32, u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op {
+        let operation = m.arrayOperation(id);
+        let args = m.children(id);
+        if isDirectArraySimdStoreOp(operation) && args.len == 3 && plainStoreLanes(m, args[2]) {
+            return localRef(m, args[0]), args[1], simdWindowLanes(operation, true);
+        }
+    } else if n.tag == core::Tag.call {
+        let call = m.call(id);
+        if call.arguments.len != 3 { return 0, 0, 0; }
+        let target = g.resolve(m, call.target);
+        if !g.hasUnit(target.unit) || isColdBindingTarget(g, target) { return 0, 0, 0; }
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if !body || !body.is_function { return 0, 0, 0; }
+        let params = tm.bodyParameters(body);
+        if params.len != 3 { return 0, 0, 0; }
+        let inner = scratchReturned(tm, unwrapSingleBody(tm, body.root));
+        if inner == 0 || tm.node(inner).tag != core::Tag.array_op { return 0, 0, 0; }
+        let operation = tm.arrayOperation(inner);
+        let store = tm.children(inner);
+        if !isDirectArraySimdStoreOp(operation) || store.len != 3 { return 0, 0, 0; }
+        // Require a permutation. An unused argument could have effects.
+        var actual: u32[3] = [0; 3];
+        var used: bool[3] = [false; 3];
+        for arg, i in store {
+            let b = localRef(tm, arg);
+            if b == 0 { return 0, 0, 0; }
+            for p, j in params {
+                if p.binding != b { continue; }
+                if used[j] { return 0, 0, 0; }
+                used[j] = true;
+                actual[i] = call.arguments[j];
+            }
+            if actual[i] == 0 { return 0, 0, 0; }
+        }
+        if plainStoreLanes(m, actual[2]) {
+            return localRef(m, actual[0]), actual[1], simdWindowLanes(operation, true);
+        }
+    }
+    return 0, 0, 0;
+}
+
+fn guardStoreRun(g: Generator&, f: Fn&, m: const Module&, statements: const u32[:]) -> i64 {
+    if statements.len < 2 || f.checked_simd_len >= 8 { return 0; }
+    let first = m.node(statements[0]);
+    if first.tag != core::Tag.bind { return 0; }
+    let source, start, lanes = windowStore(g, m, first.b);
+    if source == 0 || findDirectArray(f, source) >= 0 { return 0; }
+    let base = localRef(m, start);
+    if base == 0 { return 0; }
+    let _, src_cell = withCellType(g, f, source);
+    let _, base_cell = withCellType(g, f, base);
+    if src_cell || base_cell { return 0; }
+    var owner = first.a;
+    var width = lanes;
+    var count: i64 = 1;
+    while count < statements.len && count < 8 {
+        let n = m.node(statements[count]);
+        if n.tag != core::Tag.return_ && n.tag != core::Tag.bind { break; }
+        let expr_id = if n.tag == core::Tag.return_ { n.a } else { n.b };
+        let next, index, step = windowStore(g, m, expr_id);
+        if next == 0 || next != owner { break; }
+        let add = m.node(index);
+        if !isScalarOrAssocOp(add) || add.op != core::Op.add || localRef(m, add.a) != base { break; }
+        let k, ok = condConstU32(m, add.b);
+        if !ok || k != width { break; }
+        width += step;
+        count += 1;
+        if n.tag == core::Tag.return_ { break; }
+        owner = n.a;
+    }
+    if count < 2 { return 0; }
+    let array, found = bindGet(g, f, source);
+    let pos, known = bindGet(g, f, base);
+    if !found || !known || tagOf(g, array.ty) != wasmty::Tag.array || pos.ty != wasmty::u32_ { return 0; }
+    let idx = w(g, pos, 0);
+    let _, len = ensureCheckedArray(g, f, array);
+    if findCheckedSimdWindow(f, w(g, array, 0), w(g, array, 1), 0xffffffff, idx, 0, width as i32) >= 0 ||
+        findCheckedSimdWindow(f, 0xffffffff, len, 0xffffffff, idx, 0, width as i32) >= 0 { return count; }
+    emitSimdBoundsCheck(g, f, len, idx, width, first.b);
+    recordCheckedSimdWindow(f, w(g, array, 0), w(g, array, 1), 0xffffffff, idx, 0, width as i32);
+    return count;
+}
+
 fn matchDirectPushStmt(m: const Module&, stmt_id: u32) -> u32, u32, bool, bool {
     let n = m.node(stmt_id);
     var storage_id = stmt_id;
@@ -3771,9 +3875,11 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let saved_skip = f.skip_fill_len;
     scanDeadFills(g, f, m, children);
     var at: i64 = 0;
+    var guarded_until: i64 = 0;
     while at < children.len {
         // Statements after one that always diverges are unreachable.
         if last.ty == wasmty::never { break; }
+        if at >= guarded_until { guarded_until = at + guardStoreRun(g, f, m, children[at..]); }
         if id == f.scratch_body {
             markScratchPair(g, f, children, at);
         } else {

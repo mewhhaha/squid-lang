@@ -707,3 +707,82 @@ io run (n: U32) =>
     );
     assert_eq!(lanes(&mut guest(&built), "run", 3), [46, 33, 0, 3, 15]);
 }
+
+#[test]
+fn adjacent_stores_share_a_checked_range_across_imports() {
+    use super::helpers::{build, disassemble, guest, open};
+    use squid_cli::project_client::BuildOptions;
+    use squid_cli::test_harness::TempProject;
+    let project = TempProject::new().unwrap();
+    let helper = r#"
+pub func put (i: U32) -> (v: (U32, U32, U32, U32)) -> (dst: own #[U32]): #[U32] =>
+  return @simd.store dst i v
+"#;
+    project.write("writer.sq", helper).unwrap();
+    project
+        .write(
+            "main.sq",
+            r#"
+import { put } from "./writer"
+import * as simd from "std/simd"
+@[noinline]
+func bytes (i: U32) -> (dst: own #[U8]): #[U8] =>
+  let v = simd.u8_splat 42u8
+  dst := simd.store_u8x16 i v self
+  return simd.store_u8x16 (i + 16) v dst
+io byte_tail (i: U32) =>
+  let output = bytes i (@array.fill 32 0u8)
+  return output[31].to_u32
+@[noinline]
+func pack (i: U32) -> (dst: own #[U32]): #[U32] =>
+  dst := put i (1, 2, 3, 4) self
+  dst := put (i + 4) (5, 6, 7, 8) self
+  return @simd.store dst (i + 8) (9, 10, 11, 12)
+io write (i: U32) => pack i (@array.fill 13 0u32)
+io short (size: U32) => pack 0 (@array.fill size 0u32)
+"#,
+        )
+        .unwrap();
+    let mut client = open(
+        &project,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..BuildOptions::default()
+        },
+    );
+    let result = build(&mut client);
+    let wat = disassemble(result.wasm());
+    let pack = wat
+        .split_once("(func $named.pack#")
+        .unwrap()
+        .1
+        .split("\n  (func ")
+        .next()
+        .unwrap();
+    assert_eq!(pack.matches("i32.gt_u").count(), 1, "{pack}");
+    let bytes = wat
+        .split_once("(func $named.bytes#")
+        .unwrap()
+        .1
+        .split("\n  (func ")
+        .next()
+        .unwrap();
+    assert_eq!(bytes.matches("i32.gt_u").count(), 1, "{bytes}");
+    let mut instance = guest(&result);
+    assert_eq!(scalar(&mut instance, "byte_tail", 0), 42);
+    unreachable(&mut instance, "byte_tail", 1);
+    assert_eq!(
+        lanes(&mut instance, "write", 1),
+        (0..=12).collect::<Vec<_>>()
+    );
+    unreachable(&mut instance, "write", 2);
+    unreachable(&mut instance, "write", u32::MAX - 3);
+    for size in [0, 3, 7, 11] {
+        unreachable(&mut instance, "short", size);
+    }
+    // The second call now writes beyond the end, even with i = 0.
+    let shifted = helper.replace("dst i v", "dst (i + 9) v");
+    client.set_files([("writer.sq".into(), Some(shifted))].into());
+    let changed = build(&mut client);
+    unreachable(&mut guest(&changed), "write", 0);
+}
