@@ -2,6 +2,7 @@
 
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "tools/squid-cli/target/release/squid"
+HOST = Path(os.environ.get("SQUID_GOOSE_HOST", ROOT / "build/squid-host-goose")).resolve()
 ENV = dict(os.environ, SQUID_HOME=str(ROOT),
            SQUIDC_BIN=str(ROOT / "compiler-goose/build/squidc-goose"))
 
@@ -75,6 +77,50 @@ class GooseHost(unittest.TestCase):
         self.assertEqual(expected["testsPassed"], 1)
         self.assertIn("answer", expected["failures"][0])
         self.assertEqual(report("--goose"), expected)
+
+    def test_reuse_across_traps_and_modules(self):
+        wrapper = self.source.with_suffix(".sh")
+        wrapper.write_text('#!/bin/sh\necho start >> "$STARTS"\nexec "$HOST" "$@"\n')
+        wrapper.chmod(0o755)
+        starts = self.source.with_suffix(".log")
+        env = dict(ENV, SQUID_GOOSE_HOST=str(wrapper), STARTS=str(starts), HOST=str(HOST))
+        self.source.write_text("""test "first" => ()
+test expect_trap "expected" => @panic "stop"
+test "last" => ()
+""")
+        second = self.source.with_name("second.sq")
+        second.write_text("io test_other (): Unit => ()\n")
+        stdout, _ = cli("test", "--goose", self.source, second, "--jobs", "1",
+                        "--deadline", "3", "--json", env=env)
+        self.assertEqual(json.loads(stdout)["testsPassed"], 4)
+        self.assertEqual(starts.read_text().splitlines(), ["start", "start"])
+
+    def test_store_isolation(self):
+        # A guest with no reset helper makes residual memory and globals
+        # visible even after an invocation that traps.
+        wat = b"""(module
+          (memory (export "squid:memory") 1)
+          (global $n (mut i32) (i32.const 0))
+          (func (export "check") (param i32) (result i32)
+            global.get $n i32.const 0 i32.load i32.add
+            i32.const 1 global.set $n
+            i32.const 0 i32.const 2 i32.store
+            local.get 0 if unreachable end))"""
+        wasm = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=wat)
+        abi = b"\x09squid:abi\x08\x01\x05check\x01\x01\x00"
+        wasm += bytes([0, len(abi)]) + abi
+        request = struct.pack("<IIQ", len(wasm), 0, 0) + wasm
+        for arg in (0, 1, 0):
+            request += struct.pack("<II5sQ", 5, 8, b"check", arg)
+        output = subprocess.check_output([HOST, "squid-v2", "all-phase3-core"],
+                                         input=request, timeout=5)
+        for expected in (0, 3, 0):
+            status, length = struct.unpack_from("<IQ", output)
+            self.assertEqual(status, expected)
+            if status == 0:
+                self.assertEqual(output[12:12 + length], bytes(8))
+            output = output[12 + length:]
+        self.assertFalse(output)
 
     def test_interruption(self):
         self.source.write_text("""io test_a_loop (): Unit =>

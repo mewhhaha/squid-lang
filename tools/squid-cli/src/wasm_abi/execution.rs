@@ -3,8 +3,8 @@
 use super::*;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 pub enum Execution {
     Embedded(Config),
@@ -27,6 +27,9 @@ pub struct GooseGuest<'a> {
     wasm: &'a [u8],
     abi: Option<AbiManifest>,
     traps: Vec<TrapMetadataEntry>,
+    // Scoped to this compiled test module. Concurrent cases check out
+    // separate workers so --jobs never serializes on the pipe.
+    idle: Mutex<Vec<GooseWorker>>,
 }
 
 impl Execution {
@@ -44,6 +47,7 @@ impl Execution {
                 wasm,
                 abi: parse_abi_manifest(wasm)?,
                 traps: parse_trap_metadata(wasm)?,
+                idle: Mutex::new(Vec::new()),
             })),
         }
     }
@@ -137,45 +141,36 @@ impl GooseGuest<'_> {
             }
             None => encode_guest_array_bytes(arg)?.1,
         };
-        let len = u32::try_from(self.wasm.len()).map_err(runtime)?;
-        let mut child = Command::new(self.path)
-            .args(["squid-v1", self.profile, name])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            // Stream traces even if the guest loops or hits its deadline.
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| runtime(format!("could not launch {}: {e}", self.path.display())))?;
-        // The helper consumes the whole request before writing its reply.
-        let sent = (|| -> io::Result<()> {
-            let mut input = child.stdin.take().unwrap();
-            input.write_all(&len.to_le_bytes())?;
-            input.write_all(&u32::from(self.fuel.is_some()).to_le_bytes())?;
-            input.write_all(&self.fuel.unwrap_or_default().to_le_bytes())?;
-            input.write_all(self.wasm)?;
-            input.write_all(&payload)
-        })();
-        let reply = wait_for_host(child, deadline).map_err(runtime)?;
-        let trapped = reply.status.code() == Some(3) && reply.stdout.len() >= 8;
-        if !reply.status.success() && !trapped {
-            let msg = String::from_utf8_lossy(&reply.stdout);
-            return Err(runtime(format!(
-                "Goose host ({}): {}",
-                reply.status,
-                msg.trim_end()
-            )));
+        let idle = self.idle.lock().unwrap().pop();
+        let mut worker = match idle {
+            Some(worker) => worker,
+            None => GooseWorker::start(self).map_err(runtime)?,
+        };
+        let (status, reply) = worker.call(name, &payload, deadline).map_err(runtime)?;
+        match status {
+            0 => (),
+            1 => {
+                return Err(runtime(format!(
+                    "Goose host: {}",
+                    String::from_utf8_lossy(&reply)
+                )));
+            }
+            3 if reply.len() >= 8 => (),
+            _ => return Err(runtime("invalid Goose host reply")),
         }
-        sent.map_err(runtime)?;
-        if trapped {
-            let msg = String::from_utf8_lossy(&reply.stdout[8..]);
-            let id = u32::from_le_bytes(reply.stdout[..4].try_into().unwrap());
+        // A guest trap is a complete reply. Host errors and timeouts above
+        // discard the process, so a later case gets a clean connection.
+        self.idle.lock().unwrap().push(worker);
+        if status == 3 {
+            let msg = String::from_utf8_lossy(&reply[8..]);
+            let id = u32::from_le_bytes(reply[..4].try_into().unwrap());
             let trap = id
                 .checked_sub(1)
                 .and_then(|i| self.traps.get(i as usize))
                 .cloned();
             let message = if let Some(t) = &trap {
                 format!("{} ({msg})", t.formatted())
-            } else if reply.stdout[4..8] != [0; 4] {
+            } else if reply[4..8] != [0; 4] {
                 format!("arena out of memory ({msg})")
             } else {
                 msg.into_owned()
@@ -186,7 +181,6 @@ impl GooseGuest<'_> {
             ValueType::Scalar(ty) => {
                 let bits = u64::from_le_bytes(
                     reply
-                        .stdout
                         .try_into()
                         .map_err(|_| runtime("invalid Goose scalar result"))?,
                 );
@@ -199,46 +193,103 @@ impl GooseGuest<'_> {
                 };
                 unmarshal_scalar(ty, value)
             }
-            ValueType::Array(ty) | ValueType::View(ty) => decode_array(ty, reply.stdout),
+            ValueType::Array(ty) | ValueType::View(ty) => decode_array(ty, reply),
         }
     }
 }
 
-fn drain(mut pipe: impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    pipe.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
+struct GooseWorker(Child);
 
-// With a deadline, drain stdout while the owner can still terminate
-// and reap the child. Even a large test failure report must not block it.
-fn wait_for_host(mut child: Child, deadline: Option<Duration>) -> io::Result<Output> {
-    let Some(limit) = deadline else {
-        return child.wait_with_output();
-    };
-    let start = Instant::now();
-    std::thread::scope(|scope| {
-        let out = child.stdout.take().unwrap();
-        let stdout = scope.spawn(move || drain(out));
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            let left = limit.saturating_sub(start.elapsed());
-            if left.is_zero() {
-                let _ = child.kill();
-                child.wait()?;
+impl GooseWorker {
+    fn start(guest: &GooseGuest<'_>) -> io::Result<Self> {
+        let len = u32::try_from(guest.wasm.len()).map_err(io::Error::other)?;
+        let mut worker = Self(
+            Command::new(guest.path)
+                .args(["squid-v2", guest.profile])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|e| {
+                    io::Error::other(format!("could not launch {}: {e}", guest.path.display()))
+                })?,
+        );
+        let input = worker.0.stdin.as_mut().unwrap();
+        input.write_all(&len.to_le_bytes())?;
+        input.write_all(&u32::from(guest.fuel.is_some()).to_le_bytes())?;
+        input.write_all(&guest.fuel.unwrap_or_default().to_le_bytes())?;
+        input.write_all(guest.wasm)?;
+        Ok(worker)
+    }
+
+    fn call(
+        &mut self,
+        name: &str,
+        payload: &[u8],
+        deadline: Option<Duration>,
+    ) -> io::Result<(u32, Vec<u8>)> {
+        let name_len = u32::try_from(name.len()).map_err(io::Error::other)?;
+        let data_len = u32::try_from(payload.len()).map_err(io::Error::other)?;
+        let input = self.0.stdin.as_mut().unwrap();
+        input.write_all(&name_len.to_le_bytes())?;
+        input.write_all(&data_len.to_le_bytes())?;
+        input.write_all(name.as_bytes())?;
+        input.write_all(payload)?;
+
+        let Some(limit) = deadline else {
+            return read_reply(self.0.stdout.as_mut().unwrap());
+        };
+        // A worker stays alive after replying. Time the entire frame read,
+        // including large reports, and unblock it by terminating on timeout.
+        let mut output = self.0.stdout.take().unwrap();
+        let (done, wait) = std::sync::mpsc::channel();
+        let result = std::thread::scope(|scope| {
+            let child = &mut self.0;
+            let timer = scope.spawn(move || {
+                let elapsed =
+                    wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+                if elapsed {
+                    let _ = child.kill();
+                }
+                elapsed
+            });
+            let reply = read_reply(&mut output);
+            let _ = done.send(());
+            if timer.join().expect("deadline timer") {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     format!("Timeout after {}s", limit.as_secs_f64()),
                 ));
             }
-            std::thread::sleep(left.min(Duration::from_millis(2)));
-        };
-        Ok(Output {
-            status,
-            stdout: stdout.join().unwrap()?,
-            stderr: Vec::new(),
-        })
-    })
+            reply
+        });
+        self.0.stdout = Some(output);
+        result
+    }
+}
+
+impl Drop for GooseWorker {
+    fn drop(&mut self) {
+        // Closing the pipes ends the worker's request loop, even if an
+        // earlier call failed before writing the complete request.
+        drop(self.0.stdin.take());
+        drop(self.0.stdout.take());
+        let _ = self.0.wait();
+    }
+}
+
+fn read_reply(output: &mut impl Read) -> io::Result<(u32, Vec<u8>)> {
+    let mut header = [0; 12];
+    output.read_exact(&mut header)?;
+    let status = u32::from_le_bytes(header[..4].try_into().unwrap());
+    let len = u64::from_le_bytes(header[4..].try_into().unwrap());
+    let mut data = Vec::new();
+    output.take(len).read_to_end(&mut data)?;
+    if data.len() as u64 != len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "truncated Goose host reply",
+        ));
+    }
+    Ok((status, data))
 }

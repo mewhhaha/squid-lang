@@ -1,4 +1,4 @@
-// One ABI 8 call per process. Only Squid imports are linked into the guest.
+// One ABI 8 module per process and a fresh store per call. Only Squid imports are linked into the guest.
 // The CLI validates the manifest and selects the export. Read its types
 // from the actual module, never from a caller-supplied pointer or type.
 import std;
@@ -18,15 +18,26 @@ import runtime.inspect;
 import runtime.host;
 import runtime.exec;
 
+// One length-prefixed reply per request. Diagnostics share this channel
+// with results so the guest can stream traces directly to stderr.
+fn reply(status: u32, data: const u8[:]) {
+    var header: u8[>..] = [];
+    binary::write_u32le(header,status);
+    binary::write_u64le(header,data.len as u64);
+    write_stdout(header);
+    write_stdout(data);
+    flush_stdout();
+}
+
 fn require(ok: bool, why: const u8[:]) {
-    if !ok { write_stdout(why); exit(1); }
+    if !ok { reply(1,why); exit(1); }
 }
 
 fn check(e: wtype::Error) {
     if !wtype::err_is_ok(e) {
         var msg: u8[>..] = [];
         wtype::format_error(msg, e);
-        write_stdout(msg);
+        reply(1,msg);
         exit(1);
     }
 }
@@ -207,7 +218,7 @@ fn trace(s: wrt::Store&, inst: i64) -> wtype::Error {
 }
 
 fn invoke(eng: wrt::Engine&, s: wrt::Store&, inst: i64, name: const u8[:],
-          params: const wtype::Value[:], guest: bool) -> wtype::Value {
+          params: const wtype::Value[:], guest: bool) -> wtype::Value, bool {
     let f,e = wrt::store_export_func(s,inst,name);
     check(e);
     let out = wrt::invoke_func_with_host(eng,s,f.addr,params) { kind,id =>
@@ -229,12 +240,12 @@ fn invoke(eng: wrt::Engine&, s: wrt::Store&, inst: i64, name: const u8[:],
         binary::write_u32le(detail,oom);
         if out.kind == wrt::OutcomeKind.Exception { detail.append("uncaught guest exception"); }
         else { format(detail,wtype::error_kind_name(out.err.kind),": ",out.err.msg); }
-        write_stdout(detail);
-        exit(3);
+        reply(3,detail);
+        return wtype::Value {},false;
     }
     check(out.err);
     require(out.kind == wrt::OutcomeKind.Returned && out.results_len == 1,"expected one Wasm result");
-    return s.last_results[out.results_start];
+    return s.last_results[out.results_start],true;
 }
 
 fn argument(eng: wrt::Engine&, s: wrt::Store&, inst: i64, tag: u8, data: const u8[:]) -> wtype::Value {
@@ -261,37 +272,15 @@ fn argument(eng: wrt::Engine&, s: wrt::Store&, inst: i64, tag: u8, data: const u
     packet.append(data);
     while packet.len % 4 != 0 { packet.push(0); }
     let mem = memory(s,inst,"squid:memory");
-    let ptr = invoke(eng,s,inst,"squid:allocate",[wtype::val_i32(packet.len as i32)],false);
+    let ptr,_ = invoke(eng,s,inst,"squid:allocate",[wtype::val_i32(packet.len as i32)],false);
     require(ptr.kind == wtype::ValKind.I32 && ptr.lo > 0 && ptr.lo % 4 == 0,"invalid transport allocation");
     check(wrt::store_write_memory(s,mem,ptr.lo,packet));
     return ptr;
 }
 
-fn main() {
-    if wtype::dispatch_ordered_worker(wval::validation_worker) { return; }
-    let argv = args();
-    require(argv.len == 4 && argv[1] == "squid-v1","expected squid-v1 PROFILE EXPORT");
-    let profile = argv[2];
-    let name = argv[3];
-    var cfg = wtype::config_default();
-    if profile == "mvp" { cfg.features = wtype::features_mvp(); }
-    else if profile == "stable-core" { cfg.features = wtype::features_stable_core(); }
-    else if profile == "untrusted-worker" { cfg = wtype::config_untrusted_worker(); }
-    else { require(profile == "all-phase3-core","unknown profile"); }
-    var input: u8[>..] = [];
-    read_stdin(input);
-    require(input.len >= 16,"missing module header");
-    let end = 16 + (binary::u32le(input,0) as i64);
-    require(end <= input.len,"truncated module");
-    if binary::u32le(input,4) != 0 {
-        cfg.limits.has_fuel = true;
-        cfg.limits.fuel = binary::u64le(input,8);
-    }
-    var pool = wdec::Module {};
-    var eng = wrt::Engine { pool: pool, .. };
-    check(wrt::engine_init(eng,cfg));
-    let id,ec = wrt::engine_compile_single(eng,input[16..end]);
-    check(ec);
+// Only the engine and compiled module outlive this scope. Never carry
+// guest globals, memory, imports, trap state or a fuel balance to another case.
+fn run_case(eng: wrt::Engine&, id: i64, name: const u8[:], payload: const u8[:]) {
     var s = wrt::Store {};
     wrt::store_init(s,eng);
     let parallel = link(eng,s,id);
@@ -323,8 +312,10 @@ fn main() {
         if wtype::err_is_ok(em) && mem.kind == wtype::ExternalKind.Memory && wrt::mem_byte_length(s,mem.addr) >= 776 {
             check(wrt::store_write_memory(s,mem,772,[0,0,0,0]));
         }
-        let arg = argument(eng,s,inst,target.param,input[end..]);
-        value = invoke(eng,s,inst,name,[arg],true);
+        let arg = argument(eng,s,inst,target.param,payload);
+        let returned,ok = invoke(eng,s,inst,name,[arg],true);
+        if !ok { return; }
+        value = returned;
     }
     var result: u8[>..] = [];
     let size = width(target.result);
@@ -338,9 +329,52 @@ fn main() {
         check(wrt::store_read_memory(s,mem,ptr+4,(count as u64)*size,result));
     }
     if !target.constant {
-        if finish { let _ = invoke(eng,s,inst,"squid:finish_invocation",[],false); }
+        if finish { let _,_ = invoke(eng,s,inst,"squid:finish_invocation",[],false); }
         let _,reset = wrt::store_instance_export(s,inst,"squid:reset");
-        if reset { let _ = invoke(eng,s,inst,"squid:reset",[wtype::val_i32(0)],false); }
+        if reset { let _,_ = invoke(eng,s,inst,"squid:reset",[wtype::val_i32(0)],false); }
     }
-    write_stdout(result);
+    reply(0,result);
+}
+
+fn main() {
+    if wtype::dispatch_ordered_worker(wval::validation_worker) { return; }
+    let argv = args();
+    require(argv.len == 3 && argv[1] == "squid-v2","expected squid-v2 PROFILE");
+    let profile = argv[2];
+    var cfg = wtype::config_default();
+    if profile == "mvp" { cfg.features = wtype::features_mvp(); }
+    else if profile == "stable-core" { cfg.features = wtype::features_stable_core(); }
+    else if profile == "untrusted-worker" { cfg = wtype::config_untrusted_worker(); }
+    else { require(profile == "all-phase3-core","unknown profile"); }
+    var input: u8[>..] = [];
+    let _ = read_stdin(input,16);
+    require(input.len >= 16,"missing module header");
+    let end = 16 + (binary::u32le(input,0) as i64);
+    let _ = read_stdin(input,end-16);
+    require(end == input.len,"truncated module");
+    if binary::u32le(input,4) != 0 {
+        cfg.limits.has_fuel = true;
+        cfg.limits.fuel = binary::u64le(input,8);
+    }
+    var pool = wdec::Module {};
+    var eng = wrt::Engine { pool: pool, .. };
+    check(wrt::engine_init(eng,cfg));
+    var id: i64 = -1;
+    while true {
+        var request: u8[>..] = [];
+        if !read_stdin(request,8) { return; }
+        require(request.len == 8,"truncated call header");
+        let split = 8 + (binary::u32le(request,0) as i64);
+        let size = split + (binary::u32le(request,4) as i64);
+        let _ = read_stdin(request,size-8);
+        require(request.len == size,"truncated call");
+        // Consume the first complete request before emitting any diagnostic.
+        // The parent can be blocked writing a large array into the pipe.
+        if id < 0 {
+            let compiled,ec = wrt::engine_compile_single(eng,input[16..end]);
+            check(ec);
+            id = compiled;
+        }
+        run_case(eng,id,request[8..split],request[split..]);
+    }
 }
