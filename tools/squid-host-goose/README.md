@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 09442227](https://github.com/mewhhaha/wtime/commit/094422271ab71aa90dde0ed46ebe9452e667ec0a).
+[wtime b848327c](https://github.com/mewhhaha/wtime/commit/b848327c0868b481b45ce3e935c1b34eda963445).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -146,9 +146,57 @@ Separate instrumented runs counted dispatches in `run_operands`. For
 elements that path handled 24.02 million selections.
 
 On the larger case, 99.2% of the remaining operand dispatches ran with
-sparse memory, which prevents register entry. Grouping the same
+sparse memory, which prevented register entry at that revision. Grouping the same
 dispatches by function showed that 48.0% were in functions above the
 per-frame local limit, including `branch` and `balance`, and 7.4% were
 in functions with multiple results. The largest single function,
 `runtime.stack`, accounted for 15.8% of dispatches. Its slow path
 reaches `memory.grow` through `runtime.alloc_raw` on demand.
+
+### Sparse memory
+
+[Wtime b848327c](https://github.com/mewhhaha/wtime/blob/b848327c0868b481b45ce3e935c1b34eda963445/docs/development.md#automatic-optimization)
+checks which compiled functions actually need flat memory. A load or
+store anywhere in a register call graph requires a compatible binding.
+A scalar helper can run in registers even in a module with a large memory.
+The runtime rechecks the binding after growth and across instances.
+
+A focused `squid run --goose` benchmark used a loop calling an i32
+increment helper one million times. Both the loop and the helper leave
+linear memory untouched. With a 17-page memory the median of five
+alternating runs fell from 183.9 to 7.5 ms of user CPU time. The
+one-page control went from 8.5 to 8.2 ms.
+
+The rolling test exercises different paths. With 65,536 elements,
+10,737,581 nested guest calls occurred while memory was sparse. A probe
+tried lowering each target and its direct callees. Only 20 calls had
+a fully supported graph, and all 20 required memory. Removing the
+module-wide restriction alone left this test essentially unchanged.
+
+The runtime can also execute a conditional wrapper in registers if its
+only call can be deferred without repeating a write. In an instrumented
+run, 3,142,928 of 3,146,908 sparse calls to `runtime.stack` finished in
+registers. The other 3,980 reached the slow path and ran in the general
+interpreter. This reduced operand dispatches with sparse memory from
+818.37 million to 689.51 million.
+
+The single-job comparisons below used the rolling tests above.
+The processes shared a logical CPU, with launch order reversed between
+runs. Times are CPU seconds. The memory columns show peak resident
+size for the Goose runs.
+
+| Run | Goose 09442227 | Goose b848327c | Embedded Rust | Memory before | Memory after |
+|---|---:|---:|---:|---:|---:|
+| 1 | 18.238 | 17.701 | 10.295 | 63.1 MiB | 63.0 MiB |
+| 2 | 15.642 | 17.386 | 8.776 | 63.0 MiB | 62.9 MiB |
+
+These concurrent measurements disagreed on which Goose build was
+faster. Running the hosts one at a time on the same logical CPU,
+alternating order over three pairs, gave median CPU times of
+14.152 s before and 12.923 s after. Both tests and all six assertions
+passed in each run.
+
+The largest remaining group was functions exceeding the per-frame
+local limit. They accounted for 393.16 million operand dispatches with
+sparse memory. The `branch` and `balance` helpers alone accounted for
+356.88 million of those dispatches. They also access linear memory.
