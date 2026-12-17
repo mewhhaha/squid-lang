@@ -4,6 +4,25 @@ import * as test from "std/test"
 import * as text from "std/text"
 
 func regex_checks (): Unit ! { test.Test } =>
+  case regex.compile_string "a" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let cursor = regex.find_iter re (@array.fill 8192 97u8)
+      for (s, e) in cursor:
+        use test.eq "early exit" (0u32, 1u32) (s, e)
+        break
+      let total = 0u32
+      for (s, e) in cursor:
+        total := self + (e - s)
+      use test.eq "dense independent traversal" 8192u32 total
+  case regex.compile_string "a*" of
+    $Err msg =>
+      use test.holds msg false
+    $Ok re =>
+      let spans = #[sp | sp <- regex.find_iter re b"bb"]
+      use test.eq "empty spans advance through EOF" #[(0u32, 0u32), (1u32, 1u32), (2u32, 2u32)] spans
+
   // Literal, alternation, character class, quantifiers
   case regex.compile "agggtaaa|tttaccct" of
     $Err msg =>
