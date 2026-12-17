@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime a91a0343](https://github.com/mewhhaha/wtime/commit/a91a0343021cb88a68b4690abf602e14d685f4ed).
+[wtime 09442227](https://github.com/mewhhaha/wtime/commit/094422271ab71aa90dde0ed46ebe9452e667ec0a).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -116,11 +116,39 @@ the first unsupported instruction in each export wrapper was `global.set`.
 One unsupported function could force the reachable call graph into the
 general interpreter.
 
-The [updated interpreter](https://github.com/mewhhaha/wtime/blob/a91a0343021cb88a68b4690abf602e14d685f4ed/docs/development.md#automatic-optimization)
+The [interpreter at a91a0343](https://github.com/mewhhaha/wtime/blob/a91a0343021cb88a68b4690abf602e14d685f4ed/docs/development.md#automatic-optimization)
 can read and write numeric globals in registers. After resolving a direct
 or indirect call, the general interpreter can run an eligible callee in
-registers and resume its caller. Large functions with branch tables or
-multiple results still use the general path. These benefit from grouped
-local and memory operations and faster block dispatch. The checked
-memory operations also apply when guest memory grows beyond wtime's
-flat representation.
+registers and resume its caller. Grouped local and memory operations
+also apply when guest memory grows beyond wtime's flat representation.
+
+### Branch tables
+
+[Wtime 09442227](https://github.com/mewhhaha/wtime/blob/094422271ab71aa90dde0ed46ebe9452e667ec0a/docs/development.md#automatic-optimization)
+lowers eligible `br_table` instructions to direct register jumps. For
+functions that still use the general interpreter, wtime groups adjacent
+empty blocks and builds only the labels that survive a branch. It can
+use a checked load as the selector without pushing it onto the stack.
+
+The following measurements repeat the single-job rolling test above on
+the same logical CPU. Each row is a separate comparison under shared
+machine load. Times include user and system CPU seconds for the release
+CLI and its children. Both cases and all six assertions passed in every run.
+
+| Run | Goose a91a0343 | Goose 09442227 | Embedded Rust | Goose CPU reduction |
+|---|---:|---:|---:|---:|
+| 1 | 25.364 s | 18.541 s | 9.885 s | 26.9% |
+| 2 | 22.864 s | 17.207 s | 9.618 s | 24.7% |
+
+Separate instrumented runs counted dispatches in `run_operands`. For
+4,096 elements the count fell from 62.59 million to 51.29 million. All
+1.49 million table selections used the checked load path. At 65,536
+elements that path handled 24.02 million selections.
+
+On the larger case, 99.2% of the remaining operand dispatches ran with
+sparse memory, which prevents register entry. Grouping the same
+dispatches by function showed that 48.0% were in functions above the
+per-frame local limit, including `branch` and `balance`, and 7.4% were
+in functions with multiple results. The largest single function,
+`runtime.stack`, accounted for 15.8% of dispatches. Its slow path
+reaches `memory.grow` through `runtime.alloc_raw` on demand.
