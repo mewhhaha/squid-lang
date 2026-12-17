@@ -837,6 +837,12 @@ fn recordFoldedU32(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left:
     let m .= g.units[f.unit - 1];
     let la, lak = u32OperandConstant(g, f, left_id, left, true);
     let ra, rak = u32OperandConstant(g, f, right_id, right, true);
+    // Both native and strength-reduced unsigned remainders are below
+    // a nonzero divisor. Keep the divisor in the dependency set on edits.
+    if machine == core::Op.rem && rak && ra.value != 0 {
+        useConstU32(ra);
+        recordTighterConstMask(f, out_local, ra.value - 1);
+    }
     if lak && rak {
         let folded, ok = foldConstU32Op(machine, la.value, ra.value);
         var origins = FoldOrigins {};

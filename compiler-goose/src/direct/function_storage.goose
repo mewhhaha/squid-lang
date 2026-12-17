@@ -1986,6 +1986,24 @@ fn isDirectArraySimdStoreOp(op: collections::Op) -> bool {
     }
 }
 
+// A caller's loop bound can outlive the current checked_range when
+// entering an inlined helper. Match the same Wasm local and a strict
+// upper bound that still dominates this access.
+fn hasConstantBound(f: const Fn&, index: u32, limit: u32) -> bool {
+    var bi = f.checked_bounds_len;
+    while bi > 0 {
+        bi -= 1;
+        let be = f.checked_bounds[bi];
+        if be.index != index || be.bound == 0xffffffff { continue; }
+        let bound, known = constU32(f, be.bound);
+        if known && bound.value <= limit {
+            useConstU32(bound);
+            return true;
+        }
+    }
+    return false;
+}
+
 fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32, lane_count: u32, id: u32) {
     var skip_bounds = isProvenAccess(f, id);
     if !skip_bounds && da.length >= lane_count {
@@ -2036,21 +2054,7 @@ fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index:
                 skip_bounds = true;
             }
         }
-        if !skip_bounds {
-            var bi = f.checked_bounds_len;
-            while bi > 0 {
-                bi -= 1;
-                let be = f.checked_bounds[bi];
-                if be.index == index && be.bound != 0xffffffff {
-                    let cb, kb = constU32(f, be.bound);
-                    if kb && cb.value <= max_idx + 1 {
-                        useConstU32(cb);
-                        skip_bounds = true;
-                        break;
-                    }
-                }
-            }
-        }
+        if !skip_bounds { skip_bounds = hasConstantBound(f, index, max_idx + 1); }
     }
     if !skip_bounds {
         if da.length < lane_count {
@@ -2760,6 +2764,7 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
             skip_bounds = true;
         }
     }
+    if !skip_bounds { skip_bounds = hasConstantBound(f, index, rd.count); }
     if !skip_bounds {
         lget(g, index);
         i32Const(g, rd.count);

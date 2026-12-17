@@ -786,3 +786,59 @@ io short (size: U32) => pack 0 (@array.fill size 0u32)
     let changed = build(&mut client);
     unreachable(&mut guest(&changed), "write", 0);
 }
+
+#[test]
+fn static_tables_use_caller_bounds_and_unsigned_remainders() {
+    use super::helpers::{build, disassemble, guest, open};
+    use squid_cli::project_client::BuildOptions;
+    use squid_cli::test_harness::TempProject;
+    let project = TempProject::new().unwrap();
+    let source = r#"
+const sizes: #[U32] = #[2, 4, 6, 8, 10, 12, 14]
+const count: U32 = 7
+func lookup (special: Bool) -> (i: U32): U32 =>
+  return if special and i == 3 then 1 else sizes[i]
+io scan (start: U32): U32 =>
+  let total = 0u32
+  for i in start .. count:
+    total := self + lookup (start == 0) i
+  return total
+io wrapped (i: U32): U32 => lookup false (i % count)
+io unchecked_input (i: U32): U32 => lookup false i
+"#;
+    project.write("main.sq", source).unwrap();
+    let mut client = open(
+        &project,
+        BuildOptions {
+            runtime_index_checks: true,
+            ..BuildOptions::default()
+        },
+    );
+    let result = build(&mut client);
+    let wat = disassemble(result.wasm());
+    for name in ["scan", "wrapped"] {
+        let body = wat
+            .split_once(&format!("(func $named.{name}#"))
+            .unwrap()
+            .1
+            .split("\n  (func ")
+            .next()
+            .unwrap();
+        assert!(
+            body.contains("i32.load") && !body.contains("unreachable"),
+            "{body}"
+        );
+    }
+    let mut instance = guest(&result);
+    assert_eq!(scalar(&mut instance, "scan", 0), 49);
+    assert_eq!(scalar(&mut instance, "scan", 6), 14);
+    assert_eq!(scalar(&mut instance, "scan", u32::MAX), 0);
+    assert_eq!(scalar(&mut instance, "wrapped", u32::MAX), 8);
+    unreachable(&mut instance, "unchecked_input", 7);
+    // Rebuild with the same table and a larger bound. Both reads now need guards.
+    let edited = source.replace("count: U32 = 7", "count: U32 = 8");
+    client.set_files([("main.sq".into(), Some(edited))].into());
+    let mut changed = guest(&build(&mut client));
+    unreachable(&mut changed, "wrapped", u32::MAX);
+    unreachable(&mut changed, "scan", 6);
+}
