@@ -608,3 +608,59 @@ io run_extend_view (reps: U32): #[U32] =>
     assert_eq!(extended[0], 46);
     assert_eq!(extended[1], hash);
 }
+
+#[test]
+fn iteration_specializes_local_consumers_and_returns_owners() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/iteration_ownership.sq"
+    ));
+    assert_eq!(lanes(&mut guest, "project", 7), [7, 8]);
+    assert_eq!(scalar(&mut guest, "first_missing", 4), 0);
+    assert_eq!(scalar(&mut guest, "first_missing", 6), 6);
+    assert_eq!(scalar(&mut guest, "run", 0), 2);
+    assert_eq!(scalar(&mut guest, "run", 9), 3);
+}
+
+#[test]
+fn repeated_record_scans_share_code_but_a_single_caller_inlines() {
+    use super::helpers::{build, disassemble, guest, open};
+    use squid_cli::project_client::BuildOptions;
+    use squid_cli::test_harness::TempProject;
+
+    let source = r#"
+type Row is data = $Row { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32, i: U32, j: U32, k: U32, l: U32 }
+func sample (rows: &[Row]) -> (x: U32): U32 =>
+  let total = x
+  for r in rows:
+    total := self + r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i + r.j + r.k + r.l
+  for r in rows:
+    total := self + r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i + r.j + r.k + r.l
+  for r in rows:
+    total := self + r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i + r.j + r.k + r.l
+  return total
+@[noinline]
+func rows (n: U32) =>
+  return #[$Row {a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12}]
+io run1 (n: U32) => sample (&(rows n)[..]) 1
+"#;
+    let project = TempProject::new().unwrap();
+    project.write("main.sq", source).unwrap();
+    let mut client = open(&project, BuildOptions::default());
+    let single = build(&mut client);
+    assert!(!disassemble(single.wasm()).contains("(func $named.sample#"));
+    assert_eq!(scalar(&mut guest(&single), "run1", 1), 235);
+
+    let more = r#"
+io run2 (n: U32) => sample (&(rows n)[..]) 2
+io run3 (n: U32) => sample (&(rows n)[..]) 3
+io run4 (n: U32) => sample (&(rows n)[..]) 4
+"#;
+    client.set_files([("main.sq".into(), Some(format!("{source}{more}")))].into());
+    let shared = build(&mut client);
+    let wat = disassemble(shared.wasm());
+    assert_eq!(wat.matches("(func $named.sample#").count(), 1);
+    assert_eq!(wat.matches("call $named.sample#").count(), 4);
+    let mut guest = guest(&shared);
+    assert_eq!(scalar(&mut guest, "run1", 1), 235);
+    assert_eq!(scalar(&mut guest, "run4", 2), 241);
+}

@@ -1,0 +1,11 @@
+// rejects: result_not_owned
+type State is data = $State { xs: #[U32], y: #[U32] }
+func keep (s: own State): (State, #[U32]) =>
+  let alias: #[U32] = #[]
+  for x in s.xs:
+    if x > 0:
+      alias := s.xs
+  return (s, alias)
+io run (n: U32) =>
+  let (s, out) = keep ($State { xs: #[n], y: #[] })
+  return s.xs.length + out.length

@@ -997,10 +997,15 @@ Place      = LowerName ("." LowerName | "[" Expression "]")*
      The arms of an `if` are mutually exclusive. A read after the join keeps
      the old binding live in both arms. Distinct owners can trade places on a
      loop backedge if each incoming path keeps them distinct.
-   - When `case` matches a single fresh, deeply owned value, a constructor
-     pattern such as `$Ok bytes` can transfer the payload to its direct
-     binding. Each arm must have a single pattern row and no guard. Borrowed
-     and shared inputs do not transfer ownership this way.
+   - When `case` or `if let` matches a single deeply owned value, a
+     constructor pattern such as `$Ok bytes` can transfer the payload to
+     its direct binding. The input must be fresh or a local that can move
+     at its last read. Each arm must have a single pattern row and no guard.
+     Borrowed and shared inputs do not transfer ownership this way.
+   - Iterating over an array field of scalar or storage-free elements
+     temporarily borrows that field. Reading the owner during the loop
+     does not prevent returning it afterwards if the borrow has ended.
+     An escaping alias still prevents ownership transfer.
    - After a direct field update (`box.serial := n`) with a numeric or Boolean
      replacement, reading that field on the resulting version of `box` does
      not extend the lifetime of its sibling storage. This also applies when

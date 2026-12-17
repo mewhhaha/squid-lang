@@ -1,0 +1,8 @@
+// rejects: own_argument
+func consume (xs: own #[U32]) => xs.length
+io run (n: U32) =>
+  let m = $Just #[n]
+  if let $Just xs = m:
+    let count = consume xs
+    if let $Just ys = m: return count + ys.length
+  return 0

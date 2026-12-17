@@ -2894,7 +2894,9 @@ recursive fn terminalAppends(m: const Module&, suite: u32, incoming: u32, outgoi
 // (`then_binding`/`else_binding`) and loop carries (`incoming`/`backedge`)
 // are included so aliases via merges or carries are never treated as single-use.
 fn uses(g: Generator&, f: const Fn&, binding: u32) -> u32 {
-    let m .= g.units[f.unit - 1];
+    return bindingUses(g, g.units[f.unit - 1], binding);
+}
+fn bindingUses(g: Generator&, m: const Module&, binding: u32) -> u32 {
     let uid = (m.unit - 1) as i64;
     while g.s.use_count_base.len < g.units.len { g.s.use_count_base.push(0xffffffff); }
     var base = g.s.use_count_base[uid];
@@ -2910,8 +2912,10 @@ fn uses(g: Generator&, f: const Fn&, binding: u32) -> u32 {
         }
         for index in 0..m.nodes.len {
             let node = m.nodes[index];
-            if node.tag != core::Tag.reference || is_exit[index] != 0 { continue; }
-            let target = m.references[node.a];
+            // Direct calls store their target in the call table, without
+            // a separate reference node. Include those sites for inlining.
+            if node.tag != core::Tag.call && (node.tag != core::Tag.reference || is_exit[index] != 0) { continue; }
+            let target = if node.tag == core::Tag.call { m.calls[node.a].target } else { m.references[node.a] };
             if target.unit != 0 && target.unit != m.unit { continue; }
             g.s.use_count_vals[(base as i64) + (target.binding as i64)] += 1;
         }
@@ -3986,11 +3990,37 @@ fn restType(g: Generator&, f: const Fn&, ty: Ty, count: i64, id: u32) -> Ty, Err
     }
     return rest, Error.none;
 }
-// Eligibility check for direct leaf-function inlining: small, non-recursive,
-// loop-free, closure-free, non-allocating Core bodies so caller CheckedArray/
-// CheckedView descriptors remain live across the call and Cranelift can fold
-// constant arguments and match dispatch.
-recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&, margin: i64&, allow_closures: bool = false) -> bool {
+// The reference identifies recursive calls. The reuse estimate is fixed
+// for the entire walk, including loops nested in branches and closures.
+struct InlineCandidate {
+    binding: BindingRef,
+    extra_uses: i64 = 0
+}
+
+// Estimate the copy at the loop header before specialization. Use the
+// number of top-level fields as a bounded proxy for the element layout.
+fn loopCopyWidth(g: const Generator&, m: const Module&, info: core::LoopInfo) -> i64 {
+    if info.kind != core::LoopKind.array || info.pattern == 0 { return 0; }
+    let ty = m.pattern(info.pattern).ty;
+    if ty == 0 { return 0; }
+    let shape = m.types.node(ty);
+    if shape.tag == types::Tag.record || shape.tag == types::Tag.product { return min(shape.b as i64, wasmty::box_words); }
+    if shape.tag != types::Tag.nominal || !g.hasUnit(shape.a) { return 1; }
+    let owner .= g.units[shape.a - 1];
+    for nominal, i in owner.nominals {
+        if nominal.identity.unit != shape.a || nominal.identity.decl != shape.b { continue; }
+        let ctors = owner.nominalConstructors(i as u32);
+        if ctors.len != 1 { return 1; }
+        let payload = owner.constructor(ctors[0]).payload;
+        if payload == 0 { return 0; }
+        let n = owner.types.node(payload);
+        if n.tag == types::Tag.record || n.tag == types::Tag.product { return min(n.b as i64, wasmty::box_words); }
+        break;
+    }
+    return 1;
+}
+
+recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32, target: InlineCandidate, budget: i64&, margin: i64&, allow_closures: bool = false) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
     budget -= 1;
@@ -3999,7 +4029,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
         constant, panic => { return true; },
         reference => {
             let resolved = g.resolve(tm, tm.reference(id));
-            return !(resolved == target);
+            return !(resolved == target.binding);
         },
         scalar, logical, associated => {
             return canInlineBodyMargin(g, tm, n.a, target, budget, margin, allow_closures) && canInlineBodyMargin(g, tm, n.b, target, budget, margin, allow_closures);
@@ -4072,7 +4102,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
         call => {
             let info = tm.call(id);
             let callee_ref = g.resolve(tm, info.target);
-            if callee_ref == target { return false; }
+            if callee_ref == target.binding { return false; }
             for arg in info.arguments {
                 if !canInlineBodyMargin(g, tm, arg, target, budget, margin, allow_closures) { return false; }
             }
@@ -4091,10 +4121,15 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
             return true;
         },
         loop_ => {
+            let linfo = tm.loopInfo(id);
+            // Each extra copy duplicates the loop control, carried locals
+            // and element materialization, even for a short source loop.
+            if target.extra_uses > 0 {
+                budget -= target.extra_uses * (4 + linfo.carries.len as i64 + loopCopyWidth(g, tm, linfo));
+            }
             if budget < 8 { return false; }
             if budget - 8 < margin { margin = budget - 8; }
             budget -= 4;
-            let linfo = tm.loopInfo(id);
             return canInlineBodyMargin(g, tm, linfo.first, target, budget, margin, allow_closures) &&
                 canInlineBodyMargin(g, tm, linfo.end, target, budget, margin, allow_closures) &&
                 canInlineBodyMargin(g, tm, linfo.body, target, budget, margin, allow_closures);
@@ -4138,7 +4173,7 @@ recursive fn canInlineBodyMargin(g: const Generator&, tm: const Module&, id: u32
 }
 fn canInlineBody(g: const Generator&, tm: const Module&, id: u32, target: BindingRef, budget: i64&, allow_closures: bool = false) -> bool {
     var margin: i64 = budget;
-    return canInlineBodyMargin(g, tm, id, target, budget, margin, allow_closures);
+    return canInlineBodyMargin(g, tm, id, InlineCandidate { target, 0 }, budget, margin, allow_closures);
 }
 
 fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_caller: bool = false) -> bool {
@@ -4162,7 +4197,11 @@ fn canInlineTarget(g: Generator&, target: BindingRef, inline_depth: u32, cold_ca
         if body && body.is_function && !body.exported {
             var b240: i64 = 240;
             var margin: i64 = 240;
-            if canInlineBodyMargin(g, tm, body.root, target, b240, margin) {
+            // Count same-module sites once, independent of emission order.
+            // Cap the penalty at four sites so tiny hot loops can still inline.
+            let refs = bindingUses(g, tm, target.binding) as i64;
+            let extra = min(3, max(0, refs - 1));
+            if canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, extra }, b240, margin) {
                 mask |= 1;
                 let slack = min(b240, margin);
                 if slack >= 16 { mask |= 2; }
@@ -4237,8 +4276,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                 let uid = (target.unit - 1) as i64;
                 let slot = (g.s.inline_ok_base[uid] as i64) + (target.binding as i64);
                 var wmask = g.s.inline_ok_vals[slot];
-                if (wmask & 0x08) == 0 {
-                    wmask |= 0x08;
+                if (wmask & 0x40) == 0 {
+                    wmask |= 0x40;
                     let tm .= g.units[uid];
                     let body .= tm.body(target.binding);
                     if body && body.is_function && !body.exported {
@@ -4247,7 +4286,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         if !bodyContainsCall(tm, body.root, cb) && !bodyContainsLoop(tm, body.root, lb) {
                             var b384: i64 = 384;
                             var m384: i64 = 384;
-                            if canInlineBodyMargin(g, tm, body.root, target, b384, m384) {
+                            if canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, 0 }, b384, m384) {
                                 wmask |= 0x10;
                                 if min(b384, m384) >= 152 { wmask |= 0x20; }
                             }
@@ -4264,7 +4303,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         let body .= tm.body(target.binding);
                         if body {
                             var margin = budget;
-                            wide_ok = canInlineBodyMargin(g, tm, body.root, target, budget, margin);
+                            wide_ok = canInlineBodyMargin(g, tm, body.root, InlineCandidate { target, 0 }, budget, margin);
                         }
                     }
                 }

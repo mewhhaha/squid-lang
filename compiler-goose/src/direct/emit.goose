@@ -487,7 +487,9 @@ root struct State {
     captured_base: u32[>..] = [],
     captured_vals: u8[>..] = [],
     // Cached canInlineBody eligibility per (unit, binding):
-    // 0 = uncomputed; bit 0 = budget 168, bit 1 = budget 152, bit 2 = budget 32, bit 7 = computed.
+    // Bits 0..2 select budgets 240/224/32. Bit 3 admits cold calls.
+    // Bits 4..5 admit wide leaves at 384/232. Bits 6 and 7 mark the
+    // wide and ordinary computations complete, respectively.
     inline_ok_base: u32[>..] = [],
     inline_ok_vals: u8[>..] = [],
     // Per-unit linked list of local Tag.reference node ids per binding (built on demand for usesType).

@@ -5716,21 +5716,20 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let info = m.matchInfo(id);
     let inputs = m.matchInputs(id);
     // A guard may expose a binding before a different arm is selected.
-    // Restrict transfer to a single fresh scrutinee and unguarded rows.
+    // Only a fresh value or the last read of a unique local can transfer.
     var transfer = inputs.len == 1;
     for branch in m.matchArms(id) {
         if branch.guard_ != 0 || m.armRows(branch).len != 1 { transfer = false; }
     }
     var exits = false;
     for input, col in inputs {
-        var value = Value { .. };
+        let value = visit(self_, m, input);
         if matchInputIsReadOnlyCollection(self_, m, id, col) {
-            value = visit(self_, m, input);
+            transfer = false;
         } else {
-            value = visitEscaping(self_, m, input);
+            let fact = taken(self_, m, input, value);
+            transfer = transfer && fact == deep && !storage::isShared(m.types, m.typeOf(input));
         }
-        transfer = transfer && value.origin == 0 && value.fact == deep &&
-            !storage::isShared(m.types, m.typeOf(input));
         exits = value.exits || exits;
     }
     var join = joinInit(self_, m.branchMerges(id));
@@ -6261,9 +6260,12 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         var met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         // Keep the field shared throughout the loop. Restore only that
         // field on the outgoing version, leaving all sibling facts intact.
-        if source_place.binding != 0 && carry.incoming == source_place.binding &&
-            partFact(self_, met, source_place.fields[..source_place.len]) == loan {
-            met = replace(self_, met, source_place.fields[..source_place.len], source_fact);
+        if source_place.binding != 0 && carry.incoming == source_place.binding {
+            let path = source_place.fields[..source_place.len];
+            if partFact(self_, met, path) == loan {
+                met = replace(self_, met, path, source_fact);
+            }
+            source_place.binding = 0;
         }
         define(self_, carry.outgoing, met);
         if self_.collect_origins && met == shell && local(self_, carry.outgoing) && self_.weakened_at[carry.outgoing] == 0 {
@@ -6288,6 +6290,15 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
     }
     self_.loop_facts.resize(incoming);
+    // A temporary borrow inside the loop can advance the root's touch
+    // stamp even after giving the field back. For an invariant root the
+    // exact surviving field loan is stronger evidence than the stamp.
+    if source_place.binding != 0 {
+        let current = self_.facts[source_place.binding];
+        if partFact(self_, current, source_place.fields[..source_place.len]) == loan {
+            set(self_, source_place.binding, replace(self_, current, source_place.fields[..source_place.len], source_fact));
+        }
+    }
     if kept {
         for at in ends..self_.briefs.len { kill(self_, self_.briefs[at].binding); }
         self_.briefs.resize(ends);

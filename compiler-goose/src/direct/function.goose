@@ -3752,6 +3752,10 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let use_ty, error = typeOf(g, f, id);
             if error != Error.none { return neverVal(), error; }
             g.types.match_(m, m.typeOf(closure), use_ty, env);
+            // The local scheme can determine types that do not appear in
+            // the arrow, including a generic loop callback's element type.
+            let solved = g.solveObligationsPublic(m, m.binding(ref.binding).scheme.obligations, env);
+            if solved != Error.none { return neverVal(), solved; }
             let previous = f.env;
             f.env = env;
             let value, error = expr(g, f, closure);

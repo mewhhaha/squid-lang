@@ -1,0 +1,36 @@
+// Specialize a local consumer independently for distinct element layouts.
+type Key is data = $Key { id: U32 }
+type Row is data = $Row { extra: U32, id: U32 }
+io project (n: U32): #[U32] =>
+  let ids = func values =>
+    let out: #[U32] = #[]
+    for key in values:
+      out := self.push key.id
+    return out
+  let rows = #[$Row {extra: 42, id: n + 1}]
+  return (ids #[$Key {id: n}]).extend (ids (&rows[..]))
+
+// An early exit carries the result through the iterator's Step.
+type Result is data = $Missing U32 | $Keys #[U32]
+func check roots -> (out: own #[U32]): Result =>
+  for key in roots:
+    if key > 4:
+      return $Missing key
+  return $Keys out
+io first_missing (n: U32): U32 =>
+  let $Missing key = check #[1, n, 4] #[] else: return 0
+  return key
+
+// Borrow the whole owner during iteration, then update the field.
+type State is data = $State { xs: #[U32], y: #[U32] }
+func append (state: State) -> (dest: own #[U32]): #[U32] =>
+  return dest.push state.xs.length
+func keep (s: own State) -> (out: own #[U32]): (State, #[U32]) =>
+  for x in s.xs:
+    if x > 0:
+      out := append s self
+  s.xs := self.push 7
+  return (s, out)
+io run (n: U32): U32 =>
+  let (s, out) = keep ($State { xs: #[n], y: #[] }) #[]
+  return s.xs.length + out.length
