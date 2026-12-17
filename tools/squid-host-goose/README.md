@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime 9282db93](https://github.com/mewhhaha/wtime/commit/9282db93356bf6d2e038830d728ffa70b2eefa58).
+[wtime a91a0343](https://github.com/mewhhaha/wtime/commit/a91a0343021cb88a68b4690abf602e14d685f4ed).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -78,21 +78,49 @@ measurements used seven runs per version and the others used five.
 | `tests/std/iter.sq` | 8 | 207 ms | 179 ms |
 | `tests/std` | 8 | 2.22 s | 2.18 s |
 
-Language suite time was dominated by the rolling stream and summary storage
-test. To isolate execution, build the test file once and run its three
-components with the same argument.
+## Where execution time goes
+
+The rolling stream and summary storage tests dominate the language suite.
+To compare engines on that workload, run
 
 ```sh
-squid build tests/lang/batch_a/reductions_ownership_execution.sq build/rolling.wasm --test
-for export in monoid group update; do
-  time squid run --goose build/rolling.wasm "$export" 65536
-  time squid run build/rolling.wasm "$export" 65536
+file=tests/lang/batch_a/reductions_ownership_execution.sq
+squid test --goose --jobs 1 "$file"
+squid test --jobs 1 "$file"
+```
+
+On Linux x64, the two tests and six assertions passed in all three runs.
+Each release CLI ran with one job on the same logical CPU. The figures
+include user and system CPU time for the CLI and its children. The runs
+shared the CPU, so elapsed time would include waiting for the other runs.
+
+| Engine | CPU seconds | Peak resident memory |
+|---|---:|---:|
+| Goose before the interpreter changes | 52.29 | 62.9 MiB |
+| Goose with wtime `a91a0343` | 23.20 | 63.1 MiB |
+| Embedded Rust wtime | 8.19 | 63.0 MiB |
+
+To isolate individual exports, compile once and pass the same argument
+to both engines from the same shell.
+
+```sh
+squid build "$file" build/rolling.wasm --test
+for name in monoid group update; do
+  time squid run --goose build/rolling.wasm "$name" 65536
+  time squid run build/rolling.wasm "$name" 65536
 done
 ```
 
-In [wtime 5287bd3c](https://github.com/mewhhaha/wtime/blob/5287bd3ca8a20a3f81ce283a4d1ff4eec2732b3a/src/runtime/fast.goose#L934-L971),
+With [wtime 5287bd3c](https://github.com/mewhhaha/wtime/blob/5287bd3ca8a20a3f81ce283a4d1ff4eec2732b3a/src/runtime/fast.goose#L934-L971),
 the first unsupported instruction in each export wrapper was `global.set`.
-The register interpreter requires the entire reachable call graph to
-qualify, so wtime fell back to its general interpreter. The module also
-uses indirect calls. Supporting globals alone may leave other reasons for
-fallback. Check the selected execution path again after updating wtime.
+One unsupported function could force the reachable call graph into the
+general interpreter.
+
+The [updated interpreter](https://github.com/mewhhaha/wtime/blob/a91a0343021cb88a68b4690abf602e14d685f4ed/docs/development.md#automatic-optimization)
+can read and write numeric globals in registers. After resolving a direct
+or indirect call, the general interpreter can run an eligible callee in
+registers and resume its caller. Large functions with branch tables or
+multiple results still use the general path. These benefit from grouped
+local and memory operations and faster block dispatch. The checked
+memory operations also apply when guest memory grows beyond wtime's
+flat representation.
