@@ -13,7 +13,8 @@ Squid puts memory layout in the type symbol so hot loops stay dense without chan
 | `&[T]` (`View T`) | `&xs[start..end]` | Zero-copy read-only borrowed slice | Passing read-only subranges without copying |
 | `%[T]` (`Packed T`) | `%[1, 2, 3]` | Non-indexable dense sequential storage: SoA columns for records/tuples, dense U8 tag + payload streams for sums | Event/command logs, particle SoA sweeps, sum-type streams scanned with `for` + `case` |
 | `~[T]` (`Seq T`) | `~[1, 2, 3]`, `Seq.ramp` | 16-way SIMD-RRB tree with focus gap & packed leaves; O(1) `.reverse`/`.copy`/`@freeze`, O(log16 m) `.split`/`.concat`/`.slice`/`.insert`/`.remove` | Rope/undo buffers, reversible sequences, front+back queues, structural sharing |
-| `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy zero-allocation push stream (`std/iter.Stream`); short-circuits on early consumer stop | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect`) |
+| `[T]` | `func squares (xs: [U32]): [U32] => [x * x \| x <- xs]` | Single-use traversal of a collection or producer | Stop early with `return` or `break`. For another pass, call the producer again or collect once with `iter.collect_array`. |
+| `[e \| x <- xs]` | `[x * 2 \| x <- 0..n, x % 2 == 0]` | Lazy zero-allocation push stream; short-circuits on early consumer stop | Fused `std/iter` pipelines without intermediate buffers (`\|> iter.sum`, `\|> iter.collect_array`) |
 | `*T` | `@freeze x` | O(1) frozen shared handle | Immutable lookup tables, snapshots shared freely across scopes or closures |
 
 Prefer `%[T]` when you only push and scan sequentially, especially for sum types (`for ev in events: case ev of ...` fuses tag scanning and skips runs in 16-byte SIMD) and wide records where loops only read a subset of fields (SoA). Prefer `~[T]` when you need cheap `.copy`, `.reverse`, `.split`, `.concat`, or front edits:

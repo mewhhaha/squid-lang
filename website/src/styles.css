@@ -429,6 +429,7 @@
     font-weight: 650;
   }
 
+  .hero-copy > .small,
   .hero-hint {
     margin-top: clamp(0.6rem, 2svh, 1rem);
   }

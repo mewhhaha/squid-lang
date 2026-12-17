@@ -9,7 +9,7 @@ const words = (list: string) => new Set(list.split(" "));
 const KEYWORDS = words(
   "and as break case complete const continue contract copy data do effect else ever export " +
     "for from func handler if impl import in io is layer let not of opaque or panic private " +
-    "rec return test then trait type use where while yield",
+    "produce rec return scoped test then trait type use where while yield",
 );
 
 // The words Squid adds to say who owns a value and how wide it runs. With `:=`
@@ -25,7 +25,7 @@ const BINDERS = words("const for let");
 const DECLARERS = words("func io");
 
 // A word after one of these may be a function being applied.
-const BEFORE_A_CALL = words("and break case do else if in not of or return then while");
+const BEFORE_A_CALL = words("and break case do else if in not of or return then while yield");
 
 // One alternative per kind of token. Order matters: earlier ones win.
 const TOKEN = new RegExp(

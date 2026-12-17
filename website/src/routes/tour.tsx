@@ -128,6 +128,40 @@ const stops: Array<Stop> = [
     },
   },
   {
+    id: "streams",
+    title: "Stop at the first hit.",
+    what: "finds the first positive damage value",
+    text: (
+      <>
+        <p>
+          In the 0.17.0 preview, <code>[U32]</code> is a stream you can traverse once. Pass a view
+          straight to <code>hits</code>. The <code>produce</code> block starts when the loop asks
+          for a value.
+        </p>
+        <p>
+          Given <code>#[0, 7, 9]</code>, the producer skips zero and yields seven. Returning from
+          the loop stops the producer before it reads nine. No list of hits is built.
+        </p>
+      </>
+    ),
+    notes: {
+      rust: (
+        <>
+          The iterator advances when <code>next()</code> asks for a hit. It borrows the slice for
+          its lifetime.
+        </>
+      ),
+      haskell:
+        "The filtered list is lazy. Matching its first element only forces the input through the first hit.",
+      typescript: (
+        <>
+          Calling <code>next()</code> runs the generator up to its first yield. An empty generator
+          gives <code>undefined</code>.
+        </>
+      ),
+    },
+  },
+  {
     id: "lengths",
     title: "Lengths are types.",
     what: "uses array lengths and number ranges as types",
@@ -300,7 +334,7 @@ function Tour() {
       <section className="band intro">
         <h1>The tour.</h1>
         <p className="lede">
-          Ten things Squid does its own way. Each comes with the code, and with the same code in
+          Eleven things Squid does its own way. Each comes with the code, and with the same code in
           Rust, Haskell and TypeScript.
         </p>
         <nav className="contents" aria-label="On this page">

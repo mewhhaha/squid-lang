@@ -1,0 +1,9 @@
+func hits (damage: [U32]): [U32] => produce:
+  for points in damage:
+    if points > 0:
+      yield points
+
+func first_hit (damage: &[U32]): U32 =>
+  for points in hits damage:
+    return points
+  return 0

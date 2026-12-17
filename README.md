@@ -18,6 +18,8 @@
   <a href="DESIGN.md">Design</a>
 </p>
 
+**0.17.0 preview** · [Single-use streams](#streams-in-0170) · [See the stream example](https://mewhhaha.github.io/squid-lang/tour#streams)
+
 ![Squid 0.16.0 builds Gdev in 393 ms to Wasm and 588 ms to native x64. The lighting edit takes 17 ms.](benchmarks/evidence/measurements/2026-12-16-squid-0.16/overview.svg)
 
 **[Squid 0.16.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.16.0) rebuilt a lighting change in 17 ms.** Starting from scratch, it compiled the 339 modules of Gdev to WebAssembly in **393 ms**, or **588 ms** including native x64 compilation. These are medians for the Linux x64 release package on a Ryzen 7 7800X3D. [Measurements and reproduction steps](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md)
@@ -77,6 +79,29 @@ func scale (items: own #[F32]) -> (k: F32): #[F32] =>
 
 → [Owned updates and copies](docs/language/guide.md#owned-updates-and-copies)
 
+### Streams in 0.17.0
+
+A function taking `[U32]` can traverse an array, a borrowed view or another
+stream once. Use `produce:` when a loop decides which items to emit.
+
+```squid
+func hits (damage: [U32]): [U32] => produce:
+  for points in damage:
+    if points > 0:
+      yield points
+
+func first_hit (damage: &[U32]): U32 =>
+  for points in hits damage:
+    return points
+  return 0
+```
+
+With `#[0, 7, 9]`, the first hit is 7. The return stops the producer before
+it reads 9. To keep every hit for later, collect the stream with
+`iter.collect_array` from `std/iter`.
+
+[Stream guide](docs/language/guide.md#single-use-streams) · [Runnable example](examples/streams.sq)
+
 ### Data layout is a symbol
 
 Squid puts memory layout directly in the type so you choose dense storage without changing how code reads.
@@ -87,7 +112,7 @@ Squid puts memory layout directly in the type so you choose dense storage withou
 | `#[n; T]` | Fixed-length array with compile-time bounds-check elimination |
 | `%[T]` | Packed sequential storage: SoA record columns and split-stream sums |
 | `~[T]` | Reversible sequence (`Seq T`) with constant-time reverse and copy. Use `~[]` for an empty sequence when the element type is known. |
-| `[e \| x <- xs]` | Lazy push stream comprehension (`std/iter.Stream`, zero intermediate allocation) |
+| `[T]` | Single-use stream, written as `[e \| x <- xs]` or a `produce:` block |
 | `*T` | Frozen value, shared by handle with zero copying |
 
 ```squid

@@ -3,6 +3,7 @@ export const tourIds = [
   "owned",
   "fork",
   "packed",
+  "streams",
   "lengths",
   "bitfield",
   "patterns",

@@ -102,18 +102,21 @@ jobs:
           PKG="squid-${TAG#v}-linux-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
+          mkdir -p "$STAGE/examples" "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
           install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
           install -m 755 /tmp/wtime/wtime-cli "$STAGE/bin/wtime-cli"
           install -m 755 /tmp/wtime/wtime-aot "$STAGE/bin/wtime-aot"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
+          cp examples/streams.sq "$STAGE/examples/"
           cp docs/language/guide.md "$STAGE/docs/language/guide.md"
           cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
 
           # End-to-end verification using the staged bundle directly.
           "$STAGE/bin/squid" --version
+          test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 7)" = "7"
+          test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 0)" = "9"
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
           "$STAGE/bin/squid" guide --idioms >/dev/null
@@ -186,18 +189,21 @@ jobs:
           PKG="squid-${TAG#v}-macos-${ARCH}"
           STAGE="/tmp/${PKG}"
           rm -rf "$STAGE"
-          mkdir -p "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
+          mkdir -p "$STAGE/examples" "$STAGE/bin" "$STAGE/docs/language" "$STAGE/skills/squid-diagnostics"
           install -m 755 tools/squid-cli/target/release/squid "$STAGE/bin/squid"
           install -m 755 compiler-goose/build/squidc-goose "$STAGE/bin/squidc"
           install -m 755 /tmp/wtime-src/target/release/wtime-cli "$STAGE/bin/wtime-cli"
           install -m 755 /tmp/wtime-src/tools/wtime-aot/target/release/wtime-aot "$STAGE/bin/wtime-aot"
           cp -R std LICENSE README.md CHEATSHEET.md IDIOMS.md "$STAGE/"
+          cp examples/streams.sq "$STAGE/examples/"
           cp docs/language/guide.md "$STAGE/docs/language/guide.md"
           cp skills/squid-diagnostics/SKILL.md "$STAGE/skills/squid-diagnostics/SKILL.md"
           printf '%s\n' "$GITHUB_SHA" > "$STAGE/source-commit"
 
           # End-to-end verification using the staged bundle directly.
           "$STAGE/bin/squid" --version
+          test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 7)" = "7"
+          test "$("$STAGE/bin/squid" run "$STAGE/examples/streams.sq" run 0)" = "9"
           "$STAGE/bin/squid" guide --list >/dev/null
           "$STAGE/bin/squid" guide --cheatsheet >/dev/null
           "$STAGE/bin/squid" guide --idioms >/dev/null
@@ -326,6 +332,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs\language") | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "skills\squid-diagnostics") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples") | Out-Null
+          $streamSample = Join-Path $stage "examples/streams.sq"
+          Copy-Item examples/streams.sq $streamSample
           Copy-Item $squidExe (Join-Path $stage "bin\squid.exe")
           Copy-Item compiler-goose\build\squidc-goose.exe (Join-Path $stage "bin\squidc.exe")
           Copy-Item $wtimeCli (Join-Path $stage "bin\wtime-cli.exe")
@@ -341,6 +350,8 @@ jobs:
           $stagedWtimeCli = Join-Path $stage "bin\wtime-cli.exe"
           $stagedWtimeAot = Join-Path $stage "bin\wtime-aot.exe"
           & $stagedSquid --version
+          if ((& $stagedSquid run $streamSample run 7).Trim() -ne "7") { throw "Stream early return failed" }
+          if ((& $stagedSquid run $streamSample run 0).Trim() -ne "9") { throw "Stream filtering failed" }
           & $stagedSquid guide --list | Out-Null
           & $stagedSquid guide --cheatsheet | Out-Null
           & $stagedSquid guide --idioms | Out-Null
@@ -410,18 +421,19 @@ jobs:
           - `bin/squidc` — Squid compiler built with `goosew __GOOSEW__`
           - `bin/wtime-cli` & `bin/wtime-aot` — bundled `wtime __WTIME__` interpreter and ahead-of-time native compiler
           - `std/` — the Squid standard library
+          - `examples/streams.sq` — run `squid run examples/streams.sq run 7` to try a producer
           - `docs/language/guide.md`, `CHEATSHEET.md`, `IDIOMS.md`, and the diagnostics guide
 
           ### What's new
 
-          - Retained builds share unchanged source buffers and patch fixed-width constants in place. Build statistics now show whether the compiler relocated operands, replayed bodies or emitted a fresh module.
-          - The compiler validates callback sets, storage summaries and bounds checks across eligible edits. It can specialize lexical handlers and vectorize more offset reductions.
-          - Loops carrying large records skip unchanged 32-byte blocks while checking the lifetime of new values.
-          - Flat records with 64-bit fields now use natural alignment. Rebuild generated modules and review any hand-written record layouts. The guest ABI stays at 8 and the project session protocol stays at 2.
-          - The Linux x64 compiler uses profile-guided optimization trained on five Squid programs.
-          - The bundled native compiler supports the current `--cdylib` interface used by `squid run --aot`.
+          - Pass arrays, views and lazy sources to a single-use `[T]` parameter. A second read of a named stream on the same path is a compile-time error.
+          - Write producers with `produce:` and `yield`. Returning from a consumer stops the producer immediately. Scoped builders and labeled destinations support nested traversals.
+          - Generic loops specialize for borrowed collections and streams. The compiler also reuses validated record fields across repeated array traversals.
+          - The editor refreshes importer diagnostics after dependency changes and renames references inside interpolated strings.
 
-          [Performance measurements](https://github.com/mewhhaha/squid-lang/blob/v__VER__/benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Language guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.15.0...v__VER__)
+          The guest ABI stays at 8 and the project session protocol stays at 2.
+
+          [Streams guide](https://github.com/mewhhaha/squid-lang/blob/v__VER__/docs/language/guide.md#single-use-streams) · [Runnable example](https://github.com/mewhhaha/squid-lang/blob/v__VER__/examples/streams.sq) · [Compare all changes](https://github.com/mewhhaha/squid-lang/compare/v0.16.0...v__VER__)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

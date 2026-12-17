@@ -48,6 +48,11 @@ function Home() {
               Take the tour
             </Link>
           </div>
+          <p className="small">
+            <Link to="/tour" hash="streams">
+              Preview streams in Squid 0.17.0
+            </Link>
+          </p>
           <p className="hero-hint" aria-live="polite">
             {shaken
               ? `That shake lasted ${measurements.coldMs} ms. So did the median build.`

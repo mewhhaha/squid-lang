@@ -64,6 +64,10 @@ The code the page quotes is cut from `planets.sq` when the site is built, by
 the first words of the lines named in `src/planets/excerpts.ts`. Renaming one
 of those lines fails the build until the cut is updated.
 
+The streams stop previews 0.17.0. When the release is available, remove
+the preview wording on the home page and tour. Check the samples with
+the new compiler before switching the download version.
+
 Set the advertised version and the measured Gdev build times together in
 `src/measurements.json`. Use the latest release only. The shake lasts
 `coldMs` milliseconds, the median fresh build to WebAssembly. The chart
