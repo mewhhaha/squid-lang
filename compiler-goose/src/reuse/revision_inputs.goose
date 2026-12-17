@@ -215,21 +215,6 @@ fn resolve(self_:Provider&,source:const u8[:],request:const u8[:],options:Option
     let bytes,error=self_.snapshot.resolve(source,request);if error!=Error.none {return error;}output.append(bytes);return Error.none;}
 // Discovery borrows overlay bytes and samples ordinary files. The loader
 // alone records canonical names, reads, import decisions and error causes.
-fn probeSource(self_:Provider&,path:const u8[:],maximum:i64,name:u8[>..<]&,bytes:u8[>..<]&)->bool {
-    let overlays=self_.snapshot.state().sources;
-    if overlays.present {
-        if squid_reuse_source_overlays::canonicalPath(path,name)!=Error.none {return false;}
-        let file .= overlays.value.files().get(name[..]);
-        if file {
-            if !file.present || file.value.len>maximum {return false;}
-            bytes.append(file.value);
-            return true;
-        }
-        name.clear();
-    }
-    var disk=project::FileInputs{};
-    return disk.probeSource(path,maximum,name,bytes);
-}
 fn probeSourceOwned(self_:Provider&,path:const u8[:],maximum:i64,dir_map:dictionary<const u8[:],const u8[:]>&,dir_owned:const u8[:][>..<]&,name:u8[>..<]&)->const u8[:],bool {
     let empty=default<const u8[:]>();
     var disk=project::FileInputs{};
