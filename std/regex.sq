@@ -1965,11 +1965,12 @@ pub func split_string (re: Regex) -> (hay: String): #[String] =>
     out := @storage.push self s
   return out
 
-/// Lazy match iterator yielding `(start, end)` byte spans.
-pub type FindIter is data = $FindIter { re: Regex, hay: #[U8], pos: U32 }
+/// Lazy match iterator yielding `(start, end)` byte spans. Successors share
+/// the immutable input snapshots and advance independently.
+pub type FindIter is data = $FindIter { re: *Regex, hay: *#[U8], pos: U32 }
 
 pub func find_iter (re: Regex) -> (hay: #[U8]): FindIter =>
-  $FindIter { re: @copy re, hay: @copy hay, pos: 0 }
+  $FindIter { re: @freeze (@copy re), hay: @freeze (@copy hay), pos: 0 }
 
 pub func FindIter.iter (c: FindIter): FindIter => @copy c
 
@@ -1980,7 +1981,7 @@ pub func FindIter.next (c: FindIter): Maybe ((U32, U32), FindIter) =>
   let $Just (s, e) = find re hay pos else:
     return $Nothing
   let next_pos = if e > s then e else s + 1
-  return $Just ((s, e), $FindIter { re: @copy re, hay: @copy hay, pos: next_pos })
+  return $Just ((s, e), $FindIter { re, hay, pos: next_pos })
 
 // Receiver methods for Regex.
 pub func Regex.find (re: Regex) -> (hay: #[U8]) -> (from: U32): Maybe (U32, U32) => find re hay from
