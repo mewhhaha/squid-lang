@@ -1645,6 +1645,7 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
     let mut prev_line = 0usize;
     let mut prev_col = 0usize;
     let mut last_end = 0usize;
+    let mut prev_len = 0usize;
 
     for (start, end, ttype, tmods) in raw {
         if start < last_end || end <= start {
@@ -1654,7 +1655,17 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
         if slice.contains('\n') {
             continue;
         }
-        let (sl, sc) = byte_offset_to_utf16_pos(src, start);
+        // Starts are ordered. Resume at the preceding end, already measured
+        // in UTF-16, so even long lines are scanned only once.
+        let (mut sl, mut sc) = (prev_line, prev_col + prev_len);
+        for ch in src[last_end..start].chars() {
+            if ch == '\n' {
+                sl += 1;
+                sc = 0;
+            } else {
+                sc += ch.len_utf16();
+            }
+        }
         let len_utf16 = slice.encode_utf16().count() as u32;
         if len_utf16 == 0 {
             continue;
@@ -1672,6 +1683,7 @@ pub(super) fn build_semantic_tokens_full_json(doc: &OpenDoc) -> String {
         data.push(tmods);
         prev_line = sl;
         prev_col = sc;
+        prev_len = len_utf16 as usize;
         last_end = end;
     }
 
