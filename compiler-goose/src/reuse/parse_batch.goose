@@ -18,7 +18,6 @@ struct ParseBatch {
     raw_paths:maps::Map<const u8[:],u32> =maps::Map<const u8[:],u32>{},
     raw_keys:buffers::Buffer<const u8[:]> =buffers::Buffer<const u8[:]>{},
     inputs:buffers::Buffer<ParseInput> =buffers::Buffer<ParseInput>{},
-    scratch:u8[:]=default<u8[:]>(),
     total:i64=0,
     shared:u64=0,
     pids:i64[16]=[0;16],
@@ -35,7 +34,6 @@ fn deinit(batch:ParseBatch&) {
         }
         squid_native::persist_close(batch.shared);
     }
-    if batch.scratch.len!=0 {owned_source.free_slice(batch.scratch);batch.scratch=default<u8[:]>();}
     batch.paths.deinit(parse_paths);
     batch.raw_paths.deinit(parse_paths);
     for key in batch.raw_keys.items {releaseSource(key);}
@@ -51,7 +49,7 @@ fn canonicalSource(bytes:const u8[:])->const u8[:] {
     return result;
 }
 fn probed(batch:const ParseBatch&,path:const u8[:])->opt::Option<ParseInput> {
-    if batch.shared==0 {return opt::none<ParseInput>();}
+    // Acquisition precedes queue selection. Only adopting a parse needs workers.
     let raw_idx .= batch.raw_paths.get(path);
     if raw_idx {
         let item=batch.inputs.items[raw_idx];
@@ -69,7 +67,6 @@ fn probed(batch:const ParseBatch&,path:const u8[:])->opt::Option<ParseInput> {
     return opt::none<ParseInput>();
 }
 fn takeSource(batch:ParseBatch&,path:const u8[:],source:const u8[:])->const u8[:],bool {
-    if batch.shared==0 {return default<const u8[:]>(),false;}
     let index .= batch.paths.get(path);
     if !index {return default<const u8[:]>(),false;}
     let item .= batch.inputs.items[index];
