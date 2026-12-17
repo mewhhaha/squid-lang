@@ -3165,3 +3165,34 @@ fn independent_bounds_survive_unrelated_modules_but_not_guard_edits() {
     assert_eq!(restored.wasm(), initial.wasm());
     assert_eq!(call(&mut guest(&restored), "run", array([3])), U32(0));
 }
+
+#[test]
+fn whole_views_need_no_range_guard_but_dynamic_suffixes_do() {
+    let source = r#"@[noinline]
+func size (xs: &[U32]): U32 => return xs.length
+@[noinline]
+func again (xs: &[U32]): U32 => return size (&xs[..])
+io whole (xs: #[U32]): U32 => return again (&xs[..])
+io suffix (start: U32): U32 =>
+  let xs = #[3, 5]
+  return size (&xs[start..])
+"#;
+    let result = overlay_build(
+        source,
+        &BuildOptions {
+            runtime_index_checks: true,
+            emit_test_metadata: true,
+            ..Default::default()
+        },
+        30,
+    );
+    result.assert_ok();
+    let mut guest = guest(&result);
+    assert_eq!(call(&mut guest, "whole", array([])), U32(0));
+    assert_eq!(call(&mut guest, "whole", array([2, 4, 6])), U32(3));
+    assert_eq!(word(&mut guest, "suffix", 2), 0);
+    guest.call_expect_trap("suffix", U32(3));
+    assert_no_bounds(&result, |trap| {
+        (trap.start as usize) < source.find("io suffix").unwrap()
+    });
+}

@@ -5233,11 +5233,11 @@
      "syntax_nodes": 392,
      "type_nodes": 709,
      "type_versions": 93,
-     "wasm_bytes": 7802
+     "wasm_bytes": 7793
     }
    ],
-   "wasm_bytes": 7802,
-   "wasm_sha256": "6d493722a7cfc02db85fa84c26d8fdee3c392bb113246ba956cc483b99668c46"
+   "wasm_bytes": 7793,
+   "wasm_sha256": "645bb9a59edc62e2f37190de3c4542105dd4d40f23e97aecbcda2d04dec4592d"
   },
   "replaced_record_minimum.sq": {
    "exit": 0,

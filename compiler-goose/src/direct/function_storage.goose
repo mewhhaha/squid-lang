@@ -5903,6 +5903,8 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 return emitStorageViewVal(g, f, container, start, length, ty, id);
             }
             let start = constLocal(g, f, 0);
+            // Give an omitted start the same range proof as an explicit zero.
+            recordConstU32(f, start, 0);
             return emitStorageViewVal(g, f, container, start, length, ty, id);
         },
         view => {
