@@ -651,8 +651,9 @@ The [directory benchmark](directory.jsonl) compares both versions of
 layout costs and page checksums. **Before** is [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c).
 All selected layouts and logical payload sizes stayed the same.
 
-Both the global bitmap and mixed blocks now probe three boundaries per
-round to narrow the search to one quarter of the directory. The probes
+At [799c848d](https://github.com/mewhhaha/squid-lang/commit/799c848d),
+both the global bitmap and mixed blocks began probing three boundaries
+per round to narrow the search to one quarter of the directory. The probes
 can run independently, halving the number of dependent search steps on
 large directories. Equal cumulative counts represent empty blocks.
 The search finds the first count strictly greater than the requested
@@ -758,4 +759,91 @@ compiler-goose/build/squidc-goose build-project "$BASE/benchmarks/iterators/bitm
 tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --directory build/before.wasm
+```
+
+## Uniform bitmap lookup
+
+The original Uniform case took 10% longer per lookup with four-way search
+than with binary search at 2,048 blocks. That number varied under load.
+A controlled comparison that changed only the search back to binary
+gave inconsistent results. Both searches still walk a directory even
+when a single calculation can identify the block.
+
+For a global bitmap with `n` blocks and `total` matches, a valid offset
+predicts block `floor(offset * n / total)`. The product uses 64 bits.
+The index accepts the prediction only when the previous cumulative count
+is at most the offset and the block's count exceeds it. Otherwise it
+runs the four-way search. The empty and past-end cases return before
+division. Mixed blocks still use four-way search directly. There is no
+new metadata or construction pass.
+
+### Results
+
+The [focused comparison](uniform.jsonl) uses three builds of the same
+[query](bitmap.sq). Binary is [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c),
+four-way is [799c848d](https://github.com/mewhhaha/squid-lang/commit/799c848d)
+and estimate adds the checked prediction to four-way. Each row gives
+**estimated thread CPU nanoseconds per scattered single-row query**.
+The last column measures the median percentage CPU saving across paired
+whole invocations against four-way, including setup.
+
+| Engine | Blocks | Layout | Binary | Four-way | Estimate | Whole invocation saved |
+|---|---:|---|---:|---:|---:|---:|
+| V8 | 128 | Uniform | 45.0 | 44.1 | 37.8 | 19.2% |
+| V8 | 2,048 | Uniform | 74.5 | 77.7 | 55.1 | 16.8% |
+| V8 | 2,048 | Jitter | 79.9 | 75.6 | 50.4 | 17.6% |
+| V8 | 2,048 | Skew | 76.7 | 80.2 | 69.0 | 5.4% |
+| Goose wtime x64 | 128 | Uniform | 149.4 | 166.5 | 151.3 | 6.7% |
+| Goose wtime x64 | 2,048 | Uniform | 265.4 | 275.8 | 248.3 | 6.8% |
+| Goose wtime x64 | 2,048 | Jitter | 244.8 | 250.8 | 214.0 | 7.6% |
+| Goose wtime x64 | 2,048 | Skew | 243.2 | 266.2 | 274.6 | −2.3% |
+
+Every layout selects 25% of rows and uses the global bitmap. Uniform
+has 128 matches per block. Jitter alternates 129 and 127. Skew repeats
+64 blocks with 176 matches followed by 64 with 80. Of 65,536 large
+probes, the predicted block was correct for 65,536, 65,280 and 1,408
+respectively. Skew almost always pays for both the estimate and the
+search. Its native lookup cost rose by 3.2%. V8 results for Skew varied
+in direction across exploratory runs.
+
+A separate [repeat of the seven-layout benchmark](uniform-control.jsonl)
+compared four-way and estimate using `bitmap.mjs --directory`. At
+2,048 blocks, Uniform fell from 49.2 to 38.6 ns per query in V8. The
+paired whole invocation saved 18.9%. Each other layout took the same
+code path as before and paired changes at that size stayed within 2.5%.
+All selected layouts, logical sizes and measured guest memory sizes
+were unchanged. Absolute timings varied with other builds on this host.
+
+### Method and reproduction
+
+The [driver](uniform.py) uses the same scores for [V8](uniform.mjs)
+and the Goose wtime x64 backend. It verifies every checksum against the
+matching source rows. Each workload rotates the build order over six
+warm-ups and 30 measured rounds. For 128 blocks (65,536 rows) it uses
+32,768 queries. For 2,048 blocks (1,048,576 rows) it uses 65,536.
+Subtract median setup CPU time from median total CPU time and divide
+by the query count to estimate the cost per lookup. V8 averages batches
+of calls to amortize its coarse CPU clock. The native driver measures
+one call with the thread CPU clock. Both include the invocation finish
+hook and exclude compiling and loading the module.
+
+Run on Linux x64 with the release Goose compiler, Python 3, Node 24.19.0
+and the sibling Goose wtime build. The recorded x64 compiler executable
+`wtime-aot.host.elf` had SHA-256
+`f145a09b8c3a62e31d82141aa71e59c3bb615d61ae1246344dd380d091520774`.
+This path uses the Squid compiler and wtime directly.
+
+```sh
+export WTIME_AOT_BIN="$PWD/../wtime/build/wtime-aot"
+OUT=$(mktemp -d)
+for rev in 71062e5c 799c848d HEAD; do
+  mkdir "$OUT/$rev"
+  git archive "$rev" std | tar -x -C "$OUT/$rev"
+  compiler-goose/build/squidc-goose build-project "$PWD/benchmarks/iterators/bitmap.sq" \
+    "$OUT/$rev.wasm" --std-root "$OUT/$rev/std" --prelude "$OUT/$rev/std/prelude.sq"
+done
+taskset -c 4 python3 benchmarks/iterators/uniform.py \
+  "$OUT/71062e5c.wasm" "$OUT/799c848d.wasm" "$OUT/HEAD.wasm"
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/bitmap.mjs "$OUT/HEAD.wasm" --directory "$OUT/799c848d.wasm"
 ```

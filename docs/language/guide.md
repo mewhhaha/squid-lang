@@ -1657,10 +1657,13 @@ Both support the same `iter.skip` and `iter.take` queries. Code that
 pattern matches on the index can now encounter `$iter.Blocks` as well
 as `$iter.Positions` and `$iter.Bitmap`.
 
-Bitmap and mixed indexes use a four-way search of cumulative counts
-to find the starting block, then read the page in order across block
-boundaries. Choose `iter.indexed_filter` for frequent individual lookups
-when you can afford four bytes per match.
+A bitmap first estimates the starting block from the requested offset
+and total match count. When matches are evenly distributed, checking the
+counts around that block is enough. If the estimate misses, a four-way
+search finds the correct block. Mixed indexes go straight to that search.
+Both read the page in order across block boundaries. Choose
+`iter.indexed_filter` for frequent individual lookups when you can afford
+four bytes per match.
 
 Use `iter.filter` for a single pass or to stop the predicate early.
 If you read the same pages thousands of times, `array.filter` can be

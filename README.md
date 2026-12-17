@@ -377,6 +377,17 @@ runs Binaryen's `wasm-opt` on both standard guest modules (default `O2`) and `--
 out-of-line. Pass `--report-alloc` to inspect static `.bss`, zero-copy `.rodata` view, stack, and
 heap storage placement decisions. Requires `wasm-opt` on your `PATH` when enabled.
 
+With the Goose edition of wtime built in a sibling checkout, select its
+native compiler for a local run with
+
+```sh
+WTIME_AOT_BIN="$PWD/../wtime/build/wtime-aot" squid run examples/scalar.sq answer --aot
+```
+
+This prints `42`. The override applies to ahead-of-time compilation.
+Ordinary `squid run` and `squid test` still use the CLI's embedded runtime.
+You can also [compile and run a scalar export directly with the Goose tools](compiler-goose/README.md#running-with-goose-wtime).
+
 For a plain Wasm build, `--runtime-index-checks` permits unresolved array
 indices and keeps their runtime traps. To enforce a specific optimization,
 name an emitted function and request a property. A failed or inconclusive

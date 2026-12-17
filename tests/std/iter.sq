@@ -378,6 +378,16 @@ test "bitmap seeks across empty blocks, word boundaries and a short final word":
   use test.eq "past end" 0u32 (hits |> iter.skip 4294967295u32 |> iter.count)
 
 @[test.suite]
+test "bitmap seeks handle uneven ranks on both sides of empty blocks":
+  let rows = @array.generate 4096 (func i => i)
+  let hits = iter.bitmap_filter (func x => x < 128 or x >= 3968) rows
+  let page = hits |> iter.skip 127 |> iter.take 2 |> iter.collect_array
+  use test.eq "match before the gap" #[127u32, 3968u32] page
+  let right = hits |> iter.skip 128 |> iter.take 2 |> iter.collect_array
+  use test.eq "match after the gap" #[3968u32, 3969u32] right
+  use test.eq "last match" 4095u32 (hits |> iter.skip 255 |> iter.sum)
+
+@[test.suite]
 test "bitmap filter evaluates a view once and handles full and empty selections":
   let rows = @array.generate 1026 (func i => i)
   let (seen, value) = @state.run 0u32 (func () =>

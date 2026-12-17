@@ -583,12 +583,25 @@ func drive_bitmap (values: &[a]) -> (words: #[U64])
         bits := self & (bits - 1)
     return state
 
+// For evenly distributed matches, the offset's fraction of the total
+// predicts the block. Check both cumulative counts before trusting it.
+// Mixed blocks keep the four-way search because their densities can vary.
+func bitmap_block (source: BitmapIndex a) -> (offset: U32): (U32, U32) =>
+  let n = source.ranks.length
+  let total = source.length
+  if offset >= total: return (n, offset - total)
+  let block = ((offset.to_u64 * n.to_u64) / total.to_u64).to_u32
+  let before = if block == 0 then 0 else source.ranks.at (block - 1)
+  if offset >= before and offset < source.ranks.at block:
+    return (block, offset - before)
+  return match_block source.ranks offset
+
 @[inline]
 pub func BitmapIndex.stream_from (source: BitmapIndex a)
   -> (offset: U32)
   -> (step: own acc -> (a -> Step acc ! { | e }))
   -> (seed: own acc): Step acc ! { | e } =>
-    let (block, skip) = match_block source.ranks offset
+    let (block, skip) = bitmap_block source offset
     return use drive_bitmap source.values source.words (block << 3) source.words.length
       (block << 9) skip step seed
 

@@ -86,6 +86,24 @@ The adapter generators also read two hand-maintained models.
   of each variant (bare value vs object). An enum that is not listed writes
   objects.
 
+## Running with Goose wtime
+
+For a scalar export, the Goose compiler and Goose wtime can run the
+entire example without building the Rust CLI. From the repository root,
+with the release compiler and sibling wtime tools built, run
+
+```sh
+compiler-goose/build/squidc-goose build-project "$PWD/examples/scalar.sq" \
+  compiler-goose/build/scalar.wasm --std-root "$PWD/std" --prelude "$PWD/std/prelude.sq"
+../wtime/build/wtime-cli run compiler-goose/build/scalar.wasm answer i32:0
+```
+
+The result is `I32(42)`. The exported ABI wrapper takes one input word
+even though the source function takes `()`. The Squid CLI normally supplies
+that zero. For host-backed inputs, a caller also has to bind guest memory
+and follow the invocation protocol. The [bitmap benchmark](../benchmarks/iterators/uniform.py)
+shows how to do that with the Goose `wtime-aot` x64 shared library backend.
+
 ## Timing project builds
 
 Run these from the repository root with the release compiler. Each command
