@@ -1,0 +1,47 @@
+import * as iter from "std/iter"
+
+func scale (factor: U32) -> (x: U32): U32 => x * factor
+
+func opened (expected: U32) -> (offset: U32): [U32] =>
+  if offset != expected or offset >= 10:
+    @panic "unexpected producer open"
+  return produce:
+    for i in offset..20:
+      yield i
+
+func page (n: U32): [U32] =>
+  let source = iter.seekable (opened (n + 2))
+  let suffix = source |> iter.skip 2
+  return suffix |> iter.take 8 |> iter.map (scale 3)
+
+func relay xs -> step -> seed => return use xs step seed
+
+io wrapped (n: U32): #[U32] =>
+  return page n |> relay |> iter.skip n |> iter.collect_array
+
+func transform (xs: [U32]): [U32] => [scale 3 x | x <- xs]
+func first (n: U32) -> (xs: [U32]): [U32] => xs |> iter.take n
+
+io typed (n: U32): #[U32] =>
+  return iter.seekable (opened n) |> transform |> first 10
+    |> iter.skip n |> iter.take 2 |> iter.collect_array
+
+func append (xs: [U32]): [U32] =>
+  return produce:
+    for x in xs:
+      yield x
+    yield 11u32
+
+func odds (xs: [U32]): [U32] => [x | x <- xs, x % 2 == 1]
+
+io residual (n: U32): #[U32] =>
+  let source = iter.seekable (func offset => iter.range offset 8)
+  return source |> odds |> append |> iter.skip n |> iter.collect_array
+
+func select (flag: U32) -> (xs: [U32]): [U32] =>
+  if flag == 0: return odds xs
+  return transform xs
+
+io branch (n: U32): #[U32] =>
+  let source = iter.seekable (func offset => iter.range offset 8)
+  return source |> select n |> iter.skip 2 |> iter.collect_array

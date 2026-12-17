@@ -47,3 +47,39 @@ io mixed (length: U32): U32 =>
     |> iter.map (func x => x * 2)
     |> iter.skip (length - 8 - first)
     |> iter.sum
+
+// Helpers used by the --helpers comparison.
+func scale (factor: U32) -> (x: U32): U32 => x * factor
+
+func page (length: U32): [U32] =>
+  let source = iter.seekable (rows length)
+  let suffix = source |> iter.skip ((length - 8) / 2)
+  return suffix |> iter.take length |> iter.map (scale 2)
+
+func double (xs: [U32]): [U32] => xs |> iter.map (func x => x * 2)
+
+func transform (xs: [U32]): [U32] => [x * 2 | x <- xs]
+
+func relay xs -> step -> seed => return use xs step seed
+
+@[noinline]
+func out_of_line (x: U32): U32 => x * 2
+
+io factory (length: U32): U32 =>
+  let first = (length - 8) / 2
+  return page length |> iter.skip (length - 8 - first) |> iter.sum
+
+io typed (length: U32): U32 =>
+  return iter.seekable (rows length) |> double |> iter.skip (length - 8) |> iter.sum
+
+io comprehension (length: U32): U32 =>
+  return iter.seekable (rows length) |> transform |> iter.skip (length - 8) |> iter.sum
+
+io forwarded (length: U32): U32 =>
+  return iter.seekable (rows length) |> iter.skip 0 |> relay |> iter.skip (length - 8) |> iter.sum
+
+io mapper (length: U32): U32 =>
+  return iter.seekable (rows length)
+    |> iter.map (func x => out_of_line x)
+    |> iter.skip (length - 8)
+    |> iter.sum

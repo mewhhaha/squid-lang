@@ -290,10 +290,52 @@ its release compiler built. Pass that Wasm as the optional second file
 after the current build.
 
 ```sh
-sed '/^io mapped /,/^io chained /s/return iter.seekable (rows length)$/& |> iter.skip 0/' \
+sed '/^\/\/ Helpers used/,$d; /^io mapped /,/^io chained /s/return iter.seekable (rows length)$/& |> iter.skip 0/' \
   benchmarks/iterators/seek.sq > build/seek-before.sq
 "$BASE/compiler-goose/build/squidc-goose" build-project build/seek-before.sq \
   build/seek-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/seek.mjs build/seek.wasm build/seek-before.wasm
+```
+
+### Seeking through helpers
+
+The [helper comparison](seek-helpers.jsonl) uses identical [Squid source](seek.sq)
+on [ba245df5](https://github.com/mewhhaha/squid-lang/commit/ba245df5b87e74e4d28979ae2d93bb1a33bf0cb9)
+and the updated compiler. The runner uses the same host, warm-up, sampling
+and checksum checks as the adapter comparison. Each route consumes the
+last eight items. The forwarding helper leaves them unchanged. The other
+four double them.
+
+Median time per call in microseconds, including the invocation finish hook.
+
+| Helper | 16,384 before | 16,384 after | 1,048,576 before | 1,048,576 after |
+|---|---:|---:|---:|---:|
+| Factory with skip, take and map | 307.454 | 0.047 | 21,066.856 | 0.066 |
+| Typed map | 11.820 | 0.039 | 961.245 | 0.058 |
+| Typed comprehension | 10.430 | 0.038 | 951.474 | 0.058 |
+| Forwarded step and seed | 205.868 | 0.042 | 14,078.050 | 0.056 |
+| Map calling an `@[noinline]` function | 247.129 | 0.046 | 16,463.671 | 0.055 |
+
+At 1,048,576 items, the direct cursor took 47 ns per call and the typed
+comprehension took 58 ns. With eight items and no prefix to skip, the
+comprehension took 49 ns before and 47 ns after.
+
+The compiler keeps a known producer visible through short, straight-line
+stream factories. It checks for one traversal and follows the callback to
+prove that each input produces one output, subject to take and skip limits.
+It can inspect a scalar helper while leaving the retained calls out of
+line. A filter, extra yields or a runtime choice of producer can still
+require walking the prefix. The speedup here depends on a cursor that
+can start at any row in constant time.
+
+Set `BASE` to the baseline checkout with its release compiler built.
+
+```sh
+export SQUID_HOME="$PWD"
+tools/squid-cli/target/release/squid build benchmarks/iterators/seek.sq build/seek.wasm
+"$BASE/compiler-goose/build/squidc-goose" build-project benchmarks/iterators/seek.sq \
+  build/seek-before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/seek.mjs --helpers build/seek.wasm build/seek-before.wasm
 ```

@@ -1,13 +1,19 @@
 // Run with the current seek.sq build and optionally a baseline build.
 import { readFileSync } from "node:fs";
 
-const module = new WebAssembly.Module(readFileSync(process.argv[2]));
+const args = process.argv.slice(2);
+const helpers = args.includes("--helpers");
+const [current, previous] = args.filter(arg => arg !== "--helpers");
+const module = new WebAssembly.Module(readFileSync(current));
 const composed = ["mapped", "limited", "chained", "mixed"];
-const routes = ["walk", "seek", "direct", ...composed];
+const adapters = ["factory", "typed", "comprehension", "forwarded", "mapper"];
+const compared = helpers ? adapters : composed;
+const routes = ["walk", "seek", "direct", ...compared];
+const doubled = new Set(["mapped", "mixed", "factory", "typed", "comprehension", "mapper"]);
 const guests = routes.map(() => new WebAssembly.Instance(module).exports);
-if (process.argv[3]) {
-  const baseline = new WebAssembly.Module(readFileSync(process.argv[3]));
-  for (const name of composed) {
+if (previous) {
+  const baseline = new WebAssembly.Module(readFileSync(previous));
+  for (const name of compared) {
     routes.push("before_" + name);
     guests.push(new WebAssembly.Instance(baseline).exports);
   }
@@ -19,7 +25,7 @@ function sample(i, length) {
   const guest = guests[i], run = guest[name];
   // Batch fast calls so timer resolution does not dominate the result.
   const calls = (name === "walk" || before) && length > 8 ? 1 : 128;
-  const scale = name === "mapped" || name === "mixed" ? 2 : 1;
+  const scale = doubled.has(name) ? 2 : 1;
   const expected = scale * (3 * (8 * length - 36) + 8);
   const start = process.hrtime.bigint();
   for (let j = 0; j < calls; j++) {

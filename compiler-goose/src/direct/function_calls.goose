@@ -833,6 +833,10 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.peel_force_leaf = false;
     f.tag_peel_active = false;
     f.tag_peel_in_progress = false;
+    let saved_seek_base = f.stream_seek_base;
+    if peeled != 2 || !singleStreamTraversal(g, g.units[kc.unit - 1], final_body, param_bs[1]) {
+        f.stream_seek_base = f.inlining_targets_len;
+    }
     f.inlining_targets_base = f.inlining_targets_len;
     f.inline_depth += 1;
 
@@ -887,6 +891,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
 
     s.labels.resize(labels_mark);
     f.inline_depth -= 1;
+    f.stream_seek_base = saved_seek_base;
     f.inlining_targets_base = saved_inlining_targets_base;
     f.unit = saved_unit;
     f.env = saved_env;
@@ -3300,6 +3305,59 @@ fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&
     return outer;
 }
 
+// A helper returning a push stream can hide a partial map/take/skip behind
+// a call boundary. Keep the actual result and captures of a straight-line
+// construction in the caller. This is not a purity proof: all calls still
+// run in order, and the callback walk separately proves what may be skipped.
+fn returnedStreamRoot(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals, after: Ty) -> u32 {
+    let stream = g.types.node(after);
+    if tagOf(g, stream.a) != wasmty::Tag.function || tagOf(g, stream.b) != wasmty::Tag.function { return 0; }
+    let push = g.types.node(stream.a);
+    let drive = g.types.node(stream.b);
+    if push.a != drive.a || tagOf(g, push.b) != wasmty::Tag.function ||
+        g.types.node(push.b).b != drive.b || streamPayload(g, drive.b) != drive.a { return 0; }
+    let root = forwardingRoot(m, body.root);
+    let n = m.node(root);
+    var tail = root;
+    var bound: u32 = 0;
+    var budget: i64 = 32;
+    if n.tag == core::Tag.block_ || n.tag == core::Tag.suite {
+        let stmts = m.children(root);
+        if stmts.len < 2 || stmts.len > 8 { return 0; }
+        for i in 0..(stmts.len - 1) {
+            let local = m.node(stmts[i]);
+            if local.tag != core::Tag.bind || local.c != 0 ||
+                !streamConstruction(g, m, body, direct, local.b, bound, budget) { return 0; }
+            bound = local.a;
+        }
+        tail = forwardingRoot(m, stmts[stmts.len - 1]);
+    }
+    if !streamConstruction(g, m, body, direct, tail, bound, budget) { return 0; }
+    return root;
+}
+
+recursive fn streamConstruction(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals,
+    id: u32, bound: u32, budget: i64&) -> bool {
+    if id == 0 || budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        reference, constant => { return true; },
+        closure => { return plainFactoryCaptures(g, m, body, direct, id, bound); },
+        apply, scalar => {
+            return streamConstruction(g, m, body, direct, n.a, bound, budget) &&
+                (n.b == 0 || streamConstruction(g, m, body, direct, n.b, bound, budget));
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !streamConstruction(g, m, body, direct, arg, bound, budget) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
 fn plainFactoryCaptures(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals, closure: u32, bound: u32) -> bool {
     let captures = tm.closureCaptures(closure);
     if captures.len > 4 { return false; }
@@ -3387,6 +3445,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         if !has_value && !dest_here && !flat_sum_here && tagOf(g, after) == wasmty::Tag.function &&
             !effective_cold && !is_cold && !g.s.replaying && evidence_context == 0 && !body.exported {
             factory = returnedClosureRoot(g, tm, body, direct);
+            if factory == 0 { factory = returnedStreamRoot(g, tm, body, direct, after); }
         }
         // A generic consumer can construct a callback closing over the
         // supplied function. Keep that environment with the caller when
@@ -3405,6 +3464,13 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 inline_consumer = canInlineBody(g, tm, body.root, target, budget, true);
                 break;
             }
+        }
+        if direct.len == 3 && !has_value && !effective_cold && !is_cold && !body.exported &&
+            !g.s.replaying && evidence_context == 0 && tagOf(g, g.s.vals[direct.start].ty) == wasmty::Tag.function &&
+            forwardsStreamDriver(g, target) {
+            let step = g.s.vals[direct.start + 1];
+            let seed = g.s.vals[direct.start + 2];
+            inline_consumer = knownStreamPipeline(g, f, step, seed, true);
         }
         let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || factory != 0;
         if has_direct_array_arg { skip_inline_for_tco = false; }
@@ -4792,9 +4858,11 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         let suite = tm.node(factory);
         if suite.tag == core::Tag.suite || suite.tag == core::Tag.block_ {
             let children = tm.children(factory);
-            let _, prefix_err = stmt(g, f, children[0]);
-            setup_err = prefix_err;
-            delivered = forwardingRoot(tm, children[1]);
+            for i in 0..(children.len - 1) {
+                let _, prefix_err = stmt(g, f, children[i]);
+                if prefix_err != Error.none { setup_err = prefix_err; break; }
+            }
+            delivered = forwardingRoot(tm, children[children.len - 1]);
         }
     }
     var body_val = neverVal();

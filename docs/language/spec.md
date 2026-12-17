@@ -801,6 +801,11 @@ Range       = Expression ".." Expression
   the largest representable offset must still be skipped. An ordinary
   traversal preserves effects, traps and consumer stops, including any
   unspent skip count when a producer ends before the next one begins.
+  This optimization can cross helper calls when the compiler proves
+  that one traversal forwards exactly one item per input until a stop,
+  subject to any known take or skip limits. Calls made to construct
+  the stream still run in order. A stream type alone provides no
+  guarantee about the cost of skipping.
 - A stream comprehension can be written directly with bare brackets
   `[x * x | x <- 0..n, x % 2 == 0]` or qualified through a `std/iter` module
   alias (`iter.stream [x * x | x <- 0..n]`). It returns a lazy push `Stream`

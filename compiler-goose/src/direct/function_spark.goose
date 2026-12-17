@@ -5863,12 +5863,14 @@ fn pureStreamMapper(g: Generator&, f: Fn&, mapper: i64, binary: bool) -> bool {
     let m .= g.units[mk.unit - 1];
     var used = false;
     var budget: i64 = 128;
-    if mk.kind == 1 && !binary && mk.cap_count == 0 {
+    if mk.kind == 1 && !binary && mk.cap_count <= 1 {
         let fn_body .= m.body(mk.id);
         if !fn_body || !fn_body.is_function || fn_body.runtime || fn_body.exported { return false; }
         let params = m.bodyParameters(fn_body);
-        if params.len != 1 || !isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, fn_body.root),
-            params[0].binding, used, budget, mapper) { return false; }
+        let bound = mk.cap_count as i64;
+        if params.len != bound + 1 || (bound == 1 && !isScalarTag(tagOf(g, mk.caps[0].ty))) { return false; }
+        if !isPureNonTrappingPushExpr(g, f, m, peelStreamExpr(m, fn_body.root),
+            params[bound].binding, used, budget, mapper, if bound == 1 { params[0].binding } else { 0 }, 1) { return false; }
         g.recordInlined(mk.unit, mk.id);
         return true;
     }
@@ -6028,12 +6030,12 @@ fn emitStreamSkip(g: Generator&, f: Fn&, state: Val, bounds: const StreamBound[8
     close(g, f);
 }
 
-// Prove the bound method is exactly (step, seed) => source step seed.
+// Both bound drivers and named helpers can forward source, step and seed.
 fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
     if !g.hasUnit(target.unit) { return false; }
     let m .= g.units[target.unit - 1];
     let body .= m.body(target.binding);
-    if !body || !body.is_function || body.runtime || m.name(body.declaration_name) != "Function.drive_steps" { return false; }
+    if !body || !body.is_function || body.runtime { return false; }
     let params = m.bodyParameters(body);
     let suite = unwrapStreamBody(m, body.root);
     if params.len != 3 || (m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_) { return false; }
@@ -6047,6 +6049,41 @@ fn forwardsStreamDriver(g: Generator&, target: BindingRef) -> bool {
         localRef(m, seed) == params[2].binding;
 }
 
+// A typed stream argument or one-generator comprehension lowers to one
+// push traversal. It initializes a Step, invokes the driver exactly once,
+// unpacks its state and propagates cancellation. The callback itself must
+// still pass streamYieldTarget before a skip can move through it.
+fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, seed: u32) -> bool {
+    let suite = unwrapStreamBody(m, root);
+    if m.node(suite).tag != core::Tag.block_ && m.node(suite).tag != core::Tag.suite { return false; }
+    let stmts = m.children(suite);
+    if stmts.len != 3 || m.node(stmts[1]).tag != core::Tag.suite { return false; }
+    let init = m.node(stmts[0]);
+    let ret = m.node(stmts[2]);
+    if init.tag != core::Tag.bind || ret.tag != core::Tag.return_ { return false; }
+    let start, _ = streamAdapter(g, m, init.b, StreamAdapter.forward);
+    if start == 0 || localRef(m, start) != seed { return false; }
+    let visit = m.children(stmts[1]);
+    if visit.len != 4 { return false; }
+    let result = m.node(visit[0]);
+    let unpack = m.node(visit[1]);
+    let state = m.node(visit[2]);
+    let stop = m.node(visit[3]);
+    if result.tag != core::Tag.bind || unpack.tag != core::Tag.pattern_bind || localRef(m, unpack.b) != result.a ||
+        state.tag != core::Tag.bind || localRef(m, ret.a) != state.a || stop.tag != core::Tag.if_stmt ||
+        stop.c != 0 || localRef(m, peelStreamExpr(m, stop.b)) != state.a { return false; }
+    let test = m.node(stop.a);
+    if test.tag != core::Tag.scalar || test.op != core::Op.not_ || !streamField(m, test.a, state.a, "more") ||
+        localRef(m, state.b) == 0 || m.pattern(unpack.a).tag != core::PatternTag.constructor { return false; }
+    let call = m.node(result.b);
+    if call.tag != core::Tag.apply || localRef(m, call.b) != init.a { return false; }
+    let send = m.node(call.a);
+    if send.tag != core::Tag.apply || m.node(send.b).tag != core::Tag.closure { return false; }
+    let source = m.node(send.a);
+    return localRef(m, send.a) != 0 || (source.tag == core::Tag.project && localRef(m, source.a) != 0 &&
+        streamField(m, send.a, localRef(m, source.a), "drive_steps"));
+}
+
 // A suffix does not report how many items preceded it. Only move a
 // downstream skip across a single traversal. A chain or flat_map needs
 // the unspent count for later producers. Stop at opaque calls and lambdas.
@@ -6054,7 +6091,7 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
     var count: u32 = 0;
     var at = f.inlining_targets_len - 1;
     let bridge = f.inlining_targets[at];
-    while at > f.inlining_targets_base {
+    while at > f.stream_seek_base {
         at -= 1;
         let target = f.inlining_targets[at];
         let m .= g.units[target.unit - 1];
@@ -6070,6 +6107,7 @@ fn wholeStreamSkips(g: Generator&, f: Fn&) -> u32 {
         if m.node(suite).tag != core::Tag.suite && m.node(suite).tag != core::Tag.block_ { break; }
         let stmts = m.children(suite);
         let params = m.bodyParameters(body);
+        if params.len == 3 && forwardsStreamDriver(g, target) { continue; }
         // skip and Seekable.drive_steps delegate once to the same bridge.
         if stmts.len == 2 && (params.len == 3 || params.len == 4) {
             let first = m.node(stmts[0]);
@@ -6139,7 +6177,7 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
     let _ = matchStreamPipeline(g, f, first, seed.ty, seed.len, bounds, depth);
     var prefix: u32 = 0;
     for i in 0..depth {
-        if bounds[i] == StreamBound.forward || available == 0 { break; }
+        if available == 0 { break; }
         if bounds[i] == StreamBound.skip {
             prefix = i + 1;
             available -= 1;
@@ -6179,6 +6217,11 @@ fn prepareStreamSuffix(g: Generator&, f: Fn&, root: u32, params: const u32[16]&,
             lget(g, count); lget(g, limit); op(g, OP_i32_ge_u);
             lget(g, limit); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and);
             let empty = open(g, f, OP_if_);
+            // The producer loop reads the nested Step.more flag when
+            // unwinding each forwarding traversal above the exhausted take.
+            for k in 0..j {
+                if bounds[k] == StreamBound.forward { i32Const(g, 0); lset(g, w(g, state, (k as i64) + 1)); }
+            }
             i32Const(g, 0); lset(g, limit);
             i32Const(g, 0); lset(g, more);
             let delivered = deliver(g, f, state, slot, root);
@@ -10571,6 +10614,7 @@ recursive fn isPureNonTrappingPushExpr(
     budget: i64&,
     closure: i64 = -1,
     second: u32 = 0,
+    helper_depth: u32 = 0,
 ) -> bool {
     if id == 0 || budget <= 0 { return false; }
     budget -= 1;
@@ -10586,6 +10630,7 @@ recursive fn isPureNonTrappingPushExpr(
             }
             // A mapper can belong to a different module. Resolve its
             // captures in the closure, never by binding number in the caller.
+            if helper_depth != 0 { return false; }
             if closure >= 0 {
                 let kc .= f.known_closures[closure];
                 if kc.caps_from_env { return false; }
@@ -10599,16 +10644,39 @@ recursive fn isPureNonTrappingPushExpr(
             let bv, bok = bindGet(g, f, b);
             return bok && isScalarTag(tagOf(g, bv.ty));
         },
+        call => {
+            // Prove both the arguments and the named body. Never resolve a
+            // helper's locals in the calling closure, even in the same unit.
+            if closure < 0 || helper_depth >= stream_pipeline_limit { return false; }
+            let call = m.call(id);
+            if call.arguments.len < 1 || call.arguments.len > 2 { return false; }
+            for arg in call.arguments {
+                if !isPureNonTrappingPushExpr(g, f, m, arg, iter_b, uses_iter, budget,
+                    closure, second, helper_depth) { return false; }
+            }
+            let target = recordAliasChain(g, g.resolve(m, call.target));
+            if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+            let unit .= g.units[target.unit - 1];
+            let body .= unit.body(target.binding);
+            if !body || !body.is_function || body.runtime || body.exported { return false; }
+            let params = unit.bodyParameters(body);
+            if params.len != call.arguments.len { return false; }
+            let rhs = if params.len == 2 { params[1].binding } else { 0 };
+            if !isPureNonTrappingPushExpr(g, f, unit, peelStreamExpr(unit, body.root),
+                params[0].binding, uses_iter, budget, closure, rhs, helper_depth + 1) { return false; }
+            g.recordInlined(target.unit, target.binding);
+            return true;
+        },
         scalar, associated => {
-            if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
+            if n.tag == core::Tag.associated && (helper_depth != 0 || n.op == core::Op.none) { return false; }
             if n.op == core::Op.div || n.op == core::Op.rem { return false; }
-            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget, closure, second) { return false; }
-            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget, closure, second) { return false; }
+            if !isPureNonTrappingPushExpr(g, f, m, n.a, iter_b, uses_iter, budget, closure, second, helper_depth) { return false; }
+            if n.b != 0 && !isPureNonTrappingPushExpr(g, f, m, n.b, iter_b, uses_iter, budget, closure, second, helper_depth) { return false; }
             return true;
         },
         record, product => {
             for ch in m.children(id) {
-                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget, closure, second) { return false; }
+                if !isPureNonTrappingPushExpr(g, f, m, ch, iter_b, uses_iter, budget, closure, second, helper_depth) { return false; }
             }
             return true;
         },

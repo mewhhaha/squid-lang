@@ -540,6 +540,67 @@ fn stream_seek_composes_windows_and_preserves_partial_traversals() {
 }
 
 #[test]
+fn stream_helpers_open_one_suffix_and_preserve_unspent_offsets() {
+    let mut guest = run(include_str!(
+        "../../../../compiler-goose/tests/fixtures/stream_helpers.sq"
+    ));
+    for n in [0, 1, 3, 4, 5, 7, 8, 9, 10, 11, u32::MAX] {
+        let skip = n as usize;
+        assert_eq!(
+            guest.call("wrapped", U32(n)).unwrap(),
+            words((2..10).skip(skip).map(|x| x * 3))
+        );
+        assert_eq!(
+            guest.call("typed", U32(n)).unwrap(),
+            words((0..10).skip(skip).take(2).map(|x| x * 3))
+        );
+        assert_eq!(
+            guest.call("residual", U32(n)).unwrap(),
+            words([1, 3, 5, 7, 11].into_iter().skip(skip))
+        );
+    }
+    assert_eq!(guest.call("branch", U32(0)).unwrap(), words([5, 7]));
+    assert_eq!(
+        guest.call("branch", U32(1)).unwrap(),
+        words((2..8).map(|x| x * 3))
+    );
+}
+
+#[test]
+fn stream_seek_rechecks_out_of_line_helpers_after_an_edit() {
+    let project = squid_cli::test_harness::TempProject::new().unwrap();
+    let pure = r#"
+@[noinline]
+func adjust (x: U32): U32 => 12u32 + x
+pub func map_rows (xs: [U32]): [U32] => [adjust x | x <- xs]
+"#;
+    project.write("rows.sq", pure).unwrap();
+    let mut client = project.open("main.sq", BuildOptions::default()).unwrap();
+    client.update(
+        "main.sq",
+        r#"
+import * as iter from "std/iter"
+import * as rows from "./rows"
+io tail (n: U32): U32 =>
+  let source = iter.seekable (func offset => iter.range offset 4)
+  return source |> rows.map_rows |> iter.skip n |> iter.sum
+"#,
+    );
+    let result = client.build().unwrap();
+    result.assert_ok();
+    let mut guest = GuestInstance::new(result.wasm()).unwrap();
+    assert_eq!(guest.call("tail", U32(2)).unwrap(), U32(29));
+
+    // The skipped prefix now contains a division by zero.
+    client.update("rows.sq", &pure.replace("12u32 + x", "12u32 / x"));
+    let changed = client.build().unwrap();
+    changed.assert_ok();
+    let mut guest = GuestInstance::new(changed.wasm()).unwrap();
+    guest.call_expect_trap("tail", U32(2));
+    client.close().unwrap();
+}
+
+#[test]
 fn stream_seek_requires_an_item_offset_and_a_stream_result() {
     reject(
         r#"

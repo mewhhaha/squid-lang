@@ -1618,6 +1618,34 @@ and named functions work. A mapper that logs each row or divides by a
 row value still runs on skipped rows. A filter may drop rows, so skipping
 its output requires running the predicate.
 
+A helper can take a typed stream and return another one. This example
+uses the same `rows` factory.
+
+```squid
+func double (xs: [U32]): [U32] => [x * 2 | x <- xs]
+
+func first (n: U32) -> (xs: [U32]): [U32] => xs |> iter.take n
+
+func tail (offset: U32): #[U32] =>
+  return iter.seekable (rows 20)
+    |> double
+    |> first 9
+    |> iter.skip offset
+    |> iter.collect_array
+```
+
+`tail 7` opens at row seven and returns `#[44, 50]`. For `tail 9` the
+whole window is discarded. Squid can follow a helper that forwards
+the consumer and seed unchanged, a one-to-one comprehension, or a
+short sequence of bindings that builds a stream. It also checks simple
+calls inside a mapper, including imported functions. An `@[noinline]`
+arithmetic function can stay out of line and run only on retained items.
+
+A helper that chooses between producers at runtime, yields extra rows,
+or hides the traversal behind an unknown function can require walking
+the prefix. The same applies when the compiler reaches its analysis
+limit. Your code should work for any valid starting offset.
+
 A producer type can also implement `stream_from` directly.
 
 ```squid

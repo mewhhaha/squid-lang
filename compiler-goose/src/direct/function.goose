@@ -497,6 +497,9 @@ struct Fn {
     inlining_targets: BindingRef[24] = [BindingRef { 0, 0 }; 24],
     inlining_targets_len: i64 = 0,
     inlining_targets_base: i64 = 0,
+    // A verified single traversal can pass a skip through a lambda without
+    // relaxing the separate recursion guard for inlining.
+    stream_seek_base: i64 = 0,
     // Prevents recursive loop-specialization cloning.
     in_specialized_loop: bool = false,
     spec_loop_depth: u32 = 0,
