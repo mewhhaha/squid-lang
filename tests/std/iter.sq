@@ -463,3 +463,31 @@ test "adaptive pages cross sparse, empty, bitmap, full and partial record blocks
     |> iter.take 1 |> iter.sum
   use test.eq "last dense value" 2174u32 one
   use test.eq "overshoot" 0u32 (hits |> iter.skip 4294967295u32 |> iter.count)
+
+@[test.suite]
+test "adaptive filtering promotes a sparse prefix once across repeated ranks":
+  // Nine blocks allow 18 matches before a bitmap can be needed.
+  let rows = @array.generate 4163 (func i => i)
+  let sparse = func (i: U32) =>
+    ((i < 512 or (i >= 1536 and i < 2048)) and i % 64 == 63)
+      or i == 2600 or i == 2620
+  let small = iter.adaptive_filter sparse rows
+  let $iter.Positions positions = small else:
+    use test.holds "the exact prefix limit fits" false
+    return ()
+  use test.eq "restore global positions" #[2047u32, 2600u32, 2620u32]
+    (positions |> iter.skip 15 |> iter.collect_array)
+  let (seen, result) = @state.run 0u32 (func () =>
+    use hits <- iter.adaptive_filter (func x =>
+      use prior <- @state.get (func () => return 0u32)
+      use _ <- @state.set (prior + 1)
+      return x == prior and (sparse x or (x >= 4096 and x < 4162))) rows
+    let across = hits |> iter.skip 16 |> iter.take 4 |> iter.collect_array
+    let last = hits |> iter.skip 83 |> iter.sum
+    return (hits.length, hits.index_bytes, across, last))
+  let (count, bytes, across, last) = result
+  use test.eq "one predicate call per row" 4163u32 seen
+  use test.eq "matches" 84u32 count
+  use test.eq "nine directory entries, 18 positions and two words" 124u32 bytes
+  use test.eq "sparse to shifted bitmap" #[2600u32, 2620u32, 4096u32, 4097u32] across
+  use test.eq "last partial word" 4161u32 last

@@ -537,8 +537,7 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
 ## Adaptive index selection
 
 `iter.adaptive_filter` minimizes the logical size of the selected index.
-It evaluates the predicate once per row to build a bitmap and cumulative
-match counts. It compares three sizes before allocating the final buffers.
+It evaluates the predicate once per row and chooses among three layouts.
 
 - Global positions cost four bytes per match.
 - A global bitmap costs eight bytes per 64 rows and four per 512 rows,
@@ -549,17 +548,19 @@ match counts. It compares three sizes before allocating the final buffers.
   A full-length block uses positions through 32 matches, then bitmap words.
   The final block can be shorter.
 
-Ties favor global positions, then the global bitmap. A block seek binary
+Ties favor global positions, then the global bitmap. A block seek
 searches the cumulative counts once, then visits the remaining blocks in
 order until the consumer stops. There is no single global density cutoff.
 
 ### Mixed densities
 
-The [runner](bitmap.mjs) compares the whole-array policy at
+The original [mixed benchmark](mixed.jsonl) compared the whole-array policy at
 [6eee0143](https://github.com/mewhhaha/squid-lang/commit/6eee0143)
-with the new policy on the same input. It checks the selected representation,
-exact payload and every page checksum against independent JavaScript results.
-The [raw samples](mixed.jsonl) cover 128 blocks of 512 four-word rows.
+with the first block implementation at
+[71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c).
+The [runner](bitmap.mjs) checks the selected representation, exact payload
+and query checksums against independent JavaScript results.
+The samples cover 128 blocks of 512 four-word rows.
 Within each block, a permutation spreads the matches across the rows.
 
 | Dataset | Matches per block | Total | Previous bytes | Current bytes | Saved |
@@ -599,7 +600,8 @@ with a directory search on Rare. Choose `iter.indexed_filter` for repeated
 random reads when the extra storage is acceptable. Full blocks avoided
 reading bitmap words entirely.
 
-The initial bitmap can coexist with compacted buffers during construction.
+The first block implementation held the initial bitmap alongside the
+compacted buffers during construction.
 Repeating each layout over 1,048,576 host-backed scores in fresh guests
 showed the cost. Guest linear memory grew from an initial 64 KiB to
 192 KiB under the previous policy and 256 KiB with blocks for Islands,
@@ -626,7 +628,7 @@ scattered probes, including the invocation finish hook. Measurements used
 Node 24.19.0 on Linux x86-64, CPU 4 of a Ryzen 7 7800X3D, with other
 builds active.
 
-From the repository root with the release compiler and CLI built, run
+To compare the current checkout against the whole-array policy, run
 
 ```sh
 export SQUID_HOME="$PWD"
@@ -640,4 +642,120 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --mixed build/whole.wasm
 taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
   benchmarks/iterators/bitmap.mjs build/bitmap.wasm --adaptive
+```
+
+## Directory search and construction memory
+
+The [directory benchmark](directory.jsonl) compares both versions of
+`iter.adaptive_filter` against the same independently generated matches,
+layout costs and page checksums. **Before** is [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c).
+All selected layouts and logical payload sizes stayed the same.
+
+Both the global bitmap and mixed blocks now probe three boundaries per
+round to narrow the search to one quarter of the directory. The probes
+can run independently, halving the number of dependent search steps on
+large directories. Equal cumulative counts represent empty blocks.
+The search finds the first count strictly greater than the requested
+offset, so it skips runs of empty blocks without scanning them.
+
+### Construction memory
+
+The builder stages up to two matches per block on average as 16-bit
+positions. Through that limit global positions are guaranteed to win
+because they fit in the cost of the block directory alone. Above it,
+the builder expands the prefix once and continues with bitmap words.
+Mixed indexes reuse the position buffer and compact dense words in place.
+A truncated word array can retain spare capacity.
+
+The table reports **before / after** guest linear memory in KiB. Each
+measurement starts with a fresh 64 KiB Wasm guest, builds one index over
+host-backed scores and records the final memory size. Wasm pages only
+grow, so this captures the high-water mark to 64 KiB granularity. It
+includes allocator overhead, scratch buffers and the selected index.
+It excludes input storage and does not measure live heap bytes or RSS.
+
+| Dataset | 1,048,576 rows | 8,388,608 rows |
+|---|---:|---:|
+| Rare | 192 / 192 | 1,280 / 1,280 |
+| Islands | 256 / 192 | 1,344 / 1,280 |
+| Bands | 256 / 192 | 1,792 / 1,280 |
+| Alternating | 256 / 192 | 1,792 / 1,280 |
+| Uniform | 192 / 192 | 1,152 / 1,216 |
+| Sparse | 192 / 128 | 1,280 / 320 |
+| Full | 192 / 192 | 1,216 / 1,280 |
+| Empty | 192 / 64 | 1,152 / 192 |
+
+At 8,388,608 rows, the position buffer for Uniform and Full
+costs four bytes per block without displacing any other buffer. For
+Uniform, use `iter.bitmap_filter` if you know the distribution in advance.
+
+### Lookup time
+
+The timings use the same seven layouts as the mixed benchmark. The
+large input repeats the small one 16 times. Each cell gives the median
+**before / after** thread CPU time over 60 rounds following 12 warm-ups.
+Other builds were active on this machine, so the tables use thread CPU
+time to exclude time waiting to run. The raw samples also include wall
+time. The runner rotates case and version order between rounds.
+
+Setup includes creating four-word rows, filtering them and building the
+index. The short workload includes setup and 32 eight-row pages from the
+end. The scattered row and page estimates subtract median setup from
+the median total, then divide by the number of probes. This includes
+calculating offsets, reading rows and computing checksums.
+
+For 65,536 rows (128 blocks), each round averages 48 setup or short calls
+and six calls with 32,768 scattered probes each.
+
+| Dataset | Setup (µs) | Setup + 32 pages (µs) | Scattered row (ns) | Scattered eight-row page (ns) |
+|---|---:|---:|---:|---:|
+| Rare | 200.3 / 205.5 | 201.8 / 204.1 | 47.3 / 44.2 | 101.4 / 98.6 |
+| Islands | 193.2 / 196.0 | 196.1 / 200.0 | 51.1 / 49.5 | 96.3 / 93.3 |
+| Bands | 200.1 / 201.2 | 201.2 / 202.4 | 58.1 / 59.2 | 103.4 / 104.2 |
+| Alternating | 196.9 / 197.5 | 196.2 / 204.9 | 57.6 / 55.1 | 101.9 / 99.2 |
+| Uniform | 191.8 / 194.0 | 187.6 / 200.0 | 46.0 / 45.7 | 96.5 / 95.4 |
+| Sparse | 187.2 / 184.0 | 190.3 / 188.1 | 9.5 / 9.9 | 46.3 / 48.0 |
+| Full | 193.8 / 197.2 | 195.3 / 200.9 | 30.3 / 28.3 | 72.4 / 70.2 |
+
+For 1,048,576 rows (2,048 blocks), each round averages four setup calls
+and two calls with 65,536 scattered probes each.
+
+| Dataset | Setup (µs) | Scattered row (ns) |
+|---|---:|---:|
+| Rare | 3,380.6 / 3,336.0 | 58.3 / 54.0 |
+| Islands | 3,234.4 / 3,314.0 | 73.2 / 69.2 |
+| Bands | 3,217.8 / 3,350.6 | 113.8 / 119.7 |
+| Alternating | 3,335.4 / 3,324.2 | 105.6 / 98.2 |
+| Uniform | 3,077.9 / 3,243.4 | 94.1 / 103.7 |
+| Sparse | 3,254.8 / 3,112.4 | 13.3 / 13.7 |
+| Full | 3,230.9 / 3,333.1 | 54.0 / 52.7 |
+
+Across the six layouts that search a directory, the median percentage
+reduction in estimated single-row CPU time was 3.7% at 128 blocks and
+4.0% at 2,048 blocks. Sparse uses direct positions and serves as a
+control. At 2,048 blocks, Rare and Alternating saved about 7%, while
+Bands took 5% longer and Uniform took 10% longer. Setup was up to 5.4%
+slower. The changes mainly help repeated seeks.
+
+Treat the timing estimates as workload-specific. These measurements
+used Node 24.19.0 on CPU 4 of a Ryzen 7 7800X3D under Linux with other
+builds running. Across those same six layouts, the median of the paired
+CPU savings for a complete invocation including setup and all scattered
+single-row probes was 3.5% at 128 blocks and 0.3% at 2,048 blocks.
+Small differences are sensitive to contention and the setup subtraction.
+
+### Reproduction
+
+Build the release compiler and CLI, then run the following from the
+repository root. Both builds use the same query helper and compiler.
+
+```sh
+export SQUID_HOME="$PWD"
+BASE=$(mktemp -d)
+git archive 71062e5c std benchmarks/iterators/bitmap.sq | tar -x -C "$BASE"
+compiler-goose/build/squidc-goose build-project "$BASE/benchmarks/iterators/bitmap.sq" \
+  build/before.wasm --std-root "$BASE/std" --prelude "$BASE/std/prelude.sq"
+tools/squid-cli/target/release/squid build benchmarks/iterators/bitmap.sq build/bitmap.wasm
+taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
+  benchmarks/iterators/bitmap.mjs build/bitmap.wasm --directory build/before.wasm
 ```

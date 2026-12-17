@@ -493,6 +493,15 @@ pub type BitmapIndex a is opaque = {
   ranks: #[U32],
 }
 
+@[inline]
+func filter_word (pred: a -> Bool ! { | e }) -> values -> (base: U32) -> (n: U32): U64 ! { | e } =>
+  let bits = 0u64
+  let width = if n - base < 64 then n - base else 64
+  for bit in 0..width:
+    use keep <- pred (values.at (base + bit))
+    bits := self | ((if keep then 1u64 else 0u64) << bit.to_u64)
+  return bits
+
 /// Evaluate the predicate once per row in order and retain one bit per row.
 pub func bitmap_filter (pred: a -> Bool ! { | e }) -> values: BitmapIndex a ! { | e } =>
   let n: U32 = values.length
@@ -501,12 +510,7 @@ pub func bitmap_filter (pred: a -> Bool ! { | e }) -> values: BitmapIndex a ! { 
   let ranks: #[U32] = Array.with_capacity ((word_count + 7) >> 3)
   let count = 0u32
   for i in 0..word_count:
-    let base = i << 6
-    let bits = 0u64
-    let width = if n - base < 64 then n - base else 64
-    for bit in 0..width:
-      use keep <- pred (values.at (base + bit))
-      bits := self | ((if keep then 1u64 else 0u64) << bit.to_u64)
+    use bits <- filter_word pred values (i << 6) n
     words := @storage.push self bits
     count := self + bits.count_ones
     if (i & 7) == 7 or i + 1 == word_count:
@@ -522,17 +526,32 @@ pub func BitmapIndex.index_bytes (source: BitmapIndex a): U32 =>
   source.words.length * 8 + source.ranks.length * 4
 
 // Find the first block whose cumulative count exceeds the offset.
-// Equal counts can span any number of empty blocks.
+// Probe three boundaries independently per round. Keep the span of the
+// largest quarter (the last includes the remainder), then scan up to three
+// entries. Equal counts can span any number of empty blocks.
 func match_block (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
+  let n = ranks.length
+  if n == 0: return (0, offset)
+  let total = ranks.at (n - 1)
+  if offset >= total: return (n, offset - total)
   let lo = 0u32
-  let hi = ranks.length
+  let span = n
   for ever:
-    if lo >= hi: break
-    let mid = (lo + hi) >> 1
-    if ranks.at mid <= offset:
-      lo := mid + 1
-    else:
-      hi := mid
+    if span < 4: break
+    let quarter = span >> 2
+    let first = lo + quarter
+    let second = first + quarter
+    let third = second + quarter
+    let a = ranks.at (first - 1)
+    let b = ranks.at (second - 1)
+    let c = ranks.at (third - 1)
+    let left = if a <= offset then first else lo
+    let right = if c <= offset then third else second
+    lo := if b <= offset then right else left
+    span := self - (quarter * 3)
+  for ever:
+    if ranks.at lo > offset: break
+    lo := self + 1
   let before = if lo == 0 then 0 else ranks.at (lo - 1)
   return (lo, offset - before)
 
@@ -610,32 +629,46 @@ func block_sizes (ranks: #[U32]) -> (n: U32): (U32, U32) =>
     before := end
   return (sparse, dense)
 
-func compact_blocks (bitmap: BitmapIndex a) -> (sparse: U32) -> (dense: U32): BlockIndex a =>
-  let offsets: #[U32] = Array.with_capacity bitmap.ranks.length
-  let positions: #[U16] = Array.with_capacity sparse
-  let words: #[U64] = Array.with_capacity dense
+@[inline]
+func append_local_positions (positions: own #[U16]) -> (word: U32) -> (bits: U64): #[U16] =>
+  let pending = bits
+  for ever:
+    if pending == 0: break
+    let pos = (word << 6) + pending.trailing_zeros
+    positions := @storage.push self pos.to_u16
+    pending := self & (self - 1)
+  return positions
+
+func compact_blocks (bitmap: own BitmapIndex a) -> (positions: own #[U16]) -> (sparse: U32): BlockIndex a =>
+  let $BitmapIndex { values, ranks, words } = bitmap
+  let offsets: #[U32] = Array.with_capacity ranks.length
+  positions := Array.reserve self sparse
+  let write = 0u32
   let before = 0u32
-  for i in 0..bitmap.ranks.length:
-    let end = bitmap.ranks[i]
-    let width = block_width bitmap.values.length i
+  for i in 0..ranks.length:
+    let end = ranks[i]
+    let width = block_width values.length i
     let (local, packed) = block_storage width (end - before)
     before := end
     let start = i << 3
     if packed != 0:
-      offsets := @storage.push self words.length
-      for j in 0..packed:
-        words := @storage.push self (bitmap.words.at (start + j))
+      offsets := @storage.push self write
+      // Earlier blocks only discard words, so a forward move never
+      // overwrites a word we still need to read.
+      if write < start:
+        for j in 0..packed:
+          let bits = words.at (start + j)
+          let target = write + j
+          if target >= words.length: @panic "invalid bitmap write offset"
+          words[target] := bits
+      write := self + packed
     else:
       offsets := @storage.push self positions.length
       if local == 0: continue
       for j in 0..((width + 63) >> 6):
-        let bits = bitmap.words.at (start + j)
-        for ever:
-          if bits == 0: break
-          let pos = (j << 6) + bits.trailing_zeros
-          positions := @storage.push self pos.to_u16
-          bits := self & (bits - 1)
-  return $BlockIndex { values: bitmap.values, ranks: bitmap.ranks, offsets, positions, words }
+        positions := append_local_positions self j (words.at (start + j))
+  let packed_words = if write == 0 then #[] else Array.truncate words write
+  return $BlockIndex { values, ranks, offsets, positions, words: packed_words }
 
 pub func BlockIndex.length (source: BlockIndex a): U32 =>
   let n = source.ranks.length
@@ -680,16 +713,61 @@ pub func BlockIndex.stream_from (source: BlockIndex a)
 /// A reusable selection with the smallest logical payload.
 pub type AdaptiveIndex a is data = $Positions (FilterIndex a) | $Bitmap (BitmapIndex a) | $Blocks (BlockIndex a)
 
+// Restore only completed words. Ranks identify the block of each local
+// position, including positions in a block whose rank is still pending.
+func expand_prefix (prefix: #[U16]) -> (ranks: #[U32]) -> (size: U32) -> (capacity: U32): #[U64] =>
+  let words: #[U64] = Array.with_capacity capacity
+  for _ in 0..size:
+    words := @storage.push self 0u64
+  let block = 0u32
+  for j in 0..prefix.length:
+    for ever:
+      if block >= ranks.length or ranks.at block > j: break
+      block := self + 1
+    let pos = prefix[j].to_u32
+    let i = (block << 3) + (pos >> 6)
+    if i >= words.length: @panic "invalid bitmap prefix position"
+    words[i] := words[i] | (1u64 << (pos & 63).to_u64)
+  return words
+
 /// Evaluate the predicate once. Use blocks only if their full payload,
 /// including the directory, beats both whole-array representations.
 pub func adaptive_filter (pred: a -> Bool ! { | e }) -> values: AdaptiveIndex a ! { | e } =>
-  use bitmap <- bitmap_filter pred values
-  let count = bitmap.length
+  let n: U32 = values.length
+  let word_count = (n >> 6) + (if (n & 63) == 0 then 0 else 1)
+  let blocks = (word_count + 7) >> 3
+  // Two global U32 positions per block cost only as much as the
+  // block directory alone. Delay allocating bitmap words until then.
+  let limit = blocks * 2
+  let prefix: #[U16] = Array.with_capacity limit
+  let words: #[U64] = #[]
+  let ranks: #[U32] = Array.with_capacity blocks
+  let count = 0u32
+  for i in 0..word_count:
+    use bits <- filter_word pred values (i << 6) n
+    count := self + bits.count_ones
+    if (i & 7) == 7 or i + 1 == word_count:
+      ranks := @storage.push self count
+    if count <= limit:
+      prefix := append_local_positions self (i & 7) bits
+    else:
+      if words.length == 0:
+        words := expand_prefix prefix ranks i word_count
+      words := @storage.push self bits
+  if count <= limit:
+    let positions: #[U32] = Array.with_capacity count
+    let before = 0u32
+    for i in 0..ranks.length:
+      for j in before..ranks[i]:
+        positions := @storage.push self ((i << 9) + (prefix.at j).to_u32)
+      before := ranks[i]
+    return $Positions ($FilterIndex { values: values.view 0 n, positions })
+  let bitmap = $BitmapIndex { values: values.view 0 n, words, ranks }
   let (sparse, dense) = block_sizes bitmap.ranks bitmap.values.length
   let bytes = block_bytes bitmap.ranks.length sparse dense
   // Compare in position slots to avoid overflowing count * 4.
   if bytes < bitmap.index_bytes and bytes / 4 < count:
-    return $Blocks (compact_blocks bitmap sparse dense)
+    return $Blocks (compact_blocks bitmap (Array.truncate prefix 0) sparse)
   let position_limit = bitmap.index_bytes / 4
   if count > position_limit:
     return $Bitmap bitmap

@@ -2,21 +2,23 @@ import { readFileSync } from "node:fs";
 
 const module = new WebAssembly.Module(readFileSync(process.argv[2]));
 const adaptive = process.argv[3] === "--adaptive";
-const previous = process.argv[3] === "--mixed" ? new WebAssembly.Module(readFileSync(process.argv[4])) : null;
-const indexes = previous ? ["whole", "adaptive"]
+const directory = process.argv[3] === "--directory";
+const previous = directory || process.argv[3] === "--mixed"
+  ? new WebAssembly.Module(readFileSync(process.argv[4])) : null;
+const baseline = directory ? "before" : "whole";
+const indexes = previous ? [baseline, "adaptive"]
   : adaptive ? ["positions", "bitmap", "adaptive"] : ["positions", "bitmap"];
-const entry = route => route === "whole" ? "adaptive" : route;
+const entry = route => route === baseline ? "adaptive" : route;
 // Same input and checksums as indexed.mjs.
 let seed = 123456;
 const values = Uint32Array.from({ length: 65536 }, () => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
   return seed >>> 16;
 });
-const size = values.length + 3;
-const checksum = i => i + values[i] + (i + 1) + i * 7;
+const checksum = (i, score) => i + score + (i + 1) + i * 7;
 
 function guest(route, mask, queries, width, scores) {
-  const e = new WebAssembly.Instance(route === "whole" ? previous : module).exports;
+  const e = new WebAssembly.Instance(route === baseline ? previous : module).exports;
   const host = e["squid:host_ro"];
   host.grow(Math.ceil((scores.length + 3) * 4 / 65536));
   const data = new Uint32Array(host.buffer);
@@ -62,15 +64,16 @@ function measureStorage(scores, mask, matches, dataset) {
 }
 
 const cases = [];
-function addCases(mask, dataset) {
+function addCases(mask, dataset, scores = values) {
   const hits = [];
-  values.forEach((value, i) => {
-    if ((value & mask) === 1) hits.push(checksum(i));
+  scores.forEach((value, i) => {
+    if ((value & mask) === 1) hits.push(checksum(i, value));
   });
   const matches = hits.length;
-  measureStorage(values, mask, matches, dataset);
-  const workloads = [[0, 0], [32, 8], [32768, 1]];
-  if (!adaptive) workloads.push([32768, 8]);
+  measureStorage(scores, mask, matches, dataset);
+  const large = scores.length > values.length;
+  const workloads = large ? [[0, 0], [65536, 1]] : [[0, 0], [32, 8], [32768, 1]];
+  if (!adaptive && !large) workloads.push([32768, 8]);
   for (const [queries, width] of workloads) {
     let expected = matches;
     for (let i = 0; i < queries; i++) {
@@ -80,9 +83,9 @@ function addCases(mask, dataset) {
     }
     const routes = queries === 0 && !adaptive && !previous ? [...indexes, "rows_only"] : indexes;
     cases.push({
-      guests: routes.map(route => guest(route, mask, queries, width, values)),
+      guests: routes.map(route => guest(route, mask, queries, width, scores)),
       expected: expected | 0,
-      samples: { dataset, mask, matches, queries, width, routes, cpu_us: [], wall_ns: [] },
+      samples: { dataset, rows: scores.length, mask, matches, queries, width, routes, cpu_us: [], wall_ns: [] },
     });
   }
 }
@@ -106,9 +109,16 @@ if (previous) {
     }
     addCases(1, dataset);
     // Measure guest page growth with a larger input and the same distribution.
-    const large = new Uint32Array(1048576);
-    for (let i = 0; i < large.length; i += values.length) large.set(values, i);
-    measureStorage(large, 1, large.filter(x => x & 1).length, dataset);
+    const matches = values.filter(x => x & 1).length;
+    for (const copies of directory ? [16, 128] : [16]) {
+      const large = new Uint32Array(values.length * copies);
+      for (let i = 0; i < large.length; i += values.length) large.set(values, i);
+      if (directory && copies === 16) addCases(1, dataset, large);
+      else measureStorage(large, 1, matches * copies, dataset);
+    }
+  }
+  if (directory) {
+    for (const size of [1048576, 8388608]) measureStorage(new Uint32Array(size), 1, 0, "empty");
   }
 } else if (adaptive) {
   // Shuffle once and vary only the low bit to get exact nested match sets.
@@ -137,18 +147,19 @@ if (previous) {
 for (let round = 0; round < 72; round++) {
   for (let k = 0; k < cases.length; k++) {
     const { guests, expected, samples } = cases[(k + round) % cases.length];
-    const { routes, queries } = samples;
+    const { routes, queries, rows } = samples;
     const cpu = [], wall = [];
     for (let j = 0; j < routes.length; j++) {
       const i = (j + round) % routes.length;
       const e = guests[i], name = routes[i], run = e[entry(name)];
-      const want = name === "rows_only" ? checksum(values.length - 1) : expected;
+      const want = name === "rows_only" ? checksum(rows - 1, values[rows - 1]) : expected;
       // Amortize the host CPU clock's millisecond ticks over a batch.
-      const calls = name === "rows_only" ? 128 : queries <= 32 ? 48 : 6;
+      const calls = rows > values.length ? (queries === 0 ? 4 : 2)
+        : name === "rows_only" ? 128 : queries <= 32 ? 48 : 6;
       const before = process.threadCpuUsage();
       const start = process.hrtime.bigint();
       for (let call = 0; call < calls; call++) {
-        const result = run(size);
+        const result = run(rows + 3);
         e["squid:finish_invocation"]();
         if (result !== want) throw new Error(`${name}: ${result} != ${want}`);
       }
