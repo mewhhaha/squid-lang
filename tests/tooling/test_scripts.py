@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from scripts import build_compiler, build_goose_host, test_compiler
+from scripts import build_compiler, test_compiler
 from scripts.compiler_gate_state import failed_guest_files, file_digest, input_digest, recent_failures
 from scripts.compiler_lease import CompilerBusyError, compiler_lease
 from scripts.compiler_phase import Cancellation, Phase, run_phase, together
@@ -27,28 +27,6 @@ RELEASE = ROOT / build_compiler.RELEASE_COMPILER
 
 
 class BuildTests(unittest.TestCase):
-    def test_host_library_pin_rejects_bad_download_and_reuses_verified_cache(self):
-        module = b"shared readers"
-        digest = hashlib.sha256(module).hexdigest()
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            bundled = root / "stdlib"
-            bundled.mkdir()
-            (bundled / "std.goose").touch()
-            (bundled / "binary.goose").write_bytes(b"bundled")
-            with patch.object(build_goose_host, "OUT", root), \
-                    patch.object(build_goose_host, "BINARY_SHA256", digest), \
-                    patch("urllib.request.urlopen", side_effect=[BytesIO(b"bad"), BytesIO(module)]):
-                with tempfile.TemporaryDirectory(dir=root) as stage:
-                    with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
-                        build_goose_host.host_stdlib(root / "goosew", Path(stage))
-                # The last build has no network response available.
-                for _ in range(2):
-                    with tempfile.TemporaryDirectory(dir=root) as stage:
-                        library = build_goose_host.host_stdlib(root / "goosew", Path(stage))
-                        self.assertEqual((library / "binary.goose").read_bytes(), module)
-                self.assertEqual((bundled / "binary.goose").read_bytes(), b"bundled")
-
     def test_build_commands(self):
         build = ["sh", "compiler-goose/build.sh"]
         self.assertEqual(build_compiler.build_command(), [*build, "--release"])

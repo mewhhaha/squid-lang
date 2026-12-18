@@ -25,18 +25,15 @@ against the embedded engine, uses WABT's `wat2wasm` to check guest isolation
 and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
-`build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
+`build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-11 and
 [wtime 19ec5a3f](https://github.com/mewhhaha/wtime/commit/19ec5a3fba22b1ad3e11058503b2efb7a9401a5f).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
-The host uses the shared word readers from
-[Goose 18e08345](https://github.com/mewhhaha/goose-to-wasm/blob/18e08345abd14b0ac5d76da26e9448db70bf8b77/stdlib/binary.goose).
-If the compiler bundles a different `binary.goose`, the first host build
-downloads that one module over HTTPS and verifies its SHA-256 digest.
-Later builds can use the verified `build/binary-<revision>.goose` cache
-offline. The build stages the module in a temporary library and leaves
-the compiler installation and Squid compiler build unchanged.
+The pinned compiler includes the shared word readers in its standard
+library. If you override the toolchain, use a build with the same readers.
+The host prefers the cached release over sibling and PATH builds unless
+you set `GOOSEW_BIN`.
 
 The CLI uses `SQUID_GOOSE_HOST` if set. Otherwise it looks beside the CLI
 executable, then in the Squid checkout's `build/` directory. A missing host
