@@ -26,7 +26,7 @@ and runs the standard library and language suites in Goose. Rebuild the CLI
 and host together when the private protocol changes.
 The host build uses `goosew` to emit C and Clang to produce
 `build/squid-host-goose`. Tested on Linux x64 with `goosew` v2026.6-2 and
-[wtime cfbfc1a5](https://github.com/mewhhaha/wtime/commit/cfbfc1a5e5fa8f5549b394f9ef8b38d2a6fefa73).
+[wtime 2367547f](https://github.com/mewhhaha/wtime/commit/2367547f2c1192ad029bc2df4af552b3a3e61dfd).
 Set `WTIME_ROOT` to use another source checkout. `GOOSEW_BIN` and `CC`
 override the build tools.
 
@@ -499,3 +499,49 @@ packing for 34,544,966 and label transfers for the rest.
 Eliminating all assignment moves would remove at most 21.6% of
 those dispatches. The actual savings depend on live aliases, branch
 targets and the state needed to resume after slow calls.
+
+### Checked 32-bit memory access and direct writes to locals
+
+[Wtime 2367547f](https://github.com/mewhhaha/wtime/commit/2367547f2c1192ad029bc2df4af552b3a3e61dfd)
+shares the checked 32-bit memory helpers between the register and general
+interpreters. The register loop builds the out-of-bounds diagnostic only
+on failure. This change keeps the existing sparse page map.
+
+The register compiler also writes scalar results directly into eligible
+`local.set` and `local.tee` destinations. Of the 104,614,807 assignment
+moves in the large rolling case, 89,519,679 came from copying one local
+into another. For example, `branch` assigned different values to one
+temporary in different arms and then copied it to the same destination.
+When the temporary has a single read and the destination is safe to
+reuse, the arms now write that destination directly. The compiler keeps
+separate slots across calls, conflicting accesses and ambiguous exits.
+
+| Full register loop | Memory change alone | Both changes |
+|---|---:|---:|
+| Assignment moves, 4,096 elements | 6,507,774 | 1,329,659 |
+| Assignment moves, 65,536 elements | 104,614,807 | 21,338,921 |
+| All moves, 65,536 elements | 152,748,666 | 69,472,780 |
+| All dispatches, 65,536 elements | 485,177,668 | 401,901,782 |
+
+Temporary counters recorded the instruction counts separately from
+timings. Both builds reproduced the previous host's replies byte for
+byte at both sizes.
+
+The release CLI ran the full rolling test with one job on one logical
+CPU under shared load. Six rounds covered every order of the three
+builds. Times include user and system CPU seconds for the CLI and its
+children. All 18 invocations passed both tests and all six assertions.
+
+| Round | Goose cfbfc1a5 | Memory change alone | Goose 2367547f |
+|---|---:|---:|---:|
+| 1 | 4.0400 | 3.3040 | 3.6250 |
+| 2 | 5.1000 | 3.8780 | 3.6010 |
+| 3 | 4.9690 | 3.9390 | 3.5540 |
+| 4 | 5.4740 | 4.0830 | 3.6390 |
+| 5 | 4.4130 | 3.6990 | 3.6040 |
+| 6 | 4.5290 | 3.7390 | 3.6080 |
+| Median | 4.7490 | 3.8085 | 3.6060 |
+
+The memory change reduced median CPU time by 19.8%. Direct writes saved
+another 5.3% relative to that build and won five of six rounds. Together
+the changes saved 24.1% against the previous host in this comparison.
