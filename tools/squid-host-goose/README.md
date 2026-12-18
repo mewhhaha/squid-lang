@@ -436,3 +436,66 @@ Goose host used 52.5% less CPU time than the embedded engine on this test.
 In a separate seven-round comparison on the 4,096-element `group` export,
 sharing page lookups during copies reduced median user CPU time from
 285.6 to 263.1 ms with register resumption enabled in both builds.
+
+### Register execution profile
+
+The first target is the success path for 32-bit memory operations.
+On [wtime cfbfc1a5](https://github.com/mewhhaha/wtime/commit/cfbfc1a5e5fa8f5549b394f9ef8b38d2a6fefa73),
+the large rolling case made 29,073,291 individual load calls and
+22,457,611 store calls from register opcodes 48 and 51. A further
+180,367,599 loads already shared page lookups in runs.
+
+Both helpers return a full `wtype::Error` on success. In the Linux x64
+Goose host, the generated code copies 298 bytes at each of those two
+call sites before testing the error kind. That implies 15.36 GB of
+stack copies across the individual calls, excluding initialization.
+The same stack slots are reused, so this figure measures bytes copied
+by instructions. It cannot tell us how much reached main memory.
+
+Six replays of the 65,536-element case yielded 16,557 thread CPU samples
+from the release host. The hot register loop accounted for 47.6% of
+samples, including 20.5% in instruction fetch, decoding and dispatch.
+Sparse page lookup and allocation helpers accounted for 13.4%, and
+`binary::u32le` for 8.4%. In the three replays that also sampled return
+addresses, 1,437 of 8,422 samples (17.1%) were in libc with return
+addresses at the two error copies. A probe matched stack words to the
+return PCs of the two x64 calls to `memcpy`. These CPU shares are estimates.
+Opcode counts came from a separate instrumented build.
+
+Two temporary Goose builds isolated the costs. One returned a success
+flag and constructed the trap only on failure, keeping the range checks.
+The other added a per-Store directory of page IDs for the first 4,096
+pages of memory zero. It verified each hit against the sparse page
+metadata and kept the hash lookup on misses. A third build combined them.
+All three produced byte-identical replies for both case sizes.
+
+| Build | Full rolling test | Large case alone |
+|---|---:|---:|
+| Release host | 3.2225 | 3.5463 |
+| Success flag | 2.5380 | 2.8998 |
+| Page directory | 3.0840 | 3.5934 |
+| Both experiments | 2.2935 | 2.5134 |
+
+Values are median user plus system CPU seconds on one logical CPU
+under shared load. Four rounds of the release CLI rotated each build
+through every position. Each passed both tests and all six assertions.
+Eight more rounds replayed the large request directly. Compare builds
+within each column because machine load differed between measurements.
+
+The success flag reduced median full-test CPU time by 21.2%. It is a
+small change if the register and general paths share a checked helper
+and build the full error only on failure. The directory alone was
+inconclusive. Combining it with the flag beat the flag alone in all
+12 comparisons and reduced full-test CPU time by 28.8% from baseline.
+It adds up to 16 KiB of page IDs per Store and needs checks for memory
+growth, rollback and reuse. These were profiling experiments only.
+
+With both changes enabled, fetch, decode and dispatch took 27.7% of
+5,843 samples in three more large-case replays. A longer-term experiment
+would let register instructions write directly into destination locals.
+Of 485,177,668 dispatches in the full register loop, 152,748,666 were
+moves. Local assignments accounted for 104,614,807 moves, argument
+packing for 34,544,966 and label transfers for the rest.
+Eliminating all assignment moves would remove at most 21.6% of
+those dispatches. The actual savings depend on live aliases, branch
+targets and the state needed to resume after slow calls.
